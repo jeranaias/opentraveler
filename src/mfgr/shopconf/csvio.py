@@ -2,7 +2,8 @@
 
 Export writes the columns ``mfgr.shopio.shop_csv`` reads, plus the shop-file columns
 (work centers: axes, rates_include_overhead, carbon_id; materials: aliases,
-cutting_class, forms, carbon_item). Import parses with ``mfgr.shopio`` (same checks, same
+cutting_class, forms, carbon_item), and the cutting tools (id, name, kind, diameter_mm,
+carbon_item). Import parses with ``mfgr.shopio`` (same checks, same
 line-numbered problems) and keeps, for a row whose id already exists, every field the
 sheet does not carry (time-model data outside the CSV columns, Carbon ids), so an
 export -> import round trip changes nothing.
@@ -16,7 +17,9 @@ from __future__ import annotations
 import csv
 import io
 
-from mfgr.model import Material, ShopConfig, StockForm, WorkCenter
+from pydantic import ValidationError
+
+from mfgr.model import Material, ShopConfig, ShopTool, StockForm, WorkCenter
 from mfgr.shopio.shop_csv import PHYSICS_KEYS, _rows, parse_materials, parse_work_centers
 
 WC_COLS = ["id", "name", "kind", "process_id", "process_name", "env_x_mm", "env_y_mm", "env_z_mm",
@@ -24,7 +27,9 @@ WC_COLS = ["id", "name", "kind", "process_id", "process_name", "env_x_mm", "env_
            "axes", "rates_include_overhead", "carbon_id"]
 MAT_COLS = ["code", "name", "density_g_cm3", "machinability", "mrr_cm3_per_min_baseline", "aliases",
             "cutting_class", "forms", "carbon_item"]
-SHEETS = ("work_centers", "materials")
+TOOL_COLS = ["id", "name", "kind", "diameter_mm", "carbon_item"]
+SHEETS = ("work_centers", "materials", "tools")
+_SHEET_KEY = {"work_centers": "id", "materials": "code", "tools": "id"}
 
 
 def _g(v) -> str:
@@ -82,7 +87,27 @@ def export_csv(shop: ShopConfig, sheet: str) -> str:
                                 "aliases": ";".join(m.aliases), "cutting_class": m.cutting_class,
                                 "forms": forms_text(m.forms), "carbon_item": m.carbon_item}
                                for m in shop.materials])
+    if sheet == "tools":
+        return _csv(TOOL_COLS, [t.model_dump(mode="json") for t in shop.tools])
     raise KeyError(sheet)
+
+
+def _parse_tools(raw: list[dict]) -> tuple[list[ShopTool], list[str]]:
+    rows: list[ShopTool] = []
+    probs: list[str] = []
+    for i, r in enumerate(raw, start=2):  # line 1 is the header
+        vals = {c: (r.get(c) or "").strip() for c in TOOL_COLS}
+        try:
+            dia = float(vals["diameter_mm"]) if vals["diameter_mm"] else None
+        except ValueError:
+            probs.append(f"line {i}: diameter_mm {vals['diameter_mm']!r} is not a number")
+            continue
+        try:
+            rows.append(ShopTool(id=vals["id"], name=vals["name"], kind=vals["kind"], diameter_mm=dia,
+                                 carbon_item=vals["carbon_item"] or None))
+        except ValidationError as e:
+            probs.append(f"line {i}: " + "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()))
+    return rows, probs
 
 
 def _yes(v: str) -> bool:
@@ -137,14 +162,17 @@ def import_csv(shop: ShopConfig, sheet: str, text: str, mode: str = "merge") -> 
             elif prev is not None:
                 upd["forms"] = list(prev.forms)
             rows.append(m.model_copy(update=upd))
+    elif sheet == "tools":
+        parsed, probs = _parse_tools(raw)
+        rows = parsed  # type: ignore[assignment]  # every column is on the sheet
     else:
         return [], [f"sheet is {' or '.join(SHEETS)}"]
     if not parsed and not probs:
         probs.append("the sheet has no rows")
     if mode == "merge":
-        key = "id" if sheet == "work_centers" else "code"
+        key = _SHEET_KEY[sheet]
         new = {getattr(r, key): r for r in rows}
-        cur = shop.work_centers if sheet == "work_centers" else shop.materials
+        cur = getattr(shop, sheet)
         merged = [new.pop(getattr(r, key), r) for r in cur]
         rows = merged + list(new.values())
     return rows, probs

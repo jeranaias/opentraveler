@@ -1621,7 +1621,156 @@ export const SHOP_SEED: ShopConfig = {
    "DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018.",
    "REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED."
   ]
- }
+ },
+ "tools": [
+  {
+   "id": "T-SPOT",
+   "name": "Spot drill 90 deg",
+   "kind": "spot",
+   "diameter_mm": null,
+   "carbon_item": null
+  },
+  {
+   "id": "T-FACE50",
+   "name": "Face mill 50",
+   "kind": "face_mill",
+   "diameter_mm": 50.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-CHAM",
+   "name": "Chamfer mill 90 deg",
+   "kind": "chamfer_mill",
+   "diameter_mm": null,
+   "carbon_item": null
+  },
+  {
+   "id": "T-BALL6",
+   "name": "Ball end mill 6",
+   "kind": "ball_em",
+   "diameter_mm": 6.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-ROUGH12",
+   "name": "Roughing end mill 12",
+   "kind": "rough_em",
+   "diameter_mm": 12.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-FIN10",
+   "name": "Finishing end mill 10",
+   "kind": "finish_em",
+   "diameter_mm": 10.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-DR3.3",
+   "name": "Drill 3.3",
+   "kind": "drill",
+   "diameter_mm": 3.3,
+   "carbon_item": null
+  },
+  {
+   "id": "T-DR4.2",
+   "name": "Drill 4.2",
+   "kind": "drill",
+   "diameter_mm": 4.2,
+   "carbon_item": null
+  },
+  {
+   "id": "T-DR5",
+   "name": "Drill 5",
+   "kind": "drill",
+   "diameter_mm": 5.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-DR6.8",
+   "name": "Drill 6.8",
+   "kind": "drill",
+   "diameter_mm": 6.8,
+   "carbon_item": null
+  },
+  {
+   "id": "T-DR8.5",
+   "name": "Drill 8.5",
+   "kind": "drill",
+   "diameter_mm": 8.5,
+   "carbon_item": null
+  },
+  {
+   "id": "T-DR10.2",
+   "name": "Drill 10.2",
+   "kind": "drill",
+   "diameter_mm": 10.2,
+   "carbon_item": null
+  },
+  {
+   "id": "T-TAPM4",
+   "name": "Tap M4",
+   "kind": "tap",
+   "diameter_mm": 4.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-TAPM5",
+   "name": "Tap M5",
+   "kind": "tap",
+   "diameter_mm": 5.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-TAPM6",
+   "name": "Tap M6",
+   "kind": "tap",
+   "diameter_mm": 6.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-TAPM8",
+   "name": "Tap M8",
+   "kind": "tap",
+   "diameter_mm": 8.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-TAPM10",
+   "name": "Tap M10",
+   "kind": "tap",
+   "diameter_mm": 10.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-TAPM12",
+   "name": "Tap M12",
+   "kind": "tap",
+   "diameter_mm": 12.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-EM6",
+   "name": "End mill 6",
+   "kind": "em",
+   "diameter_mm": 6.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-EM10",
+   "name": "End mill 10",
+   "kind": "em",
+   "diameter_mm": 10.0,
+   "carbon_item": null
+  },
+  {
+   "id": "T-EM12",
+   "name": "End mill 12",
+   "kind": "em",
+   "diameter_mm": 12.0,
+   "carbon_item": null
+  }
+ ]
 };
 
 export const SHOP_META: ShopMeta = {
@@ -1811,7 +1960,22 @@ export const SHOP_META: ShopMeta = {
   "materials",
   "processes",
   "finishes",
+  "tools",
   "drafting",
   "general"
+ ],
+ "tool_kinds": [
+  "spot",
+  "drill",
+  "tap",
+  "cbore",
+  "em",
+  "rough_em",
+  "finish_em",
+  "face_mill",
+  "chamfer_mill",
+  "ball_em",
+  "turn_rough",
+  "turn_finish"
  ]
 };

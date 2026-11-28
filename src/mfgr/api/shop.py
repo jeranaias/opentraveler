@@ -62,7 +62,9 @@ def meta() -> dict:
     """Pick lists and field definitions for the Shop page."""
     import dataclasses
 
-    from mfgr.model import StockKind
+    from typing import get_args
+
+    from mfgr.model import StockKind, ToolKind
     from mfgr.routing.calibration import MIN_ROWS_MODEL, MIN_ROWS_WC
     from mfgr.routing.shop import CUTTING_DATA, WorkCenterData
     from mfgr.shopio.shop_csv import KINDS
@@ -75,7 +77,8 @@ def meta() -> dict:
     return {"kinds": list(KINDS), "stock_forms": [k.value for k in StockKind],
             "cutting_classes": [{"code": k, "group": v.group} for k, v in CUTTING_DATA.items()],
             "cost_bases": ["per_part", "per_lot", "per_kg", "per_m2"], "physics": phys,
-            "min_rows_wc": MIN_ROWS_WC, "min_rows_model": MIN_ROWS_MODEL, "sections": list(SECTIONS)}
+            "min_rows_wc": MIN_ROWS_WC, "min_rows_model": MIN_ROWS_MODEL, "sections": list(SECTIONS),
+            "tool_kinds": list(get_args(ToolKind))}
 
 
 class ShopApi:

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StockKind } from "../../types";
-import type { Finish, Material, Process, Problem, SaveResult, ShopView, WorkCenter } from "../../shopTypes";
+import type { Finish, Material, Process, Problem, SaveResult, ShopTool, ShopView, WorkCenter } from "../../shopTypes";
 import { ChangeHistory } from "./ChangeHistory";
 import { CsvTools } from "./CsvTools";
 import { Field, NumInput, RowTable, TextInput, splitList, type Col } from "./RowTable";
@@ -309,3 +309,48 @@ export function FinishesSection(props: { ctx: SectionCtx; focus: Focus | null; r
 }
 
 export type { ShopView };
+
+// ---------------------------------------------------------------- tools
+
+const TOOL_KIND: Record<string, string> = {
+  spot: "Spot drill", drill: "Drill", tap: "Tap", cbore: "Counterbore", em: "End mill", rough_em: "Roughing end mill",
+  finish_em: "Finishing end mill", face_mill: "Face mill", chamfer_mill: "Chamfer mill", ball_em: "Ball end mill",
+  turn_rough: "Turning, rough", turn_finish: "Turning, finish",
+};
+const SIZED_TOOLS = ["drill", "tap", "cbore", "em"];
+const blankTool = (): ShopTool => ({ id: "", name: "", kind: "drill", diameter_mm: null, carbon_item: null });
+
+export function ToolsSection(props: { ctx: SectionCtx; focus: Focus | null; refresh: number }) {
+  const { ctx } = props;
+  const t = useSection(ctx, "tools", ctx.view.shop.tools ?? []);
+  const target = useDeepLink(props.focus, t.value, t.setValue, (r) => r.id, blankTool);
+  const [pick, setPick] = useState<{ row: string; field?: string | null } | null>(null);
+  const kinds = ctx.view.meta.tool_kinds ?? Object.keys(TOOL_KIND);
+
+  const cols: Col<ShopTool>[] = useMemo(() => [
+    { key: "id", label: "ID", width: 110, kind: "text", get: (r) => r.id, set: (r, v) => ({ ...r, id: String(v).trim() }), render: (r) => <b className="num">{r.id || <span className="faint">new</span>}</b> },
+    { key: "name", label: "Name", kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
+    { key: "kind", label: "Kind", width: 150, kind: "select", get: (r) => r.kind, set: (r, v) => ({ ...r, kind: String(v) }),
+      options: () => kinds.map((k) => ({ value: k, label: TOOL_KIND[k] ?? k })), render: (r) => TOOL_KIND[r.kind] ?? r.kind },
+    { key: "dia", field: "diameter_mm", label: "Diameter", unit: "mm", width: 76, right: true, kind: "num", optional: true,
+      get: (r) => r.diameter_mm ?? null, set: (r, v) => ({ ...r, diameter_mm: v == null ? null : Number(v) }),
+      render: (r) => r.diameter_mm != null ? <span className="num">{r.kind === "tap" ? `M${r.diameter_mm}` : r.diameter_mm}</span> : SIZED_TOOLS.includes(r.kind) ? <span className="warn-text">needed</span> : <span className="faint">any</span> },
+    { key: "carbon", field: "carbon_item", label: "Carbon tool item", width: 150, kind: "text", get: (r) => r.carbon_item ?? "",
+      set: (r, v) => ({ ...r, carbon_item: String(v).trim() || null }),
+      render: (r) => r.carbon_item ? <span className="num">{r.carbon_item}</span> : <span className="faint">mapping file</span> },
+  ], [kinds]);
+
+  return (
+    <div className="shop-sec">
+      <SectionHead title="Tools" sub="Cutting tools the planner can name. A release lists each operation's tools in Carbon by these rows' tool items; a tool with no item is flagged, never invented.">
+        <button className="btn small" onClick={() => t.setValue([...t.value, blankTool()])}>Add tool</button>
+      </SectionHead>
+      <SaveBar dirty={t.dirty} busy={t.busy} stale={t.stale} what="tools" onSave={t.save} onDiscard={t.discard} onReload={ctx.reload} />
+      <ProblemList problems={t.problems} onPick={(x) => setPick({ row: x.row ?? "", field: x.field })} />
+      <RowTable rows={t.value} orig={ctx.view.shop.tools ?? []} cols={cols} rowId={(r) => r.id} problems={problemMap(t.problems)}
+        onChange={(i, r) => t.setValue(t.value.map((x, j) => (j === i ? r : x)))} onRemove={(i) => t.setValue(t.value.filter((_, j) => j !== i))}
+        focus={pick ?? target} />
+      <ChangeHistory section="tools" refresh={props.refresh} />
+    </div>
+  );
+}

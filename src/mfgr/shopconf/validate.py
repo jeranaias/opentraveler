@@ -12,13 +12,13 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from mfgr.model import DraftingProfile, Finish, Material, Process, ShopConfig, WorkCenter
+from mfgr.model import DraftingProfile, Finish, Material, Process, ShopConfig, ShopTool, WorkCenter
 
 from .store import SECTIONS
 
 CUTTING_KINDS = ("mill_3ax", "mill_5ax", "lathe")
 ROW_MODELS: dict[str, type[BaseModel]] = {"work_centers": WorkCenter, "materials": Material,
-                                          "processes": Process, "finishes": Finish}
+                                          "processes": Process, "finishes": Finish, "tools": ShopTool}
 FIELD_NAMES = {"labor_rate_per_hr": "labor rate", "machine_rate_per_hr": "machine rate",
                "default_setup_min": "default setup", "max_envelope_mm": "envelope",
                "density_g_cm3": "density", "mrr_cm3_per_min_baseline": "baseline MRR"}
@@ -233,6 +233,28 @@ def _finishes(shop: ShopConfig) -> list[dict]:
     return out
 
 
+SIZED_TOOL_KINDS = ("drill", "tap", "cbore", "em")  # the planner keys these by diameter
+
+
+def _tools(shop: ShopConfig) -> list[dict]:
+    S = "tools"
+    out = _dupes(S, "id", [t.id for t in shop.tools])
+    seen: dict[tuple, str] = {}
+    for t in shop.tools:
+        d = t.diameter_mm
+        if d is not None and (not _num(d) or d <= 0):
+            out.append(P(S, t.id, "diameter_mm", "diameter must be > 0 mm"))
+        if t.kind in SIZED_TOOL_KINDS and d is None:
+            out.append(P(S, t.id, "diameter_mm", f"a {t.kind} needs its diameter (the planner picks it by size)"))
+        if t.carbon_item is not None and not t.carbon_item.strip():
+            out.append(P(S, t.id, "carbon_item", "the Carbon tool item is empty; clear it or name the item"))
+        k = (t.kind, round(d, 2) if t.kind in SIZED_TOOL_KINDS and _num(d) else None)
+        if k in seen and seen[k] != t.id:
+            out.append(P(S, t.id, "kind", f"same tool as {seen[k]}; the release would not know which to use"))
+        seen.setdefault(k, t.id)
+    return out
+
+
 def _drafting(shop: ShopConfig) -> list[dict]:
     S = "drafting"
     d = shop.drafting
@@ -268,5 +290,5 @@ def problems(shop: ShopConfig) -> list[dict]:
     out = []
     if not shop.name.strip():
         out.append(P("general", None, "name", "the shop needs a name"))
-    out += _work_centers(shop) + _materials(shop) + _processes(shop) + _finishes(shop) + _drafting(shop)
+    out += _work_centers(shop) + _materials(shop) + _processes(shop) + _finishes(shop) + _tools(shop) + _drafting(shop)
     return out

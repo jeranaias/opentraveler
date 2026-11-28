@@ -85,7 +85,21 @@ export interface MappingCheck {
   mapping: { file_set: boolean; file: string | null };
   work_centers: MappedWorkCenter[];
   materials: { code: string; name: string; carbon_id: string | null; mapped: boolean }[];
-  unmapped?: { work_centers: string[]; materials: string[] };
+  tools?: MappedTool[];
+  tools_checked?: boolean;
+  unmapped?: { work_centers: string[]; materials: string[]; tools?: string[] };
+}
+
+/** A cutting tool (shop row, or a routing tool key in the mapping file) and its Carbon Tool item. */
+export interface MappedTool {
+  id: string;
+  name: string;
+  kind: string;
+  diameter_mm: number | null;
+  carbon_item: string | null;
+  mapped: boolean;
+  mapped_by: "shop" | "mapping file";
+  in_carbon: boolean | null;
 }
 
 export interface PersonRow { user: string; roles: string[]; may_approve: boolean; last_at?: string; actions?: number; mode?: string | null }
