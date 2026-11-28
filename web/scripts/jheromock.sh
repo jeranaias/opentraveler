@@ -32,6 +32,20 @@ for i in 1 2 3 4 5 6 7 8; do
   if "${OT_SSH[@]}"       "$OT_WSL env ONLY=$only B64=$b64 bash -lc 'eval \"\$(echo \$B64 | base64 -d)\"'"       < "$tmp/in.tgz" > "$tmp/out.tgz" 2> >(grep -av -i "post-quantum\|store now\|server may need" >&2)       && [ -s "$tmp/out.tgz" ]; then break; fi
   echo "attempt $i failed; retrying" >&2; sleep $((i * 40))
 done
+# a partial run (named parts) returns a summary of just those parts: keep the
+# other parts' entries from the existing summary, in their order
+[ -f "$dest/summary.json" ] && cp "$dest/summary.json" "$tmp/prev_summary.json"
 tar -xzf "$tmp/out.tgz" -C "$dest"
+if [ -n "$only" ] && [ -f "$tmp/prev_summary.json" ]; then
+  py=$(command -v python3 || command -v python)
+  "$py" - "$tmp/prev_summary.json" "$dest/summary.json" <<'PY'
+import json
+import sys
+prev, cur = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:3])
+merged = {k: cur.get(k, v) for k, v in prev.items()}
+merged.update({k: v for k, v in cur.items() if k not in merged})
+open(sys.argv[2], "w", encoding="utf-8").write(json.dumps(merged, indent=1))
+PY
+fi
 rm -rf "$tmp"
 ls -la "$dest"
