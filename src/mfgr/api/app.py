@@ -14,6 +14,7 @@ local single-user mode).
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -34,6 +35,61 @@ from mfgr.api.store import FrozenDraft, NotFound, Store, now
 from mfgr.model import PartInput
 
 STEP_SUFFIXES = {".step", ".stp"}
+MAX_META_BYTES = 1024 * 1024
+
+
+def print_requirements(meta: dict | None, requirements: str | None, notes: str | None) -> tuple[list, list[str], dict]:
+    """The part's print requirements from an optional meta.json (the examples/hero
+    *.meta.json schema that pipeline.part_from_meta reads) and the form's own rows.
+
+    `requirements`: JSON list of {feature, nominal, plus, minus, unit?, critical?, note?};
+    a row for a feature the meta also names replaces the meta's. `notes`: JSON list of
+    strings, or plain text with one note per line (datums go here as "Datum A = ...").
+    Returns (requirements, notes, meta fields for the part)."""
+    from mfgr.pipeline import part_from_meta
+
+    meta = dict(meta or {})
+    rows = list(meta.get("tolerances") or [])
+    if requirements not in (None, ""):
+        try:
+            extra = json.loads(requirements)
+        except ValueError:
+            raise HTTPException(422, "requirements must be a JSON list of rows") from None
+        if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):
+            raise HTTPException(422, "requirements must be a JSON list of rows")
+        names = {str(r.get("feature", "")).strip().lower() for r in extra}
+        rows = [r for r in rows if str(r.get("feature", "")).strip().lower() not in names] + extra
+    note_list = [str(n) for n in meta.get("notes") or []]
+    if notes not in (None, ""):
+        try:
+            got = json.loads(notes)
+            if not isinstance(got, list):
+                raise ValueError
+            note_list += [str(n) for n in got]
+        except ValueError:
+            note_list += [ln.strip() for ln in str(notes).splitlines() if ln.strip()]
+    for r in rows:
+        if not str(r.get("feature", "")).strip():
+            raise HTTPException(422, "every requirement needs a feature name")
+        for k in ("nominal", "plus", "minus"):
+            v = r.get(k)
+            if v in (None, ""):  # a row with no nominal is skipped, as part_from_meta does
+                continue
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                raise HTTPException(422, f"requirement '{r.get('feature')}': {k} must be a number") from None
+            if k != "nominal" and f < 0:
+                raise HTTPException(422, f"requirement '{r.get('feature')}': {k} is a deviation, give it as a positive number")
+    try:
+        part = part_from_meta({"part_number": "x", **meta, "tolerances": rows, "notes": note_list}, "x.step")
+    except Exception as e:  # noqa: BLE001 - bad meta values
+        raise HTTPException(422, f"print requirements: {e}") from None
+    fields = {k: meta.get(k) for k in ("part_number", "revision", "description", "material", "quantity", "finish")
+              if meta.get(k) not in (None, "")}
+    return part.requirements, list(dict.fromkeys(note_list)), fields
+
+
 MAX_UPLOAD_BYTES = int(os.environ.get("MFGR_MAX_UPLOAD_MB", "200")) * 1024 * 1024
 MEDIA = {".glb": "model/gltf-binary", ".svg": "image/svg+xml", ".pdf": "application/pdf",
          ".dxf": "image/vnd.dxf", ".json": "application/json"}
@@ -99,7 +155,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         svc.startup()
         yield
 
-    app = FastAPI(title="mfg-release", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="OpenTraveler", version="0.1.0", lifespan=lifespan)
     app.state.service = svc
     open_r = APIRouter()
     # every other route needs an identity in proxy mode (no-op in local mode)
@@ -140,11 +196,38 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                         material: str | None = Form(None),
                         quantity: str | None = Form(None),
                         finish: str | None = Form(None),
+                        requirements: str | None = Form(None),
+                        notes: str | None = Form(None),
+                        meta: UploadFile | None = File(None),
                         user: str | None = Form(None),
                         ident: Identity = Depends(auth.current_identity)):
+        """A STEP file plus, optionally, the print's requirements: a meta.json (the same
+        schema as examples/hero/*.meta.json) and/or `requirements` rows and `notes`.
+        Characteristics with a print requirement take its limits; the rest are flagged."""
         name = file.filename or "part.step"
         if Path(name).suffix.lower() not in STEP_SUFFIXES:
             raise HTTPException(422, "upload a STEP file (.step or .stp)")
+        meta_obj = None
+        if meta is not None and (meta.filename or ""):
+            raw = await meta.read(MAX_META_BYTES + 1)
+            if len(raw) > MAX_META_BYTES:
+                raise HTTPException(413, "meta.json too large")
+            try:
+                meta_obj = json.loads(raw.decode("utf-8-sig"))
+            except (UnicodeDecodeError, ValueError):
+                raise HTTPException(422, "meta file is not valid JSON") from None
+            if not isinstance(meta_obj, dict):
+                raise HTTPException(422, "meta file must be a JSON object")
+        reqs, note_list, mfields = print_requirements(meta_obj, requirements, notes)
+        # form fields win over the meta file's
+        part_number = part_number or mfields.get("part_number")
+        description = description or mfields.get("description", "")
+        material = material or mfields.get("material")
+        finish = finish or mfields.get("finish")
+        if revision in (None, "", "A") and mfields.get("revision"):
+            revision = str(mfields["revision"])
+        if quantity in (None, "") and mfields.get("quantity") is not None:
+            quantity = str(mfields["quantity"])
         qty: int | None = None
         if quantity not in (None, ""):
             try:
@@ -168,7 +251,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
             raise HTTPException(422, "empty file")
         part = PartInput(part_number=(part_number or Path(name).stem).strip(), revision=revision or "A",
                          description=description or "", material=material or None, quantity=qty,
-                         finish=finish or None, step_path=str(dest.resolve()))
+                         finish=finish or None, step_path=str(dest.resolve()),
+                         requirements=reqs, notes=note_list)
         if ident.mode == "local" and not ident.user and not (user or "").strip():
             ident = Identity(user="anonymous", roles=ident.roles, mode="local")
         who = auth.acting(ident, user, "an upload", REVIEWER)

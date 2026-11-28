@@ -12,7 +12,7 @@ docker compose up --build
 
 Open http://localhost:8000. The review UI is served at `/` when it is built into
 the image, the API at `/` and `/api`, and the OpenAPI docs at `/docs`. Data
-(SQLite database, uploads, generated files) lives in the `mfgr-data` volume.
+(SQLite database, uploads, generated files) lives in the `opentraveler-data` volume.
 
 By default releases go to the in-process mock Carbon. To write into a real
 Carbon, set the backend in the environment or in a `.env` file next to
@@ -49,6 +49,11 @@ uv run uvicorn mfgr.api.app:app --reload --port 8000
 # 1. upload a STEP file; drafting runs in the background
 curl -F file=@bracket.step -F part_number=BRK-100 -F revision=A localhost:8000/parts
 #  -> {"draft_id": "3f2a...", "state": "pending"}
+# with the print's requirements: a meta.json (the examples/hero/*.meta.json schema)
+# and/or rows and notes. Characteristics that match a requirement take its limits
+# instead of a default tolerance to confirm.
+curl -F file=@bracket.step -F meta=@bracket.meta.json localhost:8000/parts
+curl -F file=@bracket.step -F part_number=BRK-100 -F finish='Clear anodize'   -F 'requirements=[{"feature":"Bearing seat dia","nominal":47,"plus":0.025,"minus":0,"critical":true,"note":"H7"}]'   -F 'notes=Datum A = bearing seat bore' localhost:8000/parts
 
 # 2. poll until drafted (202 while drafting), then see what needs the engineer
 curl localhost:8000/drafts/3f2a...
@@ -81,7 +86,7 @@ curl localhost:8000/jobs/job_...
 |---|---|---|
 | GET | `/health` | Also shows which Carbon backend and auth mode are configured. Needs no identity |
 | GET | `/me` | The acting identity: `user`, `roles`, `mode` (`local` or `proxy`) and, in local mode, a label saying there is no sign-in |
-| POST | `/parts` | multipart: `file` (.step/.stp), `part_number`, `revision`, `description`, `material`, `quantity`, `finish`, `user`. Returns `draft_id`; 202 |
+| POST | `/parts` | multipart: `file` (.step/.stp), `part_number`, `revision`, `description`, `material`, `quantity`, `finish`, `user`; optional print requirements: `meta` (a meta.json file), `requirements` (JSON rows: feature, nominal, plus, minus, critical, note), `notes` (JSON list or one per line; datums as `Datum A = ...`). Form fields win over the meta file. Returns `draft_id`; 202 |
 | GET | `/parts/{id}` | Drafting state: pending, running, done, failed (+ error) |
 | GET | `/drafts` | `{"drafts": [...], "pending": [...]}` |
 | GET | `/drafts/{id}` | The Draft plus `flags`, `lineage` (revision, parent, superseded_by), `approval` and open re-draft `merges`. 202 `{state}` while drafting |
