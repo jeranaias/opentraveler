@@ -1621,7 +1621,8 @@ export const SHOP_SEED: ShopConfig = {
    "DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018.",
    "REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED."
   ]
- }
+ },
+ "review_rules": []
 };
 
 export const SHOP_META: ShopMeta = {
