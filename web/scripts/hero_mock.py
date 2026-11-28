@@ -2,9 +2,11 @@
 mock data for the web UI: <out>/<name>/{draft.json, model.glb, drawing.svg,
 thumb.png, thumb_dark.png}.
 
-Geometry, routing and the inspection plan come from the real modules. The drawing
-stage is not in this tree yet, so the sheet is a hidden-line projection (build123d
-HLR) of the same STEP with one balloon per characteristic.
+Geometry, routing, the inspection plan and the drawing come from the real stages,
+with the part built as the pipeline builds it (pipeline.part_from_meta: the meta's
+print tolerances become requirements, its notes go on the sheet). If the drawing
+stage fails for a part, the sheet falls back to a hidden-line projection with one
+balloon per characteristic, and the draft says so.
 
 Runs on jeranaias (web/scripts/jheromock.sh), from the repo root:
     uv run python web/scripts/hero_mock.py web-hero-out
@@ -339,7 +341,9 @@ def main() -> int:
 
     from mfgr.geometry import analyze
     from mfgr.inspection import draft_plan
-    from mfgr.model import Confidence, Draft, DraftStatus, Drawing, PartInput
+    from mfgr.drawing import draft_drawing
+    from mfgr.model import Confidence, Draft, DraftStatus, Drawing
+    from mfgr.pipeline import part_from_meta
     from mfgr.routing import draft_routing
     from mfgr.routing.shop import demo_shop
     from _common import save
@@ -369,9 +373,10 @@ def main() -> int:
             d = out / name
             d.mkdir(exist_ok=True)
             qty = None if name in NO_QTY else meta.get("quantity")
-            part = PartInput(part_number=meta["part_number"], revision=meta.get("revision", "A"),
-                             description=meta["description"], material=SHOP_MATERIAL.get(name, meta.get("material")),
-                             quantity=qty, finish=FINISH.get(name, meta.get("finish")), step_path=f"uploads/{name}.step")
+            part = part_from_meta(meta, str(step)).model_copy(update={
+                "material": SHOP_MATERIAL.get(name, meta.get("material")),
+                "finish": FINISH.get(name, meta.get("finish")), "quantity": qty,
+                "step_path": f"uploads/{name}.step"})
             t = time.time()
             geo = analyze(str(step), str(d))
             t_geo = time.time() - t
@@ -381,24 +386,34 @@ def main() -> int:
             plan = draft_plan(part, geo, routing)
             t_plan = time.time() - t
             t = time.time()
+            scale = None
             try:
-                dims, views, scale = draw_sheet(shape, part, geo, plan, d / "drawing.svg")
-                dconf = Confidence(score=0.9, ready=True, reasons=[])
+                real = draft_drawing(part, str(step), geo, plan, str(steps / f"{name}-drawing"), notes=part.notes)
+                (d / "drawing.svg").write_bytes(Path(real.svg_path).read_bytes())
+                drawing = real.model_copy(update={"svg_path": f"out/{name}/drawing.svg",
+                                                  "pdf_path": f"out/{name}/drawing.pdf",
+                                                  "dxf_path": f"out/{name}/drawing.dxf"})
+                views = drawing.views
             except Exception as e:  # noqa: BLE001
-                log(f"  drawing failed for {name}: {e}")
+                log(f"  drawing stage failed for {name}: {e}; using the projection sheet")
                 traceback.print_exc()
-                (d / "drawing.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297"><rect width="420" height="297" fill="#fff"/></svg>')
-                dims, views, scale = [], [], 1
-                dconf = Confidence(score=0.3, ready=False, reasons=["Drawing projection failed; sheet is empty."])
+                try:
+                    dims, views, scale = draw_sheet(shape, part, geo, plan, d / "drawing.svg")
+                    dconf = Confidence(score=0.3, ready=False,
+                                       reasons=[f"Drawing stage failed ({type(e).__name__}); sheet is a projection."])
+                except Exception as e2:  # noqa: BLE001
+                    log(f"  projection failed for {name}: {e2}")
+                    (d / "drawing.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297"><rect width="420" height="297" fill="#fff"/></svg>')
+                    dims, views, scale = [], [], 1
+                    dconf = Confidence(score=0.0, ready=False, reasons=["Drawing failed; sheet is empty."])
+                drawing = Drawing(
+                    part_number=part.part_number, revision=part.revision, sheet="A3", views=views,
+                    dimensions=dims, svg_path=f"out/{name}/drawing.svg", pdf_path=f"out/{name}/drawing.pdf",
+                    dxf_path=f"out/{name}/drawing.dxf",
+                    checks={"all_characteristics_dimensioned": len(dims) == len(plan.characteristics)},
+                    confidence=dconf,
+                )
             t_draw = time.time() - t
-            drawing = Drawing(
-                part_number=part.part_number, revision=part.revision, sheet="A3", views=views,
-                dimensions=dims, svg_path=f"out/{name}/drawing.svg", pdf_path=f"out/{name}/drawing.pdf",
-                dxf_path=f"out/{name}/drawing.dxf",
-                checks={"all_characteristics_dimensioned": len(dims) == len(plan.characteristics),
-                        "title_block_complete": True, "views_fit_sheet": True},
-                confidence=dconf,
-            )
             draft = Draft(id=name, part=part, geometry=geo, routing=routing, inspection=plan,
                           drawing=drawing, status=DraftStatus.drafted)
             (d / "draft.json").write_text(draft.model_dump_json(indent=1), encoding="utf-8")
@@ -424,6 +439,8 @@ def main() -> int:
                 "chars": len(plan.characteristics),
                 "flagged_ops": sum(not o.confidence.ready for o in routing.operations),
                 "flagged_chars": sum(not c.confidence.ready for c in plan.characteristics),
+                "ready_chars": sum(c.confidence.ready for c in plan.characteristics),
+                "drawing_ready": drawing.confidence.ready,
                 "questions": len(routing.questions), "views": views, "scale": scale,
                 "glb_kb": round((d / "model.glb").stat().st_size / 1024),
                 "s": {"geometry": round(t_geo, 2), "routing+plan": round(t_plan, 2), "drawing": round(t_draw, 2),
