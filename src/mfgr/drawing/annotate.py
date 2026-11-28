@@ -49,8 +49,16 @@ class Val:
     kind: str = "linear"  # linear | edge | bend: which general-tolerance row covers it
     waxis: str = ""  # world axis a position/size runs along (binds "position X" to an X value)
     remain: float | None = None  # shown as remain - nominal (a keyseat depth as t1 from the far side)
+    role: str = ""  # pitch | pcd | pattern | angle: what a pattern value locates (binding by meaning)
+    basic: bool = False  # a basic location inside a callout line: drawn in its own frame
 
     def render(self) -> str:
+        t = self._text()
+        # a basic location in a callout line ("EQ SP ON [Ø95] PCD") carries its own frame;
+        # a value an engineer tolerance is bound to is never basic
+        return f"│ {t} │" if self.basic and not self.chars else t
+
+    def _text(self) -> str:
         th = thread_of(self.chars[0]) if self.chars else None
         if th:
             return th  # a thread is called out by its designation; the gauge is the tolerance
@@ -1007,15 +1015,15 @@ class Builder:
     def _pattern_lines(self, view: View, pat, g: list[Feature], pos_pts) -> list[list]:
         ids = tuple(ft.id for ft in g)
         if pat.kind == "grid":
-            return [[("STAGGERED 60° " if pat.hexagonal else "SQUARE GRID ") + "ON ", Val(pat.pitch, feature_ids=ids),
-                     " PITCH"]]
+            return [[("STAGGERED 60° " if pat.hexagonal else "SQUARE GRID ") + "ON ",
+                     Val(pat.pitch, feature_ids=ids, role="pitch"), " PITCH"]]
         if pat.kind == "linear":
-            out = [["ON ", Val(pat.pitch, feature_ids=ids), " PITCH"]]
+            out = [["ON ", Val(pat.pitch, feature_ids=ids, role="pitch"), " PITCH"]]
             g0 = g[0]
             w, dep = P(g0.params, "width"), P(g0.params, "depth")
             if g0.kind == FeatureKind.slot and w and dep and dep >= 2 * w and pat.pitch > w:
                 # deep slots on a pitch leave fins: the fin is what the part is for
-                out.append([f"{len(g) + 1}X FIN ", Val(round(pat.pitch - w, 4), generic=True, kind="explicit"), " THK"])
+                out.append([f"{len(g) + 1}X FIN ", Val(round(pat.pitch - w, 4), kind="explicit", role="fin"), " THK"])
             return out
         cx, cy = view.project(pat.center)
         r = pat.diameter / 2
@@ -1030,12 +1038,12 @@ class Builder:
                 self.centermarks.append((view.name, cx, cy, 0.0))
                 if self.o.family != "rotational" and not any(math.hypot(q[0] - cx, q[1] - cy) < 0.02 for q in pos_pts):
                     pos_pts.append((cx, cy, 0.0, ()))
-                return [["ON ", Val(round(side, 1), feature_ids=ids), " X ", Val(round(side, 1), feature_ids=ids),
-                         " SQUARE"]]
+                return [["ON ", Val(round(side, 1), feature_ids=ids, role="pattern"), " X ",
+                         Val(round(side, 1), feature_ids=ids, role="pattern"), " SQUARE"]]
         self.pcd_circles.append((view.name, cx, cy, r))
         self.centermarks.append((view.name, cx, cy, 0.0))
         out = [[("EQ SP ON " if pat.count >= 3 and pat.equal else "ON "), Val(pat.diameter, feature_ids=ids,
-                                                                              prefix=DIA), " PCD"]]
+                                                                              prefix=DIA, role="pcd"), " PCD"]]
         # angular reference when no member sits on a centreline of the view
         angs = []
         for ft in g:
@@ -1044,12 +1052,12 @@ class Builder:
         off = min(min(a % 90.0, 90.0 - a % 90.0) for a in angs)
         if off > 0.5:
             first = min(angs, key=lambda a: a if a <= 90 else a + 360)
-            if self.o.family == "rotational":
-                # dimensioned as an angle from the horizontal centre line, inside the bolt circle
-                self.angle_dims.append((view.name, cx, cy, 0.0, first, max(0.6 * r, r - 9.0)))
-            else:
-                # a prismatic part's view is crowded with hidden detail: keep the reference as a note
-                out.append([f"{num(round(first, 2))}° FROM HORIZ CL"])
+            # dimensioned as an angle from the horizontal centre line, inside the bolt circle
+            # (never in words: "45° FROM HORIZ CL" is not a dimension)
+            self.angle_dims.append((view.name, cx, cy, 0.0, first, max(0.6 * r, r - 9.0)))
+            if self.o.family != "rotational":
+                # the angle's zero leg is the horizontal centre line: carried out across the circle
+                self.centermarks.append((view.name, cx, cy, r))
         # the circle centre is located unless a feature already sits on it
         if not any(math.hypot(q[0] - cx, q[1] - cy) < 0.02 for q in pos_pts) and \
                 not any(math.hypot(q[0] - cx, q[1] - cy) < 0.02 for q in self.hole_pts.get(view.name, [])
@@ -1563,24 +1571,67 @@ GDT_WORDS = ("flat", "parallel", "perpendic", "true pos", "roughness", " ra", "r
              "thread", "surface", "visual", "burr", "hardness", "coating")
 
 
-def bind(anns: list[Ann], chars: list) -> tuple[list, list[str]]:
-    """Attach each characteristic to the displayed value it measures.
+# a value that belongs to a feature binds to a characteristic with no feature id only
+# when the characteristic names that kind of feature ("pin bore height" -> a hole)
+KIND_WORDS = {
+    "hole": ("hole", "bore", "pin", "thread", "tap", "counterbore", "cbore", "countersink", "csk", "spot"),
+    "slot": ("slot", "fin", "groove", "keyway", "keyseat"),
+    "pocket": ("pocket", "floor", "recess", "cutout", "window"),
+    "step": ("step", "shoulder", "upright", "flange", "base", "lug", "boss", "web", "wall"),
+    "gusset": ("gusset", "rib"),
+}
+# words of a characteristic that is not the body's own size: never an overall dimension
+NOT_BODY = ("gusset", "rib", "lug", "fin", "weld", "boss", "pitch")
+AXIS_RE = re.compile(r"\b(?:position|size|leg|width|length|height|thickness|depth) ([XYZ])\b")
+
+
+def is_weld(c) -> bool:
+    d = c.description.lower()
+    return "weld" in d and any(w in d for w in ("throat", "leg", "size", "fillet", "groove", "butt"))
+
+
+def _kind_group(kind) -> str | None:
+    k = getattr(kind, "value", str(kind))
+    if kind in HOLE_KINDS or "hole" in k or k in ("counterbore", "countersink", "tapped_hole"):
+        return "hole"
+    return k if k in KIND_WORDS else None
+
+
+def bind(anns: list[Ann], chars: list, features=None) -> tuple[list, list[str]]:
+    """Attach each characteristic to the displayed value it measures. A balloon goes only
+    on a value whose feature and meaning match its characteristic: a value of the same
+    size elsewhere (a lug offset for a fin pitch, a slot for a plate thickness, the
+    part's width for a gusset leg) is never borrowed; the characteristic stays unbound
+    and is shown as a flagged note instead.
     Returns (unbound characteristics, reasons)."""
     reasons: list[str] = []
     unbound = []
     vals = [(a, v) for a in anns for v in a.values()]
+    group = {f.id: _kind_group(f.kind) for f in (features or [])}
+
+    def names_feature(dl: str, v: Val) -> bool:
+        gs = {group.get(fid) for fid in v.feature_ids} - {None}
+        if not gs:
+            return True
+        return any(w in dl for g in gs for w in KIND_WORDS[g])
+
     for c in chars:
         unit = c.unit
-
         dl = c.description.lower()
-
-        am = re.search(r"\b(?:position|size) ([XYZ])\b", c.description)
+        if is_weld(c):
+            # a weld size belongs in a weld symbol on its joint, never on a linear dimension
+            unbound.append(c)
+            continue
+        am = AXIS_RE.search(c.description)
+        pitch = "pitch" in dl and "thread" not in dl
 
         def ok(v: Val) -> bool:
             if v.unit != unit or abs(v.nominal - c.nominal) > 0.005:
                 return False
             if am and v.waxis and v.waxis != am.group(1):
                 return False  # an X position is not a Y position of the same value
+            if pitch != (v.role == "pitch"):
+                return False  # a pitch is the pattern's pitch, and the pattern's pitch is only a pitch
             if not c.feature_id:
                 # a width is not a radius, a height is not a diameter
                 if (v.prefix.startswith("R") or v.kind == "edge") and not any(
@@ -1591,6 +1642,7 @@ def bind(anns: list[Ann], chars: list) -> tuple[list, list[str]]:
                     return False
             return True
 
+        body_ok = not any(w in dl for w in NOT_BODY)
         hit = None
         if c.feature_id and (c.kind == "thread" or THREAD_RE.search(c.description)):
             # a thread is the hole's (or the diameter's) callout, whatever size the model carries
@@ -1601,12 +1653,22 @@ def bind(anns: list[Ann], chars: list) -> tuple[list, list[str]]:
             pass
         elif c.feature_id:
             hit = next(((a, v) for a, v in vals if ok(v) and c.feature_id in v.feature_ids), None)
-            if hit is None:
-                hit = next(((a, v) for a, v in vals if ok(v) and v.generic), None)
+            if hit is None and body_ok:
+                # a size of the feature that is the body's own (a full-width step)
+                hit = next(((a, v) for a, v in vals if ok(v) and v.generic
+                            and (not am or v.waxis == am.group(1))), None)
+        elif pitch:
+            hit = next(((a, v) for a, v in vals if ok(v) and names_feature(dl, v)), None)
         else:
-            hit = next(((a, v) for a, v in vals if ok(v) and v.generic), None)
+            # a value that says what it is (the fins between slots) binds by that name
+            hit = next(((a, v) for a, v in vals if ok(v) and v.role and re.search(rf"\b{v.role}s?\b", dl)), None)
+        if hit is not None or c.feature_id or pitch:
+            pass
+        else:
+            if body_ok:
+                hit = next(((a, v) for a, v in vals if ok(v) and v.generic), None)
             if hit is None:
-                cands = [(a, v) for a, v in vals if ok(v)]
+                cands = [(a, v) for a, v in vals if ok(v) and not v.generic and names_feature(dl, v)]
                 if len(cands) == 1:
                     hit = cands[0]
         if hit is None and c.feature_id and abs(c.nominal) < 1e-9 and not is_note_characteristic(c):
