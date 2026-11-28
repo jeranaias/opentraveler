@@ -569,7 +569,18 @@ def _engineer_datums(geo: PartGeometry, part: PartInput, reasons: list[str]) -> 
         elif "face" in wl or "surface" in wl:
             faces = [f for f in geo.features if f.kind == K.planar_face and f.axis is not None and f.location is not None]
             if re.search(r"\b(device|bottom|base|under|lower)\b", wl):
-                faces = [f for f in faces if (u := _unit_vec(f.axis)) is not None and u[2] < -0.999] or faces
+                down = [f for f in faces if (u := _unit_vec(f.axis)) is not None and u[2] < -0.999]
+                if not down:
+                    # the named bottom is the part's -Z face even when the geometry has no
+                    # planar-face feature for it (slots and holes split it): never a side face
+                    lo = _xyz(geo.bbox.min)
+                    cx = (geo.bbox.min.x + geo.bbox.max.x) / 2
+                    cy = (geo.bbox.min.y + geo.bbox.max.y) / 2
+                    out.append(Datum(letter=ls[0], kind="plane", origin=_v3((cx, cy, lo[2])),
+                                     direction=_v3((0.0, 0.0, -1.0)), source="engineer",
+                                     note=f"print: {what} (the part's bottom face)"))
+                    continue
+                faces = down
             found = sorted(faces, key=lambda f: (-(_p(f, "area") or 0), _fnum(f)))[:1]
         if len(found) < len(ls):
             reasons.append(f"print datum{'s' if len(ls) > 1 else ''} {' '.join(ls)} ('{what}') not found on the "
@@ -1087,6 +1098,18 @@ def _in_lug(f: Feature, geo: PartGeometry, i: int) -> bool:
     return False
 
 
+def _datum_plane(drf: _DRF | None, i: int, x: float) -> tuple[float, str] | None:
+    """(signed distance along axis i, letter) from a datum plane of the frame normal to
+    axis i; None when there is none or the point lies on it."""
+    for d in (drf.datums if drf is not None else []):
+        if d.kind != "plane" or d.direction is None or d.origin is None:
+            continue
+        if abs(abs(_xyz(d.direction)[i]) - 1.0) <= 1e-6:
+            dist = x - _xyz(d.origin)[i]
+            return (dist, d.letter) if abs(dist) > 0.01 else None
+    return None
+
+
 def _face_ref(geo: PartGeometry, drf: _DRF | None, i: int, x: float) -> tuple[float, str] | None:
     """(distance, letter) of a coordinate from the body face the drawing measures from
     on axis i (the body's min face, the face lugs stand out of when there are lugs),
@@ -1140,8 +1163,16 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
             out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} from datum {ref[1]}", round(v, 4),
                               feature_ids=ids, match_kind="location", reasons=[reason]))
             return
+        dp = _datum_plane(drf, i, p[i])
+        if dp is not None:  # another datum face across this direction (a seat, a flange face)
+            dist, letter = dp
+            word = ("below" if dist < 0 else "above") if i == 2 else "from"
+            v = _snap(abs(dist))
+            out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} {word} datum {letter}", round(v, 4),
+                              feature_ids=ids, match_kind="location", reasons=[reason]))
+            return
         v = _snap(p[i] - lo[i])
-        out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} from the {ax[i]} min face", round(v, 4),
+        out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} from the {_MIN_FACE[ax[i]]}", round(v, 4),
                           feature_ids=ids, match_kind="location", reasons=[reason]))
 
     ids = [f.id for f in fs]
@@ -1212,9 +1243,21 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
                                   f"{ax[plane[0]]} axis, {n}X {360.0 / n:g} deg apart", start, unit="deg",
                                   default_kind="angle", feature_ids=gids, match_kind="angle", reasons=[reason]))
             return out
+    # coaxial like features (a clevis's pin bores through both lugs) share one location:
+    # one row per direction for the set, never a copy per lug
+    sets: list[list[Feature]] = []
     for f in fs:
+        q = tuple(_xyz(f.location)[i] for i in plane)
+        hit = next((s for s in sets if math.dist(q, tuple(_xyz(s[0].location)[i] for i in plane)) < 0.01), None)
+        if hit is not None:
+            hit.append(f)
+        else:
+            sets.append([f])
+    for s in sets:
+        f = s[0]
+        what = f"{f.id} {_label(f)}" if len(s) == 1 else f"{f.id}..{s[-1].id} {len(s)}X {_label(f)} (coaxial)"
         for i in plane:
-            loc_row(f, _xyz(f.location), i, f"{f.id} {_label(f)}", [f.id])
+            loc_row(f, _xyz(f.location), i, what, [g.id for g in s])
     return out
 
 
@@ -1589,7 +1632,7 @@ def _unit_drafts(fs: list[Feature], geo: PartGeometry, csk: set[str], drf: _DRF)
         i = _turn_axis(geo)
         lo = _xyz(geo.bbox.min)[i]
         start = _snap(_xyz(f0.location)[i] - (_p(f0, "length") or 0) / 2 - lo)
-        out.append(_Draft(f0, "position", f"{head} flat position {'XYZ'[i]} {start:.2f} from the {'XYZ'[i]} min face",
+        out.append(_Draft(f0, "position", f"{head} flat position {'XYZ'[i]} {start:.2f} from the left end face",
                           round(start, 4), feature_ids=ids, match_kind="location"))
     return out
 
@@ -2004,8 +2047,10 @@ def engineer_label(c: Characteristic, datums: list[Datum], geo: PartGeometry) ->
         return f"position {v:g} from {where}"
 
     d = re.sub(r"\bposition ([XYZ]) (-?[\d.]+) from the \1 min face", lambda m: from_face(m).strip(), d)
-    d = re.sub(r"\bposition [XYZ] (-?[\d.]+) from datum ([A-Z])\b",
-               lambda m: f"position {float(m.group(1)):g} from datum {m.group(2)}", d)
+    d = re.sub(r"\bposition [XYZ] (-?[\d.]+) (from|below|above) datum ([A-Z])\b",
+               lambda m: f"position {float(m.group(1)):g} {m.group(2)} datum {m.group(3)}", d)
+    d = re.sub(r"\bposition [XYZ] (-?[\d.]+) from the (left end face|front face|bottom face)",
+               lambda m: f"position {float(m.group(1)):g} from the {m.group(2)}", d)
     d = re.sub(r"\bpitch ([XYZ]) ([\d.]+)", lambda m: f"pitch {float(m.group(2)):g} ({_DIRECTION[m.group(1)]})", d)
     d = re.sub(r"\bdeg from the [XYZ] axis\b", "deg from the horizontal centre line", d)
     d = d.replace("first of field", "pattern, first hole").replace("field centre", "pattern centre")

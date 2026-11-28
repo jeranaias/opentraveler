@@ -267,6 +267,7 @@ def test_reviewer_labels_are_engineer_grade(tmp_path, name):
         assert lab, c.description
         assert not re.search(r"\bF\d{3}\b", lab), lab
         assert "first of field" not in lab and "min face" not in lab, lab
+        assert "min face" not in c.description, c.description  # the drafting text names real faces too
         assert not re.search(r"\b(?:pitch|position) [XYZ]\b", lab), lab
         assert re.search(r"\d", lab), lab
         assert not re.search(r"\b(\w{3,}) \1\b", lab, re.I), lab
@@ -276,15 +277,16 @@ def test_reviewer_labels_are_engineer_grade(tmp_path, name):
 
 def test_heatsink_locations_from_the_body_datum_face(tmp_path):
     """Lugs stand out of the heatsink body: locations start at the body face (datum C,
-    x -40) the drawing's ordinates start at, not the lug tip; lug holes are placed by the
-    lug's full round, not by a row from the lug tip."""
+    x -40) the drawing's ordinates start at, not the lug tip; the lug holes beyond that
+    face are located from it too (never from the lug tip as a model min face)."""
     _, geo, plan = _plan_only("heatsink_block", tmp_path)
-    pocket = next(c for c in plan.characteristics if c.feature_id == "F009" and "position X" in c.description)
+    pocket = next(c for c in plan.characteristics if c.kind == "position" and "pocket position X" in c.description)
     assert pocket.nominal == 40.0 and "from datum C" in pocket.description, pocket.description
     assert "from datum C" in (pocket.label or "") and "min face" not in (pocket.label or "")
-    lug = {"F001", "F002", "F003", "F004"}
-    assert not [c for c in plan.characteristics if set(c.feature_ids or [c.feature_id]) & lug
-                and "position X" in c.description], "lug hole X row"
+    lug = {f.id for f in geo.features if f.kind.value == "through_hole" and abs(abs(f.location.x) - 46.0) < 0.01}
+    rows = [c for c in plan.characteristics if set(c.feature_ids or [c.feature_id]) & lug
+            and "position X" in c.description]
+    assert lug and all("datum C" in c.description and c.nominal == 6.0 for c in rows), [c.description for c in rows]
 
 
 def test_enclosure_square_pattern_is_located_at_its_centre(tmp_path):
@@ -326,3 +328,18 @@ def test_quad_motor_pattern_by_pcd_and_angle(tmp_path):
     assert all("horizontal centre line" in lab and "PCD" in lab for _, lab in angles), angles
     pcds = sorted(c.nominal for c in on if c.kind == "position" and c.nominal in (16.0, 19.0))
     assert pcds == [16.0, 19.0], [c.label for c in on]
+
+
+def test_quad_tube_bore_is_located_from_its_datum_faces(tmp_path):
+    """The 16 H8 tube bore: its location rows name the datum faces across them (the
+    motor seat above it, the clamp block face beside it), never a model min face."""
+    _, geo, plan = _plan_only("quad_motor_mount", tmp_path)
+    bore = next(f for f in geo.features if f.kind.value == "through_hole" and f.params.get("diameter") == 16.0)
+    seat = next(d for d in plan.datums if "seat" in d.note.lower())
+    rows = [c for c in plan.characteristics if c.feature_id == bore.id and c.kind == "position" and c.nominal]
+    assert rows, [c.description for c in plan.characteristics if c.feature_id == bore.id]
+    z = next(c for c in rows if f"below datum {seat.letter}" in c.description)
+    assert z.nominal == pytest.approx(abs(bore.location.z - seat.origin.z), abs=0.01)
+    assert f"below datum {seat.letter}" in z.label
+    for c in rows:
+        assert "min face" not in c.description and "datum" in c.description, c.description

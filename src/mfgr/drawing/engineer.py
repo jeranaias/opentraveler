@@ -91,7 +91,10 @@ def _crowd(b: Builder, vname: str, side: str) -> int:
     return sum(1 for a in b.anns if a.view == vname and a.kind == "linear" and a.side == side)
 
 
-_FROM_MIN = re.compile(r"\bposition ([XYZ]) (\d+(?:\.\d+)?) from the \1 min face", re.I)
+# the plan names the part's min face along X / Y / Z as a shop does (left end, front,
+# bottom face); older plans said "the X min face"
+_FROM_MIN = re.compile(r"\bposition ([XYZ]) (\d+(?:\.\d+)?) from the (?:\1 min face|left end face|front face"
+                       r"|bottom face)", re.I)
 
 
 def _from_min_face(b: Builder, c, names: list[str]) -> Ann | None:
