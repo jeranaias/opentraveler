@@ -417,8 +417,20 @@ class Gdt:
         by_letter = {d.letter: d for d in self.datums}
         review = self.b.__dict__.setdefault("review_text", {})
         for c in self.chars:
-            if c in self.placed or c.kind not in ("position", "profile") or abs(c.nominal) > 1e-9 \
-                    or not c.datum_refs:
+            if c in self.placed or c.kind not in ("position", "profile") or abs(c.nominal) > 1e-9:
+                continue
+            if not c.datum_refs:
+                if c.kind == "profile" and "outline profile" in c.description and _flagged(c):
+                    # an outline to the model with no confirmed datums: a flagged review note
+                    # naming the callout, never a tolerance an inspector would measure to
+                    fids = set(c.feature_ids or ([c.feature_id] if c.feature_id else []))
+                    own = self._feature_callout(fids) if fids else None
+                    if own is not None and own.lines:
+                        name = re.sub(r"\s*\([^()]*\)", "", own.text_lines()[0]).strip()
+                        review[c.id] = f"{name}: OUTLINE TOLERANCE TO THE MODEL AND DATUMS ARE A DRAFT, " \
+                                       "ENGINEER TO CONFIRM"
+                        self.reasons.append(f"{c.id} '{c.description}': the plan flags it ({_flagged(c)[0]}); "
+                                            "shown as a review note until the engineer confirms the datums")
                 continue
             sym = SYM["profile"] if "outline profile" in c.description else SYM["position"]
             tol = c.plus + c.minus
