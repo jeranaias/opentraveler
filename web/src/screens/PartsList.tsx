@@ -215,7 +215,7 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
       <div className="cards" ref={grid}>
         {!shown && !err && Array.from({ length: 8 }, (_, i) => <SkeletonCard key={i} i={i} />)}
         {shown?.map((r, i) => <PartCard key={r.id} r={r} i={i} />)}
-        {shown && (
+        {shown && (shown.length > 0 || !rows?.length) && (
           <button className="pcard drop-card" onClick={() => setUpload({ file: null })}>
             <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 19V8M9 12.5L14 7.5l5 5M6 22h16" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
             <span>Drop a STEP file anywhere on this page, or click to upload</span>
@@ -223,7 +223,12 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
           </button>
         )}
       </div>
-      {shown && shown.length === 0 && rows && rows.length > 0 && <div className="empty">No drafts match.</div>}
+      {shown && shown.length === 0 && rows && rows.length > 0 && (
+        <div className="empty">
+          No drafts match{q.trim() ? <> “{q.trim()}”</> : ""}{filter !== "all" ? " in this view" : ""}.{" "}
+          <button className="btn small" onClick={() => { setQ(""); setFilter("all"); }}>Show all drafts</button>
+        </div>
+      )}
       {upload && <UploadDialog initialFile={upload.file} onClose={() => setUpload(null)} onUploaded={onUploaded} />}
     </div>
   );

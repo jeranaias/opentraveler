@@ -2,6 +2,14 @@ import { useState } from "react";
 import type { Draft } from "../types";
 import { ANSWER_FIELDS, questionField, type AnswerField } from "../flags";
 
+const PLACEHOLDER: Record<AnswerField, string> = {
+  material: "Material as the shop names it, e.g. AL6061-T6",
+  quantity: "Lot size, pcs",
+  finish: "Finish as routed, e.g. Clear anodize",
+  description: "Part description",
+  revision: "Revision letter",
+};
+
 type OnAnswer = (field: AnswerField, value: string | number) => Promise<unknown>;
 
 function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean }) {
@@ -24,7 +32,7 @@ function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean }) {
           {ANSWER_FIELDS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
         </select>
         <input value={v} onChange={(e) => setV(e.target.value)} disabled={busy || props.locked}
-          placeholder={isQty ? "pcs" : "Answer"} inputMode={isQty ? "numeric" : undefined}
+          placeholder={PLACEHOLDER[field]} inputMode={isQty ? "numeric" : undefined}
           onKeyDown={(e) => { if (e.key === "Escape") (e.target as HTMLInputElement).blur(); e.stopPropagation(); }} />
         <button className="btn primary" disabled={busy || !valid || props.locked}>{busy ? "Re-drafting…" : "Save"}</button>
       </form>

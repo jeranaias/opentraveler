@@ -97,12 +97,12 @@ export function App() {
           ) : (
             <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.4" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M7 1.6a5.4 5.4 0 0 1 0 10.8z" fill="currentColor" /></svg>
           )}
-          <span>{theme === "system" ? "Auto" : theme === "light" ? "Light" : "Dark"}</span>
+          <span className="theme-l">{theme === "system" ? "Auto" : theme === "light" ? "Light" : "Dark"}</span>
         </button>
         {local ? (
           <label className="who" title={me?.label ?? "Local mode: no sign-in. Every action is recorded under the name you type."}>
             <span className="mode">Local mode</span>
-            Name
+            <span className="who-l">Name</span>
             <input value={reviewer} onChange={(e) => saveReviewer(e.target.value)}
               onBlur={(e) => { if (!e.target.value.trim()) saveReviewer("engineer"); }}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur(); }} />

@@ -416,7 +416,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
     if (t === "inspection") return { n: flags.chars || draft.inspection.characteristics.length, warn: flags.chars > 0 };
     if (t === "questions") return flags.questions ? { n: flags.questions, warn: true } : null;
     if (t === "drawing") return flags.drawing ? { n: 1, warn: true } : null;
-    if (t === "history") return { n: draft.edits.length, warn: false };
+    if (t === "history") return draft.edits.length ? { n: draft.edits.length, warn: false } : null;
     return null;
   };
 
@@ -452,7 +452,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
             <span className="n">{merges.length}</span> to merge
           </button>
         )}
-        <button className="btn ghost" title="Keyboard shortcuts (?)" onClick={() => setDialog("keys")}><kbd>?</kbd></button>
+        <button className="btn ghost kbd-help" title="Keyboard shortcuts (?)" onClick={() => setDialog("keys")}><kbd>?</kbd></button>
         {(draft.status === "drafted" || draft.status === "in_review") && (
           <>
             {flaggedReal > 0 && (

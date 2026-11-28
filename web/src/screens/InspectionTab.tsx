@@ -14,7 +14,7 @@ export const charKey = (c: Characteristic) => `char:${c.id}`;
 export type CharFilter = "all" | "decide" | "general";
 
 const SOURCE_LABEL: Record<string, string> = {
-  pmi: "PMI", drawing: "print", engineer: "engineer", general: "general tol.", default: "default",
+  pmi: "PMI", drawing: "print", engineer: "engineer", general: "general", default: "default",
 };
 
 /** Tolerance zone: band from −minus to +plus around the nominal tick; tighter zones read warmer. */
@@ -92,11 +92,7 @@ export function InspectionTab(props: {
               <span className="num faint">{c.id}</span>
               {f && <span className="kind" style={{ ["--c" as string]: kindColor(f.kind) }}><i />{f.id} {KIND_LABEL[f.kind]}</span>}
               {!f && <span className="faint">whole part</span>}
-              {c.source && c.source !== "default" && (
-                <span className={`src-tag ${c.source}`} title={c.source === "general" ? "Tolerance from the general tolerance block: covered by one draft confirmation" : `Tolerance from ${SOURCE_LABEL[c.source]}`}>
-                  {SOURCE_LABEL[c.source]}
-                </span>
-              )}
+
             </div>
           </div>
         );
@@ -105,7 +101,16 @@ export function InspectionTab(props: {
     },
     {
       id: "zone", header: "Zone", width: 74, title: "Tolerance zone around nominal (scaled per row)", get: () => null,
-      render: (c) => <TolZone plus={c.plus} minus={c.minus} />,
+      render: (c) => (
+        <span className="zonecell">
+          <TolZone plus={c.plus} minus={c.minus} />
+          {c.source && c.source !== "default" && (
+            <span className={`src-tag ${c.source}`} title={c.source === "general" ? "Tolerance from the general tolerance block: covered by one draft confirmation" : `Tolerance from ${SOURCE_LABEL[c.source]}`}>
+              {SOURCE_LABEL[c.source]}
+            </span>
+          )}
+        </span>
+      ),
     },
     {
       id: "nominal", header: "Nominal", unit: "mm", align: "r", width: 86, get: (c) => c.nominal,

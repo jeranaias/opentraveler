@@ -48,7 +48,7 @@ export function HistoryTab(props: { draft: Draft }) {
     <div className="tabbody">
       {err && <div className="warn-box" style={{ margin: 10 }}>Audit trail unavailable ({err}); showing draft edits.</div>}
       <table className="grid">
-        <colgroup><col style={{ width: 118 }} /><col style={{ width: 104 }} /><col style={{ width: 104 }} /><col style={{ width: "26%" }} /><col /><col style={{ width: "22%" }} /></colgroup>
+        <colgroup><col style={{ width: 112 }} /><col style={{ width: 96 }} /><col style={{ width: 96 }} /><col style={{ width: "18%" }} /><col /><col style={{ width: "18%" }} /></colgroup>
         <thead>
           <tr><th>Time</th><th>By</th><th>Action</th><th>Field</th><th>Change</th><th>Reason</th></tr>
         </thead>
@@ -62,7 +62,7 @@ export function HistoryTab(props: { draft: Draft }) {
               </td>
               <td>{e.action}</td>
               <td className="num" style={{ wordBreak: "break-all" }}>{e.field ?? "—"}</td>
-              <td>
+              <td style={{ overflowWrap: "anywhere" }}>
                 {e.old != null && <><span className="num diff-old">{show(e.old)}</span>{" → "}</>}
                 {e.new != null && <span className={`num${e.old != null ? " diff-new" : ""}`}>{show(e.new)}</span>}
                 {e.detail != null && <span className="muted"> {show(e.detail)}</span>}

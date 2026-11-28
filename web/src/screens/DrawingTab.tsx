@@ -300,7 +300,7 @@ export function DrawingTab(props: {
         <span>Sheet {d.sheet}</span>
         <span>Views: {d.views.join(", ")}</span>
         <span>{d.dimensions.filter((x) => x.balloon != null).length} balloons</span>
-        <span>{failedChecks.length ? `Checks failed: ${failedChecks.join(", ")}` : "All drawing checks passed"}</span>
+        <span>{failedChecks.length ? `Checks failed: ${failedChecks.map((k) => k.replace(/_/g, " ")).join(", ")}` : "All drawing checks passed"}</span>
         <span style={{ marginLeft: "auto" }}>
           {!MOCK && [d.pdf_path, d.dxf_path, d.svg_path].filter(Boolean).map((p) => (
             <a key={p} style={{ marginLeft: 10 }} href={`${(import.meta.env.VITE_API_BASE as string | undefined) ?? "/api"}/files/${encodeURIComponent(draft.id)}/${encodeURIComponent(fileName(p))}`} target="_blank" rel="noreferrer">
