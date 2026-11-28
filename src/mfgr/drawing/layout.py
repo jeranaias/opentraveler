@@ -389,7 +389,8 @@ class Layout:
             p1 = v.s(cx + (rr - 2.0) * math.cos(t1), cy + (rr - 2.0) * math.sin(t1))
             return out + [(p0[0], p0[1], p1[0], p1[1])]
 
-        for rf in (1.0, 0.85, 1.15, 0.7, 0.55):
+        bw = text_width(s, TS) + 2 * BALLOON_R + 2.0 if ann is not None and ann.char_ids else 0.0
+        for rf in (1.0, 0.85, 1.15, 0.7, 0.55, 1.5, 2.0, 2.6, 3.3):
             ra = r * rf * v.scale
             mine = own_lines(r * rf)
             for tf in (0.5, 0.4, 0.6, 0.3, 0.7):
@@ -400,6 +401,12 @@ class Layout:
                     tb = rect_inflate(t.bbox(), 0.5)
                     if any(seg_hits_rect(*sg, tb) for sg in mine):
                         continue
+                    if not self.free(tb, pad=0.4):
+                        continue  # another dimension's text or balloon already there
+                    if bw and not self.free((tb[2], tb[1] - 1.0, tb[2] + bw - text_width(s, TS), tb[3] + 1.0),
+                                            pad=0.3) and not self.free(
+                            (tb[0] - bw + text_width(s, TS), tb[1] - 1.0, tb[0], tb[3] + 1.0), pad=0.3):
+                        continue  # no room beside it for its balloon
                     if self._text_clear_of_view(v, t.bbox(), rings_s):
                         choice = (r * rf, t)
                         break
