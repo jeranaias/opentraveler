@@ -320,7 +320,52 @@ class Draft(BaseModel):
     status: DraftStatus = DraftStatus.drafted
     approved_by: str | None = None
     approved_at: str | None = None
+    approval_sha256: str | None = None  # approval_hash() of the content the approver signed
     edits: list[dict] = Field(default_factory=list)  # every reviewer edit, kept as training data
+
+
+APPROVAL_FIELDS = {"status", "approved_by", "approved_at", "approval_sha256", "edits"}
+
+
+def approval_hash(draft: Draft) -> str:
+    """sha256 of what an approver signs: the whole draft except status, approval and edit log."""
+    import hashlib
+    import json
+
+    body = draft.model_dump(mode="json", exclude=APPROVAL_FIELDS)
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def approver_problem(name: str | None) -> str | None:
+    """Why ``name`` cannot sign an approval (None == it can): it must name a person, not a
+    script or a path."""
+    who = (name or "").strip()
+    if not who:
+        return "no named approver"
+    if "/" in who or "\\" in who or who.lower().endswith(".py"):
+        return f"approver {who!r} is a script or path, not a person"
+    return None
+
+
+def approval_problems(draft: Draft) -> list[str]:
+    """Why ``draft`` does not carry a real approval (empty == it does): a named approver, an
+    approval time, and a signed hash that still matches the content. Every release path
+    refuses a draft with problems here, whatever the backend."""
+    from datetime import datetime
+
+    out: list[str] = []
+    bad = approver_problem(draft.approved_by)
+    if bad:
+        out.append(bad)
+    try:
+        datetime.fromisoformat(str(draft.approved_at or "").replace("Z", "+00:00"))
+    except ValueError:
+        out.append("no approval time")
+    if not draft.approval_sha256:
+        out.append("no signed content hash")
+    elif draft.approval_sha256 != approval_hash(draft):
+        out.append("content changed after it was approved (signed hash does not match); approve again")
+    return out
 
 
 class ReleaseResult(BaseModel):

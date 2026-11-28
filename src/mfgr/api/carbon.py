@@ -22,7 +22,8 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from mfgr.carbon.base import CarbonBackend
-from mfgr.model import Characteristic, Draft, Operation, PartInput, ReleaseResult, ShopConfig
+from mfgr.model import (Characteristic, Draft, Operation, PartInput, ReleaseResult, ShopConfig,
+                         approval_problems)
 
 BACKENDS = ("mock", "db", "http")
 
@@ -106,6 +107,9 @@ def release_fn() -> Callable[[Draft, CarbonBackend], ReleaseResult]:
 def basic_release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None) -> ReleaseResult:
     """The release order from ``mfgr.carbon.base``: shop, item, draft method, operations,
     inspection plan, activate last, then read back."""
+    problems = approval_problems(draft)
+    if problems:  # no write without a real approval, on any backend
+        return ReleaseResult(draft_id=draft.id, ok=False, error="approval: " + "; ".join(problems))
     calls = 0
     try:
         if shop is None:

@@ -4,9 +4,18 @@ from __future__ import annotations
 
 import random
 
-from mfgr.model import (BBox, Characteristic, Confidence, Draft, Drawing, Feature, FeatureKind, InspectionPlan,
-                        Material, Operation, PartGeometry, PartInput, Routing, SamplingRule, ShopConfig,
-                        StockKind, Vec3, WorkCenter)
+from mfgr.model import (BBox, Characteristic, Confidence, Draft, DraftStatus, Drawing, Feature, FeatureKind,
+                        InspectionPlan, Material, Operation, PartGeometry, PartInput, Routing, SamplingRule,
+                        ShopConfig, StockKind, Vec3, WorkCenter, approval_hash)
+
+TEST_APPROVER = "Test Approver"
+
+
+def signed(d: Draft, by: str = TEST_APPROVER, at: str = "2026-11-28T12:00:00Z") -> Draft:
+    """``d`` as a named test approver signed it (approver, time, content hash). Tests call this
+    again after changing a signed draft, as an approver would have to."""
+    d = d.model_copy(update={"status": DraftStatus.approved, "approved_by": by, "approved_at": at})
+    return d.model_copy(update={"approval_sha256": approval_hash(d)})
 
 # (our id, name, process id, process name, kind)
 _WCS = [
@@ -60,8 +69,9 @@ _CHARS = [
 
 
 def draft(part_number: str = "TP-1001", revision: str = "A", *, n_ops: int = 6, n_chars: int = 5,
-          variant: int = 0, draft_id: str | None = None) -> Draft:
-    """A complete draft. ``variant`` perturbs times and tolerances so re-releases have something to change."""
+          variant: int = 0, draft_id: str | None = None, approved: bool = True) -> Draft:
+    """A complete draft, signed by a named test approver unless ``approved=False``. ``variant``
+    perturbs times and tolerances so re-releases have something to change."""
     rng = random.Random(f"{part_number}/{revision}/{variant}")
     ops = []
     for i, (wc, proc, desc, setup, run, mach) in enumerate(_OPS[:n_ops]):
@@ -81,7 +91,7 @@ def draft(part_number: str = "TP-1001", revision: str = "A", *, n_ops: int = 6, 
         volume_mm3=100000, surface_area_mm2=25000, face_count=40, is_rotational=False, is_sheet_metal=False,
         stock=StockKind.plate, stock_size_mm=(125, 65, 25), removed_volume_mm3=103125,
         features=[Feature(id="F001", kind=FeatureKind.through_hole, params={"diameter": 10, "depth": 20})])
-    return Draft(
+    d = Draft(
         id=draft_id or f"d-{part_number}-{revision}",
         part=PartInput(part_number=part_number, revision=revision, description=f"Bracket {part_number}",
                        material="AL6061", quantity=25, step_path=f"{part_number}.step"),
@@ -91,3 +101,4 @@ def draft(part_number: str = "TP-1001", revision: str = "A", *, n_ops: int = 6, 
         drawing=Drawing(part_number=part_number, revision=revision, views=["front", "top", "iso"], dimensions=[],
                         svg_path="d.svg", pdf_path="d.pdf", dxf_path="d.dxf", confidence=_conf()),
     )
+    return signed(d) if approved else d

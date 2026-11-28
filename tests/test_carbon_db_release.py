@@ -20,7 +20,7 @@ import pytest
 
 from mfgr.carbon.mapping import OutsideProcess, approval_record
 from mfgr.model import (
-    BBox, Characteristic, Confidence, Draft, DraftStatus, Drawing, InspectionPlan, Material,
+    approval_hash, BBox, Characteristic, Confidence, Draft, DraftStatus, Drawing, InspectionPlan, Material,
     Operation, PartGeometry, PartInput, Routing, SamplingRule, ShopConfig, StockKind, Vec3, WorkCenter,
 )
 
@@ -81,7 +81,22 @@ def backend():
                                             unit_cost=4.5)},
     })
     yield b
-    b.close()
+    try:
+        if os.environ.get("MFGR_CARBON_KEEP_TEST_RECORDS", "").strip() not in ("1", "true", "yes"):
+            done, notes = _cleanup_module().cleanup(b, f"TB-{RUN}-")  # this run's parts, then the test shop
+            print(f"\ncarbon test records removed: {done}" + "".join(f"\n  {n}" for n in notes))
+    finally:
+        b.close()
+
+
+def _cleanup_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "cleanup_test_records", ROOT / "testbench" / "carbon" / "cleanup_test_records.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 MATERIAL_ITEM = "TB-AL6061-PLATE"
@@ -184,11 +199,16 @@ def make_draft(pn: str, ops=ROUTING_A, chars=CHARS_A, rev="A") -> Draft:
                        removed_volume_mm3=85000.0, features=[])
     drawing = Drawing(part_number=pn, revision=rev, views=["front", "top"], dimensions=[],
                       svg_path="d.svg", pdf_path="d.pdf", dxf_path="d.dxf", confidence=CONF)
-    return Draft(id=f"draft-{pn}", part=part, geometry=geo,
+    return _signed(Draft(id=f"draft-{pn}", part=part, geometry=geo,
                  routing=Routing(part_number=pn, revision=rev, operations=list(ops)),
                  inspection=InspectionPlan(part_number=pn, revision=rev, characteristics=list(chars)),
-                 drawing=drawing, status=DraftStatus.approved, approved_by="test engineer",
-                 approved_at="2026-11-27T12:00:00Z")
+                 drawing=drawing, status=DraftStatus.approved, approved_by="Test Engineer",
+                 approved_at="2026-11-27T12:00:00Z"))
+
+
+def _signed(d: Draft) -> Draft:
+    """``d`` with its approval hash signed over its current content (a named test approver)."""
+    return d.model_copy(update={"approval_sha256": approval_hash(d)})
 
 
 # ---------- row counting straight from Carbon's tables ----------
@@ -250,7 +270,7 @@ def test_release_creates_active_records_and_empty_diff(backend):
     assert line["mfgr"]["size_mm"] == [110.0, 60.0, 25.0]
     # Who approved which content, on the Carbon make-method version.
     assert rb["approval"] == approval_record(make_draft(f"TB-{RUN}-001"))
-    assert rb["flags"] == [] and not [w for w in r.warnings if "outside" in w or "stock" in w]
+    assert _not_drawing(rb["flags"]) == [] and not [w for w in r.warnings if "outside" in w or "stock" in w]
     assert [c["id"] for c in rb["characteristics"]] == ["C001", "C002", "C003"]
     # Gauges reuse Carbon's existing gauge types by name, case-insensitively ("Pin Gauge").
     assert [c["gauge"].lower() for c in rb["characteristics"]] == ["caliper", "pin gauge", "cmm"]
@@ -335,6 +355,15 @@ def test_unapproved_draft_is_refused_and_writes_nothing(backend):
     assert not r.ok and r.calls == 0 and "approved" in (r.error or "")
 
 
+def test_script_stamped_approval_is_refused_and_writes_nothing(backend):
+    """The P4 record: a script name as approver and no approval time. Refused before any write."""
+    d = make_draft(f"TB-{RUN}-006").model_copy(update={"approved_by": "testbench/release_hero.py",
+                                                         "approved_at": None})
+    r = _release(d, backend)
+    assert not r.ok and r.calls == 0
+    assert "not a person" in (r.error or "") and "no approval time" in (r.error or "")
+
+
 def test_100_releases(backend):
     """100 releases: new parts, identical re-releases and routing flips. Every one must read back exactly."""
     passed, failures = 0, []
@@ -361,6 +390,7 @@ def test_100_releases(backend):
     # One machine-readable line; docs/status/carbon_db.json is written from it.
     print("CARBON_DB_100_JSON " + json.dumps({
         "label": "DB test backend",
+        "backend": "DbBackend (pg8000) against Carbon, self-hosted test instance",  # never a host name
         "passed": passed, "total": len(plan), "seconds_total": round(total_s, 2),
         "ms_median": round(1000 * times[len(times) // 2], 1),
         "ms_p95": round(1000 * times[int(len(times) * 0.95) - 1], 1),
@@ -494,18 +524,26 @@ def test_unmapped_stock_and_outside_processing_are_flagged_not_invented(backend)
     r3 = _release(make_draft(pn), backend)
     assert r3.ok, (r3.error, r3.readback_diff)
     rb = backend.read_back(r3.carbon_item_id)
-    assert len(rb["materials"]) == 1 and rb["flags"] == []
+    assert len(rb["materials"]) == 1 and _not_drawing(rb["flags"]) == []
 
 
-def test_documents_attach_to_the_item(backend, tmp_path):
+def _not_drawing(flags: list[str]) -> list[str]:
+    """The flags other than the drawing one (these fixture drawings have no sheet to review)."""
+    return [f for f in flags if not f.startswith("drawing:")]
+
+
+def test_documents_attach_to_the_item(backend, tmp_path, monkeypatch):
+    from mfgr.carbon import mapping as carbon_mapping
+
+    monkeypatch.setattr(carbon_mapping, "drawing_review", lambda d: (True, "drawing checker passed"))
     if not (backend.storage_url and backend.service_key):
         pytest.skip("no Carbon storage URL/key on this machine")
     pdf, step = tmp_path / "d.pdf", tmp_path / "p.step"
     pdf.write_bytes(b"%PDF-1.4\n% test drawing\n")
     step.write_bytes(b"ISO-10303-21;\nHEADER;\nENDSEC;\nEND-ISO-10303-21;\n")
     d = make_draft(f"TB-{RUN}-009")
-    d = d.model_copy(update={"drawing": d.drawing.model_copy(update={"pdf_path": str(pdf)}),
-                             "part": d.part.model_copy(update={"step_path": str(step)})})
+    d = _signed(d.model_copy(update={"drawing": d.drawing.model_copy(update={"pdf_path": str(pdf)}),
+                                     "part": d.part.model_copy(update={"step_path": str(step)})}))
     r = _release(d, backend)
     assert r.ok, (r.error, r.readback_diff)
     docs = backend.read_back(r.carbon_item_id)["documents"]

@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mfgr.carbon.queue import CARBON_TIME_DP, ReleaseQueue, diff_readback, release_via_queue  # noqa: E402
 from mfgr.carbon.release import diff as release_diff  # noqa: E402
-from testbench.carbon_mock.fixtures import draft, shop  # noqa: E402
+from testbench.carbon_mock.fixtures import draft, shop, signed  # noqa: E402
 
 FIELDS = ("setup_min", "run_min_per_part", "machine_min_per_part")
 
@@ -17,7 +17,7 @@ FIELDS = ("setup_min", "run_min_per_part", "machine_min_per_part")
 def _three_dp(d):
     ops = [o.model_copy(update={"setup_min": 12.345, "run_min_per_part": 1.234, "machine_min_per_part": 9.056})
            for o in d.routing.operations]
-    return d.model_copy(update={"routing": d.routing.model_copy(update={"operations": ops})})
+    return signed(d.model_copy(update={"routing": d.routing.model_copy(update={"operations": ops})}))
 
 
 def _carbon_readback(d, dp=CARBON_TIME_DP, bump: float = 0.0):

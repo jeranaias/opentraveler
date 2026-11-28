@@ -44,7 +44,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from mfgr.carbon.base import CarbonBackend
-from mfgr.model import Draft, ReleaseResult, ShopConfig
+from mfgr.model import Draft, ReleaseResult, ShopConfig, approval_problems
 
 STEPS: tuple[str, ...] = (
     "ensure_shop",
@@ -528,6 +528,9 @@ def _full_diff(draft: Draft, readback: dict, out: dict[str, Any], shop: ShopConf
 
 def _execute(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worker_id: str,
              draft: Draft, shop: ShopConfig) -> ReleaseResult:
+    problems = approval_problems(draft)
+    if problems:  # every backend: no write without a real approval
+        raise QueueError("draft has no valid approval: " + "; ".join(problems))
     done = {s["name"]: s for s in queue.steps(release_id)}
     out: dict[str, Any] = {name: s["output"] for name, s in done.items()}
     hook = getattr(backend, "set_release_context", None)

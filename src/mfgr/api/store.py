@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import contextvars
-import hashlib
 import json
 import sqlite3
 import threading
@@ -22,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from mfgr.model import Draft, DraftStatus
+from mfgr.model import Draft, DraftStatus, approval_hash
 
 #: how the current actor was identified; Service sets it around each state change
 ACTING_AUTH: contextvars.ContextVar[dict | None] = contextvars.ContextVar("acting_auth", default=None)
@@ -100,8 +99,7 @@ def now() -> str:
 
 def content_hash(draft: Draft) -> str:
     """Hash of what the approver signed: everything but status/approval/edit log."""
-    body = draft.model_dump(mode="json", exclude={"status", "approved_by", "approved_at", "edits"})
-    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    return approval_hash(draft)
 
 
 def _j(v: Any) -> str | None:
@@ -214,7 +212,7 @@ class Store:
         rev = int(top) + 1
         new_id = f"{meta['root_id']}-r{rev}"
         new = draft.model_copy(update={"id": new_id, "status": DraftStatus.in_review,
-                                       "approved_by": None, "approved_at": None,
+                                       "approved_by": None, "approved_at": None, "approval_sha256": None,
                                        "edits": list(draft.edits)}, deep=True)
         self.insert_draft(new, root_id=meta["root_id"], revision=rev, parent_id=draft.id)
         self.audit(new_id, actor, "new_revision", None, draft.id, new_id)

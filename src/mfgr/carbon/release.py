@@ -28,9 +28,11 @@ from __future__ import annotations
 from typing import Any
 
 from mfgr.carbon.base import CarbonBackend
-from mfgr.carbon.mapping import STOCK_FLAG, CarbonMapping, approval_record, mapping_fingerprint, stock_spec, stock_tag
+from mfgr.carbon import mapping as carbon_mapping
+from mfgr.carbon.mapping import (DRAWING_FLAG, STOCK_FLAG, CarbonMapping, approval_record,
+                                 mapping_fingerprint, stock_spec, stock_tag)
 from mfgr.carbon.queue import CARBON_TIME_DP, diff_readback
-from mfgr.model import Draft, DraftStatus, ReleaseResult, ShopConfig
+from mfgr.model import Draft, DraftStatus, ReleaseResult, ShopConfig, approval_problems
 
 RELEASABLE = {DraftStatus.approved, DraftStatus.releasing, DraftStatus.released}
 
@@ -82,6 +84,13 @@ def _extras_diff(draft: Draft, rb: dict, shop: ShopConfig | None,
         complete = o.get("supplier_process_id") and o.get("lead_time_days") and o.get("unit_cost") is not None
         if not complete and not mine:
             out.append(f"op {o.get('seq')}: outside processing terms incomplete and not flagged")
+    if "approval" in rb and rb.get("approval") is not None:  # the backend writes a release record
+        passed, why = carbon_mapping.drawing_review(draft)
+        flagged = any(f.startswith(DRAWING_FLAG) for f in flags)
+        if passed and flagged:
+            out.append("drawing passed review but the release is flagged as not attaching it")
+        elif not passed and not flagged:
+            out.append(f"drawing not attached and no flag saying why ({why})")
     if documents and rb.get("documents") is not None:
         for name, size in documents.items():
             have = rb["documents"].get(name)
@@ -115,6 +124,7 @@ def preflight(draft: Draft, shop: ShopConfig | None) -> list[str]:
     retry = draft.status == DraftStatus.failed and draft.approved_by
     if draft.status not in RELEASABLE and not retry:
         errs.append(f"draft status is {draft.status.value}; only an approved draft is released")
+    errs += [f"approval: {e}" for e in approval_problems(draft)]
     if draft.routing.questions:
         errs.append("routing has open questions: " + "; ".join(draft.routing.questions))
     if not draft.routing.operations:
