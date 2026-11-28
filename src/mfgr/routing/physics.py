@@ -313,8 +313,24 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             add(f.kind.value + "_rough", max(t_cut, vol / (mrr * factor)))
             add(f.kind.value + "_finish", per * D / (cd.finish_rate_mm2_min * min(dt / EM_REF_DIA, 1.0)))
             tools.add(f"em_{dt:.1f}")
+        elif f.kind == K.step and _p(f, "flat") and _p(f, "across_flats") and _p(f, "shaft_diameter") \
+                and _p(f, "length") and _p(f, "shaft_diameter") > _p(f, "across_flats"):
+            # wrench flats on a shaft: each flat cuts a circular segment off the round,
+            # its chord wide and (dia - across flats) / 2 deep over the flat length
+            L, R, h = _p(f, "length"), _p(f, "shaft_diameter") / 2, _p(f, "across_flats") / 2
+            n_flats = int(_p(f, "count") or 1)
+            W = 2 * math.sqrt(R * R - h * h)
+            seg = R * R * math.acos(h / R) - h * math.sqrt(R * R - h * h)
+            fvol += n_flats * seg * L
+            add("flat_rough", n_flats * seg * L / (mrr * 0.8))
+            add("flat_finish", n_flats * L * W / cd.finish_rate_mm2_min)
+            tools |= {"rough_em", "finish_em"}
         elif f.kind == K.step:
             L, W, D = (_p(f, "length"), _p(f, "width"), _p(f, "depth", "height"))
+            if D is None and _p(f, "boss") and _p(f, "thickness") and axis_extent(geo, f) > _p(f, "thickness"):
+                # a lug left standing at its thickness: the stock above it along the
+                # axis is what the step removes
+                D = axis_extent(geo, f) - _p(f, "thickness")
             if None in (L, W, D):
                 notes.append(f"{f.id} step: the model gives no full length/width/height, so its cut time is "
                              f"understated: check the cycle time for {f.id}")
