@@ -21,6 +21,7 @@ import type {
 } from "./types";
 import { countFlags, type AnswerField } from "./flags";
 import { openDecisions } from "./decide";
+import { guardApproverName } from "./names";
 
 export interface UploadFields {
   file: File;
@@ -246,6 +247,7 @@ const http: Api = {
     return isDraft(b) ? b : this.getDraft(id);
   },
   async approve(id, accept, reason, withoutDrawing) {
+    guardApproverName();
     const b = await req(`/drafts/${enc(id)}/approve`, json("POST", {
       accept, ...(reason ? { reason } : {}), ...(withoutDrawing ? { without_drawing: true } : {}) }));
     return isDraft(b) ? b : this.getDraft(id);

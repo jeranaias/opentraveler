@@ -1,0 +1,219 @@
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { MOCK } from "../api";
+import { fmtTime } from "../format";
+import { opsApi } from "../ops/opsApi";
+import type { ConnTest, ConnectionStatus, MappingCheck, People, PersonRow } from "../ops/types";
+import "../ops/ops.css";
+
+const BACKEND_LABEL: Record<string, string> = {
+  http: "Carbon API", db: "Carbon database (test instance)", mock: "Mock (in-memory, no Carbon)",
+};
+
+function Row(props: { k: string; children: ReactNode }) {
+  return <><dt>{props.k}</dt><dd>{props.children}</dd></>;
+}
+
+function SetChip(props: { on: boolean; yes?: string; no?: string }) {
+  return props.on
+    ? <span className="chip ok"><span className="dot" />{props.yes ?? "Set"}</span>
+    : <span className="chip neutral">{props.no ?? "Not set"}</span>;
+}
+
+function TestLine(props: { t: ConnTest | null; busy: boolean }) {
+  const { t } = props;
+  if (props.busy) return <span className="muted">Testing…</span>;
+  if (!t) return <span className="faint">Not tested since the server started.</span>;
+  return (
+    <span className={t.ok ? "ops-ok" : t.mock ? "warn-text" : "ops-bad"}>
+      {t.ok ? "Connected" : t.mock ? "Not a Carbon" : "Failed"}
+      <span className="muted"> · {t.message ?? t.error}</span>
+      <span className="faint num"> · {fmtTime(t.at)}</span>
+    </span>
+  );
+}
+
+function MappingTable(props: { m: MappingCheck }) {
+  const { m } = props;
+  if (!m.ok) return <div className="warn-box">{m.error}</div>;
+  const wcUnmapped = m.unmapped?.work_centers.length ?? 0;
+  const matUnmapped = m.unmapped?.materials.length ?? 0;
+  return (
+    <div className="map-check">
+      <p className="muted">
+        Shop <b>{m.shop}</b> against {m.mapping.file_set ? <>the mapping file <span className="num">{m.mapping.file}</span></> : "no mapping file (MFGR_CARBON_MAPPING is not set)"}.
+        {" "}{wcUnmapped + matUnmapped === 0 ? "Everything is mapped." : `${wcUnmapped} work center(s) and ${matUnmapped} material(s) are unmapped.`}
+        {m.carbon_note && <span className="faint"> {m.carbon_note}.</span>}
+        {" "}<a href="#/shop">Edit the shop</a>
+      </p>
+      <table className="grid compact">
+        <thead><tr><th>Work center</th><th>Kind</th><th>Carbon id</th><th>In Carbon</th></tr></thead>
+        <tbody>
+          {m.work_centers.map((w) => (
+            <tr key={w.id} className={w.mapped ? "" : "flagged"}>
+              <td><span className="num">{w.id}</span> <span className="muted">{w.name}</span></td>
+              <td className="muted">{w.kind}{w.mapped_by === "outside" && <span className="faint"> (supplier process)</span>}</td>
+              <td>{w.carbon_id ? <span className="num">{w.carbon_id}</span> : <span className="warn-text">unmapped</span>}</td>
+              <td>{w.in_carbon == null ? <span className="faint">not checked</span> : w.in_carbon ? <span className="ops-ok">yes</span> : <span className="ops-bad">missing</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <table className="grid compact">
+        <thead><tr><th>Material</th><th>Carbon material item</th></tr></thead>
+        <tbody>
+          {m.materials.map((x) => (
+            <tr key={x.code} className={x.mapped ? "" : "flagged"}>
+              <td><span className="num">{x.code}</span> <span className="muted">{x.name}</span></td>
+              <td>{x.carbon_id ? <span className="num">{x.carbon_id}</span> : <span className="warn-text">unmapped: no stock line is written</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Connections() {
+  const [s, setS] = useState<ConnectionStatus | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [test, setTest] = useState<ConnTest | null>(null);
+  const [busy, setBusy] = useState<"" | "test" | "map">("");
+  const [map, setMap] = useState<MappingCheck | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try { const st = await opsApi.connection(); setS(st); setTest(st.last_test); }
+      catch (e) { setErr(String((e as Error).message ?? e)); }
+    })();
+  }, []);
+
+  const run = async (what: "test" | "map") => {
+    setBusy(what);
+    try {
+      if (what === "test") setTest(await opsApi.testConnection());
+      else setMap(await opsApi.checkMapping());
+    } catch (e) {
+      const msg = String((e as Error).message ?? e);
+      if (what === "test") setTest({ at: new Date().toISOString(), ok: false, backend: s?.carbon.backend ?? "", instance: null, error: msg });
+      else setErr(msg);
+    } finally { setBusy(""); }
+  };
+
+  if (err && !s) return <div className="err-box">Could not load the connection: {err}</div>;
+  if (!s) return <div className="empty">Loading…</div>;
+  const c = s.carbon;
+  return (
+    <>
+      <section className="card ops-card">
+        <header>
+          <h2>Carbon ERP</h2>
+          <span className="spacer" />
+          <TestLine t={test} busy={busy === "test"} />
+        </header>
+        <dl className="kv">
+          <Row k="Backend">{BACKEND_LABEL[c.backend] ?? c.backend} <span className="faint num">CARBON_BACKEND={c.backend}</span></Row>
+          {c.backend !== "mock" && <Row k="Instance">{c.instance ? <span className="num">{c.instance}</span> : <span className="warn-text">not set</span>}<span className="faint"> (credentials removed)</span></Row>}
+          {c.backend === "http" && <Row k="API key"><SetChip on={c.api_key_set} /> <span className="faint">never shown</span></Row>}
+          {c.backend === "db" && <Row k="Database URL"><SetChip on={c.db_url_set} /> <span className="faint">never shown</span></Row>}
+          <Row k="Links to Carbon">{c.app_url ? <span className="num">{c.app_url}</span> : <span className="faint">off (set CARBON_APP_URL for links from the Releases page)</span>}</Row>
+          <Row k="Mapping file">{c.mapping.file_set ? <span className="num">{c.mapping.file}</span> : <span className="faint">not set (MFGR_CARBON_MAPPING)</span>}</Row>
+        </dl>
+        {c.is_mock && (
+          <div className="warn-box">
+            {MOCK ? "Sample data: no server, so no Carbon connection." : "Releases go to an in-memory mock, not a Carbon. Set CARBON_BACKEND=http, CARBON_API_URL and CARBON_API_KEY in the server's environment and restart it."}
+          </div>
+        )}
+        <div className="ops-actions">
+          <button className="btn" disabled={!!busy} onClick={() => void run("test")} title="A read-only call: lists Carbon's work centers. Nothing is written.">Test connection</button>
+          <button className="btn" disabled={!!busy} onClick={() => void run("map")} title="Shop work centers and materials with the Carbon record each maps to">{busy === "map" ? "Checking…" : "Check mapping"}</button>
+          <span className="spacer" />
+          <span className="faint ops-env">Set on the server ({c.env.join(", ")}); the browser cannot change them.</span>
+        </div>
+        {map && <MappingTable m={map} />}
+      </section>
+      <section className="card ops-card disabled" aria-disabled="true">
+        <header><h2>Onshape</h2><span className="spacer" /><span className="chip neutral">Planned</span></header>
+        <p className="muted">{s.onshape.note}. Not available yet.</p>
+      </section>
+    </>
+  );
+}
+
+function PeopleTable(props: { rows: PersonRow[]; seen?: boolean }) {
+  return (
+    <table className="grid compact">
+      <thead><tr><th>Name</th><th>Roles</th><th>May approve</th>{props.seen && <><th>Last action</th><th>Actions</th></>}</tr></thead>
+      <tbody>
+        {props.rows.map((p) => (
+          <tr key={p.user}>
+            <td>{p.user}{props.seen && p.mode === "local" && <span className="auth-tag" title="Recorded under a typed name in local mode">typed</span>}</td>
+            <td className="muted">{p.roles.join(", ") || "—"}</td>
+            <td>{p.may_approve ? <span className="ops-ok">yes</span> : <span className="faint">no</span>}</td>
+            {props.seen && <><td className="num">{fmtTime(p.last_at)}</td><td className="num">{p.actions}</td></>}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function PeoplePanel() {
+  const [p, setP] = useState<People | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { (async () => { try { setP(await opsApi.people()); } catch (e) { setErr(String((e as Error).message ?? e)); } })(); }, []);
+  if (err) return <div className="err-box">Could not load people: {err}</div>;
+  if (!p) return <div className="empty">Loading…</div>;
+  const src = p.roles_source;
+  return (
+    <>
+      <section className="card ops-card">
+        <header><h2>Sign-in</h2><span className="spacer" />
+          {p.mode === "local" ? <span className="chip warn-soft">Local mode</span> : <span className="chip ok"><span className="dot" />Signed-in users</span>}
+        </header>
+        {p.mode === "local" ? (
+          <div className="ops-prose">
+            <p>There is no sign-in. Every edit, approval and release is recorded under the name typed in the <b>Name</b> field, and that person holds every role, including approver. Approval is refused for an empty name or one that holds markup or a formula.</p>
+            <p>For production, run with a sign-in proxy (SSO, OIDC or client certificates) and set <span className="num">MFGR_AUTH_HEADER</span> on the server: the API then records the signed-in user and checks the approver role, and a typed name is ignored.</p>
+          </div>
+        ) : (
+          <dl className="kv">
+            <Row k="Identity">{p.mode === "proxy" ? <>from the sign-in proxy header <span className="num">{p.header}</span></> : "from a custom authenticator"}</Row>
+            <Row k="Approver role">
+              {src.kind === "groups_header" ? <>members of group <span className="num">{src.approver_group}</span> in <span className="num">{src.header}</span> (reviewers: <span className="num">{src.reviewer_group}</span>)</>
+                : src.kind === "static_map" ? "the users listed below (MFGR_AUTH_ROLES)"
+                  : src.kind === "default" ? <span className="warn-text">nobody: no roles are configured, so every signed-in user is a reviewer only</span>
+                    : "set by the custom authenticator"}
+            </Row>
+          </dl>
+        )}
+        {p.configured.length > 0 && <><h3>Configured users</h3><PeopleTable rows={p.configured} /></>}
+      </section>
+      <section className="card ops-card">
+        <header><h2>Names in the audit trail</h2></header>
+        {p.seen.length ? <PeopleTable rows={p.seen} seen /> : <p className="faint">No one has acted yet.</p>}
+        <p className="faint">Roles shown are the ones recorded with each person's latest action.</p>
+      </section>
+    </>
+  );
+}
+
+export function SettingsPage(props: { tab: "connections" | "people" }) {
+  const go = useCallback((t: string) => { location.hash = t === "people" ? "#/settings/people" : "#/settings"; }, []);
+  return (
+    <div className="page ops settings">
+      <div className="page-head">
+        <div className="ph-title">
+          <h1>Settings</h1>
+          <span className="muted">Read from the server's configuration. Secrets stay on the server.</span>
+        </div>
+      </div>
+      <div className="toolbar">
+        <div className="seg" role="tablist" aria-label="Settings section">
+          <button role="tab" aria-selected={props.tab === "connections"} className={props.tab === "connections" ? "on" : ""} onClick={() => go("connections")}>Connections</button>
+          <button role="tab" aria-selected={props.tab === "people"} className={props.tab === "people" ? "on" : ""} onClick={() => go("people")}>People</button>
+        </div>
+      </div>
+      {props.tab === "connections" ? <Connections /> : <PeoplePanel />}
+    </div>
+  );
+}

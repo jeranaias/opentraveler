@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
+import { MOCK, api } from "../api";
 import type { DraftSummary } from "../types";
 import { StatusChip } from "../components/Chips";
 import { Thumb } from "../components/Thumb";
 import { useCountUp } from "../components/theme";
 import { fmtAgo, fmtMin, fmtTime } from "../format";
 import { UploadDialog } from "./UploadDialog";
+import { FirstRun } from "./FirstRun";
 
 type Filter = "all" | "review" | "approved" | "released";
 const FILTERS: { id: Filter; label: string; test: (r: DraftSummary) => boolean }[] = [
@@ -216,7 +217,8 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
         </button>
       </div>
       {err && <div className="err-box">Could not load drafts: {err}</div>}
-      <div className="cards" ref={grid}>
+      {/* first run: an empty store (not sample data) gets the setup checklist instead of an empty grid */}
+      {!MOCK && rows?.length === 0 && !err ? <FirstRun onUpload={() => setUpload({ file: null })} /> : <div className="cards" ref={grid}>
         {!shown && !err && Array.from({ length: 8 }, (_, i) => <SkeletonCard key={i} i={i} />)}
         {shown?.map((r, i) => <PartCard key={r.id} r={r} i={i} />)}
         {shown && (shown.length > 0 || !rows?.length) && (
@@ -226,7 +228,7 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
             <span className="faint num">.step · .stp</span>
           </button>
         )}
-      </div>
+      </div>}
       {shown && shown.length === 0 && rows && rows.length > 0 && (
         <div className="empty">
           No drafts match{q.trim() ? <> “{q.trim()}”</> : ""}{filter !== "all" ? " in this view" : ""}.{" "}

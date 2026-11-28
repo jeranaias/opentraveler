@@ -135,6 +135,9 @@ kbd { font: 10.5px/1 var(--mono); border: 1px solid var(--line-strong); border-b
 .crumbs .sep { opacity: 0.5; }
 .appbar .appnav { display: flex; align-items: center; gap: 12px; }
 .appbar .appnav:empty { display: none; }
+.appbar .appnav { font-size: 12.5px; padding-left: 14px; border-left: 1px solid rgba(255, 255, 255, 0.12); }
+.appbar .appnav a { color: #a9b4c0; }
+.appbar .appnav a.cur { color: var(--appbar-text); }
 .appbar .mode { font-size: 11px; border: 1px solid rgba(255, 255, 255, 0.18); color: #c4ccd4; padding: 2px 7px; border-radius: 4px; }
 .appbar .who { display: flex; align-items: center; gap: 6px; color: #9aa4af; font-size: 12px; }
 .appbar .who input { width: 112px; height: 26px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 5px; padding: 0 7px; color: var(--appbar-text); }
@@ -695,6 +698,7 @@ td.why { font-size: 12px; color: var(--text-2); }
   .appbar { gap: 8px; padding: 0 12px; }
   .appbar .crumbs, .appbar > .mode, .appbar .who-l, .theme-toggle .theme-l { display: none; }
   .appbar .who input { width: 96px; }
+  .appbar .appnav { gap: 8px; padding-left: 8px; font-size: 12px; }
   .topbar { height: auto; flex-wrap: wrap; row-gap: 6px; padding: 8px 12px; }
   .topbar .title { flex: 1 1 calc(100% - 48px); }
   .topbar .title .sub { max-width: 100%; }

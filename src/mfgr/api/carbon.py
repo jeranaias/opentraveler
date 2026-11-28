@@ -5,6 +5,8 @@ Config (env):
   CARBON_API_URL   base URL of the Carbon API (http)
   CARBON_API_KEY   ``crbn_...`` key           (http)
   CARBON_DB_URL    Postgres DSN               (db, self-hosted test instance only)
+  CARBON_APP_URL   web address of the Carbon ERP, for links to released records
+                   (optional; http defaults to CARBON_API_URL)
 
 The backends themselves live in ``mfgr.carbon`` (owned by the Carbon module).
 This file only locates them. If ``mfgr.carbon`` exposes ``get_backend(name, **cfg)``
@@ -17,9 +19,11 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Callable
+from urllib.parse import urlsplit, urlunsplit
 
 from mfgr.carbon.base import CarbonBackend
 from mfgr.model import (Characteristic, Draft, Operation, PartInput, ReleaseResult, ShopConfig,
@@ -35,6 +39,40 @@ _CANDIDATES = {
     "http": [("mfgr.carbon.http", "HttpBackend"), ("mfgr.carbon.http_backend", "HttpBackend"),
              ("mfgr.carbon", "HttpBackend")],
 }
+
+
+def redact_url(url: str | None) -> str | None:
+    """``scheme://host[:port]/path`` with any user, password, query and fragment removed."""
+    if not url:
+        return None
+    try:
+        u = urlsplit(url.strip())
+        host = u.hostname or ""
+        port = u.port
+    except ValueError:
+        return "(unparseable URL)"
+    if not u.scheme or not host:
+        return "(unparseable URL)"
+    if ":" in host:  # IPv6 literal
+        host = f"[{host}]"
+    netloc = f"{host}:{port}" if port else host
+    return urlunsplit((u.scheme, netloc, u.path.rstrip("/"), "", ""))
+
+
+def redact_dsn(dsn: str | None) -> str | None:
+    """A Postgres DSN without user or password: ``postgresql://host:port/db``. Works for URL
+    DSNs and ``key=value`` DSNs."""
+    if not dsn:
+        return None
+    dsn = dsn.strip()
+    if "://" in dsn:
+        return redact_url(dsn)
+    kv = dict(re.findall(r"(\w+)\s*=\s*('[^']*'|\S+)", dsn))
+    kv = {k: v.strip("'") for k, v in kv.items()}
+    if not kv.get("host"):
+        return "(unparseable DSN)"
+    port = f":{kv['port']}" if kv.get("port") else ""
+    return f"postgresql://{kv['host']}{port}/{kv.get('dbname', '')}".rstrip("/")
 
 
 @dataclass
@@ -55,13 +93,32 @@ class CarbonConfig:
                    app_url=(os.environ.get("CARBON_APP_URL") or "").strip().rstrip("/") or None)
 
     def public(self) -> dict:
-        """Safe to show (never the key)."""
-        return {"backend": self.backend, "api_url": self.api_url, "app_url": self.app_url,
+        """Safe to show (never the key, never credentials in a URL)."""
+        return {"backend": self.backend, "api_url": redact_url(self.api_url), "app_url": redact_url(self.app_url),
                 "api_key_set": bool(self.api_key), "db_url_set": bool(self.db_url)}
 
     def part_url(self, item_id: str | None) -> str | None:
         """Link to a released part in the Carbon web app, when its URL is configured."""
-        return f"{self.app_url}/x/part/{item_id}" if self.app_url and item_id else None
+        base = redact_url(self.app_url)
+        return f"{base}/x/part/{item_id}" if base and item_id else None
+
+    def instance(self) -> str | None:
+        """Which Carbon this config points at, with credentials removed."""
+        if self.backend == "http":
+            return redact_url(self.api_url)
+        if self.backend == "db":
+            return redact_dsn(self.db_url)
+        return None
+
+    def web_url(self) -> str | None:
+        """Base address of the Carbon web app for links (no credentials), or None."""
+        if self.app_url:
+            return redact_url(self.app_url)
+        return redact_url(self.api_url) if self.backend == "http" else None
+
+    def target(self) -> dict:
+        """Recorded on every release job: where the release went."""
+        return {"backend": self.backend, "instance": self.instance(), "app_url": self.web_url()}
 
 
 def _construct(cls, cfg: CarbonConfig):
