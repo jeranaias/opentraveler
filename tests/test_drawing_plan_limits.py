@@ -302,8 +302,22 @@ def test_quad_motor_pattern_by_pcd_and_angle(tmp_path):
     """The 16 x 19 motor pattern: two opposite pairs round the centre bore, each pair
     by its PCD (the print's 16 and 19 centre distances) and the angle of its first hole,
     never a hole's X/Y from a part face."""
+    import math
+
     _, geo, plan = _plan_only("quad_motor_mount", tmp_path)
-    motor = {"F001", "F002", "F003", "F005"}
+    holes = [f for f in geo.features if f.kind.value == "through_hole" and f.params.get("diameter")]
+    centre = next(f for f in holes if abs(f.params["diameter"] - 8.0) < 0.05)  # the 8 mm shaft clearance
+
+    def radial(f):  # distance of the hole's axis from the centre bore's axis, in the seat plane
+        a, c, ax = f.location, centre.location, centre.axis
+        d = (a.x - c.x, a.y - c.y, a.z - c.z)
+        along = d[0] * ax.x + d[1] * ax.y + d[2] * ax.z
+        return math.sqrt(max(sum(v * v for v in d) - along * along, 0.0))
+
+    # the motor pattern by geometry: the 3.2 clearance holes on the 16 and 19 PCDs round that bore
+    motor = {f.id for f in holes if abs(f.params["diameter"] - 3.2) < 0.05
+             and min(abs(radial(f) - 8.0), abs(radial(f) - 9.5)) < 0.05}
+    assert len(motor) == 4, sorted((f.id, f.params["diameter"], round(radial(f), 2)) for f in holes)
     on = [c for c in plan.characteristics if set(c.feature_ids or [c.feature_id]) & motor]
     assert not [c for c in on if c.kind == "position" and " from " in (c.label or "")], [c.label for c in on]
     angles = sorted((c.nominal, c.label) for c in on if c.unit == "deg")

@@ -28,7 +28,10 @@ def line_count(draft) -> int:
 
 
 def approve(draft):
-    from mfgr.model import DraftStatus
+    """Approve as the API does: a named approver, the time, and the signed content hash
+    (mfgr.model.approval_hash), so release's approval check passes on its merits."""
+    from mfgr.model import DraftStatus, approval_hash
 
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    return draft.model_copy(update={"status": DraftStatus.approved, "approved_by": REVIEWER, "approved_at": now})
+    d = draft.model_copy(update={"status": DraftStatus.approved, "approved_by": REVIEWER, "approved_at": now})
+    return d.model_copy(update={"approval_sha256": approval_hash(d)})
