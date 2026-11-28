@@ -5,7 +5,7 @@
 import type { ShopConfig, ShopMeta } from "../shopTypes";
 
 export const SHOP_SEED: ShopConfig = {
- "name": "Demo Precision Machining",
+ "name": "Demo Precision Machining (sample data)",
  "work_centers": [
   {
    "id": "SAW-01",
@@ -1411,10 +1411,10 @@ export const SHOP_SEED: ShopConfig = {
     "anodize"
    ],
    "work_center_id": "OSP-ANOD",
-   "supplier": null,
-   "lead_days": null,
+   "supplier": "Sample Anodizer",
+   "lead_days": 5.0,
    "cost_basis": "per_part",
-   "unit_cost": null,
+   "unit_cost": 6.5,
    "minimum_cost": null,
    "carbon_supplier_process_id": null
   },
@@ -1425,10 +1425,10 @@ export const SHOP_SEED: ShopConfig = {
     "heat treat"
    ],
    "work_center_id": "OSP-HT",
-   "supplier": null,
-   "lead_days": null,
+   "supplier": "Sample Heat Treater",
+   "lead_days": 7.0,
    "cost_basis": "per_part",
-   "unit_cost": null,
+   "unit_cost": 12.0,
    "minimum_cost": null,
    "carbon_supplier_process_id": null
   },
@@ -1439,10 +1439,10 @@ export const SHOP_SEED: ShopConfig = {
     "induction harden"
    ],
    "work_center_id": "OSP-IH",
-   "supplier": null,
-   "lead_days": null,
+   "supplier": "Sample Heat Treater",
+   "lead_days": 7.0,
    "cost_basis": "per_part",
-   "unit_cost": null,
+   "unit_cost": 18.0,
    "minimum_cost": null,
    "carbon_supplier_process_id": null
   },
@@ -1453,10 +1453,10 @@ export const SHOP_SEED: ShopConfig = {
     "cylindrical grind"
    ],
    "work_center_id": "OSP-GRIND",
-   "supplier": null,
-   "lead_days": null,
+   "supplier": "Sample Grinding Shop",
+   "lead_days": 10.0,
    "cost_basis": "per_part",
-   "unit_cost": null,
+   "unit_cost": 35.0,
    "minimum_cost": null,
    "carbon_supplier_process_id": null
   },
@@ -1467,10 +1467,10 @@ export const SHOP_SEED: ShopConfig = {
     "chem film (chromate conversion)"
    ],
    "work_center_id": "OSP-CHEM",
-   "supplier": null,
-   "lead_days": null,
+   "supplier": "Sample Plater",
+   "lead_days": 5.0,
    "cost_basis": "per_part",
-   "unit_cost": null,
+   "unit_cost": 4.0,
    "minimum_cost": null,
    "carbon_supplier_process_id": null
   },
@@ -1481,10 +1481,10 @@ export const SHOP_SEED: ShopConfig = {
     "passivate"
    ],
    "work_center_id": "OSP-PASS",
-   "supplier": null,
-   "lead_days": null,
+   "supplier": "Sample Plater",
+   "lead_days": 4.0,
    "cost_basis": "per_part",
-   "unit_cost": null,
+   "unit_cost": 3.5,
    "minimum_cost": null,
    "carbon_supplier_process_id": null
   },
@@ -1495,10 +1495,10 @@ export const SHOP_SEED: ShopConfig = {
     "zinc plate"
    ],
    "work_center_id": "OSP-ZINC",
-   "supplier": null,
-   "lead_days": null,
+   "supplier": "Sample Plater",
+   "lead_days": 5.0,
    "cost_basis": "per_part",
-   "unit_cost": null,
+   "unit_cost": 2.5,
    "minimum_cost": null,
    "carbon_supplier_process_id": null
   },
@@ -1509,10 +1509,10 @@ export const SHOP_SEED: ShopConfig = {
     "black oxide"
    ],
    "work_center_id": "OSP-BOX",
-   "supplier": null,
-   "lead_days": null,
+   "supplier": "Sample Plater",
+   "lead_days": 4.0,
    "cost_basis": "per_part",
-   "unit_cost": null,
+   "unit_cost": 2.0,
    "minimum_cost": null,
    "carbon_supplier_process_id": null
   },
@@ -1523,10 +1523,10 @@ export const SHOP_SEED: ShopConfig = {
     "powder coat"
    ],
    "work_center_id": "OSP-PCOAT",
-   "supplier": null,
-   "lead_days": null,
+   "supplier": "Sample Powder Coater",
+   "lead_days": 7.0,
    "cost_basis": "per_part",
-   "unit_cost": null,
+   "unit_cost": 9.0,
    "minimum_cost": null,
    "carbon_supplier_process_id": null
   },
@@ -1537,10 +1537,25 @@ export const SHOP_SEED: ShopConfig = {
     "paint / primer"
    ],
    "work_center_id": "OSP-PAINT",
-   "supplier": null,
-   "lead_days": null,
+   "supplier": "Sample Paint Shop",
+   "lead_days": 7.0,
    "cost_basis": "per_part",
-   "unit_cost": null,
+   "unit_cost": 11.0,
+   "minimum_cost": null,
+   "carbon_supplier_process_id": null
+  },
+  {
+   "id": "quench_temper",
+   "name": "Quench and temper",
+   "keywords": [
+    "quench and temper",
+    "quenched and tempered"
+   ],
+   "work_center_id": "OSP-HT",
+   "supplier": "Sample Heat Treater",
+   "lead_days": 7.0,
+   "cost_basis": "per_part",
+   "unit_cost": 15.0,
    "minimum_cost": null,
    "carbon_supplier_process_id": null
   }
@@ -1623,7 +1638,20 @@ export const SHOP_SEED: ShopConfig = {
   ]
  },
  "review_rules": [],
- "workholding": [],
+ "workholding": [
+  {
+   "setup": "flip",
+   "fixture": "soft jaws",
+   "work_center_id": null,
+   "max_part_mm": 300.0
+  },
+  {
+   "setup": "five_axis",
+   "fixture": "dovetail fixture plate",
+   "work_center_id": null,
+   "max_part_mm": 300.0
+  }
+ ],
  "tools": [
   {
    "id": "T-SPOT",
