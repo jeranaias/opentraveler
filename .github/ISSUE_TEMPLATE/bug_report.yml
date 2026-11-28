@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as documented (API, review UI, release, exports, Docker).
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems: please use private reporting (Security tab), not an issue.
+        A part whose draft is wrong (times, operations, tolerances, drawing) has its own form: "Part drafts badly".
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you got. Paste error messages as text.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. docker compose up --build
+        2. upload examples/hero/out/pump_hub.step
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or version
+      description: Output of `git rev-parse --short HEAD`, or the image tag.
+  - type: dropdown
+    id: how
+    attributes:
+      label: How are you running it
+      options: [docker compose, local (uv), other]
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Carbon backend
+      options: [mock (default), http, db, not relevant]
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Docker or Python version. Remove host names, keys and paths before posting.

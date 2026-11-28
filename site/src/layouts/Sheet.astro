@@ -1,0 +1,125 @@
+---
+import '../styles/fonts.css';
+import '../styles/tokens.css';
+import '../styles/sheet.css';
+import build from '../data/build.json';
+// the heading and body faces, preloaded so the first paint uses them (same files the CSS references)
+import plexSans500 from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2?url';
+import plexSans400 from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2?url';
+
+interface Props {
+  title: string;
+  description: string;
+  sheet: number;
+  og?: string;
+}
+const SHEETS = 6;
+const { title, description, sheet, og } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const path = Astro.url.pathname;
+const nav = [
+  ['Overview', '/'],
+  ['Parts', '/parts/'],
+  ['Drawings', '/drawings/'],
+  ['Results', '/results/'],
+  ['Demo', '/demo/'],
+  ['Docs', '/docs/quickstart/'],
+  ['Roadmap', '/docs/roadmap/'],
+];
+const ogImage = new URL(`${base}/og/${og ?? 'index'}.png`, Astro.site).href;
+const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+const numbers = [1, 2, 3, 4, 5, 6, 7, 8];
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title === 'OpenTraveler' ? title : `${title} | OpenTraveler`}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" href={`${base}/favicon.svg`} type="image/svg+xml" />
+    <link rel="preload" href={plexSans500} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={plexSans400} as="font" type="font/woff2" crossorigin />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#f5f4ef" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0c1522" media="(prefers-color-scheme: dark)" />
+    <script is:inline>
+      (() => {
+        let t = '';
+        try { t = localStorage.getItem('starlight-theme') || ''; } catch {}
+        const q = new URLSearchParams(location.search).get('theme');
+        if (q === 'dark' || q === 'light') t = q;
+        const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        // Motion: zones tick in once per visit; sections reveal as they scroll in.
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches && 'IntersectionObserver' in window) {
+          const c = document.documentElement.classList;
+          c.add('reveal-on');
+          let seen = false;
+          try { seen = sessionStorage.getItem('ot-intro') === '1'; sessionStorage.setItem('ot-intro', '1'); } catch {}
+          if (!seen) c.add('intro');
+        }
+      })();
+    </script>
+    <slot name="head" />
+  </head>
+  <body>
+    <div class="frame">
+      <div class="zones top" aria-hidden="true">{numbers.map((n, i) => <span style={`--k:${i}`}>{n}</span>)}</div>
+      <div class="zones bottom" aria-hidden="true">{numbers.map((n, i) => <span style={`--k:${7 - i}`}>{n}</span>)}</div>
+      <div class="zones left" aria-hidden="true">{letters.map((l, i) => <span style={`--k:${i}`}>{l}</span>)}</div>
+      <div class="zones right" aria-hidden="true">{letters.map((l, i) => <span style={`--k:${5 - i}`}>{l}</span>)}</div>
+      <div class="inner">
+        <header class="topbar">
+          <a class="brand" href={`${base}/`}>
+            <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.75" y="2.75" width="26.5" height="26.5"/><path d="M2.75 21.5h26.5M16 21.5v7.75"/><circle cx="16" cy="11.5" r="5"/><path d="M8 11.5h16M16 3.5v16" stroke-width="0.75"/></svg>
+            OpenTraveler
+          </a>
+          <nav aria-label="Site">
+            {nav.map(([label, href]) => {
+              const full = `${base}${href}`;
+              const current = href === '/' ? path === `${base}/` : path.startsWith(full) || (href === '/docs/quickstart/' && path.startsWith(`${base}/docs/`) && !path.startsWith(`${base}/docs/roadmap/`));
+              return <a href={full} aria-current={current ? 'page' : undefined}>{label}</a>;
+            })}
+          </nav>
+          <div class="tools">
+            <button type="button" id="theme-toggle" aria-label="Switch light or dark theme">Theme</button>
+            <a href="https://github.com/jeranaias/opentraveler">GitHub</a>
+          </div>
+        </header>
+        <main id="main">
+          <slot />
+        </main>
+        <footer class="titleblock" aria-label="Title block">
+          <div style="--k:0"><span class="k">Project</span><span class="v">OpenTraveler</span></div>
+          <div style="--k:1"><span class="k">Title</span><span class="v">{title}</span></div>
+          <div style="--k:2"><span class="k">Rev</span><span class="v">{build.commit}</span></div>
+          <div style="--k:3"><span class="k">Sheet</span><span class="v">{sheet} of {SHEETS}</span></div>
+          <div style="--k:4"><span class="k">Date</span><span class="v">{build.date}</span></div>
+          <div style="--k:5"><span class="k">License</span><span class="v">Apache-2.0</span></div>
+          <span class="revstamp mono" aria-hidden="true">Work in progress<br />rev {build.commit}</span>
+          <div class="wide">Works with Carbon ERP; not affiliated with Carbon Manufacturing Systems. Work in progress: items marked in progress are not published yet.</div>
+        </footer>
+      </div>
+    </div>
+    <script is:inline>
+      (() => {
+        if (!document.documentElement.classList.contains('reveal-on')) return;
+        const io = new IntersectionObserver((es) => {
+          for (const e of es) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+        }, { rootMargin: '0px 0px -8% 0px' });
+        document.querySelectorAll('.dim, .reveal, .titleblock').forEach((el) => io.observe(el));
+      })();
+      document.getElementById('theme-toggle')?.addEventListener('click', () => {
+        const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        try { localStorage.setItem('starlight-theme', next); } catch {}
+        document.dispatchEvent(new CustomEvent('themechange', { detail: next }));
+      });
+    </script>
+  </body>
+</html>

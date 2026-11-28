@@ -1,0 +1,52 @@
+---
+// "Built for real shops": shop-facing docs and exports, from src/data/shop.json.
+// Each entry links a file in the repository; entries whose file is missing are left
+// out at build time, so the list never links a page that does not exist.
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import shop from '../data/shop.json';
+import { PAGES } from '../../scripts/doc-pages.mjs';
+const repo = resolve(process.cwd(), '..');
+const gh = 'https://github.com/jeranaias/opentraveler/blob/main/';
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+// docs generated into the site (scripts/sync-docs.mjs) link on-site; everything else to GitHub
+const onSite = Object.fromEntries((PAGES as [string, string][]).map(([f, slug]) => [`docs/${f}.md`, `${base}docs/${slug}/`]));
+const href = (it: any) => `${onSite[it.path] ?? `${gh}${it.path}`}${it.anchor ? `#${it.anchor}` : ''}`;
+const groups = (shop as any).groups.map((g: any) => ({
+  ...g,
+  items: g.items.filter((it: any) => existsSync(join(repo, it.path))),
+})).filter((g: any) => g.items.length);
+---
+{groups.length > 0 && (
+  <div class="shop">
+    {groups.map((g: any, gi: number) => (
+      <div class="grp reveal" style={`--r:${gi}`}>
+        <p class="label">{g.label}</p>
+        <ul>
+          {g.items.map((it: any) => (
+            <li>
+              <a href={href(it)}>{it.label}</a>
+              <span class="f">{it.fact}</span>
+              <code class="p">{it.path}</code>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))}
+  </div>
+)}
+{(shop as any).units && <p class="note units"><span class="mono">Units</span> {(shop as any).units}{(shop as any).units_path && existsSync(join(repo, (shop as any).units_path)) && <>{' '}<a href={`${gh}${(shop as any).units_path}`}>Inch mode plan</a>.</>}</p>}
+<style>
+  .shop { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--ink); border-left: 1px solid var(--rule); }
+  .grp { border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 12px 14px 8px; min-width: 0; }
+  ul { list-style: none; margin: 6px 0 0; padding: 0; }
+  li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 7px 0; border-top: 1px dotted var(--rule); }
+  li:first-child { border-top: 0; }
+  li a { font-weight: 500; font-size: 14px; }
+  .f { font-size: 13px; color: var(--ink-2); line-height: 1.45; }
+  .p { font: 11px var(--font-mono); color: var(--ink-3); background: none; padding: 0; overflow-wrap: anywhere; }
+  .units { margin-top: 10px; }
+  .units .mono { font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); margin-right: 6px; }
+  @media (max-width: 1000px) { .shop { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 760px) { .shop { grid-template-columns: 1fr; } }
+</style>

@@ -1,0 +1,107 @@
+---
+import Sheet from '../layouts/Sheet.astro';
+import Dim from '../components/Dim.astro';
+import results from '../data/results.json';
+import InProgress from '../components/InProgress.astro';
+const base = import.meta.env.BASE_URL;
+const r: any = results;
+const h = r.headline ?? {};
+const STATUS: Record<string, string> = { ok: 'Ready, released', warn: 'Flagged for review', fail: 'Escaped error or failed release', not_run: r.held ? 'Queued for the rerun' : 'Queued for the first run' };
+const counts = Object.keys(STATUS).map((k) => [k, r.parts.filter((p: any) => p.status === k).length]);
+const num = (v: any) => (v === null || v === undefined ? null : v);
+const fpy = num(h.first_pass_yield);
+---
+<Sheet title="Testbench results" description="Every part from the latest testbench run, with releases, escaped errors and first-pass yield." sheet={4} og="results">
+  <section class="section">
+    <div class="wrap">
+      <Dim n="04">Testbench</Dim>
+      <p class="lede">Synthetic and example parts with known answers, run end to end: draft, automatic checks, release to a mock Carbon, read-back diff. An escaped error is a wrong value that was marked ready.</p>
+      {r.placeholder ? (
+        <div class="ipw">{r.held
+          ? <InProgress title="Testbench rerun in progress" text="The testbench is being rerun after the accuracy fixes, ETA week of 30 Nov. Results, escaped errors and first-pass yield appear here when the rerun is published; earlier numbers are withdrawn, not shown." source="docs/status/testbench.json" />
+          : <InProgress title="First testbench run" text="Released parts, escaped errors and first-pass yield appear here when the first run is published. The parts below are queued for it." source="docs/status/testbench.json" />}</div>
+      ) : (
+      <div class="headline">
+        <div class="stat"><span class="k">{h.label ?? 'Released'}</span><span class="v mono">{num(h.released) === null ? <span class="na">in progress</span> : <><span class="count" data-to={h.released}>{h.released}</span>/{h.total}</>}</span></div>
+        <div class="stat"><span class="k">Escaped errors</span><span class="v mono">{num(h.escaped_errors) === null ? <span class="na">in progress</span> : <span class="count" data-to={h.escaped_errors}>{h.escaped_errors}</span>}</span></div>
+        <div class="stat"><span class="k">First-pass yield</span><span class="v mono">{fpy === null ? <span class="na">in progress</span> : <><span class="count" data-to={Math.round(fpy * 1000) / 10} data-dec="1">{(fpy * 100).toFixed(1)}</span>%</>}</span></div>
+        <div class="stat"><span class="k">Run</span><span class="v mono small">{r.run?.date ?? 'not run yet'}{r.run?.commit && <> @ <a href={`https://github.com/jeranaias/opentraveler/commit/${r.run.commit}`}>{r.run.commit.slice(0, 7)}</a></>}</span></div>
+      </div>
+      )}
+      {!r.placeholder && (
+      <ul class="legend">
+        {counts.map(([k, n]) => <li><span class:list={['dot', k]}></span>{STATUS[k as string]} <span class="mono">{n}</span></li>)}
+      </ul>
+      )}
+    </div>
+  </section>
+  <section class="section">
+    <div class="wrap">
+      <div class="wall">
+        {r.parts.map((p: any) => (
+          <a class:list={['tile', p.status]} href={p.card ? `${base}${p.card}` : `${base}parts/#${p.id}`} aria-label={`${p.name}: ${STATUS[p.status] ?? p.status}`}>
+            <img src={`${base}${p.thumb}`} alt="" loading="lazy" decoding="async" width="240" height="180" />
+            <span class="tag mono">{p.name}</span>
+            <span class="pop" role="tooltip">
+              <span class="mono">{p.name} · {STATUS[p.status] ?? p.status}</span>
+              {p.drawing ? <img src={`${base}${p.drawing}`} alt="" loading="lazy" /> : <span class="note">Drawing in progress.</span>}
+              {p.routing?.length ? (
+                <table class="data">
+                  <tbody>{p.routing.map((o: any) => <tr><td class="num">{o.seq}</td><td>{o.wc}</td><td class="num">{o.setup}</td><td class="num">{o.run}</td></tr>)}</tbody>
+                </table>
+              ) : <span class="note">Routing in progress.</span>}
+            </span>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+</Sheet>
+<style>
+  .headline { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--ink); margin: 18px 0 10px; }
+  .stat { padding: 12px 14px; border-left: 1px solid var(--rule); }
+  .stat:first-child { border-left: 0; }
+  .stat .k { display: block; font: 10.5px var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
+  .stat .v { display: block; font-size: 30px; line-height: 1.2; }
+  .stat .v.small { font-size: 14px; padding-top: 10px; }
+  .ipw { margin: 18px 0 12px; }
+  .na { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+  .legend { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 16px; font-size: 12.5px; color: var(--ink-2); }
+  .dot { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; background: var(--idle); }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.fail { background: var(--fail); }
+  .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+  .tile { position: relative; display: block; border: 1px solid var(--rule); border-top: 4px solid var(--idle); background: var(--paper); text-decoration: none; }
+  .tile.ok { border-top-color: var(--ok); } .tile.warn { border-top-color: var(--warn); } .tile.fail { border-top-color: var(--fail); }
+  .tile > img { aspect-ratio: 4 / 3; object-fit: contain; width: 100%; }
+  .tile .tag { position: absolute; left: 4px; bottom: 3px; font-size: 10.5px; color: var(--ink-2); }
+  .pop {
+    display: none; position: absolute; z-index: 5; left: 50%; top: calc(100% + 6px); transform: translateX(-50%);
+    width: 300px; padding: 10px; background: var(--paper); border: 1px solid var(--ink); flex-direction: column; gap: 8px;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+  }
+  .tile:hover .pop, .tile:focus-visible .pop { display: flex; }
+  @media (max-width: 760px) {
+    .headline { grid-template-columns: 1fr 1fr; }
+    .stat:nth-child(3) { border-left: 0; }
+    .stat:nth-child(n + 3) { border-top: 1px solid var(--rule); }
+    .stat .v { font-size: 24px; }
+    .wall { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+    .pop { display: none !important; }
+  }
+</style>
+<script>
+  // Count up to the published value; the final number is already in the HTML.
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.querySelectorAll<HTMLElement>('.count').forEach((el) => {
+      const to = Number(el.dataset.to), dec = Number(el.dataset.dec || 0);
+      if (!Number.isFinite(to)) return;
+      const t0 = performance.now(), dur = 900;
+      const step = (t: number) => {
+        const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+        el.textContent = (to * e).toFixed(dec);
+        if (k < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  }
+</script>

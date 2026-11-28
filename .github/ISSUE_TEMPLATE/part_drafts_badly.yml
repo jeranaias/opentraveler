@@ -1,0 +1,39 @@
+name: Part drafts badly
+description: The draft for a part is wrong (operation, time, setup, tolerance, characteristic or drawing).
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Attach a STEP file only if you own it and it is not export-controlled (ITAR, EAR) or otherwise restricted.**
+        Never attach customer models. If you cannot share the model, describe the feature or attach a simplified model that shows the same problem.
+  - type: dropdown
+    id: area
+    attributes:
+      label: What is wrong
+      multiple: true
+      options: [geometry / features, routing operations, setup or run times, inspection plan, drawing sheet, release to Carbon, exports]
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What the draft says, and what it should say
+      description: For example "OP 30 run 6.4 min; our job actuals average 11 min" or "bore tolerance marked ready but the print says H7".
+    validations:
+      required: true
+  - type: textarea
+    id: part
+    attributes:
+      label: The part
+      description: Material, lot size, and the feature involved. Attach the STEP here only under the rule above.
+  - type: checkboxes
+    id: rights
+    attributes:
+      label: If you attached a model
+      options:
+        - label: I own this model, and it is not export-controlled, customer-owned or otherwise restricted.
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or version

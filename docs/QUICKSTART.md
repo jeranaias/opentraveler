@@ -4,6 +4,12 @@ STEP in, drafted routing with times, inspection plan and drawing out. An enginee
 reviews, edits and approves; Release writes the approved draft into Carbon ERP.
 Nothing is released without a named approval.
 
+Status: the steps below work on `main` today. Drawing sheets are generated for every
+draft; two sample sheets pass the drawing checker so far, the rest are in progress
+(ETA 29 Nov to the week of 30 Nov). The Decisions page, shop settings and the Carbon
+floor pack land in v0.1 on Sun 29 Nov 2026. Dates and the live tracker:
+[milestones](https://github.com/jeranaias/opentraveler/milestones).
+
 ## Run it (Docker, one command)
 
 ```sh

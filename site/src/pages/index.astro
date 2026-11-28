@@ -1,0 +1,407 @@
+---
+import Sheet from '../layouts/Sheet.astro';
+import Dim from '../components/Dim.astro';
+import PartView from '../components/PartView.astro';
+import DrawingSheet from '../components/DrawingSheet.astro';
+import HeroViewport from '../components/HeroViewport.astro';
+import Drafting from '../components/Drafting.astro';
+import Pipeline from '../components/Pipeline.astro';
+import Marquee from '../components/Marquee.astro';
+import InProgress from '../components/InProgress.astro';
+import ShopDocs from '../components/ShopDocs.astro';
+import OnshapeNext from '../components/OnshapeNext.astro';
+import BuildInPublic from '../components/BuildInPublic.astro';
+import heroData from '../data/hero.json';
+import pipeline from '../data/pipeline.json';
+import story from '../data/story.json';
+import { frame, tolText } from '../lib/gdt';
+import results from '../data/results.json';
+import changelog from '../data/changelog.json';
+
+const base = import.meta.env.BASE_URL;
+const hero: any[] = [...heroData].sort((a: any, b: any) => a.part_number.localeCompare(b.part_number));
+const P: any = pipeline;
+const sum = (k: string) => hero.every((p) => p.geometry) ? hero.reduce((n, p) => n + p.geometry[k], 0) : null;
+const stats = [
+  { k: 'Example parts', v: hero.length, src: 'examples/hero' },
+  { k: 'B-rep faces analyzed', v: sum('face_count'), src: 'mfgr.geometry' },
+  { k: 'Features recognized', v: sum('feature_count'), src: 'mfgr.geometry' },
+  { k: 'Tests collected', v: P.tests?.total ?? null, src: 'pytest, main' },
+  { k: 'Releases to Carbon', v: P.carbon ? P.carbon.passed : null, of: P.carbon ? P.carbon.total : null, src: P.carbon ? `DB test backend, ${P.carbon.date}` : 'docs/status/carbon_db.json' },
+];
+const part: any = hero.find((p: any) => p.id === story.part) ?? hero[0];
+const S: any = story;
+// pipeline plan: print requirements and critical rows first, then the rest, 10 shown
+const planRows: any[] = S.inspection_from === 'pipeline'
+  ? [...S.inspection].sort((a: any, b: any) => Number(!!b.critical) - Number(!!a.critical) || Number(!!b.requirement) - Number(!!a.requirement))
+  : [];
+const inspection: any[] = S.inspection_from === 'meta'
+  ? (part?.tolerances ?? []).map((t: any, i: number) => ({ id: `C${String(i + 1).padStart(3, '0')}`, ...t }))
+  : planRows.slice(0, 10).map((c: any) => ({ ...c, feature: c.description, note: c.count > 1 ? `${c.count}X` : null }));
+const fmtTol = (c: any) => tolText(c);
+// geometric tolerances read as a feature control frame, not as nominal ± tolerance
+const rowOf = (c: any) => { const f = frame(c); return { ...c, gdt: f, feature: f && c.requirement ? c.requirement : c.feature }; };
+const geoFeatures: any[] = part?.geometry?.features ?? [];
+const featureKinds = Object.entries(part?.geometry?.features_by_kind ?? {}) as [string, number][];
+const featureRows = story.features.length ? story.features : geoFeatures.filter((f) => f.kind !== 'fillet' && f.kind !== 'planar_face').slice(0, 9);
+const fmt = (v: number | null | undefined, d = 1) => (v === null || v === undefined ? '' : v.toFixed(d));
+const D: any = P.drawings;
+const timesReady = !story.placeholder && story.operations.every((o: any) => o.setup_min != null && o.run_min != null);
+const release: any = (story as any).release;
+// real release of this part to the self-hosted Carbon test instance, when recorded
+const carbon: any = P.carbon && P.carbon.hero?.part_number === part?.part_number ? P.carbon : null;
+const nDrawn = hero.filter((p: any) => p.drawing).length;
+const showcase = [
+  { key: 'Drawing', id: 'pump_hub', text: 'Sheet with views, dimensions and balloons. SVG, PDF and DXF.', state: nDrawn ? `${nDrawn} of ${hero.length} sheets published; the rest 29 Nov to week of 30 Nov` : 'in progress, ETA 29-30 Nov' },
+  { key: 'Routing', id: 'gearbox_housing', text: 'Operations, work centers, setup and run minutes per part.', state: (() => { const r = hero.find((p: any) => p.id === 'gearbox_housing')?.route; return r ? `drafted: ${r.ops} operations, ${r.setups ?? '?'} setups` : 'in progress: times in calibration'; })() },
+  { key: 'Inspection plan', id: 'spindle_shaft', text: 'Characteristics with nominal, tolerance, gauge and sampling.', state: (() => { const r = hero.find((p: any) => p.id === 'spindle_shaft')?.route; return r ? `drafted: ${r.chars} characteristics, ${r.chars_critical} critical` : 'drafted'; })() },
+].map((s) => ({ ...s, part: hero.find((p: any) => p.id === s.id) }));
+---
+<Sheet title="OpenTraveler" description="STEP file in; routing with setup and run times, inspection plan and 2D drawing out; engineer review; release to Carbon ERP." sheet={1} og="index">
+  <section class="section intro">
+    <div class="wrap intro-grid">
+      <div class="intro-text">
+        <p class="label">Manufacturing engineering, drafted from CAD</p>
+        <h1>STEP in. Routing, inspection plan and drawing out. Reviewed, then released to Carbon ERP.</h1>
+        <p class="lede">A line is marked ready only when it has passed every check. Anything uncertain is flagged with a reason the engineer can act on.</p>
+        <div class="cta">
+          <a class="btn primary" href={`${base}docs/quickstart/`}>Quickstart</a>
+          <a class="btn" href={`${base}demo/`}>Demo</a>
+          <a class="btn" href="https://github.com/jeranaias/opentraveler">Source</a>
+          <a class="btn" href="https://github.com/jeranaias/opentraveler/milestones">Tracker</a>
+        </div>
+        <BuildInPublic compact />
+        <dl class="stats" id="stats">
+          {stats.map((st, i) => (
+            <div class="reveal" style={`--r:${i}`}>
+              <dt class="label">{st.k}</dt>
+              <dd class="mono">{st.v === null ? <span class="na">in progress</span> : <><span class="count" data-to={st.v}>{st.v}</span>{st.of != null && <>/{st.of}</>}</>}</dd>
+              <dd class="src mono">{st.src}</dd>
+            </div>
+          ))}
+        </dl>
+        {(P.carbon || P.carbon_http || P.soak) && (
+          <p class="cfoot mono">Carbon: {[
+            P.carbon && `${P.carbon.passed}/${P.carbon.total} via the DB test backend (self-hosted Carbon, direct database)`,
+            P.carbon_http && `${P.carbon_http.passed}/${P.carbon_http.total} via the HTTP backend against a mock validated request-by-request against Carbon's live OpenAPI spec`,
+            P.soak?.total != null && `soak ${P.soak.passed}/${P.soak.total} via the HTTP backend against the same mock`,
+          ].filter(Boolean).join('; ')}. No live HTTP run yet: live API keys need Carbon's API_KEYS entitlement, which the community edition lacks.</p>
+        )}
+      </div>
+      <HeroViewport parts={hero} />
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <Dim n="01">Drawn from the STEP</Dim>
+      <Drafting parts={hero} />
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <Dim n="02">One part, start to finish</Dim>
+      {(!timesReady || !part.drawing) && (
+        <p class="note banner"><span class="chip mono"><i aria-hidden="true"></i>In progress</span> Real today: the model, its features, the test counts and the Carbon release. {[!timesReady && 'Operation times', !part.drawing && 'the drawing sheet'].filter(Boolean).join(' and ').replace(/^t/, 'T')} appear here once they pass review{!part.drawing && part.drawingCheck?.status ? ` (${part.drawingCheck.status.replace(/^in progress, /, '')})` : ''}.</p>
+      )}
+      <div class="pipe-wrap"><Pipeline /></div>
+      <div class="story" id="story">
+        <div class="story-pin">
+          <div class="pin-inner">
+            <PartView part={part} id="story-part" spin live />
+            <div class="pin-caption mono">{part.part_number} rev {part.revision} · {part.material}</div>
+          </div>
+        </div>
+        <ol class="steps">
+          <li class="step" data-step="part">
+            <p class="label">Step 1 · Input</p>
+            <h3>{part.description}</h3>
+            <table class="data">
+              <tbody>
+                <tr><th>Part no.</th><td>{part.part_number}</td></tr>
+                <tr><th>Material</th><td>{part.material}</td></tr>
+                <tr><th>Lot size</th><td class="num">{part.quantity}</td></tr>
+                <tr><th>Stock</th><td>{part.stock}</td></tr>
+              </tbody>
+            </table>
+          </li>
+          <li class="step" data-step="features">
+            <p class="label">Step 2 · Features</p>
+            <h3>Recognized from the B-rep</h3>
+            {featureRows.length ? (
+              <>
+                <p class="kinds mono">{featureKinds.map(([k, c]) => <span>{c} {k.replace(/_/g, ' ')}</span>)}</p>
+                <ul class="tick">{featureRows.map((f: any) => <li data-faces={JSON.stringify(f.face_ids ?? [])}><span class="mono">{f.id}</span> {f.label}</li>)}</ul>
+                {!story.features.length && <p class="note">From <code>mfgr.geometry.analyze()</code> on the STEP: {geoFeatures.length} features on {part.geometry.face_count} faces. Each one lights up on the model.</p>}
+              </>
+            ) : <InProgress title="Feature recognition" text="Holes, pockets, bores and their access directions, each one lit on the model." source="examples/hero/site_assets.py" />}
+          </li>
+          <li class="step" data-step="routing">
+            <p class="label">Step 3 · Routing</p>
+            <h3>Operations with setup and run times</h3>
+            {timesReady ? (
+              <>
+              <table class="data ops">
+                <thead><tr><th>Op</th><th>Work center</th><th>Description</th><th>Setup min</th><th>Run min</th></tr></thead>
+                <tbody>
+                  {story.operations.map((o: any) => (
+                    <tr class={`op${o.ready === false ? ' flag' : ''}`} data-faces={JSON.stringify(o.face_ids ?? [])} title={o.ready === false && o.reason ? `Flagged: ${o.reason}` : undefined}>
+                      <td class="num">{o.seq}</td><td>{o.work_center}</td><td>{o.description}{o.ready === false && <span class="fl"> flagged</span>}</td>
+                      <td class="num">{fmt(o.setup_min)}</td><td class="num">{fmt(o.run_min, 2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                {S.totals && <tfoot><tr><td></td><td colspan="2">{story.operations.length} operations{S.setups != null ? `, ${S.setups} setups` : ''}{S.totals.ops_flagged ? `, ${S.totals.ops_flagged} flagged` : ''}</td><td class="num">{fmt(S.totals.setup_min)}</td><td class="num">{fmt(S.totals.run_min, 2)}</td></tr></tfoot>}
+              </table>
+              {S.source && <p class="note">Draft from <code>mfgr.pipeline</code> at {S.source_commit ?? 'main'} ({S.date}), {S.shop ? `rates from the built-in demo shop (${S.shop})` : 'rates from the built-in demo shop'}{S.history_rows ? `, ${S.history_rows} history rows` : ', no shop history'}, lot of {S.quantity}. Times are estimates until a shop's own history calibrates them.</p>}
+              {S.totals?.ops_flagged > 0 && <p class="note">Flagged for the engineer: {[...new Set(story.operations.filter((o: any) => o.ready === false && o.reason).map((o: any) => o.reason))].slice(0, 3).join('; ')}.</p>}
+              </>
+            ) : (
+              <InProgress title={`Routing times for ${part.part_number}`} text="Setup and run minutes are being calibrated against shop history, with a prediction interval per operation. The operation list and its times appear here once they pass the accuracy check." source="site/public/results/story.json" />
+            )}
+          </li>
+          <li class="step" data-step="drawing">
+            <p class="label">Step 4 · Drawing</p>
+            <h3>Sheet generated from the model</h3>
+            <DrawingSheet part={part} animate />
+          </li>
+          <li class="step" data-step="inspection">
+            <p class="label">Step 5 · Inspection plan</p>
+            <h3>Characteristics, linked to balloons</h3>
+            <table class="data insp">
+              <thead><tr><th>ID</th><th>Characteristic</th><th>Nominal</th><th>Tol</th></tr></thead>
+              <tbody>
+                {inspection.map(rowOf).map((c: any) => (
+                  <tr data-faces={c.face_ids ? JSON.stringify(c.face_ids) : undefined}><td class="mono">{c.id}</td><td>{c.feature}{c.note ? ` (${c.note})` : ''}{c.critical && <span class="crit"> critical</span>}</td>{c.gdt ? <td colspan="2" class="num"><span class="fcf mono"><b>{c.gdt.symbol}</b><span>{c.gdt.zone}</span>{c.gdt.datums.map((d: string) => <span>{d}</span>)}</span></td> : <><td class="num">{c.nominal}</td><td class="num">{fmtTol(c)}</td></>}</tr>
+                ))}
+              </tbody>
+            </table>
+            {S.inspection_totals && <p class="note">{inspection.length} of {S.inspection_totals.total} characteristics shown ({S.inspection_totals.critical} critical, {S.inspection_totals.from_print} from the print, {S.inspection_totals.flagged} flagged{S.inspection_totals.datums ? `, ${S.inspection_totals.datums} datums` : ''}). The full plan is in the review UI and the AS9102 Form 3 export.</p>}
+            {story.inspection_from === 'meta' && <p class="note">Rows come from the part's metadata file until the inspection module has run.</p>}
+          </li>
+          <li class="step" data-step="release">
+            <p class="label">Step 6 · Release</p>
+            <h3>Written to Carbon, then read back</h3>
+            {carbon ? (
+              <>
+                <dl class="release-real mono">
+                  <div><dt>Item</dt><dd>{carbon.hero.part_number} rev {carbon.hero.revision} · {carbon.hero.item_id}</dd></div>
+                  <div><dt>Make method</dt><dd>{carbon.hero.make_method_id}</dd></div>
+                  <div><dt>Inspection plan</dt><dd>{carbon.hero.inspection_plan_id}</dd></div>
+                  <div><dt>Read-back diff</dt><dd class={carbon.hero.readback_diff === 0 ? 'ok' : 'bad'}>{carbon.hero.readback_diff === 0 ? 'empty' : `${carbon.hero.readback_diff} differences`}</dd></div>
+                  <div><dt>Release suite</dt><dd>{carbon.passed}/{carbon.total} releases · median {Math.round(carbon.ms_median)} ms · p95 {Math.round(carbon.ms_p95)} ms</dd></div>
+                  <div><dt>Backend</dt><dd>DB test backend (self-hosted Carbon, direct database)</dd></div>
+                </dl>
+                <figure class="carbon-shot">
+                  <picture>
+                    <source srcset={`${base}media/carbon-ot1001-bill-of-process.webp`} type="image/webp" />
+                    <img src={`${base}media/carbon-ot1001-bill-of-process.jpg`} alt={`${carbon.hero.part_number} bill of process in Carbon's own interface after release`} width="1375" height="718" loading="lazy" decoding="async" />
+                  </picture>
+                  <figcaption class="note">{carbon.hero.part_number}'s bill of process in Carbon's own interface: a real self-hosted Carbon instance, released through the DB test backend ({carbon.date}). That release used an earlier draft ({carbon.hero.operations} operations, {carbon.hero.characteristics} characteristics){S.totals ? `; the current draft above has ${story.operations.length} and ${S.inspection_totals?.total}` : ''}. Re-release of the current draft with a named approver lands in v0.1, Sun 29 Nov.</figcaption>
+                </figure>
+              </>
+            ) : release ? (
+              <p class="release mono">Released to Carbon · item {release.item_id} · {release.operations} operations · read-back diff {release.readback_diff_empty ? 'empty' : 'NOT empty'}</p>
+            ) : (
+              <InProgress title="Release to Carbon" text="Item, make method and inspection plan ids from a release, and whether the read-back diff is empty." source="docs/status/carbon_db.json" />
+            )}
+          </li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <Dim n="03">What you get</Dim>
+      <div class="grid showcase">
+        {showcase.map((s, i) => (
+          <div class="cell reveal" style={`--r:${i}`}>
+            {s.part && <PartView part={s.part} spin={false} />}
+            <h3>{s.key}</h3>
+            <p class="note">{s.text}</p>
+            <p class="state mono">{s.part?.part_number} · {s.state}</p>
+          </div>
+        ))}
+      </div>
+      <OnshapeNext />
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <Dim n="04">Built for real shops</Dim>
+      <ShopDocs />
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <Dim n="05">Example parts</Dim>
+    </div>
+    <Marquee parts={hero} />
+    <div class="wrap"><p class="note">Hover to pause. Every part has a page with its model, metadata and tolerances: <a href={`${base}parts/`}>all parts</a>.</p></div>
+  </section>
+
+  <section class="section">
+    <div class="wrap two">
+      <div>
+        <Dim n="06">Testbench</Dim>
+        {results.placeholder ? (
+          <InProgress compact title={(results as any).held ? 'Testbench rerun in progress' : 'First testbench run'} text={(results as any).held ? 'Being rerun after the accuracy fixes, ETA week of 30 Nov. Results over parts with known answers appear here when it is published.' : 'Releases, escaped errors and first-pass yield over parts with known answers.'} source="docs/status/testbench.json"><p class="ip-more"><a href={`${base}results/`}>Results page</a></p></InProgress>
+        ) : (
+          <p class="mono">{results.headline.released}/{results.headline.total} {((results.headline as any).label ?? 'released').toLowerCase()} · {results.headline.escaped_errors} escaped errors · run {results.run?.date}{results.run?.commit && ` @ ${results.run.commit}`}</p>
+        )}
+      </div>
+      <div>
+        <Dim n="07">Revisions</Dim>
+        <table class="data">
+          <thead><tr><th>Rev</th><th>Description</th><th>Date</th></tr></thead>
+          <tbody>{changelog.map((r: any) => <tr><td class="mono">{r.rev}</td><td>{r.description}</td><td class="mono nowrap">{r.date}</td></tr>)}</tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</Sheet>
+
+<style>
+  h1 { font-size: clamp(24px, 3.4vw, 38px); line-height: 1.15; font-weight: 500; margin: 6px 0 14px; letter-spacing: -0.01em; max-width: 26ch; }
+  .intro-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 36px; align-items: start; }
+  .cta { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+  .intro-text { min-width: 0; }
+  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 26px 0 0; border-top: 1px solid var(--ink); border-left: 1px solid var(--rule); }
+  .stats > div { border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 8px 10px 9px; min-width: 0; }
+  .stats dt { font-size: 9.5px; }
+  .stats dd { margin: 2px 0 0; font-size: 24px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .stats dd.src { font-size: 10px; color: var(--ink-3); margin-top: 3px; overflow-wrap: anywhere; }
+  .stats .na { color: var(--ink-3); }
+  .kinds { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0 0 10px; font-size: 11px; }
+  .kinds span { border: 1px solid var(--rule); padding: 1px 6px; color: var(--ink-2); }
+  .tick { padding-left: 0; list-style: none; margin: 0 0 8px; }
+  .tick li { padding: 3px 0; border-bottom: 1px dotted var(--rule); font-size: 13.5px; }
+  .tick li .mono { color: var(--accent); font-size: 11.5px; margin-right: 6px; }
+  .pipe-wrap { position: sticky; top: 0; z-index: 5; margin: 0 0 18px; background: var(--paper); padding-top: 4px; }
+  .banner { display: flex; gap: 12px; align-items: center; margin: -6px 0 18px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-2); border: 1px dashed var(--ink-3); padding: 3px 8px; white-space: nowrap; }
+  .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+  .state { font-size: 11px; color: var(--ink-3); margin: 4px 0 0; }
+  .ip-more { margin: 6px 0 0; font-size: 12.5px; }
+  .stats .na { font: 12px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+  .cfoot { font-size: 10.5px; line-height: 1.5; color: var(--ink-3); margin: 8px 0 0; }
+  .story { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 32px; }
+  .story-pin { position: relative; }
+  .pin-inner { position: sticky; top: 132px; border: 1px solid var(--rule); background: var(--paper); padding: 8px; }
+  .pin-caption { font-size: 11px; color: var(--ink-3); border-top: 1px solid var(--rule); padding-top: 6px; }
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .step { min-height: min(72vh, 620px); padding: 18px 0 40px 14px; border-top: 1px solid var(--rule); border-left: 2px solid transparent; transition: border-color 0.4s ease; }
+  .step.active { border-left-color: var(--accent); }
+  .step .label { transition: color 0.3s; }
+  .step.active .label { color: var(--accent); }
+  .step h3 { margin: 4px 0 12px; font-size: 18px; font-weight: 500; }
+  .step:last-child { min-height: min(50vh, 420px); }
+  .tick li { opacity: 0; transform: translateX(-6px); transition: all 0.3s ease; }
+  .step.seen .tick li { opacity: 1; transform: none; }
+  .ops .fl, .insp .crit { font: 500 0.68rem/1 var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--warn); white-space: nowrap; }
+  .insp .crit { color: var(--accent); }
+  .fcf { display: inline-flex; border: 1px solid currentColor; line-height: 1; }
+  .fcf > * { padding: 2px 5px; font-weight: 400; }
+  .fcf > * + * { border-left: 1px solid currentColor; }
+  .fcf b { font-family: 'Segoe UI Symbol', 'DejaVu Sans', 'Noto Sans Symbols 2', 'Noto Sans Math', sans-serif; }
+  .ops tfoot td { border-top: 1px solid var(--rule); font-weight: 500; }
+  .ops tbody tr { opacity: 0; transition: opacity 0.35s ease; }
+  .step.seen .ops tbody tr { opacity: 1; }
+  .ops tbody tr:nth-child(2) { transition-delay: 0.25s; }
+  .ops tbody tr:nth-child(3) { transition-delay: 0.5s; }
+  .ops tbody tr:nth-child(4) { transition-delay: 0.75s; }
+  .ops tbody tr:nth-child(5) { transition-delay: 1s; }
+  .ops tbody tr:nth-child(n + 6) { transition-delay: 1.25s; }
+  .insp tbody tr { opacity: 0; transform: translateY(4px); transition: all 0.3s ease; }
+  .step.seen .insp tbody tr { opacity: 1; transform: none; }
+  .insp tbody tr:nth-child(2) { transition-delay: 0.15s; }
+  .insp tbody tr:nth-child(3) { transition-delay: 0.3s; }
+  .insp tbody tr:nth-child(4) { transition-delay: 0.45s; }
+  .insp tbody tr:nth-child(5) { transition-delay: 0.6s; }
+  .insp tbody tr:nth-child(n + 6) { transition-delay: 0.75s; }
+  .step :global(.animate .draw) { stroke-dasharray: 1200; stroke-dashoffset: 1200; transition: stroke-dashoffset 2.2s ease; }
+  .step.seen :global(.animate .draw) { stroke-dashoffset: 0; }
+  .step :global(.animate text) { opacity: 0; transition: opacity 0.6s ease 1.4s; }
+  .step.seen :global(.animate text) { opacity: 1; }
+  .release-real { margin: 0 0 14px; border: 1.5px solid var(--ink); font-size: 12px; }
+  .release-real div { display: grid; grid-template-columns: 130px minmax(0, 1fr); border-top: 1px solid var(--rule); }
+  .release-real div:first-child { border-top: 0; }
+  .release-real dt { padding: 5px 8px; color: var(--ink-3); border-right: 1px solid var(--rule); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; }
+  .release-real dd { margin: 0; padding: 5px 8px; overflow-wrap: anywhere; }
+  .release-real .ok { color: var(--ok); }
+  .release-real .bad { color: var(--fail); }
+  .carbon-shot { margin: 0; border: 1px solid var(--rule); background: var(--paper-2); }
+  .carbon-shot img { width: 100%; height: auto; display: block; }
+  .carbon-shot figcaption { padding: 6px 8px 8px; margin: 0; }
+  .release { border: 1.5px solid var(--ink); padding: 12px 14px; font-size: 13px; }
+  .release.pending { border-style: dashed; color: var(--ink-2); }
+  .showcase { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .story > * { min-width: 0; }
+  .banner { flex-wrap: wrap; }
+  .card { text-decoration: none; display: block; }
+  .card:hover h3 { color: var(--accent); }
+  .nowrap { white-space: nowrap; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+  @media (max-width: 900px) {
+    .intro-grid, .two, .showcase { grid-template-columns: 1fr; }
+    .pipe-wrap { position: static; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .story { grid-template-columns: 1fr; gap: 0; }
+    .pin-inner { position: static; }
+    .story-pin { max-width: 420px; margin: 0 auto 8px; }
+    .step { min-height: auto; opacity: 1; }
+    .tick li, .ops tbody tr, .insp tbody tr { opacity: 1; transform: none; }
+    .insp { font-size: 11.5px; table-layout: fixed; }
+    .insp th, .insp td { padding: 5px 4px; }
+    .insp th { font-size: 9px; letter-spacing: 0.04em; }
+    .insp td:nth-child(2) { overflow-wrap: anywhere; }
+    .insp td:first-child { white-space: nowrap; font-size: 10.5px; }
+    .insp th:first-child { width: 42px; }
+    .insp th:nth-child(3) { width: 54px; }
+    .insp th:nth-child(4) { width: 64px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .step, .tick li, .ops tbody tr, .insp tbody tr, .step :global(.animate .draw), .step :global(.animate text) { opacity: 1 !important; transform: none !important; stroke-dashoffset: 0 !important; }
+  }
+</style>
+
+<script>
+  const steps = Array.from(document.querySelectorAll<HTMLElement>('.step'));
+  const pv = document.getElementById('story-part') as any;
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      const el = e.target as HTMLElement;
+      steps.forEach((s) => s.classList.toggle('active', s === el));
+      el.classList.add('seen');
+      document.dispatchEvent(new CustomEvent('storystep', { detail: el.dataset.step }));
+      if (pv?.viewer) {
+        const faces = Array.from(el.querySelectorAll<HTMLElement>('[data-faces]')).flatMap((n) => JSON.parse(n.dataset.faces || '[]'));
+        pv.viewer.highlight(faces.length ? faces : null);
+      }
+    }
+  }, { rootMargin: '-35% 0px -45% 0px' });
+  steps.forEach((s) => io.observe(s));
+
+  // count-up for the headline numbers (values are already in the markup)
+  const counts = Array.from(document.querySelectorAll<HTMLElement>('#stats .count'));
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const run = (el: HTMLElement) => {
+      const to = Number(el.dataset.to), t0 = performance.now(), dur = 1100;
+      const f = (now: number) => {
+        const t = Math.min(1, (now - t0) / dur);
+        el.textContent = String(Math.round(to * (1 - Math.pow(1 - t, 3))));
+        if (t < 1) requestAnimationFrame(f);
+      };
+      requestAnimationFrame(f);
+    };
+    const cio = new IntersectionObserver((es) => {
+      for (const e of es) if (e.isIntersecting) { run(e.target as HTMLElement); cio.unobserve(e.target); }
+    });
+    counts.forEach((c) => cio.observe(c));
+  }
+</script>

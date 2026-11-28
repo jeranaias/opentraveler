@@ -1,0 +1,12 @@
+---
+import Sheet from '../layouts/Sheet.astro';
+import Dim from '../components/Dim.astro';
+---
+<Sheet title="Not found" description="Page not found." sheet={6} og="index">
+  <section class="section">
+    <div class="wrap">
+      <Dim n="404">Sheet not found</Dim>
+      <p class="lede">This sheet is not in the set. <a href={import.meta.env.BASE_URL}>Return to sheet 1</a>.</p>
+    </div>
+  </section>
+</Sheet>

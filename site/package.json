@@ -1,0 +1,25 @@
+{
+  "name": "opentraveler-site",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "scripts": {
+    "sync": "node scripts/sync-docs.mjs && node scripts/sync-data.mjs",
+    "demo": "node scripts/build-demo.mjs",
+    "og": "node scripts/og.mjs",
+    "build": "node scripts/sync-docs.mjs && node scripts/sync-data.mjs && node scripts/build-demo.mjs && node scripts/og.mjs && astro build",
+    "dev": "node scripts/sync-docs.mjs && node scripts/sync-data.mjs && astro dev",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.34.0",
+    "@fontsource/ibm-plex-mono": "^5.1.0",
+    "@fontsource/ibm-plex-sans": "^5.1.0",
+    "astro": "^5.7.0",
+    "three": "^0.170.0"
+  },
+  "optionalDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "sharp": "^0.33.5"
+  }
+}

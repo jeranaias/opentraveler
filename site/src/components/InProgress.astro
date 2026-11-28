@@ -1,0 +1,36 @@
+---
+// A labelled "in progress" state for anything not published yet. It says what will
+// appear and which file it comes from, so filling it in is a data commit.
+interface Props { title: string; text?: string; source?: string; compact?: boolean }
+const { title, text, source, compact = false } = Astro.props;
+---
+<div class:list={['ip', { compact }]} role="note">
+  <span class="ip-tag mono"><i class="ip-dot" aria-hidden="true"></i>In progress</span>
+  <p class="ip-title">{title}</p>
+  {text && <p class="ip-text">{text}</p>}
+  {source && <p class="ip-src mono">Appears from <code>{source}</code></p>}
+  <slot />
+</div>
+<style>
+  .ip {
+    position: relative; border: 1px dashed color-mix(in srgb, var(--ink-3) 70%, transparent); padding: 14px 16px 13px;
+    background:
+      repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--rule) 45%, transparent) 9px 10px),
+      var(--paper);
+  }
+  .ip.compact { padding: 10px 12px 9px; }
+  .ip-tag {
+    display: inline-flex; align-items: center; gap: 7px; font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--ink-2); background: var(--paper); padding: 2px 7px 2px 6px; border: 1px solid var(--rule);
+  }
+  .ip-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn, #c98a1a); }
+  .ip-title { margin: 10px 0 5px; font-size: 15px; font-weight: 500; color: var(--ink); background: var(--paper); display: table; padding-right: 6px; }
+  .ip.compact .ip-title { font-size: 13.5px; margin-top: 7px; }
+  .ip-text { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); max-width: 62ch; background: color-mix(in srgb, var(--paper) 88%, transparent); }
+  .ip-src { margin: 8px 0 0; font-size: 11px; color: var(--ink-3); }
+  .ip-src code { font: inherit; color: var(--ink-2); }
+  @media (prefers-reduced-motion: no-preference) {
+    .ip-dot { animation: ip-pulse 2.4s ease-in-out infinite; }
+    @keyframes ip-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn, #c98a1a) 55%, transparent); } 50% { box-shadow: 0 0 0 4px transparent; } }
+  }
+</style>

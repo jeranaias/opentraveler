@@ -1,0 +1,16 @@
+{
+  "placeholder": true,
+  "note": "Shape of public/results/story.json. A real pipeline run on the part below replaces this file; until then no numbers are shown.",
+  "part": "robot_elbow_bracket",
+  "features": [],
+  "operations": [
+    { "seq": 10, "work_center": "Saw", "description": "Cut blank from plate", "setup_min": null, "run_min": null, "face_ids": [] },
+    { "seq": 20, "work_center": "VMC", "description": "Setup 1: top face, hubs, bores, pockets", "setup_min": null, "run_min": null, "face_ids": [] },
+    { "seq": 30, "work_center": "VMC", "description": "Setup 2: bottom face, chamfer", "setup_min": null, "run_min": null, "face_ids": [] },
+    { "seq": 40, "work_center": "Deburr", "description": "Deburr and break edges", "setup_min": null, "run_min": null, "face_ids": [] },
+    { "seq": 50, "work_center": "Inspect", "description": "Inspect per plan", "setup_min": null, "run_min": null, "face_ids": [] }
+  ],
+  "drawing": null,
+  "inspection_from": "meta",
+  "release": null
+}

@@ -1,0 +1,72 @@
+---
+// Zoom and pan container: wheel or buttons to zoom, drag to pan, double-click to reset.
+interface Props { label: string }
+const { label } = Astro.props;
+---
+<div class="zoom" role="group" aria-label={label}>
+  <div class="zoom-tools">
+    <button type="button" data-z="in" aria-label="Zoom in">+</button>
+    <button type="button" data-z="out" aria-label="Zoom out">−</button>
+    <button type="button" data-z="reset" aria-label="Reset zoom">1:1</button>
+  </div>
+  <div class="zoom-view" tabindex="0">
+    <div class="zoom-content"><slot /></div>
+  </div>
+</div>
+<style>
+  .zoom { position: relative; border: 1px solid var(--rule); }
+  .zoom-view { overflow: hidden; cursor: grab; touch-action: pan-y; }
+  .zoom-view.zoomed { touch-action: none; }
+  .zoom-view:active { cursor: grabbing; }
+  .zoom-content { transform-origin: 0 0; will-change: transform; }
+  .zoom-tools { position: absolute; right: 6px; top: 6px; z-index: 2; display: flex; }
+  .zoom-tools button {
+    font: 12px var(--font-mono); width: 32px; height: 28px; border: 1px solid var(--ink-2);
+    background: var(--paper); color: var(--ink); cursor: pointer; margin-left: -1px;
+  }
+</style>
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('.zoom')) {
+    const view = root.querySelector<HTMLElement>('.zoom-view')!;
+    const content = root.querySelector<HTMLElement>('.zoom-content')!;
+    let s = 1, x = 0, y = 0;
+    const apply = () => {
+      content.style.transform = `translate(${x}px, ${y}px) scale(${s})`;
+      view.classList.toggle('zoomed', s > 1);
+    };
+    const zoomAt = (f: number, cx: number, cy: number) => {
+      const ns = Math.min(8, Math.max(1, s * f));
+      x = cx - ((cx - x) * ns) / s;
+      y = cy - ((cy - y) * ns) / s;
+      s = ns;
+      if (s === 1) { x = 0; y = 0; }
+      apply();
+    };
+    // Wheel zooms only with ctrl/cmd held or once already zoomed, so the page still scrolls.
+    view.addEventListener('wheel', (e) => {
+      if (!(e.ctrlKey || e.metaKey || s > 1)) return;
+      e.preventDefault();
+      const r = view.getBoundingClientRect();
+      zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
+    let drag: { px: number; py: number } | null = null;
+    view.addEventListener('pointerdown', (e) => {
+      if (s === 1) return;
+      drag = { px: e.clientX - x, py: e.clientY - y };
+      view.setPointerCapture(e.pointerId);
+    });
+    view.addEventListener('pointermove', (e) => {
+      if (drag) { x = e.clientX - drag.px; y = e.clientY - drag.py; apply(); }
+    });
+    view.addEventListener('pointerup', () => { drag = null; });
+    view.addEventListener('dblclick', (e) => {
+      const r = view.getBoundingClientRect();
+      if (s > 1) { s = 1; x = 0; y = 0; apply(); } else zoomAt(2.5, e.clientX - r.left, e.clientY - r.top);
+    });
+    root.querySelectorAll<HTMLButtonElement>('[data-z]').forEach((b) => b.addEventListener('click', () => {
+      const r = view.getBoundingClientRect();
+      if (b.dataset.z === 'reset') { s = 1; x = 0; y = 0; apply(); }
+      else zoomAt(b.dataset.z === 'in' ? 1.4 : 1 / 1.4, r.width / 2, r.height / 2);
+    }));
+  }
+</script>

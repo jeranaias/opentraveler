@@ -1,6 +1,6 @@
 # Onshape drawings: build plan
 
-Status: **plan only, nothing built.** Researched 2026-11-28 against the Onshape REST API
+Status: **plan only, nothing built. Planned after v0.1; P0 (auth + read part) starts December 2026.** Researched 2026-11-28 against the Onshape REST API
 1.224.94820 (the live OpenAPI document) and the Drawing JSON schemas at
 `onshape-public/onshapedrawingjson` commit `b91c1ac` (2026-11-23). The Drawing API changes
 every release (1.223 and 1.224 both added large pieces), so each "supported" below is
@@ -111,7 +111,7 @@ release record.
   We found **no public URL for the API Terms of Use** (the obvious legal-page path returns 404;
   third-party summaries say the terms are shown when the Developer Portal is first opened, which
   we could not confirm). The limits page says "Reach out to your Onshape representative for the
-  latest version of the agreements." ([API Limits][limits], [Terms of Use][tou]) **Action:** the owner reads and keeps the terms accepted on the
+  latest version of the agreements." ([API Limits][limits], [Terms of Use][tou]) **Action:** the maintainers read and keep the terms accepted on the
   developer account before any live call.
 - Stated restriction: no robots, spiders or scrapers mining **Onshape Public Documents**. We only
   touch the shop's own documents, through its own credentials. ([API Limits][limits])
@@ -453,9 +453,9 @@ annotation_map{characteristic_id: logicalId}, exports{pdf, dxf, json}}`), `Drawi
 "mfgr" | "onshape"`.
 
 **Tests, in three lanes:**
-1. **Unit and contract (always, on jeranaias):** `intent.py` and `gdt_text.py` golden tests;
+1. **Unit and contract (always):** `intent.py` and `gdt_text.py` golden tests;
    every request body validated against (a) the OpenAPI document's request schemas and (b) the
-   Drawing JSON schemas at the pinned commit, both fetched into `~/mfgr-runs/onshape-spec/` and
+   Drawing JSON schemas at the pinned commit, both fetched into a local cache directory outside the repo and
    skipped when absent, as `tests/test_carbon_http_gen.py` does today. A drift test mutates the
    spec and proves the checker reports it.
 2. **Mock E2E (always):** the hero parts through the mock, with faults (429, 402, 5xx before
@@ -527,7 +527,7 @@ something the shop can release from.
 | Drawing API is young and changes every release (1.223 and 1.224 were large) | High / medium | Pin the schema commit; drift check on every run of the contract lane; small adapter surface |
 | Styles only in the template; the shop's template is not to its own standard | Medium / medium | P4 lint catches it; we report it as a template finding, not a drawing finding |
 | Engineers edit the drawing in Onshape after the check | Certain / medium | Approval pinned to the microversion; re-check before release |
-| API terms or the developer agreement restrict the commercial use | Unknown / high | Owner reads both before P0 live calls (section 1) |
+| API terms or the developer agreement restrict the commercial use | Unknown / high | Maintainers read both before P0 live calls (section 1) |
 | ITAR/CUI parts: Onshape is a cloud service outside the shop's boundary | Shop-dependent / high | This integration is off by default; docs/on-prem-itar.md gets an Onshape section; Enterprise GOV is listed by Onshape as a plan, and whether it fits a shop's boundary is the shop's decision |
 
 ### What we need from the shop
@@ -549,7 +549,7 @@ something the shop can release from.
 
 ---
 
-## 8. Open questions for the owner
+## 8. Open questions
 
 1. **Distribution.** Self-hosted with the shop's own private app (calls spend the shop's limit,
    no agreement with Onshape needed beyond the API terms) **or** a public App Store app (calls

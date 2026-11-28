@@ -1,0 +1,29 @@
+{
+  "groups": [
+    {
+      "label": "Run a pilot",
+      "items": [
+        { "label": "Pilot playbook", "path": "docs/pilot-playbook.md", "fact": "Five parts you have already made, measured against your routings, prints and job actuals. You set the pass rule before you start." },
+        { "label": "Shop setup", "path": "docs/shop-setup.md", "fact": "Work centers, rates and materials as CSV, and job history exported from your ERP. Replaces the fictional demo shop." }
+      ]
+    },
+    {
+      "label": "Exports from a draft",
+      "items": [
+        { "label": "AS9102 Forms 1-3 (.xlsx)", "path": "docs/exports.md", "anchor": "as9102", "fact": "Form 3 has one row per characteristic, numbered by balloon. Serial, PO and signatures are left blank for you." },
+        { "label": "Shop-floor traveler (PDF)", "path": "docs/exports.md", "anchor": "traveler", "fact": "Operations, lot hours, sign-off columns, checks by operation and a barcode. Watermarked NOT APPROVED until approval." },
+        { "label": "QIF 3 characteristics", "path": "docs/exports.md", "anchor": "qif-3", "fact": "Seeds a CMM program's characteristic list. No product geometry or datum frame yet." },
+        { "label": "Quote sheet (CSV)", "path": "docs/exports.md", "anchor": "quote", "fact": "Setup and run cost per operation, cost per part at 1, 5, 25 and 100. Material and outside processing are left blank." }
+      ]
+    },
+    {
+      "label": "Deployment and change control",
+      "items": [
+        { "label": "On-prem, air-gapped, ITAR / CUI", "path": "docs/on-prem-itar.md", "fact": "No telemetry, model calls or update checks. The only outbound connection is the Carbon backend you configure. Not legal advice." },
+        { "label": "Revisions and ECOs", "path": "docs/revision-eco.md", "fact": "Approval is signed with a content hash. Editing a released draft creates a new revision. Lists what an ECO process still needs." }
+      ]
+    }
+  ],
+  "units": "Exports display inches today (limits converted and rounded inward). Drafts, the review UI and drawings are in millimetres; full inch mode is planned for December 2026.",
+  "units_path": "docs/units-imperial.md"
+}

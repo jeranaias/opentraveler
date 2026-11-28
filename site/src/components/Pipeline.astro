@@ -1,0 +1,81 @@
+---
+// Pipeline strip: one node per stage with its module and the number of tests collected for
+// it (examples/hero/out/site.json via src/data/pipeline.json). Nodes light up as the story
+// below reaches the matching step.
+import pipeline from '../data/pipeline.json';
+const t: any = (pipeline as any).tests?.stages ?? null;
+const n = (k: string) => (t && t[k] ? t[k].tests : null);
+const m = (k: string, d: string) => (t && t[k] ? t[k].module : d);
+const nodes = [
+  { key: 'step', label: 'STEP', module: 'AP203/AP214/AP242', tests: null, steps: ['part'] },
+  { key: 'geometry', label: 'Geometry', module: m('geometry', 'mfgr.geometry'), tests: n('geometry'), steps: ['features'] },
+  { key: 'routing', label: 'Routing', module: m('routing', 'mfgr.routing'), tests: n('routing'), steps: ['routing'] },
+  { key: 'inspection', label: 'Inspection', module: m('inspection', 'mfgr.inspection'), tests: n('inspection'), steps: ['inspection'] },
+  { key: 'drawing', label: 'Drawing', module: m('drawing', 'mfgr.drawing'), tests: n('drawing'), steps: ['drawing'] },
+  { key: 'review', label: 'Review', module: m('review', 'mfgr.api + web'), tests: n('review'), steps: ['release'] },
+  { key: 'carbon', label: 'Carbon', module: m('carbon', 'mfgr.carbon'), tests: n('carbon'), steps: ['release'] },
+];
+const P: any = pipeline;
+const src = P.tests ? `pytest --collect-only on main${P.source_commit ? ` @ ${P.source_commit}` : ''}${P.date ? `, ${P.date}` : ''}` : 'test counts not collected yet';
+---
+<div class="pipeline" id="pipeline" aria-label="Pipeline stages">
+  <ol>
+    {nodes.map((nd, i) => (
+      <li class="node" data-steps={nd.steps.join(' ')} style={`--k:${i}`}>
+        <span class="dot" aria-hidden="true"></span>
+        <span class="nl">{nd.label}</span>
+        <span class="nm mono">{nd.module}</span>
+        <span class="nt mono">{nd.key === 'step' ? 'input' : nd.tests ? `${nd.tests} tests` : <span class="nip">tests in progress</span>}{nd.key === 'carbon' && P.carbon && <span class="nr">{P.carbon.passed}/{P.carbon.total} DB backend</span>}{nd.key === 'carbon' && P.carbon_http && <span class="nr">{P.carbon_http.passed}/{P.carbon_http.total} HTTP vs mock</span>}{nd.key === 'carbon' && P.soak?.total != null && <span class="nr">{P.soak.passed}/{P.soak.total} soak, HTTP vs mock</span>}{nd.key === 'drawing' && P.drawings?.passed > 0 && <span class="nr">{P.drawings.passed} sheets passed</span>}</span>
+      </li>
+    ))}
+  </ol>
+  <span class="track" aria-hidden="true"><span class="pulse"></span></span>
+  <p class="psrc mono">{src}</p>
+</div>
+
+<style>
+  .pipeline { position: relative; border: 1px solid var(--rule); background: var(--paper); padding: 12px 12px 6px; }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); position: relative; z-index: 1; }
+  .node { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 1px; padding: 0 4px; min-width: 0; }
+  .dot { width: 13px; height: 13px; border: 1.5px solid var(--ink-3); background: var(--paper); border-radius: 50%; margin-bottom: 6px; transition: all 0.35s ease; }
+  .nl { font-size: 13px; font-weight: 500; color: var(--ink-2); transition: color 0.3s; }
+  .nm { font-size: 10px; color: var(--ink-3); overflow-wrap: anywhere; max-width: 100%; }
+  .nt { font-size: 10.5px; color: var(--ink-3); }
+  .nr { display: block; color: var(--ok); }
+  .node.seen .dot { border-color: var(--ink); background: var(--ink); }
+  .node.seen .nl { color: var(--ink); }
+  .node.active .dot { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+  .node.active .nl { color: var(--accent); }
+  .track { position: absolute; left: calc(12px + (100% - 24px) / 14); right: calc(12px + (100% - 24px) / 14); top: 18px; height: 1px; background: var(--rule-strong); }
+  .pulse { position: absolute; top: -2px; left: 0; width: 28px; height: 5px; border-radius: 3px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: pulse 4.2s cubic-bezier(.45, 0, .55, 1) infinite; }
+  @keyframes pulse { from { left: -28px; opacity: 0; } 8% { opacity: 1; } 92% { opacity: 1; } to { left: 100%; opacity: 0; } }
+  .psrc { margin: 8px 0 0; font-size: 10px; color: var(--ink-3); text-align: right; }
+  @media (max-width: 760px) {
+    /* phones: a vertical list, track down the left */
+    .pipeline { padding: 10px 12px 8px; }
+    ol { grid-template-columns: 1fr; gap: 0; }
+    .node { display: grid; grid-template-columns: 22px 1fr auto; grid-template-rows: auto auto; align-items: center; text-align: left; padding: 5px 0; column-gap: 8px; row-gap: 0; }
+    .dot { grid-row: 1 / 3; margin: 0; justify-self: center; }
+    .nl { grid-column: 2; }
+    .nm { grid-column: 2; grid-row: 2; }
+    .nt { grid-column: 3; grid-row: 1 / 3; }
+    .track { left: calc(12px + 11px); right: auto; top: 22px; bottom: 64px; width: 1px; height: auto; }
+    .pulse { left: -2px; top: 0; width: 5px; height: 28px; background: linear-gradient(180deg, transparent, var(--accent), transparent); animation-name: pulse-v; }
+    .psrc { text-align: left; }
+  }
+  @keyframes pulse-v { from { top: -28px; opacity: 0; } 8% { opacity: 1; } 92% { opacity: 1; } to { top: 100%; opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; display: none; } }
+</style>
+
+<script>
+  const nodes = Array.from(document.querySelectorAll<HTMLElement>('#pipeline .node'));
+  document.addEventListener('storystep', (e: any) => {
+    const step = e.detail as string;
+    nodes.forEach((n) => {
+      const on = n.dataset.steps!.split(' ').includes(step);
+      n.classList.toggle('active', on);
+      if (on) n.classList.add('seen');
+    });
+  });
+</script>

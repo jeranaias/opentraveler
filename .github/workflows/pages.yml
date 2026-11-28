@@ -1,0 +1,76 @@
+name: Pages
+
+# Builds the project site and deploys it to GitHub Pages.
+# Runs on pushes to main and on manual dispatch only. No pull_request trigger: a fork's
+# pull request must never be able to deploy the site. GitHub-hosted runners only.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # Published testbench results live on the pages-results branch (see scripts/publish_results.sh).
+      # They are shown only while docs/status/testbench.json exists on main (site/scripts/sync-data.mjs).
+      - name: Fetch published results
+        run: |
+          if git ls-remote --exit-code --heads origin pages-results >/dev/null; then
+            git fetch --depth 1 origin pages-results
+            git checkout FETCH_HEAD -- site/public/results || true
+          else
+            echo "no pages-results branch yet; using placeholders"
+          fi
+
+      # Site assets from the real pipeline code: STEP files for the hero parts, then the
+      # geometry module's GLB, feature list and a hidden-line outline per part, and the
+      # test counts per module (examples/hero/site_assets.py).
+      - uses: astral-sh/setup-uv@v5
+      - name: Hero part assets
+        env:
+          MAIN_COMMIT: ${{ github.sha }}
+        run: |
+          uv sync --python 3.12
+          uv run python examples/hero/make_all.py
+          uv run python examples/hero/site_assets.py
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install site dependencies
+        working-directory: site
+        run: npm install --no-audit --no-fund
+
+      - name: Build site (includes the mock-mode demo when web/ exists)
+        working-directory: site
+        run: npm run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

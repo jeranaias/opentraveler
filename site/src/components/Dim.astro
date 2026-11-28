@@ -1,0 +1,12 @@
+---
+// Section header drawn as a dimension line: extension lines, arrowheads, label.
+interface Props { n?: string; id?: string }
+const { n, id } = Astro.props;
+---
+<div class="dim" id={id}>
+  <span class="ext"></span>
+  <span class="line l"></span>
+  <h2>{n && <span class="n">{n}</span>}<slot /></h2>
+  <span class="line r"></span>
+  <span class="ext"></span>
+</div>

@@ -1,0 +1,111 @@
+---
+import Sheet from '../layouts/Sheet.astro';
+import Dim from '../components/Dim.astro';
+import DrawingSheet from '../components/DrawingSheet.astro';
+import Zoom from '../components/Zoom.astro';
+import InProgress from '../components/InProgress.astro';
+import OnshapeNext from '../components/OnshapeNext.astro';
+import hero from '../data/hero.json';
+import pipeline from '../data/pipeline.json';
+import { src } from '../lib/parts';
+const base = import.meta.env.BASE_URL;
+const parts: any[] = [...hero].sort((a: any, b: any) => a.part_number.localeCompare(b.part_number));
+const D: any = (pipeline as any).drawings;
+const published = parts.filter((p) => p.drawing);
+const pending = parts.filter((p) => !p.drawing);
+---
+<Sheet title="Drawings" description="Drawing sheets for the example parts, published only after a hostile checker passes them: 0 critical, 0 major, at most 2 minor findings." sheet={3} og="drawings">
+  <section class="section">
+    <div class="wrap">
+      <Dim n="03">Drawing sheets</Dim>
+      <p class="lede">A sheet is published here once it passes the drawing checker: 0 critical, 0 major and at most 2 minor findings, from the linter and a full-size read of the sheet. Published sheets open full size with zoom and pan; in dark mode they are recolored as blueprints.</p>
+      <div class="gate mono">
+        <div><span class="k">Published</span><span class="v">{published.length} of {parts.length}</span></div>
+        <div><span class="k">Status</span><span class="v">{D?.hold ? D.status ?? 'in progress (checker review)' : published.length ? 'published sheets below' : 'in progress'}</span></div>
+        <div><span class="k">Last check</span><span class="v">{D ? `round ${D.round}${D.date ? `, ${D.date}` : ''}` : 'not run yet'}</span></div>
+        <div><span class="k">Checklist</span><span class="v"><a href={`https://github.com/jeranaias/opentraveler/blob/main/${D?.checklist ?? 'docs/drawing-checklist.md'}`}>{D?.checklist ?? 'docs/drawing-checklist.md'}</a></span></div>
+      </div>
+      <ol class="proc" aria-label="Drawing review process">
+        <li><span class="n mono">1</span><b>Draft</b><span>mfgr.drawing lays out views, dimensions and balloons from the model and the inspection plan.</span></li>
+        <li><span class="n mono">2</span><b>Lint</b><span>mfgr.drawing_lint checks the sheet against the checklist's rule ids.</span></li>
+        <li><span class="n mono">3</span><b>Hostile check</b><span>A checker reads every sheet at full size and writes markups with locations and required fixes.</span></li>
+        <li class="g"><span class="n mono">4</span><b>Gate</b><span class="mono">0 critical · 0 major · ≤2 minor</span><span>Anything more and the sheet goes back to the generator.</span></li>
+        <li><span class="n mono">5</span><b>Publish</b><span>Only passing sheets appear on this page, full size.</span></li>
+      </ol>
+    </div>
+  </section>
+
+  {published.map((p: any) => (
+    <section class="section" id={p.id}>
+      <div class="wrap">
+        <p class="label">{p.part_number} rev {p.revision} · {p.description}</p>
+        <Zoom label={`Drawing sheet for ${p.part_number}`}><DrawingSheet part={p} /></Zoom>
+        <p class="note"><a href={`${base}${p.drawing}`}>Open SVG</a> · passed checker round {D?.round}{D?.date ? ` (${D.date})` : ''}: <a href={`https://github.com/jeranaias/opentraveler/blob/main/${D?.source ?? 'docs/reviews/'}`}>review notes</a>. Rendered from the drawing work under review, which lands on main with the remaining sheets.</p>
+      </div>
+    </section>
+  ))}
+
+  {pending.length > 0 && (
+    <section class="section">
+      <div class="wrap">
+        <InProgress
+          title={published.length ? `${pending.length} more sheets in progress` : 'Drawing sheets in progress'}
+          text={D?.hold ? `Checker round ${D.round} failed every sheet at full size. The generator is being revised against the markups; each sheet appears here, full size, once it passes the gate.` : "The drawing generator is being revised against the checker's findings. Robot bracket, welded clevis and heatsink are next (ETA 29-30 Nov); gearbox, quad motor mount and chassis follow (ETA week of 30 Nov). Each sheet appears on this page, full size, as soon as it passes."}
+          source="docs/status/drawings.json"
+        />
+        <ul class="pend">
+          {pending.map((p: any) => (
+            <li id={p.id}>
+              <img class="l" src={`${base}${src(p, 'img', 'Sm')}`} alt="" width="480" height="360" loading="lazy" decoding="async" />
+              {p.imgDark && <img class="dk" src={`${base}${src(p, 'imgDark', 'Sm')}`} alt="" width="480" height="360" loading="lazy" decoding="async" />}
+              <span class="pn mono">{p.part_number} rev {p.revision}</span>
+              <span class="d">{p.description}</span>
+              <span class="st mono"><i aria-hidden="true"></i>{p.drawingCheck?.status ?? 'Drawing in progress'}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  )}
+
+  <section class="section">
+    <div class="wrap">
+      <OnshapeNext />
+    </div>
+  </section>
+</Sheet>
+<style>
+  .gate { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--ink); margin-top: 16px; }
+  .gate > div { padding: 10px 14px; border-left: 1px solid var(--rule); min-width: 0; }
+  .gate > div:first-child { border-left: 0; }
+  .gate .k { display: block; font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
+  .gate .v { display: block; font-size: 15px; margin-top: 3px; overflow-wrap: anywhere; }
+  .proc { list-style: none; padding: 0; margin: 14px 0 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--rule); }
+  .proc li { position: relative; padding: 12px 14px 12px; border-left: 1px solid var(--rule); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .proc li:first-child { border-left: 0; }
+  .proc li:not(:last-child)::after { content: ''; position: absolute; right: -5px; top: 18px; width: 8px; height: 8px; border-top: 1px solid var(--ink-3); border-right: 1px solid var(--ink-3); transform: rotate(45deg); background: var(--paper); z-index: 1; }
+  .proc .n { font-size: 11px; color: var(--ink-3); }
+  .proc b { font-weight: 500; font-size: 14px; }
+  .proc span:not(.n) { font-size: 12.5px; line-height: 1.45; color: var(--ink-2); }
+  .proc li.g { background: color-mix(in srgb, var(--accent) 7%, var(--paper)); }
+  .proc li.g .mono { color: var(--accent); font-size: 12px; letter-spacing: 0.04em; }
+  .pend { list-style: none; padding: 0; margin: 14px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+  .pend li { border: 1px solid var(--rule); background: var(--paper); padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .pend img { width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: contain; }
+  .pend img.dk { display: none; }
+  :global(:root[data-theme='dark']) .pend img.dk { display: block; }
+  :global(:root[data-theme='dark']) .pend img.l { display: none; }
+  .pend .pn { font-size: 11.5px; color: var(--accent); margin-top: 4px; }
+  .pend .d { font-size: 13px; line-height: 1.35; color: var(--ink-2); }
+  .pend .st { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); margin-top: 6px; }
+  .pend .st i { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
+  @media (max-width: 1000px) { .proc { grid-template-columns: 1fr 1fr; } .proc li { border-top: 1px solid var(--rule); } .proc li::after { display: none; } .gate { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 760px) {
+    .proc { grid-template-columns: 1fr; }
+    .proc li { border-left: 0; }
+    .gate { grid-template-columns: 1fr; }
+    .gate > div { border-left: 0; border-top: 1px solid var(--rule); }
+    .gate > div:first-child { border-top: 0; }
+    .pend { grid-template-columns: 1fr 1fr; }
+  }
+</style>

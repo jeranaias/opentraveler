@@ -1,0 +1,16 @@
+{
+  "placeholder": true,
+  "note": "Shape of public/results/index.json, written by scripts/publish_results.sh after a testbench run.",
+  "run": { "date": null, "commit": null },
+  "headline": { "released": null, "total": null, "escaped_errors": null, "first_pass_yield": null },
+  "parts": [
+    { "id": "robot_elbow_bracket", "name": "OT-1001", "status": "not_run", "thumb": "hero/robot_elbow_bracket.png", "drawing": null, "routing": [], "card": null },
+    { "id": "gearbox_housing", "name": "OT-1002", "status": "not_run", "thumb": "hero/gearbox_housing.png", "drawing": null, "routing": [], "card": null },
+    { "id": "quad_motor_mount", "name": "OT-1003", "status": "not_run", "thumb": "hero/quad_motor_mount.png", "drawing": null, "routing": [], "card": null },
+    { "id": "spindle_shaft", "name": "OT-1004", "status": "not_run", "thumb": "hero/spindle_shaft.png", "drawing": null, "routing": [], "card": null },
+    { "id": "sheet_enclosure", "name": "OT-1005", "status": "not_run", "thumb": "hero/sheet_enclosure.png", "drawing": null, "routing": [], "card": null },
+    { "id": "heatsink_block", "name": "OT-1006", "status": "not_run", "thumb": "hero/heatsink_block.png", "drawing": null, "routing": [], "card": null },
+    { "id": "pump_hub", "name": "OT-1007", "status": "not_run", "thumb": "hero/pump_hub.png", "drawing": null, "routing": [], "card": null },
+    { "id": "welded_bracket", "name": "OT-1008", "status": "not_run", "thumb": "hero/welded_bracket.png", "drawing": null, "routing": [], "card": null }
+  ]
+}

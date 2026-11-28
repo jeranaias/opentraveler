@@ -1,0 +1,6 @@
+[
+  { "rev": "A", "description": "Canonical data model, module contracts, Carbon backend interface", "date": "2026-11-27" },
+  { "rev": "B", "description": "Eight example parts with metadata and renders; README; licensing notices", "date": "2026-11-27" },
+  { "rev": "C", "description": "Project site (preview)", "date": "2026-11-27" },
+  { "rev": "D", "description": "Public launch: site, README, quickstart, live tracker; pump hub and spindle sheets pass the drawing checker", "date": "2026-11-28" }
+]

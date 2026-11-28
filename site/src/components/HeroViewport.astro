@@ -1,0 +1,168 @@
+---
+// Landing viewport: the hero parts in turn. Static render first (also the mobile and
+// reduced-motion view); three.js takes over on wide screens once the page is idle.
+import { tint, src } from '../lib/parts';
+interface Props { parts: any[] }
+const { parts } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const first = parts[0];
+const data = parts.map((p) => ({
+  id: p.id,
+  pn: p.part_number,
+  rev: p.revision,
+  desc: p.description,
+  material: p.material,
+  faces: p.geometry?.face_count ?? null,
+  features: p.geometry?.feature_count ?? null,
+  glb: p.glb ? `${base}${p.glb}` : null,
+  img: src(p, 'img', 'Md') ? `${base}${src(p, 'img', 'Md')}` : null,
+  imgDark: src(p, 'imgDark', 'Md') ? `${base}${src(p, 'imgDark', 'Md')}` : null,
+  tint: tint(p.material),
+}));
+const facts = (p: any) => [p.faces !== null && `${p.faces} faces`, p.features !== null && `${p.features} features`].filter(Boolean).join(' · ');
+---
+<figure class="viewport" id="viewport" aria-roledescription="carousel" aria-label="Example parts">
+  <div class="vp-head mono"><span>Viewport · iso</span><span class="vp-hint">Drag to orbit</span></div>
+  <div class="vp-stage">
+    {data[0].img && <img class="poster l" src={data[0].img} alt={`${first.part_number} ${first.description}`} width="960" height="720" fetchpriority="high" decoding="async" />}
+    {data[0].imgDark && <img class="poster d" src={data[0].imgDark} alt="" aria-hidden="true" width="960" height="720" decoding="async" />}
+    <div class="vp-gl"></div>
+    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+  </div>
+  <figcaption class="vp-cap" aria-live="polite">
+    <span class="pn mono">{data[0].pn} rev {data[0].rev}</span>
+    <span class="desc">{data[0].desc}</span>
+    <span class="facts mono">{facts(data[0])}</span>
+  </figcaption>
+  <div class="vp-dots" role="group" aria-label="Choose a part">
+    {data.map((p, i) => <button type="button" aria-label={`${p.pn} ${p.desc}`} aria-pressed={i === 0 ? 'true' : 'false'} data-i={i}><span>{p.pn.replace('OT-', '')}</span></button>)}
+  </div>
+  <p class="vp-src note">Models: GLB from <code>mfgr.geometry.analyze()</code> on each example STEP. Face and feature counts from the same run.</p>
+</figure>
+<script type="application/json" id="hero-data" set:html={JSON.stringify(data)} />
+
+<style>
+  .viewport { margin: 0; display: flex; flex-direction: column; min-width: 0; }
+  .vp-head { display: flex; justify-content: space-between; font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); padding: 0 2px 6px; }
+  .vp-stage { position: relative; aspect-ratio: 4 / 3; border: 1px solid var(--rule); background:
+      linear-gradient(var(--rule) 1px, transparent 1px) 0 0 / 40px 40px,
+      linear-gradient(90deg, var(--rule) 1px, transparent 1px) 0 0 / 40px 40px;
+    background-color: var(--paper); }
+  .vp-stage::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 48%, var(--paper) 35%, color-mix(in srgb, var(--paper) 55%, transparent) 100%); pointer-events: none; }
+  .poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity 0.5s ease; }
+  .poster.d { display: none; }
+  :global(:root[data-theme='dark']) .poster.d { display: block; }
+  :global(:root[data-theme='dark']) .poster.l { visibility: hidden; }
+  .vp-gl { position: absolute; inset: 0; opacity: 0; transition: opacity 0.6s ease; }
+  .vp-gl :global(canvas) { width: 100% !important; height: 100% !important; display: block; cursor: grab; touch-action: pan-y; }
+  .vp-gl :global(canvas:active) { cursor: grabbing; }
+  .viewport.live .vp-gl { opacity: 1; }
+  .viewport.live .poster { opacity: 0; }
+  .viewport.swap .poster { opacity: 0; }
+  .vp-hint { display: none; }
+  .viewport.live .vp-hint { display: inline; }
+  .corner { position: absolute; width: 14px; height: 14px; border-color: var(--ink-2); border-style: solid; border-width: 0; }
+  .tl { top: -1px; left: -1px; border-top-width: 1.5px; border-left-width: 1.5px; }
+  .tr { top: -1px; right: -1px; border-top-width: 1.5px; border-right-width: 1.5px; }
+  .bl { bottom: -1px; left: -1px; border-bottom-width: 1.5px; border-left-width: 1.5px; }
+  .br { bottom: -1px; right: -1px; border-bottom-width: 1.5px; border-right-width: 1.5px; }
+  .vp-cap { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; padding: 8px 2px 0; min-height: 52px; }
+  .vp-cap .pn { font-size: 11.5px; color: var(--accent); }
+  .vp-cap .desc { font-size: 13.5px; font-weight: 500; }
+  .vp-cap .facts { grid-column: 2; font-size: 11.5px; color: var(--ink-3); }
+  .vp-dots { display: flex; gap: 0; margin-top: 8px; border: 1px solid var(--rule); }
+  .vp-dots button { flex: 1; font: 10.5px var(--font-mono); color: var(--ink-3); background: none; border: 0; padding: 6px 0 5px; cursor: pointer; position: relative; }
+  .vp-dots button + button { border-left: 1px solid var(--rule); }
+  .vp-dots button::after { content: ''; position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--accent); }
+  .vp-dots button[aria-pressed='true'] { color: var(--ink); }
+  .vp-dots button[aria-pressed='true']::after { width: 100%; }
+  .viewport.cycling .vp-dots button[aria-pressed='true']::after { animation: vpbar var(--cycle, 7s) linear forwards; }
+  .viewport.paused .vp-dots button[aria-pressed='true']::after { animation: none; width: 100%; }
+  @keyframes vpbar { from { width: 0; } to { width: 100%; } }
+  .vp-src { margin: 8px 2px 0; font-size: 11px; }
+</style>
+
+<script>
+  const root = document.getElementById('viewport')!;
+  const data = JSON.parse(document.getElementById('hero-data')!.textContent || '[]');
+  const CYCLE = 7000;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wide = matchMedia('(min-width: 761px)').matches;
+  const cap = root.querySelector('.vp-cap')!;
+  const dots = Array.from(root.querySelectorAll<HTMLButtonElement>('.vp-dots button'));
+  const posterL = root.querySelector<HTMLImageElement>('.poster.l');
+  const posterD = root.querySelector<HTMLImageElement>('.poster.d');
+  let index = 0;
+  let viewer: any = null;
+  let timer = 0;
+  let visible = true;
+  let holdUntil = 0;
+  root.style.setProperty('--cycle', `${CYCLE / 1000}s`);
+
+  const facts = (p: any) => [p.faces !== null && `${p.faces} faces`, p.features !== null && `${p.features} features`].filter(Boolean).join(' · ');
+
+  function setPart(i: number, user = false) {
+    index = (i + data.length) % data.length;
+    const p = data[index];
+    cap.querySelector('.pn')!.textContent = `${p.pn} rev ${p.rev}`;
+    cap.querySelector('.desc')!.textContent = p.desc;
+    cap.querySelector('.facts')!.textContent = facts(p);
+    // re-adding aria-pressed after a reflow restarts the progress bar
+    dots.forEach((d) => d.setAttribute('aria-pressed', 'false'));
+    void root.offsetWidth;
+    dots[index].setAttribute('aria-pressed', 'true');
+    if (viewer) viewer.show(index);
+    else if (posterL) {
+      root.classList.add('swap');
+      setTimeout(() => {
+        posterL.src = p.img; posterL.alt = `${p.pn} ${p.desc}`;
+        if (posterD && p.imgDark) posterD.src = p.imgDark;
+        root.classList.remove('swap');
+      }, 260);
+    }
+    document.dispatchEvent(new CustomEvent('herochange', { detail: { index, id: p.id, user } }));
+    if (user) holdUntil = performance.now() + 12000;
+    schedule();
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (reduced) return;
+    root.classList.add('cycling');
+    timer = window.setTimeout(() => {
+      if (!visible || document.hidden || performance.now() < holdUntil) { schedule(); return; }
+      setPart(index + 1);
+    }, CYCLE);
+  }
+
+  dots.forEach((d) => d.addEventListener('click', () => setPart(Number(d.dataset.i), true)));
+  new IntersectionObserver((es) => {
+    visible = es[0].isIntersecting;
+    viewer?.setRunning(visible);
+  }).observe(root);
+  document.addEventListener('visibilitychange', () => viewer?.setRunning(!document.hidden && visible));
+  root.addEventListener('pointerdown', () => {
+    holdUntil = performance.now() + 10000;
+    root.classList.add('paused');
+    setTimeout(() => root.classList.remove('paused'), 10000);
+  });
+
+  function webgl() {
+    try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
+  }
+
+  async function upgrade() {
+    if (reduced || !wide || !data.every((p: any) => p.glb) || !webgl()) return;
+    const { mountHero3D } = await import('../scripts/hero3d');
+    const dark = document.documentElement.dataset.theme === 'dark';
+    viewer = await mountHero3D(root.querySelector('.vp-gl')!, data, dark);
+    await viewer.show(index);
+    root.classList.add('live');
+    document.addEventListener('themechange', (e: any) => viewer.setTheme(e.detail === 'dark'));
+  }
+
+  schedule();
+  const idle = (cb: () => void) => ('requestIdleCallback' in window ? (window as any).requestIdleCallback(cb, { timeout: 2500 }) : setTimeout(cb, 1200));
+  if (document.readyState === 'complete') idle(() => upgrade().catch(() => {}));
+  else addEventListener('load', () => idle(() => upgrade().catch(() => {})), { once: true });
+</script>

@@ -1,0 +1,12 @@
+OpenTraveler
+Copyright 2026 The OpenTraveler contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It depends on third-party software distributed under their own licenses; see
+THIRD_PARTY_NOTICES.md. In particular, Open CASCADE Technology (OCCT) is used
+through OCP / build123d under the GNU LGPL v2.1 with the Open CASCADE exception,
+as an unmodified, dynamically loaded library.
+
+Carbon is a trademark of Carbon Manufacturing Systems. OpenTraveler works with
+Carbon ERP and is not affiliated with or endorsed by Carbon Manufacturing Systems.

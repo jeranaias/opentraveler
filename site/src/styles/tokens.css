@@ -1,0 +1,60 @@
+/* Drafting palette: paper, ink, thin rules, one accent (redline). */
+:root {
+  --paper: #f5f4ef;
+  --paper-2: #ecebe4;
+  --ink: #1a1e23;
+  --ink-2: #4a5059;
+  --ink-3: #646a73;
+  --rule: #c5c2b7;
+  --rule-strong: #8f8c82;
+  --accent: #c4401a;
+  --accent-ink: #ffffff;
+  --ok: #2f7d4f;
+  --warn: #b7791f;
+  --fail: #b42318;
+  --idle: #9aa0a6;
+  --sheet-bg: #ffffff;
+  --sheet-line: #1a1e23;
+  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --hair: 1px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --paper: #0c1522;
+    --paper-2: #111d2e;
+    --ink: #dce5ef;
+    --ink-2: #a7b3c2;
+    --ink-3: #8a98ae;
+    --rule: #26354b;
+    --rule-strong: #3d5170;
+    --accent: #ff7a45;
+    --accent-ink: #0c1522;
+    --ok: #4cc38a;
+    --warn: #e0a640;
+    --fail: #f06a5a;
+    --idle: #5b6b80;
+    --sheet-bg: #0d2340;
+    --sheet-line: #e6eefb;
+    color-scheme: dark;
+  }
+}
+:root[data-theme='dark'] {
+  --paper: #0c1522;
+  --paper-2: #111d2e;
+  --ink: #dce5ef;
+  --ink-2: #a7b3c2;
+  --ink-3: #8a98ae;
+  --rule: #26354b;
+  --rule-strong: #3d5170;
+  --accent: #ff7a45;
+  --accent-ink: #0c1522;
+  --ok: #4cc38a;
+  --warn: #e0a640;
+  --fail: #f06a5a;
+  --idle: #5b6b80;
+  --sheet-bg: #0d2340;
+  --sheet-line: #e6eefb;
+  color-scheme: dark;
+}

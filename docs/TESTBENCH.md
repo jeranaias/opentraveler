@@ -83,16 +83,9 @@ published; none is committed today (see below).
 
 ### First 200-part run (27 Nov 2026, withdrawn)
 
-These figures predate the routing-accuracy and drawing merges. They are kept as
-history only, are not current, and the site does not show them. The rerun replaces
-them.
-
-330 s with 6 workers (9 s median per part). Release: 200 of 200 ok through the
-Carbon mock, each killed mid-release and resumed, no duplicates, webhooks handled
-once. Feature recall 0.976, precision 1.0, characteristic coverage 0.948, routing
-sequence match 0.30, median absolute time error 40 %. 51 escaped errors, all on
-weldments (geometry sees one bar, routing marks saw and mill ready). No part
-passes yet: drawing is not merged and routing sequences disagree on 140 of 200.
+That run predates the routing-accuracy and drawing merges, so its figures were
+withdrawn and are not published. The rerun, with published results, is due the
+week of 30 Nov 2026; until then the site shows the testbench as in progress.
 
 To rebuild only the gallery (for example after a code change to the report):
 

@@ -1,0 +1,119 @@
+---
+// A drawing sheet. Real drawings (SVG written by the drawing module) are inlined so
+// they can be recolored for dark mode and animated. A sheet is shown only after it has
+// passed the drawing checker (docs/status/drawings.json); until then the A3 frame with
+// the part's title block carries a "drawing in progress" note.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { frame, tolText as sizeTol } from '../lib/gdt';
+interface Props { part: any; animate?: boolean }
+const { part, animate = false } = Astro.props;
+let svg: string | null = null;
+if (part.drawing) {
+  const file = join(process.cwd(), 'public', part.drawing);
+  if (existsSync(file)) svg = readFileSync(file, 'utf8').replace(/<\?xml[^>]*>/, '');
+}
+const W = 420, H = 297, m = 10;
+const cols = 8, rows = 6;
+const letters = 'ABCDEF';
+const tol = (part.tolerances ?? []).slice(0, 4);
+const chk = part.drawingCheck;
+// Title block text wraps to fit its cell, shrinking down to a floor size; it is never cut.
+// Plex Mono advances 0.6 em per character.
+const fit = (text: string | undefined, width: number, maxLines: number, sizes: number[]) => {
+  const words = String(text ?? '').split(/\s+/).filter(Boolean);
+  for (const size of sizes) {
+    const per = Math.floor(width / (size * 0.6));
+    const lines: string[] = [];
+    for (const w of words) {
+      const cur = lines[lines.length - 1];
+      if (cur !== undefined && (cur + ' ' + w).length <= per) lines[lines.length - 1] = cur + ' ' + w;
+      else lines.push(w);
+    }
+    if (lines.length <= maxLines || size === sizes[sizes.length - 1]) return { size, lines };
+  }
+  return { size: sizes[0], lines: [] as string[] };
+};
+const title = fit(part.description, 114, 2, [4.2, 3.6, 3.1, 2.7]);
+const mat = fit(part.material, 56, 2, [3, 2.6, 2.2]);
+const fin = fit(part.finish, 56, 3, [2.6, 2.2, 1.9, 1.7]);
+const tolText = (t: any) => {
+  const f = frame(t);
+  return f ? `${t.feature}  ${f.text}` : `${t.feature}  ${t.nominal} ${sizeTol(t)}`;
+};
+const tolFit = tol.map((t: any) => fit(tolText(t), 144, 1, [2.9, 2.5, 2.2]));
+const last = chk && chk.checked ? `Checker round ${chk.round}${chk.date ? `, ${chk.date}` : ''}${chk.status ? ` · ${chk.status}` : ''}` : 'Not checked yet';
+---
+<figure class:list={['sheet-svg', 'recolor', { animate }]} data-real={svg ? '1' : '0'}>
+  {svg ? (
+    <Fragment set:html={svg} />
+  ) : (
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Drawing sheet for ${part.part_number}: in progress`}>
+      <rect class="sheet-bg" x="0" y="0" width={W} height={H} fill="#ffffff" />
+      <g fill="none" stroke="#1a1e23">
+        <rect class="draw" x={m / 2} y={m / 2} width={W - m} height={H - m} stroke-width="0.35" />
+        <rect class="draw" x={m} y={m} width={W - 2 * m} height={H - 2 * m} stroke-width="0.7" />
+        {Array.from({ length: cols - 1 }, (_, i) => {
+          const x = m + ((W - 2 * m) / cols) * (i + 1);
+          return <><path class="draw" d={`M${x} ${m / 2}V${m}`} stroke-width="0.35" /><path class="draw" d={`M${x} ${H - m}V${H - m / 2}`} stroke-width="0.35" /></>;
+        })}
+        {Array.from({ length: rows - 1 }, (_, i) => {
+          const y = m + ((H - 2 * m) / rows) * (i + 1);
+          return <><path class="draw" d={`M${m / 2} ${y}H${m}`} stroke-width="0.35" /><path class="draw" d={`M${W - m} ${y}H${W - m / 2}`} stroke-width="0.35" /></>;
+        })}
+        <rect class="draw" x={W - m - 180} y={H - m - 40} width="180" height="40" stroke-width="0.5" />
+        <path class="draw" d={`M${W - m - 180} ${H - m - 20}H${W - m} M${W - m - 60} ${H - m - 40}V${H - m} M${W - m - 120} ${H - m - 20}V${H - m}`} stroke-width="0.35" />
+        <rect class="draw" x={m} y={H - m - 8 - tol.length * 7} width="150" height={8 + tol.length * 7} stroke-width="0.35" />
+      </g>
+      <g font-family="IBM Plex Mono, monospace" fill="#1a1e23">
+        {Array.from({ length: cols }, (_, i) => <text x={m + ((W - 2 * m) / cols) * (i + 0.5)} y={m - 1.5} font-size="3.2" text-anchor="middle">{i + 1}</text>)}
+        {Array.from({ length: rows }, (_, i) => <text x={m / 2 + 2.5} y={m + ((H - 2 * m) / rows) * (i + 0.5) + 1} font-size="3.2" text-anchor="middle">{letters[i]}</text>)}
+        <text x={W - m - 177} y={H - m - 33} font-size="2.6">TITLE</text>
+        <text x={W - m - 177} y={H - m - 28.5 + (title.lines.length === 1 ? 3.5 : 0)} font-size={title.size}><title>{part.description}</title>{title.lines.map((l, i) => <tspan x={W - m - 177} dy={i ? title.size * 1.15 : 0}>{l}</tspan>)}</text>
+        <text x={W - m - 57} y={H - m - 33} font-size="2.6">PART NO / REV</text>
+        <text x={W - m - 57} y={H - m - 25} font-size="4.2">{part.part_number} / {part.revision}</text>
+        <text x={W - m - 177} y={H - m - 13} font-size="2.6">MATERIAL</text>
+        <text x={W - m - 177} y={H - m - 9 + (mat.lines.length === 1 ? 4 : 0)} font-size={mat.size}><title>{part.material}</title>{mat.lines.map((l, i) => <tspan x={W - m - 177} dy={i ? mat.size * 1.15 : 0}>{l}</tspan>)}</text>
+        <text x={W - m - 117} y={H - m - 13} font-size="2.6">FINISH</text>
+        <text x={W - m - 117} y={H - m - 9.4 + (3 - fin.lines.length) * fin.size * 0.6} font-size={fin.size}><title>{part.finish}</title>{fin.lines.map((l, i) => <tspan x={W - m - 117} dy={i ? fin.size * 1.12 : 0}>{l}</tspan>)}</text>
+        <text x={W - m - 57} y={H - m - 13} font-size="2.6">SHEET / SCALE</text>
+        <text x={W - m - 57} y={H - m - 5} font-size="3.4">1 OF 1</text>
+        <text x={m + 3} y={H - m - 3 - tol.length * 7} font-size="2.6">CRITICAL TOLERANCES (FROM PART METADATA)</text>
+        {tol.map((t: any, i: number) => (
+          <text x={m + 3} y={H - m - 3 - (tol.length - 1 - i) * 7} font-size={tolFit[i].size}><title>{tolText(t)}</title>{tolFit[i].lines.join(' ')}</text>
+        ))}
+      </g>
+    </svg>
+  )}
+  {!svg && (
+    <div class="ipov" role="note">
+      <span class="t mono"><i aria-hidden="true"></i>Drawing in progress</span>
+      <span class="x">Published here after a hostile checker passes it at full size: 0 critical, 0 major, at most 2 minor findings.</span>
+      <span class="l mono">{last}</span>
+    </div>
+  )}
+</figure>
+<style>
+  .sheet-svg { margin: 0; }
+  .sheet-svg :global(text) { font-family: var(--font-mono); }
+  .sheet-svg { position: relative; }
+  .ipov {
+    position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%); width: min(62%, 400px);
+    display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; background: var(--sheet-bg);
+    border: 1px dashed var(--sheet-line); color: var(--sheet-line);
+  }
+  .ipov .t { display: flex; align-items: center; gap: 8px; font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; }
+  .ipov .t i { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+  .ipov .x { font-size: 13px; line-height: 1.45; }
+  .ipov .l { font-size: 11px; opacity: 0.75; }
+  @media (max-width: 760px) {
+    .ipov { width: 84%; padding: 9px 10px; gap: 4px; top: 42%; }
+    .ipov .t { font-size: 10.5px; }
+    .ipov .x { font-size: 11.5px; line-height: 1.35; }
+    .ipov .l { font-size: 10px; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .ipov .t i { animation: ipd 2.4s ease-in-out infinite; }
+    @keyframes ipd { 50% { opacity: 0.35; } }
+  }
+</style>

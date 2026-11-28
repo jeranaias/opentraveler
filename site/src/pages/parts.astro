@@ -1,0 +1,102 @@
+---
+import Sheet from '../layouts/Sheet.astro';
+import Dim from '../components/Dim.astro';
+import PartView from '../components/PartView.astro';
+import DrawingSheet from '../components/DrawingSheet.astro';
+import Zoom from '../components/Zoom.astro';
+import hero from '../data/hero.json';
+import { frame, tolText } from '../lib/gdt';
+---
+<Sheet title="Example parts" description="Eight example parts used to develop and test OpenTraveler, with models, metadata and critical tolerances." sheet={2} og="parts">
+  <section class="section">
+    <div class="wrap">
+      <Dim n="02">Example parts</Dim>
+      <p class="lede">Eight parts modelled in build123d. Each has a STEP model, a metadata file with material, lot size and critical tolerances, the routing and inspection plan the pipeline drafts for it, and a drawing sheet once it passes the drawing checker. Source: <a href="https://github.com/jeranaias/opentraveler/tree/main/examples/hero">examples/hero</a>.</p>
+      <nav class="jump" aria-label="Parts">
+        {hero.map((p: any) => <a href={`#${p.id}`}>{p.part_number}</a>)}
+      </nav>
+    </div>
+  </section>
+  {hero.map((p: any) => (
+    <section class="section part" id={p.id}>
+      <div class="wrap">
+        <div class="head">
+          <span class="pn">{p.part_number} rev {p.revision}</span>
+          <h2>{p.description}</h2>
+        </div>
+        <div class="cols">
+          <div class="view">
+            <PartView part={p} spin={false} live />
+            <p class="note">{p.glb ? 'Drag to orbit.' : 'Static render.'}</p>
+          </div>
+          <div class="facts">
+            <table class="data">
+              <tbody>
+                <tr><th>Material</th><td>{p.material}</td></tr>
+                <tr><th>Stock</th><td>{p.stock}</td></tr>
+                <tr><th>Finish</th><td>{p.finish}</td></tr>
+                <tr><th>Lot size</th><td class="num">{p.quantity}</td></tr>
+                {p.route && <>
+                  <tr><th>Routing</th><td>{p.route.ops} operations, {p.route.setups ? `${p.route.setups} setups` : 'no machining setups'} · setup {Math.round(p.route.setup_min)} min · run {p.route.run_min.toFixed(1)} min/part · machine {p.route.machine_min.toFixed(1)} min/part</td></tr>
+                  <tr><th>Inspection</th><td>{p.route.chars} characteristics, {p.route.chars_critical} critical, {p.route.chars_print} from print requirements</td></tr>
+                  <tr><th>Flagged</th><td>{p.route.ops_flagged} of {p.route.ops} operations, {p.route.chars_flagged} of {p.route.chars} characteristics{p.route.questions ? ` · ${p.route.questions} question${p.route.questions > 1 ? 's' : ''} for the engineer` : ''}</td></tr>
+                </>}
+              </tbody>
+            </table>
+            {p.route && <p class="note">Drafted by <code>mfgr.pipeline</code> with rates from the built-in demo shop{p.route.history_rows ? '' : ' and no shop history, so every time is a physics estimate and flagged'}.</p>}
+            <table class="data tol">
+              <thead><tr><th>Critical feature</th><th>Nominal</th><th>+</th><th>−</th></tr></thead>
+              <tbody>
+                {p.tolerances.map((t: any) => {
+                  const f = frame(t);
+                  return (
+                    <tr class:list={{ crit: t.critical }}>
+                      <td>{t.feature}{t.note && <span class="note"> {t.note}</span>}</td>
+                      {f ? (
+                        <td colspan="3" class="fcf-cell"><span class="fcf mono" title={`Geometric tolerance: ${t.note ?? f.text}`}><b>{f.symbol}</b><span>{f.zone}</span>{f.datums.map((d) => <span>{d}</span>)}</span></td>
+                      ) : !t.plus && !t.minus ? (
+                        <>
+                          <td class="num">{t.nominal}{t.unit === 'deg' ? '°' : ''}</td>
+                          <td colspan="2" class="num">{tolText(t)}</td>
+                        </>
+                      ) : (
+                        <>
+                          <td class="num">{t.nominal}{t.unit === 'deg' ? '°' : ''}</td>
+                          <td class="num">{t.plus}</td>
+                          <td class="num">{t.minus}</td>
+                        </>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        {p.drawing ? (
+          <Zoom label={`Drawing sheet for ${p.part_number}`}>
+            <DrawingSheet part={p} />
+          </Zoom>
+        ) : <div class="sheet-pending"><DrawingSheet part={p} /></div>}
+      </div>
+    </section>
+  ))}
+</Sheet>
+<style>
+  .sheet-pending { max-width: 760px; margin: 14px auto 0; }
+  .jump { display: flex; flex-wrap: wrap; gap: 0; margin-top: 12px; border-left: 1px solid var(--rule); }
+  .jump a { font: 12px var(--font-mono); padding: 6px 10px; border: 1px solid var(--rule); border-left: 0; text-decoration: none; }
+  .head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+  .head h2 { margin: 0; font-size: 20px; font-weight: 500; }
+  .pn { font: 12px var(--font-mono); color: var(--accent); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 18px; }
+  .view { border: 1px solid var(--rule); padding: 8px; }
+  .facts { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow-x: auto; }
+  .fcf-cell { text-align: right; }
+  .fcf { display: inline-flex; border: 1px solid var(--ink, currentColor); font-size: 13px; line-height: 1; }
+  .fcf > * { padding: 3px 6px; font-weight: 400; }
+  .fcf > * + * { border-left: 1px solid var(--ink, currentColor); }
+  .fcf b { font-family: 'Segoe UI Symbol', 'DejaVu Sans', 'Noto Sans Symbols 2', 'Noto Sans Math', sans-serif; }
+  .tol tr.crit td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+</style>

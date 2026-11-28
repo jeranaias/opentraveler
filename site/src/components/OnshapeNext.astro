@@ -1,0 +1,25 @@
+---
+// Planned work after v0.1: the drawing built as a native Onshape Drawing.
+// Same facts as the README section and docs/roadmap; keep the three in step.
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+---
+<div class="next reveal">
+  <p class="label">Next · planned after v0.1</p>
+  <h3>Drawings inside Onshape</h3>
+  <ul>
+    <li>OpenTraveler plans the drawing as it does today (views, dimensions, tolerances, datums, GD&amp;T, notes), then builds it as a native Onshape Drawing from the shop's own drawing template.</li>
+    <li>Views: base, projected, section, detail, isometric.</li>
+    <li>Associative dimensions tied to model edges, with every tolerance type: limits, basic, deviation, fits.</li>
+    <li>Datum symbols and targets, feature control frames, surface finish, hole callouts, centerlines and centermarks, notes, BOM and revision tables. Title block filled from part properties.</li>
+    <li>Every placed item is checked against the plan, nothing is left dangling, and a PDF is exported.</li>
+    <li>The engineer reviews it against the company drafting standard, adds what the API cannot place (hole tables) and releases in Onshape as usual.</li>
+  </ul>
+  <p class="note">Status: planned, after v0.1. Roughly 18-19 engineer-weeks in six phases; P0 (auth + read part) starts December 2026. Uses Onshape's public REST API; no Onshape code is used. <a href={`${base}docs/onshape-plan/`}>Plan</a> · <a href="https://github.com/jeranaias/opentraveler/milestone/3">Milestone</a> · <a href={`${base}docs/roadmap/`}>Roadmap</a></p>
+</div>
+<style>
+  .next { margin-top: 22px; border: 1px dashed var(--rule-strong); padding: 16px 18px; }
+  .next h3 { margin: 4px 0 10px; font-size: 17px; font-weight: 500; }
+  .next ul { margin: 0 0 10px; padding-left: 18px; display: grid; gap: 5px; font-size: 14px; line-height: 1.45; }
+  .next .note { margin: 0; }
+  @media (max-width: 760px) { .next { padding: 12px 12px; } .next ul { font-size: 13.5px; } }
+</style>

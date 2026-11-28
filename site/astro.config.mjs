@@ -1,0 +1,54 @@
+// @ts-check
+import { defineConfig } from 'astro/config';
+import starlight from '@astrojs/starlight';
+
+// GitHub Pages project site: https://jeranaias.github.io/opentraveler/
+export default defineConfig({
+  site: 'https://jeranaias.github.io',
+  base: '/opentraveler',
+  trailingSlash: 'always',
+  // inline the (small) stylesheets so first paint does not wait on CSS requests
+  build: { inlineStylesheets: 'always' },
+  // Allow the LAN preview (astro preview --host) to answer for the build server's hostname.
+  server: { allowedHosts: true },
+  vite: { preview: { allowedHosts: true } },
+  integrations: [
+    starlight({
+      title: 'OpenTraveler',
+      description: 'STEP file in; routing, inspection plan and drawing out; engineer review; release to Carbon ERP.',
+      logo: { src: './src/assets/mark.svg', replacesTitle: false },
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/jeranaias/opentraveler' }],
+      customCss: ['./src/styles/fonts.css', './src/styles/tokens.css', './src/styles/starlight.css'],
+      disable404Route: true,
+      sidebar: [
+        {
+          label: 'Docs',
+          items: [
+            // generated from docs/*.md by scripts/sync-docs.mjs
+            { label: 'Quickstart', slug: 'docs/quickstart' },
+            { label: 'Shop setup', slug: 'docs/shop-setup' },
+            { label: 'Exports', slug: 'docs/exports' },
+            { label: 'Carbon setup', slug: 'docs/carbon' },
+            { label: 'On-prem and ITAR', slug: 'docs/on-prem-itar' },
+            { label: 'MCP setup', slug: 'docs/mcp' },
+            { label: 'Testbench', slug: 'docs/testbench' },
+            { label: 'Architecture', slug: 'docs/architecture' },
+            { label: 'Roadmap', slug: 'docs/roadmap' },
+            { label: 'Onshape plan', slug: 'docs/onshape-plan' },
+            { label: 'Licensing', slug: 'docs/licensing' },
+          ],
+        },
+        {
+          label: 'Site',
+          items: [
+            { label: 'Overview', link: '/' },
+            { label: 'Parts', link: '/parts/' },
+            { label: 'Drawings', link: '/drawings/' },
+            { label: 'Results', link: '/results/' },
+            { label: 'Demo', link: '/demo/' },
+          ],
+        },
+      ],
+    }),
+  ],
+});

@@ -1,0 +1,255 @@
+---
+// Hidden-line view of the current hero part, drafting itself: edges, then hidden lines,
+// then dimension lines, then text. Geometry from build123d's HLR projection of the STEP
+// (examples/hero/site_assets.py); the two dimensions are the view's true overall size.
+// A CAD crosshair reads out X/Y in mm and snaps to the drawn edges.
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { outlineSvg, caption } from '../lib/outline';
+interface Props { parts: any[] }
+const { parts } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const withOutline = parts.filter((p) => p.outline);
+const first = withOutline[0];
+const firstFile = first ? join(process.cwd(), 'public', first.outline) : '';
+const firstOutline = first && existsSync(firstFile) ? JSON.parse(readFileSync(firstFile, 'utf8')) : null;
+const svg = firstOutline ? outlineSvg(firstOutline, `${first.part_number} ${first.description}`) : '';
+const list = withOutline.map((p) => ({ id: p.id, pn: p.part_number, desc: p.description, url: `${base}${p.outline}` }));
+const stats = (o: any) => o ? `${o.visible.length} visible · ${o.hidden.length} hidden edges` : '';
+---
+{first && (
+  <div class="drafting" id="drafting">
+    <aside class="d-side">
+      <p class="label">Hidden-line view</p>
+      <p class="d-pn mono">{first.part_number}</p>
+      <p class="d-desc">{first.description}</p>
+      <p class="d-stats mono">{stats(firstOutline)}</p>
+      <dl class="d-read mono" aria-hidden="true">
+        <div><dt>X</dt><dd class="rx"></dd></div>
+        <div><dt>Y</dt><dd class="ry"></dd></div>
+        <div><dt>Snap</dt><dd class="rs">off</dd></div>
+      </dl>
+      <p class="note d-note">Projected from the STEP with build123d hidden-line removal. Dimensions are the view's overall size in mm.</p>
+    </aside>
+    <div class="d-sheet">
+      <p class="d-cap mono">{firstOutline ? caption(firstOutline) : ''}</p>
+      <div class="d-svg">
+        <Fragment set:html={svg} />
+      </div>
+      <script is:inline>
+        (function () {
+          if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.getElementById('drafting').classList.add('pre');
+        })();
+      </script>
+      <div class="cursor" aria-hidden="true"><span class="ch h"></span><span class="ch v"></span><span class="box"></span><span class="snap"></span><span class="tag mono"></span></div>
+    </div>
+  </div>
+  <script type="application/json" id="drafting-data" set:html={JSON.stringify(list)} />
+)}
+
+<style>
+  .drafting { display: grid; grid-template-columns: 220px minmax(0, 1fr); border: 1px solid var(--rule); background: var(--sheet-bg); }
+  .d-side { border-right: 1px solid var(--rule); padding: 14px 14px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--paper); }
+  .d-side p { margin: 0; }
+  .d-pn { color: var(--accent); font-size: 12px; margin-top: 6px !important; }
+  .d-desc { font-size: 13.5px; font-weight: 500; line-height: 1.3; }
+  .d-stats { font-size: 11px; color: var(--ink-3); }
+  .d-read { margin: 12px 0 8px; border: 1px solid var(--rule); font-size: 12px; }
+  .d-read div { display: grid; grid-template-columns: 44px 1fr; border-top: 1px solid var(--rule); }
+  .d-read div:first-child { border-top: 0; }
+  .d-read dt { color: var(--ink-3); padding: 4px 8px; border-right: 1px solid var(--rule); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; }
+  .d-read dd { margin: 0; padding: 4px 8px; text-align: right; font-variant-numeric: tabular-nums; min-height: 1.6em; box-sizing: content-box; }
+  .d-read .rs { color: var(--accent); }
+  .d-note { margin-top: auto !important; font-size: 11px; }
+  .d-sheet { position: relative; min-width: 0; padding: 10px 14px; }
+  .d-svg :global(svg) { display: block; width: 100%; height: auto; max-height: 440px; overflow: visible; }
+  .d-svg :global(svg) { --u: 0.3; }
+  .d-svg :global(.lines) { fill: none; stroke: var(--sheet-line); stroke-linecap: round; stroke-linejoin: round; }
+  .d-svg :global(.v) { stroke-width: calc(var(--u) * 1.35); }
+  .d-svg :global(.g) { stroke-width: calc(var(--u) * 1.1); opacity: 0; }
+  .drafting.pre :global(.g) { opacity: 0.14; }
+  .d-svg :global(.h) { stroke-width: calc(var(--u) * 0.8); stroke-dasharray: calc(var(--u) * 5) calc(var(--u) * 3.5); opacity: 0.55; }
+  .d-svg :global(.dims) { fill: none; stroke: var(--accent); stroke-width: calc(var(--u) * 0.9); }
+  .d-svg :global(.dims .ah) { fill: var(--accent); stroke: none; }
+  .d-svg :global(.dims .ext) { stroke: var(--ink-3); }
+  .d-svg :global(.t) { fill: var(--ink); font-family: var(--font-mono); font-size: min(var(--fs), calc(var(--u) * 13px)); }
+  .d-cap { margin: 0 0 6px; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
+
+  /* draw-in sequence: edges, hidden lines, extension lines, dimension lines, text */
+  .drafting.pre :global(.v) { stroke-dasharray: 1 1; stroke-dashoffset: 1; }
+  .drafting.pre :global(.h), .drafting.pre :global(.dims .ext), .drafting.pre :global(.t text) { opacity: 0; }
+  .drafting.pre :global(.dh), .drafting.pre :global(.dv) { transform: scale(0); transform-box: fill-box; transform-origin: center; }
+  .drafting.pre :global(.dh) { transform: scaleX(0); }
+  .drafting.pre :global(.dv) { transform: scaleY(0); }
+  .drafting.pre.drawn :global(.v) { stroke-dashoffset: 0; transition: stroke-dashoffset 0.7s cubic-bezier(.4, 0, .2, 1) calc(var(--i) * 1.5s); }
+  .drafting.pre.drawn :global(.h) { opacity: 0.55; transition: opacity 0.6s ease 1.7s; }
+  .drafting.pre.drawn :global(.dims .ext) { opacity: 1; transition: opacity 0.4s ease 2.2s; }
+  .drafting.pre.drawn :global(.dh), .drafting.pre.drawn :global(.dv) { transform: none; transition: transform 0.55s cubic-bezier(.2, .7, .2, 1) 2.4s; }
+  .drafting.pre.drawn :global(.t text) { opacity: 1; transition: opacity 0.5s ease 2.9s; }
+
+  .cursor { position: absolute; inset: 0; pointer-events: none; display: none; overflow: hidden; }
+  .drafting.aim .cursor { display: block; }
+  .drafting.aim .d-svg { cursor: none; }
+  .ch { position: absolute; background: color-mix(in srgb, var(--accent) 70%, transparent); }
+  .ch.h { left: 0; right: 0; height: 1px; top: var(--y); }
+  .ch.v { top: 0; bottom: 0; width: 1px; left: var(--x); }
+  .box { position: absolute; width: 11px; height: 11px; border: 1px solid var(--accent); left: calc(var(--x) - 5px); top: calc(var(--y) - 5px); }
+  .snap { position: absolute; width: 9px; height: 9px; border: 1.5px solid var(--ink); left: calc(var(--sx) - 4.5px); top: calc(var(--sy) - 4.5px); display: none; }
+  .snap.end { transform: rotate(45deg); }
+  .drafting.snapped .snap { display: block; }
+  .tag { position: absolute; left: calc(var(--x) + 12px); top: calc(var(--y) + 10px); font-size: 10.5px; background: var(--paper); border: 1px solid var(--rule-strong); padding: 1px 5px; white-space: nowrap; color: var(--ink); }
+
+  @media (max-width: 760px) {
+    .drafting { grid-template-columns: 1fr; }
+    .d-side { border-right: 0; border-bottom: 1px solid var(--rule); }
+    .d-read, .d-note { display: none; }
+    .d-sheet { padding: 8px; }
+  }
+</style>
+
+<script>
+  import { outlineSvg, caption, prepare, segments, type Outline } from '../lib/outline';
+  const root = document.getElementById('drafting');
+  if (root) {
+    const list = JSON.parse(document.getElementById('drafting-data')!.textContent || '[]');
+    const holder = root.querySelector<HTMLElement>('.d-svg')!;
+    const sheet = root.querySelector<HTMLElement>('.d-sheet')!;
+    const cursor = root.querySelector<HTMLElement>('.cursor')!;
+    const tag = cursor.querySelector<HTMLElement>('.tag')!;
+    const snapEl = cursor.querySelector<HTMLElement>('.snap')!;
+    const rx = root.querySelector('.rx')!, ry = root.querySelector('.ry')!, rs = root.querySelector('.rs')!;
+    const cache = new Map<string, Promise<Outline>>();
+    const get = (url: string) => {
+      if (!cache.has(url)) cache.set(url, fetch(url).then((r) => r.json()));
+      return cache.get(url)!;
+    };
+    let cur = list[0];
+    let segs = new Float32Array(0);
+    let H = 0;
+    let visible = false;
+    let pendingDraw = true;
+    let want: any = null;          // part the viewport is showing
+    let drawnAt = 0;               // when the current drawing started
+    let aiming = false;
+    const HOLD = 8000;             // draw (about 3.4 s) plus time to read it
+    setInterval(() => {
+      if (!want || want === cur || aiming || !visible) return;
+      if (performance.now() - drawnAt < HOLD) return;
+      cur = want;
+      load(cur, true).catch(() => {});
+    }, 500);
+
+    const svgEl = () => holder.querySelector('svg') as SVGSVGElement | null;
+    function scaleStroke() {
+      const s = svgEl();
+      if (!s) return;
+      // viewBox units per screen pixel; the drawing is letterboxed when max-height applies
+      const vb = s.viewBox.baseVal, r = s.getBoundingClientRect();
+      s.style.setProperty('--u', String(Math.max(vb.width / (r.width || 1), vb.height / (r.height || 1))));
+    }
+    new ResizeObserver(scaleStroke).observe(holder);
+
+    function draw() {
+      if (!root!.classList.contains('pre')) return;
+      root!.classList.remove('drawn');
+      void root!.offsetWidth;
+      requestAnimationFrame(() => root!.classList.add('drawn'));
+      pendingDraw = false;
+      drawnAt = performance.now();
+    }
+
+    async function load(p: any, animate: boolean) {
+      const o = await get(p.url);
+      if (p !== cur) return;
+      const prepped = prepare(o);
+      segs = segments(prepped);
+      H = prepped.H;
+      if (svgEl()?.getAttribute('data-id') !== p.id) {
+        root!.classList.remove('drawn');
+        holder.innerHTML = outlineSvg(o, `${p.pn} ${p.desc}`);
+        root!.querySelector('.d-pn')!.textContent = p.pn;
+        root!.querySelector('.d-desc')!.textContent = p.desc;
+        root!.querySelector('.d-stats')!.textContent = `${o.visible.length} visible · ${o.hidden.length} hidden edges`;
+        root!.querySelector('.d-cap')!.textContent = caption(o);
+      }
+      svgEl()?.setAttribute('data-id', p.id);
+      scaleStroke();
+      if (animate && visible) draw();
+      else pendingDraw = true;
+    }
+
+    new IntersectionObserver((es) => {
+      visible = es[0].isIntersecting;
+      if (visible && pendingDraw) draw();
+    }, { threshold: 0.55 }).observe(root);
+
+    document.addEventListener('herochange', (e: any) => {
+      const next = list.find((p: any) => p.id === e.detail.id);
+      if (!next) return;
+      want = next;
+      if (e.detail.user && next !== cur) { cur = next; load(next, true).catch(() => {}); }
+    });
+    load(cur, true).catch(() => {});
+
+    // CAD crosshair with snapping (mouse and pen only)
+    {
+      const SNAP_PX = 10;
+      let raf = 0;
+      let last: PointerEvent | null = null;
+      const fmt = (v: number) => (v < 0 ? '-' : '') + Math.abs(v).toFixed(1).padStart(5, ' ');
+      const update = () => {
+        raf = 0;
+        const s = svgEl();
+        if (!s || !last) return;
+        const box = sheet.getBoundingClientRect();
+        const ctm = s.getScreenCTM();
+        if (!ctm) return;
+        const inv = ctm.inverse();
+        const pt = new DOMPoint(last.clientX, last.clientY).matrixTransform(inv);
+        const pxPerU = ctm.a;
+        const lim = SNAP_PX / pxPerU;
+        // nearest end point wins inside the snap radius; otherwise the nearest point on an edge
+        let bestE = lim * lim, ex0 = 0, ey0 = 0, hasE = false;
+        let bestS = lim * lim, sx0 = 0, sy0 = 0, hasS = false;
+        for (let i = 0; i < segs.length; i += 4) {
+          const ax = segs[i], ay = segs[i + 1], cx = segs[i + 2], cy = segs[i + 3];
+          const da = (ax - pt.x) ** 2 + (ay - pt.y) ** 2;
+          if (da < bestE) { bestE = da; ex0 = ax; ey0 = ay; hasE = true; }
+          const dc = (cx - pt.x) ** 2 + (cy - pt.y) ** 2;
+          if (dc < bestE) { bestE = dc; ex0 = cx; ey0 = cy; hasE = true; }
+          const dx = cx - ax, dy = cy - ay, L = dx * dx + dy * dy;
+          if (!L) continue;
+          const t = Math.max(0, Math.min(1, ((pt.x - ax) * dx + (pt.y - ay) * dy) / L));
+          const qx = ax + t * dx, qy = ay + t * dy;
+          const dq = (qx - pt.x) ** 2 + (qy - pt.y) ** 2;
+          if (dq < bestS) { bestS = dq; sx0 = qx; sy0 = qy; hasS = true; }
+        }
+        const kind = hasE ? 'END' : hasS ? 'EDGE' : '';
+        const bx = hasE ? ex0 : sx0, by = hasE ? ey0 : sy0;
+        const x = kind ? bx : pt.x, y = kind ? by : pt.y;
+        const scr = new DOMPoint(x, y).matrixTransform(ctm);
+        cursor.style.setProperty('--x', `${last.clientX - box.left}px`);
+        cursor.style.setProperty('--y', `${last.clientY - box.top}px`);
+        cursor.style.setProperty('--sx', `${scr.x - box.left}px`);
+        cursor.style.setProperty('--sy', `${scr.y - box.top}px`);
+        root!.classList.toggle('snapped', !!kind);
+        snapEl.classList.toggle('end', kind === 'END');
+        const X = x, Y = H - y;
+        tag.textContent = `${kind ? kind + ' ' : ''}X ${X.toFixed(1)}  Y ${Y.toFixed(1)}`;
+        rx.textContent = fmt(X); ry.textContent = fmt(Y); rs.textContent = kind ? kind.toLowerCase() : 'none';
+      };
+      holder.addEventListener('pointermove', (e) => {
+        if (e.pointerType === 'touch') return;
+        last = e;
+        aiming = true;
+        root.classList.add('aim');
+        if (!raf) raf = requestAnimationFrame(update);
+      });
+      holder.addEventListener('pointerleave', () => {
+        aiming = false;
+        root.classList.remove('aim', 'snapped');
+        rx.textContent = ''; ry.textContent = ''; rs.textContent = 'off';
+      });
+    }
+  }
+</script>
