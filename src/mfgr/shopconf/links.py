@@ -108,7 +108,8 @@ def fix_for(text: str, shop: ShopConfig | None, wc_id: str | None = None) -> dic
         w = _by_kind(shop, "saw")
         return fix("work_centers", "edit", f"Check the saw envelope of {w.id if w else 'the saw'}",
                    row=w.id if w else None, field="max_envelope_mm")
-    if re.search(r"outside processing: supplier, price and lead time|no supplier process mapped|lead time is not set", t):
+    if re.search(r"outside processing: supplier, price and lead time|no supplier process mapped|lead time is not set"
+                 r"|^purchasing: choose the supplier|^purchasing: the shop's .+ finish has no", t):
         wid = wc_id
         if wid is None:
             mm = re.search(r"\b(OSP-[A-Z0-9-]+)", t)

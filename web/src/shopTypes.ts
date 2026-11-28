@@ -75,6 +75,15 @@ export interface ShopConfig {
   processes: Process[];
   finishes: Finish[];
   drafting: DraftingProfile | null;
+  /** the shop's fixture defaults for flips on a machined profile and 3+2 setups */
+  workholding?: WorkholdingRule[];
+}
+
+export interface WorkholdingRule {
+  setup: "flip" | "five_axis";
+  fixture: string;
+  work_center_id: string | null;
+  max_part_mm: number | null;
 }
 
 export type Section = "work_centers" | "materials" | "processes" | "finishes" | "drafting" | "general";

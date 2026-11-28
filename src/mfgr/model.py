@@ -214,6 +214,17 @@ class Finish(BaseModel):
     carbon_supplier_process_id: str | None = None
 
 
+class WorkholdingRule(BaseModel):
+    """How the shop holds a part for a setup the drafter cannot see the fixture of:
+    ``flip`` (op 2 on a machined profile with no parallel flats) or ``five_axis`` (the
+    3+2 setup). Applies to parts whose largest size is at most ``max_part_mm``."""
+
+    setup: Literal["flip", "five_axis"]
+    fixture: str  # what the routing says: "soft jaws", "pin fixture", "dovetail fixture plate"
+    work_center_id: str | None = None  # None: any work center of the setup's kind
+    max_part_mm: float | None = None  # None: any size
+
+
 class ToleranceStep(BaseModel):
     up_to_mm: float | None  # None: and above
     plus_minus: float
@@ -245,6 +256,7 @@ class ShopConfig(BaseModel):
     processes: list[Process] = Field(default_factory=list)
     finishes: list[Finish] = Field(default_factory=list)
     drafting: DraftingProfile | None = None
+    workholding: list[WorkholdingRule] = Field(default_factory=list)  # the shop's fixture defaults
 
 
 # ---------- drafts ----------

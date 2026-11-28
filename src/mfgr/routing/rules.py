@@ -403,9 +403,36 @@ def _has_clamp_flats(geo: PartGeometry) -> bool | None:
     return prof.params["clamp_flats"] > 0.5
 
 
+def shop_hold(shop: ShopConfig, wc: WorkCenter, setup: str, geo: PartGeometry):
+    """The shop's workholding rule for this setup on this work center and part size, or None."""
+    big = max(part_dims(geo))
+    for r in getattr(shop, "workholding", None) or []:
+        if r.setup != setup or (r.work_center_id and r.work_center_id != wc.id):
+            continue
+        if r.max_part_mm is not None and big > r.max_part_mm + 1e-9:
+            continue
+        return r
+    return None
+
+
+def outside_terms(shop: ShopConfig, op: PlannedOp):
+    """The shop finish (supplier, lead time, cost) behind an outside op: the one finish on
+    its work center, else the one whose keywords the op's text names. None: the shop has
+    no terms for it."""
+    on_wc = [f for f in getattr(shop, "finishes", None) or [] if f.work_center_id == op.wc.id]
+    if len(on_wc) == 1:
+        return on_wc[0]
+    if on_wc:
+        sub = shop.model_copy(update={"finishes": on_wc})
+        return shop_finish(sub, op.description)
+    return None
+
+
 def _workholding(o: PlannedOp, prismatic: bool, flats: bool | None) -> str:
     """How the part is held: the 5-axis on a fixture plate / dovetail, op 1 in a vise on
     the saw-cut stock, op 2 in the vise on parallel flats or in soft jaws on the profile."""
+    if o.ctx.get("shop_fixture"):
+        return o.ctx["shop_fixture"]
     if o.tag == "mill5":
         return "fixture plate"
     if not prismatic:
@@ -477,8 +504,12 @@ def plan_setups(geo: PartGeometry, shop: ShopConfig, mill_feats: list[Feature], 
         op1 = PlannedOp("mill5", five, "", [f.id for k in keys for f in groups.get(k, [])])
         op1.ctx["tail"] = f"{P} side and {extra} in one clamping (3+2 indexing)"
         op1.ctx["orientations"] = len(keys)
-        op1.blockers.append("workholding assumed: part on a fixture plate or dovetail with clearance for the "
-                            f"{extra} faces; confirm the fixture")
+        rule = shop_hold(shop, five, "five_axis", geo)
+        if rule is not None:  # the shop's standing fixture for 3+2 work
+            op1.ctx["shop_fixture"] = rule.fixture
+        else:
+            op1.blockers.append("workholding assumed: part on a fixture plate or dovetail with clearance for the "
+                                f"{extra} faces; confirm the fixture")
     elif vmc is not None:
         op1 = PlannedOp("mill", vmc, "", [f.id for f in groups.get(P, [])])
         op1.ctx["tail"] = f"{P} side" + (", face, profile" if prismatic else "")
@@ -517,7 +548,11 @@ def plan_setups(geo: PartGeometry, shop: ShopConfig, mill_feats: list[Feature], 
                 i = _NAMES_AX.index(P[1])
                 rank = sorted(range(3), key=lambda k: part_dims(geo)[k]).index(i)
                 op2.ctx["back_skin_mm"] = max((sorted(stock_dims(geo))[rank] - part_dims(geo)[i]) / 2.0, 0.0)
-            if prismatic and _has_clamp_flats(geo) is False:
+            rule = shop_hold(shop, vmc, "flip", geo) if prismatic and _has_clamp_flats(geo) is False else None
+            if rule is not None:  # the shop's default for a flip on the machined profile
+                op2.ctx["shop_fixture"] = rule.fixture
+                op2.ctx["soft_jaws"] = "soft jaw" in rule.fixture.lower()
+            elif prismatic and _has_clamp_flats(geo) is False:
                 op2.blockers.append("op 2 holds the part on its machined profile (no parallel flats): soft jaws or "
                                     "a pin fixture through the bores assumed; confirm workholding")
                 op2.ctx["soft_jaws"] = True
@@ -722,9 +757,17 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
         if wc is None:
             questions.append("No outside-processing work center for heat treat: add the supplier process.")
         else:
-            op = PlannedOp("outside", wc, f"Outside processing: heat treat, {qt} (sawn blank, before machining)")
-            op.blockers.append(f"heat treat: {qt} is drafted on the sawn blank before machining; if the bar is "
-                               "bought pre-hardened, delete this operation")
+            sf = shop_finish(shop, qt)  # the shop's own heat-treat process for this spec
+            swc = next((w for w in shop.work_centers if sf and w.id == sf.work_center_id and fits(w, sdims)), None)
+            if sf is not None and swc is not None:
+                op = PlannedOp("outside" if swc.kind == "outside" else "wash", swc,
+                               f"{'Outside processing: ' if swc.kind == 'outside' else ''}{sf.name}, {qt} "
+                               "(sawn blank, before machining)")
+            else:
+                op = PlannedOp("outside", wc, f"Outside processing: heat treat, {qt} (sawn blank, before machining)")
+                op.blockers.append(f"heat treat: {qt} is drafted on the sawn blank before machining; if the bar is "
+                                   "bought pre-hardened, delete this operation (or add the shop's heat-treat "
+                                   "process to its finishes)")
             ops.append(op)
 
     # ---- turning ---------------------------------------------------------
@@ -905,6 +948,9 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
         else:  # the route has no weld op (no weld cell): the fail-safe stands
             gblock.append("possible weldment / multi-body: route needs engineer (" + "; ".join(
                 d.split(" (", 1)[-1].rstrip(")") for d in explained) + "): no weld operation in the route")
+    for o in ops:
+        if o.tag == "outside":
+            o.ctx["terms"] = outside_terms(shop, o)
     return Plan(ops=ops, questions=qs, global_blockers=gblock, material=material, material_placeholder=placeholder,
                 confirmations=confirmations)
 
