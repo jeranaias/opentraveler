@@ -1,5 +1,6 @@
-"""The welded clevis bracket hero part (one fused solid): its two gussets are gusset
-plates with a thickness and legs, never a step located at the slanted face."""
+"""The welded clevis bracket hero part (one fused solid: base, two lugs, two gussets):
+its two gussets are gusset plates with a thickness and legs, never a step located at
+the slanted face; the pin bore runs through both lugs; the beads are the joint list."""
 
 from __future__ import annotations
 
@@ -40,23 +41,28 @@ def test_gussets_are_plates_not_steps(welded):
     assert len(gus) == 2
     for g in gus:
         assert g.params["thickness"] == pytest.approx(8.0, abs=1e-3)
-        assert g.params["leg_x"] == pytest.approx(80.0, abs=0.5)  # along the base, front of upright to x 30
-        assert g.params["leg_z"] == pytest.approx(66.0, abs=0.5)  # up the upright
+        assert g.params["leg_y"] == pytest.approx(30.0, abs=0.5)  # along the base, out from the lug
+        assert g.params["leg_z"] == pytest.approx(55.0, abs=0.5)  # up the lug
         # dimension geometry the drawing places: heel to each leg end, plate face to face
-        for ax in "xz":
+        for ax in "yz":
             assert abs(g.params[f"leg_{ax}_end"] - g.params[f"heel_{ax}"]) == pytest.approx(g.params[f"leg_{ax}"],
                                                                                           abs=1e-3)
         assert g.params["face_hi"] - g.params["face_lo"] == pytest.approx(8.0, abs=1e-3)
-        # the heel is where the upright's front face (x -50) meets the base top (z 10)
-        assert (g.params["heel_x"], g.params["heel_z"]) == (pytest.approx(-50.0, abs=0.5), pytest.approx(10.0, abs=0.5))
-        assert abs(g.axis.y) == pytest.approx(1.0)
+        # the heel is where the lug's outside face (|y| 25) meets the base top (z 10)
+        assert (abs(g.params["heel_y"]), g.params["heel_z"]) == (pytest.approx(25.0, abs=0.5),
+                                                                 pytest.approx(10.0, abs=0.5))
+        assert abs(g.axis.x) == pytest.approx(1.0)
+    assert sorted(round(g.params["heel_y"]) for g in gus) == [-25, 25]  # one on each lug, outside
+    # the 20 pin bore: one hole in each lug, coaxial along Y, 90 above the base underside
+    pins = [f for f in geo.features if f.kind == K.through_hole and f.params["diameter"] == pytest.approx(20.0)]
+    assert len(pins) == 2 and all(abs(f.axis.y) == pytest.approx(1.0) for f in pins)
+    assert all(f.params["depth"] == pytest.approx(10.0) and f.location.z == pytest.approx(90.0) for f in pins)
     # the two 11 x 20 fixing slots through the 10 mm base (not the part's thinnest direction)
     slots = [f for f in geo.features if f.kind == K.slot]
     assert len(slots) == 2 and all(abs(f.axis.z) == pytest.approx(1.0) for f in slots)
     assert all(f.params["width"] == pytest.approx(11.0, abs=1e-3) for f in slots)
-    # the slanted face is not a step at its centroid (the old misread: z 33.889)
-    assert not any(f.kind == K.step and f.location is not None and abs(f.location.z - 33.889) < 0.01
-                   for f in geo.features)
+    # a slanted gusset face is never a step
+    assert not any(f.kind == K.step for f in geo.features)
 
 
 def test_fused_weldment_route_flags_only_what_it_does_not_know(welded):
@@ -83,12 +89,13 @@ def test_weld_beads_are_the_joint_list(welded):
     faces joined); the plate faces they stand on are no machined steps."""
     step, geo = welded
     welds = [f for f in geo.features if f.kind == K.weld]
-    assert len(welds) == 9  # upright to base, and each gusset side to the base and to the upright
-    up = [w for w in welds if w.params["length"] == pytest.approx(80.0, abs=0.1)]
-    assert len(up) == 1 and up[0].params["throat"] == pytest.approx(6 / 2 ** 0.5, abs=1e-3)
-    assert (up[0].params["toe_face_x"], up[0].params["toe_face_z"]) == (pytest.approx(-50.0), pytest.approx(10.0))
-    gus = [w for w in welds if w is not up[0]]
-    assert sorted(round(w.params["length"]) for w in gus) == [58] * 4 + [72] * 4
+    assert len(welds) == 12  # each lug to the base on both faces; each gusset face to the base and to its lug
+    lug = [w for w in welds if w.params["length"] == pytest.approx(60.0, abs=0.1)]
+    assert len(lug) == 4 and all(w.params["throat"] == pytest.approx(6 / 2 ** 0.5, abs=1e-3) for w in lug)
+    assert sorted(abs(w.params["toe_face_y"]) for w in lug) == [15.0, 15.0, 25.0, 25.0]  # inside and outside
+    assert all(w.params["toe_face_z"] == pytest.approx(10.0) for w in lug)
+    gus = [w for w in welds if w not in lug]
+    assert sorted(round(w.params["length"]) for w in gus) == [22] * 4 + [38] * 4
     assert all(w.params["throat"] == pytest.approx(5 / 2 ** 0.5, abs=1e-3) for w in gus)
     assert not any(f.kind == K.step for f in geo.features)
     # the 11 wide slots are 20 long over their round ends (9 between centres)
@@ -97,7 +104,7 @@ def test_weld_beads_are_the_joint_list(welded):
     part = PartInput(part_number="OT-1008", material="S355", quantity=10, step_path=str(step))
     plan = draft_plan(part, geo, draft_routing(part, geo, demo_shop()))
     rows = [c for c in plan.characteristics if c.kind == "weld"]
-    assert len(rows) == 9 and not any(c.confidence.ready for c in rows)
+    assert len(rows) == 12 and not any(c.confidence.ready for c in rows)
     assert all(c.gauge == "fillet weld gauge" and not c.datum_refs for c in rows)
 
 

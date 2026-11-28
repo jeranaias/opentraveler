@@ -4,7 +4,9 @@ Base with four bends: two side walls and two inward top flanges, inside bend
 radius 1.5 (1t). Laser-cut vent slots in both walls, an RJ45 cutout, a 40 mm
 fan grille with M3 fan holes, four 5.4 holes for M3 PEM standoffs (SO-M3) and
 eight 4.22 holes for M3 PEM nuts (CLS-M3) in the top flanges.
-Bend lines run the full length along X, so no bend reliefs are needed.
+Bend lines run the full length along X, so no bend reliefs are needed. Every cut
+stays at least 2T + R (4.5) from a bend tangent line; the PEM nut holes sit 10 in
+from the outside of the wall on a 16 flange.
 """
 
 from __future__ import annotations
@@ -23,7 +25,9 @@ VIEW = (1.0, -1.25, 2.1)
 T = 1.5          # sheet
 RI = 1.5         # inside bend radius
 L, W, H = 200.0, 120.0, 50.0
-FL = 14.0        # top flange width
+FL = 16.0        # top flange width
+# holes keep 2T + R (4.5) from the bend tangent and PEM edge distance (4.8) from the flange edge
+BEND_CLEAR = 2 * T + RI
 
 
 def _bend_edges(s):
@@ -91,7 +95,8 @@ def build():
                 Circle(2.7)
         extrude(amount=-T, mode=Mode.SUBTRACT)
         # CLS-M3 holes in the top flanges
-        yf = W / 2 - 7.0
+        yf = 50.0  # hole edge 4.9 from the bend tangent (57.0), centre 6.0 from the flange edge (44.0)
+        assert W / 2 - (T + RI) - (yf + 2.11) >= BEND_CLEAR and yf - (W / 2 - FL) >= 4.8
         with BuildSketch(Pos(0, 0, H)):
             with Locations(*[(x, sy * yf) for x in (-80, -27, 27, 80) for sy in (1, -1)]):
                 Circle(2.11)

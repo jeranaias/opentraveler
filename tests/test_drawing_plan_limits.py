@@ -240,12 +240,12 @@ def test_meta_datums_complete_the_drf(tmp_path):
 
 
 def test_weld_legs_from_the_meta_make_ready_rows(tmp_path):
-    """The welded bracket's meta gives the leg sizes its beads are modelled at: every
+    """The welded clevis's meta gives the leg sizes its beads are modelled at: every
     joint row carries its leg requirement and is ready (fillet weld gauge)."""
     _, geo, plan = _plan_only("welded_bracket", tmp_path)
     rows = [c for c in plan.characteristics if c.kind == "weld"]
-    assert len(rows) == 9 and all(c.confidence.ready and c.requirement for c in rows)
-    assert sorted(c.nominal for c in rows) == [5.0] * 8 + [6.0]
+    assert len(rows) == 12 and all(c.confidence.ready and c.requirement for c in rows)
+    assert sorted(c.nominal for c in rows) == [5.0] * 8 + [6.0] * 4
     assert not any(c.requirement and "weld" in c.requirement.lower() and not c.feature_ids
                    for c in plan.characteristics)
 

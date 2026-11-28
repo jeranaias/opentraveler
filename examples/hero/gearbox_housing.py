@@ -5,13 +5,17 @@ with external cap bosses and M6 cap holes, a cross bore on a third axis through
 the end wall for an idler/sensor (28 H8 with M5 holes), a 12 mm split flange
 with 12 x 9 clearance holes and two 8 H7 dowels. Machined in four setups:
 flange face, bearing face, end wall, cross-bore face.
+
+Inside, the two bearing bosses (10 mm wall round each bore) stand 14 mm on the
+cavity floor, tied together by a 12 x 10 web, all with R3 cast root fillets; each
+boss keeps 13.5 mm clear of the cavity end wall.
 """
 
 from __future__ import annotations
 
 import sys
 
-from build123d import (Align, Axis, BuildPart, BuildSketch, Circle, Cylinder, Hole, Location, Locations, Mode,
+from build123d import (Align, Axis, Box, BuildPart, BuildSketch, Circle, Cylinder, Hole, Location, Locations, Mode,
                        PolarLocations, Pos, Rot, RectangleRounded, add, extrude, fillet)
 
 from _common import near, save, try_op
@@ -22,7 +26,9 @@ VIEW = (1.0, -1.25, 1.35)
 H = 72.0          # flange top
 FLANGE_T = 12.0
 FLOOR = 10.0
-IN_X, OUT_X = -60.0, 55.0
+IN_X, OUT_X = -62.5, 52.5   # 115 apart; bosses centred in the cavity
+BOSS_IN, BOSS_OUT, BOSS_H = 36.0, 46.0, 14.0
+RIB_W, RIB_H = 12.0, 10.0   # cast web between the bosses, 4 below their faces
 CROSS_Z = 34.0
 
 
@@ -62,11 +68,30 @@ def build():
         with BuildSketch(Pos(0, 0, FLOOR)):
             RectangleRounded(224, 134, 8)
         extrude(amount=H, mode=Mode.SUBTRACT)
-        # internal bearing bosses rising from the floor
+        # internal bearing bosses on the floor, tied by a rib
         with Locations(Pos(IN_X, 0, FLOOR)):
-            Cylinder(38, 14, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            Cylinder(BOSS_IN, BOSS_H, align=(Align.CENTER, Align.CENTER, Align.MIN))
         with Locations(Pos(OUT_X, 0, FLOOR)):
-            Cylinder(48, 14, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            Cylinder(BOSS_OUT, BOSS_H, align=(Align.CENTER, Align.CENTER, Align.MIN))
+        x0, x1 = IN_X + BOSS_IN - 2.0, OUT_X - BOSS_OUT + 2.0
+        with Locations(Pos((x0 + x1) / 2, 0, FLOOR)):
+            Box(x1 - x0, RIB_W, RIB_H, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    part = p.part
+
+    def rib_ends(s):
+        edges = [e for e in s.edges() if abs(abs(e.center().Y) - RIB_W / 2) < 0.01
+                 and abs(e.start_point().Z - e.end_point().Z) > RIB_H - 0.01 and abs(e.center().X) < 104]
+        return fillet(edges, 3.0) if len(edges) == 4 else None
+    part = try_op(rib_ends, part, "rib end fillets")
+
+    def boss_roots(s):
+        edges = [e for e in s.edges() if near(e.center().Z, FLOOR, 0.01) and near(e.start_point().Z, FLOOR, 0.01)
+                 and abs(e.center().X) < 104 and abs(e.center().Y) < 60]
+        return fillet(edges, 3.0) if edges else None
+    part = try_op(boss_roots, part, "boss root fillets")
+
+    with BuildPart() as p:
+        add(part)
         # bearing bores, through
         with Locations(Pos(IN_X, 0, 0)):
             Cylinder(26, 80, mode=Mode.SUBTRACT)

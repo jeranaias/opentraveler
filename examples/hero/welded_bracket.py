@@ -1,63 +1,78 @@
 """Welded clevis bracket (S355 / A572-50 plate), three plate types.
 
-10 mm base with two 11 x 20 slots and two 11 holes for M10, 10 mm upright with a
-40 radius head and a 20 H8 pin bore (machined after welding), two 8 mm gussets
-with 8 mm copes for weld access. Fillet welds a6 / a5 shown as beads.
+150 x 120 x 10 base with two 11 x 20 slots and two 11 holes for M10. Two 10 mm
+lug plates stand on it 30 apart (the clevis gap), each 60 wide with a 30 radius
+head; the 20 H8 pin bore runs through both lugs, line-bored after welding, its
+axis 90 above the base underside and parallel to it. An 8 mm gusset braces each
+lug on its outside face, with an 8 mm cope at the heel so the lug-to-base weld
+runs through. Fillet welds z6 (lugs to base, both faces) and z5 (gussets to base
+and to lugs, both faces) are modelled as beads.
 """
 
 from __future__ import annotations
 
 import sys
 
-from build123d import (Align, Axis, Box, BuildPart, BuildSketch, Circle, Cylinder, Location, Locations, Mode,
-                       Plane, Pos, SlotCenterToCenter, add, extrude)
+from build123d import (Align, Box, BuildPart, BuildSketch, Circle, Cylinder, Location, Locations, Mode,
+                       Pos, SlotCenterToCenter, add, extrude)
 
 from _common import prism, save
 
 NAME = "welded_bracket"
 VIEW = (1.15, -1.0, 1.05)
 
-TB, TU, TG = 10.0, 10.0, 8.0
-X_UP = -60.0            # back face of the upright
-XF = X_UP + TU          # front face of the upright
-GUSSETS = (26.0, -34.0)  # y of the -Y face of each gusset
+TB, TL, TG = 10.0, 10.0, 8.0     # base, lug and gusset plate
+BASE_L, BASE_W = 150.0, 120.0
+GAP = 30.0                       # clevis gap between the lugs
+LUG_W, LUG_R = 60.0, 30.0        # lug width along X, head radius
+PIN_Z, PIN_R = 90.0, 10.0        # pin axis height above the base underside, 20 H8
+G_LEG, G_H, COPE, TOE = 30.0, 55.0, 8.0, 6.0
+W_LUG, W_GUS = 6.0, 5.0          # fillet weld legs
+G_WELD_TOP = 56.0                # gusset-to-lug weld stops below the gusset tip (slant at the toe: 56.8)
+Y_IN, Y_OUT = GAP / 2, GAP / 2 + TL  # lug inside and outside faces (|y|)
 
 
-def _gusset(y0):
-    pts = [(XF + 8, TB), (30, TB), (30, TB + 6), (XF, TB + 66), (XF, TB + 8)]
-    return prism([(x, y0, z) for x, z in pts], (0, TG, 0))
+def _gusset(s):
+    """Gusset on the outside of the lug at y = s * Y_OUT, in the YZ plane at x = 0."""
+    pts = [(COPE, TB), (G_LEG, TB), (G_LEG, TB + TOE), (0.0, TB + G_H), (0.0, TB + COPE)]
+    return prism([(-TG / 2, s * (Y_OUT + u), z) for u, z in pts], (TG, 0, 0))
 
 
 def build():
     with BuildPart() as p:
-        with Locations(Pos(10, 0, 0)):
-            Box(140, 80, TB, align=(Align.CENTER, Align.CENTER, Align.MIN))
-        with Locations(Pos(X_UP + TU / 2, 0, TB)):
-            Box(TU, 80, 80, align=(Align.CENTER, Align.CENTER, Align.MIN))
-        with Locations(Location((X_UP + TU / 2, 0, TB + 80), (0, 90, 0))):
-            Cylinder(40, TU)
-        for y0 in GUSSETS:
-            add(_gusset(y0))
-        # fillet weld beads
-        add(prism([(XF, -40, TB), (XF + 6, -40, TB), (XF, -40, TB + 6)], (0, 80, 0)))  # upright to base
-        for y0 in GUSSETS:
-            for side, s in ((y0, -1), (y0 + TG, 1)):
-                add(prism([(XF + 8, side, TB), (XF + 8, side + s * 5, TB), (XF + 8, side, TB + 5)],
-                          (30 - XF - 8, 0, 0)))                                        # gusset to base
-                add(prism([(XF, side, TB + 8), (XF + 5, side, TB + 8), (XF, side + s * 5, TB + 8)],
-                          (0, 0, 58)))                                                 # gusset to upright
+        Box(BASE_L, BASE_W, TB, align=(Align.CENTER, Align.CENTER, Align.MIN))
+        for s in (1, -1):
+            # lug: straight sides up to the pin axis, full-radius head
+            with Locations(Pos(0, s * (Y_IN + TL / 2), TB)):
+                Box(LUG_W, TL, PIN_Z - TB, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            with Locations(Location((0, s * (Y_IN + TL / 2), PIN_Z), (90, 0, 0))):
+                Cylinder(LUG_R, TL)
+            add(_gusset(s))
+            # lug to base, both faces of the lug, full lug width
+            for yf, d in ((Y_IN, -1), (Y_OUT, 1)):
+                y = s * yf
+                dy = s * d * W_LUG
+                add(prism([(-LUG_W / 2, y, TB), (-LUG_W / 2, y + dy, TB), (-LUG_W / 2, y, TB + W_LUG)], (LUG_W, 0, 0)))
+            # gusset to base (along Y, cope to toe) and gusset to lug (along Z, cope to top), both gusset faces
+            for xf in (-TG / 2, TG / 2):
+                dx = W_GUS if xf > 0 else -W_GUS
+                y0 = s * (Y_OUT + COPE)
+                add(prism([(xf, y0, TB), (xf + dx, y0, TB), (xf, y0, TB + W_GUS)], (0, s * (G_LEG - COPE), 0)))
+                y = s * Y_OUT
+                add(prism([(xf, y, TB + COPE), (xf + dx, y, TB + COPE), (xf, y + s * W_GUS, TB + COPE)],
+                          (0, 0, G_WELD_TOP - TB - COPE)))
     part = p.part
 
     with BuildPart() as p:
         add(part)
-        # 20 H8 pin bore through the upright head
-        with Locations(Location((X_UP + TU / 2, 0, TB + 80), (0, 90, 0))):
-            Cylinder(10, TU + 2, mode=Mode.SUBTRACT)
-        # base fixing: two slots at the front, two holes at the back
+        # 20 H8 pin bore through both lugs (line-bored after welding)
+        with Locations(Location((0, 0, PIN_Z), (90, 0, 0))):
+            Cylinder(PIN_R, 2 * Y_OUT + 2, mode=Mode.SUBTRACT)
+        # base fixing: two slots at the front, two holes at the back, clear of lugs and gussets
         with BuildSketch(Pos(0, 0, TB)):
-            with Locations((58, 22), (58, -22)):
+            with Locations((55, 40), (55, -40)):
                 SlotCenterToCenter(9, 11)
-            with Locations((-25, 13), (-25, -13)):
+            with Locations((-55, 40), (-55, -40)):
                 Circle(5.5)
         extrude(amount=-TB, mode=Mode.SUBTRACT)
     return p.part

@@ -17,7 +17,7 @@ from build123d import (Align, Axis, Box, BuildPart, BuildSketch, Hole, Location,
 from _common import save
 
 NAME = "pump_hub"
-VIEW = (1.0, -1.2, 1.4)
+VIEW = (0.3, -1.0, 1.7)  # keyway on the far side of the bore, seen end-on
 RENDER_ROTATE = [(Axis.X, 180.0)]  # show the sealing face
 
 BORE_R = 12.5
@@ -39,8 +39,8 @@ def build():
 
     with BuildPart() as p:
         add(hub)
-        # keyway 8 wide, to r = 12.5 + 3.3, full length (broached)
-        with Locations(Pos(0, BORE_R + 3.3 - 8, 25)):
+        # keyway 8 wide, to r = 12.5 + 3.3, full length (broached), on -Y between bolts
+        with Locations(Pos(0, -(BORE_R + 3.3 - 8), 25)):
             Box(8, 16, 60, mode=Mode.SUBTRACT)
         # bolt holes from the hub side of the flange
         with Locations(*[Pos(47.5 * math.cos(math.radians(a)), 47.5 * math.sin(math.radians(a)), 14)
@@ -51,7 +51,7 @@ def build():
                          for a in (30, 210)]):
             Hole(4.25, depth=14)
         # M8 set screw over the key (tap drill 6.8), radial at z=40
-        with Locations(Location((0, 35, 40), (-90, 0, 0))):
+        with Locations(Location((0, -35, 40), (90, 0, 0))):
             Hole(3.4, depth=23)
     return p.part
 
