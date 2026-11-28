@@ -68,7 +68,8 @@ def test_gusset_rows_and_routing_are_flagged(welded):
     plan = draft_plan(part, geo, r)
     rows = [c for c in plan.characteristics if "gusset" in c.description]
     assert rows and not any("true position" in c.description for c in rows)
-    assert all(not c.confidence.ready for c in rows)
+    # plate sizes under the general tolerance block: ready rows (the route stays flagged)
+    assert all(c.source == "general" or not c.confidence.ready for c in rows)
 
 
 def test_weld_beads_are_the_joint_list(welded):

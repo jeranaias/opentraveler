@@ -94,16 +94,18 @@ def test_bracket_characteristics():
     assert chars_of(plan, "F008")[0].gauge == "chamfer gauge"
 
 
-def test_default_tolerances_are_not_ready():
+def test_general_tolerances_are_ready_under_one_draft_confirmation():
+    """Flag policy: a dimension the general tolerance block covers is not a line flag;
+    the approver confirms the block once for the draft."""
     part, geo, r, plan = plan_for(bracket)
     c = chars_of(plan, "F002")[0]
     assert c.plus == c.minus == tolerances.linear(6.6) == 0.15
-    assert not c.confidence.ready
-    assert any("default general tolerance" in x for x in c.confidence.reasons)
-    for ch in plan.characteristics:
-        if ch.confidence.ready:
-            f = next((f for f in geo.features if f.id == ch.feature_id), None)
-            assert f is not None and f.tolerance is not None and f.tolerance.source in ("pmi", "drawing", "engineer")
+    assert c.source == "general" and c.confidence.ready and not c.confidence.reasons
+    gen = [x for x in plan.confirmations if x.startswith("General tolerance block applies to")]
+    n = sum(1 for ch in plan.characteristics if ch.source == "general" and ch.gauge != "thread gauge")
+    assert len(gen) == 1 and "applies to" in gen[0] and 0 < int(gen[0].split("applies to ")[1].split()[0]) <= n
+    assert not any("general tolerance" in x for ch in plan.characteristics for x in ch.confidence.reasons)
+    assert any("No PMI" in x for x in plan.notes) == (not geo.has_pmi)
 
 
 def test_default_table_grows_with_size():
@@ -154,7 +156,7 @@ def test_sheet_bend_angles():
     part, geo, r, plan = plan_for(sheet_bracket)
     b7, b8 = chars_of(plan, "F007")[0], chars_of(plan, "F008")[0]
     assert b7.unit == "deg" and b7.nominal == 90.0 and b7.plus == tolerances.SHEET_BEND_DEG
-    assert not b7.confidence.ready
+    assert b7.source == "general" and b7.confidence.ready  # the general block covers it
     assert (b8.plus, b8.minus) == (0.5, 0.5) and b8.gauge == "protractor" and b8.confidence.ready
     brake = next(o for o in r.operations if o.work_center_id == "BRAKE-01")
     assert b8.operation_seq == brake.seq
@@ -187,14 +189,15 @@ def test_unlinked_feature_is_flagged():
     part, geo = bracket()
     plan = draft_plan(part, geo, Routing(part_number=part.part_number, revision="A", operations=[]))
     assert all(not c.confidence.ready for c in plan.characteristics)
-    assert any("no routing operation" in x for x in chars_of(plan, "F005")[0].confidence.reasons)
+    assert any("no operation in the routing makes F005" in x for x in chars_of(plan, "F005")[0].confidence.reasons)
 
 
 def test_large_lot_uses_aql_placeholder():
     part, geo, r, plan = plan_for(bracket, quantity=1000)
     c = chars_of(plan, "F002")[0]
     assert c.sampling.kind == "aql" and c.sampling.aql == 1.0
-    assert any("AQL" in x for x in c.confidence.reasons)
+    assert not any("AQL" in x for x in c.confidence.reasons)
+    assert sum("AQL 1.0" in x for x in plan.confirmations) == 1
     assert chars_of(plan, "F005")[0].sampling.kind == "all"  # critical stays 100%
 
 
@@ -287,7 +290,7 @@ def test_untoleranced_edge_breaks_go_to_the_general_note():
     plan = _plan(part, _with(geo, *breaks))
     notes = [c for c in plan.characteristics if "per general note" in c.description]
     fil = [c for c in notes if "fillets" in c.description]
-    assert len(fil) == 1 and fil[0].feature_ids == [f"F3{i}" for i in range(5)] and not fil[0].confidence.ready
+    assert len(fil) == 1 and fil[0].feature_ids == [f"F3{i}" for i in range(5)] and fil[0].source == "general"
     assert not any(c.description.endswith(" radius") for c in plan.characteristics)
     # a toleranced fillet keeps its own characteristic
     tol = Feature(id="F399", kind=FeatureKind.fillet, params={"radius": 3.0}, tolerance=pmi(0.1))
@@ -352,7 +355,8 @@ def test_print_requirements_drive_the_plan():
     assert by["Pocket depth"].feature_id == "F005" and "depth" in by["Pocket depth"].description
     assert by["Pocket floor thickness"].nominal == 12.0
     lost = by["Mystery slot"]
-    assert not lost.confidence.ready and any("not located" in x for x in lost.confidence.reasons)
+    assert not lost.confidence.ready and any("matches no dimension of the model" in x
+                                             for x in lost.confidence.reasons)
     assert coverage_gaps(geo, plan, part) == []
     # a plan that lost a requirement's limits is a gap
     worse = plan.model_copy(update={"characteristics": [
@@ -383,7 +387,8 @@ def test_no_derived_nominal_has_more_than_two_decimals():
     for c in _plan(*shaft()).characteristics:
         assert not re.search(r"\d\.\d{3}", c.description), c.description
     w = next(c for c in plan.characteristics if c.feature_id == "F50" and "width" in c.description)
-    assert w.nominal == 5.67 and not w.confidence.ready and any("design dimension" in x for x in w.confidence.reasons)
+    assert w.nominal == 5.67 and not w.confidence.ready and any("round design value" in x
+                                                                for x in w.confidence.reasons)
     fit = next(c for c in plan.characteristics if c.requirement == "Bore dia")
     assert fit.nominal == 6.6125  # a toleranced fit value from the print stays exact
 
@@ -469,7 +474,7 @@ def test_model_values_snap_to_design_values_or_flag():
     w = next(c for c in plan.characteristics if c.feature_id == "F55" and "width" in c.description)
     ln = next(c for c in plan.characteristics if c.feature_id == "F55" and "length" in c.description)
     assert (w.nominal, ln.nominal) == (23.0, 40.0)
-    assert not any("design dimension" in x for c in (w, ln) for x in c.confidence.reasons)
+    assert not any("round design value" in x for c in (w, ln) for x in c.confidence.reasons)
 
 
 def test_outside_edge_chamfer_round_a_hole_is_not_a_countersink():
@@ -494,7 +499,7 @@ def test_chamfer_nominal_from_geometry_width():
     plan = draft_plan(part, geo, draft_routing(part, geo, demo_shop()))
     ch = [c for c in plan.characteristics if "chamfer" in c.description]
     assert ch and all(c.nominal == 1.5 for c in ch)
-    assert not any("nominal not available" in x for c in ch for x in c.confidence.reasons)
+    assert not any("enter the nominal" in x for c in ch for x in c.confidence.reasons)
 
 
 def test_engineer_tolerances_join_the_part_requirements():
@@ -588,13 +593,15 @@ def test_irregular_pocket_is_a_profile_not_envelope_sizes():
 
 def test_draft_drf_locates_by_plus_minus():
     """S1: with no print datums the DRF is a draft: no frame cites it; holes are located
-    by plus/minus dimensions from the part faces, flagged for the engineer."""
+    by plus/minus dimensions from the part faces, under one draft-level confirmation."""
     part, geo, r, plan = plan_for(bracket)
     assert all(d.source == "draft" and d.feature_id for d in plan.datums)
     assert not any(c.datum_refs for c in plan.characteristics if c.kind == "position")
     f2 = [c for c in chars_of(plan, "F002") if c.kind == "position"]
-    assert sorted(c.nominal for c in f2) == [10.0, 10.0] and all(not c.confidence.ready for c in f2)
-    assert all("plus/minus" in " ".join(c.confidence.reasons) for c in f2)
+    assert sorted(c.nominal for c in f2) == [10.0, 10.0]
+    assert not any("plus/minus" in x for c in f2 for x in c.confidence.reasons)
+    pm = [x for x in plan.confirmations if "drafted as plus/minus dimensions" in x]
+    assert len(pm) == 1 and "suggested datums" in pm[0]
 
 
 def test_print_location_wins_over_a_drafted_one():

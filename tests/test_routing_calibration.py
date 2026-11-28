@@ -8,7 +8,7 @@ from test_routing_parts import bracket, shaft, sheet_bracket
 
 from mfgr.routing import Calibrator, draft_routing, operation_features
 from mfgr.routing.calibration import Estimate, mape
-from mfgr.routing.draft import AGREE_RUN, assess
+from mfgr.routing.draft import AGREE_RUN, GAP_MIN, assess
 from mfgr.routing.shop import demo_shop
 from mfgr.routing.synthetic import TRUE_RUN_BIAS, random_part, synthetic_history, true_effect
 
@@ -94,7 +94,9 @@ def test_typical_parts_get_ready_lines(shop, cal):
                 for k in ("model_run", "nearest_run", "physics_cal_run", "p10_run", "p90_run"):
                     assert k in c.estimates
                 vals = [c.estimates["model_run"], c.estimates["nearest_run"], c.estimates["physics_cal_run"]]
-                assert (max(vals) - min(vals)) / sorted(vals)[1] <= AGREE_RUN + 1e-9
+                # (or they differ by too little to matter: under a minute per part)
+                assert ((max(vals) - min(vals)) / sorted(vals)[1] <= AGREE_RUN + 1e-9
+                        or max(vals) - min(vals) <= GAP_MIN["run"] + 1e-9)
                 # the drafted time is the calibrated one
                 assert max(o.run_min_per_part, o.machine_min_per_part) == pytest.approx(
                     c.estimates["model_run"], rel=0.02, abs=0.002)
