@@ -43,18 +43,25 @@ class CarbonConfig:
     api_url: str | None = None
     api_key: str | None = None
     db_url: str | None = None
+    #: the Carbon web app (CARBON_APP_URL), for links to released parts
+    app_url: str | None = None
 
     @classmethod
     def from_env(cls) -> "CarbonConfig":
         return cls(backend=os.environ.get("CARBON_BACKEND", "mock").strip().lower(),
                    api_url=os.environ.get("CARBON_API_URL") or None,
                    api_key=os.environ.get("CARBON_API_KEY") or None,
-                   db_url=os.environ.get("CARBON_DB_URL") or os.environ.get("DATABASE_URL") or None)
+                   db_url=os.environ.get("CARBON_DB_URL") or os.environ.get("DATABASE_URL") or None,
+                   app_url=(os.environ.get("CARBON_APP_URL") or "").strip().rstrip("/") or None)
 
     def public(self) -> dict:
         """Safe to show (never the key)."""
-        return {"backend": self.backend, "api_url": self.api_url,
+        return {"backend": self.backend, "api_url": self.api_url, "app_url": self.app_url,
                 "api_key_set": bool(self.api_key), "db_url_set": bool(self.db_url)}
+
+    def part_url(self, item_id: str | None) -> str | None:
+        """Link to a released part in the Carbon web app, when its URL is configured."""
+        return f"{self.app_url}/x/part/{item_id}" if self.app_url and item_id else None
 
 
 def _construct(cls, cfg: CarbonConfig):

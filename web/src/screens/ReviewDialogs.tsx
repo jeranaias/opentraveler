@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { AcceptItem, Draft, JobState, Me } from "../types";
+import { checkerText, confirmationDecision, drawingBlock, drawingGate, lineDecision, missingOperations } from "../decide";
 import { acceptableRefs, independenceBlock, needsConfirm, pendingMerges, reasonOk, recentReason, refLabel, rememberReason } from "../flags";
 import { ReasonField } from "../components/Review";
 import { Dialog } from "../components/Dialog";
 
 export function ShortcutsDialog(props: { onClose: () => void }) {
   const rows: [string, string][] = [
+    ["n / Shift+n", "Next / previous decision: questions first, then flagged lines, then Approve"],
     ["j", "Next flagged line"],
     ["k", "Previous flagged line"],
     ["↓ / ↑", "Next / previous line in the current table"],
@@ -48,18 +50,23 @@ export function ApproveDialog(props: {
   reviewer: string;
   onClose: () => void;
   /** returns an error message to show, or null */
-  onApprove: (accept: AcceptItem[], reason: string) => Promise<string | null>;
+  onApprove: (accept: AcceptItem[], reason: string, withoutDrawing: boolean) => Promise<string | null>;
 }) {
   const { draft } = props;
   const questions = draft.routing.questions;
   const merges = pendingMerges(draft);
   const refs = acceptableRefs(draft);
-  const each = refs.filter((r) => needsConfirm(draft, r));
+  const confirms = refs.filter((r) => r.startsWith("confirm:"));
+  const each = refs.filter((r) => !r.startsWith("confirm:") && needsConfirm(draft, r));
   const bulk = refs.filter((r) => !needsConfirm(draft, r));
   const user = props.me?.mode === "local" || !props.me ? props.reviewer : props.me.user ?? "";
   const approver = !props.me || props.me.roles.includes("approver");
   const independent = independenceBlock(draft, user);
-  const blocked = questions.length > 0 || merges.length > 0 || !approver || !!independent;
+  const gate = drawingGate(draft);
+  const gateBlock = drawingBlock(gate);
+  const unmet = !gateBlock && gate.checker.ok !== true;
+  const missingOps = missingOperations(draft);
+  const blocked = questions.length > 0 || merges.length > 0 || !approver || !!independent || !!gateBlock || missingOps.length > 0;
 
   const [shared, setShared] = useState(recentReason());
   const [own, setOwn] = useState<Record<string, string>>({});
@@ -67,12 +74,14 @@ export function ApproveDialog(props: {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [withoutDrawing, setWithoutDrawing] = useState(false);
 
   const sharedOk = reasonOk(shared);
-  const missingEach = each.filter((r) => !checked.has(r) || !reasonOk(own[r]));
+  const missingEach = [...confirms, ...each].filter((r) => !checked.has(r) || !reasonOk(own[r]));
   const missingBulk = bulk.filter((r) => !reasonOk(own[r]) && !sharedOk);
-  const ready = !blocked && missingEach.length === 0 && missingBulk.length === 0;
-  const n = refs.length;
+  const ready = !blocked && missingEach.length === 0 && missingBulk.length === 0 && (!unmet || withoutDrawing);
+  const n = refs.length - confirms.length;
+  const c = confirms.length;
 
   const submit = async () => {
     if (!ready || busy) return;
@@ -80,10 +89,10 @@ export function ApproveDialog(props: {
     setErr(null);
     const items: AcceptItem[] = refs.map((ref) => {
       const r = reasonOk(own[ref]) ? own[ref].trim() : undefined;
-      return each.includes(ref) ? { ref, reason: r, confirm: true } : r ? { ref, reason: r } : { ref };
+      return each.includes(ref) || confirms.includes(ref) ? { ref, reason: r, confirm: true } : r ? { ref, reason: r } : { ref };
     });
     if (sharedOk) rememberReason(shared);
-    try { setErr(await props.onApprove(items, sharedOk ? shared.trim() : "")); } finally { setBusy(false); }
+    try { setErr(await props.onApprove(items, sharedOk ? shared.trim() : "", unmet && withoutDrawing)); } finally { setBusy(false); }
   };
 
   const toggle = (set: Set<string>, ref: string) => { const s = new Set(set); if (s.has(ref)) s.delete(ref); else s.add(ref); return s; };
@@ -92,16 +101,17 @@ export function ApproveDialog(props: {
     <Dialog
       title={n ? `Approve with ${n} flagged line${n > 1 ? "s" : ""}` : "Approve draft"}
       onClose={props.onClose}
-      wide={n > 0}
+      wide={n + c > 0}
       footer={<>
-        {!blocked && n > 0 && !ready && (
+        {!blocked && !ready && (n + c > 0 || unmet) && (
           <span className="faint foot-note">
-            {[missingEach.length ? `${missingEach.length} to confirm` : "", missingBulk.length ? `${missingBulk.length} need a reason` : ""].filter(Boolean).join(" · ")}
+            {[missingEach.length ? `${missingEach.length} to confirm` : "", missingBulk.length ? `${missingBulk.length} need a reason` : "",
+              unmet && !withoutDrawing ? "drawing: choose release without drawing" : ""].filter(Boolean).join(" · ")}
           </span>
         )}
         <button className="btn" onClick={props.onClose}>Cancel</button>
         <button className="btn primary" disabled={busy || !ready} onClick={() => void submit()}>
-          {n ? `Accept ${n} line${n > 1 ? "s" : ""} and approve` : "Approve"}
+          {(n ? `Accept ${n} line${n > 1 ? "s" : ""} and approve` : c ? "Confirm and approve" : "Approve") + (unmet && withoutDrawing ? " without drawing" : "")}
         </button>
       </>}
     >
@@ -118,6 +128,27 @@ export function ApproveDialog(props: {
       {independent && <div className="err-box">{independent}</div>}
       {!approver && <div className="err-box">Approval needs the approver role. {props.me?.user} has: {props.me?.roles.join(", ") || "no roles"}.</div>}
       {err && <div className="err-box">{err}</div>}
+      {gateBlock && (
+        <div className="err-box">{gateBlock}. Fix or regenerate the drawing; approval is blocked until its own checks pass.</div>
+      )}
+      {missingOps.length > 0 && (
+        <div className="err-box">
+          The routing has no operation for {missingOps.map((p) => `'${p}'`).join(", ")}. Add the operation or correct the finish first.
+        </div>
+      )}
+      {unmet && (
+        <section className="acc no-drawing">
+          <div className="acc-h">Drawing <span className="faint">not passed by the checker: {checkerText(gate.checker)}. A sheet passes with 0 critical, 0 major, at most 2 minor.</span></div>
+          <label className="acc-row each">
+            <span className="acc-l">
+              <input type="checkbox" checked={withoutDrawing} onChange={(e) => setWithoutDrawing(e.target.checked)} />
+              <span><b>Release without drawing</b>
+                <span className="acc-why">The release carries the STEP model only, flagged "drawing: not released". The drawing is not sent to Carbon.</span>
+              </span>
+            </span>
+          </label>
+        </section>
+      )}
       {questions.length > 0 && (
         <div className="err-box">
           Answer the open question{questions.length > 1 ? "s" : ""} on the Questions tab first. Questions cannot be accepted as drafted.
@@ -130,15 +161,33 @@ export function ApproveDialog(props: {
           <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{[...new Set(merges.map((m) => m.ref))].map((r) => <li key={r}>{refLabel(draft, r)}</li>)}</ul>
         </div>
       )}
+      {confirms.length > 0 && (
+        <section className="acc">
+          <div className="acc-h">Draft confirmations <span className="faint">each covers many lines: own check, own reason</span></div>
+          {confirms.map((ref) => (
+            <div key={ref} className={`acc-row each${checked.has(ref) && reasonOk(own[ref]) ? " done" : ""}`}>
+              <label className="acc-l">
+                <input type="checkbox" checked={checked.has(ref)} onChange={() => setChecked((s) => toggle(s, ref))} />
+                <span><b>{refLabel(draft, ref)}</b>
+                  <span className="acc-why">Decide: {confirmationDecision(refLabel(draft, ref))}</span>
+                </span>
+              </label>
+              <ReasonField compact value={own[ref] ?? ""} placeholder="Reason for this confirmation"
+                onChange={(v) => { setOwn((o) => ({ ...o, [ref]: v })); if (reasonOk(v)) setChecked((s) => new Set(s).add(ref)); }} />
+            </div>
+          ))}
+        </section>
+      )}
       {each.length > 0 && (
         <section className="acc">
-          <div className="acc-h">Confirm each <span className="faint">draft confirmations, critical lines and the drawing: own check, own reason</span></div>
+          <div className="acc-h">Confirm each <span className="faint">critical lines and the drawing: own check, own reason</span></div>
           {each.map((ref) => (
             <div key={ref} className={`acc-row each${checked.has(ref) && reasonOk(own[ref]) ? " done" : ""}`}>
               <label className="acc-l">
                 <input type="checkbox" checked={checked.has(ref)} onChange={() => setChecked((s) => toggle(s, ref))} />
                 <span><b>{refLabel(draft, ref)}</b>
                   {reasonsFor(draft, ref).length > 0 && <span className="acc-why">{reasonsFor(draft, ref).join("; ")}</span>}
+                  <span className="acc-why">Decide: {lineDecision(reasonsFor(draft, ref))}</span>
                 </span>
               </label>
               <ReasonField compact value={own[ref] ?? ""} placeholder="Reason for this line"

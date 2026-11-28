@@ -3,8 +3,9 @@
 // the test machine). Each folder in ./hero holds draft.json, model.glb (one node per
 // B-rep face), drawing.svg and thumbnails.
 //
-// The review state on top (who confirmed what, statuses) is scripted here so the
-// list shows drafts at every stage; every scripted change is in the audit log.
+// Every sample starts as drafted, with nothing in its history but the "drafted"
+// event: no seeded confirmations, answers, approvals or releases. Approved and
+// released only come from a real action in this session, by a named person.
 
 import type { Draft } from "../types";
 
@@ -49,18 +50,16 @@ export async function heroRedraft(folder: string, qty: number): Promise<Redrafts
   return all[String(qty)] ? clone(all[String(qty)]) : null;
 }
 
-export type Stage = "drafted" | "in_review" | "approved" | "released";
-
-/** Status and update time per hero part, newest first in the list. */
-export const SCRIPT: Record<string, { stage: Stage; at: string; lot?: number; keepFlags?: number }> = {
-  robot_elbow_bracket: { stage: "in_review", at: "2026-11-27T09:12:00Z", keepFlags: 4 },
-  sheet_enclosure: { stage: "drafted", at: "2026-11-27T08:40:00Z" },
-  heatsink_block: { stage: "in_review", at: "2026-11-27T07:55:00Z", keepFlags: 6 },
-  gearbox_housing: { stage: "drafted", at: "2026-11-26T16:20:00Z" },
-  quad_motor_mount: { stage: "approved", at: "2026-11-26T11:05:00Z" },
-  welded_bracket: { stage: "approved", at: "2026-11-25T15:30:00Z" },
-  spindle_shaft: { stage: "released", at: "2026-11-24T13:20:00Z" },
-  pump_hub: { stage: "released", at: "2026-11-21T10:45:00Z" },
+/** When each sample was drafted (the list's order, newest first). Nothing else is seeded. */
+export const DRAFTED_AT: Record<string, string> = {
+  robot_elbow_bracket: "2026-11-27T09:12:00Z",
+  sheet_enclosure: "2026-11-27T08:40:00Z",
+  heatsink_block: "2026-11-27T07:55:00Z",
+  gearbox_housing: "2026-11-26T16:20:00Z",
+  quad_motor_mount: "2026-11-26T11:05:00Z",
+  welded_bracket: "2026-11-25T15:30:00Z",
+  spindle_shaft: "2026-11-24T13:20:00Z",
+  pump_hub: "2026-11-21T10:45:00Z",
 };
 
 export const draftId = (d: Draft) => `d-${d.part.part_number.toLowerCase().replace(/[^a-z0-9]/g, "")}`;

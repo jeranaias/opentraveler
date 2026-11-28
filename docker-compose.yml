@@ -1,9 +1,9 @@
 services:
-  api:
+  opentraveler:
     build: .
-    image: mfg-release:local
-    # localhost only: the API has no auth of its own. To serve the shop LAN, put it behind
-    # a TLS reverse proxy with authentication (docs/on-prem-itar.md), not "0.0.0.0".
+    image: opentraveler:local
+    # localhost only. To serve the shop LAN, put it behind a TLS reverse proxy that signs
+    # people in and set MFGR_AUTH_HEADER (docs/on-prem-itar.md), not "0.0.0.0".
     ports:
       - "127.0.0.1:8000:8000"
     environment:
@@ -11,22 +11,39 @@ services:
       CARBON_API_URL: ${CARBON_API_URL:-}
       CARBON_API_KEY: ${CARBON_API_KEY:-}
       CARBON_DB_URL: ${CARBON_DB_URL:-}
+      MFGR_CARBON_MAPPING: ${MFGR_CARBON_MAPPING:-}
+      MFGR_CARBON_TEST_INSTANCE: ${MFGR_CARBON_TEST_INSTANCE:-}
       MFGR_SHOP_CONFIG: ${MFGR_SHOP_CONFIG:-}
+      MFGR_HISTORY_FILE: ${MFGR_HISTORY_FILE:-}
+      MFGR_HISTORY_EDITS: ${MFGR_HISTORY_EDITS:-}
       MFGR_MAX_UPLOAD_MB: ${MFGR_MAX_UPLOAD_MB:-200}
+      # sign-in through a reverse proxy; all empty = local mode (one user, no sign-in)
+      MFGR_AUTH_HEADER: ${MFGR_AUTH_HEADER:-}
+      MFGR_AUTH_PROXY_SECRET: ${MFGR_AUTH_PROXY_SECRET:-}
+      MFGR_AUTH_ROLES_HEADER: ${MFGR_AUTH_ROLES_HEADER:-}
+      MFGR_AUTH_ROLES: ${MFGR_AUTH_ROLES:-}
+      MFGR_ROLE_REVIEWER_GROUP: ${MFGR_ROLE_REVIEWER_GROUP:-}
+      MFGR_ROLE_APPROVER_GROUP: ${MFGR_ROLE_APPROVER_GROUP:-}
+      # separation of duties: 1 = an approver cannot approve a revision they edited
+      MFGR_INDEPENDENT_APPROVAL: ${MFGR_INDEPENDENT_APPROVAL:-}
     volumes:
-      - mfgr-data:/data
+      - opentraveler-data:/data
     restart: unless-stopped
 
   # optional: docker compose --profile mcp up
-  mcp:
-    image: mfg-release:local
-    depends_on: [api]
+  opentraveler-mcp:
+    image: opentraveler:local
+    depends_on: [opentraveler]
     profiles: [mcp]
     command: ["python", "-m", "mfgr.mcp.server", "--transport", "http", "--host", "0.0.0.0", "--port", "8765"]
     environment:
-      MFGR_API_URL: http://api:8000
+      MFGR_API_URL: http://opentraveler:8000
+      MFGR_AUTH_HEADER: ${MFGR_AUTH_HEADER:-}
+      MFGR_AUTH_ROLES_HEADER: ${MFGR_AUTH_ROLES_HEADER:-}
+      MFGR_AUTH_PROXY_SECRET: ${MFGR_AUTH_PROXY_SECRET:-}
+      MFGR_MCP_USER: ${MFGR_MCP_USER:-}
     ports:
       - "127.0.0.1:8765:8765"
 
 volumes:
-  mfgr-data:
+  opentraveler-data:

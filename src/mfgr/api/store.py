@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import json
 import sqlite3
@@ -19,7 +20,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from mfgr.model import Draft, DraftStatus, approval_hash
 
@@ -62,6 +63,13 @@ CREATE TABLE IF NOT EXISTS approvals (
     approved_at TEXT NOT NULL,
     content_sha256 TEXT NOT NULL,
     accepted TEXT NOT NULL
+);
+-- what else the approver signed: a digest of the drawing files, and whether the release goes
+-- without the drawing (the sheet had not passed the checker gate)
+CREATE TABLE IF NOT EXISTS approval_terms (
+    draft_id TEXT PRIMARY KEY,
+    files_sha256 TEXT NOT NULL,
+    without_drawing INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS submissions (
     id TEXT PRIMARY KEY,
@@ -190,7 +198,8 @@ class Store:
         meta["superseded_by"] = [r["id"] for r in later]
         return meta
 
-    def list_drafts(self) -> list[dict]:
+    def list_drafts(self, counts: Callable[[Draft], dict] | None = None) -> list[dict]:
+        """Draft rows, newest first. ``counts(draft)`` adds per-draft fields (the API's work counts)."""
         rows = self._q("SELECT id, root_id, revision, status, part_number, data, created_at,"
                        " updated_at FROM drafts ORDER BY created_at DESC")
         out = []
@@ -201,6 +210,9 @@ class Store:
                         "part_revision": d["part"]["revision"],
                         "description": d["part"].get("description", ""),
                         "created_at": r["created_at"], "updated_at": r["updated_at"]})
+            if counts is not None:
+                with contextlib.suppress(Exception):  # an old row that no longer validates keeps its basics
+                    out[-1].update(counts(Draft.model_validate(d)))
         return out
 
     def new_revision(self, draft: Draft, actor: str) -> Draft:
@@ -258,6 +270,19 @@ class Store:
     def clear_approval(self, draft_id: str) -> None:
         with self._lock:
             self._db.execute("DELETE FROM approvals WHERE draft_id=?", (draft_id,))
+            self._db.execute("DELETE FROM approval_terms WHERE draft_id=?", (draft_id,))
+
+    def record_approval_terms(self, draft_id: str, files_sha256: str, without_drawing: bool) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT OR REPLACE INTO approval_terms (draft_id, files_sha256, without_drawing) VALUES (?,?,?)",
+                (draft_id, files_sha256, int(bool(without_drawing))))
+
+    def get_approval_terms(self, draft_id: str) -> dict | None:
+        rows = self._q("SELECT files_sha256, without_drawing FROM approval_terms WHERE draft_id=?", (draft_id,))
+        if not rows:
+            return None
+        return {"files_sha256": rows[0]["files_sha256"], "without_drawing": bool(rows[0]["without_drawing"])}
 
     def get_approval(self, draft_id: str) -> dict | None:
         rows = self._q("SELECT * FROM approvals WHERE draft_id=?", (draft_id,))
@@ -309,6 +334,16 @@ class Store:
         rows = self._q("SELECT * FROM jobs WHERE id=?", (job_id,))
         if not rows:
             raise NotFound(job_id)
+        d = dict(rows[0])
+        d["result"] = None if d["result"] is None else json.loads(d["result"])
+        return d
+
+    def last_release(self, draft_id: str) -> dict | None:
+        """The latest release job of this draft that finished (done), with its result."""
+        rows = self._q("SELECT * FROM jobs WHERE draft_id=? AND state='done' ORDER BY updated_at DESC LIMIT 1",
+                       (draft_id,))
+        if not rows:
+            return None
         d = dict(rows[0])
         d["result"] = None if d["result"] is None else json.loads(d["result"])
         return d

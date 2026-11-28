@@ -1,186 +1,202 @@
 {
  "robot_elbow_bracket": {
   "faces": 120,
-  "features": 54,
-  "ops": 11,
-  "chars": 95,
-  "flagged_ops": 11,
-  "flagged_chars": 95,
+  "features": 44,
+  "ops": 8,
+  "chars": 31,
+  "flagged_ops": 8,
+  "flagged_chars": 31,
+  "ready_chars": 0,
+  "drawing_ready": false,
   "questions": 1,
   "views": [
-   "top",
    "front",
+   "top",
    "right",
    "iso"
   ],
-  "scale": 1,
+  "scale": null,
   "glb_kb": 329,
   "s": {
-   "geometry": 1.39,
-   "routing+plan": 2.97,
-   "drawing": 0.66,
-   "total": 21.9
+   "geometry": 1.78,
+   "routing+plan": 4.72,
+   "drawing": 18.4,
+   "total": 58.3
   }
  },
  "gearbox_housing": {
   "faces": 91,
-  "features": 54,
-  "ops": 9,
-  "chars": 135,
-  "flagged_ops": 9,
-  "flagged_chars": 135,
+  "features": 53,
+  "ops": 8,
+  "chars": 65,
+  "flagged_ops": 8,
+  "flagged_chars": 59,
+  "ready_chars": 6,
+  "drawing_ready": false,
   "questions": 3,
   "views": [
-   "top",
    "front",
+   "top",
    "right",
+   "bottom",
    "iso"
   ],
-  "scale": 0.5,
+  "scale": null,
   "glb_kb": 277,
   "s": {
-   "geometry": 1.16,
-   "routing+plan": 1.35,
-   "drawing": 0.38,
-   "total": 5.4
+   "geometry": 1.19,
+   "routing+plan": 1.26,
+   "drawing": 20.74,
+   "total": 25.7
   }
  },
  "quad_motor_mount": {
   "faces": 40,
-  "features": 23,
-  "ops": 12,
-  "chars": 46,
+  "features": 21,
+  "ops": 10,
+  "chars": 35,
   "flagged_ops": 2,
-  "flagged_chars": 46,
+  "flagged_chars": 32,
+  "ready_chars": 3,
+  "drawing_ready": false,
   "questions": 0,
   "views": [
-   "top",
    "front",
+   "top",
    "right",
    "iso"
   ],
-  "scale": 1.5,
+  "scale": null,
   "glb_kb": 106,
   "s": {
-   "geometry": 0.81,
-   "routing+plan": 3.5,
-   "drawing": 0.16,
-   "total": 5.8
+   "geometry": 0.96,
+   "routing+plan": 0.59,
+   "drawing": 28.96,
+   "total": 31.7
   }
  },
  "spindle_shaft": {
   "faces": 39,
   "features": 22,
   "ops": 7,
-  "chars": 32,
+  "chars": 34,
   "flagged_ops": 7,
-  "flagged_chars": 32,
+  "flagged_chars": 31,
+  "ready_chars": 3,
+  "drawing_ready": true,
   "questions": 2,
   "views": [
-   "top",
    "front",
    "right",
    "iso"
   ],
-  "scale": 0.5,
+  "scale": null,
   "glb_kb": 103,
   "s": {
-   "geometry": 0.91,
-   "routing+plan": 2.83,
-   "drawing": 0.41,
-   "total": 8.5
+   "geometry": 0.83,
+   "routing+plan": 2.34,
+   "drawing": 39.06,
+   "total": 46.3
   }
  },
  "sheet_enclosure": {
   "faces": 179,
-  "features": 58,
+  "features": 83,
   "ops": 6,
-  "chars": 167,
+  "chars": 54,
   "flagged_ops": 6,
-  "flagged_chars": 167,
+  "flagged_chars": 50,
+  "ready_chars": 4,
+  "drawing_ready": false,
   "questions": 3,
   "views": [
-   "top",
    "front",
+   "top",
    "right",
    "iso"
   ],
-  "scale": 0.75,
+  "scale": null,
   "glb_kb": 532,
   "s": {
-   "geometry": 1.73,
-   "routing+plan": 2.51,
-   "drawing": 0.53,
-   "total": 10.0
+   "geometry": 1.7,
+   "routing+plan": 2.57,
+   "drawing": 72.58,
+   "total": 82.0
   }
  },
  "heatsink_block": {
   "faces": 97,
-  "features": 46,
-  "ops": 10,
-  "chars": 61,
-  "flagged_ops": 7,
-  "flagged_chars": 61,
+  "features": 48,
+  "ops": 8,
+  "chars": 33,
+  "flagged_ops": 5,
+  "flagged_chars": 31,
+  "ready_chars": 2,
+  "drawing_ready": false,
   "questions": 1,
   "views": [
-   "top",
    "front",
+   "top",
    "right",
+   "bottom",
    "iso"
   ],
-  "scale": 1,
+  "scale": null,
   "glb_kb": 158,
   "s": {
-   "geometry": 1.08,
-   "routing+plan": 1.33,
-   "drawing": 0.2,
-   "total": 5.7
+   "geometry": 1.29,
+   "routing+plan": 2.46,
+   "drawing": 17.42,
+   "total": 24.6
   }
  },
  "pump_hub": {
   "faces": 31,
-  "features": 22,
-  "ops": 8,
-  "chars": 44,
-  "flagged_ops": 8,
-  "flagged_chars": 44,
+  "features": 24,
+  "ops": 9,
+  "chars": 24,
+  "flagged_ops": 9,
+  "flagged_chars": 16,
+  "ready_chars": 8,
+  "drawing_ready": true,
   "questions": 2,
   "views": [
-   "top",
    "front",
    "right",
    "iso"
   ],
-  "scale": 0.75,
+  "scale": null,
   "glb_kb": 127,
   "s": {
-   "geometry": 0.74,
-   "routing+plan": 0.07,
-   "drawing": 0.61,
-   "total": 2.3
+   "geometry": 0.92,
+   "routing+plan": 2.68,
+   "drawing": 14.74,
+   "total": 19.2
   }
  },
  "welded_bracket": {
   "faces": 54,
-  "features": 14,
+  "features": 19,
   "ops": 10,
-  "chars": 32,
+  "chars": 33,
   "flagged_ops": 10,
-  "flagged_chars": 32,
-  "questions": 2,
+  "flagged_chars": 23,
+  "ready_chars": 10,
+  "drawing_ready": false,
+  "questions": 3,
   "views": [
-   "top",
    "front",
+   "top",
    "right",
    "iso"
   ],
-  "scale": 0.75,
+  "scale": null,
   "glb_kb": 67,
   "s": {
-   "geometry": 0.95,
-   "routing+plan": 0.29,
-   "drawing": 0.08,
-   "total": 2.2
+   "geometry": 0.98,
+   "routing+plan": 3.88,
+   "drawing": 5.23,
+   "total": 11.0
   }
  }
 }

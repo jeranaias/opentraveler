@@ -20,6 +20,7 @@ import type {
   AcceptItem, AuditRow, CharacteristicPatch, Draft, DraftSummary, JobState, Me, OperationPatch, ReleaseResult,
 } from "./types";
 import { countFlags, type AnswerField } from "./flags";
+import { openDecisions } from "./decide";
 
 export interface UploadFields {
   file: File;
@@ -28,6 +29,21 @@ export interface UploadFields {
   description: string;
   material: string;
   quantity: string;
+  finish?: string;
+  /** print requirements, the meta.json "tolerances" row shape */
+  requirements?: PrintRequirement[];
+  /** print notes, one per entry; datums as "Datum A = ..." */
+  notes?: string[];
+}
+
+export interface PrintRequirement {
+  feature: string;
+  nominal: number;
+  plus: number;
+  minus: number;
+  unit?: "mm" | "deg";
+  critical?: boolean;
+  note?: string | null;
 }
 
 export interface Api {
@@ -38,7 +54,8 @@ export interface Api {
   patchOperation(id: string, seq: number, patch: OperationPatch): Promise<Draft>;
   patchCharacteristic(id: string, charId: string, patch: CharacteristicPatch): Promise<Draft>;
   answer(id: string, answers: Partial<Record<AnswerField, string | number>>): Promise<Draft>;
-  approve(id: string, accept: AcceptItem[], reason?: string): Promise<Draft>;
+  /** withoutDrawing: the approver chose "release without drawing" (the sheet has not passed the checker gate) */
+  approve(id: string, accept: AcceptItem[], reason?: string, withoutDrawing?: boolean): Promise<Draft>;
   /** Who the API sees, their roles and the auth mode. */
   me(): Promise<Me>;
   release(id: string): Promise<{ job_id: string }>;
@@ -123,8 +140,10 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
       revision: x.part.revision,
       description: x.part.description,
       status: x.status,
-      flags: f.total,
+      flags: f.ops + f.chars + f.drawing,
+      decisions: openDecisions(x).count,
       questions: x.routing.questions.length,
+      drawing_checks_failed: x.drawing_gate?.checks_failed.length ?? null,
       updated_at: ((x as unknown as Record<string, unknown>).updated_at as string | undefined) ?? lastEditTime(x),
       pending: null,
       material: x.part.material ?? null,
@@ -149,7 +168,9 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
     description: String(x.description ?? part.description ?? ""),
     status: (x.status as DraftSummary["status"]) ?? "drafted",
     flags: num(x.flag_count ?? (Array.isArray(x.flags) ? x.flags.length : x.flags)),
+    decisions: num(x.decision_count ?? (x.decisions as { count?: number } | undefined)?.count),
     questions: num(x.question_count ?? x.questions),
+    drawing_checks_failed: num(x.drawing_checks_failed),
     updated_at: (x.updated_at ?? x.updated ?? x.created_at ?? null) as string | null,
     pending: null,
   };
@@ -204,6 +225,9 @@ const http: Api = {
     fd.append("description", f.description);
     if (f.material) fd.append("material", f.material);
     if (f.quantity) fd.append("quantity", f.quantity);
+    if (f.finish) fd.append("finish", f.finish);
+    if (f.requirements?.length) fd.append("requirements", JSON.stringify(f.requirements));
+    if (f.notes?.length) fd.append("notes", JSON.stringify(f.notes));
     fd.append("user", currentUser);
     const body = (await req("/parts", { method: "POST", body: fd })) as Record<string, unknown> | null;
     const id = body?.draft_id ?? body?.id ?? null;
@@ -221,8 +245,9 @@ const http: Api = {
     const b = await req(`/drafts/${enc(id)}/answers`, json("POST", { answers }));
     return isDraft(b) ? b : this.getDraft(id);
   },
-  async approve(id, accept, reason) {
-    const b = await req(`/drafts/${enc(id)}/approve`, json("POST", { accept, ...(reason ? { reason } : {}) }));
+  async approve(id, accept, reason, withoutDrawing) {
+    const b = await req(`/drafts/${enc(id)}/approve`, json("POST", {
+      accept, ...(reason ? { reason } : {}), ...(withoutDrawing ? { without_drawing: true } : {}) }));
     return isDraft(b) ? b : this.getDraft(id);
   },
   async release(id) {

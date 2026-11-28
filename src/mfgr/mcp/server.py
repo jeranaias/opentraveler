@@ -1,4 +1,4 @@
-"""MCP server for mfg-release. It wraps the REST API; it never touches the database.
+"""MCP server for OpenTraveler. It wraps the REST API; it never touches the database.
 
     python -m mfgr.mcp.server                       # stdio (Claude Desktop / Claude Code)
     python -m mfgr.mcp.server --transport http      # streamable HTTP on :8765/mcp
@@ -33,7 +33,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 DEFAULT_API = "http://localhost:8000"
 
 INSTRUCTIONS = (
-    "mfg-release drafts a routing (operations with times), an inspection plan and a drawing from a "
+    "OpenTraveler drafts a routing (operations with times), an inspection plan and a drawing from a "
     "STEP file, for an engineer to review. Flagged lines need the engineer. Never approve or release "
     "on your own initiative: approval must come from the signed-in human (see whoami) who has "
     "reviewed the draft and asked for it in this conversation, and every accepted flagged line "
@@ -61,6 +61,9 @@ def _summary(d: dict) -> dict:
         "part": d["part"],
         "approved_by": d.get("approved_by"),
         "approved_at": d.get("approved_at"),
+        "approval_void": d.get("approval_void"),
+        "drawing_gate": d.get("drawing_gate"),
+        "release_without_drawing": d.get("release_without_drawing", False),
         "questions": d["routing"]["questions"],
         "operations": [{"seq": o["seq"], "work_center_id": o["work_center_id"],
                         "description": o["description"], "setup_min": o["setup_min"],
@@ -126,7 +129,7 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
     api = client or httpx.Client(base_url=api_url or os.environ.get("MFGR_API_URL", DEFAULT_API),
                                  timeout=60.0)
     ident = identity or IdentitySource()
-    mcp = FastMCP("mfg-release", instructions=INSTRUCTIONS)
+    mcp = FastMCP("OpenTraveler", instructions=INSTRUCTIONS)
 
     def h(ctx: Context | None) -> dict[str, str]:
         return ident.headers(_incoming_headers(ctx))
@@ -198,7 +201,7 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
 
     @mcp.tool()
     def approve_draft(draft_id: str, accept: list[dict] | None = None, reason: str | None = None,
-                      ctx: Context = None) -> dict:
+                      release_without_drawing: bool = False, ctx: Context = None) -> dict:
         """Approve a draft as the signed-in engineer (see whoami), signed with a timestamp.
         A HUMAN MUST CONFIRM: only call this when that engineer has reviewed the draft and
         explicitly told you, in this conversation, to approve it. Never approve on your own,
@@ -208,7 +211,11 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
         Ordinary lines may share `reason`. Lines with confirm_each=true in list_flags (critical
         or print lines, the drawing) need confirm=true and their own reason. The API refuses
         approval while any other line is flagged, a merge is open or a question is open, and
-        needs the approver role."""
+        needs the approver role.
+        The API also refuses while the drawing's own checks fail. When the checks pass but the
+        sheet has not passed the checker gate, set release_without_drawing=true ONLY if the
+        engineer explicitly chose to release without the drawing: the release then carries the
+        STEP only and no drawing."""
         items = []
         for a in accept or []:
             if isinstance(a, str):
@@ -218,7 +225,8 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
             else:
                 raise ToolError("accept items are {ref, reason, confirm}")
         return _summary(_check(api.post(f"/drafts/{draft_id}/approve", headers=h(ctx),
-                                        json={"accept": items, "reason": reason})))
+                                        json={"accept": items, "reason": reason,
+                                              "without_drawing": bool(release_without_drawing)})))
 
     @mcp.tool()
     def release_draft(draft_id: str, ctx: Context = None) -> dict:
@@ -236,7 +244,7 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
 
 
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(description="mfg-release MCP server")
+    ap = argparse.ArgumentParser(description="OpenTraveler MCP server: the review API as MCP tools")
     ap.add_argument("--transport", choices=["stdio", "http"], default="stdio")
     ap.add_argument("--api-url", default=os.environ.get("MFGR_API_URL", DEFAULT_API))
     ap.add_argument("--host", default=os.environ.get("MFGR_MCP_HOST", "127.0.0.1"))

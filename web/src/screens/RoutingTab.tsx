@@ -1,12 +1,12 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { mergesFor } from "../flags";
+import { lineDecision } from "../decide";
 import { MergePanel } from "../components/Review";
 import type { Draft, Operation, OperationPatch } from "../types";
 import { Breakdown, ConfidenceChip, Estimates, RangeBar, ScoreRing, estimateSet, physicsBreakdown } from "../components/Chips";
 import { ReviewTable, type ColSpec } from "../components/ReviewTable";
 import { OpTimeline } from "../components/OpTimeline";
-import { ShopFixLink } from "../components/ShopFixLink";
-import { flagFixes } from "../shopTypes";
+import { FlagShopFixes } from "../components/ShopFixLink";
 import { fmtMin } from "../format";
 import { KIND_LABEL, kindColor, machiningSetups, setupColor, setupOf } from "../setups";
 
@@ -32,6 +32,9 @@ export function RoutingTab(props: {
   locked: boolean;
 }) {
   const { draft, expanded, onToggleExpand, locked } = props;
+  // the pill menu's actions, read at click time so the columns (and the table) stay stable
+  const act = useRef(props);
+  act.current = props;
   const ops = draft.routing.operations;
   const wcOptions = useMemo(() => [...new Set(ops.map((o) => o.work_center_id))].sort(), [ops]);
   const features = useMemo(() => new Map(draft.geometry.features.map((f) => [f.id, f])), [draft.geometry.features]);
@@ -91,7 +94,11 @@ export function RoutingTab(props: {
     },
     {
       id: "conf", header: "Status", width: 112, get: (o) => o.confidence.ready,
-      render: (o) => <ConfidenceChip c={o.confidence} expanded={expanded.has(opKey(o))} onToggle={() => onToggleExpand(opKey(o))} />,
+      render: (o) => (
+        <ConfidenceChip c={o.confidence} expanded={expanded.has(opKey(o))} onToggle={() => onToggleExpand(opKey(o))} locked={locked}
+          onConfirm={() => { act.current.onSelect(opKey(o)); act.current.onAccept(opKey(o)); }}
+          onEdit={() => { act.current.onSelect(opKey(o)); act.current.onEditingChange(opKey(o)); }} />
+      ),
     },
   ], [wcOptions, expanded, onToggleExpand, locked, setups]);
 
@@ -124,11 +131,8 @@ export function RoutingTab(props: {
                 <div className="grow flagbox">
                   <div className="dh">Flagged because</div>
                   <ul className="reasons">{o.confidence.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
-                  {flagFixes(draft, opKey(o)).length > 0 && (
-                    <div className="shop-fixes">{flagFixes(draft, opKey(o)).map((fx) => (
-                      <ShopFixLink key={fx.href} fix={fx} draftId={draft.id} partLabel={draft.part.part_number} />
-                    ))}</div>
-                  )}
+                  <div className="decide"><span className="dd-k">Decide</span>{lineDecision(o.confidence.reasons)}</div>
+                  <FlagShopFixes draft={draft} flagRef={opKey(o)} />
                 </div>
               )}
               <div className="grow">

@@ -14,6 +14,7 @@ local single-user mode).
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -30,11 +31,67 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from mfgr.api import auth
 from mfgr.api import shop as shop_api
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
-from mfgr.api.service import Conflict, Invalid, Service, flags, pending_merges
+from mfgr.api.service import (Conflict, Invalid, Service, flags, missing_operations, open_decisions,
+                               pending_merges)
 from mfgr.api.store import FrozenDraft, NotFound, Store, now
-from mfgr.model import PartInput
+from mfgr.model import Draft, PartInput
 
 STEP_SUFFIXES = {".step", ".stp"}
+MAX_META_BYTES = 1024 * 1024
+
+
+def print_requirements(meta: dict | None, requirements: str | None, notes: str | None) -> tuple[list, list[str], dict]:
+    """The part's print requirements from an optional meta.json (the examples/hero
+    *.meta.json schema that pipeline.part_from_meta reads) and the form's own rows.
+
+    `requirements`: JSON list of {feature, nominal, plus, minus, unit?, critical?, note?};
+    a row for a feature the meta also names replaces the meta's. `notes`: JSON list of
+    strings, or plain text with one note per line (datums go here as "Datum A = ...").
+    Returns (requirements, notes, meta fields for the part)."""
+    from mfgr.pipeline import part_from_meta
+
+    meta = dict(meta or {})
+    rows = list(meta.get("tolerances") or [])
+    if requirements not in (None, ""):
+        try:
+            extra = json.loads(requirements)
+        except ValueError:
+            raise HTTPException(422, "requirements must be a JSON list of rows") from None
+        if not isinstance(extra, list) or not all(isinstance(r, dict) for r in extra):
+            raise HTTPException(422, "requirements must be a JSON list of rows")
+        names = {str(r.get("feature", "")).strip().lower() for r in extra}
+        rows = [r for r in rows if str(r.get("feature", "")).strip().lower() not in names] + extra
+    note_list = [str(n) for n in meta.get("notes") or []]
+    if notes not in (None, ""):
+        try:
+            got = json.loads(notes)
+            if not isinstance(got, list):
+                raise ValueError
+            note_list += [str(n) for n in got]
+        except ValueError:
+            note_list += [ln.strip() for ln in str(notes).splitlines() if ln.strip()]
+    for r in rows:
+        if not str(r.get("feature", "")).strip():
+            raise HTTPException(422, "every requirement needs a feature name")
+        for k in ("nominal", "plus", "minus"):
+            v = r.get(k)
+            if v in (None, ""):  # a row with no nominal is skipped, as part_from_meta does
+                continue
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                raise HTTPException(422, f"requirement '{r.get('feature')}': {k} must be a number") from None
+            if k != "nominal" and f < 0:
+                raise HTTPException(422, f"requirement '{r.get('feature')}': {k} is a deviation, give it as a positive number")
+    try:
+        part = part_from_meta({"part_number": "x", **meta, "tolerances": rows, "notes": note_list}, "x.step")
+    except Exception as e:  # noqa: BLE001 - bad meta values
+        raise HTTPException(422, f"print requirements: {e}") from None
+    fields = {k: meta.get(k) for k in ("part_number", "revision", "description", "material", "quantity", "finish")
+              if meta.get(k) not in (None, "")}
+    return part.requirements, list(dict.fromkeys(note_list)), fields
+
+
 MAX_UPLOAD_BYTES = int(os.environ.get("MFGR_MAX_UPLOAD_MB", "200")) * 1024 * 1024
 MEDIA = {".glb": "model/gltf-binary", ".svg": "image/svg+xml", ".pdf": "application/pdf",
          ".dxf": "image/vnd.dxf", ".json": "application/json"}
@@ -54,6 +111,9 @@ class ApproveBody(BaseModel):
         default_factory=list, description="flagged lines accepted as drafted: refs, or items with "
                                           "their own reason and confirmation")
     reason: str | None = Field(None, description="reason shared by accepted ordinary lines that give none")
+    without_drawing: bool = Field(False, description="release without the drawing: required when the sheet "
+                                                     "has not passed the checker gate; the release then "
+                                                     "carries the STEP only")
 
 
 class UserBody(BaseModel):
@@ -100,20 +160,62 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         svc.startup()
         yield
 
-    app = FastAPI(title="mfg-release", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="OpenTraveler", version="0.1.0", lifespan=lifespan)
     app.state.service = svc
     open_r = APIRouter()
     # every other route needs an identity in proxy mode (no-op in local mode)
     r = APIRouter(dependencies=[Depends(auth.current_identity)])
 
+    def review_state(d: Draft) -> dict:
+        """Status as it truly stands (an approval whose signature no longer matches the draft or its
+        drawing files is void: back to in review), the drawing gate, and the open decisions, with
+        the drawing counted as one while its checks fail or the checker gate is unmet."""
+        st = svc.approval_state(d)
+        stale = d.status.value == "approved" and st is not None and not st["valid"]
+        status = "in_review" if stale else d.status.value
+        gate = svc.drawing_gate(d)
+        dec = open_decisions(d)
+        open_review = status in ("drafted", "in_review")
+        drawing = 0
+        if open_review and (gate["checks_failed"] or gate["checker"].get("ok") is not True):
+            drawing = 1
+        dec = {**dec, "drawing": drawing, "count": dec["count"] + drawing}
+        return {"status": status, "stale": stale, "gate": gate, "decisions": dec,
+                "without_drawing": bool(st and st["valid"] and st.get("without_drawing"))}
+
+    def list_counts(d: Draft) -> dict:
+        """Work left on a draft, for the parts list: distinct decisions, flagged lines, questions."""
+        rs = review_state(d)
+        dec = rs["decisions"]
+        return {"status": rs["status"], "decision_count": dec["count"], "flag_count": dec["flagged"],
+                "question_count": len(d.routing.questions),
+                "drawing_checks_failed": len(rs["gate"]["checks_failed"])}
+
     def view(draft_id: str) -> dict:
         d = svc.store.get_draft(draft_id)
+        rs = review_state(d)
         out = d.model_dump(mode="json")
         out["flags"] = flags(d)
         shop_api.annotate_view(svc, out, d)  # shop_fix on flags, shop_findings (Shop page links)
         out["lineage"] = svc.store.draft_meta(draft_id)
         out["approval"] = svc.store.get_approval(draft_id)
         out["merges"] = pending_merges(d)
+        out["decisions"] = rs["decisions"]
+        out["drawing_gate"] = rs["gate"]
+        out["approval_void"] = svc.approval_void(draft_id, d)
+        out["release_without_drawing"] = rs["without_drawing"]
+        out["missing_operations"] = missing_operations(d)
+        # what the target system returned for the last successful release: its ids, who, when
+        job = svc.store.last_release(draft_id) if d.status.value == "released" else None
+        res = (job or {}).get("result") or {}
+        out["release"] = None if not job else {
+            "backend": job["backend"], "requested_by": job["requested_by"], "at": job["updated_at"],
+            "carbon_item_id": res.get("carbon_item_id"), "carbon_make_method_id": res.get("carbon_make_method_id"),
+            "carbon_operation_ids": res.get("carbon_operation_ids") or [],
+            "carbon_inspection_plan_id": res.get("carbon_inspection_plan_id"),
+            "warnings": res.get("warnings") or [], "part_url": svc.carbon.part_url(res.get("carbon_item_id"))}
+        if rs["stale"]:
+            out.update(status="in_review", approved_by=None, approved_at=None, approval=None)
         # separation of duties (G047): who authored this revision, when the policy is on
         out["independent_approval"] = svc.independent_approval
         out["authors"] = sorted(svc.authors(draft_id)) if svc.independent_approval else []
@@ -142,11 +244,38 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                         material: str | None = Form(None),
                         quantity: str | None = Form(None),
                         finish: str | None = Form(None),
+                        requirements: str | None = Form(None),
+                        notes: str | None = Form(None),
+                        meta: UploadFile | None = File(None),
                         user: str | None = Form(None),
                         ident: Identity = Depends(auth.current_identity)):
+        """A STEP file plus, optionally, the print's requirements: a meta.json (the same
+        schema as examples/hero/*.meta.json) and/or `requirements` rows and `notes`.
+        Characteristics with a print requirement take its limits; the rest are flagged."""
         name = file.filename or "part.step"
         if Path(name).suffix.lower() not in STEP_SUFFIXES:
             raise HTTPException(422, "upload a STEP file (.step or .stp)")
+        meta_obj = None
+        if meta is not None and (meta.filename or ""):
+            raw = await meta.read(MAX_META_BYTES + 1)
+            if len(raw) > MAX_META_BYTES:
+                raise HTTPException(413, "meta.json too large")
+            try:
+                meta_obj = json.loads(raw.decode("utf-8-sig"))
+            except (UnicodeDecodeError, ValueError):
+                raise HTTPException(422, "meta file is not valid JSON") from None
+            if not isinstance(meta_obj, dict):
+                raise HTTPException(422, "meta file must be a JSON object")
+        reqs, note_list, mfields = print_requirements(meta_obj, requirements, notes)
+        # form fields win over the meta file's
+        part_number = part_number or mfields.get("part_number")
+        description = description or mfields.get("description", "")
+        material = material or mfields.get("material")
+        finish = finish or mfields.get("finish")
+        if revision in (None, "", "A") and mfields.get("revision"):
+            revision = str(mfields["revision"])
+        if quantity in (None, "") and mfields.get("quantity") is not None:
+            quantity = str(mfields["quantity"])
         qty: int | None = None
         if quantity not in (None, ""):
             try:
@@ -170,7 +299,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
             raise HTTPException(422, "empty file")
         part = PartInput(part_number=(part_number or Path(name).stem).strip(), revision=revision or "A",
                          description=description or "", material=material or None, quantity=qty,
-                         finish=finish or None, step_path=str(dest.resolve()))
+                         finish=finish or None, step_path=str(dest.resolve()),
+                         requirements=reqs, notes=note_list)
         if ident.mode == "local" and not ident.user and not (user or "").strip():
             ident = Identity(user="anonymous", roles=ident.roles, mode="local")
         who = auth.acting(ident, user, "an upload", REVIEWER)
@@ -191,7 +321,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     def list_drafts():
         pending = [{"id": s["id"], "state": s["state"], "filename": s["filename"], "error": s["error"],
                     "created_at": s["created_at"]} for s in svc.store.open_submissions()]
-        return {"drafts": svc.store.list_drafts(), "pending": pending}
+        return {"drafts": svc.store.list_drafts(counts=list_counts), "pending": pending}
 
     @r.get("/drafts/{draft_id}")
     def get_draft(draft_id: str):
@@ -250,7 +380,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         body = body or ApproveBody()
         who = auth.acting(ident, body.user, "approval", APPROVER)
         accept = [a if isinstance(a, str) else a.model_dump() for a in body.accept]
-        d = svc.approve(draft_id, who, accept, body.reason)
+        d = svc.approve(draft_id, who, accept, body.reason, without_drawing=body.without_drawing)
         return view(d.id)
 
     @r.post("/drafts/{draft_id}/release", status_code=202)

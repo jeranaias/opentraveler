@@ -83,7 +83,8 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry,
                    plan: InspectionPlan, out_dir: str) -> Drawing:
     from mfgr.drawing import draft_drawing
 
-    return draft_drawing(part, step_path, geo, plan, out_dir)
+    # the part's own notes (datums, finish, weld) go on the sheet after the general notes
+    return draft_drawing(part, step_path, geo, plan, out_dir, notes=list(part.notes))
 
 
 def part_from_meta(meta: dict, step_path: str) -> PartInput:

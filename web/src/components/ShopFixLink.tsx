@@ -1,4 +1,5 @@
-import type { ShopFix } from "../shopTypes";
+import type { Draft } from "../types";
+import { flagFixes, type ShopFix } from "../shopTypes";
 
 const RETURN_KEY = "mfgr.shop.return";
 
@@ -24,5 +25,16 @@ export function ShopFixLink(props: { fix: ShopFix; draftId?: string; partLabel?:
       <span>{fix.label}</span>
       <span aria-hidden="true">→</span>
     </a>
+  );
+}
+
+/** The Shop fixes the API put on one review flag (by its ref), shown under that flag's Decide text. */
+export function FlagShopFixes(props: { draft: Draft; flagRef: string }) {
+  const fixes = flagFixes(props.draft, props.flagRef);
+  if (!fixes.length) return null;
+  return (
+    <div className="shop-fixes">{fixes.map((fx) => (
+      <ShopFixLink key={fx.href} fix={fx} draftId={props.draft.id} partLabel={props.draft.part.part_number} />
+    ))}</div>
   );
 }

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type UploadFields } from "../api";
 import { Dialog } from "../components/Dialog";
+import { PrintRequirements, emptyPrint, rowProblems, toRequest, type MetaFields, type PrintState } from "../components/PrintRequirements";
 
 const STEP_RE = /\.(step|stp)$/i;
 
 export function UploadDialog(props: { onClose: () => void; onUploaded: (id: string | null) => void; initialFile?: File | null }) {
   const [file, setFile] = useState<File | null>(null);
-  const [f, setF] = useState({ part_number: "", revision: "A", description: "", material: "", quantity: "" });
+  const [f, setF] = useState({ part_number: "", revision: "A", description: "", material: "", quantity: "", finish: "" });
+  const [print, setPrint] = useState<PrintState>(emptyPrint);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -28,13 +30,23 @@ export function UploadDialog(props: { onClose: () => void; onUploaded: (id: stri
   const initial = useRef(props.initialFile);
   useEffect(() => { if (initial.current) take(initial.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const valid = !!file && f.part_number.trim() !== "" && (f.quantity === "" || /^\d+$/.test(f.quantity));
+  const badRows = print.rows.filter((r) => rowProblems(r)).length;
+  const valid = !!file && f.part_number.trim() !== "" && (f.quantity === "" || /^\d+$/.test(f.quantity)) && badRows === 0;
+  /** a loaded meta.json fills the fields still empty (revision "A" counts as empty) */
+  const fillFields = (m: MetaFields) => setF((s) => {
+    const n = { ...s };
+    for (const k of Object.keys(m) as (keyof MetaFields)[]) {
+      const v = m[k];
+      if (v != null && (!s[k] || (k === "revision" && s[k] === "A"))) n[k] = v;
+    }
+    return n;
+  });
   const submit = async () => {
     if (!valid || !file) return;
     setBusy(true);
     setErr(null);
     try {
-      const fields: UploadFields = { file, ...f, part_number: f.part_number.trim(), revision: f.revision.trim() || "A" };
+      const fields: UploadFields = { file, ...f, part_number: f.part_number.trim(), revision: f.revision.trim() || "A", ...toRequest(print) };
       const r = await (await api()).uploadPart(fields);
       props.onUploaded(r.id);
     } catch (e) {
@@ -51,9 +63,10 @@ export function UploadDialog(props: { onClose: () => void; onUploaded: (id: stri
   );
 
   return (
-    <Dialog title="New part" onClose={props.onClose}
+    <Dialog title="New part" onClose={props.onClose} wide
       footer={<>
         <button className="btn" onClick={props.onClose}>Cancel</button>
+        {badRows > 0 && <span className="faint foot-note">{badRows} requirement row{badRows > 1 ? "s" : ""} to fix</span>}
         <button className="btn primary" disabled={!valid || busy} onClick={submit}>{busy ? "Uploading…" : "Upload and draft"}</button>
       </>}>
       {err && <div className="err-box">{err}</div>}
@@ -75,7 +88,9 @@ export function UploadDialog(props: { onClose: () => void; onUploaded: (id: stri
         {field("description", "Description", undefined, true)}
         {field("material", "Material", { placeholder: "e.g. 6061-T6 (leave blank to be asked)" })}
         {field("quantity", "Typical lot size", { inputMode: "numeric", placeholder: "pcs" })}
+        {field("finish", "Finish", { placeholder: "e.g. Clear anodize" })}
       </div>
+      <PrintRequirements value={print} onChange={setPrint} onFields={fillFields} disabled={busy} />
     </Dialog>
   );
 }

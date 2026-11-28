@@ -3,6 +3,8 @@ import { MOCK, api, fileName } from "../api";
 import type { Draft } from "../types";
 import { ConfidenceChip } from "../components/Chips";
 import { fmtTol } from "../format";
+import { lineDecision } from "../decide";
+import { FlagShopFixes } from "../components/ShopFixLink";
 import { reducedMotion } from "../components/theme";
 
 /** Parse the drawing SVG, strip anything executable, and tag balloons. */
@@ -245,6 +247,17 @@ export function DrawingTab(props: {
 
   return (
     <>
+      {!d.confidence.ready && d.confidence.reasons.length > 0 && (
+        <details className="flagbox drawing-flag">
+          <summary>
+            <span className="dh">Drawing flagged</span>
+            <span>{d.confidence.reasons.length} reason{d.confidence.reasons.length > 1 ? "s" : ""}</span>
+            <span className="decide"><span className="dd-k">Decide</span>{lineDecision(d.confidence.reasons)}</span>
+          </summary>
+          <ul className="reasons">{d.confidence.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
+          <FlagShopFixes draft={draft} flagRef="drawing" />
+        </details>
+      )}
       <div className="tabbody drawing-split">
         <div
           ref={wrap}
@@ -289,7 +302,7 @@ export function DrawingTab(props: {
         <span>Sheet {d.sheet}</span>
         <span>Views: {d.views.join(", ")}</span>
         <span>{d.dimensions.filter((x) => x.balloon != null).length} balloons</span>
-        <span>{failedChecks.length ? `Checks failed: ${failedChecks.join(", ")}` : "All drawing checks passed"}</span>
+        <span>{failedChecks.length ? `Checks failed: ${failedChecks.map((k) => k.replace(/_/g, " ")).join(", ")}` : "All drawing checks passed"}</span>
         <span style={{ marginLeft: "auto" }}>
           {!MOCK && [d.pdf_path, d.dxf_path, d.svg_path].filter(Boolean).map((p) => (
             <a key={p} style={{ marginLeft: 10 }} href={`${(import.meta.env.VITE_API_BASE as string | undefined) ?? "/api"}/files/${encodeURIComponent(draft.id)}/${encodeURIComponent(fileName(p))}`} target="_blank" rel="noreferrer">

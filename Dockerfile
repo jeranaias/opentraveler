@@ -1,6 +1,6 @@
 # API + review UI in one image.
-#   docker build -t mfg-release .
-#   docker run -p 8000:8000 -v mfgr-data:/data mfg-release
+#   docker build -t opentraveler:local .
+#   docker run -p 8000:8000 -v opentraveler-data:/data opentraveler:local
 
 # ---- web UI (built only if web/ exists) ----
 FROM node:20-slim AS web
