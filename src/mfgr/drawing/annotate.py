@@ -879,7 +879,15 @@ class Builder:
                     # design point to dimension to)
                     located_by_pattern = True
                 if not coaxial and not located_by_pattern:
-                    pos_pts.append((cx, cy, pts[-1][2], (ft.id,), self._lug_axes_of(view, ft)))
+                    skip = self._lug_axes_of(view, ft)
+                    if ft.kind == FeatureKind.step:
+                        # a step open to a body edge is located by its own width from that
+                        # edge: its centre is no design point to dimension to
+                        hw = (P(ft.params, "width") or 0) / 2
+                        for k, c in enumerate((cx, cy)):
+                            if hw > 0 and min(abs(c - b[k]), abs(c - b[k + 2])) < hw + 0.05:
+                                skip = tuple(skip) + ("xy"[k],)
+                    pos_pts.append((cx, cy, pts[-1][2], (ft.id,), skip))
                 if g0.kind in HOLE_KINDS or g0.kind == FeatureKind.slot:
                     self._side_centerline(ft)  # an axis of a round feature; a pocket or step has none
             # callout on the member nearest the upper-right

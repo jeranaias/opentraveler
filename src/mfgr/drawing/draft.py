@@ -8,6 +8,8 @@ import os
 import re
 from fractions import Fraction
 
+import numpy as np
+
 from mfgr.model import FeatureKind
 from mfgr.model import Confidence, Drawing, DrawingDimension, InspectionPlan, PartGeometry, PartInput
 
@@ -78,6 +80,43 @@ def _extra_views(shape, geo: PartGeometry, views: dict[str, View], orient, names
             views[name] = v
             out.append(name)
     return out
+
+
+def _hide_back_blind(views: dict[str, View], geo: PartGeometry) -> None:
+    """A blind hole seen from behind its bottom is under material: its edges are hidden
+    whatever the HLR made of them (it can leave arcs of a tapped hole under a slot floor
+    visible). A feature's axis points out of its opening, so the hole faces away from a
+    view whose direction is against it."""
+    for ft in geo.features:
+        if ft.kind not in HOLE_KINDS or ft.axis is None or ft.location is None:
+            continue
+        if ft.kind == FeatureKind.through_hole or P(ft.params, "through"):
+            continue
+        ax = _vec(ft.axis)
+        n = float(np.linalg.norm(ax))
+        if n < 1e-9:
+            continue
+        ax = ax / n
+        radii = [r / 2 for r in (P(ft.params, "diameter"), P(ft.params, "cbore_diameter"),
+                                 P(ft.params, "thread_diameter"), P(ft.params, "tap_drill_for_M")) if r]
+        for v in views.values():
+            if float(ax @ v.zdir) > -0.999:
+                continue
+            cx, cy = v.project(_vec(ft.location))
+
+            def on_hole(pl, cx=cx, cy=cy):
+                ds = [math.hypot(p[0] - cx, p[1] - cy) for p in pl]
+                return any(all(abs(d - r) < 0.05 for d in ds) for r in radii)
+
+            moved = [pl for pl in v.visible if on_hole(pl)]
+            if not moved:
+                continue
+            v.visible = [pl for pl in v.visible if not any(pl is m for m in moved)]
+            if v.name != "iso":
+                v.hidden.extend(moved)
+            for c in v.circles:
+                if c.visible and math.hypot(c.cx - cx, c.cy - cy) < 0.05 and any(abs(c.r - r) < 0.05 for r in radii):
+                    c.visible = False
 
 
 class Attempt:
@@ -689,6 +728,29 @@ def _without_tool(note: str) -> str:
     return _TOOL_RE.sub("", note).strip()
 
 
+_ROOT_R = re.compile(r"^\s*(?:fin |slot |pocket )?(?:roots?|floors?|corners?)\s+R(\d+(?:\.\d+)?)\s*\.?\s*$", re.I)
+
+
+def _radius_said(note: str, b: Builder) -> bool:
+    """'Fin roots R2' when a slot or pocket callout already gives R2: the note would
+    state the same radius twice."""
+    m = _ROOT_R.match(note)
+    if not m:
+        return False
+    r = float(m.group(1))
+    for a in b.anns:
+        if a.kind != "callout":
+            continue
+        txt = a.text()
+        if not any(w in txt for w in ("SLOT", "POCKET", "RECESS")):
+            continue
+        for ln in a.lines:
+            for i, p in enumerate(ln):
+                if isinstance(p, Val) and abs(p.nominal - r) < 1e-6 and i > 0 and str(ln[i - 1]).endswith("R"):
+                    return True
+    return False
+
+
 def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: InspectionPlan, out_dir: str,
                   sheet_size: str = "A3", notes: list[str] | None = None) -> Drawing:
     """`notes`: the part's own notes (datums, finish requirements), printed after the
@@ -702,6 +764,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     # a turned part needs no top view: it repeats the front view
     names = ["front", "right"] if orient.family == "rotational" else ["front", "top", "right"]
     names += _extra_views(shape, geo, views, orient, names)
+    _hide_back_blind(views, geo)
     required = names + ["iso"]
     views_ok = all(len(views[n].visible) > 0 for n in required)
     if not views_ok:
@@ -825,6 +888,8 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
          "REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED.", None),
     ]
     for pn in part_notes:
+        if _radius_said(_without_tool(pn), b):
+            continue
         notes.append((_without_tool(pn).upper().rstrip(".") + ".", None))
     if not part.material:
         notes.append(("MATERIAL NOT SPECIFIED - ENGINEER TO CONFIRM.", None))
