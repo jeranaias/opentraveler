@@ -1,9 +1,9 @@
 {
   "part_number": "OT-1003",
   "revision": "A",
-  "description": "Quadcopter motor mount with 16 mm arm tube clamp",
+  "description": "Quadcopter arm-end motor mount, 16 mm tube clamp",
   "material": "7075-T6 aluminium",
-  "stock": "bar 80 x 40 x 40",
+  "stock": "bar 65 x 35 x 35",
   "quantity": 100,
   "finish": "Black anodize, Type II",
   "tolerances": [
@@ -48,10 +48,22 @@
       "minus": 0.0,
       "unit": "mm",
       "critical": false
+    },
+    {
+      "feature": "Thread M3x0.5-6H, 2X clamp screws",
+      "nominal": 3.0,
+      "plus": 0.0,
+      "minus": 0.0,
+      "unit": "mm",
+      "critical": false,
+      "note": "thread gauge; through the -Y ear; tap drill 2.5"
     }
   ],
   "notes": [
-    "Motor seat perpendicular to tube axis within 0.1"
+    "Datum A = 16 H8 tube bore",
+    "Datum B = motor seat face",
+    "Motor seat parallel to tube axis within 0.1",
+    "Break all other sharp edges 0.2 max"
   ],
   "step": "out/quad_motor_mount.step",
   "image": "img/quad_motor_mount.png"
