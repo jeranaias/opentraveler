@@ -48,6 +48,7 @@ class Plan:
     global_blockers: list[str]  # problems that make every line not ready
     material: Material | None
     material_placeholder: bool
+    confirmations: list[str] = field(default_factory=list)  # draft-level, confirmed once at approval
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +271,11 @@ def parse_finish(finish: str | None) -> dict:
 WELD_WORDS = ("weld", "weldment", "fillet weld", "braze", "fabricat")
 MAX_REMOVED_SHARE = 0.90  # machining away more than this of a bar / plate is not a believable plan
 MAX_UNCLAIMED_FACES = 0.50  # faces no recognised feature explains
+
+
+WPS_CONFIRM = ("Weldment: the route is drafted from the recognised plates, gussets and weld beads (cut, fit up "
+               "and weld, then machine). Confirm the weld procedure (WPS), the welder qualification and the weld "
+               "sizes on the print.")
 
 
 def single_body_doubts(part: PartInput, geo: PartGeometry) -> list[str]:
@@ -596,6 +602,15 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
         questions.append(f"Geometry: {w}.")
         gblock.append(f"geometry: {w}")
     doubts = single_body_doubts(part, geo)
+    fused = (not geo.is_sheet_metal and fab_bodies(geo) <= 1
+             and any(f.kind in (K.gusset, K.weld) for f in geo.features))
+    # a fused weldment model is routed from what it recognises (plates, gussets, weld
+    # beads): those doubts are the route, not a block. The fail-safe stands for the rest
+    # (most of the stock machined away, faces no feature claims) and for separate member
+    # bodies, whose joints and weld sizes are estimated from contacts.
+    explained = [d for d in doubts if fused and (
+        "weld called out" in d or "gusset plate(s)" in d or "fillet weld bead(s)" in d)]
+    doubts = [d for d in doubts if d not in explained]
     if doubts:
         questions.append("The part may not be one machined body from one stock (" + "; ".join(
             d.split("(", 1)[-1].rstrip(")") for d in doubts) + "): confirm the route.")
@@ -623,8 +638,6 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
     used: set[str] = set()
     # a fused weldment model (one body with gussets / weld beads): plates are cut, welded,
     # then only the features the print says are machined after welding are machined
-    fused = (not geo.is_sheet_metal and fab_bodies(geo) <= 1
-             and any(f.kind in (K.gusset, K.weld) for f in feats))
     post = _post_weld(part, feats) if fused else set()
 
     # ---- stock prep ------------------------------------------------------
@@ -877,7 +890,15 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
     # dedupe questions, keep order
     seen: set[str] = set()
     qs = [q for q in questions if not (q in seen or seen.add(q))]
-    return Plan(ops=ops, questions=qs, global_blockers=gblock, material=material, material_placeholder=placeholder)
+    confirmations: list[str] = []
+    if explained:
+        if any(o.tag == "weld" for o in ops):
+            confirmations.append(WPS_CONFIRM)
+        else:  # the route has no weld op (no weld cell): the fail-safe stands
+            gblock.append("possible weldment / multi-body: route needs engineer (" + "; ".join(
+                d.split(" (", 1)[-1].rstrip(")") for d in explained) + "): no weld operation in the route")
+    return Plan(ops=ops, questions=qs, global_blockers=gblock, material=material, material_placeholder=placeholder,
+                confirmations=confirmations)
 
 
 # outside processes in shop order: hardening, then grinding, then coatings
