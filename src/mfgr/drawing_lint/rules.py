@@ -1051,7 +1051,9 @@ def rule_lay02_overlaps(ctx: Ctx) -> list[Violation]:
     for t in ts:
         if t.in_balloon:
             continue
-        it = inflate(t.box, -0.15)
+        # a balloon keeps a clear gap to every text it does not hold: a viewer's font that
+        # sets a little wider than the layout's metrics must not run the text into it
+        it = inflate(t.box, 0.25)
         for bl in sm.balloons:
             if rect_overlap(it, inflate(bl.box, -0.15)) and not rect_contains(bl.box, *_c(t.box)):
                 out.append(Violation("LAY-02", Severity.major, f"text '{t.s}' overlaps balloon {bl.label}", _c(t.box)))

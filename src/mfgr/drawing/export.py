@@ -4,6 +4,19 @@ from __future__ import annotations
 
 import html
 
+
+def _fit(s: str, size: float, bold: bool = False) -> str:
+    """The run's width as laid out (Helvetica metrics): a browser that substitutes a wider
+    font squeezes the run to it instead of running into the balloon or line beside it."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    from .sheet import FONT as _F, FONT_BOLD as _FB
+
+    if not s.strip():
+        return ""
+    w = stringWidth(s, _FB if bold else _F, size)
+    return f' textLength="{w:.3f}" lengthAdjust="spacingAndGlyphs"'
+
 from .sheet import (BORDER, CENTER, DIMS, FONT, FONT_BOLD, HIDDEN, STYLES, SYMBOLS, TEXT, VISIBLE, Circle, Line,
                     Poly, Sheet, Text, symbol_strokes)
 
@@ -77,7 +90,8 @@ def write_svg(sheet: Sheet, path: str) -> None:
                 for piece in _text_pieces(t):
                     if piece[0] == "run":
                         _, s, (x, y) = piece
-                        out.append(f'<text x="{x:.3f}" y="{Y(y):.3f}" font-size="{t.size:.2f}" fill="{INK}" '
+                        out.append(f'<text x="{x:.3f}" y="{Y(y):.3f}" font-size="{t.size:.2f}" fill="{INK}"'
+                                   f'{_fit(s, t.size, t.bold)} '
                                    f'font-family="Helvetica, Arial, Liberation Sans, sans-serif">{html.escape(s)}</text>')
             out.append("</g>")
     out.append(f'<g fill="{INK}" stroke="none" font-family="Helvetica, Arial, Liberation Sans, sans-serif">')
@@ -89,8 +103,8 @@ def write_svg(sheet: Sheet, path: str) -> None:
             if piece[0] == "run":
                 _, s, (x, y) = piece
                 tr = f' transform="rotate(-90 {x:.3f} {Y(y):.3f})"' if t.rot == 90 else ""
-                out.append(f'<text x="{x:.3f}" y="{Y(y):.3f}" font-size="{t.size:.2f}"{weight}{tr} '
-                           f'xml:space="preserve">{html.escape(s)}</text>')
+                out.append(f'<text x="{x:.3f}" y="{Y(y):.3f}" font-size="{t.size:.2f}"{weight}{tr}'
+                           f'{_fit(s, t.size, t.bold)} xml:space="preserve">{html.escape(s)}</text>')
             else:
                 pts = " ".join(f"{x:.3f},{Y(y):.3f}" for x, y in piece[1])
                 out.append(f'<polyline points="{pts}" fill="none" stroke="{INK}" stroke-width="{0.09 * t.size:.3f}"/>')
