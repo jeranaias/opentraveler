@@ -36,6 +36,7 @@ def _axis_lines(view: View, hidden: bool = False) -> list[tuple[str, float, floa
 def engineer_dims(b: Builder, chars: list, names: list[str]) -> list:
     """Adds a dimension for each characteristic it can place; returns those."""
     placed = gusset_dims(b, chars, names)
+    pitched: dict[frozenset, set] = {}  # pattern features -> orientations of their pitch dimensions
     for c in chars:
         if c in placed:
             continue
@@ -72,6 +73,16 @@ def engineer_dims(b: Builder, chars: list, names: list[str]) -> list:
         b.add(a)
         placed.append(c)
         _ref_far_ordinate(b, a, centres=between)
+        if pitch2:
+            pitched.setdefault(frozenset(c.feature_ids), set()).add(a.orient)
+    # a square both of whose pitches are dimensioned: its side in the callout is a reference
+    for fids, orients in pitched.items():
+        if orients != {"h", "v"}:
+            continue
+        for o in b.anns:
+            for v in o.values() if o.kind == "callout" else ():
+                if v.role == "pattern" and set(v.feature_ids) == set(fids) and not v.chars:
+                    v.ref = True
     return placed
 
 
