@@ -805,6 +805,19 @@ def test_location_both_basic_and_toleranced_is_major(tmp_path):
     assert "TOL-11" not in rules(run(Sheet().plate(), tmp_path, plan={"characteristics": rows[:1]}))
 
 
+def test_size_or_location_given_by_note_is_major(tmp_path):
+    # welded round 14: notes 6-10 carried pitches and gusset legs in model-axis words
+    sh = Sheet().plate()
+    sh.text(20, 235, "NOTES:", bold=True).text(20, 241, "1. WELD PER ISO 5817 CLASS C.")
+    sh.text(20, 247, "2. 2X THROUGH HOLE PITCH Y 26").text(20, 253, "3. 2X GUSSET THICKNESS 8")
+    found = [v for v in run(sh, tmp_path) if v.rule == "INS-08"]
+    assert len(found) == 2 and all(v.severity.value == "major" for v in found)
+    ok = Sheet().plate()
+    ok.text(20, 235, "NOTES:", bold=True).text(20, 241, "1. WELD PER ISO 5817 CLASS C.")
+    ok.text(20, 247, "2. MACHINE PIN BORE AFTER WELDING AND STRESS RELIEF.")
+    assert "INS-08" not in rules(run(ok, tmp_path))
+
+
 def test_common_datum_cited_as_two_datums_is_major(tmp_path):
     # spindle round 13: journals A and B make A-B, but the keyseat frame cites | A | B | C |
     dims = [{"characteristic_id": "C017", "view": "front",

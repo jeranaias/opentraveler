@@ -1729,6 +1729,33 @@ def rule_tol13_common_datum_split(ctx: Ctx) -> list[Violation]:
             for p, c in sorted(bad.items())]
 
 
+_DIM_WORD = r"(?:PITCH|LEG|SIZE|LENGTH|WIDTH|HEIGHT|DEPTH|DISTANCE|THICKNESS|SPACING|OFFSET)"
+
+
+def rule_ins08_dimension_by_note(ctx: Ctx) -> list[Violation]:
+    """INS-08: a size or location is a dimension on a view, in drawing terms. A numbered
+    note that states one ('2X GUSSET LEG X 80', '2X THROUGH HOLE PITCH Y 26') gives the shop
+    a model axis it cannot see and no extension lines to measure between - and often repeats
+    what the ordinates already say."""
+    out = []
+    for t in ctx.texts("notes", "sheet"):
+        u = t.s.upper().strip()
+        if "UNLESS" in u or "│" in u or any(w in u for w in GDT_WORDS):
+            continue  # GD&T words in a note are TOL-08's finding
+        axis = re.search(rf"\b{_DIM_WORD}\s+[XYZ]\b\s*\d|\b[XYZ]\s+-?\d+(?:\.\d+)?\s+FACE\b|"
+                         rf"\bFROM THE [XYZ] (?:MIN|MAX) FACE\b", u)
+        bynote = t.region == "notes" and re.match(rf"\s*\d+\.\s.*\b{_DIM_WORD}\b(?:\s+[XYZ])?\s+\d+(?:\.\d+)?\s*$", u)
+        if axis:
+            out.append(Violation("INS-08", Severity.major,
+                                 f"'{t.s}': names a model axis or face; a print states sizes and locations as "
+                                 "dimensions between features shown on a view", _c(t.box)))
+        elif bynote:
+            out.append(Violation("INS-08", Severity.major,
+                                 f"'{t.s}': a size given by a note; dimension it on the view that shows the "
+                                 "feature (or drop it if the ordinates already give it)", _c(t.box)))
+    return out
+
+
 ALL_RULES = [
     rule_tol01, rule_tol03_general, rule_tol04_datums, rule_tol06_finish,
     rule_cmp03_hidden, rule_cmp04_decimals, rule_cmp07_operation, rule_tol08_gdt_notes, rule_con08_callouts,
@@ -1743,5 +1770,5 @@ ALL_RULES = [
     rule_tol09_datum_attached,
     rule_tol10_basic_boxed,
     rule_tol11_basic_and_tolerance,
-    rule_tol12_draft_datums, rule_tol13_common_datum_split,
+    rule_tol12_draft_datums, rule_tol13_common_datum_split, rule_ins08_dimension_by_note,
 ]
