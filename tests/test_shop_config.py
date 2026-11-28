@@ -33,10 +33,28 @@ def test_seed_is_the_demo_shop_made_explicit():
 
 
 def test_seed_drafts_the_same_routing_as_the_demo_shop():
-    seed, demo = seed_shop(), demo_shop()
+    seed, demo = seed_shop(sample=False), demo_shop()
     for part, geo in (bracket(), bracket(finish="Anodize Type II clear"), shaft(), sheet_bracket(),
                       bracket(material="Unobtainium")):
         assert dump(draft_routing(part, geo, seed)) == dump(draft_routing(part, geo, demo))
+
+
+def test_sample_seed_is_a_configured_shop_labelled_sample_data():
+    s = seed_shop()
+    assert "sample data" in s.name and problems(s) == []
+    outside = {w.id for w in s.work_centers if w.kind == "outside"}
+    for f in s.finishes:
+        if f.work_center_id in outside:
+            assert f.supplier.startswith("Sample ") and f.lead_days > 0 and f.unit_cost > 0, f.id
+    assert any(f.work_center_id == "OSP-HT" and "quench and temper" in f.keywords for f in s.finishes)
+    assert {(r.setup, r.fixture) for r in s.workholding} == {("flip", "soft jaws"),
+                                                             ("five_axis", "dovetail fixture plate")}
+    # same operations as the bare seed; the anodize op is now ready with the sample terms
+    part, geo = bracket(finish="Anodize Type II clear")
+    bare, r = draft_routing(part, geo, seed_shop(sample=False)), draft_routing(part, geo, s)
+    assert [(o.work_center_id, o.description) for o in r.operations] ==         [(o.work_center_id, o.description) for o in bare.operations]
+    anod = next(o for o in r.operations if o.work_center_id == "OSP-ANOD")
+    assert anod.confidence.ready and anod.confidence.estimates["lead_days"] == 5.0
 
 
 def test_shop_file_seeds_once_and_reads_edits(tmp_path):
@@ -161,7 +179,8 @@ def test_shop_finish_routes_an_unknown_finish():
 
 
 def test_carbon_mapping_takes_the_shop_ids_and_terms():
-    s = seed_shop()
+    assert with_shop(CarbonMapping(), seed_shop()).outside["OSP-ANOD"] == OutsideProcess(lead_days=5.0, unit_cost=6.5)
+    s = seed_shop(sample=False)
     assert with_shop(CarbonMapping(), s) == CarbonMapping()
     m0 = CarbonMapping(materials={"SS304": "SS304-BAR"}, outside={"OSP-ANOD": OutsideProcess(unit_cost=9.0)})
     mats = [s.materials[0].model_copy(update={"carbon_item": "AL6061-PLATE"}), *s.materials[1:]]

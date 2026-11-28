@@ -16,7 +16,9 @@ explicit so the Shop page can show and edit it: each work center's time-model da
 (``WORK_CENTER_DATA``) as its ``physics``, each material's aliases and cutting-data
 class (``CUTTING_DATA``), the processes the work centers run, a finish row per outside
 work center, and the drafting profile from ``mfgr.inspection.tolerances``. Drafting with
-the seed gives the same routing as drafting with ``demo_shop()``.
+the bare seed (``seed_shop(sample=False)``) gives the same routing as drafting with
+``demo_shop()``; the default seed adds sample-data outside terms, a Q&T finish and two
+fixture rules, so a fresh install is a configured shop.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from mfgr.model import DraftingProfile, Finish, Process, ShopConfig, ShopTool, ToleranceStep
+from mfgr.model import DraftingProfile, Finish, Process, ShopConfig, ShopTool, ToleranceStep, WorkholdingRule
 
 #: section name -> (ShopConfig attribute, row key); None key = a single object
 SECTIONS: dict[str, tuple[str | None, str | None]] = {
@@ -73,8 +75,42 @@ def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_") or "finish"
 
 
-def seed_shop() -> ShopConfig:
-    """``demo_shop()`` with its routing data written out (see the module doc)."""
+SAMPLE_NAME = "Demo Precision Machining (sample data)"
+
+#: SAMPLE DATA, not quotes: the outside terms a fresh install starts with, so the demo and
+#: a new shop show a configured shop. Work center -> (supplier, lead days, cost per part).
+#: Replace them with the shop's own suppliers and prices on the Shop page (finishes).
+SAMPLE_TERMS: dict[str, tuple[str, float, float]] = {
+    "OSP-ANOD": ("Sample Anodizer", 5.0, 6.50),
+    "OSP-HT": ("Sample Heat Treater", 7.0, 12.00),
+    "OSP-IH": ("Sample Heat Treater", 7.0, 18.00),
+    "OSP-GRIND": ("Sample Grinding Shop", 10.0, 35.00),
+    "OSP-CHEM": ("Sample Plater", 5.0, 4.00),
+    "OSP-PASS": ("Sample Plater", 4.0, 3.50),
+    "OSP-ZINC": ("Sample Plater", 5.0, 2.50),
+    "OSP-BOX": ("Sample Plater", 4.0, 2.00),
+    "OSP-PCOAT": ("Sample Powder Coater", 7.0, 9.00),
+    "OSP-PAINT": ("Sample Paint Shop", 7.0, 11.00),
+}
+
+#: SAMPLE DATA: the shop's own heat-treat process for a "Q&T" material (on OSP-HT).
+SAMPLE_QT = Finish(id="quench_temper", name="Quench and temper",
+                   keywords=["quench and temper", "quenched and tempered"], work_center_id="OSP-HT",
+                   supplier="Sample Heat Treater", lead_days=7.0, unit_cost=15.00)
+
+#: SAMPLE DATA: the shop's fixture defaults for the setups the drafter cannot see.
+SAMPLE_WORKHOLDING = [
+    WorkholdingRule(setup="flip", fixture="soft jaws", max_part_mm=300.0),
+    WorkholdingRule(setup="five_axis", fixture="dovetail fixture plate", max_part_mm=300.0),
+]
+
+
+def seed_shop(sample: bool = True) -> ShopConfig:
+    """``demo_shop()`` with its routing data written out (see the module doc). With
+    ``sample`` (a fresh install, the public demo) it is also a configured shop, labelled
+    sample data: each outside finish has a sample supplier, lead time and cost per part
+    (``SAMPLE_TERMS``), a Q&T heat-treat finish, and two fixture rules. ``sample=False``
+    is the bare seed, which drafts exactly as ``demo_shop()`` does."""
     from mfgr.routing.shop import CUTTING_DATA, WORK_CENTER_DATA, demo_shop
 
     shop = demo_shop()
@@ -105,8 +141,17 @@ def seed_shop() -> ShopConfig:
             continue
         seen.add(fid)
         finishes.append(Finish(id=fid, name=name, keywords=[name.lower()], work_center_id=wc.id))
+    extra: dict = {}
+    if sample:
+        ids = {w.id for w in wcs}
+        keys = ("supplier", "lead_days", "unit_cost")
+        finishes = [f.model_copy(update=dict(zip(keys, SAMPLE_TERMS[f.work_center_id])))
+                    if f.work_center_id in SAMPLE_TERMS else f for f in finishes]
+        if SAMPLE_QT.work_center_id in ids and SAMPLE_QT.id not in seen:
+            finishes.append(SAMPLE_QT.model_copy())
+        extra = {"name": SAMPLE_NAME, "workholding": [r.model_copy() for r in SAMPLE_WORKHOLDING]}
     return normalize(shop.model_copy(update={"work_centers": wcs, "materials": mats, "finishes": finishes,
-                                             "tools": demo_tools(), "drafting": default_drafting()}))
+                                             "tools": demo_tools(), "drafting": default_drafting(), **extra}))
 
 
 def demo_tools() -> list[ShopTool]:
