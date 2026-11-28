@@ -25,6 +25,7 @@ Roles (reviewer, approver) are checked by the HTTP layer; see :mod:`mfgr.api.aut
 from __future__ import annotations
 
 import contextlib
+import inspect
 import os
 import shutil
 import threading
@@ -126,6 +127,21 @@ class Service:
         self.data_dir = Path(self.data_dir)
         (self.data_dir / "drafts").mkdir(parents=True, exist_ok=True)
         (self.data_dir / "uploads").mkdir(parents=True, exist_ok=True)
+        # the shop file (Shop page) and the time history, next to the drafts: drafting,
+        # exports and the Carbon release all read these (mfgr.shopconf)
+        from mfgr.shopconf.store import shop_file
+
+        self.shop_file = shop_file((os.environ.get("MFGR_SHOP_CONFIG") or "").strip() or self.data_dir / "shop.json")
+        self.history_path = Path((os.environ.get("MFGR_HISTORY_FILE") or "").strip() or self.data_dir / "history.jsonl")
+        if self.stages.shop is pipeline.load_shop:
+            self.stages = self.stages.with_(shop=self.shop_file.load)
+        if self.stages.history is pipeline.load_history:
+            self.stages = self.stages.with_(history=self._history)
+
+    def _history(self) -> list[dict] | None:
+        from mfgr.shopio.history_csv import load_history
+
+        return load_history(self.history_path, include_edits=os.environ.get("MFGR_HISTORY_EDITS") == "1") or None
 
     @contextlib.contextmanager
     def _acting(self, actor):
@@ -524,6 +540,8 @@ class Service:
             fn = self.release_impl or release_fn()
             if fn is basic_release:
                 result = basic_release(d, backend, self._shop_or_none())
+            elif "shop" in inspect.signature(fn).parameters:
+                result = fn(d, backend, shop=self._shop_or_none())
             else:
                 result = fn(d, backend)
             if not isinstance(result, ReleaseResult):

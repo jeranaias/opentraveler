@@ -54,6 +54,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mfgr.carbon.base import CarbonBackend
 from mfgr.carbon.mapping import (STOCK_FLAG, CarbonMapping, approval_record, document_names, load_mapping,
+                                 overhead_rate,
                                  mapping_fingerprint, stock_quantity, stock_spec, stock_tag)
 from mfgr.model import Characteristic, Operation, PartInput, SamplingRule, ShopConfig
 
@@ -906,7 +907,7 @@ class HttpBackend(CarbonBackend):
                 args = CreateWorkCenterArgs(
                     name=wc.name, description=f"{wc.kind} work center",
                     defaultStandardFactor="Minutes/Piece", laborRate=wc.labor_rate_per_hr,
-                    machineRate=wc.machine_rate_per_hr, overheadRate=0.0, locationId=self._location(),
+                    machineRate=wc.machine_rate_per_hr, overheadRate=overhead_rate(wc), locationId=self._location(),
                     processes=[pid])
                 wid = self._ensure(
                     f"work center {wc.name!r}",

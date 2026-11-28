@@ -28,7 +28,8 @@ from __future__ import annotations
 from typing import Any
 
 from mfgr.carbon.base import CarbonBackend
-from mfgr.carbon.mapping import STOCK_FLAG, CarbonMapping, approval_record, mapping_fingerprint, stock_spec, stock_tag
+from mfgr.carbon.mapping import (STOCK_FLAG, CarbonMapping, approval_record, mapping_fingerprint, stock_spec, stock_tag,
+                                 with_shop)
 from mfgr.carbon.queue import CARBON_TIME_DP, diff_readback
 from mfgr.model import Draft, DraftStatus, ReleaseResult, ShopConfig
 
@@ -175,6 +176,8 @@ def release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None
     mapping = getattr(backend, "mapping", None)
     if not isinstance(mapping, CarbonMapping):
         mapping = None
+    else:  # Carbon ids and outside terms set on the Shop page
+        mapping = backend.mapping = with_shop(mapping, shop)
     try:
         if hook is not None:
             hook(draft_id=draft.id, shop=shop, inspection_plan_id=None, draft=draft)

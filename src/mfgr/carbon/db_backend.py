@@ -55,7 +55,7 @@ import pg8000.native
 from mfgr.carbon.base import CarbonBackend
 from mfgr.carbon.http_backend import fmt_num, parse_num, sampling_to_carbon, to_minutes
 from mfgr.carbon.mapping import (
-    STOCK_FLAG, CarbonMapping, approval_record, document_names, load_mapping, mapping_fingerprint,
+    STOCK_FLAG, CarbonMapping, approval_record, document_names, load_mapping, mapping_fingerprint, overhead_rate,
     stock_quantity, stock_spec, stock_tag,
 )
 from mfgr.model import Characteristic, Draft, Operation, PartInput, ShopConfig, WorkCenter
@@ -390,9 +390,10 @@ class DbBackend(CarbonBackend):
         row = self._one(
             'INSERT INTO "workCenter" ("name", "description", "locationId", "laborRate", "machineRate", '
             '"overheadRate", "defaultStandardFactor", "customFields", "companyId", "createdBy") '
-            'VALUES (%s, %s, %s, %s, %s, 0, %s, %s::jsonb, %s, %s) RETURNING "id"',
+            'VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s) RETURNING "id"',
             (wc.name, wc.kind, self._location(), Decimal(str(wc.labor_rate_per_hr)),
-             Decimal(str(wc.machine_rate_per_hr)), RUN_UNIT, fields, self.company_id, self.user_id),
+             Decimal(str(wc.machine_rate_per_hr)), Decimal(str(overhead_rate(wc))), RUN_UNIT, fields,
+             self.company_id, self.user_id),
         )
         self._q(
             'INSERT INTO "workCenterProcess" ("workCenterId", "processId", "companyId", "createdBy") '

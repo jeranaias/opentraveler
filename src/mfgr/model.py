@@ -163,6 +163,18 @@ class WorkCenter(BaseModel):
     # mrr_factor, max_sheet_mm, overhead_rate_per_hr). Set by mfgr.shopio from the shop's
     # CSV; None = the routing module's defaults for the work center's kind.
     physics: dict | None = None
+    # shop-file extras (mfgr.shopconf); all optional, so a plain ShopConfig JSON still loads
+    rates_include_overhead: bool = False  # labor/machine rates are fully burdened: no separate overhead
+    axes: int | None = None  # machine axes (capability, shown on the Shop page)
+    carbon_id: str | None = None  # the Carbon workCenter this one stands for (overrides the mapping file)
+
+
+class StockForm(BaseModel):
+    """A form the shop stocks a material in, with the sizes it keeps (plate / sheet
+    thickness, round bar diameter, rectangular bar smaller side), in mm."""
+
+    form: StockKind
+    sizes_mm: list[float] = Field(default_factory=list)
 
 
 class Material(BaseModel):
@@ -171,6 +183,53 @@ class Material(BaseModel):
     density_g_cm3: float
     machinability: float  # 1.0 = 6061-T6 baseline; lower = harder
     mrr_cm3_per_min_baseline: float = 30.0
+    # shop-file extras (mfgr.shopconf)
+    aliases: list[str] = Field(default_factory=list)  # other names prints use for it
+    cutting_class: str | None = None  # whose cutting data to use (a code in mfgr.routing.shop.CUTTING_DATA)
+    forms: list[StockForm] = Field(default_factory=list)  # empty = any form
+    carbon_item: str | None = None  # readable id of the Carbon Material item (overrides the mapping file)
+
+
+class Process(BaseModel):
+    id: str
+    name: str
+    carbon_id: str | None = None  # the Carbon process (overrides the mapping file)
+
+
+class Finish(BaseModel):
+    """A finish or process the shop routes from the part's finish text, in house or
+    outside. ``keywords`` match a clause of the finish text the built-in rules do not
+    already route."""
+
+    id: str
+    name: str
+    keywords: list[str] = Field(default_factory=list)
+    work_center_id: str
+    supplier: str | None = None
+    lead_days: float | None = None
+    cost_basis: Literal["per_part", "per_lot", "per_kg", "per_m2"] = "per_part"
+    unit_cost: float | None = None
+    minimum_cost: float | None = None
+    carbon_supplier_process_id: str | None = None
+
+
+class ToleranceStep(BaseModel):
+    up_to_mm: float | None  # None: and above
+    plus_minus: float
+
+
+class DraftingProfile(BaseModel):
+    """The shop's drafting defaults: the title-block general tolerance table and notes."""
+
+    standard: str = "ASME Y14.5-2018"
+    units: Literal["mm", "in"] = "mm"
+    projection: Literal["third", "first"] = "third"
+    linear: list[ToleranceStep] = Field(default_factory=list)
+    edges: list[ToleranceStep] = Field(default_factory=list)  # radii and chamfers
+    angles: list[ToleranceStep] = Field(default_factory=list)  # by shorter leg length, +/- degrees
+    bend_deg: float = 1.0
+    edge_break: str = "0.1-0.3"
+    notes: list[str] = Field(default_factory=list)
 
 
 class ShopConfig(BaseModel):
@@ -178,6 +237,9 @@ class ShopConfig(BaseModel):
     work_centers: list[WorkCenter]
     materials: list[Material]
     rules: list[str] = Field(default_factory=list)  # ids of enabled shop rules
+    processes: list[Process] = Field(default_factory=list)
+    finishes: list[Finish] = Field(default_factory=list)
+    drafting: DraftingProfile | None = None
 
 
 # ---------- drafts ----------

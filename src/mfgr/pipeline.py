@@ -100,13 +100,11 @@ def part_from_meta(meta: dict, step_path: str) -> PartInput:
 
 
 def load_shop() -> ShopConfig:
-    """The configured shop: ``MFGR_SHOP_CONFIG`` (a ShopConfig JSON file) or the demo shop."""
-    path = os.environ.get("MFGR_SHOP_CONFIG")
-    if path:
-        return ShopConfig.model_validate_json(Path(path).read_text(encoding="utf-8"))
-    from mfgr.routing.shop import demo_shop
+    """The configured shop file (``MFGR_SHOP_CONFIG``, else ``$MFGR_DATA_DIR/shop.json``,
+    seeded from the demo shop on first use), or the demo shop. See :mod:`mfgr.shopconf.store`."""
+    from mfgr.shopconf.store import load_shop as _load
 
-    return demo_shop()
+    return _load()
 
 
 def load_history() -> list[dict] | None:

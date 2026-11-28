@@ -77,6 +77,41 @@ def load_mapping(path: str | os.PathLike | None = None) -> CarbonMapping:
     return CarbonMapping.model_validate_json(Path(p).read_text(encoding="utf-8"))
 
 
+def with_shop(mapping: CarbonMapping, shop: ShopConfig | None) -> CarbonMapping:
+    """The mapping with the Carbon ids the shop file carries (edited on the Shop page):
+    material ``carbon_item``, work center and process ``carbon_id``, and each finish's
+    outside terms (supplier process, lead time, minimum cost, per-part cost) on its work
+    center. A value set in the shop file wins over the mapping file; the mapping file
+    fills what the shop file leaves empty."""
+    if shop is None or not (any(x.carbon_item for x in shop.materials) or any(w.carbon_id for w in shop.work_centers)
+                            or any(p.carbon_id for p in shop.processes)
+                            or any(f.carbon_supplier_process_id or f.lead_days is not None or f.minimum_cost is not None
+                                   or f.unit_cost is not None for f in shop.finishes)):
+        return mapping  # nothing to add: the same object, so a caller's later edits to it still apply
+    m = mapping.model_copy(deep=True)
+    m.materials.update({x.code: x.carbon_item for x in shop.materials if x.carbon_item})
+    m.work_centers.update({w.id: w.carbon_id for w in shop.work_centers if w.carbon_id})
+    m.processes.update({p.id: p.carbon_id for p in shop.processes if p.carbon_id})
+    for f in shop.finishes:
+        terms = {"supplier_process_id": f.carbon_supplier_process_id, "lead_days": f.lead_days,
+                 "minimum_cost": f.minimum_cost,
+                 "unit_cost": f.unit_cost if f.cost_basis == "per_part" else None}
+        terms = {k: v for k, v in terms.items() if v is not None}
+        if terms:
+            base = m.outside.get(f.work_center_id) or OutsideProcess()
+            m.outside[f.work_center_id] = base.model_copy(update=terms)
+    return m
+
+
+def overhead_rate(wc) -> float:
+    """The overhead rate a work center created in Carbon gets: the shop's
+    ``physics.overhead_rate_per_hr``, 0 when its rates already include overhead or none is set."""
+    if getattr(wc, "rates_include_overhead", False):
+        return 0.0
+    v = (wc.physics or {}).get("overhead_rate_per_hr")
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+
+
 # ---------------------------------------------------------------- stock line
 
 # Carbon unit-of-measure code -> how one part's blank is counted in it.
