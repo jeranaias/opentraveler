@@ -30,7 +30,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
-from mfgr.api.service import Conflict, Invalid, Service, flags, open_decisions, pending_merges
+from mfgr.api.service import (Conflict, Invalid, Service, flags, missing_operations, open_decisions,
+                               pending_merges)
 from mfgr.api.store import FrozenDraft, NotFound, Store, now
 from mfgr.model import Draft, PartInput
 
@@ -201,6 +202,16 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         out["drawing_gate"] = rs["gate"]
         out["approval_void"] = svc.approval_void(draft_id, d)
         out["release_without_drawing"] = rs["without_drawing"]
+        out["missing_operations"] = missing_operations(d)
+        # what the target system returned for the last successful release: its ids, who, when
+        job = svc.store.last_release(draft_id) if d.status.value == "released" else None
+        res = (job or {}).get("result") or {}
+        out["release"] = None if not job else {
+            "backend": job["backend"], "requested_by": job["requested_by"], "at": job["updated_at"],
+            "carbon_item_id": res.get("carbon_item_id"), "carbon_make_method_id": res.get("carbon_make_method_id"),
+            "carbon_operation_ids": res.get("carbon_operation_ids") or [],
+            "carbon_inspection_plan_id": res.get("carbon_inspection_plan_id"),
+            "warnings": res.get("warnings") or [], "part_url": svc.carbon.part_url(res.get("carbon_item_id"))}
         if rs["stale"]:
             out.update(status="in_review", approved_by=None, approved_at=None, approval=None)
         # separation of duties (G047): who authored this revision, when the policy is on

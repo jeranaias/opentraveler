@@ -340,6 +340,16 @@ class Store:
         d["result"] = None if d["result"] is None else json.loads(d["result"])
         return d
 
+    def last_release(self, draft_id: str) -> dict | None:
+        """The latest release job of this draft that finished (done), with its result."""
+        rows = self._q("SELECT * FROM jobs WHERE draft_id=? AND state='done' ORDER BY updated_at DESC LIMIT 1",
+                       (draft_id,))
+        if not rows:
+            return None
+        d = dict(rows[0])
+        d["result"] = None if d["result"] is None else json.loads(d["result"])
+        return d
+
     def fail_stale(self) -> None:
         """On startup: work that was in flight when the process died cannot finish."""
         with self._lock:

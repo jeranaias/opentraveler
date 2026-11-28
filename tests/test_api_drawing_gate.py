@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from api_fakes import make_client, upload
+from api_fakes import draft_routing, fake_stages, make_client, upload
 from mfgr.api.service import DRAWING_WITHHELD
 
 U = {"X-User": "j.engineer"}
@@ -124,6 +124,75 @@ def test_out_of_band_redraft_voids_the_approval(ok, tmp_path):
     v = client.get(f"/drafts/{did}", headers=U).json()
     assert v["status"] == "in_review" and v["approval"] is None
     assert v["approval_void"]["reason"] == "draft changed since it was approved"
+
+
+def _routing_asking_for_passivate(part, geo, shop, history=None):
+    r = draft_routing(part, geo, shop, history)
+    if part.finish and "passivate" in part.finish.lower():
+        r = r.model_copy(update={"questions": r.questions + [
+            f"Finish '{part.finish}' is not a process this shop routes; add the operation manually."]})
+    return r
+
+
+def test_manual_operation_question_gates_approval(tmp_path):
+    client, svc, _ = make_client(tmp_path, stages=fake_stages(draft_routing=_routing_asking_for_passivate))
+    with client:
+        did = upload(client, tmp_path, material="6061-T6", quantity="25", finish="Passivate per ASTM A967")
+        client.patch(f"/drafts/{did}/routing/operations/20", json={"setup_min": 60}, headers=U)
+        v = client.patch(f"/drafts/{did}/inspection/C002", json={"plus": 0.3}, headers=U).json()
+        assert v["missing_operations"] == ["Passivate per ASTM A967"]
+        r = client.post(f"/drafts/{did}/approve", json={}, headers=U)
+        assert r.status_code == 409
+        assert r.json()["detail"]["missing_operations"] == ["Passivate per ASTM A967"]
+        # an unrelated answer does not close it
+        v = client.post(f"/drafts/{did}/answers", json={"answers": {"quantity": 50}}, headers=U).json()
+        assert v["missing_operations"] == ["Passivate per ASTM A967"] and not audit(client, did, "question_closed")
+        # correcting the finish closes it, and the history says no operation was added
+        v = client.post(f"/drafts/{did}/answers", json={"answers": {"finish": "As machined"}}, headers=U).json()
+        assert v["missing_operations"] == [] and v["routing"]["questions"] == []
+        closed = audit(client, did, "question_closed")
+        assert len(closed) == 1 and "no operation was added" in closed[0]["reason"]
+
+
+def test_manual_operation_present_in_routing_is_covered(ok, tmp_path):
+    from mfgr.api.service import missing_operations
+
+    _, svc, _ = ok
+    client = ok[0]
+    did = ready(client, tmp_path)
+    d = svc.store.get_draft(did)
+    q = "Finish 'Passivate per ASTM A967' is not a process this shop routes; add the operation manually."
+    d = d.model_copy(update={"routing": d.routing.model_copy(update={"questions": [q]})})
+    assert missing_operations(d) == ["Passivate per ASTM A967"]
+    op = d.routing.operations[-1].model_copy(update={"seq": 40, "description": "Passivate (outside)"})
+    d = d.model_copy(update={"routing": d.routing.model_copy(update={"operations": [*d.routing.operations, op]})})
+    assert missing_operations(d) == []
+
+
+def test_released_only_with_carbon_ids(ok, tmp_path):
+    from mfgr.model import ReleaseResult
+
+    client, svc, _ = ok
+    did = ready(client, tmp_path)
+    client.post(f"/drafts/{did}/approve", json={}, headers=U)
+    svc.release_impl = lambda d, backend: ReleaseResult(draft_id=d.id, ok=True)
+    job = client.post(f"/drafts/{did}/release", json={}, headers=U).json()["job_id"]
+    res = client.get(f"/jobs/{job}", headers=U).json()
+    assert res["state"] == "failed" and "no part or make-method id" in res["error"]
+    v = client.get(f"/drafts/{did}", headers=U).json()
+    assert v["status"] == "failed" and v["release"] is None
+
+
+def test_released_view_shows_carbon_ids_and_link(ok, tmp_path):
+    client, svc, _ = ok
+    svc.carbon.app_url = "http://carbon.test"
+    did = ready(client, tmp_path)
+    client.post(f"/drafts/{did}/approve", json={}, headers=U)
+    job = client.post(f"/drafts/{did}/release", json={}, headers=U).json()["job_id"]
+    assert client.get(f"/jobs/{job}", headers=U).json()["state"] == "done"
+    rel = client.get(f"/drafts/{did}", headers=U).json()["release"]
+    assert rel["carbon_item_id"] and rel["carbon_make_method_id"] and rel["requested_by"] == "j.engineer"
+    assert rel["part_url"] == f"http://carbon.test/x/part/{rel['carbon_item_id']}"
 
 
 def test_edit_after_approval_reports_the_void(ok, tmp_path):

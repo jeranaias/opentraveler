@@ -141,6 +141,40 @@ def drawing_files_hash(d: Draft) -> str:
     return h.hexdigest()
 
 
+#: a routing question that only an added operation (or a corrected finish) closes
+_MANUAL_OP = re.compile(r"not a process this shop routes|add the operation manually|add it as an outside operation",
+                        re.I)
+
+
+def manual_op_question(q: str) -> str | None:
+    """The process a question asks to be added to the routing by hand, or None."""
+    if not _MANUAL_OP.search(q):
+        return None
+    m = _QUOTED.search(q)
+    return m.group(1) if m else q
+
+
+def has_operation_for(d: Draft, process: str) -> bool:
+    """True when an operation in the routing names this process (its description or process id)."""
+    want = process.lower().strip()
+    words = [w for w in re.findall(r"[a-z0-9]+", want) if len(w) > 3]
+    for o in d.routing.operations:
+        text = f"{o.description} {o.process_id}".lower()
+        if want in text or (words and words[0] in text):
+            return True
+    return False
+
+
+def missing_operations(d: Draft) -> list[str]:
+    """Processes open questions ask for that the routing still has no operation for."""
+    out = []
+    for q in d.routing.questions:
+        p = manual_op_question(q)
+        if p is not None and not has_operation_for(d, p):
+            out.append(p)
+    return out
+
+
 #: release flag when the approver chose "release without drawing"
 DRAWING_WITHHELD = "drawing: not released; the sheet has not passed the checker gate (STEP only)"
 
@@ -480,7 +514,16 @@ class Service:
                 new, carried, merges = carry_review(d, new, prev, who, at)
                 if carried["char"]:
                     new = self._redraw(new, who)
+                asked = [q for q in d.routing.questions if manual_op_question(q)]
                 d = new
+                # a question asking for an operation closes only on what the re-draft shows
+                for q in asked:
+                    if q in d.routing.questions:
+                        continue
+                    p = manual_op_question(q)
+                    how = ("the routing has an operation for it" if has_operation_for(d, p)
+                           else "the finish no longer asks for it; no operation was added")
+                    self.store.audit(d.id, who, "question_closed", "routing.questions", q, None, at=at, reason=how)
                 self.store.audit(d.id, who, "redraft", "routing,inspection,drawing",
                                  {"flags": before}, {"flags": len(flags(d)), "questions": d.routing.questions,
                                                      "kept_lines": sorted(carried["op"] + carried["char"]),
@@ -634,6 +677,11 @@ class Service:
                 msg = ("the drawing has not passed the checker gate (0 critical, 0 major, at most 2 minor); "
                        "approve with release without drawing to release the STEP only")
                 raise Conflict(msg, {"message": msg, "drawing_gate": gate, "needs_without_drawing": True})
+            missing = missing_operations(d)
+            if missing:
+                msg = ("the routing has no operation for " + ", ".join(f"'{p}'" for p in missing)
+                       + ": add the operation or correct the finish before approval")
+                raise Conflict(msg, {"message": msg, "missing_operations": missing})
             current = flags(d)
             unknown = set(items) - {f["ref"] for f in current}
             if unknown:
@@ -734,6 +782,9 @@ class Service:
         except Exception as e:  # noqa: BLE001 - reported in the job
             result = ReleaseResult(draft_id=d.id, ok=False, error=f"{type(e).__name__}: {e}")
         ok = result.ok and not result.readback_diff
+        if ok and not (result.carbon_item_id and result.carbon_make_method_id):
+            ok = False
+            result.error = result.error or "Carbon returned no part or make-method id; nothing is released"
         with self._lock, self.store.tx():
             status = DraftStatus.released if ok else DraftStatus.failed
             self.store.save_draft(d.model_copy(update={"status": status}))
