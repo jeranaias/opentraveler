@@ -1686,6 +1686,49 @@ def rule_tol12_draft_datums(ctx: Ctx) -> list[Violation]:
                       "frames on it")]
 
 
+def _frame_refs(t: str) -> list[list[str]]:
+    """The datum reference cells of each feature control frame in a drawing.json text:
+    '│ ⌖ │ 0.8 │ A │ B │ C │' -> [['A', 'B', 'C']]; '│ ⌰ │ 0.003 │ A-B │   │ A │' -> [['A-B']]."""
+    frames, cur, tol_seen = [], [], False
+    for cell in t.split("│")[1:]:
+        c = cell.strip()
+        if not c:
+            if cur:
+                frames.append(cur)
+            cur, tol_seen = [], False
+            continue
+        if re.search(r"\d", c):
+            tol_seen = True
+            continue
+        if tol_seen and re.fullmatch(r"[A-Z](?:\s*-\s*[A-Z])?(?:\s*[ⓂⓁ])?", c):
+            cur.append(re.sub(r"\s+", "", c))
+    if cur:
+        frames.append(cur)
+    return frames
+
+
+def rule_tol13_common_datum_split(ctx: Ctx) -> list[Violation]:
+    """TOL-13: datum features the sheet establishes as a common datum (A-B) are one datum. A
+    frame that cites them as separate primary and secondary references (| A | B |) asks for a
+    secondary axis coaxial with the primary - an undefined reference frame."""
+    texts = [(d.get("characteristic_id") or "?", str(d.get("text") or ""))
+             for d in (ctx.drawing or {}).get("dimensions") or [] if "│" in str(d.get("text") or "")]
+    pairs = {tuple(r.split("-")) for _, t in texts for f in _frame_refs(t) for r in f if "-" in r}
+    if not pairs:
+        return []
+    bad: dict[str, set[str]] = defaultdict(set)
+    for cid, t in texts:
+        for f in _frame_refs(t):
+            single = [r[0] for r in f if "-" not in r]
+            for a, b in pairs:
+                if a in single and b in single:
+                    bad[f"{a}-{b}"].add(cid)
+    return [Violation("TOL-13", Severity.major,
+                      f"frame(s) {', '.join(sorted(c))} cite {p.replace('-', ' and ')} as separate datums, but the "
+                      f"sheet makes them the common datum {p}: reference {p}")
+            for p, c in sorted(bad.items())]
+
+
 ALL_RULES = [
     rule_tol01, rule_tol03_general, rule_tol04_datums, rule_tol06_finish,
     rule_cmp03_hidden, rule_cmp04_decimals, rule_cmp07_operation, rule_tol08_gdt_notes, rule_con08_callouts,
@@ -1700,5 +1743,5 @@ ALL_RULES = [
     rule_tol09_datum_attached,
     rule_tol10_basic_boxed,
     rule_tol11_basic_and_tolerance,
-    rule_tol12_draft_datums,
+    rule_tol12_draft_datums, rule_tol13_common_datum_split,
 ]
