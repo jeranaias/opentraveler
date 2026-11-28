@@ -51,3 +51,19 @@ def test_a_question_absorbs_the_lines_it_explains(env):
     assert lot["clears"] == ["op:20"] and material["clears"] == []
     assert material["touches"] == ["char:C002"]  # answering it removes one reason, not the flag
     assert dec["lines"] == ["char:C002"] and dec["count"] == 3
+
+
+def test_a_failed_drawing_is_one_decision_on_an_open_draft(env):
+    c, svc, tmp = env
+    d = svc.store.get_draft(upload(c, tmp))
+    base = open_decisions(d)["count"]
+    ok = {"checks_failed": [], "checker": {"ok": True}}
+    assert open_decisions(d, ok)["count"] == base and open_decisions(d, ok)["drawing"] == 0
+    for bad in ({"checks_failed": ["no_overlaps"], "checker": {"ok": True}},
+                {"checks_failed": [], "checker": {"ok": False, "major": 2}},
+                {"checks_failed": [], "checker": {"ok": None, "error": "not checked"}}):
+        dec = open_decisions(d, bad)
+        assert dec["drawing"] == 1 and dec["count"] == base + 1
+    assert open_decisions(d, {"checks_failed": ["no_overlaps"], "checker": {}}, "approved")["drawing"] == 0
+    # the API's view and parts list count it the same way
+    assert c.get(f"/drafts/{d.id}", headers=U).json()["decisions"]["count"] == open_decisions(d, svc.drawing_gate(d))["count"]

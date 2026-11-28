@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Regenerate the hero mock data (web/src/mock/hero/) on the test machine.
 # Needs OT_TEST_HOST, OT_TEST_USER, OT_TEST_KEY, OT_TEST_WSL_DISTRO (scripts/testhost.sh).
-# usage: web/scripts/jheromock.sh [part,part,...]
-# Streams the repo to the test machine's WSL ~/mfgr-runs/heromock, runs hero_mock.py there
+# usage: [OT_MOCK_RUN=<name>] web/scripts/jheromock.sh [part,part,...]
+# Streams the repo to the test machine's WSL ~/mfgr-runs/<run>, runs hero_mock.py there into
+# /tmp/<run>-out. <run> is $OT_MOCK_RUN, else a fresh heromock-<time>-<pid>, so two callers never
+# share a run or output directory.
 # (real geometry, routing and inspection stages; HLR drawing; thumbnails) and
 # copies the results back.
 set -euo pipefail
@@ -11,17 +13,20 @@ cd "$root"
 . "$root/scripts/testhost.sh"
 ot_need OT_TEST_WSL_DISTRO
 only="${1:-}"
+run="${OT_MOCK_RUN:-heromock-$(date +%s)-$$}"
+case "$run" in *[!A-Za-z0-9._-]*|"") echo "error: OT_MOCK_RUN must be letters, digits, . _ -" >&2; exit 2 ;; esac
 dest="web/src/mock/hero"
 mkdir -p "$dest"
 remote=$(cat <<'EOF'
 set -e
-d=~/mfgr-runs/heromock; mkdir -p $d; cd $d
+d=~/mfgr-runs/$RUN; mkdir -p $d; cd $d
 tar -xzf -
-export PATH=$HOME/.local/bin:$PATH
+export PATH=$HOME/.local/bin:$PATH OMP_NUM_THREADS=2
 uv sync -q --python 3.12 >&2
-rm -rf /tmp/heromock-out
-uv run python web/scripts/hero_mock.py /tmp/heromock-out $ONLY >&2
-tar -czf - -C /tmp/heromock-out --exclude=_step .
+out=/tmp/$RUN-out
+rm -rf $out
+uv run python web/scripts/hero_mock.py $out $ONLY >&2
+tar -czf - -C $out --exclude=_step .
 EOF
 )
 b64=$(printf %s "$remote" | base64 -w0)
@@ -29,7 +34,7 @@ tmp=$(mktemp -d)
 git ls-files -co --exclude-standard -z | grep -zv '^web/src/mock/hero/' | tar --null -T - -czf "$tmp/in.tgz"
 # the test machine drops connections under load: retry with backoff
 for i in 1 2 3 4 5 6 7 8; do
-  if "${OT_SSH[@]}"       "$OT_WSL env ONLY=$only B64=$b64 bash -lc 'eval \"\$(echo \$B64 | base64 -d)\"'"       < "$tmp/in.tgz" > "$tmp/out.tgz" 2> >(grep -av -i "post-quantum\|store now\|server may need" >&2)       && [ -s "$tmp/out.tgz" ]; then break; fi
+  if "${OT_SSH[@]}"       "$OT_WSL env RUN=$run ONLY=$only B64=$b64 bash -lc 'eval \"\$(echo \$B64 | base64 -d)\"'"       < "$tmp/in.tgz" > "$tmp/out.tgz" 2> >(grep -av -i "post-quantum\|store now\|server may need" >&2)       && [ -s "$tmp/out.tgz" ]; then break; fi
   echo "attempt $i failed; retrying" >&2; sleep $((i * 40))
 done
 # a partial run (named parts) returns a summary of just those parts: keep the

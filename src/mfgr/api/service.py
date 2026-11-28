@@ -226,10 +226,12 @@ def _flagged_lines(d: Draft) -> list[tuple[str, list[str]]]:
     return out
 
 
-def open_decisions(d: Draft) -> dict:
+def open_decisions(d: Draft, gate: dict | None = None, status: str | None = None) -> dict:
     """Distinct decisions left on a draft: each open question (with the flagged lines answering it
     clears), each flagged line no question explains, and each draft confirmation. A line clears when
-    every one of its reasons comes from that question. Mirrors openDecisions in web/src/decide.ts."""
+    every one of its reasons comes from that question. Given the drawing ``gate``
+    (Service.drawing_gate), a drawing that fails it on an open draft is one more decision. Mirrors
+    openDecisions in web/src/decide.ts plus the drawing term the web view adds."""
     lines = _flagged_lines(d)
     questions, absorbed = [], set()
     for i, q in enumerate(d.routing.questions):
@@ -239,8 +241,14 @@ def open_decisions(d: Draft) -> dict:
         absorbed.update(clears)
     rest = [ref for ref, _ in lines if ref not in absorbed]
     confirmations = len(draft_confirmations(d))
-    return {"questions": questions, "lines": rest, "confirmations": confirmations,
-            "flagged": len(lines), "count": len(questions) + len(rest) + confirmations}
+    # the drawing is one decision while the draft is open and its checks fail or the checker gate is
+    # unmet (``gate`` as Service.drawing_gate reports it); the web counts it the same way
+    drawing = 0
+    open_review = (status or d.status.value) in ("drafted", "in_review")
+    if gate is not None and open_review and (gate.get("checks_failed") or (gate.get("checker") or {}).get("ok") is not True):
+        drawing = 1
+    return {"questions": questions, "lines": rest, "confirmations": confirmations, "drawing": drawing,
+            "flagged": len(lines), "count": len(questions) + len(rest) + confirmations + drawing}
 
 
 def pending_merges(d: Draft) -> list[dict]:

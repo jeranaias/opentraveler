@@ -90,7 +90,7 @@ function Empty(props: { total: number }) {
         and reads them back. Every attempt is listed here, released, refused or failed, with who approved it, the
         signed hash, the Carbon records and the files that went with it.
       </p>
-      {MOCK && <p className="faint">Sample data: the sample drafts are scripted review states and were never released to a Carbon, so there is nothing to list.</p>}
+      {MOCK && <p className="faint">Sample data: the sample drafts start drafted and this page talks to no Carbon, so no release is recorded here.</p>}
       <a className="btn" href="#/">Go to Parts</a>
     </div>
   );

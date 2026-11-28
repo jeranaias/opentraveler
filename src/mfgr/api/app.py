@@ -174,12 +174,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         stale = d.status.value == "approved" and st is not None and not st["valid"]
         status = "in_review" if stale else d.status.value
         gate = svc.drawing_gate(d)
-        dec = open_decisions(d)
-        open_review = status in ("drafted", "in_review")
-        drawing = 0
-        if open_review and (gate["checks_failed"] or gate["checker"].get("ok") is not True):
-            drawing = 1
-        dec = {**dec, "drawing": drawing, "count": dec["count"] + drawing}
+        dec = open_decisions(d, gate, status)
         return {"status": status, "stale": stale, "gate": gate, "decisions": dec,
                 "without_drawing": bool(st and st["valid"] and st.get("without_drawing"))}
 
