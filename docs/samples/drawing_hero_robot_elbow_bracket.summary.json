@@ -2,7 +2,7 @@
  "part": "OT-1001",
  "ready": false,
  "checks": {
-  "all_characteristics_dimensioned": true,
+  "all_characteristics_dimensioned": false,
   "no_overlaps": true,
   "fits_sheet": true,
   "views_present": true,
@@ -10,15 +10,15 @@
   "geometry_matches_features": true
  },
  "reasons": [
-  "C007 'F002..F005 4X blind hole true position dia 0.8 | A | B | C on PCD 60 BASIC, 4X 90 deg BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
-  "C011 'F006 counterbore true position dia 0.8 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
-  "C015 'F007..F012 6X counterbore true position dia 0.5 | A | B | C on PCD 44 BASIC, 6X 60 deg BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
-  "C019 'F013..F014 2X pocket true position 0.5 | A | B | C on 2X 61.87 X pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
-  "C023 'F015..F017 3X pocket true position 0.5 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
-  "L8: '20.22' has more than 2 decimals; not a design value (construction point or bounding box)",
-  "L8: '10.64' has more than 2 decimals; not a design value (construction point or bounding box)",
-  "L9: '40.69' has more than 2 decimals; not a design value (construction point or bounding box)",
-  "L9: '26.43' has more than 2 decimals; not a design value (construction point or bounding box)",
+  "C027 'F013 pocket floor thickness 6.00 [Pocket floor thickness]' (6 mm) matches no dimension on the drawing; shown as a note",
+  "C028 'F014 pocket floor thickness 6.00 [Pocket floor thickness]' (6 mm) matches no dimension on the drawing; shown as a note",
+  "C029 'F015 pocket floor thickness 6.00 [Pocket floor thickness]' (6 mm) matches no dimension on the drawing; shown as a note",
+  "C030 'F016 pocket floor thickness 6.00 [Pocket floor thickness]' (6 mm) matches no dimension on the drawing; shown as a note",
+  "C031 'F017 pocket floor thickness 6.00 [Pocket floor thickness]' (6 mm) matches no dimension on the drawing; shown as a note",
+  "L8: '(20.2)' has more than 2 decimals; not a design value (construction point or bounding box)",
+  "L8: '(10.6)' has more than 2 decimals; not a design value (construction point or bounding box)",
+  "L9: '(40.7)' has more than 2 decimals; not a design value (construction point or bounding box)",
+  "L9: '(26.4)' has more than 2 decimals; not a design value (construction point or bounding box)",
   "O11: '(82.6)' has more than 2 decimals; not a design value (construction point or bounding box)",
   "O15: '(144.4)' has more than 2 decimals; not a design value (construction point or bounding box)",
   "O18: '(18)' has more than 2 decimals; not a design value (construction point or bounding box)",
@@ -26,8 +26,8 @@
   "O21: '(48.2)' has more than 2 decimals; not a design value (construction point or bounding box)"
  ],
  "scale": 1.0,
- "characteristics": 28,
- "dimensions": 43,
+ "characteristics": 31,
+ "dimensions": 42,
  "features": [
   "F001 through_hole {'diameter': 30.0, 'depth': 28.0}",
   "F002 blind_hole {'diameter': 3.3, 'depth': 10.0, 'tap_drill_for_M': 4.0}",
@@ -41,11 +41,11 @@
   "F010 counterbore {'cbore_diameter': 9.5, 'cbore_depth': 5.5, 'diameter': 5.5, 'depth': 22.5, 'through': 1.0}",
   "F011 counterbore {'cbore_diameter': 9.5, 'cbore_depth': 5.5, 'diameter': 5.5, 'depth': 22.5, 'through': 1.0}",
   "F012 counterbore {'cbore_diameter': 9.5, 'cbore_depth': 5.5, 'diameter': 5.5, 'depth': 22.5, 'through': 1.0}",
-  "F013 pocket {'length': 20.217699, 'width': 10.640173, 'depth': 10.0, 'floor_radius': 2.0, 'area': 196.238151}",
-  "F014 pocket {'length': 20.217699, 'width': 10.640173, 'depth': 10.0, 'floor_radius': 2.0, 'area': 196.238151}",
-  "F015 pocket {'length': 40.686786, 'width': 26.433542, 'depth': 10.0, 'floor_radius': 2.0, 'area': 772.124906}",
-  "F016 pocket {'length': 40.686786, 'width': 26.433542, 'depth': 10.0, 'floor_radius': 2.0, 'area': 772.124906}",
-  "F017 pocket {'length': 40.686786, 'width': 26.433542, 'depth': 10.0, 'floor_radius': 2.0, 'area': 772.124906}",
+  "F013 pocket {'length': 20.217699, 'width': 10.640173, 'depth': 10.0, 'irregular': 1.0, 'floor_radius': 2.0, 'area': 196.238151, 'floor_thickness': 6.0}",
+  "F014 pocket {'length': 20.217699, 'width': 10.640173, 'depth': 10.0, 'irregular': 1.0, 'floor_radius': 2.0, 'area': 196.238151, 'floor_thickness': 6.0}",
+  "F015 pocket {'length': 40.686786, 'width': 26.433542, 'depth': 10.0, 'irregular': 1.0, 'floor_radius': 2.0, 'area': 772.124906, 'floor_thickness': 6.0}",
+  "F016 pocket {'length': 40.686786, 'width': 26.433542, 'depth': 10.0, 'irregular': 1.0, 'floor_radius': 2.0, 'area': 772.124906, 'floor_thickness': 6.0}",
+  "F017 pocket {'length': 40.686786, 'width': 26.433542, 'depth': 10.0, 'irregular': 1.0, 'floor_radius': 2.0, 'area': 772.124906, 'floor_thickness': 6.0}",
   "F018 chamfer {'width': 1.0, 'length': 149.946657, 'angle': 45.0, 'leg_a': 1.0, 'leg_b': 1.0, 'face_width': 1.414214, 'nx': 0.018856, 'ny': -0.706855, 'nz': -0.707107}",
   "F019 chamfer {'width': 1.0, 'length': 149.946657, 'angle': 45.0, 'leg_a': 1.0, 'leg_b': 1.0, 'face_width': 1.414214, 'nx': 0.018856, 'ny': 0.706855, 'nz': -0.707107}",
   "F020 chamfer {'width': 1.0, 'radial': 1.0, 'angle': 45.0, 'length': 223.053078, 'diameter': 72.0, 'concave': 0.0, 'nx': -0.707107, 'ny': -0.0, 'nz': -0.707107}",
@@ -79,30 +79,33 @@
   "C002 None Overall size Y 72.00 72.0 mm",
   "C003 None Overall size Z 28.00 28.0 mm",
   "C004 F001 F001 hole dia 30.00 [Reducer pilot bore dia H7] 30.0 mm",
-  "C005 F002 F002..F005 4X thread M4x0.7-6H depth 8 4.0 mm",
-  "C006 F002 F002..F005 4X hole depth 10.0 mm",
-  "C007 F002 F002..F005 4X blind hole true position dia 0.8 | A | B | C on PCD 60 BASIC, 4X 90 deg BASIC (pattern centre BASIC from the DRF) 0.0 mm",
-  "C008 F006 F006 hole dia 38.00 38.0 mm",
-  "C009 F006 F006 counterbore dia [Bearing seat dia (6204) H7] 47.0 mm",
-  "C010 F006 F006 counterbore depth [Bearing seat depth] 15.0 mm",
-  "C011 F006 F006 counterbore true position dia 0.8 | A | B | C 0.0 mm",
-  "C012 F007 F007..F012 6X hole dia 5.50 5.5 mm",
-  "C013 F007 F007..F012 6X counterbore dia 9.5 mm",
-  "C014 F007 F007..F012 6X counterbore depth 5.5 mm",
-  "C015 F007 F007..F012 6X counterbore true position dia 0.5 | A | B | C on PCD 44 BASIC, 6X 60 deg BASIC (pattern centre BASIC from the DRF) 0.0 mm",
-  "C016 F013 F013..F014 2X pocket width 10.64 mm",
-  "C017 F013 F013..F014 2X pocket length 20.22 mm",
+  "C005 F001 F001 through hole position Y 36.00 from the Y min face 36.0 mm",
+  "C006 F002 F002..F005 4X thread M4x0.7-6H depth 8 4.0 mm",
+  "C007 F002 F002..F005 4X hole depth 10.0 mm",
+  "C008 F002 F002..F005 4X blind hole bolt circle PCD 60 on the F006 axis 60.0 mm",
+  "C009 F006 F006 hole dia 38.00 38.0 mm",
+  "C010 F006 F006 counterbore dia [Bearing seat dia (6204) H7] 47.0 mm",
+  "C011 F006 F006 counterbore depth [Bearing seat depth] 15.0 mm",
+  "C012 F006 F006 counterbore position X 36.00 from the X min face 36.0 mm",
+  "C013 F006 F006 counterbore position Y 36.00 from the Y min face 36.0 mm",
+  "C014 F007 F007..F012 6X hole dia 5.50 5.5 mm",
+  "C015 F007 F007..F012 6X counterbore dia 9.5 mm",
+  "C016 F007 F007..F012 6X counterbore depth 5.5 mm",
+  "C017 F007 F007..F012 6X counterbore bolt circle PCD 44 on the F001 axis [M5 counterbore bolt circle PCD] 44.0 mm",
   "C018 F013 F013..F014 2X pocket depth 10.0 mm",
-  "C019 F013 F013..F014 2X pocket true position 0.5 | A | B | C on 2X 61.87 X pitch BASIC (pattern centre BASIC from the DRF) 0.0 mm",
-  "C020 F015 F015..F017 3X pocket width 26.43 mm",
-  "C021 F015 F015..F017 3X pocket length 40.69 mm",
-  "C022 F015 F015..F017 3X pocket depth 10.0 mm",
-  "C023 F015 F015..F017 3X pocket true position 0.5 | A | B | C 0.0 mm",
-  "C024 F018 4X chamfers untoleranced, per general note (typ 1) 1.0 mm",
-  "C025 F022 19X fillets / radii untoleranced, per general note (typ 3) 3.0 mm",
+  "C019 F013 F013..F014 2X pocket outline profile 0.5 (to the model) 0.0 mm",
+  "C020 F015 F015..F017 3X pocket depth 10.0 mm",
+  "C021 F015 F015..F017 3X pocket outline profile 0.5 (to the model) 0.0 mm",
+  "C022 F018 4X chamfers untoleranced, per general note (1) 1.0 mm",
+  "C023 F022 15X fillets / radii untoleranced, per general note (3) 3.0 mm",
+  "C024 F025 2X fillets / radii untoleranced, per general note (1.5) 1.5 mm",
+  "C025 F024 2X fillets / radii untoleranced, per general note (2.5) 2.5 mm",
   "C026 F006 F006-F001 centre distance 150.00 [Bore-to-pilot centre distance] 150.0 mm",
-  "C027 F007 F007..F012 6X counterbore PCD 44.00 [M5 counterbore bolt circle PCD] 44.0 mm",
-  "C028 None Pocket floor thickness 6 6.0 mm"
+  "C027 F013 F013 pocket floor thickness 6.00 [Pocket floor thickness] 6.0 mm",
+  "C028 F014 F014 pocket floor thickness 6.00 [Pocket floor thickness] 6.0 mm",
+  "C029 F015 F015 pocket floor thickness 6.00 [Pocket floor thickness] 6.0 mm",
+  "C030 F016 F016 pocket floor thickness 6.00 [Pocket floor thickness] 6.0 mm",
+  "C031 F017 F017 pocket floor thickness 6.00 [Pocket floor thickness] 6.0 mm"
  ],
  "bindings": [
   {
@@ -112,28 +115,22 @@
    "text": "28"
   },
   {
-   "characteristic": "C005",
-   "balloon": 6,
-   "view": "top",
-   "text": "4X M4X0.7-6H \u21a78 \u00d83.3 \u21a710 EQ SP ON \u00d860 PCD"
-  },
-  {
    "characteristic": "C006",
-   "balloon": 7,
+   "balloon": 8,
    "view": "top",
    "text": "4X M4X0.7-6H \u21a78 \u00d83.3 \u21a710 EQ SP ON \u00d860 PCD"
   },
   {
-   "characteristic": "C012",
-   "balloon": 11,
+   "characteristic": "C007",
+   "balloon": 9,
    "view": "top",
-   "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD"
+   "text": "4X M4X0.7-6H \u21a78 \u00d83.3 \u21a710 EQ SP ON \u00d860 PCD"
   },
   {
-   "characteristic": "C013",
-   "balloon": 13,
+   "characteristic": "C008",
+   "balloon": 10,
    "view": "top",
-   "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD"
+   "text": "4X M4X0.7-6H \u21a78 \u00d83.3 \u21a710 EQ SP ON \u00d860 PCD"
   },
   {
    "characteristic": "C014",
@@ -142,22 +139,28 @@
    "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD"
   },
   {
-   "characteristic": "C027",
+   "characteristic": "C015",
    "balloon": 14,
    "view": "top",
    "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD"
   },
   {
-   "characteristic": "C004",
-   "balloon": 18,
+   "characteristic": "C016",
+   "balloon": 13,
    "view": "top",
-   "text": "\u00d830 H7 (+0.021/0) THRU"
+   "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD"
   },
   {
-   "characteristic": "C008",
+   "characteristic": "C017",
    "balloon": 15,
    "view": "top",
-   "text": "\u00d838 THRU \u2334 \u00d847 H7 (+0.025/0) \u21a715 +0.05/0"
+   "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 19,
+   "view": "top",
+   "text": "\u00d830 H7 (+0.021/0) THRU"
   },
   {
    "characteristic": "C009",
@@ -172,106 +175,124 @@
    "text": "\u00d838 THRU \u2334 \u00d847 H7 (+0.025/0) \u21a715 +0.05/0"
   },
   {
-   "characteristic": "C016",
-   "balloon": 20,
+   "characteristic": "C011",
+   "balloon": 18,
    "view": "top",
-   "text": "2X 20.22 X 10.64 POCKET \u21a710"
-  },
-  {
-   "characteristic": "C017",
-   "balloon": 19,
-   "view": "top",
-   "text": "2X 20.22 X 10.64 POCKET \u21a710"
+   "text": "\u00d838 THRU \u2334 \u00d847 H7 (+0.025/0) \u21a715 +0.05/0"
   },
   {
    "characteristic": "C018",
-   "balloon": 21,
+   "balloon": 20,
    "view": "top",
-   "text": "2X 20.22 X 10.64 POCKET \u21a710"
+   "text": "2X (20.2) X (10.6) POCKET \u21a710"
   },
   {
    "characteristic": "C020",
-   "balloon": 9,
+   "balloon": 11,
    "view": "top",
-   "text": "3X 40.69 X 26.43 POCKET \u21a710"
+   "text": "3X (40.7) X (26.4) POCKET \u21a710"
   },
   {
-   "characteristic": "C021",
-   "balloon": 8,
+   "characteristic": "C012",
+   "balloon": 3,
    "view": "top",
-   "text": "3X 40.69 X 26.43 POCKET \u21a710"
+   "text": "36"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 4,
+   "view": "top",
+   "text": "36"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 5,
+   "view": "top",
+   "text": "36"
   },
   {
    "characteristic": "C022",
-   "balloon": 10,
-   "view": "top",
-   "text": "3X 40.69 X 26.43 POCKET \u21a710"
+   "balloon": 21,
+   "view": "notes",
+   "text": "ALL CHAMFERS SHOWN 1 X 45\u00b0 UNLESS OTHERWISE SPECIFIED"
   },
   {
    "characteristic": "C024",
    "balloon": 22,
    "view": "notes",
-   "text": "ALL CHAMFERS SHOWN 1 X 45\u00b0 UNLESS OTHERWISE SPECIFIED"
+   "text": "2X FILLET R1.5"
   },
   {
    "characteristic": "C025",
    "balloon": 23,
    "view": "notes",
+   "text": "2X FILLET R2.5"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 24,
+   "view": "notes",
    "text": "15X FILLET R3"
   },
   {
    "characteristic": "C001",
-   "balloon": 5,
+   "balloon": 7,
    "view": "top",
    "text": "218"
   },
   {
    "characteristic": "C002",
-   "balloon": 3,
+   "balloon": 2,
    "view": "top",
    "text": "72"
   },
   {
    "characteristic": "C026",
-   "balloon": 4,
+   "balloon": 6,
    "view": "top",
    "text": "150 \u00b10.02"
   },
   {
-   "characteristic": "C028",
-   "balloon": 2,
-   "view": "front",
-   "text": "6"
-  },
-  {
-   "characteristic": "C007",
-   "balloon": 24,
-   "view": "notes",
-   "text": "4X BLIND HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
-  },
-  {
-   "characteristic": "C011",
+   "characteristic": "C019",
    "balloon": 25,
    "view": "notes",
-   "text": "COUNTERBORE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+   "text": "2X POCKET OUTLINE PROFILE 0.5 (TO THE MODEL)"
   },
   {
-   "characteristic": "C015",
+   "characteristic": "C021",
    "balloon": 26,
    "view": "notes",
-   "text": "6X COUNTERBORE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+   "text": "3X POCKET OUTLINE PROFILE 0.5 (TO THE MODEL)"
   },
   {
-   "characteristic": "C019",
+   "characteristic": "C027",
    "balloon": 27,
    "view": "notes",
-   "text": "2X POCKET: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+   "text": "5X POCKET FLOOR THICKNESS 6.00 \u00b10.1 [POCKET FLOOR THICKNESS]"
   },
   {
-   "characteristic": "C023",
+   "characteristic": "C028",
    "balloon": 28,
    "view": "notes",
-   "text": "3X POCKET: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+   "text": "5X POCKET FLOOR THICKNESS 6.00 \u00b10.1 [POCKET FLOOR THICKNESS]"
+  },
+  {
+   "characteristic": "C029",
+   "balloon": 29,
+   "view": "notes",
+   "text": "5X POCKET FLOOR THICKNESS 6.00 \u00b10.1 [POCKET FLOOR THICKNESS]"
+  },
+  {
+   "characteristic": "C030",
+   "balloon": 30,
+   "view": "notes",
+   "text": "5X POCKET FLOOR THICKNESS 6.00 \u00b10.1 [POCKET FLOOR THICKNESS]"
+  },
+  {
+   "characteristic": "C031",
+   "balloon": 31,
+   "view": "notes",
+   "text": "5X POCKET FLOOR THICKNESS 6.00 \u00b10.1 [POCKET FLOOR THICKNESS]"
   }
  ],
  "datums": [
@@ -288,13 +309,6 @@
    "feature": "F001",
    "source": "draft",
    "note": "functional bore dia 30"
-  },
-  {
-   "letter": "C",
-   "kind": "plane",
-   "feature": null,
-   "source": "draft",
-   "note": "part edge (envelope X min), assumed"
   }
  ]
 }
