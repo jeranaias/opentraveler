@@ -1,7 +1,7 @@
 {
   "part_number": "OT-1008",
   "revision": "A",
-  "description": "Welded clevis bracket, base, upright and two gussets",
+  "description": "Welded clevis bracket, base, two lugs and two gussets",
   "material": "S355JR / ASTM A572 Gr 50 plate",
   "stock": "plate 10 mm and 8 mm, laser cut",
   "quantity": 12,
@@ -25,16 +25,16 @@
       "critical": true
     },
     {
-      "feature": "Upright perpendicularity to base",
+      "feature": "Pin bore axis parallelism to base",
       "nominal": 0.0,
-      "plus": 0.3,
+      "plus": 0.2,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
-      "note": "perpendicularity 0.3"
+      "note": "parallelism 0.2 to datum A"
     },
     {
-      "feature": "Fillet weld leg, upright to base",
+      "feature": "Fillet weld leg, lugs to base",
       "nominal": 6.0,
       "plus": 1.0,
       "minus": 0.0,
@@ -53,8 +53,9 @@
     }
   ],
   "notes": [
+    "Datum A = base bottom face",
     "Weld per ISO 5817 class C",
-    "Machine pin bore after welding and stress relief"
+    "Line-bore the pin bore through both lugs after welding and stress relief"
   ],
   "step": "out/welded_bracket.step",
   "image": "img/welded_bracket.png"
