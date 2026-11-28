@@ -11,12 +11,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest  # noqa: E402
 
-from mfgr.carbon.mapping import STOCK_FLAG, CarbonMapping, OutsideProcess, approval_record  # noqa: E402
+from mfgr.carbon import mapping as carbon_mapping  # noqa: E402
+from mfgr.carbon.mapping import DRAWING_FLAG, STOCK_FLAG, CarbonMapping, OutsideProcess, approval_record  # noqa: E402
 from mfgr.carbon.queue import ReleaseQueue, release_via_queue  # noqa: E402
 from mfgr.carbon.release import release  # noqa: E402
-from mfgr.model import DraftStatus  # noqa: E402
 from testbench.carbon_mock.app import MockConfig  # noqa: E402
-from testbench.carbon_mock.fixtures import draft, shop  # noqa: E402
+from testbench.carbon_mock.fixtures import draft, shop, signed  # noqa: E402
 from testbench.carbon_mock.harness import fast_backend  # noqa: E402
 from testbench.carbon_mock.server import serve  # noqa: E402
 
@@ -93,7 +93,8 @@ def test_stock_line_osp_terms_and_approval_record(srv, q):
         assert (osp["operationSupplierProcessId"], osp["operationLeadTime"], osp["operationMinimumCost"],
                 osp["operationUnitCost"]) == (mapping.outside["wc_anod"].supplier_process_id, 7, 50, 4.5)
         rec = _ops(srv, mm["id"])[0]["customFields"]["mfgr"]["release"]
-        assert rec["approval"] == approval_record(d) and rec["flags"] == []
+        # the fixture's drawing has no sheet on disk to review: held back, and flagged as such
+        assert rec["approval"] == approval_record(d) and [f[:len(DRAWING_FLAG)] for f in rec["flags"]] == [DRAWING_FLAG]
         assert rec["mapping"]["material"] == "TB-AL6061-PLATE"
         assert not [w for w in r.warnings if w.startswith(STOCK_FLAG) or "outside processing" in w]
 
@@ -138,14 +139,48 @@ def _with_files(d, tmp_path: Path, pdf: bytes = b"%PDF-1.7 drawing"):
     (tmp_path / "d.pdf").write_bytes(pdf)
     (tmp_path / "d.dxf").write_bytes(b"0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n")
     (tmp_path / "p.step").write_bytes(b"ISO-10303-21;\nEND-ISO-10303-21;\n")
-    return d.model_copy(update={
-        "status": DraftStatus.approved, "approved_by": "j.engineer",  # release() takes approved drafts only
+    return signed(d.model_copy(update={  # new file paths are new content: signed again
         "drawing": d.drawing.model_copy(update={"pdf_path": str(tmp_path / "d.pdf"),
                                                 "dxf_path": str(tmp_path / "d.dxf")}),
-        "part": d.part.model_copy(update={"step_path": str(tmp_path / "p.step")})})
+        "part": d.part.model_copy(update={"step_path": str(tmp_path / "p.step")})}), by="J. Engineer")
 
 
-def test_documents_attach_over_presigned_urls(srv, q, tmp_path):
+@pytest.fixture
+def reviewed(monkeypatch):
+    """The drawing passed review (the checker itself is tested in tests/test_drawing_lint*)."""
+    monkeypatch.setattr(carbon_mapping, "drawing_review", lambda d: (True, "drawing checker passed"))
+
+
+def test_unreviewed_drawing_is_not_attached_and_is_flagged(srv, q, tmp_path):
+    d = _with_files(draft("TP-2009"), tmp_path / "files")  # PDF/DXF on disk, sheet never reviewed
+    with fast_backend(srv, mapping=CarbonMapping()) as be:
+        r = release_via_queue(q, be, d, shop())
+        assert r.ok, (r.error, r.readback_diff)
+        co = srv.state.company(srv.company)
+        names = sorted(k.rsplit("/", 1)[1] for k in co.files if f"/parts/{r.carbon_item_id}/" in k)
+        assert names == ["TP-2009_revA_model.step"] and be.uploads == 1
+    held = [w for w in r.warnings if w.startswith(DRAWING_FLAG)]
+    assert len(held) == 1 and "not attached" in held[0] and "has not passed review" in held[0]
+
+
+def test_drawing_flag_must_match_the_review(srv, q, tmp_path, monkeypatch):
+    """Read-back consistency: a release flagged 'not attached' is a difference once the drawing passes."""
+    from mfgr.carbon.release import diff
+
+    d = _with_files(draft("TP-2010"), tmp_path / "files")
+    with fast_backend(srv, mapping=CarbonMapping()) as be:
+        r = release_via_queue(q, be, d, shop())
+        assert r.ok
+        rb = be.read_back(r.carbon_item_id)
+        wc_map = q.steps(q.latest_for_draft(d.id).release_id)[0]["output"]
+        assert not any("drawing" in x for x in diff(d, rb, wc_map, shop()))
+        monkeypatch.setattr(carbon_mapping, "drawing_review", lambda d: (True, "passed"))
+        assert any("drawing passed review" in x for x in diff(d, rb, wc_map, shop()))
+        r2 = release_via_queue(q, be, d, shop())  # so the next release makes a new version that attaches it
+        assert r2.ok and not q.latest_for_draft(d.id).unchanged and be.uploads == 3
+
+
+def test_documents_attach_over_presigned_urls(srv, q, tmp_path, reviewed):
     d = _with_files(draft("TP-2007"), tmp_path / "files")
     with fast_backend(srv, mapping=CarbonMapping()) as be:
         r = release_via_queue(q, be, d, shop())
@@ -170,7 +205,7 @@ def test_documents_attach_over_presigned_urls(srv, q, tmp_path):
         assert be.uploads == 4 and co.blobs[key] == b"%PDF-1.7 drawing, rev 2 of the sheet"
 
 
-def test_upload_never_sends_the_api_key(srv, tmp_path):
+def test_upload_never_sends_the_api_key(srv, tmp_path, reviewed):
     seen: list[dict] = []
     d = _with_files(draft("TP-2008"), tmp_path / "f")
     with fast_backend(srv, mapping=CarbonMapping()) as be:

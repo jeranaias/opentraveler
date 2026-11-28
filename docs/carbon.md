@@ -3,6 +3,38 @@
 A release writes an approved draft into Carbon ERP and reads it back. It succeeds only
 if the read-back diff is empty.
 
+**A real approval is required, on every backend.** `mfgr.model.approval_problems` is checked
+by `mfgr.carbon.release`, the durable queue and the API's local release before anything is
+written. The draft must carry:
+- a named approver, a person and not a script or a path (`testbench/release_hero.py` is
+  refused);
+- an approval time;
+- the signed content hash (`approval_sha256`), which `Service.approve` sets and which must still
+  match the draft. Any edit after approval needs a new approval.
+
+Scripts approve through the same `Service.approve` flow as the web review, with flags, reasons
+and confirmations. `testbench/release_hero.py` uses a named test approver (`OT_TEST_APPROVER`,
+default "Test Approver"). It accepts flagged lines only with `--accept-flags "<reason>"`, and
+records each one under that name.
+
+**Overhead.** A work center's `overheadRate` comes from the shop config
+(`physics.overhead_rate_per_hr`, a shop CSV column). It is used when a work center is created
+and compared, never written, when one exists.
+
+If the shop's labor and machine rates are fully burdened, set `rates_include_overhead: true` in
+the shop config. The overhead then counts as mapped: there is no warning, and work centers a
+release creates get `overheadRate` 0. A Carbon work center that adds its own overhead on top
+still gets a warning.
+
+If the config gives neither, every release warns: "overhead unmapped ... Carbon's costs for it
+carry no overhead". The demo shop gives neither. Its machine rates leave out plant overhead
+(`mfgr/routing/shop.py`), so it keeps the warning.
+
+**Stock mapping on the test instance.** `testbench/carbon/mapping.test-instance.json` maps
+the demo shop's AL6061-T6 to the Material item `AL6061-T6-PLATE`, counted in kg.
+`testbench/carbon/seed_test_material.py` creates that item. `release_hero.py` uses the file
+unless `MFGR_CARBON_MAPPING` is set, and `--dry-run` shows the stock line it would write.
+
 ## Backends
 
 | Backend | Who it is for | Path |
@@ -52,7 +84,17 @@ the mapping overrides them.
 custom fields. These go into `customFields.mfgr.release` on the first operation of the
 Draft version, and are read back and compared like DbBackend's record on the make method.
 
-**Documents.** The drawing PDF/DXF and the STEP are attached as item files over the API:
+**Documents.** The STEP is always attached. The drawing PDF/DXF are attached only when the
+drawing passed review (`mfgr.carbon.mapping.drawing_review`):
+- the generator's own checks passed, and
+- the drawing checker (`mfgr.drawing_lint`) finds 0 critical, 0 major and at most 2 minor
+  problems on the sheet.
+
+Otherwise the release carries a `drawing:` flag that says why, and the read-back diff checks
+that the flag agrees with the review. When the material is not mapped to a Carbon Material
+item, there is no stock line, and a `stock line:` flag names the material and the stock size.
+
+They are attached as item files over the API:
 1. `items/createItemDocumentUploadUrl {itemId, name}` returns a presigned upload URL. Carbon
    signs it with upsert, in the company bucket under `<companyId>/parts/<itemId>/<name>`,
    which is what the item Files tab shows.

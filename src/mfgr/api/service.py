@@ -37,7 +37,7 @@ from mfgr.api.auth import Identity
 from mfgr.api.carbon import CarbonConfig, basic_release, make_backend, release_fn
 from mfgr.api.store import ACTING_AUTH, FrozenDraft, NotFound, Store, content_hash, now
 from mfgr.carbon.base import CarbonBackend
-from mfgr.model import Confidence, Draft, DraftStatus, PartInput, ReleaseResult
+from mfgr.model import Confidence, Draft, DraftStatus, PartInput, ReleaseResult, approver_problem
 
 ENGINEER_CONFIRMED = "engineer confirmed"
 #: audit actions that make someone an author of a draft revision (G047)
@@ -196,7 +196,7 @@ class Service:
         if d.status == DraftStatus.approved or (d.status == DraftStatus.failed and d.approved_by):
             self.store.audit(d.id, actor, "approval_revoked", "approved_by", d.approved_by, None)
             self.store.clear_approval(d.id)
-            d = d.model_copy(update={"approved_by": None, "approved_at": None})
+            d = d.model_copy(update={"approved_by": None, "approved_at": None, "approval_sha256": None})
         return d.model_copy(update={"status": DraftStatus.in_review})
 
     def _copy_files(self, src_id: str, dst_id: str) -> None:
@@ -445,6 +445,8 @@ class Service:
         user = _name(actor).strip()
         if not user:
             raise Invalid("approval needs the approver's name")
+        if approver_problem(user):
+            raise Invalid(approver_problem(user))
         items = normalize_accept(accept)
         shared = clean_reason(reason)
         if self.independent_approval:
@@ -495,6 +497,7 @@ class Service:
                                  at=at, reason=a["reason"])
             d = d.model_copy(update={"status": DraftStatus.approved, "approved_by": user, "approved_at": at})
             sha = content_hash(d)
+            d = d.model_copy(update={"approval_sha256": sha})  # the signature travels with the draft
             self.store.record_approval(d.id, user, at, sha, accepted)
             self.store.audit(d.id, user, "approve", "status", "in_review", "approved", at=at,
                              reason=shared)
@@ -525,6 +528,9 @@ class Service:
         """Background task: push the approved draft into Carbon."""
         job = self.store.get_job(job_id)
         d = self.store.get_draft(job["draft_id"])
+        appr = self.store.get_approval(d.id)
+        if not d.approval_sha256 and appr and appr["content_sha256"] == content_hash(d):
+            d = d.model_copy(update={"approval_sha256": appr["content_sha256"]})  # approved before the field
         self.store.set_job(job_id, "running")
         try:
             backend = self.backend_factory(self.carbon)

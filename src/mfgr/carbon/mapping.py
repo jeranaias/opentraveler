@@ -147,6 +147,51 @@ def mapping_fingerprint(mapping: CarbonMapping, draft: Draft, shop: ShopConfig |
     }
 
 
+# ---------------------------------------------------------------- overhead
+
+def shop_overhead(wc) -> float | None:
+    """The work center's plant overhead rate per hour from the shop config
+    (``physics.overhead_rate_per_hr``, from the shop CSV), or None when the shop did not give
+    one. A routing default is never sent to Carbon as the shop's overhead."""
+    v = (wc.physics or {}).get("overhead_rate_per_hr")
+    try:
+        return None if v is None else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def rates_include_overhead(shop) -> bool:
+    """The shop config says its labor and machine rates are fully burdened (plant overhead
+    included), so the overhead is mapped as 0 and needs no separate rate."""
+    return bool(getattr(shop, "rates_include_overhead", False))
+
+
+def overhead_warning(wc, carbon_rate, burdened: bool = False) -> str | None:
+    """A release warning about the work center's overhead, or None when it is mapped and agrees.
+    ``burdened``: the shop config says its rates include overhead. Carbon's own rate is never
+    changed."""
+    ours = shop_overhead(wc)
+    try:
+        have = None if carbon_rate is None else float(carbon_rate)
+    except (TypeError, ValueError):
+        have = None
+    if ours is None and burdened:
+        if have:
+            return (f"work center {wc.id}: Carbon adds overheadRate {have!r} on top of our rates, which the "
+                    "shop config says already include overhead; Carbon kept")
+        return None
+    if ours is None:
+        if not have:
+            return (f"work center {wc.id}: overhead unmapped (no overhead_rate_per_hr in our shop config, "
+                    "overheadRate is 0 in Carbon); Carbon's costs for it carry no overhead. Give the rate, "
+                    "or set rates_include_overhead if the shop's rates are fully burdened")
+        return None  # Carbon's admin set one; ours has none to compare
+    if have is None or abs(have - ours) > 0.005:
+        return (f"work center {wc.id}: overheadRate is {have!r} in Carbon, {ours!r} in our shop config; "
+                "Carbon kept")
+    return None
+
+
 # ---------------------------------------------------------------- approval record
 
 def content_hash(draft: Draft) -> str:
@@ -166,15 +211,65 @@ def content_hash(draft: Draft) -> str:
 def approval_record(draft: Draft) -> dict:
     """Who approved which content, written onto the Carbon make-method version."""
     return {"draft_id": draft.id, "approved_by": draft.approved_by, "approved_at": draft.approved_at,
-            "content_hash": content_hash(draft)}
+            "content_hash": content_hash(draft), "signed_sha256": draft.approval_sha256}
 
 
-def document_names(draft: Draft) -> dict[str, str]:
-    """Published file name -> local path, for the files that exist (drawing PDF/DXF, STEP)."""
+DRAWING_FLAG = "drawing:"  # the flag a release carries when the drawing is not attached
+
+_REVIEWS: dict[tuple, tuple[bool, str]] = {}
+
+
+def drawing_review(draft: Draft) -> tuple[bool, str]:
+    """(passed, why) for the drawing sheet. It passes only when the generator's own checks
+    passed (``drawing.confidence.ready``) and the drawing checker (``mfgr.drawing_lint``)
+    finds 0 critical, 0 major and at most 2 minor problems on the SVG. No SVG on this
+    machine, or no checker, is not a pass."""
+    d = draft.drawing
+    if not d.confidence.ready:
+        why = "; ".join(d.confidence.reasons[:2]) or "not marked ready"
+        return False, f"the drawing generator's checks did not pass ({why})"
+    svg = Path(d.svg_path) if d.svg_path else None
+    if svg is None or not svg.is_file():
+        return False, "no drawing SVG on this machine to review"
+    try:
+        from mfgr.drawing_lint import lint, verdict
+    except ImportError:  # pragma: no cover - the checker ships with the package
+        return False, "drawing checker not available"
+    st = svg.stat()
+    key = (str(svg.resolve()), st.st_mtime_ns, st.st_size,
+           hashlib.sha256(json.dumps([d.model_dump(mode="json"), draft.inspection.model_dump(mode="json"),
+                                      draft.geometry.model_dump(mode="json")], sort_keys=True).encode()).hexdigest())
+    if key not in _REVIEWS:
+        try:
+            ok, n = verdict(lint(str(svg), plan=draft.inspection, drawing=d, geometry=draft.geometry))
+        except Exception as e:  # noqa: BLE001 - an unreadable sheet is not a pass
+            _REVIEWS[key] = (False, f"drawing checker could not read the sheet ({type(e).__name__}: {e})")
+        else:
+            found = f"{n['critical']} critical, {n['major']} major, {n['minor']} minor"
+            _REVIEWS[key] = (ok, f"drawing checker {'passed' if ok else 'failed'}: {found}")
+    return _REVIEWS[key]
+
+
+def drawing_flags(draft: Draft) -> list[str]:
+    """The release flag when the drawing PDF/DXF are held back (empty when they go to Carbon)."""
+    ok, why = drawing_review(draft)
+    if ok:
+        return []
+    return [f"{DRAWING_FLAG} PDF/DXF not attached, the drawing has not passed review ({why}); "
+            "only the STEP is in Carbon until it does"]
+
+
+def document_names(draft: Draft, drawing_ok: bool | None = None) -> dict[str, str]:
+    """Published file name -> local path, for the files that exist: the STEP, and the drawing
+    PDF/DXF only when the drawing passed review (:func:`drawing_review`)."""
+    if drawing_ok is None:
+        drawing_ok = drawing_review(draft)[0]
     pn, rev = draft.part.part_number, draft.part.revision
     out: dict[str, str] = {}
-    for suffix, path in (("drawing.pdf", draft.drawing.pdf_path), ("drawing.dxf", draft.drawing.dxf_path),
-                         ("model.step", draft.part.step_path)):
+    files = [("model.step", draft.part.step_path)]
+    if drawing_ok:
+        files = [("drawing.pdf", draft.drawing.pdf_path), ("drawing.dxf", draft.drawing.dxf_path), *files]
+    for suffix, path in files:
         if path and Path(path).is_file():
             out[f"{pn}_rev{rev}_{suffix}".replace("/", "-")] = path
     return out

@@ -298,3 +298,17 @@ Lessons from the bring-up (the scripts now handle these):
 - A disk-full episode left zero-byte files in uv's Python install and cache. If
   jtest.sh fails with "Exec format error" or "invalid wheel", run
   `uv python install --reinstall 3.12` and `uv cache clean`.
+
+## Test records and cleanup
+
+Our tests create these records in the test company, and only these:
+- the test shop: work centers tagged `customFields.mfgr.id` = `T-*`, and processes tagged `T-P-*`;
+- test parts `TB-<RUN>-...`, the stock item `TB-AL6061-PLATE`, and the supplier `TB Anodizer`.
+
+`tests/test_carbon_db_release.py` removes its own run's parts on teardown. It then removes
+the test shop, unless parts from other runs still exist. Set `MFGR_CARBON_KEEP_TEST_RECORDS=1`
+to keep them for inspection.
+
+`testbench/carbon/cleanup_test_records.py` lists what is left, without deleting anything. Add
+`--delete` to remove it all in one transaction. It refuses to delete if any other item still
+uses a test work center or process. OT-1001 and the shop's real work centers are never touched.

@@ -7,8 +7,8 @@ import math
 import pytest
 
 from mfgr.carbon.mapping import (
-    STOCK_FLAG, CarbonMapping, approval_record, content_hash, load_mapping, mapping_fingerprint, stock_quantity,
-    stock_spec, stock_tag,
+    STOCK_FLAG, CarbonMapping, approval_record, content_hash, drawing_flags, load_mapping, mapping_fingerprint,
+    stock_quantity, stock_spec, stock_tag,
 )
 from mfgr.carbon.release import _extras_diff
 from mfgr.model import StockKind
@@ -68,7 +68,9 @@ def test_content_hash_ignores_paths_and_tracks_content():
 def _rb(draft, **over):
     """A read-back carrying the DB backend's extra keys, consistent with ``draft``."""
     spec, _ = stock_spec(draft, SHOP)
-    rb = {"operations": [], "approval": approval_record(draft), "flags": [],
+    # these drafts have no drawing sheet to review, so a release carries the drawing flag
+    flags = drawing_flags(draft) + list(over.pop("flags", []))
+    rb = {"operations": [], "approval": approval_record(draft), "flags": flags,
           "materials": [{"quantity": 1.0, "mfgr": stock_tag(spec)}], "documents": {}}
     rb.update(over)
     return rb

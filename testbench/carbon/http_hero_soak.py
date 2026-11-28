@@ -32,6 +32,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+# The soak runs against the API mock; the hero's flagged lines are accepted as drafted under
+# the named test approver with this reason, so the soak exercises the release path.
+SOAK_ACCEPT = "HTTP soak on the Carbon API mock: flagged lines accepted as drafted"
+
 FAULTS = {"429": 0.02, "500_before": 0.01, "500_after": 0.01, "503_before": 0.005, "drop_before": 0.005,
           "drop_after": 0.005}
 
@@ -114,12 +118,11 @@ def _mapping(srv, draft, shop):
 
 
 def _bumped(draft, k: int):
-    """The routing change of cycle k: op k's setup + 1 minute (re-approved, new content hash)."""
+    """The routing change of cycle k: op k's setup + 1 minute (approved again by the caller)."""
     ops = sorted(draft.routing.operations, key=lambda o: o.seq)
     i = k % len(ops)
     ops[i] = ops[i].model_copy(update={"setup_min": round(ops[i].setup_min + 1.0, 2)})
-    return draft.model_copy(update={"routing": draft.routing.model_copy(update={"operations": ops}),
-                                    "approved_at": f"2026-11-28T00:{k:02d}:00Z"})
+    return draft.model_copy(update={"routing": draft.routing.model_copy(update={"operations": ops})})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -128,9 +131,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cycles", type=int, default=15, help="(change, identical) pairs after the first release")
     ap.add_argument("--spec", default=str(Path.home() / "mfgr-runs" / "carbon-up" / "out" / "openapi.json"))
     ap.add_argument("--seed", type=int, default=20261128)
+    ap.add_argument("--accept-flags", metavar="REASON", default=SOAK_ACCEPT,
+                    help="reason recorded for flagged lines accepted as drafted (mock soak only)")
     a = ap.parse_args(argv)
 
-    from release_hero import hero_draft
+    from release_hero import approve_via_api, approver_name, hero_draft, provenance
 
     from mfgr.carbon.http_backend import REQUEST_MODELS
     from mfgr.carbon.queue import ReleaseQueue, release_via_queue
@@ -150,10 +155,10 @@ def main(argv: list[str] | None = None) -> int:
     gs.loader.exec_module(gen)
     drift = gen.check(live)
 
-    draft, shop = hero_draft(a.hero, approver="testbench/http_hero_soak.py")
+    # Approved through the API's approve flow by a named test approver, like every revision below.
+    draft, shop = hero_draft(a.hero, approver=approver_name(), accept_reason=a.accept_flags)
     if draft is None:
         return 2
-    draft = draft.model_copy(update={"approved_at": "2026-11-28T00:00:00Z"})
     rng = random.Random(a.seed)
     check = LiveSpecCheck(live)
     out = ROOT / "out" / "http_hero_soak"
@@ -164,10 +169,19 @@ def main(argv: list[str] | None = None) -> int:
         _seed(srv, shop)
         mapping = _mapping(srv, draft, shop)
         q = ReleaseQueue(str(out / "queue.sqlite"))
-        plan = [("new", draft.model_copy(update={"id": "hero-000"}))]
+        approval_db = out / "approval.sqlite"
+
+        def approve(d, rid):
+            ok, left = approve_via_api(d.model_copy(update={"id": rid}), approver_name(), a.accept_flags,
+                                       approval_db)
+            if ok is None:
+                raise SystemExit(f"{rid}: not approved ({len(left or [])} flagged lines open)")
+            return ok
+
+        plan = [("new", approve(draft, "hero-000"))]
         cur = draft
         for k in range(1, a.cycles + 1):
-            cur = _bumped(cur, k).model_copy(update={"id": f"hero-{k:03d}"})
+            cur = approve(_bumped(cur, k), f"hero-{k:03d}")
             plan += [("change", cur), ("identical", cur)]
         srv.faults(rates=FAULTS)
         uploads = 0
@@ -216,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
                   "enterprise entitlement on the community edition (docs/carbon.md)",
         "date": time.strftime("%Y-%m-%d"),
         "part_number": draft.part.part_number, "revision": draft.part.revision,
+        "inputs": {**provenance(a.hero, shop), "approved_by": draft.approved_by,
+                   "flags_accepted_reason": a.accept_flags, "synthetic_history": False},
         "operations": len(draft.routing.operations), "characteristics": len(draft.inspection.characteristics),
         "releases": len(results), "passed": passed,
         "mix": f"1 new + {a.cycles} x (routing change, identical re-release), random HTTP faults",
