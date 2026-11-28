@@ -1,4 +1,4 @@
-"""MCP server for mfg-release. It wraps the REST API; it never touches the database.
+"""MCP server for OpenTraveler. It wraps the REST API; it never touches the database.
 
     python -m mfgr.mcp.server                       # stdio (Claude Desktop / Claude Code)
     python -m mfgr.mcp.server --transport http      # streamable HTTP on :8765/mcp
@@ -33,7 +33,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 DEFAULT_API = "http://localhost:8000"
 
 INSTRUCTIONS = (
-    "mfg-release drafts a routing (operations with times), an inspection plan and a drawing from a "
+    "OpenTraveler drafts a routing (operations with times), an inspection plan and a drawing from a "
     "STEP file, for an engineer to review. Flagged lines need the engineer. Never approve or release "
     "on your own initiative: approval must come from the signed-in human (see whoami) who has "
     "reviewed the draft and asked for it in this conversation, and every accepted flagged line "
@@ -126,7 +126,7 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
     api = client or httpx.Client(base_url=api_url or os.environ.get("MFGR_API_URL", DEFAULT_API),
                                  timeout=60.0)
     ident = identity or IdentitySource()
-    mcp = FastMCP("mfg-release", instructions=INSTRUCTIONS)
+    mcp = FastMCP("OpenTraveler", instructions=INSTRUCTIONS)
 
     def h(ctx: Context | None) -> dict[str, str]:
         return ident.headers(_incoming_headers(ctx))
@@ -236,7 +236,7 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
 
 
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(description="mfg-release MCP server")
+    ap = argparse.ArgumentParser(description="OpenTraveler MCP server: the review API as MCP tools")
     ap.add_argument("--transport", choices=["stdio", "http"], default="stdio")
     ap.add_argument("--api-url", default=os.environ.get("MFGR_API_URL", DEFAULT_API))
     ap.add_argument("--host", default=os.environ.get("MFGR_MCP_HOST", "127.0.0.1"))

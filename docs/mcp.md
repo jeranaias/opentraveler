@@ -42,14 +42,14 @@ that is not approved. Edits to lines are made by the engineer in the review UI.
 ## Claude Code
 
 ```sh
-claude mcp add mfg-release --env MFGR_API_URL=http://localhost:8000 --env MFGR_MCP_USER=j.smith \
-  -- uv run --directory /path/to/mfg-release python -m mfgr.mcp.server
+claude mcp add opentraveler --env MFGR_API_URL=http://localhost:8000 --env MFGR_MCP_USER=j.smith \
+  -- uv run --directory /path/to/opentraveler python -m mfgr.mcp.server
 ```
 
 Or over HTTP, with the server running (`uv run python -m mfgr.mcp.server --transport http --port 8765`):
 
 ```sh
-claude mcp add --transport http mfg-release http://127.0.0.1:8765/mcp
+claude mcp add --transport http opentraveler http://127.0.0.1:8765/mcp
 ```
 
 ## Claude Desktop
@@ -59,9 +59,9 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config):
 ```json
 {
   "mcpServers": {
-    "mfg-release": {
+    "opentraveler": {
       "command": "uv",
-      "args": ["run", "--directory", "/path/to/mfg-release", "python", "-m", "mfgr.mcp.server"],
+      "args": ["run", "--directory", "/path/to/opentraveler", "python", "-m", "mfgr.mcp.server"],
       "env": { "MFGR_API_URL": "http://localhost:8000", "MFGR_MCP_USER": "j.smith" }
     }
   }

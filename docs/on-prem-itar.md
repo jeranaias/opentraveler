@@ -17,8 +17,8 @@ Verified in the code as of round 1:
 Run the container on a network with no route out, then draft and release a part:
 
 ```sh
-docker network create --internal mfgr-isolated
-docker run --rm --network mfgr-isolated -p 127.0.0.1:8000:8000 -v mfgr-data:/data mfg-release:local
+docker network create --internal opentraveler-isolated
+docker run --rm --network opentraveler-isolated -p 127.0.0.1:8000:8000 -v opentraveler-data:/data opentraveler:local
 ```
 
 Upload, draft, approve and release (to the mock). Every step works. Anything that tried to reach the internet would fail loudly.
@@ -30,12 +30,12 @@ The Dockerfile downloads node, npm packages, PyPI wheels and the uv binary at **
 ```sh
 # connected build machine
 docker compose build
-docker save mfg-release:local | gzip > mfg-release.tar.gz
-sha256sum mfg-release.tar.gz > mfg-release.tar.gz.sha256
+docker save opentraveler:local | gzip > opentraveler.tar.gz
+sha256sum opentraveler.tar.gz > opentraveler.tar.gz.sha256
 
 # transfer by your approved media procedure; inside the enclave:
-sha256sum -c mfg-release.tar.gz.sha256
-docker load < mfg-release.tar.gz
+sha256sum -c opentraveler.tar.gz.sha256
+docker load < opentraveler.tar.gz
 docker compose up -d          # no build step: the image is already present
 ```
 
@@ -77,7 +77,7 @@ The **MCP server** (`--profile mcp`) lets an assistant act through the API as th
 
 ## Data at rest
 
-- Everything lives in the `mfgr-data` volume:
+- Everything lives in the `opentraveler-data` volume:
   - the SQLite database (drafts, audit, jobs);
   - the uploaded STEP files;
   - the generated drawings and exports.
@@ -116,7 +116,7 @@ That is panel gap G029. Until it is closed, mark printed and exported documents 
 - [ ] API reachable only through the TLS proxy; the proxy authenticates against the IdP.
 - [ ] Proxy mode on (`MFGR_AUTH_HEADER`, `MFGR_AUTH_PROXY_SECRET`); roles from IdP groups; `/me` shows `mode: proxy`.
 - [ ] Carbon self-hosted inside the boundary (or the mock); no other outbound route.
-- [ ] `mfgr-data` on encrypted storage, backed up, with retention set.
+- [ ] `opentraveler-data` on encrypted storage, backed up, with retention set.
 - [ ] Secrets out of compose files; Carbon key least-privilege.
 - [ ] MCP server not running, or approved.
 - [ ] Container and audit logs to the SIEM.
