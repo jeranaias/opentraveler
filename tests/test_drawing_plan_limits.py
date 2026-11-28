@@ -263,3 +263,18 @@ def test_reviewer_labels_are_engineer_grade(tmp_path, name):
         assert not re.search(r"\b(\w{3,}) \1\b", lab, re.I), lab
         if c.kind in ("profile", "position") and c.nominal == 0:
             assert c.minus == 0 and "+" not in lab and "±" not in lab, lab
+
+
+def test_quad_motor_pattern_by_pcd_and_angle(tmp_path):
+    """The 16 x 19 motor pattern: two opposite pairs round the centre bore, each pair
+    by its PCD (the print's 16 and 19 centre distances) and the angle of its first hole,
+    never a hole's X/Y from a part face."""
+    _, geo, plan = _plan_only("quad_motor_mount", tmp_path)
+    motor = {"F001", "F002", "F003", "F005"}
+    on = [c for c in plan.characteristics if set(c.feature_ids or [c.feature_id]) & motor]
+    assert not [c for c in on if c.kind == "position" and " from " in (c.label or "")], [c.label for c in on]
+    angles = sorted((c.nominal, c.label) for c in on if c.unit == "deg")
+    assert [a for a, _ in angles] == [45.0, 135.0], angles
+    assert all("horizontal centre line" in lab and "PCD" in lab for _, lab in angles), angles
+    pcds = sorted(c.nominal for c in on if c.kind == "position" and c.nominal in (16.0, 19.0))
+    assert pcds == [16.0, 19.0], [c.label for c in on]

@@ -316,6 +316,45 @@ def _hex(pts: list[tuple[float, float]], tol: float = 0.01):
     return None
 
 
+def _rings_on_hub(fs: list[Feature], geo: PartGeometry, ai: int):
+    """(hub, [(pcd, first angle, n, holes)]) when same-size holes sit on two or more
+    circles round one larger bore on their axis, each circle evenly spaced with at
+    least two holes (a 16 x 19 motor pattern: two opposite pairs). None otherwise."""
+    plane = [i for i in range(3) if i != ai]
+    d0 = _p(fs[0], "diameter") or 0.0
+    ids = {f.id for f in fs}
+    pts = {f.id: tuple(_xyz(f.location)[i] for i in plane) for f in fs}
+    for hub in geo.features:
+        if hub.kind not in HOLE_KINDS or hub.id in ids or hub.location is None or _axis_index(hub) != ai \
+                or (_p(hub, "diameter") or 0.0) <= d0:
+            continue
+        c = tuple(_xyz(hub.location)[i] for i in plane)
+        rings: list[list[Feature]] = []
+        for f in sorted(fs, key=lambda f: math.dist(pts[f.id], c)):
+            r = math.dist(pts[f.id], c)
+            if r < 1e-3:
+                break
+            if rings and abs(math.dist(pts[rings[-1][0].id], c) - r) < 0.01:
+                rings[-1].append(f)
+            else:
+                rings.append([f])
+        else:
+            if len(rings) < 2 or any(len(g) < 2 for g in rings):
+                continue
+            groups = []
+            for g in rings:
+                angs = sorted(math.degrees(math.atan2(pts[f.id][1] - c[1], pts[f.id][0] - c[0])) % 360.0
+                              for f in g)
+                steps = [b - a for a, b in zip(angs, angs[1:])] + [angs[0] + 360.0 - angs[-1]]
+                if max(steps) - min(steps) > 0.05:
+                    break
+                pcd = round(_snap(2 * math.dist(pts[g[0].id], c)), NOMINAL_DP)
+                groups.append((pcd, round(angs[0], 2), len(g), sorted(g, key=lambda f: f.id)))
+            else:
+                return hub, groups
+    return None
+
+
 def _split_on_bores(fs: list[Feature], geo: PartGeometry, ai: int):
     """Same-size holes that are several bolt circles (cap screws round two bearing
     bores): each hole goes to the nearest larger parallel bore; every group must be a
@@ -1101,6 +1140,20 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
             centre[plane[0]], centre[plane[1]] = c2
             for i in plane:
                 loc_row(f0, centre, i, f"{name} field centre", ids)
+            return out
+        rings = _rings_on_hub(fs, geo, ai) if grid is None and circ is None and hexf is None else None
+        if rings is not None:
+            # a motor pattern (16 x 19): pairs on two circles round a centre bore. Each
+            # circle is its PCD and the angle of its first hole; the bore places them.
+            hub, groups = rings
+            for pcd, start, n, g in groups:
+                gids = [f.id for f in g]
+                gname = f"{g[0].id}..{g[-1].id} {n}X {_label(f0)}"
+                out.append(_Draft(g[0], "position", f"{gname} on PCD {pcd:g} around {hub.id}", pcd,
+                                  feature_ids=gids, match_kind="pcd", reasons=[reason]))
+                out.append(_Draft(g[0], "angle", f"{gname} on PCD {pcd:g} first hole at {start:g} deg from the "
+                                  f"{ax[plane[0]]} axis, {n}X {360.0 / n:g} deg apart", start, unit="deg",
+                                  default_kind="angle", feature_ids=gids, match_kind="angle", reasons=[reason]))
             return out
     for f in fs:
         for i in plane:
@@ -1895,6 +1948,7 @@ def engineer_label(c: Characteristic, datums: list[Datum], geo: PartGeometry) ->
 
     d = re.sub(r"\bposition ([XYZ]) (-?[\d.]+) from the \1 min face", lambda m: from_face(m).strip(), d)
     d = re.sub(r"\bpitch ([XYZ]) ([\d.]+)", lambda m: f"pitch {float(m.group(2)):g} ({_DIRECTION[m.group(1)]})", d)
+    d = re.sub(r"\bdeg from the [XYZ] axis\b", "deg from the horizontal centre line", d)
     d = d.replace("first of field", "pattern, first hole").replace("field centre", "pattern centre")
     d = re.sub(r"\bon the F\d{2,4} axis\b", "on the bore axis", d)
     d = re.sub(r"\baround F\d{2,4}\b", "around the bore", d)
