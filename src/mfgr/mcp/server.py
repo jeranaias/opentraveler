@@ -61,6 +61,9 @@ def _summary(d: dict) -> dict:
         "part": d["part"],
         "approved_by": d.get("approved_by"),
         "approved_at": d.get("approved_at"),
+        "approval_void": d.get("approval_void"),
+        "drawing_gate": d.get("drawing_gate"),
+        "release_without_drawing": d.get("release_without_drawing", False),
         "questions": d["routing"]["questions"],
         "operations": [{"seq": o["seq"], "work_center_id": o["work_center_id"],
                         "description": o["description"], "setup_min": o["setup_min"],
@@ -198,7 +201,7 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
 
     @mcp.tool()
     def approve_draft(draft_id: str, accept: list[dict] | None = None, reason: str | None = None,
-                      ctx: Context = None) -> dict:
+                      release_without_drawing: bool = False, ctx: Context = None) -> dict:
         """Approve a draft as the signed-in engineer (see whoami), signed with a timestamp.
         A HUMAN MUST CONFIRM: only call this when that engineer has reviewed the draft and
         explicitly told you, in this conversation, to approve it. Never approve on your own,
@@ -208,7 +211,11 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
         Ordinary lines may share `reason`. Lines with confirm_each=true in list_flags (critical
         or print lines, the drawing) need confirm=true and their own reason. The API refuses
         approval while any other line is flagged, a merge is open or a question is open, and
-        needs the approver role."""
+        needs the approver role.
+        The API also refuses while the drawing's own checks fail. When the checks pass but the
+        sheet has not passed the checker gate, set release_without_drawing=true ONLY if the
+        engineer explicitly chose to release without the drawing: the release then carries the
+        STEP only and no drawing."""
         items = []
         for a in accept or []:
             if isinstance(a, str):
@@ -218,7 +225,8 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
             else:
                 raise ToolError("accept items are {ref, reason, confirm}")
         return _summary(_check(api.post(f"/drafts/{draft_id}/approve", headers=h(ctx),
-                                        json={"accept": items, "reason": reason})))
+                                        json={"accept": items, "reason": reason,
+                                              "without_drawing": bool(release_without_drawing)})))
 
     @mcp.tool()
     def release_draft(draft_id: str, ctx: Context = None) -> dict:

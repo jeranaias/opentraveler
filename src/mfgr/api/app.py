@@ -109,6 +109,9 @@ class ApproveBody(BaseModel):
         default_factory=list, description="flagged lines accepted as drafted: refs, or items with "
                                           "their own reason and confirmation")
     reason: str | None = Field(None, description="reason shared by accepted ordinary lines that give none")
+    without_drawing: bool = Field(False, description="release without the drawing: required when the sheet "
+                                                     "has not passed the checker gate; the release then "
+                                                     "carries the STEP only")
 
 
 class UserBody(BaseModel):
@@ -161,20 +164,45 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     # every other route needs an identity in proxy mode (no-op in local mode)
     r = APIRouter(dependencies=[Depends(auth.current_identity)])
 
+    def review_state(d: Draft) -> dict:
+        """Status as it truly stands (an approval whose signature no longer matches the draft or its
+        drawing files is void: back to in review), the drawing gate, and the open decisions, with
+        the drawing counted as one while its checks fail or the checker gate is unmet."""
+        st = svc.approval_state(d)
+        stale = d.status.value == "approved" and st is not None and not st["valid"]
+        status = "in_review" if stale else d.status.value
+        gate = svc.drawing_gate(d)
+        dec = open_decisions(d)
+        open_review = status in ("drafted", "in_review")
+        drawing = 0
+        if open_review and (gate["checks_failed"] or gate["checker"].get("ok") is not True):
+            drawing = 1
+        dec = {**dec, "drawing": drawing, "count": dec["count"] + drawing}
+        return {"status": status, "stale": stale, "gate": gate, "decisions": dec,
+                "without_drawing": bool(st and st["valid"] and st.get("without_drawing"))}
+
     def list_counts(d: Draft) -> dict:
         """Work left on a draft, for the parts list: distinct decisions, flagged lines, questions."""
-        dec = open_decisions(d)
-        return {"decision_count": dec["count"], "flag_count": dec["flagged"],
-                "question_count": len(d.routing.questions)}
+        rs = review_state(d)
+        dec = rs["decisions"]
+        return {"status": rs["status"], "decision_count": dec["count"], "flag_count": dec["flagged"],
+                "question_count": len(d.routing.questions),
+                "drawing_checks_failed": len(rs["gate"]["checks_failed"])}
 
     def view(draft_id: str) -> dict:
         d = svc.store.get_draft(draft_id)
+        rs = review_state(d)
         out = d.model_dump(mode="json")
         out["flags"] = flags(d)
         out["lineage"] = svc.store.draft_meta(draft_id)
         out["approval"] = svc.store.get_approval(draft_id)
         out["merges"] = pending_merges(d)
-        out["decisions"] = open_decisions(d)
+        out["decisions"] = rs["decisions"]
+        out["drawing_gate"] = rs["gate"]
+        out["approval_void"] = svc.approval_void(draft_id, d)
+        out["release_without_drawing"] = rs["without_drawing"]
+        if rs["stale"]:
+            out.update(status="in_review", approved_by=None, approved_at=None, approval=None)
         # separation of duties (G047): who authored this revision, when the policy is on
         out["independent_approval"] = svc.independent_approval
         out["authors"] = sorted(svc.authors(draft_id)) if svc.independent_approval else []
@@ -339,7 +367,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         body = body or ApproveBody()
         who = auth.acting(ident, body.user, "approval", APPROVER)
         accept = [a if isinstance(a, str) else a.model_dump() for a in body.accept]
-        d = svc.approve(draft_id, who, accept, body.reason)
+        d = svc.approve(draft_id, who, accept, body.reason, without_drawing=body.without_drawing)
         return view(d.id)
 
     @r.post("/drafts/{draft_id}/release", status_code=202)

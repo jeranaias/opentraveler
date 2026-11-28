@@ -339,6 +339,7 @@ def draw_sheet(shape, part, geo, plan, path: Path):
 def main() -> int:
     import importlib
 
+    from mfgr.api.service import lint_drawing
     from mfgr.geometry import analyze
     from mfgr.inspection import draft_plan
     from mfgr.drawing import draft_drawing
@@ -416,7 +417,12 @@ def main() -> int:
             t_draw = time.time() - t
             draft = Draft(id=name, part=part, geometry=geo, routing=routing, inspection=plan,
                           drawing=drawing, status=DraftStatus.drafted)
-            (d / "draft.json").write_text(draft.model_dump_json(indent=1), encoding="utf-8")
+            # the checker gate on this sheet, as the API computes it (0 critical, 0 major, <=2 minor)
+            checker = lint_drawing(draft.model_copy(update={"drawing": drawing.model_copy(
+                update={"svg_path": str(d / "drawing.svg")})}))
+            data = json.loads(draft.model_dump_json())
+            data["drawing_checker"] = checker
+            (d / "draft.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
             if name in NO_QTY:
                 # the same part re-drafted with common lot sizes, for answering the lot question
                 red = {}
@@ -441,6 +447,8 @@ def main() -> int:
                 "flagged_chars": sum(not c.confidence.ready for c in plan.characteristics),
                 "ready_chars": sum(c.confidence.ready for c in plan.characteristics),
                 "drawing_ready": drawing.confidence.ready,
+                "drawing_checks_failed": sorted(k for k, v in drawing.checks.items() if not v),
+                "drawing_checker": checker,
                 "questions": len(routing.questions), "views": views, "scale": scale,
                 "glb_kb": round((d / "model.glb").stat().st_size / 1024),
                 "s": {"geometry": round(t_geo, 2), "routing+plan": round(t_plan, 2), "drawing": round(t_draw, 2),

@@ -65,6 +65,13 @@ CREATE TABLE IF NOT EXISTS approvals (
     content_sha256 TEXT NOT NULL,
     accepted TEXT NOT NULL
 );
+-- what else the approver signed: a digest of the drawing files, and whether the release goes
+-- without the drawing (the sheet had not passed the checker gate)
+CREATE TABLE IF NOT EXISTS approval_terms (
+    draft_id TEXT PRIMARY KEY,
+    files_sha256 TEXT NOT NULL,
+    without_drawing INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS submissions (
     id TEXT PRIMARY KEY,
     state TEXT NOT NULL,
@@ -265,6 +272,19 @@ class Store:
     def clear_approval(self, draft_id: str) -> None:
         with self._lock:
             self._db.execute("DELETE FROM approvals WHERE draft_id=?", (draft_id,))
+            self._db.execute("DELETE FROM approval_terms WHERE draft_id=?", (draft_id,))
+
+    def record_approval_terms(self, draft_id: str, files_sha256: str, without_drawing: bool) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT OR REPLACE INTO approval_terms (draft_id, files_sha256, without_drawing) VALUES (?,?,?)",
+                (draft_id, files_sha256, int(bool(without_drawing))))
+
+    def get_approval_terms(self, draft_id: str) -> dict | None:
+        rows = self._q("SELECT files_sha256, without_drawing FROM approval_terms WHERE draft_id=?", (draft_id,))
+        if not rows:
+            return None
+        return {"files_sha256": rows[0]["files_sha256"], "without_drawing": bool(rows[0]["without_drawing"])}
 
     def get_approval(self, draft_id: str) -> dict | None:
         rows = self._q("SELECT * FROM approvals WHERE draft_id=?", (draft_id,))

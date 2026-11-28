@@ -145,14 +145,19 @@ class FakeBackend(CarbonBackend):
         return {"operations": self.ops.get("mm-" + item_id, []), "characteristics": self.chars.get(item_id, [])}
 
 
-def make_client(tmp_path: Path, backend: CarbonBackend | None = None, stages=None):
+def passing_checker(d) -> dict:
+    """The checker gate, as passed: the fake drawing is not a real sheet to lint."""
+    return {"ok": True, "critical": 0, "major": 0, "minor": 0}
+
+
+def make_client(tmp_path: Path, backend: CarbonBackend | None = None, stages=None, checker=passing_checker):
     backend = backend or FakeBackend()
     svc = Service(store=Store(tmp_path / "db.sqlite3"), data_dir=tmp_path / "data",
                   stages=stages or fake_stages(), carbon=CarbonConfig(backend="mock"),
                   backend_factory=lambda cfg: backend,
                   # the Carbon module may ship its own release(); pin the local sequence so the
                   # fake backend's behaviour is what the tests assert
-                  release_impl=basic_release)
+                  release_impl=basic_release, drawing_checker=checker)
     client = TestClient(create_app(svc, web_dist=False))
     return client, svc, backend
 

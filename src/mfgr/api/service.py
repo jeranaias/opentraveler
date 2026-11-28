@@ -25,6 +25,7 @@ Roles (reviewer, approver) are checked by the HTTP layer; see :mod:`mfgr.api.aut
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import re
 import shutil
@@ -113,6 +114,36 @@ def draft_confirmations(d: Draft) -> list[str]:
     return list(getattr(d.routing, "confirmations", []) or []) + list(getattr(d.inspection, "confirmations", []) or [])
 
 
+def lint_drawing(d: Draft) -> dict:
+    """The checker gate on the drawing sheet: zero critical, zero major, at most two minor
+    findings from mfgr.drawing_lint. ``ok`` is None when the sheet could not be checked."""
+    p = Path(d.drawing.svg_path or "")
+    if not d.drawing.svg_path or not p.is_file():
+        return {"ok": None, "error": "no drawing sheet to check"}
+    try:
+        from mfgr.drawing_lint import lint, verdict
+
+        ok, counts = verdict(lint(p, plan=d.inspection, drawing=d.drawing, geometry=d.geometry))
+        return {"ok": ok, **counts}
+    except Exception as e:  # noqa: BLE001 - an unchecked sheet is reported, never passed
+        return {"ok": None, "error": f"{type(e).__name__}: {e}"}
+
+
+def drawing_files_hash(d: Draft) -> str:
+    """Digest of the drawing files on disk (svg, pdf, dxf): the sheet the approver looked at."""
+    h = hashlib.sha256()
+    for p in (d.drawing.svg_path, d.drawing.pdf_path, d.drawing.dxf_path):
+        h.update((Path(p).name if p else "").encode())
+        try:
+            h.update(Path(p).read_bytes() if p else b"")
+        except OSError:
+            h.update(b"<missing>")
+    return h.hexdigest()
+
+
+#: release flag when the approver chose "release without drawing"
+DRAWING_WITHHELD = "drawing: not released; the sheet has not passed the checker gate (STEP only)"
+
 _QUOTED = re.compile(r"'([^']+)'")
 
 
@@ -192,7 +223,10 @@ class Service:
     release_impl: Callable[..., ReleaseResult] | None = None
     #: separation of duties: refuse approval by anyone who authored the revision (G047)
     independent_approval: bool = field(default_factory=independent_approval_from_env)
+    #: drawing(draft) -> {"ok": bool | None, "critical", "major", "minor"}: the checker gate
+    drawing_checker: Callable[[Draft], dict] = lint_drawing
     _lock: threading.RLock = field(default_factory=threading.RLock)
+    _gate_cache: dict = field(default_factory=dict)
 
     def __post_init__(self):
         self.data_dir = Path(self.data_dir)
@@ -259,7 +293,8 @@ class Service:
         if d.status == DraftStatus.released:
             return self.store.new_revision(d, actor)
         if d.status == DraftStatus.approved or (d.status == DraftStatus.failed and d.approved_by):
-            self.store.audit(d.id, actor, "approval_revoked", "approved_by", d.approved_by, None)
+            self.store.audit(d.id, actor, "approval_revoked", "approved_by", d.approved_by, None,
+                             reason="draft changed since it was approved")
             self.store.clear_approval(d.id)
             d = d.model_copy(update={"approved_by": None, "approved_at": None})
         return d.model_copy(update={"status": DraftStatus.in_review})
@@ -476,6 +511,71 @@ class Service:
 
     # ---------- approval ----------
 
+    def drawing_gate(self, d: Draft) -> dict:
+        """What stands between this drawing and approval: its own checks (must all pass), then the
+        checker gate (or an explicit release without the drawing)."""
+        failed = sorted(k for k, v in (d.drawing.checks or {}).items() if not v)
+        svg = Path(d.drawing.svg_path or "")
+        try:
+            stamp = svg.stat().st_mtime_ns if d.drawing.svg_path else 0
+        except OSError:
+            stamp = 0
+        key = (d.id, str(svg), stamp, content_hash(d))
+        checker = self._gate_cache.get(key)
+        if checker is None:
+            if len(self._gate_cache) > 256:
+                self._gate_cache.clear()
+            checker = self._gate_cache[key] = self.drawing_checker(d)
+        return {"checks_failed": failed, "checker": checker}
+
+    def approval_state(self, d: Draft) -> dict | None:
+        """Whether the approval the draft carries still holds: the signed content hash and the
+        drawing files must match. None when the draft carries no approval."""
+        if not d.approved_by:
+            return None
+        appr = self.store.get_approval(d.id)
+        terms = self.store.get_approval_terms(d.id)
+        if appr is None:
+            reason = "no signed approval on record"
+        elif appr["content_sha256"] != content_hash(d):
+            reason = "draft changed since it was approved"
+        elif terms is not None and terms["files_sha256"] != drawing_files_hash(d):
+            reason = "drawing files changed since it was approved"
+        else:
+            return {"valid": True, "without_drawing": bool(terms and terms["without_drawing"])}
+        return {"valid": False, "reason": reason}
+
+    def approval_void(self, draft_id: str, d: Draft | None = None) -> dict | None:
+        """The last approval of this draft and why it no longer holds, or None. Either a recorded
+        revocation (an edit, answer or re-draft after approval) or a signature that no longer
+        matches the draft."""
+        d = d or self.store.get_draft(draft_id)
+        st = self.approval_state(d)
+        if st is not None and not st["valid"]:
+            return {"approved_by": d.approved_by, "approved_at": d.approved_at, "reason": st["reason"]}
+        if d.approved_by:
+            return None
+        last_ok, void = None, None
+        for row in self.store.audit_trail(draft_id):
+            if row["action"] == "approve":
+                last_ok, void = row, None
+            elif row["action"] == "approval_revoked" and last_ok is not None:
+                void = row
+        if void is None:
+            return None
+        return {"approved_by": last_ok["actor"], "approved_at": last_ok["at"], "voided_at": void["at"],
+                "voided_by": void["actor"], "reason": void.get("reason") or "draft changed after approval"}
+
+    def _void_stale_approval(self, d: Draft, actor: str) -> Draft:
+        st = self.approval_state(d)
+        if d.status != DraftStatus.approved or st is None or st["valid"]:
+            return d
+        self.store.audit(d.id, actor, "approval_revoked", "approved_by", d.approved_by, None, reason=st["reason"])
+        self.store.clear_approval(d.id)
+        d = d.model_copy(update={"status": DraftStatus.in_review, "approved_by": None, "approved_at": None})
+        self.store.save_draft(d)
+        return d
+
     def authors(self, draft_id: str) -> dict[str, list[str]]:
         """Who authored this revision: name -> the fields (or actions) they edited,
         confirmed or answered. Approval and acceptance are not authorship."""
@@ -504,9 +604,12 @@ class Service:
                              reason="independent approval: approver authored edits in this revision")
         raise Conflict(msg, {"message": msg, "independent_approval": True, "authored": mine[:50]})
 
-    def approve(self, draft_id: str, actor, accept: list | None = None, reason: str | None = None) -> Draft:
+    def approve(self, draft_id: str, actor, accept: list | None = None, reason: str | None = None,
+                without_drawing: bool = False) -> Draft:
         """``accept``: flag refs accepted as drafted, as strings or ``{"ref", "reason",
-        "confirm"}``. ``reason`` is shared by ordinary accepted lines that give none."""
+        "confirm"}``. ``reason`` is shared by ordinary accepted lines that give none.
+        Refused while the drawing's own checks fail. A drawing that passes them but not the checker
+        gate is approved only with ``without_drawing``: the release then carries the STEP only."""
         user = _name(actor).strip()
         if not user:
             raise Invalid("approval needs the approver's name")
@@ -518,8 +621,19 @@ class Service:
             d = self.store.get_draft(draft_id)
             if self.store.draft_meta(draft_id)["superseded_by"]:
                 raise Conflict("draft was superseded by a newer revision")
+            d = self._void_stale_approval(d, user)
             if d.status not in (DraftStatus.drafted, DraftStatus.in_review):
                 raise Conflict(f"cannot approve a draft that is {d.status.value}")
+            gate = self.drawing_gate(d)
+            if gate["checks_failed"]:
+                msg = ("Drawing checks failed: " + ", ".join(k.replace("_", " ") for k in gate["checks_failed"])
+                       + "; fix or regenerate the drawing")
+                raise Conflict(msg, {"message": msg, "drawing_gate": gate})
+            withheld = gate["checker"].get("ok") is not True
+            if withheld and not without_drawing:
+                msg = ("the drawing has not passed the checker gate (0 critical, 0 major, at most 2 minor); "
+                       "approve with release without drawing to release the STEP only")
+                raise Conflict(msg, {"message": msg, "drawing_gate": gate, "needs_without_drawing": True})
             current = flags(d)
             unknown = set(items) - {f["ref"] for f in current}
             if unknown:
@@ -561,9 +675,13 @@ class Service:
             d = d.model_copy(update={"status": DraftStatus.approved, "approved_by": user, "approved_at": at})
             sha = content_hash(d)
             self.store.record_approval(d.id, user, at, sha, accepted)
+            self.store.record_approval_terms(d.id, drawing_files_hash(d), withheld)
             self.store.audit(d.id, user, "approve", "status", "in_review", "approved", at=at,
                              reason=shared)
             self.store.audit(d.id, user, "sign", "content_sha256", None, sha, at=at)
+            if withheld:
+                self.store.audit(d.id, user, "release_without_drawing", "drawing", None, "withheld", at=at,
+                                 reason="the drawing has not passed the checker gate; the release carries the STEP only")
             self.store.save_draft(d)
             return d
 
@@ -581,6 +699,9 @@ class Service:
                 raise Conflict(f"only an approved draft can be released (draft is {d.status.value})")
             if appr is None or appr["content_sha256"] != content_hash(d):
                 raise Conflict("draft content no longer matches the signed approval; approve again")
+            st = self.approval_state(d)
+            if st is not None and not st["valid"]:
+                raise Conflict(f"the signed approval no longer holds: {st['reason']}; approve again")
             job_id = self.store.add_job(d.id, self.carbon.backend, user)
             self.store.audit(d.id, user, "release_requested", "status", d.status.value, "releasing")
             self.store.save_draft(d.model_copy(update={"status": DraftStatus.releasing}))
@@ -590,16 +711,26 @@ class Service:
         """Background task: push the approved draft into Carbon."""
         job = self.store.get_job(job_id)
         d = self.store.get_draft(job["draft_id"])
+        terms = self.store.get_approval_terms(d.id)
+        without_drawing = bool(terms and terms["without_drawing"])
+        sent = d
+        if without_drawing:
+            # approved as "release without drawing": the sheet has not passed the checker gate, so
+            # the release carries the STEP only and no drawing file
+            sent = d.model_copy(update={"drawing": d.drawing.model_copy(
+                update={"svg_path": "", "pdf_path": "", "dxf_path": ""})})
         self.store.set_job(job_id, "running")
         try:
             backend = self.backend_factory(self.carbon)
             fn = self.release_impl or release_fn()
             if fn is basic_release:
-                result = basic_release(d, backend, self._shop_or_none())
+                result = basic_release(sent, backend, self._shop_or_none())
             else:
-                result = fn(d, backend)
+                result = fn(sent, backend)
             if not isinstance(result, ReleaseResult):
                 result = ReleaseResult.model_validate(result)
+            if without_drawing:
+                result.warnings.append(DRAWING_WITHHELD)
         except Exception as e:  # noqa: BLE001 - reported in the job
             result = ReleaseResult(draft_id=d.id, ok=False, error=f"{type(e).__name__}: {e}")
         ok = result.ok and not result.readback_diff
