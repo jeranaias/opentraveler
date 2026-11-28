@@ -535,7 +535,11 @@ def _engineer_datums(geo: PartGeometry, part: PartInput, reasons: list[str]) -> 
         what = m.group(2).strip()
         wl = what.lower()
         found: list[Feature] = []
-        if "journal" in wl:
+        fid = re.match(r"(F\d+)\b", what)
+        if fid and fid.group(1) in {f.id for f in geo.features}:
+            # the engineer named the model feature itself ("Datum A = F012 planar face")
+            found = [next(f for f in geo.features if f.id == fid.group(1))]
+        elif "journal" in wl:
             jr = [r for r in part.requirements if "journal" in r.feature.lower() and r.unit == "mm"]
             dias = {round(r.nominal, 3) for r in jr}
             cands = [f for f in geo.features if f.kind == K.turned_diameter and f.location is not None

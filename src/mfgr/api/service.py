@@ -62,7 +62,31 @@ CHAR_FIELDS = {"feature_id", "description", "nominal", "plus", "minus", "unit", 
                "sampling", "operation_seq", "critical"}
 NON_NEGATIVE = {"setup_min", "run_min_per_part", "machine_min_per_part", "plus", "minus"}
 # answers that change the part, and therefore the routing, inspection and drawing
-ANSWER_FIELDS = {"material", "quantity", "finish", "description", "revision"}
+ANSWER_FIELDS = {"material", "quantity", "finish", "description", "revision", "datums"}
+
+_DATUM_NOTE = re.compile(r"^\s*datums?\s+([A-Z])\s*=", re.I)
+
+
+def datum_notes(d: Draft, datums) -> list[str]:
+    """The part's notes with the datums the engineer named ({"A": "F012", ...}: a letter and a
+    model feature) in place of any earlier note for the same letter. The inspection plan reads
+    them as the print's datums ("Datum A = F012 planar face")."""
+    if not isinstance(datums, dict) or not datums:
+        raise Invalid("datums: send {letter: feature id}, e.g. {\"A\": \"F001\"}")
+    feats = {f.id: f for f in d.geometry.features}
+    named: dict[str, str] = {}
+    for letter, fid in datums.items():
+        L = str(letter).strip().upper()
+        if not re.fullmatch(r"[A-HJ-NP-Z]", L):
+            raise Invalid(f"datum letter {letter!r}: one capital letter (not I or O)")
+        f = feats.get(str(fid).strip())
+        if f is None:
+            raise Invalid(f"datum {L}: {fid!r} is not a feature of this part")
+        named[L] = f"Datum {L} = {f.id} {f.kind.value.replace('_', ' ')}"
+    if len(set(v.split(" = ")[1].split()[0] for v in named.values())) < len(named):
+        raise Invalid("each datum needs its own feature")
+    keep = [n for n in d.part.notes if not ((m := _DATUM_NOTE.match(n)) and m.group(1).upper() in named)]
+    return keep + [named[L] for L in sorted(named)]
 MIN_REASON = 3
 
 Actor = "Identity | str"
@@ -145,13 +169,22 @@ def lint_drawing(d: Draft) -> dict:
 def drawing_files_hash(d: Draft) -> str:
     """Digest of the drawing files on disk (svg, pdf, dxf): the sheet the approver looked at."""
     h = hashlib.sha256()
-    for p in (d.drawing.svg_path, d.drawing.pdf_path, d.drawing.dxf_path):
+    paths = [d.drawing.svg_path, d.drawing.pdf_path, d.drawing.dxf_path]
+    if d.part.drawing_pdf:
+        paths.append(d.part.drawing_pdf)
+    for p in paths:
         h.update((Path(p).name if p else "").encode())
         try:
             h.update(Path(p).read_bytes() if p else b"")
         except OSError:
             h.update(b"<missing>")
     return h.hexdigest()
+
+
+def has_own_drawing(d: Draft) -> bool:
+    """The engineer attached the shop's own drawing PDF: it is released in place of the
+    generated sheet, so the generated sheet's flags and gate no longer apply."""
+    return bool(d.part.drawing_pdf) and Path(d.part.drawing_pdf).is_file()
 
 
 #: a routing question that only an added operation (or a corrected finish) closes
@@ -233,7 +266,7 @@ def _flagged_lines(d: Draft) -> list[tuple[str, list[str]]]:
            if not o.confidence.ready or f"op:{o.seq}" in merged]
     out += [(f"char:{c.id}", list(c.confidence.reasons)) for c in d.inspection.characteristics
             if not c.confidence.ready or f"char:{c.id}" in merged]
-    if not d.drawing.confidence.ready:
+    if not d.drawing.confidence.ready and not has_own_drawing(d):
         out.append(("drawing", list(d.drawing.confidence.reasons)))
     return out
 
@@ -257,7 +290,8 @@ def open_decisions(d: Draft, gate: dict | None = None, status: str | None = None
     # unmet (``gate`` as Service.drawing_gate reports it); the web counts it the same way
     drawing = 0
     open_review = (status or d.status.value) in ("drafted", "in_review")
-    if gate is not None and open_review and (gate.get("checks_failed") or (gate.get("checker") or {}).get("ok") is not True):
+    if (gate is not None and open_review and not gate.get("attached")
+            and (gate.get("checks_failed") or (gate.get("checker") or {}).get("ok") is not True)):
         drawing = 1
     return {"questions": questions, "lines": rest, "confirmations": confirmations, "drawing": drawing,
             "flagged": len(lines), "count": len(questions) + len(rest) + confirmations + drawing}
@@ -542,6 +576,9 @@ class Service:
             d = self._editable(draft_id, who)
             if d.id != draft_id:
                 self._copy_files(draft_id, d.id)
+            if "datums" in answers:
+                answers = {**{k: v for k, v in answers.items() if k != "datums"},
+                           "notes": datum_notes(d, answers["datums"])}
             changed = {k: (getattr(d.part, k), v) for k, v in answers.items() if getattr(d.part, k) != v}
             part = d.part.model_copy(update={k: v for k, (_, v) in changed.items()})
             at = now()
@@ -586,6 +623,34 @@ class Service:
             d = self.store.get_draft(d.id)
         return d
 
+    def attach_drawing(self, draft_id: str, data: bytes, filename: str, actor) -> Draft:
+        """The shop's own drawing PDF, released in place of the generated sheet. Empty ``data``
+        removes it. An approved draft loses its approval (the released drawing changed)."""
+        if data and not data.startswith(b"%PDF-"):
+            raise Invalid("attach a PDF file")
+        with self._acting(actor) as who, self._lock, self.store.tx():
+            d = self._editable(draft_id, who)
+            if d.id != draft_id:
+                self._copy_files(draft_id, d.id)
+            old = d.part.drawing_pdf
+            path = None
+            if data:
+                dest = self.draft_dir(d.id) / "shop_drawing.pdf"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+                path = str(dest.resolve())
+            at = now()
+            name = Path(filename).name if data else None
+            self.store.audit(d.id, who, "drawing_attached" if data else "drawing_detached", "part.drawing_pdf",
+                             Path(old).name if old else None, name, at=at,
+                             reason=(f"the shop's own drawing {name} is released in place of the generated sheet"
+                                     if data else "the generated drawing is used again"))
+            edits = [*d.edits, {"at": at, "by": who, "field": "part.drawing_pdf",
+                                "old": Path(old).name if old else None, "new": name}]
+            d = d.model_copy(update={"part": d.part.model_copy(update={"drawing_pdf": path}), "edits": edits})
+            self.store.save_draft(d)
+            return d
+
     def _pipeline_values(self, d: Draft) -> dict:
         """What the pipeline last produced for this draft (before any engineer edit), keyed
         by line ref; read from the stage files. Missing files give an empty map."""
@@ -619,7 +684,8 @@ class Service:
             if len(self._gate_cache) > 256:
                 self._gate_cache.clear()
             checker = self._gate_cache[key] = self.drawing_checker(d)
-        return {"checks_failed": failed, "checker": checker}
+        attached = Path(d.part.drawing_pdf).name if has_own_drawing(d) else None
+        return {"checks_failed": failed, "checker": checker, "attached": attached}
 
     def approval_state(self, d: Draft) -> dict | None:
         """Whether the approval the draft carries still holds: the signed content hash and the
@@ -720,14 +786,14 @@ class Service:
             if d.status not in (DraftStatus.drafted, DraftStatus.in_review):
                 raise Conflict(f"cannot approve a draft that is {d.status.value}")
             gate = self.drawing_gate(d)
-            if gate["checks_failed"]:
-                msg = ("Drawing checks failed: " + ", ".join(k.replace("_", " ") for k in gate["checks_failed"])
-                       + "; fix or regenerate the drawing")
-                raise Conflict(msg, {"message": msg, "drawing_gate": gate})
-            withheld = gate["checker"].get("ok") is not True
+            withheld = not gate.get("attached") and (bool(gate["checks_failed"])
+                                                     or gate["checker"].get("ok") is not True)
             if withheld and not without_drawing:
-                msg = ("the drawing has not passed the checker gate (0 critical, 0 major, at most 2 minor); "
-                       "approve with release without drawing to release the STEP only")
+                why = ("its own checks failed: " + ", ".join(k.replace("_", " ") for k in gate["checks_failed"])
+                       if gate["checks_failed"] else
+                       "it has not passed the checker gate (0 critical, 0 major, at most 2 minor)")
+                msg = (f"the generated drawing is not ready ({why}); release without drawing "
+                       "(STEP and inspection plan) or attach the shop's own drawing PDF")
                 raise Conflict(msg, {"message": msg, "drawing_gate": gate, "needs_without_drawing": True})
             missing = missing_operations(d)
             if missing:
@@ -1006,6 +1072,6 @@ def flags(d: Draft) -> list[dict]:
         if not c.confidence.ready or f"char:{c.id}" in merges:
             line(f"char:{c.id}", "characteristic", f"{c.id} {c.description}", c.confidence,
                  char_id=c.id, critical=c.critical)
-    if not d.drawing.confidence.ready:
+    if not d.drawing.confidence.ready and not has_own_drawing(d):
         line("drawing", "drawing", "Drawing", d.drawing.confidence)
     return out

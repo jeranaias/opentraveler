@@ -370,6 +370,26 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         d = svc.answer(draft_id, body.answers, who)
         return view(d.id)
 
+    @r.post("/drafts/{draft_id}/drawing/attachment")
+    async def post_drawing_attachment(draft_id: str, file: UploadFile = File(...), user: str | None = Form(None),
+                                      ident: Identity = Depends(auth.current_identity)):
+        """Attach the shop's own drawing PDF: it is released in place of the generated sheet."""
+        who = auth.acting(ident, user, "a drawing attachment", REVIEWER)
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "PDF too large")
+        if not data:
+            raise HTTPException(422, "empty file")
+        d = svc.attach_drawing(draft_id, data, file.filename or "drawing.pdf", who)
+        return view(d.id)
+
+    @r.delete("/drafts/{draft_id}/drawing/attachment")
+    def delete_drawing_attachment(draft_id: str, body: UserBody | None = None,
+                                  ident: Identity = Depends(auth.current_identity)):
+        who = auth.acting(ident, (body or UserBody()).user, "a drawing attachment", REVIEWER)
+        d = svc.attach_drawing(draft_id, b"", "", who)
+        return view(d.id)
+
     @r.post("/drafts/{draft_id}/approve")
     def approve(draft_id: str, body: ApproveBody | None = None,
                 ident: Identity = Depends(auth.current_identity)):
@@ -408,6 +428,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         cands: list[str] = [name]
         by_kind = {"glb": d.geometry.glb_path, "svg": d.drawing.svg_path, "pdf": d.drawing.pdf_path,
                    "dxf": d.drawing.dxf_path}
+        if name == "shop_drawing.pdf" and d.part.drawing_pdf:
+            by_kind["pdf"] = d.part.drawing_pdf
         if kind in FILE_KINDS:
             if by_kind.get(kind):
                 cands.append(Path(by_kind[kind]).name)

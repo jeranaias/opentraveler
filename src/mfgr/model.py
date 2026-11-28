@@ -146,6 +146,9 @@ class PartInput(BaseModel):
     step_path: str
     requirements: list[Requirement] = Field(default_factory=list)  # print tolerances (optional)
     notes: list[str] = Field(default_factory=list)  # print notes ("weld all around", "break edges ...")
+    # the shop's own drawing PDF, attached by the engineer: it is released in place of the
+    # generated sheet (path on this machine; None == the generated drawing)
+    drawing_pdf: str | None = None
 
 
 class WorkCenter(BaseModel):
@@ -428,6 +431,8 @@ def approval_hash(draft: Draft) -> str:
     import json
 
     body = draft.model_dump(mode="json", exclude=APPROVAL_FIELDS)
+    if body.get("part", {}).get("drawing_pdf") is None:
+        body["part"].pop("drawing_pdf", None)  # drafts signed before the field keep their hash
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
