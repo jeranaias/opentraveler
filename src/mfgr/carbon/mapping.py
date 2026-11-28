@@ -282,6 +282,8 @@ def drawing_review(draft: Draft) -> tuple[bool, str]:
     if _DRAWING_WITHHELD.get():
         return False, "approved as release without drawing: the sheet has not passed the checker gate"
     d = draft.drawing
+    if attached_drawing(draft):
+        return True, "the shop's own drawing PDF is attached"
     if not d.confidence.ready:
         why = "; ".join(d.confidence.reasons[:2]) or "not marked ready"
         return False, f"the drawing generator's checks did not pass ({why})"
@@ -307,6 +309,12 @@ def drawing_review(draft: Draft) -> tuple[bool, str]:
     return _REVIEWS[key]
 
 
+def attached_drawing(draft: Draft) -> str | None:
+    """The shop's own drawing PDF the engineer attached, when the file is on this machine."""
+    p = getattr(draft.part, "drawing_pdf", None)
+    return p if p and Path(p).is_file() else None
+
+
 def drawing_flags(draft: Draft) -> list[str]:
     """The release flag when the drawing PDF/DXF are held back (empty when they go to Carbon)."""
     ok, why = drawing_review(draft)
@@ -324,7 +332,10 @@ def document_names(draft: Draft, drawing_ok: bool | None = None) -> dict[str, st
     pn, rev = draft.part.part_number, draft.part.revision
     out: dict[str, str] = {}
     files = [("model.step", draft.part.step_path)]
-    if drawing_ok:
+    own = attached_drawing(draft)
+    if own:  # the shop's own drawing goes in place of the generated sheet
+        files = [("drawing.pdf", own), *files]
+    elif drawing_ok:
         files = [("drawing.pdf", draft.drawing.pdf_path), ("drawing.dxf", draft.drawing.dxf_path), *files]
     for suffix, path in files:
         if path and Path(path).is_file():

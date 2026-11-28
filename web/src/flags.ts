@@ -21,12 +21,31 @@ export function draftConfirmations(d: Draft): string[] {
   return [...(d.routing.confirmations ?? []), ...(d.inspection.confirmations ?? [])];
 }
 
+/** A confirmation confirmed before approval (on its own, in bulk or by a review rule). */
+export interface ConfirmedConfirmation { kind: "confirmation"; text: string; by: string; at: string; reason?: string; rule?: string }
+
+/** text -> the edit that confirmed it. Mirrors confirmed_confirmations in service.py. */
+export function confirmedConfirmations(d: Draft): Map<string, ConfirmedConfirmation> {
+  const out = new Map<string, ConfirmedConfirmation>();
+  for (const e of d.edits as unknown as ConfirmedConfirmation[]) if (e && e.kind === "confirmation") out.set(e.text, e);
+  return out;
+}
+
+/** [index, text] of the confirmations still to confirm; the index is the `confirm:<i>` ref. */
+export function openConfirmations(d: Draft): [number, string][] {
+  const done = confirmedConfirmations(d);
+  return draftConfirmations(d).map((c, i): [number, string] => [i, c]).filter(([, c]) => !done.has(c));
+}
+
+/** The engineer attached the shop's own drawing PDF: it replaces the generated sheet. */
+export const hasOwnDrawing = (d: Draft) => !!d.part.drawing_pdf;
+
 export function countFlags(d: Draft) {
   const ops = d.routing.operations.filter((o) => !o.confidence.ready).length;
   const chars = d.inspection.characteristics.filter((c) => !c.confidence.ready).length;
-  const drawing = d.drawing.confidence.ready ? 0 : 1;
+  const drawing = d.drawing.confidence.ready || hasOwnDrawing(d) ? 0 : 1;
   const questions = d.routing.questions.length;
-  const confirmations = draftConfirmations(d).length;
+  const confirmations = openConfirmations(d).length;
   return { ops, chars, drawing, questions, confirmations, total: ops + chars + drawing + confirmations };
 }
 
@@ -80,9 +99,9 @@ export function needsConfirm(d: Draft, ref: string): boolean {
  * Lines with an open merge are left out: the engineer keeps one value first. */
 export function acceptableRefs(d: Draft): string[] {
   const merged = new Set(pendingMerges(d).map((m) => m.ref));
-  const refs = draftConfirmations(d).map((_, i) => `confirm:${i}`);
+  const refs = openConfirmations(d).map(([i]) => `confirm:${i}`);
   refs.push(...flaggedLines(d).map(lineKey).filter((r) => !merged.has(r)));
-  if (!d.drawing.confidence.ready) refs.push("drawing");
+  if (!d.drawing.confidence.ready && !hasOwnDrawing(d)) refs.push("drawing");
   return refs;
 }
 

@@ -40,7 +40,7 @@ def audit(client, did, action):
     return [a for a in client.get(f"/drafts/{did}/audit", headers=U).json()["audit"] if a["action"] == action]
 
 
-def test_approve_blocked_while_own_checks_fail(ok, tmp_path):
+def test_own_checks_failed_is_released_without_drawing(ok, tmp_path):
     client, svc, _ = ok
     did = ready(client, tmp_path)
     d = svc.store.get_draft(did)
@@ -51,12 +51,64 @@ def test_approve_blocked_while_own_checks_fail(ok, tmp_path):
     assert v["decisions"]["drawing"] == 1 and v["decisions"]["count"] >= 1  # never "nothing to decide"
     row = next(r for r in client.get("/drafts", headers=U).json()["drafts"] if r["id"] == did)
     assert row["decision_count"] >= 1 and row["drawing_checks_failed"] == 1
-    for body in ({}, {"without_drawing": True}):  # no way around the sheet's own checks
-        r = client.post(f"/drafts/{did}/approve", json=body, headers=U)
-        assert r.status_code == 409
-        msg = r.json()["detail"]["message"]
-        assert msg.startswith("Drawing checks failed: all characteristics dimensioned") and "regenerate" in msg
+    # a sheet that fails its own checks is the generator's problem, not the approver's: the
+    # choices are release without drawing or the shop's own PDF, never "fix or regenerate"
+    r = client.post(f"/drafts/{did}/approve", json={}, headers=U)
+    assert r.status_code == 409 and r.json()["detail"]["needs_without_drawing"] is True
+    msg = r.json()["detail"]["message"]
+    assert "all characteristics dimensioned" in msg and "regenerate" not in msg
     assert client.get(f"/drafts/{did}", headers=U).json()["status"] == "in_review"
+    r = client.post(f"/drafts/{did}/approve", json={"without_drawing": True}, headers=U)
+    assert r.status_code == 200, r.text
+    assert r.json()["release_without_drawing"] is True
+
+
+PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+
+
+def test_shop_drawing_pdf_replaces_the_generated_sheet(ok, tmp_path):
+    client, svc, _ = ok
+    did = ready(client, tmp_path)
+    d = svc.store.get_draft(did)
+    svc.store.save_draft(d.model_copy(update={"drawing": d.drawing.model_copy(
+        update={"checks": {"no_overlaps": False}})}))
+    files = {"file": ("A-100 rev A.pdf", PDF, "application/pdf")}
+    bad = {"file": ("x.pdf", b"not a pdf", "application/pdf")}
+    assert client.post(f"/drafts/{did}/drawing/attachment", files=bad, headers=U).status_code == 422
+    r = client.post(f"/drafts/{did}/drawing/attachment", files=files, headers=U)
+    assert r.status_code == 200, r.text
+    v = r.json()
+    assert v["part"]["drawing_pdf"] and v["drawing_gate"]["attached"] == "shop_drawing.pdf"
+    assert v["decisions"]["drawing"] == 0
+    row = audit(client, did, "drawing_attached")[0]
+    assert row["actor"] == "j.engineer" and row["new"] == "A-100 rev A.pdf"
+    assert client.get(f"/files/{did}/shop_drawing.pdf", headers=U).content == PDF
+    # approved without the "release without drawing" choice: the shop's drawing goes instead
+    v = client.post(f"/drafts/{did}/approve", json={}, headers=U)
+    assert v.status_code == 200, v.text
+    assert v.json()["release_without_drawing"] is False
+    # replacing the PDF changes what was signed: the approval is revoked
+    r = client.post(f"/drafts/{did}/drawing/attachment",
+                    files={"file": ("rev B.pdf", PDF + b"%B\n", "application/pdf")}, headers=U)
+    assert r.json()["status"] == "in_review" and r.json()["approved_by"] is None
+    r = client.request("DELETE", f"/drafts/{did}/drawing/attachment", json={}, headers=U)
+    assert r.status_code == 200 and r.json()["part"]["drawing_pdf"] is None
+    assert r.json()["decisions"]["drawing"] == 1
+
+
+def test_naming_datums_writes_print_notes_and_redrafts(ok, tmp_path):
+    client, svc, _ = ok
+    did = upload(client, tmp_path, material="6061-T6", quantity="25")
+    d = svc.store.get_draft(did)
+    fid = d.geometry.features[0].id
+    r = client.post(f"/drafts/{did}/answers", json={"answers": {"datums": {"A": fid}}}, headers=U)
+    assert r.status_code == 200, r.text
+    notes = r.json()["part"]["notes"]
+    assert any(n.startswith(f"Datum A = {fid}") for n in notes)
+    r = client.post(f"/drafts/{did}/answers", json={"answers": {"datums": {"A": fid}}}, headers=U)
+    assert sum(n.startswith("Datum A =") for n in r.json()["part"]["notes"]) == 1  # replaced, not added
+    for bad in ({"A": "F999"}, {"I": fid}, {}, "A"):
+        assert client.post(f"/drafts/{did}/answers", json={"answers": {"datums": bad}}, headers=U).status_code == 422
 
 
 def test_checker_gate_needs_release_without_drawing(unchecked, tmp_path):
@@ -76,7 +128,7 @@ def test_checker_gate_needs_release_without_drawing(unchecked, tmp_path):
     job = client.post(f"/drafts/{did}/release", json={}, headers=U).json()["job_id"]
     res = client.get(f"/jobs/{job}", headers=U).json()
     assert res["state"] == "done", res
-    assert DRAWING_WITHHELD in res["result"]["warnings"]
+    assert any(w.startswith("drawing:") for w in res["result"]["warnings"])
 
 
 def test_checker_that_cannot_run_is_not_a_pass(tmp_path):

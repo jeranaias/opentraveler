@@ -37,6 +37,8 @@ export interface UploadFields {
   notes?: string[];
 }
 
+export type Answers = Partial<Record<AnswerField, string | number>> & { datums?: Record<string, string> };
+
 export interface PrintRequirement {
   feature: string;
   nominal: number;
@@ -54,7 +56,14 @@ export interface Api {
   uploadPart(f: UploadFields): Promise<{ id: string | null }>;
   patchOperation(id: string, seq: number, patch: OperationPatch): Promise<Draft>;
   patchCharacteristic(id: string, charId: string, patch: CharacteristicPatch): Promise<Draft>;
-  answer(id: string, answers: Partial<Record<AnswerField, string | number>>): Promise<Draft>;
+  /** part-field answers, or {datums: {A: "F012", ...}}: the print's datums named on model features */
+  answer(id: string, answers: Answers): Promise<Draft>;
+  /** confirm one draft confirmation (`confirm:<index>`) before approval */
+  confirmConfirmation(id: string, index: number, reason: string): Promise<Draft>;
+  /** the shop's own drawing PDF, released in place of the generated sheet; null removes it */
+  attachDrawing(id: string, file: File | null): Promise<Draft>;
+  /** a URL that opens the attached shop drawing */
+  attachedDrawingUrl(id: string): string | null;
   /** withoutDrawing: the approver chose "release without drawing" (the sheet has not passed the checker gate) */
   approve(id: string, accept: AcceptItem[], reason?: string, withoutDrawing?: boolean): Promise<Draft>;
   /** Who the API sees, their roles and the auth mode. */
@@ -245,6 +254,24 @@ const http: Api = {
   async answer(id, answers) {
     const b = await req(`/drafts/${enc(id)}/answers`, json("POST", { answers }));
     return isDraft(b) ? b : this.getDraft(id);
+  },
+  async confirmConfirmation(id, index, reason) {
+    await req(`/drafts/${enc(id)}/confirmations/${index}`, json("POST", { reason }));
+    return this.getDraft(id);
+  },
+  async attachDrawing(id, file) {
+    if (!file) {
+      const b = await req(`/drafts/${enc(id)}/drawing/attachment`, json("DELETE", {}));
+      return isDraft(b) ? b : this.getDraft(id);
+    }
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    fd.append("user", currentUser);
+    const b = await req(`/drafts/${enc(id)}/drawing/attachment`, { method: "POST", body: fd });
+    return isDraft(b) ? b : this.getDraft(id);
+  },
+  attachedDrawingUrl(id) {
+    return `${BASE}/files/${enc(id)}/shop_drawing.pdf`;
   },
   async approve(id, accept, reason, withoutDrawing) {
     guardApproverName();

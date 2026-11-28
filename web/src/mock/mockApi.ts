@@ -12,7 +12,7 @@
 import type { Api } from "../api";
 import { ApiError, getUser, normalizeJob, summarize } from "../api";
 import type { AcceptItem, ApprovalVoid, AuditRow, Confidence, Draft, JobState, Me, Merge, ReleaseRecord } from "../types";
-import { acceptableRefs, needsConfirm, pendingMerges, questionField, reasonOk } from "../flags";
+import { acceptableRefs, draftConfirmations, needsConfirm, pendingMerges, questionField, reasonOk } from "../flags";
 import { drawingBlock, drawingGate, hasOperationFor, manualOpQuestion, missingOperations, openDecisions } from "../decide";
 import { DRAFTED_AT, HERO, draftId, heroDraft, heroFiles, heroFolders, heroRedraft } from "./sample";
 import { guardApproverName } from "../names";
@@ -37,6 +37,7 @@ function authors(id: string): string[] {
 }
 
 const voids = new Map<string, ApprovalVoid>();     // approvals an edit or answer made void
+const ownDrawings = new Map<string, string>();      // draft id -> object URL of the attached shop drawing
 const withheld = new Map<string, boolean>();        // approved as "release without drawing"
 const releases = new Map<string, ReleaseRecord>();  // what the release returned
 const DRAWING_WITHHELD = "drawing: not released; the sheet has not passed the checker gate (STEP only)";
@@ -47,7 +48,7 @@ function view(d: Draft): Draft {
   const gate = drawingGate(v);
   const dec = openDecisions(v);
   const open = v.status === "drafted" || v.status === "in_review";
-  const drawing = open && (gate.checks_failed.length > 0 || gate.checker.ok !== true) ? 1 : 0;
+  const drawing = open && !gate.attached && (gate.checks_failed.length > 0 || gate.checker.ok !== true) ? 1 : 0;
   return {
     ...v, independent_approval: INDEPENDENT, authors: INDEPENDENT ? authors(d.id) : [],
     drawing_gate: gate, decisions: { ...dec, drawing, count: dec.count + drawing },
@@ -232,6 +233,40 @@ function carry(d: Draft, red: { routing: Draft["routing"]; inspection: Draft["in
   return { kept, dropped, merges: merges.length };
 }
 
+/** Same as answers {datums} in service.py: "Datum A = F012 planar face" print notes, then the
+ * re-draft. The sample data has no re-draft for datums: the ± locations confirmation and the
+ * lines that waited on datums are settled by the named datums. */
+function nameDatums(d: Draft, datums: Record<string, string>, user: string): Draft {
+  const feats = new Map(d.geometry.features.map((f) => [f.id, f]));
+  const named: Record<string, string> = {};
+  for (const [letter, fid] of Object.entries(datums)) {
+    const L = letter.trim().toUpperCase();
+    if (!/^[A-HJ-NP-Z]$/.test(L)) throw err(422, `datum letter '${letter}': one capital letter (not I or O)`);
+    const f = feats.get(String(fid).trim());
+    if (!f) throw err(422, `datum ${L}: '${fid}' is not a feature of this part`);
+    named[L] = `Datum ${L} = ${f.id} ${f.kind.replace(/_/g, " ")}`;
+  }
+  if (!Object.keys(named).length) throw err(422, "datums: send {letter: feature id}");
+  editable(d, user);
+  const at = now();
+  const old = [...(d.part.notes ?? [])];
+  const notes = [...old.filter((n) => !Object.keys(named).some((L) => new RegExp(`^\\s*datums?\\s+${L}\\s*=`, "i").test(n))),
+    ...Object.keys(named).sort().map((L) => named[L])];
+  d.part.notes = notes;
+  log(d.id, user, "answer", "part.notes", old, notes, at);
+  d.edits.push({ at, by: user, field: "part.notes", old, new: notes });
+  const letters = Object.keys(named).sort().join(", ");
+  d.inspection.confirmations = (d.inspection.confirmations ?? []).filter((c) => !/plus\/minus dimensions/i.test(c));
+  for (const c of d.inspection.characteristics) {
+    if (c.confidence.ready) continue;
+    const rest = c.confidence.reasons.filter((r) => !/needs datums on the print/i.test(r));
+    if (rest.length === c.confidence.reasons.length) continue;
+    c.confidence = rest.length ? { ...c.confidence, reasons: rest } : { ...c.confidence, ready: true, reasons: [`placed on datums ${letters} named on the print`] };
+  }
+  log(d.id, user, "redraft", "routing,inspection,drawing", null, { datums: letters }, at);
+  return d;
+}
+
 function summary(d: Draft) {
   const s = summarize(view(d) as unknown as Record<string, unknown>);
   s.updated_at = updated.get(d.id) ?? s.updated_at;
@@ -301,10 +336,47 @@ export const mockApi: Api = {
     return view(d);
   },
 
+  async confirmConfirmation(id, index, reason) {
+    await wait(120);
+    need("reviewer", "confirming");
+    const d = get(id);
+    const text = draftConfirmations(d)[index];
+    if (text === undefined) throw err(404, `not found: confirmation ${index}`);
+    if (!reasonOk(reason)) throw err(422, "a confirmation needs a reason (at least 3 characters)");
+    editable(d, who());
+    const at = now();
+    d.edits.push({ kind: "confirmation", text, by: who(), at, reason: reason.trim() });
+    log(d.id, who(), "confirm", `confirmations[${index}]`, null, "confirmed", at, reason.trim());
+    return view(d);
+  },
+
+  async attachDrawing(id, file) {
+    await wait(260);
+    need("reviewer", "attaching a drawing");
+    const d = get(id);
+    if (file && !/\.pdf$/i.test(file.name) && file.type !== "application/pdf") throw err(422, "attach a PDF file");
+    editable(d, who());
+    const at = now();
+    const old = d.part.drawing_pdf ?? null;
+    const prev = ownDrawings.get(id);
+    if (prev) URL.revokeObjectURL(prev);
+    if (file) ownDrawings.set(id, URL.createObjectURL(file)); else ownDrawings.delete(id);
+    d.part.drawing_pdf = file ? file.name : null;
+    log(d.id, who(), file ? "drawing_attached" : "drawing_detached", "part.drawing_pdf", old, file?.name ?? null, at,
+      file ? `the shop's own drawing ${file.name} is released in place of the generated sheet` : "the generated drawing is used again");
+    d.edits.push({ at, by: who(), field: "part.drawing_pdf", old, new: file?.name ?? null });
+    return view(d);
+  },
+
+  attachedDrawingUrl(id) {
+    return ownDrawings.get(id) ?? null;
+  },
+
   async answer(id, answers) {
     await wait(300);
     need("reviewer", "answering");
     const d = get(id);
+    if (answers.datums) return view(nameDatums(d, answers.datums, who()));
     if ("quantity" in answers) {
       const q = answers.quantity;
       if (typeof q !== "number" || !Number.isInteger(q) || q < 1) throw err(422, "quantity must be a positive integer");
@@ -367,13 +439,11 @@ export const mockApi: Api = {
     }
     const gate = drawingGate(d);
     const block = drawingBlock(gate);
-    if (block) {
-      const msg = `${block}; fix or regenerate the drawing`;
-      throw err(409, msg, { message: msg, drawing_gate: gate });
-    }
-    const unmet = gate.checker.ok !== true;
+    const unmet = !gate.attached && (!!block || gate.checker.ok !== true);
     if (unmet && !withoutDrawing) {
-      const msg = "the drawing has not passed the checker gate (0 critical, 0 major, at most 2 minor); approve with release without drawing to release the STEP only";
+      const why = block ? `its own checks failed: ${gate.checks_failed.map((k) => k.replace(/_/g, " ")).join(", ")}`
+        : "it has not passed the checker gate (0 critical, 0 major, at most 2 minor)";
+      const msg = `the generated drawing is not ready (${why}); release without drawing (STEP and inspection plan) or attach the shop's own drawing PDF`;
       throw err(409, msg, { message: msg, drawing_gate: gate, needs_without_drawing: true });
     }
     const missingOps = missingOperations({ ...d, missing_operations: undefined });

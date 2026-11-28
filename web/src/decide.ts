@@ -1,5 +1,5 @@
 import type { CheckerVerdict, Decisions, Draft, DrawingGate } from "./types";
-import { draftConfirmations, pendingMerges, questionField } from "./flags";
+import { hasOwnDrawing, openConfirmations, pendingMerges, questionField } from "./flags";
 
 /** What the engineer has to decide for a flag, from its reasons. First matching rule wins,
  * so the rules run from the most specific to the most general. */
@@ -70,7 +70,7 @@ function flaggedWithReasons(d: Draft): [string, string[]][] {
   const out: [string, string[]][] = [];
   for (const o of d.routing.operations) if (!o.confidence.ready || merged.has(`op:${o.seq}`)) out.push([`op:${o.seq}`, o.confidence.reasons]);
   for (const c of d.inspection.characteristics) if (!c.confidence.ready || merged.has(`char:${c.id}`)) out.push([`char:${c.id}`, c.confidence.reasons]);
-  if (!d.drawing.confidence.ready) out.push(["drawing", d.drawing.confidence.reasons]);
+  if (!d.drawing.confidence.ready && !hasOwnDrawing(d)) out.push(["drawing", d.drawing.confidence.reasons]);
   return out;
 }
 
@@ -88,7 +88,7 @@ export function openDecisions(d: Draft): Decisions {
     return { index, text: q, clears, touches };
   });
   const rest = lines.map(([ref]) => ref).filter((r) => !absorbed.has(r));
-  const confirmations = draftConfirmations(d).length;
+  const confirmations = openConfirmations(d).length;
   return { questions, lines: rest, confirmations, flagged: lines.length, count: questions.length + rest.length + confirmations };
 }
 
@@ -98,7 +98,16 @@ export function drawingGate(d: Draft): DrawingGate {
   return {
     checks_failed: Object.entries(d.drawing.checks ?? {}).filter(([, v]) => !v).map(([k]) => k).sort(),
     checker: d.drawing_checker ?? { ok: null, error: "not checked" },
+    attached: d.part.drawing_pdf ? d.part.drawing_pdf.split(/[\\/]/).pop() ?? null : null,
   };
+}
+
+/** The generated sheet cannot be released as it is (its own checks or the checker gate), and no
+ * shop drawing replaces it: the approver releases without it or attaches the shop's own PDF. */
+export function drawingNotReady(d: Draft): boolean {
+  const g = drawingGate(d);
+  if (g.attached || hasOwnDrawing(d)) return false;
+  return g.checks_failed.length > 0 || g.checker.ok !== true || !d.drawing.confidence.ready;
 }
 
 /** "Drawing checks failed: all characteristics dimensioned, no overlaps" or null. */
@@ -167,12 +176,13 @@ export function reviewSummary(d: Draft): ReviewSummary {
   const ready = lines - dec.flagged;
   // a question that clears several lines is one decision
   const decisions = dec.questions.length + dec.lines.length;
-  const conf = draftConfirmations(d);
+  const conf = openConfirmations(d).map(([, c]) => c);
   const general = conf.filter(isGeneralConfirmation).length;
   const other = conf.length - general;
   const gate = drawingGate(d);
-  const checksFailed = gate.checks_failed.length;
-  const checkerUnmet = !checksFailed && gate.checker.ok !== true;
+  const own = !!gate.attached || hasOwnDrawing(d);
+  const checksFailed = own ? 0 : gate.checks_failed.length;
+  const checkerUnmet = !own && !checksFailed && gate.checker.ok !== true;
   const pl = (n: number, s: string) => `${n} ${s}${n === 1 ? "" : "s"}`;
   const parts = [`${ready} ready`];
   if (decisions) parts.push(`${decisions} need${decisions === 1 ? "s" : ""} a decision`);

@@ -51,6 +51,8 @@ export interface PartInput {
   requirements?: Requirement[];
   /** print notes, datums as "Datum A = ..." */
   notes?: string[];
+  /** the shop's own drawing PDF, released in place of the generated sheet (null: the generated one) */
+  drawing_pdf?: string | null;
 }
 
 export interface Requirement {
@@ -181,9 +183,11 @@ export interface Draft {
 export interface CheckerVerdict { ok: boolean | null; critical?: number; major?: number; minor?: number; error?: string }
 
 export interface DrawingGate {
-  /** the drawing's own checks that failed: approval is blocked */
+  /** the generated sheet's own checks that failed (the generator's problem: release without it) */
   checks_failed: string[];
   checker: CheckerVerdict;
+  /** file name of the shop's own drawing PDF, released in place of the generated sheet */
+  attached?: string | null;
 }
 
 export interface ApprovalVoid {
