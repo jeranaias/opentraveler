@@ -121,11 +121,40 @@ def provenance(name: str, shop) -> dict:
             "pipeline": "mfgr.pipeline.run, default stages"}
 
 
-def hero_draft(name: str, approver: str | None = None, accept_reason: str | None = None):
-    """(approved draft, shop) for a hero part through the product path: the real part meta via
+MAPPING = Path(__file__).resolve().parent / "mapping.test-instance.json"
+
+
+def mapping_path() -> Path:
+    """``$MFGR_CARBON_MAPPING``, else the test instance's committed mapping (the demo shop's
+    AL6061-T6 -> the AL6061-T6-PLATE Material item that seed_test_material.py creates)."""
+    return Path(os.environ.get("MFGR_CARBON_MAPPING") or MAPPING)
+
+
+def stock_preview(draft, shop, be) -> str:
+    """What the release would write as the stock line, read from Carbon without writing."""
+    from mfgr.carbon.mapping import stock_quantity, stock_spec
+
+    spec, flag = stock_spec(draft, shop)
+    if spec is None:
+        return f"no stock line: {flag}"
+    readable = be.mapping.materials.get(spec["material_code"])
+    if not readable:
+        return f"no stock line: material {spec['material_code']} is not mapped in {mapping_path()}"
+    with be.tx():
+        item, flag = be._material_item(readable)
+    if item is None:
+        return f"no stock line: {flag}"
+    qty = stock_quantity(spec, item["unitOfMeasureCode"])
+    if qty is None:
+        return f"no stock line: {readable} is counted in {item['unitOfMeasureCode']!r}"
+    return (f"stock line: {qty} {item['unitOfMeasureCode']} of {readable} ({item['id']}) per part, "
+            f"{spec['stock']} {' x '.join(f'{x:g}' for x in spec['size_mm'])} mm; no stock flag")
+
+
+def draft_hero(name: str):
+    """(draft, shop) for a hero part through the product path: the real part meta via
     ``pipeline.part_from_meta``, ``pipeline.run`` with the configured (demo) shop and no
-    synthetic history, then the API's answer and approve flow. (None, shop) when questions or
-    flags are left open."""
+    synthetic history. Not approved."""
     from mfgr import pipeline
 
     meta = json.loads((HERO / f"{name}.meta.json").read_text())
@@ -151,6 +180,14 @@ def hero_draft(name: str, approver: str | None = None, accept_reason: str | None
     for o in ops:
         print(f"  op {o.seq:>3} {o.work_center_id:<10} setup {o.setup_min:6.1f} min  "
               f"run {o.run_min_per_part:6.2f} min/pc  {o.description}")
+    return draft, shop
+
+
+def hero_draft(name: str, approver: str | None = None, accept_reason: str | None = None, drafted=None):
+    """(approved draft, shop): :func:`draft_hero`, then the API's answer and approve flow.
+    (None, shop) when questions or flags are left open."""
+    draft, shop = drafted or draft_hero(name)
+    out = ROOT / "out" / "hero" / name
     approved, left = approve_via_api(draft, approver or approver_name(), accept_reason,
                                      out / "approval.sqlite", answers=ANSWERS.get(name))
     if approved is None:
@@ -169,10 +206,27 @@ def main(argv: list[str] | None = None) -> int:
     name = a.name
 
     from mfgr.carbon.db_backend import DbBackend
+    from mfgr.carbon.mapping import load_mapping
     from mfgr.carbon.release import release
     from mfgr.model import approval_problems
 
-    approved, shop = hero_draft(name, accept_reason=a.accept_flags)
+    # Mapping: $MFGR_CARBON_MAPPING, else the committed test-instance mapping (nothing created;
+    # the hero's work centers exist from its first release). Storage: the test instance's own
+    # key, so the drawing and STEP land in the item's Files tab.
+    mapping = load_mapping(mapping_path())
+    print(f"input mapping: {mapping_path()}")
+    key_file = Path(os.environ.get("MFGR_CARBON_STATE", Path.home() / ".mfgr-carbon")) / "secrets" / "service_role_key"
+    key = key_file.read_text().strip() if key_file.exists() else None
+
+    def backend():
+        return DbBackend(dsn(), storage_url="http://127.0.0.1:54321/storage/v1" if key else None,
+                         service_key=key, test_instance=True, mapping=mapping)
+
+    drafted = draft_hero(name)
+    if a.dry_run:
+        with backend() as be:  # read only
+            print(stock_preview(*drafted, be))
+    approved, shop = hero_draft(name, accept_reason=a.accept_flags, drafted=drafted)
     if approved is None:
         return 2
     problems = approval_problems(approved)
@@ -183,13 +237,7 @@ def main(argv: list[str] | None = None) -> int:
         print("dry run: approved, not released")
         return 0
     part = approved.part
-    # Mapping: $MFGR_CARBON_MAPPING if set (else nothing mapped, nothing created; the hero's work
-    # centers already exist from its first release). Storage: the test instance's own key, so the
-    # drawing and STEP land in the item's Files tab.
-    key_file = Path(os.environ.get("MFGR_CARBON_STATE", Path.home() / ".mfgr-carbon")) / "secrets" / "service_role_key"
-    key = key_file.read_text().strip() if key_file.exists() else None
-    with DbBackend(dsn(), storage_url="http://127.0.0.1:54321/storage/v1" if key else None,
-                   service_key=key, test_instance=True) as be:
+    with backend() as be:
         r = release(approved, be, shop=shop)
         with be.tx():
             scales = be._q("SELECT column_name, numeric_precision, numeric_scale FROM "

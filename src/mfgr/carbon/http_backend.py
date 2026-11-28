@@ -54,7 +54,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mfgr.carbon.base import CarbonBackend
 from mfgr.carbon.mapping import (STOCK_FLAG, CarbonMapping, approval_record, document_names, drawing_flags,
-                                 load_mapping, mapping_fingerprint, overhead_warning, shop_overhead, stock_quantity, stock_spec, stock_tag)
+                                 load_mapping, mapping_fingerprint, overhead_warning, rates_include_overhead, shop_overhead, stock_quantity, stock_spec, stock_tag)
 from mfgr.model import Characteristic, Operation, PartInput, SamplingRule, ShopConfig
 
 log = logging.getLogger(__name__)
@@ -901,7 +901,7 @@ class HttpBackend(CarbonBackend):
                 self._master_diffs("work center", wc.id, wrow, {
                     "name": wc.name, "laborRate": float(wc.labor_rate_per_hr),
                     "machineRate": float(wc.machine_rate_per_hr)})
-                note = overhead_warning(wc, wrow.get("overheadRate"))
+                note = overhead_warning(wc, wrow.get("overheadRate"), rates_include_overhead(self._shop))
                 if note:
                     self.warnings.append(note)
             pid = out.get(f"process:{wc.process_id}")
@@ -915,6 +915,10 @@ class HttpBackend(CarbonBackend):
                     f"work center {wc.name!r}",
                     lambda name=wc.name: work_centers().get(_key(name)),
                     lambda a=args: (self.call("resources/createWorkCenter", a) or {}).get("id"))
+                if wid is not None:
+                    note = overhead_warning(wc, shop_overhead(wc) or 0.0, rates_include_overhead(shop))
+                    if note:
+                        self.warnings.append(note)
             if wid is None:
                 missing.append(f"work center {wc.name!r} (ours: {wc.id})")
             else:

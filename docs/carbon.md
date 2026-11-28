@@ -19,8 +19,21 @@ records each one under that name.
 
 **Overhead.** A work center's `overheadRate` comes from the shop config
 (`physics.overhead_rate_per_hr`, a shop CSV column). It is used when a work center is created
-and compared, never written, when one exists. Without one, every release warns:
-"overhead unmapped ... Carbon's costs for it carry no overhead".
+and compared, never written, when one exists.
+
+If the shop's labor and machine rates are fully burdened, set `rates_include_overhead: true` in
+the shop config. The overhead then counts as mapped: there is no warning, and work centers a
+release creates get `overheadRate` 0. A Carbon work center that adds its own overhead on top
+still gets a warning.
+
+If the config gives neither, every release warns: "overhead unmapped ... Carbon's costs for it
+carry no overhead". The demo shop gives neither. Its machine rates leave out plant overhead
+(`mfgr/routing/shop.py`), so it keeps the warning.
+
+**Stock mapping on the test instance.** `testbench/carbon/mapping.test-instance.json` maps
+the demo shop's AL6061-T6 to the Material item `AL6061-T6-PLATE`, counted in kg.
+`testbench/carbon/seed_test_material.py` creates that item. `release_hero.py` uses the file
+unless `MFGR_CARBON_MAPPING` is set, and `--dry-run` shows the stock line it would write.
 
 ## Backends
 

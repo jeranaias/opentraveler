@@ -32,6 +32,41 @@ def test_overhead_from_shop_config():
     assert "0.0 in Carbon, 28.5 in our shop config; Carbon kept" in w
 
 
+def test_fully_burdened_rates_count_as_mapped():
+    s = shop()
+    assert not m.rates_include_overhead(s)  # a config that says nothing keeps the warning
+    burdened = s.model_copy(update={"rates_include_overhead": True})
+    assert m.rates_include_overhead(burdened)
+    assert m.overhead_warning(_wc(), 0, burdened=True) is None
+    assert m.overhead_warning(_wc(), None, burdened=True) is None
+    w = m.overhead_warning(_wc(), 12.0, burdened=True)  # Carbon would add overhead twice
+    assert w and "already include overhead" in w
+    assert m.overhead_warning(_wc({"overhead_rate_per_hr": 20.0}), 0, burdened=True)  # explicit rate still compared
+
+
+def test_release_warnings_follow_the_shop_config(tmp_path):
+    """End to end over the API mock: the work centers a release creates get overheadRate 0 and
+    no warning when the shop says its rates are burdened; the warning stays otherwise."""
+    from mfgr.carbon.mapping import CarbonMapping
+    from mfgr.carbon.queue import ReleaseQueue, release_via_queue
+    from testbench.carbon_mock.app import MockConfig
+    from testbench.carbon_mock.harness import fast_backend
+    from testbench.carbon_mock.server import serve
+
+    for burdened in (False, True):
+        s = shop().model_copy(update={"rates_include_overhead": burdened})
+        with serve(MockConfig(window_s=1.0)) as srv:
+            q = ReleaseQueue(str(tmp_path / f"q{burdened}.sqlite"))
+            with fast_backend(srv, mapping=CarbonMapping()) as be:
+                r = release_via_queue(q, be, draft("TP-7100"), s)
+        assert r.ok, (r.error, r.readback_diff)
+        notes = [w for w in r.warnings if "overhead" in w]
+        if burdened:
+            assert notes == [], notes
+        else:
+            assert notes and all("overhead unmapped" in w for w in notes)
+
+
 def test_drawing_not_ready_is_not_reviewed(tmp_path):
     d = draft("TP-7001")
     d = d.model_copy(update={"drawing": d.drawing.model_copy(update={

@@ -178,6 +178,10 @@ class ShopConfig(BaseModel):
     work_centers: list[WorkCenter]
     materials: list[Material]
     rules: list[str] = Field(default_factory=list)  # ids of enabled shop rules
+    # True: labor and machine rates are fully burdened (plant overhead included), so no
+    # separate overhead rate is needed. False/unset: overhead comes per work center
+    # (physics.overhead_rate_per_hr) or a release warns that it is unmapped.
+    rates_include_overhead: bool = False
 
 
 # ---------- drafts ----------

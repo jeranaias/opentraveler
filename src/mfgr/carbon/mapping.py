@@ -160,18 +160,31 @@ def shop_overhead(wc) -> float | None:
         return None
 
 
-def overhead_warning(wc, carbon_rate) -> str | None:
+def rates_include_overhead(shop) -> bool:
+    """The shop config says its labor and machine rates are fully burdened (plant overhead
+    included), so the overhead is mapped as 0 and needs no separate rate."""
+    return bool(getattr(shop, "rates_include_overhead", False))
+
+
+def overhead_warning(wc, carbon_rate, burdened: bool = False) -> str | None:
     """A release warning about the work center's overhead, or None when it is mapped and agrees.
-    Carbon's own rate is never changed."""
+    ``burdened``: the shop config says its rates include overhead. Carbon's own rate is never
+    changed."""
     ours = shop_overhead(wc)
     try:
         have = None if carbon_rate is None else float(carbon_rate)
     except (TypeError, ValueError):
         have = None
+    if ours is None and burdened:
+        if have:
+            return (f"work center {wc.id}: Carbon adds overheadRate {have!r} on top of our rates, which the "
+                    "shop config says already include overhead; Carbon kept")
+        return None
     if ours is None:
         if not have:
             return (f"work center {wc.id}: overhead unmapped (no overhead_rate_per_hr in our shop config, "
-                    "overheadRate is 0 in Carbon); Carbon's costs for it carry no overhead")
+                    "overheadRate is 0 in Carbon); Carbon's costs for it carry no overhead. Give the rate, "
+                    "or set rates_include_overhead if the shop's rates are fully burdened")
         return None  # Carbon's admin set one; ours has none to compare
     if have is None or abs(have - ours) > 0.005:
         return (f"work center {wc.id}: overheadRate is {have!r} in Carbon, {ours!r} in our shop config; "
