@@ -37,6 +37,7 @@ function PartCard(props: { r: DraftSummary; i: number }) {
   const href = `#/drafts/${encodeURIComponent(r.id)}`;
   const c = cycle(r);
   const open = r.status === "drafted" || r.status === "in_review";
+  const work = r.decisions ?? r.flags;
   return (
     <a className={`pcard s-${r.status}${r.pending ? " pending" : ""}`} href={href} style={{ animationDelay: `${Math.min(props.i, 12) * 35}ms` }}
       data-card={r.id}>
@@ -47,9 +48,10 @@ function PartCard(props: { r: DraftSummary; i: number }) {
             ? (r.pending.state === "failed" ? <span className="chip err" title={r.pending.error ?? ""}>Drafting failed</span> : <span className="chip accent">Drafting…</span>)
             : <StatusChip s={r.status} />}
         </span>
-        {open && r.flags != null && !r.pending && (
-          <span className={`pc-flags${r.flags ? " has" : ""}`} title="Flagged lines">
-            <span className="dot" />{r.flags ? `${r.flags} flagged` : "No flags"}
+        {open && work != null && !r.pending && (
+          <span className={`pc-flags${work ? " has" : ""}`}
+            title={r.decisions != null ? `Decisions left: open questions, flagged lines no question explains, draft confirmations${r.flags ? ` (${r.flags} flagged lines)` : ""}` : "Flagged lines"}>
+            <span className="dot" />{work ? `${work} ${r.decisions != null ? (work === 1 ? "decision" : "decisions") : "flagged"}` : "Nothing to decide"}
           </span>
         )}
       </div>
@@ -113,7 +115,7 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
     const by: Record<Sort, (a: DraftSummary, b: DraftSummary) => number> = {
       updated: (a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""),
       part: (a, b) => a.part_number.localeCompare(b.part_number),
-      flags: (a, b) => (b.flags ?? -1) - (a.flags ?? -1),
+      flags: (a, b) => (b.decisions ?? b.flags ?? -1) - (a.decisions ?? a.flags ?? -1),
     };
     return list.sort(by[sort]);
   }, [rows, filter, sort, q]);
@@ -124,7 +126,9 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
     return {
       total: r.length,
       review: open.length,
-      flags: open.reduce((a, x) => a + (x.flags ?? 0), 0),
+      // distinct decisions (a question that clears 8 lines is 1); flagged lines when not reported
+      flags: open.reduce((a, x) => a + (x.decisions ?? x.flags ?? 0), 0),
+      exact: open.every((x) => x.decisions != null),
       approved: r.filter((x) => x.status === "approved").length,
       released: r.filter((x) => x.status === "released").length,
     };
@@ -176,7 +180,7 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
         <div className="stats">
           <Stat n={counts.total} label="Drafts" />
           <Stat n={counts.review} label="To review" tone="accent" />
-          <Stat n={counts.flags} label="Flagged lines" tone="warn" />
+          <Stat n={counts.flags} label={counts.exact ? "Decisions" : "Flagged lines"} tone="warn" />
           <Stat n={counts.approved} label="Approved" tone="ok" />
           <Stat n={counts.released} label="Released" tone="ok" />
         </div>
@@ -202,7 +206,7 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
         <select className="select" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
           <option value="updated">Recently updated</option>
           <option value="part">Part number</option>
-          <option value="flags">Most flags</option>
+          <option value="flags">Most to decide</option>
         </select>
         <div className="spacer" />
         <button className="btn ghost" onClick={() => void load()} title="Refresh">Refresh</button>

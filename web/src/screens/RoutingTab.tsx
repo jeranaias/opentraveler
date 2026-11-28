@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { mergesFor } from "../flags";
 import { lineDecision } from "../decide";
 import { MergePanel } from "../components/Review";
@@ -31,6 +31,9 @@ export function RoutingTab(props: {
   locked: boolean;
 }) {
   const { draft, expanded, onToggleExpand, locked } = props;
+  // the pill menu's actions, read at click time so the columns (and the table) stay stable
+  const act = useRef(props);
+  act.current = props;
   const ops = draft.routing.operations;
   const wcOptions = useMemo(() => [...new Set(ops.map((o) => o.work_center_id))].sort(), [ops]);
   const features = useMemo(() => new Map(draft.geometry.features.map((f) => [f.id, f])), [draft.geometry.features]);
@@ -90,7 +93,11 @@ export function RoutingTab(props: {
     },
     {
       id: "conf", header: "Status", width: 112, get: (o) => o.confidence.ready,
-      render: (o) => <ConfidenceChip c={o.confidence} expanded={expanded.has(opKey(o))} onToggle={() => onToggleExpand(opKey(o))} />,
+      render: (o) => (
+        <ConfidenceChip c={o.confidence} expanded={expanded.has(opKey(o))} onToggle={() => onToggleExpand(opKey(o))} locked={locked}
+          onConfirm={() => { act.current.onSelect(opKey(o)); act.current.onAccept(opKey(o)); }}
+          onEdit={() => { act.current.onSelect(opKey(o)); act.current.onEditingChange(opKey(o)); }} />
+      ),
     },
   ], [wcOptions, expanded, onToggleExpand, locked, setups]);
 

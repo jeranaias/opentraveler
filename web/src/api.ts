@@ -20,6 +20,7 @@ import type {
   AcceptItem, AuditRow, CharacteristicPatch, Draft, DraftSummary, JobState, Me, OperationPatch, ReleaseResult,
 } from "./types";
 import { countFlags, type AnswerField } from "./flags";
+import { openDecisions } from "./decide";
 
 export interface UploadFields {
   file: File;
@@ -138,7 +139,8 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
       revision: x.part.revision,
       description: x.part.description,
       status: x.status,
-      flags: f.total,
+      flags: f.ops + f.chars + f.drawing,
+      decisions: openDecisions(x).count,
       questions: x.routing.questions.length,
       updated_at: ((x as unknown as Record<string, unknown>).updated_at as string | undefined) ?? lastEditTime(x),
       pending: null,
@@ -164,6 +166,7 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
     description: String(x.description ?? part.description ?? ""),
     status: (x.status as DraftSummary["status"]) ?? "drafted",
     flags: num(x.flag_count ?? (Array.isArray(x.flags) ? x.flags.length : x.flags)),
+    decisions: num(x.decision_count ?? (x.decisions as { count?: number } | undefined)?.count),
     questions: num(x.question_count ?? x.questions),
     updated_at: (x.updated_at ?? x.updated ?? x.created_at ?? null) as string | null,
     pending: null,

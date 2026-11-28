@@ -14,7 +14,7 @@ import { QuestionsTab } from "./QuestionsTab";
 import { HistoryTab } from "./HistoryTab";
 import { ApproveDialog, ReleaseDialog, ShortcutsDialog } from "./ReviewDialogs";
 import { fmtTime } from "../format";
-import { reviewSummary } from "../decide";
+import { decisionSteps, openDecisions, reviewSummary, type DecisionStep } from "../decide";
 import { DraftDecisions } from "../components/DraftDecisions";
 
 type Tab = "routing" | "inspection" | "drawing" | "questions" | "history";
@@ -151,6 +151,11 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   const faces = useMemo(() => (draft ? facesFor(draft, sel) : []), [draft, selected]); // eslint-disable-line react-hooks/exhaustive-deps
   const [hovered, setHovered] = useState<string | null>(null);
   const [charFilter, setCharFilter] = useState<CharFilter>("all");
+  const [qFocus, setQFocus] = useState<{ index: number; n: number } | null>(null);
+  const [focusTarget, setFocusTarget] = useState<{ ref: string; n: number } | null>(null);
+  const approveBtn = useRef<HTMLButtonElement>(null);
+  /** where "Next decision" is: the step's key, and its index for when that step got resolved */
+  const cursor = useRef<{ key: string | null; idx: number }>({ key: null, idx: -1 });
   const hoverFaces = useMemo(() => (draft ? facesFor(draft, parseKey(hovered)) : []), [draft, hovered]);
   const [hoverFeature, setHoverFeature] = useState<string | null>(null);
   const [setupMode, setSetupMode] = useState(false);
@@ -248,6 +253,52 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
     return ok;
   }, [draft, id, run, toast]);
 
+  // "Next decision": questions first (an answer re-drafts), then lines in review order, then Approve
+  const steps = useMemo(() => (draft ? decisionSteps(openDecisions(draft)) : []), [draft]);
+  const goStep = useCallback((st: DecisionStep) => {
+    const n = Date.now();
+    if (st.kind === "question") { setTab("questions"); setQFocus({ index: st.index, n }); return; }
+    if (st.ref === "drawing") setTab("drawing");
+    else { const l = parseKey(st.ref); if (l) goto(l); }
+    setFocusTarget({ ref: st.ref, n });
+  }, [goto]);
+  const nextDecision = useCallback((dir: 1 | -1) => {
+    if (!steps.length) {
+      setFocusTarget({ ref: "approve", n: Date.now() });
+      toast("No decisions left: Approve when ready");
+      return;
+    }
+    const cur = cursor.current;
+    // start from the line the engineer is on, if it is one of the decisions
+    const from = selected && steps.some((x) => x.key === selected) && selected !== cur.key ? selected : cur.key;
+    let i = from ? steps.findIndex((x) => x.key === from) : -1;
+    if (i >= 0) i = (i + dir + steps.length) % steps.length;
+    // the step we were on is resolved: the next one moved into its place
+    else if (cur.idx >= 0) i = dir === 1 ? Math.min(cur.idx, steps.length - 1) : (cur.idx - 1 + steps.length) % steps.length;
+    else i = dir === 1 ? 0 : steps.length - 1;
+    cursor.current = { key: steps[i].key, idx: i };
+    goStep(steps[i]);
+  }, [steps, selected, goStep, toast]);
+  // put the keyboard on the step's action once the tab and row have rendered
+  useEffect(() => {
+    if (!focusTarget) return;
+    const t = window.setTimeout(() => {
+      if (focusTarget.ref === "approve") { approveBtn.current?.focus(); return; }
+      if (focusTarget.ref === "drawing") {
+        const det = document.querySelector<HTMLDetailsElement>("details.drawing-flag");
+        if (det) { det.open = true; det.querySelector<HTMLElement>("summary")?.focus(); }
+        return;
+      }
+      const tr = document.querySelector<HTMLElement>(`tr[data-key="${CSS.escape(focusTarget.ref)}"]`);
+      const detail = tr?.nextElementSibling?.classList.contains("detail") ? tr.nextElementSibling : null;
+      const btn = detail?.querySelector<HTMLElement>("button.btn:not(:disabled)");
+      // the row and its "Flagged because / Decide" stay in view; the keyboard goes to its action
+      tr?.scrollIntoView({ block: "start" });
+      (btn ?? tr)?.focus({ preventScroll: true });
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [focusTarget]);
+
   // keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -281,6 +332,8 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           } else return;
           break;
         case "a": if (selected) void accept(selected); else return; break;
+        case "n": nextDecision(1); break;
+        case "N": nextDecision(-1); break;
         case "s": if (setups.length) { setSetupMode((m) => !m); stepSetup(0); } else return; break;
         case "c": setColorMode(colorMode === "plain" ? "setups" : colorMode === "setups" ? "features" : "plain"); break;
         case "ArrowLeft": if (setupMode) stepSetup(-1); else return; break;
@@ -294,7 +347,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [draft, flagged, selected, tab, locked, goto, accept, setups, setupMode, stepSetup, colorMode, setColorMode]);
+  }, [draft, flagged, selected, tab, locked, goto, accept, setups, setupMode, stepSetup, colorMode, setColorMode, nextDecision]);
 
   // viewer colour groups for the chosen mode, and the one-off feature replay
   const groups = useMemo<ColorGroup[]>(() => {
@@ -445,6 +498,12 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         {draft.approved_by && <span className="muted approved-by">Approved by {draft.approved_by} · {fmtTime(draft.approved_at)}</span>}
         <div className="spacer" />
         <ReviewProgress draft={draft} />
+        {(draft.status === "drafted" || draft.status === "in_review") && (
+          <button className={`btn small next-dec${steps.length ? "" : " done"}`} onClick={() => nextDecision(1)}
+            title={steps.length ? "Go to the next open decision (n) · previous (Shift+n)" : "Nothing left to decide: go to Approve (n)"}>
+            {steps.length ? "Next decision" : "Go to Approve"} <kbd>n</kbd>
+          </button>
+        )}
         {draft.approved_by && flaggedReal > 0 && <FlagCounter n={flaggedReal} accepted />}
         {firstMerge && (
           <button className="flagcount has merge" title="A re-draft changed values you edited: keep yours or take the re-draft"
@@ -461,7 +520,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
               </span>
             )}
             <span className="tip" data-tip={!approver ? "Approval needs the approver role" : independent ? "Independent approval: you edited this revision" : blockers ? `Resolve first: ${approveTip}` : undefined}>
-              <button className="btn primary" disabled={blockers > 0 || !approver || !!independent} onClick={() => setDialog("approve")}>Approve</button>
+              <button ref={approveBtn} className="btn primary" disabled={blockers > 0 || !approver || !!independent} onClick={() => setDialog("approve")}>Approve</button>
             </span>
           </>
         )}
@@ -542,7 +601,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           )}
           {tab === "questions" && (
             <QuestionsTab draft={draft} locked={locked}
-              onAnswer={answer} />
+              onAnswer={answer} focus={qFocus} />
           )}
           {tab === "history" && <HistoryTab draft={draft} />}
         </div>

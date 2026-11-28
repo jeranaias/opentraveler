@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { openDecisions } from "../decide";
 import type { Draft } from "../types";
 import { ANSWER_FIELDS, questionField, type AnswerField } from "../flags";
 
@@ -12,15 +13,27 @@ const PLACEHOLDER: Record<AnswerField, string> = {
 
 type OnAnswer = (field: AnswerField, value: string | number) => Promise<unknown>;
 
-function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean }) {
+function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean; clears: number; touches: number; focus: number }) {
   const [field, setField] = useState<AnswerField>(() => questionField(props.q));
   const [v, setV] = useState("");
   const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  // "Next decision" landed here: bring the card into view and put the cursor in the answer
+  useEffect(() => {
+    if (!props.focus) return;
+    input.current?.scrollIntoView({ block: "nearest" });
+    input.current?.focus();
+  }, [props.focus]);
+  const effect = [
+    props.clears ? `Answering clears ${props.clears} flagged line${props.clears > 1 ? "s" : ""}` : "",
+    props.touches ? `${props.clears ? "and changes" : "Answering changes"} ${props.touches} more that stay flagged for other reasons` : "",
+  ].filter(Boolean).join(" ");
   const isQty = field === "quantity";
   const valid = v.trim() !== "" && (!isQty || /^[1-9]\d*$/.test(v.trim()));
   return (
-    <div className="q">
+    <div className={`q${props.focus ? " focus" : ""}`}>
       <p>{props.q}</p>
+      {effect && <p className="q-effect">{effect}.</p>}
       <form onSubmit={async (e) => {
         e.preventDefault();
         if (!valid) return;
@@ -31,7 +44,7 @@ function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean }) {
           title="Part field this answer sets" onChange={(e) => setField(e.target.value as AnswerField)}>
           {ANSWER_FIELDS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
         </select>
-        <input value={v} onChange={(e) => setV(e.target.value)} disabled={busy || props.locked}
+        <input ref={input} value={v} onChange={(e) => setV(e.target.value)} disabled={busy || props.locked}
           placeholder={PLACEHOLDER[field]} inputMode={isQty ? "numeric" : undefined}
           onKeyDown={(e) => { if (e.key === "Escape") (e.target as HTMLInputElement).blur(); e.stopPropagation(); }} />
         <button className="btn primary" disabled={busy || !valid || props.locked}>{busy ? "Re-drafting…" : "Save"}</button>
@@ -41,9 +54,10 @@ function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean }) {
   );
 }
 
-export function QuestionsTab(props: { draft: Draft; onAnswer: OnAnswer; locked: boolean }) {
+export function QuestionsTab(props: { draft: Draft; onAnswer: OnAnswer; locked: boolean; focus?: { index: number; n: number } | null }) {
   const { draft } = props;
   const qs = draft.routing.questions;
+  const dec = openDecisions(draft);
   const p = draft.part;
   const g = draft.geometry;
   const size = g.bbox ? [g.bbox.max.x - g.bbox.min.x, g.bbox.max.y - g.bbox.min.y, g.bbox.max.z - g.bbox.min.z] : null;
@@ -51,7 +65,11 @@ export function QuestionsTab(props: { draft: Draft; onAnswer: OnAnswer; locked: 
     <div className="tabbody">
       <div className="qlist">
         {qs.length === 0 && <div className="muted">No open questions.</div>}
-        {qs.map((q) => <Question key={q} q={q} locked={props.locked} onAnswer={props.onAnswer} />)}
+        {qs.map((q, i) => (
+          <Question key={q} q={q} locked={props.locked} onAnswer={props.onAnswer}
+            clears={dec.questions[i]?.clears.length ?? 0} touches={dec.questions[i]?.touches.length ?? 0}
+            focus={props.focus?.index === i ? props.focus.n : 0} />
+        ))}
       </div>
       <dl className="facts">
         <dt>Part</dt><dd>{p.part_number} rev {p.revision}</dd>

@@ -8,6 +8,7 @@ import { Dialog } from "../components/Dialog";
 
 export function ShortcutsDialog(props: { onClose: () => void }) {
   const rows: [string, string][] = [
+    ["n / Shift+n", "Next / previous decision: questions first, then flagged lines, then Approve"],
     ["j", "Next flagged line"],
     ["k", "Previous flagged line"],
     ["↓ / ↑", "Next / previous line in the current table"],

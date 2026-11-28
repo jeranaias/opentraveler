@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { lineDecision } from "../decide";
 import { mergesFor } from "../flags";
 import { MergePanel } from "../components/Review";
@@ -56,6 +56,9 @@ export function InspectionTab(props: {
   onFilter?: (f: CharFilter) => void;
 }) {
   const { draft, expanded, onToggleExpand, locked } = props;
+  // the pill menu's actions, read at click time so the columns (and the table) stay stable
+  const act = useRef(props);
+  act.current = props;
   const all = draft.inspection.characteristics;
   const decide = all.filter((c) => !c.confidence.ready || mergesFor(draft, charKey(c)).length > 0);
   const general = all.filter((c) => c.source === "general");
@@ -141,7 +144,11 @@ export function InspectionTab(props: {
     },
     {
       id: "conf", header: "Status", width: 114, get: (c) => c.confidence.ready,
-      render: (c) => <ConfidenceChip c={c.confidence} expanded={expanded.has(charKey(c))} onToggle={() => onToggleExpand(charKey(c))} />,
+      render: (c) => (
+        <ConfidenceChip c={c.confidence} expanded={expanded.has(charKey(c))} onToggle={() => onToggleExpand(charKey(c))} locked={locked}
+          onConfirm={() => { act.current.onSelect(charKey(c)); act.current.onAccept(charKey(c)); }}
+          onEdit={() => { act.current.onSelect(charKey(c)); act.current.onEditingChange(charKey(c)); }} />
+      ),
     },
   ], [balloons, gaugeOptions, opOptions, expanded, onToggleExpand, locked, features]);
 

@@ -1,7 +1,54 @@
+import { useEffect, useRef, useState } from "react";
 import type { Confidence, DraftStatus } from "../types";
 
-export function ConfidenceChip(props: { c: Confidence; expanded?: boolean; onToggle?: () => void }) {
+/** Flagged-line actions behind the "Flagged" pill. Fixed-positioned so a table cell cannot clip it. */
+function FlagMenu(props: {
+  at: DOMRect; expanded?: boolean; locked?: boolean;
+  onConfirm?: () => void; onEdit?: () => void; onToggle?: () => void; onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    const away = (e: Event) => { if (!ref.current?.contains(e.target as Node)) props.onClose(); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.stopPropagation(); props.onClose(); return; }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault(); e.stopPropagation();
+      const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+      const i = items.indexOf(document.activeElement as HTMLButtonElement);
+      items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    };
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", key, true);
+    window.addEventListener("scroll", props.onClose, true);
+    window.addEventListener("resize", props.onClose);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("keydown", key, true);
+      window.removeEventListener("scroll", props.onClose, true);
+      window.removeEventListener("resize", props.onClose);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const run = (fn?: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); props.onClose(); fn?.(); };
+  const left = Math.min(props.at.right - 176, window.innerWidth - 184);
+  const below = props.at.bottom + 140 < window.innerHeight;
+  return (
+    <div ref={ref} className="flagmenu" role="menu" onClick={(e) => e.stopPropagation()}
+      style={{ left: Math.max(8, left), top: below ? props.at.bottom + 4 : undefined, bottom: below ? undefined : window.innerHeight - props.at.top + 4 }}>
+      <button role="menuitem" disabled={props.locked || !props.onConfirm} onClick={run(props.onConfirm)}>Confirm as drafted <kbd>a</kbd></button>
+      <button role="menuitem" disabled={props.locked || !props.onEdit} onClick={run(props.onEdit)}>Edit <kbd>Enter</kbd></button>
+      <button role="menuitem" disabled={!props.onToggle} onClick={run(props.onToggle)}>{props.expanded ? "Hide why" : "Show why"}</button>
+    </div>
+  );
+}
+
+export function ConfidenceChip(props: {
+  c: Confidence; expanded?: boolean; onToggle?: () => void;
+  /** with these the pill opens a menu (confirm / edit / why) instead of only toggling */
+  onConfirm?: () => void; onEdit?: () => void; locked?: boolean;
+}) {
   const { c } = props;
+  const [menu, setMenu] = useState<DOMRect | null>(null);
   if (c.ready && c.reasons.includes("engineer confirmed")) {
     return (
       <span className="chip ok confirmed" title={`Confirmed by the engineer · drafted score ${c.score.toFixed(2)}`}>
@@ -18,19 +65,31 @@ export function ConfidenceChip(props: { c: Confidence; expanded?: boolean; onTog
     );
   }
   const tip = [`Flagged · score ${c.score.toFixed(2)}`, ...c.reasons].join("\n");
+  const hasMenu = !!(props.onConfirm || props.onEdit);
   return (
-    <span
-      className="chip warn"
-      title={tip}
-      role="button"
-      tabIndex={-1}
-      aria-expanded={props.expanded}
-      onClick={(e) => { e.stopPropagation(); props.onToggle?.(); }}
-    >
-      <span className="dot" />Flagged{c.reasons.length > 0 && (
-        <svg className={`caret${props.expanded ? " up" : ""}`} width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M1.5 3l2.5 2.5L6.5 3" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" /></svg>
+    <>
+      <span
+        className="chip warn"
+        title={tip}
+        role="button"
+        tabIndex={-1}
+        aria-haspopup={hasMenu ? "menu" : undefined}
+        aria-expanded={hasMenu ? !!menu : props.expanded}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (hasMenu) setMenu((m) => (m ? null : (e.currentTarget as HTMLElement).getBoundingClientRect()));
+          else props.onToggle?.();
+        }}
+      >
+        <span className="dot" />Flagged{(hasMenu || c.reasons.length > 0) && (
+          <svg className={`caret${(hasMenu ? menu : props.expanded) ? " up" : ""}`} width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M1.5 3l2.5 2.5L6.5 3" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" /></svg>
+        )}
+      </span>
+      {menu && (
+        <FlagMenu at={menu} expanded={props.expanded} locked={props.locked}
+          onConfirm={props.onConfirm} onEdit={props.onEdit} onToggle={props.onToggle} onClose={() => setMenu(null)} />
       )}
-    </span>
+    </>
   );
 }
 

@@ -1,5 +1,5 @@
-import type { Draft } from "./types";
-import { countFlags, draftConfirmations } from "./flags";
+import type { Decisions, Draft } from "./types";
+import { draftConfirmations, pendingMerges, questionField } from "./flags";
 
 /** What the engineer has to decide for a flag, from its reasons. First matching rule wins,
  * so the rules run from the most specific to the most general. */
@@ -49,10 +49,63 @@ export const generalLines = (d: Draft) => d.inspection.characteristics.filter((c
 /** Draft-level facts, no decision (routing first, then inspection). */
 export const draftNotes = (d: Draft) => [...(d.routing.notes ?? []), ...(d.inspection.notes ?? [])];
 
+/** True when a flag reason is caused by the open question (answering it re-drafts that line).
+ * Mirrors question_covers in src/mfgr/api/service.py. */
+export function questionCovers(q: string, reason: string): boolean {
+  const r = reason.toLowerCase();
+  const field = questionField(q);
+  if (field === "quantity") return r.includes("lot quantity unknown") || r.includes("lot size");
+  if (field === "material") return r.includes("material unknown") || /material .* not in the shop/.test(r);
+  if (field === "finish") {
+    const names = [...q.matchAll(/'([^']+)'/g)].map((m) => m[1].toLowerCase());
+    if (names.length) return names.some((n) => r.includes(`'${n}'`));
+    return /finish .* not routed/.test(r);
+  }
+  return false;
+}
+
+/** (ref, reasons) for every line that needs a decision, in review order. */
+function flaggedWithReasons(d: Draft): [string, string[]][] {
+  const merged = new Set(pendingMerges(d).map((m) => m.ref));
+  const out: [string, string[]][] = [];
+  for (const o of d.routing.operations) if (!o.confidence.ready || merged.has(`op:${o.seq}`)) out.push([`op:${o.seq}`, o.confidence.reasons]);
+  for (const c of d.inspection.characteristics) if (!c.confidence.ready || merged.has(`char:${c.id}`)) out.push([`char:${c.id}`, c.confidence.reasons]);
+  if (!d.drawing.confidence.ready) out.push(["drawing", d.drawing.confidence.reasons]);
+  return out;
+}
+
+/** Distinct decisions left: each open question (with the lines answering it clears), each flagged
+ * line no question explains, and each draft confirmation. The API's `decisions` when it sends them,
+ * else computed the same way (open_decisions in src/mfgr/api/service.py). */
+export function openDecisions(d: Draft): Decisions {
+  if (d.decisions) return d.decisions;
+  const lines = flaggedWithReasons(d);
+  const absorbed = new Set<string>();
+  const questions = d.routing.questions.map((q, index) => {
+    const clears = lines.filter(([, rs]) => rs.length > 0 && rs.every((r) => questionCovers(q, r))).map(([ref]) => ref);
+    const touches = lines.filter(([ref, rs]) => !clears.includes(ref) && rs.some((r) => questionCovers(q, r))).map(([ref]) => ref);
+    clears.forEach((r) => absorbed.add(r));
+    return { index, text: q, clears, touches };
+  });
+  const rest = lines.map(([ref]) => ref).filter((r) => !absorbed.has(r));
+  const confirmations = draftConfirmations(d).length;
+  return { questions, lines: rest, confirmations, flagged: lines.length, count: questions.length + rest.length + confirmations };
+}
+
+/** One stop of "Next decision": questions first (an answer re-drafts), then lines in review order. */
+export type DecisionStep = { kind: "question"; index: number; key: string } | { kind: "line"; ref: string; key: string };
+
+export function decisionSteps(dec: Decisions): DecisionStep[] {
+  return [
+    ...dec.questions.map((q): DecisionStep => ({ kind: "question", index: q.index, key: `question:${q.index}` })),
+    ...dec.lines.map((ref): DecisionStep => ({ kind: "line", ref, key: ref })),
+  ];
+}
+
 export interface ReviewSummary {
   lines: number;
   ready: number;
-  /** flagged lines, the drawing and open questions */
+  /** open questions plus flagged lines no question explains (and the drawing) */
   decisions: number;
   general: number;
   other: number;
@@ -61,11 +114,11 @@ export interface ReviewSummary {
 
 /** "24 ready · 2 need a decision · 1 general-tolerance confirmation". */
 export function reviewSummary(d: Draft): ReviewSummary {
-  const f = countFlags(d);
+  const dec = openDecisions(d);
   const lines = d.routing.operations.length + d.inspection.characteristics.length + 1;
-  const flagged = f.ops + f.chars + f.drawing;
-  const ready = lines - flagged;
-  const decisions = flagged + f.questions;
+  const ready = lines - dec.flagged;
+  // a question that clears several lines is one decision
+  const decisions = dec.questions.length + dec.lines.length;
   const conf = draftConfirmations(d);
   const general = conf.filter(isGeneralConfirmation).length;
   const other = conf.length - general;

@@ -158,7 +158,20 @@ export interface Draft {
   independent_approval?: boolean;
   /** who edited, confirmed or answered in this revision (filled when independent approval is on) */
   authors?: string[];
+  /** distinct decisions left (questions, unexplained flagged lines, confirmations) */
+  decisions?: Decisions;
   approval?: { approved_by: string; approved_at: string; content_sha256: string; accepted: (AcceptedLine | string)[] } | null;
+}
+
+/** Distinct decisions left on a draft (the API's `decisions`, open_decisions in service.py). */
+export interface Decisions {
+  questions: { index: number; text: string; clears: string[]; touches: string[] }[];
+  /** flagged lines (and the drawing) no open question explains, in review order */
+  lines: string[];
+  confirmations: number;
+  /** every line that needs a decision, explained by a question or not */
+  flagged: number;
+  count: number;
 }
 
 /** One entry of GET /drafts/{id}/flags. */
@@ -223,6 +236,8 @@ export interface DraftSummary {
   status: DraftStatus;
   /** null when the list endpoint does not report it */
   flags: number | null;
+  /** distinct decisions left (a question that clears 8 lines is 1); null when not reported */
+  decisions?: number | null;
   questions: number | null;
   updated_at: string | null;
   /** set for an upload that is still being drafted (or failed drafting) */
