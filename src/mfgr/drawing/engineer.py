@@ -8,7 +8,11 @@ edge to a hidden one).
 
 from __future__ import annotations
 
-from .annotate import DIA, HOLE_KINDS, Ann, Builder, Val, hole_visible, is_note_characteristic
+import re
+
+import numpy as np
+
+from .annotate import AXIS_RE, DIA, HOLE_KINDS, Ann, Builder, Val, hole_visible, is_note_characteristic, is_weld
 from .views import View
 
 TOL = 0.01
@@ -31,16 +35,34 @@ def _axis_lines(view: View, hidden: bool = False) -> list[tuple[str, float, floa
 
 def engineer_dims(b: Builder, chars: list, names: list[str]) -> list:
     """Adds a dimension for each characteristic it can place; returns those."""
-    placed = []
+    placed = gusset_dims(b, chars, names)
     for c in chars:
-        d0 = c.description.lower()
-        # a plan centre distance names its two holes: dimension between those
-        between = len(c.feature_ids) == 2 and ("centre distance" in d0 or "center distance" in d0)
-        if (c.feature_id is not None and not between) or c.unit != "mm" or c.nominal <= 0                 or is_note_characteristic(c):
+        if c in placed:
             continue
+        d0 = c.description.lower()
+        # a plan centre distance names its two holes: dimension between those; so does the
+        # pitch of a two-feature pattern (no pattern callout carries it)
+        a = _from_min_face(b, c, names)
+        if a is not None:
+            b.add(a)
+            placed.append(c)
+            continue
+        pitch2 = len(c.feature_ids) >= 2 and "pitch" in d0
+        between = (len(c.feature_ids) == 2 and ("centre distance" in d0 or "center distance" in d0)) or pitch2
+        if (c.feature_id is not None and not between) or c.unit != "mm" or c.nominal <= 0                 or is_note_characteristic(c) or is_weld(c):
+            continue
+        if ("pitch" in d0 and not pitch2) or any(w in d0 for w in ("gusset", " fin ", "fin ")):
+            continue  # a pitch is the pattern's own value; never an edge pair that happens to match
         rules = (1,) if any(w in d0 for w in ("pattern", "spacing", "centre distance", "center distance",
                                                "pcd", "bolt circle")) else (1, 2, 3)
-        a = _find(b, c.nominal, names, rules, set(c.feature_ids) if between else None)
+        am = AXIS_RE.search(c.description)
+        order = list(names)
+        if "body size" in d0 or "between body faces" in d0:
+            # a plate thickness is read where the plates are cut: the section first
+            sec = getattr(b, "section_view", None)
+            order = sorted(order, key=lambda n: n != sec)
+        a = _find(b, c.nominal, order, rules, set(c.feature_ids) if between else None,
+                  waxis=am.group(1) if am else None)
         if a is None:
             continue
         d = c.description.lower()
@@ -49,14 +71,119 @@ def engineer_dims(b: Builder, chars: list, names: list[str]) -> list:
         a.values()[0].chars.append(c)
         b.add(a)
         placed.append(c)
-        _ref_far_ordinate(b, a)
+        _ref_far_ordinate(b, a, centres=between)
     return placed
 
 
-def _ref_far_ordinate(b: Builder, a: Ann) -> None:
+def _crowd(b: Builder, vname: str, side: str) -> int:
+    """Linear dimensions already standing on that side of the view."""
+    return sum(1 for a in b.anns if a.view == vname and a.kind == "linear" and a.side == side)
+
+
+_FROM_MIN = re.compile(r"\bposition ([XYZ]) (\d+(?:\.\d+)?) from the \1 min face", re.I)
+
+
+def _from_min_face(b: Builder, c, names: list[str]) -> Ann | None:
+    """'4X hole first of field position X 6.00 from the X min face': a linear dimension
+    from that face (seen edge-on, the view outline) to the nearest of the features, in a
+    view that shows them; it carries the row's limits."""
+    m = _FROM_MIN.search(c.description)
+    if not m or not c.feature_ids:
+        return None
+    k_w = "XYZ".index(m.group(1).upper())
+    fids = set(c.feature_ids)
+    fts = [f for f in b.geo.features if f.id in fids]
+    order = sorted(names, key=lambda n: not all(hole_visible(b.views[n], f) for f in fts if f.kind in HOLE_KINDS))
+    for vname in order:
+        v = b.views[vname]
+        pts = [p for p in b.hole_pts.get(vname, []) if p[3] in fids]
+        if not pts or not v.bbox:
+            continue
+        for k, d in ((0, v.xdir), (1, v.ydir)):
+            if abs(abs(float(d[k_w])) - 1.0) > 1e-3:
+                continue
+            sign = 1.0 if d[k_w] > 0 else -1.0
+            edge = v.bbox[k] if sign > 0 else v.bbox[k + 2]  # the world min face
+            near = min(abs(q[k] - edge) for q in pts)
+            if abs(near - c.nominal) > TOL:
+                continue
+            bb = v.bbox
+            p = next(q for q in pts if abs(abs(q[k] - edge) - near) < TOL)
+            if k == 0:
+                side = "bottom" if p[1] < (bb[1] + bb[3]) / 2 else "top"
+                a = _lin(b, vname, c.nominal, "h", side, (edge, bb[1] if side == "bottom" else bb[3]), p[:2],
+                         0.0, p[2])
+            else:
+                side = "left" if p[0] < (bb[0] + bb[2]) / 2 else "right"
+                a = _lin(b, vname, c.nominal, "v", side, (bb[0] if side == "left" else bb[2], edge), p[:2],
+                         0.0, p[2])
+            a.values()[0].chars.append(c)
+            a.values()[0].feature_ids = tuple(c.feature_ids)
+            return a
+    return None
+
+
+def gusset_dims(b: Builder, chars: list, names: list[str]) -> list:
+    """A gusset plate's thickness and legs from its own feature (its faces and heel are
+    in the model): the thickness where the plate is seen edge-on (the end view), both
+    legs where its triangle shows true size (the section first). Like gussets share one
+    dimension with an nX prefix."""
+    feats = {f.id: f for f in b.geo.features if f.kind.value == "gusset"}
+    rows = [c for c in chars if c.feature_id in feats and "gusset" in c.description.lower()]
+    if not rows:
+        return []
+    sec = getattr(b, "section_view", None)
+    order = sorted(names, key=lambda n: n != sec)
+    groups: dict[tuple, list] = {}
+    for c in rows:
+        m = AXIS_RE.search(c.description)
+        what = "thickness" if "thickness" in c.description.lower() else (f"leg_{m.group(1).lower()}" if m else "")
+        if what:
+            groups.setdefault((what, round(c.nominal, 3)), []).append(c)
+    placed = []
+    for (what, nom), cs in groups.items():
+        prm = feats[cs[0].feature_id].params
+        need = ("heel_x", "leg_x_end", "heel_z", "leg_z_end", "face_lo", "face_hi")
+        if any(prm.get(k) is None for k in need):
+            continue
+        hx, xe, hz, ze, lo, hi = (float(prm[k]) for k in need)
+        ym = (lo + hi) / 2
+        if what == "thickness":
+            ends = (np.array([hx, lo, ze]), np.array([hx, hi, ze]))
+            normal = np.array([1.0, 0.0, 0.0])  # seen along X: the plate edge-on (end view)
+        elif what == "leg_x":
+            ends = (np.array([hx, ym, hz]), np.array([xe, ym, hz]))
+            normal = np.array([0.0, 1.0, 0.0])
+        elif what == "leg_z":
+            ends = (np.array([hx, ym, hz]), np.array([hx, ym, ze]))
+            normal = np.array([0.0, 1.0, 0.0])
+        else:
+            continue
+        v = next((b.views[n] for n in order if b.views[n].looks_along(normal)), None)
+        if v is None:
+            continue
+        p1, p2 = v.project(ends[0]), v.project(ends[1])
+        dx, dy = abs(p1[0] - p2[0]), abs(p1[1] - p2[1])
+        if abs(max(dx, dy) - nom) > TOL or min(dx, dy) > TOL:
+            continue
+        bb = v.bbox
+        if dx > dy:
+            orient = "h"
+            side = "top" if (p1[1] + p2[1]) / 2 > (bb[1] + bb[3]) / 2 else "bottom"
+        else:
+            orient = "v"
+            side = "left" if (p1[0] + p2[0]) / 2 < (bb[0] + bb[2]) / 2 else "right"
+        val = Val(nom, prefix=f"{len(cs)}X " if len(cs) > 1 else "", feature_ids=tuple(c.feature_id for c in cs))
+        val.chars.extend(cs)
+        b.add(Ann(b.nid("E"), "linear", v.name, [[val]], orient=orient, side=side, p1=p1, p2=p2, rank=1))
+        placed += cs
+    return placed
+
+
+def _ref_far_ordinate(b: Builder, a: Ann, centres: bool = False) -> None:
     """A hole-to-hole engineer dimension locates the second hole from the first: its
     own ordinate from the datum becomes a reference (no double dimensioning)."""
-    if a.kind != "linear" or a.r1 <= 0 or a.r2 <= 0:
+    if a.kind != "linear" or (not centres and (a.r1 <= 0 or a.r2 <= 0)):  # centres: both ends are feature centres
         return
     axis = "x" if a.orient == "h" else "y"
     idx = 0 if axis == "x" else 1
@@ -83,7 +210,21 @@ def _lin(b: Builder, vname: str, nom: float, orient: str, side: str, p1, p2, r1=
                rank=1)
 
 
-def _find(b: Builder, nom: float, names: list[str], rules=(1, 2, 3), fids: set | None = None) -> Ann | None:
+def _view_axes(v: View) -> tuple[str, str]:
+    """World axes ('X', 'Z') the view's horizontal and vertical directions run along."""
+    return ("XYZ"[int(np.argmax(np.abs(v.xdir)))], "XYZ"[int(np.argmax(np.abs(v.ydir)))])
+
+
+def _find(b: Builder, nom: float, names: list[str], rules=(1, 2, 3), fids: set | None = None,
+          waxis: str | None = None) -> Ann | None:
+    """`waxis`: the world axis the characteristic measures along ("Body size X"); only a
+    dimension along that axis may carry it."""
+    def along_ok(v: View, orient: str) -> bool:
+        if not waxis:
+            return True
+        hx, vy = _view_axes(v)
+        return (hx if orient == "h" else vy) == waxis
+
     if fids:  # the views that show those holes, not hidden, first
         fts = [f for f in b.geo.features if f.id in fids]
         names = sorted(names, key=lambda n: not all(hole_visible(b.views[n], f) for f in fts))
@@ -91,16 +232,19 @@ def _find(b: Builder, nom: float, names: list[str], rules=(1, 2, 3), fids: set |
         v = b.views[vname]
         bb = v.bbox
         midx, midy = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
-        pts = _holes(b, vname)
-        if fids:
-            pts = [p for p in pts if p[3] in fids]
-        # 1. two hole centres on one line
+        # the named features' own centres (slots too); otherwise hole centres only
+        pts = [p for p in b.hole_pts.get(vname, []) if p[3] in fids] if fids else _holes(b, vname)
+        # 1. two hole centres on one line; of like pairs, the one on the view's quieter side
+        hits = []
         for i, p in enumerate(pts):
             for q in pts[i + 1:]:
-                if abs(abs(p[0] - q[0]) - nom) < TOL and abs(p[1] - q[1]) < TOL:
-                    return _lin(b, vname, nom, "h", "bottom" if p[1] < midy else "top", p[:2], q[:2], p[2], q[2])
-                if abs(abs(p[1] - q[1]) - nom) < TOL and abs(p[0] - q[0]) < TOL:
-                    return _lin(b, vname, nom, "v", "left" if p[0] < midx else "right", p[:2], q[:2], p[2], q[2])
+                if abs(abs(p[0] - q[0]) - nom) < TOL and abs(p[1] - q[1]) < TOL and along_ok(v, "h"):
+                    hits.append(("h", "bottom" if p[1] < midy else "top", p, q))
+                if abs(abs(p[1] - q[1]) - nom) < TOL and abs(p[0] - q[0]) < TOL and along_ok(v, "v"):
+                    hits.append(("v", "left" if p[0] < midx else "right", p, q))
+        if hits:
+            o, side, p, q = min(hits, key=lambda h: _crowd(b, vname, h[1]))
+            return _lin(b, vname, nom, o, side, p[:2], q[:2], p[2], q[2])
     for vname in names if 2 in rules else ():
         v = b.views[vname]
         bb = v.bbox
@@ -109,10 +253,10 @@ def _find(b: Builder, nom: float, names: list[str], rules=(1, 2, 3), fids: set |
         # 2. a hole centre from an edge
         for p in pts:
             for kind, c0, lo, hi in _axis_lines(v):
-                if kind == "h" and abs(abs(p[1] - c0) - nom) < TOL:
+                if kind == "h" and abs(abs(p[1] - c0) - nom) < TOL and along_ok(v, "v"):
                     side = "left" if p[0] < midx else "right"
                     return _lin(b, vname, nom, "v", side, (lo if side == "left" else hi, c0), p[:2], 0.0, p[2])
-                if kind == "v" and abs(abs(p[0] - c0) - nom) < TOL:
+                if kind == "v" and abs(abs(p[0] - c0) - nom) < TOL and along_ok(v, "h"):
                     side = "bottom" if p[1] < midy else "top"
                     return _lin(b, vname, nom, "h", side, (c0, lo if side == "bottom" else hi), p[:2], 0.0, p[2])
     # 3. two parallel edges
@@ -126,6 +270,8 @@ def _find(b: Builder, nom: float, names: list[str], rules=(1, 2, 3), fids: set |
             for k1 in vis:
                 for k2 in other:
                     if k1 is k2 or k1[0] != k2[0] or abs(abs(k1[1] - k2[1]) - nom) > TOL:
+                        continue
+                    if not along_ok(v, "v" if k1[0] == "h" else "h"):
                         continue
                     ov = min(k1[3], k2[3]) - max(k1[2], k2[2])
                     if ov < -1e-6:

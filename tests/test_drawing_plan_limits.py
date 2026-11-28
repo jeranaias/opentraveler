@@ -88,8 +88,16 @@ def test_plan_true_positions_are_frames(tmp_path, name):
     assert all(src.get(L) != "draft" for c in pos for L in c.datum_refs)
     assert any(c.kind == "position" and c.nominal > 0 for c in plan.characteristics)
     by_id = {d.characteristic_id: d for d in dwg.dimensions}
+    from mfgr.drawing.gdt import _flagged
+
     for c in pos:
         d = by_id[c.id]
+        if _flagged(c):
+            # a frame the plan flags (basics that are model values with no clocking datum) is
+            # a flagged review note, never a final frame
+            assert d.view == "notes" and "⌖" not in d.text and "│" not in d.text, (c.description, d.text)
+            assert any(c.id in r for r in dwg.confidence.reasons)
+            continue
         zone = ("Ø" if c.zone == "diameter" else "") + f"{c.plus + c.minus:g}"
         assert d.view != "notes" and "⌖" in d.text and zone in d.text, (c.description, d.text)
         assert all(f"│ {L} │" in d.text or d.text.rstrip().endswith(f"│ {L} │") for L in c.datum_refs), d.text

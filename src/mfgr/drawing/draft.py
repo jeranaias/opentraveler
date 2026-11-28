@@ -12,9 +12,10 @@ from mfgr.model import FeatureKind
 from mfgr.model import Confidence, Drawing, DrawingDimension, InspectionPlan, PartGeometry, PartInput
 
 from .annotate import (HOLE_KINDS, Ann, Builder, Val, _vec, bind, choose_orientation, hole_visible,
-                       is_note_characteristic, view_for_axis)
+                       is_note_characteristic, is_weld, view_for_axis)
 from .annotate import P
 from .engineer import engineer_dims
+from .weld import weld_symbols
 from .export import read_dxf_texts, write_dxf, write_pdf, write_svg
 from .fmt import general_block_lines, num, tol_suffix
 from .layout import BALLOON_R, Layout, notes_height
@@ -357,7 +358,8 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
             lay.thread_line(views[vname], p, q)
     for vname, cx, cy, a0, a1, rr in getattr(b, "angle_dims", []):
         if vname in names:
-            lay.angle_dim(views[vname], cx, cy, a0, a1, rr)
+            rings = [r2 for vn2, x2, y2, r2 in b.pcd_circles if vn2 == vname and math.hypot(x2 - cx, y2 - cy) < 0.02]
+            lay.angle_dim(views[vname], cx, cy, a0, a1, rr, rings)
     for vname, cx, cy, rr in b.pcd_circles:
         if vname in names:
             lay.pcd_circle(views[vname], cx, cy, rr)
@@ -652,6 +654,16 @@ def _check_fits(sheet: Sheet, frame) -> list[str]:
     return sorted(set(issues))
 
 
+_TOOL_RE = re.compile(r",?\s*(?:(?:from|with|using|by)\s+)?(?:an?\s+)?\d+(?:\.\d+)?\s*mm\s+"
+                      r"(?:ball[- ]?nose|end ?mill|slot drill|drill|reamer|cutter|tool)\b", re.I)
+
+
+def _without_tool(note: str) -> str:
+    """A print states the requirement, not the tool ("R2 from a 4 mm ball nose" -> "R2"):
+    the routing chooses the tool."""
+    return _TOOL_RE.sub("", note).strip()
+
+
 def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: InspectionPlan, out_dir: str,
                   sheet_size: str = "A3", notes: list[str] | None = None) -> Drawing:
     """`notes`: the part's own notes (datums, finish requirements), printed after the
@@ -689,6 +701,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         m = re.match(r"^\s*datums?\s+([A-Z](?:\s*(?:,|and)\s*[A-Z])*)\s*=", n, re.I)
         if m:
             taken |= set(re.findall(r"[A-Z]", m.group(1)))
+    taken |= {d.letter for d in plan.datums if d.letter}
     first = next(ch for ch in "ABCDEFGHJKLMNPRSTUVWXYZ" if ch not in taken)
     removed = plan_removed_sections(shape, geo, views, orient, first, taken)
     for fid, sv, cut in removed:
@@ -707,7 +720,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         names.append(sv.name)
         views["front"].extra_cuts = getattr(views["front"], "extra_cuts", []) + [cut]
 
-    unbound, bind_reasons = bind(b.anns, plan.characteristics)
+    unbound, bind_reasons = bind(b.anns, plan.characteristics, geo.features)
     reasons += bind_reasons
     # a hole held to an engineer's tight limits (a PEM press-in hole) is not a tap
     # drill even when its size matches one
@@ -720,6 +733,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
             a.lines = [ln for ln in a.lines if not (len(ln) == 1 and isinstance(ln[0], str)
                                                      and ln[0].startswith("(TAP DRILL"))]
     placed = engineer_dims(b, unbound, names)
+    placed += weld_symbols(b, unbound, names)  # fillet welds as AWS A2.4 symbols on their joints
     unbound = [c for c in unbound if c not in placed]
     # a vertical dimension between two faces the ordinates already stand on goes to the
     # other side of the view: its extension lines would run through the ordinate values
@@ -750,7 +764,9 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
             reasons.append(f"section view failed: {e}")
 
     if getattr(b, "groove_geom", None) is not None:
-        _add_detail(views, names, b, part_notes, sp)
+        # every datum letter, the plan's and the part's own notes' (before the datum notes
+        # became symbols): a detail never reuses one
+        _add_detail(views, names, b, list(notes or []) + [f"Datum {d.letter} =" for d in plan.datums], sp)
 
     # over-dimensioning: a full chain plus the overall -> drop one unbound chain link,
     # or show the overall as reference.
@@ -774,13 +790,16 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
                     a.ref = True
 
     # notes: general, feature notes, then characteristics that are notes by nature
+    # the part's own edge-break requirement replaces the standard one (two values would conflict)
+    own_break = any(re.search(r"\bbreak\b.*\bedges?\b", pn, re.I) for pn in part_notes)
     notes: list[tuple[str, Ann | None]] = [
         ("DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018.", None),
         ("\n".join(general_block_lines()), None),
-        ("REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED.", None),
+        ("REMOVE ALL BURRS." if own_break else
+         "REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED.", None),
     ]
     for pn in part_notes:
-        notes.append((pn.upper().rstrip(".") + ".", None))
+        notes.append((_without_tool(pn).upper().rstrip(".") + ".", None))
     if not part.material:
         notes.append(("MATERIAL NOT SPECIFIED - ENGINEER TO CONFIRM.", None))
         reasons.append("material is not specified")
@@ -789,11 +808,29 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
             notes.append((a.text(), a))
     note_anns = []
     by_text: dict[str, Ann] = {}
+    review = getattr(b, "review_text", {})
     for c in unbound:
+        if c.id in review or is_weld(c):
+            # a draft position row, or a weld size with no joint to carry its symbol: a
+            # flagged review note of its own, never a frame or a borrowed dimension
+            if c.id in review:
+                txt = review[c.id]
+            else:
+                lim = f"+{c.plus:g}/-{c.minus:g}" if c.minus else f"+{c.plus:g}/0"
+                what = re.sub(rf"\s+{re.escape(num(c.nominal))}$", "", c.description.strip())  # no bare size
+                what = re.sub(r"^F\d+(?:\.\.F\d+)?\s+", "", what)  # named, never by its internal id
+                txt = (f"{what.upper()}, {lim} (WELD SYMBOL TO FOLLOW: THE WELD JOINTS ARE NOT IN "
+                       "THE MODEL)")
+                reasons.append(f"{c.id} '{c.description}': a weld size belongs in a weld symbol on its joint; "
+                               "the geometry has no weld joints, so it is a flagged note")
+            a = Ann(f"NC{c.id}", "note", None, [[txt]])
+            a.extra_chars.append(c)
+            note_anns.append(a)
+            continue
         desc = c.description.upper()
         # a feature is named on the sheet, never by its internal id: identical
         # requirements on like features share one note ('2X ...')
-        m = re.match(r"^(F\d+)\s+", desc)
+        m = re.match(r"^(F\d+(?:\.\.F\d+)?)\s+", desc)
         if m:
             desc = desc[m.end():]
         if is_note_characteristic(c) and (c.plus or c.minus) and abs(c.nominal) > 1e-9:
@@ -822,7 +859,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     for a in note_anns:
         notes.append((a.text(), a))
     for c in unbound:
-        if not is_note_characteristic(c):
+        if not is_note_characteristic(c) and c.id not in review and not is_weld(c):
             reasons.append(f"{c.id} '{c.description}' ({c.nominal:g} {c.unit}) matches no dimension on the drawing; "
                            "shown as a note")
 
@@ -941,6 +978,9 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         if pl is None:
             continue
         text = a.text()
+        w = getattr(a, "weld", None)
+        if w:  # the symbol's triangle is drawn, not text: the record names what the sheet shows
+            text = f"{w['size']} ◣ {w['length']} FILLET WELD SYMBOL" + (", BOTH SIDES" if w["both"] else ", ARROW SIDE")
         vname = a.view or "notes"
         ids = a.char_ids
         if ids:

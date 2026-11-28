@@ -77,6 +77,30 @@ def _target_words(c) -> str:
     return d[:d.index("(")].lower() if "(" in d else d.lower()
 
 
+# a plan row's reasons that make its frame a draft (not merely a default zone to confirm)
+FLAGGED = ("not a design dimension", "not a clean design value", "no datum reference frame", "chosen by the draft",
+           "assumed", "not found on the model", "no clocking", "do not fix every basic")
+
+
+def _flagged(c) -> list[str]:
+    return [r for r in c.confidence.reasons if any(w in r for w in FLAGGED)]
+
+
+def _review_text(c, callout: str | None = None) -> str:
+    """The note for a drafted true-position row: the callout it belongs to and that it
+    waits on the engineer, with no zone or datum letters an inspector could take for a
+    requirement."""
+    if callout:
+        name = re.sub(r"\s*\([^()]*\)", "", callout).strip()  # the callout without its limits
+        return f"{name}: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+    d = c.description
+    i = d.lower().find(" true position")
+    lead = (d[:i] if i > 0 else "feature").strip()
+    lead = re.sub(r"\s+around F\d+", "", re.sub(r"^F\d+(?:\.\.F\d+)?\s+", "", lead))
+    # no geometric-tolerance word either: the note asks for a frame, it is not one
+    return f"{lead.upper()}: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+
+
 class Gdt:
     def __init__(self, b: Builder, geo, chars, part_notes: list[str], all_chars=None, datums=None):
         self.b, self.geo, self.chars, self.notes = b, geo, chars, part_notes
@@ -87,6 +111,7 @@ class Gdt:
         self.placed: list = []
         self.used_notes: list[str] = []
         self.surface_anns: dict[str, Ann] = {}  # target key -> its frame callout
+        self.from_print: set[str] = set()  # print datum letters the plan places on their feature
 
     # ---------- targets ----------
     def _front(self):
@@ -389,13 +414,41 @@ class Gdt:
     def _positions(self) -> None:
         """A true-position row of the plan (zone, datum references, basic location)
         becomes a frame under the size callout of the features it controls."""
+        by_letter = {d.letter: d for d in self.datums}
+        review = self.b.__dict__.setdefault("review_text", {})
         for c in self.chars:
-            if c in self.placed or c.kind not in ("position", "profile") or abs(c.nominal) > 1e-9 \
-                    or not c.datum_refs:
+            if c in self.placed or c.kind not in ("position", "profile") or abs(c.nominal) > 1e-9:
+                continue
+            if not c.datum_refs:
+                if c.kind == "profile" and "outline profile" in c.description and _flagged(c):
+                    # an outline to the model with no confirmed datums: a flagged review note
+                    # naming the callout, never a tolerance an inspector would measure to
+                    fids = set(c.feature_ids or ([c.feature_id] if c.feature_id else []))
+                    own = self._feature_callout(fids) if fids else None
+                    if own is not None and own.lines:
+                        name = re.sub(r"\s*\([^()]*\)", "", own.text_lines()[0]).strip()
+                        review[c.id] = f"{name}: OUTLINE TOLERANCE TO THE MODEL AND DATUMS ARE A DRAFT, " \
+                                       "ENGINEER TO CONFIRM"
+                        self.reasons.append(f"{c.id} '{c.description}': the plan flags it ({_flagged(c)[0]}); "
+                                            "shown as a review note until the engineer confirms the datums")
                 continue
             sym = SYM["profile"] if "outline profile" in c.description else SYM["position"]
             tol = c.plus + c.minus
             fids = set(c.feature_ids or ([c.feature_id] if c.feature_id else []))
+            letters = [x for r in c.datum_refs for x in r.split("-")]  # A-B: a common datum of A and B
+            draft = [r for r in letters if r not in by_letter or by_letter[r].source == "draft"]
+            flags = _flagged(c)
+            if draft or flags:
+                # a drafted datum reference frame or basic location is not a requirement yet:
+                # a flagged review note naming the feature's callout, never a frame an
+                # inspector would measure to
+                own = self._feature_callout(fids) if fids else None
+                review[c.id] = _review_text(c, own.text_lines()[0] if own is not None and own.lines else None)
+                why = (f"its datum reference frame ({', '.join(c.datum_refs)}) is a draft" if draft
+                       else f"the plan flags it ({flags[0]})")
+                self.reasons.append(f"{c.id} '{c.description}': {why}; shown as a review note until the engineer "
+                                    "confirms the datums and the zone")
+                continue
             a = self._feature_callout(fids) if fids and tol > 0 else None
             if a is None:
                 continue
@@ -403,10 +456,81 @@ class Gdt:
                                 dia=c.zone == "diameter", chars=[c])])
             self.placed.append(c)
             self.referenced |= {x for r in c.datum_refs for x in r.split("-")}  # A-B: a common datum
-            for o in self.b.anns:  # its untoleranced location dimensions are basic
-                if o.kind in ("linear", "ordinate") and not o.char_ids and not o.ref and any(
-                        fids & set(v.feature_ids) for v in o.values()):
-                    o.basic = True
+            for o in self.b.anns:
+                if not any(fids & set(v.feature_ids) for v in o.values()):
+                    continue
+                if o.kind in ("linear", "ordinate") and not o.ref:
+                    if o.char_ids:
+                        # an engineer +/- on a location the position also controls: located twice
+                        self.reasons.append(f"{c.id} positions {', '.join(sorted(fids))}, which "
+                                            f"{', '.join(o.char_ids)} also locates with +/- limits; the plan must "
+                                            "make the location basic or drop the position row")
+                    else:
+                        o.basic = True  # its untoleranced location dimensions are basic
+                        self._from_datum(o, c, [by_letter[r] for r in letters if r in by_letter])
+                elif o.kind == "callout":
+                    for v in o.values():
+                        if v.role in ("pcd", "pitch", "pattern", "angle") and fids & set(v.feature_ids):
+                            if v.chars:
+                                self.reasons.append(f"{c.id} positions {', '.join(sorted(fids))}, whose pattern "
+                                                    f"{v.chars[0].id} also tolerates with +/- limits; the plan must "
+                                                    "make it basic or drop the position row")
+                            else:
+                                v.basic = True  # the bolt circle, pitch or square of a positioned pattern
+
+    def _from_datum(self, o: Ann, c, datums: list) -> None:
+        """A basic location runs from the datum plane the frame cites, not from whatever
+        face the annotator chose: when a cited plane datum is seen edge-on across the
+        dimension, the end that is not on the feature moves onto that plane and the value
+        is the plan's basic along the datum normal (Y14.5: basic dimensions originate at
+        the datums). A plan basic the model does not show is reported, never printed."""
+        if o.kind != "linear":
+            return
+        v = self.b.views.get(o.view)
+        if v is None:
+            return
+        k = 0 if o.orient == "h" else 1
+        vals = o.values()
+        if len(vals) != 1:
+            return
+        for d in datums:
+            if d.kind != "plane" or d.origin is None or d.direction is None:
+                continue
+            n = v.project_dir(_vec(d.direction))
+            if abs(abs(n[k]) - 1.0) > 1e-3:
+                continue  # not seen edge-on across this dimension
+            at = v.project(_vec(d.origin))[k]
+            ends = [o.p1, o.p2]
+            # the plan's basic value along the datum normal: the number the sheet prints
+            fid = set(vals[0].feature_ids)
+            bl = [b for b in (c.basic or []) if b.feature_id in fid] or list(c.basic or [])
+            nrm = _vec(d.direction) / max(float(np.linalg.norm(_vec(d.direction))), 1e-12)
+            plan_v = (abs(float((np.array([bl[0].x, bl[0].y, bl[0].z]) - _vec(d.origin)) @ nrm))
+                      if len(bl) == 1 else None)
+            if any(abs(e[k] - at) < 1e-3 for e in ends):
+                j = None  # already from the datum
+                other = max(ends, key=lambda e: abs(e[k] - at))
+            else:
+                j = min((0, 1), key=lambda i: abs(ends[i][k] - at))  # the end nearer the plane
+                other = ends[1 - j]
+                if (other[k] - at) * (other[k] - ends[j][k]) <= 0:
+                    return  # the plane is not on that end's side of the feature
+            seen = abs(other[k] - at)
+            if plan_v is not None and abs(plan_v - seen) > 0.01:
+                self.reasons.append(f"{c.id}: the plan's basic {num(plan_v)} from datum {d.letter} does not match "
+                                    f"the model ({num(seen)}); the dimension is left as drawn")
+                return
+            if j is not None:
+                e = list(ends[j])
+                e[k] = at
+                ends[j] = (e[0], e[1])
+                o.p1, o.p2 = ends
+                if j == 0:
+                    o.r1 = 0.0
+                else:
+                    o.r2 = 0.0
+            vals[0].nominal = plan_v if plan_v is not None else round(seen, 6)
+            return
 
     def _plane_point(self, n, origin):
         """(view, point) on a visible edge of the datum plane, seen edge-on."""
@@ -419,15 +543,18 @@ class Gdt:
             dx, dy = v.project_dir(n)
             ox, oy = v.project(o)
             best = None
+            # the face line itself, or the nearest one parallel to it within an edge break
+            # (a plan face plane carried out over a chamfer sits a fraction off the line)
             for x1, y1, x2, y2 in v.lines_v:
-                if abs(dx) > 0.99 and abs(x1 - ox) < 1e-3 and abs(x2 - ox) < 1e-3:
-                    L, p = abs(y2 - y1), (ox, min(y1, y2) + 0.25 * abs(y2 - y1))
-                elif abs(dy) > 0.99 and abs(y1 - oy) < 1e-3 and abs(y2 - oy) < 1e-3:
-                    L, p = abs(x2 - x1), (min(x1, x2) + 0.25 * abs(x2 - x1), oy)
+                if abs(dx) > 0.99 and abs(x1 - x2) < 1e-6 and abs(x1 - ox) < 1.5:
+                    off, L, p = abs(x1 - ox), abs(y2 - y1), (x1, min(y1, y2) + 0.25 * abs(y2 - y1))
+                elif abs(dy) > 0.99 and abs(y1 - y2) < 1e-6 and abs(y1 - oy) < 1.5:
+                    off, L, p = abs(y1 - oy), abs(x2 - x1), (min(x1, x2) + 0.25 * abs(x2 - x1), y1)
                 else:
                     continue
-                if best is None or L > best[0]:
-                    best = (L, p, (0.0, 1.0) if abs(dx) > 0.99 else (1.0, 0.0))
+                key = (round(off, 2), -L)
+                if best is None or key < best[0]:
+                    best = (key, p, (0.0, 1.0) if abs(dx) > 0.99 else (1.0, 0.0))
             if best is not None:
                 return vn, best[1], best[2]
         return None
@@ -447,7 +574,9 @@ class Gdt:
         sheet does not show yet; one that cannot be placed is said, never dropped."""
         shown = {p.letter for a in self.b.anns for ln in a.lines for p in ln if isinstance(p, DatumBox)}
         for d in self.datums:
-            if d.letter not in self.referenced or d.letter in shown:
+            if d.letter in shown:
+                continue
+            if d.letter not in self.referenced and not (d.source != "draft" and d.letter in self.from_print):
                 continue
             box = DatumBox(0.0, unit="gdt", letter=d.letter)
             done = False
@@ -508,6 +637,14 @@ class Gdt:
             letters = re.findall(r"[A-Z]", m.group(1))
             what = m.group(2).lower()
             done = 0
+            plan_planes = {d.letter for d in self.datums if d.source != "draft" and d.kind == "plane"
+                           and d.origin is not None and d.direction is not None}
+            if "face" in what and letters and set(letters) <= plan_planes:
+                # the plan found the named face (a flange face, an end face): its symbol goes
+                # on that face, never on whichever face is on top of the view
+                self.from_print |= set(letters)
+                self.used_notes.append(note)
+                continue
             if "journal" in what and rot:
                 js = self._journals()
                 for letter, ft in zip(letters, js):  # front journal first

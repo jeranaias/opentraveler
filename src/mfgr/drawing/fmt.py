@@ -14,11 +14,13 @@ try:  # the shop's general-tolerance class, shared with the inspection plan
     LINEAR_STEPS = tuple(_shop.LINEAR_STEPS)
     EDGE_STEPS = tuple(_shop.EDGE_STEPS)
     BEND_DEG = float(_shop.SHEET_BEND_DEG)
+    ANGLE_STEPS = tuple(_shop.ANGLE_STEPS)
 except Exception:  # pragma: no cover - inspection module absent
     LINEAR_STEPS = ((6.0, 0.10), (30.0, 0.15), (120.0, 0.25), (400.0, 0.40), (1000.0, 0.70), (2000.0, 1.10),
                     (float("inf"), 1.80))
     EDGE_STEPS = ((3.0, 0.20), (6.0, 0.50), (float("inf"), 1.00))
     BEND_DEG = 1.0
+    ANGLE_STEPS = ((10.0, 1.0), (50.0, 0.5), (120.0, 0.3), (400.0, 0.2), (float("inf"), 0.1))
 
 
 def _lookup(steps, x: float) -> float:
@@ -76,7 +78,10 @@ def general_block_lines() -> list[str]:
         "UNLESS OTHERWISE SPECIFIED, TOLERANCES:",
         "  LINEAR " + _steps_text(LINEAR_STEPS[:4]) + ",",
         "    " + _steps_text(LINEAR_STEPS[4:], LINEAR_STEPS[3][0]) + ".",
-        "  RADII AND CHAMFERS " + _steps_text(EDGE_STEPS) + ". FORMED ANGLES ±" + num(BEND_DEG) + "°.",
+        "  RADII AND CHAMFERS " + _steps_text(EDGE_STEPS) + ".",
+        # machined angles by the shorter leg (the plan's own table), formed angles flat
+        "  ANGLES, SHORTER LEG " + _steps_text(ANGLE_STEPS).replace(", ", "°, ") + "°. FORMED ANGLES ±"
+        + num(BEND_DEG) + "°.",
     ]
 
 

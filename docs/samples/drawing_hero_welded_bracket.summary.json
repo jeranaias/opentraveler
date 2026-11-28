@@ -10,26 +10,38 @@
   "geometry_matches_features": true
  },
  "reasons": [
-  "C017 'F008 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
-  "C019 'F008 gusset leg Z 66' (66 mm) matches no dimension on the drawing; shown as a note",
-  "C020 'F009 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
-  "C022 'F009 gusset leg Z 66' (66 mm) matches no dimension on the drawing; shown as a note",
-  "O14: '(86.1)' has more than 2 decimals; not a design value (construction point or bounding box)"
+  "C010 'F002..F003 2X through hole pitch Y 26' (26 mm) matches no dimension on the drawing; shown as a note",
+  "C015 'F004..F005 2X slot pitch Y 44' (44 mm) matches no dimension on the drawing; shown as a note",
+  "C018 'F006 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
+  "C019 'F006 gusset leg X 80' (80 mm) matches no dimension on the drawing; shown as a note",
+  "C020 'F006 gusset leg Z 66' (66 mm) matches no dimension on the drawing; shown as a note",
+  "C021 'F007 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
+  "C022 'F007 gusset leg X 80' (80 mm) matches no dimension on the drawing; shown as a note",
+  "C023 'F007 gusset leg Z 66' (66 mm) matches no dimension on the drawing; shown as a note"
  ],
  "scale": 1.0,
- "characteristics": 25,
- "dimensions": 40,
+ "characteristics": 33,
+ "dimensions": 37,
  "features": [
   "F001 through_hole {'diameter': 20.0, 'depth': 10.0}",
   "F002 through_hole {'diameter': 11.0, 'depth': 10.0}",
   "F003 through_hole {'diameter': 11.0, 'depth': 10.0}",
-  "F004 slot {'length': 11.0, 'width': 11.0, 'depth': 10.0, 'perimeter': 52.557519, 'through': 1.0, 'radius': 5.5, 'area': 95.033178}",
-  "F005 slot {'length': 11.0, 'width': 11.0, 'depth': 10.0, 'perimeter': 52.557519, 'through': 1.0, 'radius': 5.5, 'area': 95.033178}",
-  "F006 step {'length': 114.0, 'width': 80.0, 'depth': 5.0, 'area': 8433.274123}",
-  "F007 step {'length': 124.0, 'width': 80.0, 'depth': 80.0, 'area': 9920.0}",
-  "F008 gusset {'thickness': 8.0, 'leg_x': 80.0, 'leg_z': 66.0, 'slant_angle': 53.130102}",
-  "F009 gusset {'thickness': 8.0, 'leg_x': 80.0, 'leg_z': 66.0, 'slant_angle': 53.130102}",
-  "F010 outer_profile {'length': 140.0, 'width': 130.0, 'height': 80.0, 'perimeter': 248.485281, 'clamp_flats': 1.0, 'flat_maxz': 10.0, 'flat_maxz_area': 6749.867289, 'flat_maxx': -50.0, 'flat_maxx_area': 6031.114858, 'flat_minx': -60.0, 'flat_minx_area': 9399.114858, 'flat_minz': 0.0, 'flat_minz_area': 10621.867289}"
+  "F004 slot {'length': 20.0, 'width': 11.0, 'depth': 10.0, 'perimeter': 52.557519, 'through': 1.0, 'radius': 5.5, 'area': 194.033178}",
+  "F005 slot {'length': 20.0, 'width': 11.0, 'depth': 10.0, 'perimeter': 52.557519, 'through': 1.0, 'radius': 5.5, 'area': 194.033178}",
+  "F006 gusset {'thickness': 8.0, 'leg_x': 80.0, 'leg_z': 66.0, 'slant_angle': 53.130102, 'heel_x': -50.0, 'leg_x_end': 30.0, 'heel_z': 10.0, 'leg_z_end': 76.0, 'heel_y': -30.0, 'face_lo': -34.0, 'face_hi': -26.0}",
+  "F007 gusset {'thickness': 8.0, 'leg_x': 80.0, 'leg_z': 66.0, 'slant_angle': 53.130102, 'heel_x': -50.0, 'leg_x_end': 30.0, 'heel_z': 10.0, 'leg_z_end': 76.0, 'heel_y': 30.0, 'face_lo': 26.0, 'face_hi': 34.0}",
+  "F008 weld {'leg_x': 5.0, 'leg_y': 5.0, 'length': 58.0, 'throat': 3.535534, 'toe_face_x': -50.0, 'toe_face_y': -26.0}",
+  "F009 weld {'leg_y': 5.0, 'leg_z': 5.0, 'length': 72.0, 'throat': 3.535534, 'toe_face_y': -26.0, 'toe_face_z': 10.0}",
+  "F010 weld {'leg_y': 5.0, 'leg_z': 5.0, 'length': 72.0, 'throat': 3.535534, 'toe_face_z': 10.0, 'toe_face_y': -34.0}",
+  "F011 weld {'leg_x': 6.0, 'leg_z': 6.0, 'length': 80.0, 'throat': 4.242641, 'toe_face_z': 10.0, 'toe_face_x': -50.0}",
+  "F012 weld {'leg_x': 5.0, 'leg_y': 5.0, 'length': 58.0, 'throat': 3.535534, 'toe_face_x': -50.0, 'toe_face_y': -34.0}",
+  "F013 weld {'leg_x': 5.0, 'leg_y': 5.0, 'length': 58.0, 'throat': 3.535534, 'toe_face_x': -50.0, 'toe_face_y': 26.0}",
+  "F014 weld {'leg_x': 5.0, 'leg_y': 5.0, 'length': 58.0, 'throat': 3.535534, 'toe_face_x': -50.0, 'toe_face_y': 34.0}",
+  "F015 weld {'leg_y': 5.0, 'leg_z': 5.0, 'length': 72.0, 'throat': 3.535534, 'toe_face_z': 10.0, 'toe_face_y': 26.0}",
+  "F016 weld {'leg_y': 5.0, 'leg_z': 5.0, 'length': 72.0, 'throat': 3.535534, 'toe_face_z': 10.0, 'toe_face_y': 34.0}",
+  "F017 outer_profile {'length': 140.0, 'width': 130.0, 'height': 80.0, 'perimeter': 470.0, 'clamp_flats': 1.0, 'flat_maxz': 10.0, 'flat_maxz_area': 6749.867289, 'flat_maxx': -50.0, 'flat_maxx_area': 6031.114858, 'flat_minx': -60.0, 'flat_minx_area': 9399.114858, 'flat_minz': 0.0, 'flat_minz_area': 10621.867289}",
+  "F018 planar_face {'area': 2218.0}",
+  "F019 planar_face {'area': 2218.0}"
  ],
  "plan": [
   "C001 None Overall size X 140.00 140.0 mm",
@@ -38,24 +50,255 @@
   "C004 None Body size X 10.00 (between body faces) 10.0 mm",
   "C005 None Body size Z 10.00 (between body faces) 10.0 mm",
   "C006 F001 F001 hole dia 20.00 [Pin bore dia (after welding) H8] 20.0 mm",
-  "C007 F001 F001 through hole true position dia 0.5 | A | B | C 0.0 mm",
-  "C008 F002 F002..F003 2X hole dia 11.00 11.0 mm",
-  "C009 F002 F002..F003 2X through hole true position dia 0.5 | A | B | C on 2X 26 Y pitch BASIC (pattern centre BASIC from the DRF) 0.0 mm",
-  "C010 F004 F004..F005 2X slot width 11.0 mm",
-  "C011 F004 F004..F005 2X slot length 11.0 mm",
-  "C012 F004 F004..F005 2X slot true position 0.8 | A | B | C on 2X 44 Y pitch BASIC (pattern centre BASIC from the DRF) 0.0 mm",
-  "C013 F006 F006 step height 5.0 mm",
-  "C014 F006 F006 step width 80.0 mm",
-  "C015 F007 F007 step height 80.0 mm",
-  "C016 F007 F007 step width 80.0 mm",
-  "C017 F008 F008 gusset thickness 8 8.0 mm",
-  "C018 F008 F008 gusset leg X 80 80.0 mm",
-  "C019 F008 F008 gusset leg Z 66 66.0 mm",
-  "C020 F009 F009 gusset thickness 8 8.0 mm",
-  "C021 F009 F009 gusset leg X 80 80.0 mm",
-  "C022 F009 F009 gusset leg Z 66 66.0 mm",
-  "C023 None Pin bore height above base 90 90.0 mm",
-  "C024 None Upright perpendicularity to base perpendicularity 0.3 0.3 0.0 mm",
-  "C025 None Fillet weld throat a6 upright, a5 gussets 6 6.0 mm"
+  "C007 F001 F001 through hole position Y 40.00 from the Y min face 40.0 mm",
+  "C008 F001 F001 through hole position Z 90.00 from the Z min face [Pin bore height above base] 90.0 mm",
+  "C009 F002 F002..F003 2X hole dia 11.00 11.0 mm",
+  "C010 F002 F002..F003 2X through hole pitch Y 26 26.0 mm",
+  "C011 F002 F002..F003 2X through hole first of field position X 35.00 from the X min face 35.0 mm",
+  "C012 F002 F002..F003 2X through hole first of field position Y 27.00 from the Y min face 27.0 mm",
+  "C013 F004 F004..F005 2X slot width 11.0 mm",
+  "C014 F004 F004..F005 2X slot length 20.0 mm",
+  "C015 F004 F004..F005 2X slot pitch Y 44 44.0 mm",
+  "C016 F004 F004..F005 2X slot first of field position X 118.00 from the X min face 118.0 mm",
+  "C017 F004 F004..F005 2X slot first of field position Y 18.00 from the Y min face 18.0 mm",
+  "C018 F006 F006 gusset thickness 8 8.0 mm",
+  "C019 F006 F006 gusset leg X 80 80.0 mm",
+  "C020 F006 F006 gusset leg Z 66 66.0 mm",
+  "C021 F007 F007 gusset thickness 8 8.0 mm",
+  "C022 F007 F007 gusset leg X 80 80.0 mm",
+  "C023 F007 F007 gusset leg Z 66 66.0 mm",
+  "C024 F008 F008 fillet weld z5 (a3.5) x 58 long, X -50 face to Y -26 face [Fillet weld leg, gussets z5 (a3.5)] 5.0 mm",
+  "C025 F009 F009 fillet weld z5 (a3.5) x 72 long, Y -26 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)] 5.0 mm",
+  "C026 F010 F010 fillet weld z5 (a3.5) x 72 long, Y -34 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)] 5.0 mm",
+  "C027 F011 F011 fillet weld z6 (a4.2) x 80 long, X -50 face to Z 10 face [Fillet weld leg, upright to base z6 (a4.2)] 6.0 mm",
+  "C028 F012 F012 fillet weld z5 (a3.5) x 58 long, X -50 face to Y -34 face [Fillet weld leg, gussets z5 (a3.5)] 5.0 mm",
+  "C029 F013 F013 fillet weld z5 (a3.5) x 58 long, X -50 face to Y 26 face [Fillet weld leg, gussets z5 (a3.5)] 5.0 mm",
+  "C030 F014 F014 fillet weld z5 (a3.5) x 58 long, X -50 face to Y 34 face [Fillet weld leg, gussets z5 (a3.5)] 5.0 mm",
+  "C031 F015 F015 fillet weld z5 (a3.5) x 72 long, Y 26 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)] 5.0 mm",
+  "C032 F016 F016 fillet weld z5 (a3.5) x 72 long, Y 34 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)] 5.0 mm",
+  "C033 None Upright perpendicularity to base perpendicularity 0.3 0.3 0.0 mm"
+ ],
+ "bindings": [
+  {
+   "characteristic": "C001",
+   "balloon": 6,
+   "view": "top",
+   "text": "140"
+  },
+  {
+   "characteristic": "C003",
+   "balloon": 3,
+   "view": "front",
+   "text": "130"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 21,
+   "view": "right",
+   "text": "\u00d820 H8 (+0.033/0) THRU"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 19,
+   "view": "right",
+   "text": "40"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 20,
+   "view": "right",
+   "text": "90 \u00b10.2"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 16,
+   "view": "top",
+   "text": "2X \u00d811 THRU"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 15,
+   "view": "top",
+   "text": "2X 20 X 11 SLOT \u21a710 R5.5"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 14,
+   "view": "top",
+   "text": "2X 20 X 11 SLOT \u21a710 R5.5"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 7,
+   "view": "top",
+   "text": "35"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 8,
+   "view": "top",
+   "text": "118"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 11,
+   "view": "top",
+   "text": "18"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 10,
+   "view": "top",
+   "text": "27"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 9,
+   "view": "top",
+   "text": "80"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 1,
+   "view": "front",
+   "text": "10"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 2,
+   "view": "front",
+   "text": "10"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 17,
+   "view": "top",
+   "text": "5 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES"
+  },
+  {
+   "characteristic": "C028",
+   "balloon": 18,
+   "view": "top",
+   "text": "5 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 22,
+   "view": "right",
+   "text": "5 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES"
+  },
+  {
+   "characteristic": "C026",
+   "balloon": 23,
+   "view": "right",
+   "text": "5 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES"
+  },
+  {
+   "characteristic": "C027",
+   "balloon": 5,
+   "view": "front",
+   "text": "6 \u25e3 80 FILLET WELD SYMBOL, ARROW SIDE"
+  },
+  {
+   "characteristic": "C029",
+   "balloon": 12,
+   "view": "top",
+   "text": "5 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES"
+  },
+  {
+   "characteristic": "C030",
+   "balloon": 13,
+   "view": "top",
+   "text": "5 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES"
+  },
+  {
+   "characteristic": "C031",
+   "balloon": 24,
+   "view": "right",
+   "text": "5 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES"
+  },
+  {
+   "characteristic": "C032",
+   "balloon": 25,
+   "view": "right",
+   "text": "5 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES"
+  },
+  {
+   "characteristic": "C033",
+   "balloon": 4,
+   "view": "front",
+   "text": "\u2502 \u27c2 \u2502 0.3 \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 26,
+   "view": "notes",
+   "text": "2X THROUGH HOLE PITCH Y 26"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 27,
+   "view": "notes",
+   "text": "2X SLOT PITCH Y 44"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 28,
+   "view": "notes",
+   "text": "2X GUSSET THICKNESS 8"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 29,
+   "view": "notes",
+   "text": "2X GUSSET THICKNESS 8"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 30,
+   "view": "notes",
+   "text": "2X GUSSET LEG X 80"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 31,
+   "view": "notes",
+   "text": "2X GUSSET LEG X 80"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 32,
+   "view": "notes",
+   "text": "2X GUSSET LEG Z 66"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 33,
+   "view": "notes",
+   "text": "2X GUSSET LEG Z 66"
+  }
+ ],
+ "datums": [
+  {
+   "letter": "A",
+   "kind": "plane",
+   "feature": "F018",
+   "source": "draft",
+   "note": "largest face"
+  },
+  {
+   "letter": "B",
+   "kind": "plane",
+   "feature": "F017",
+   "source": "draft",
+   "note": "body face -Z"
+  },
+  {
+   "letter": "C",
+   "kind": "plane",
+   "feature": "F017",
+   "source": "draft",
+   "note": "body face -X"
+  }
  ]
 }

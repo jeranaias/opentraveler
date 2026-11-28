@@ -3,19 +3,21 @@
  "ready": false,
  "checks": {
   "all_characteristics_dimensioned": true,
-  "no_overlaps": true,
+  "no_overlaps": false,
   "fits_sheet": true,
   "views_present": true,
   "outputs_valid": true,
   "geometry_matches_features": true
  },
  "reasons": [
-  "O18: '(138.1)' has more than 2 decimals; not a design value (construction point or bounding box)",
-  "O34: '(139.3)' has more than 2 decimals; not a design value (construction point or bounding box)"
+  "O33: '(139.3)' has more than 2 decimals; not a design value (construction point or bounding box)",
+  "text '45\u00b0' is crossed by a line (cl:right)",
+  "text '45\u00b0' is crossed by the right view",
+  "text '45\u00b0' of an angular dimension finds no spot clear of the right view"
  ],
  "scale": 0.5,
- "characteristics": 33,
- "dimensions": 58,
+ "characteristics": 65,
+ "dimensions": 73,
  "features": [
   "F001 through_hole {'diameter': 28.0, 'depth': 20.0}",
   "F002 through_hole {'diameter': 9.0, 'depth': 12.0}",
@@ -48,7 +50,7 @@
   "F029 blind_hole {'diameter': 5.0, 'depth': 14.0, 'tap_drill_for_M': 6.0}",
   "F030 blind_hole {'diameter': 5.0, 'depth': 14.0, 'tap_drill_for_M': 6.0}",
   "F031 blind_hole {'diameter': 5.0, 'depth': 14.0, 'tap_drill_for_M': 6.0}",
-  "F032 pocket {'length': 224.0, 'width': 134.0, 'depth': 62.0, 'area': 29961.06193, 'radius': 8.0}",
+  "F032 pocket {'length': 224.0, 'width': 134.0, 'depth': 62.0, 'area': 29961.06193, 'radius': 8.0, 'floor_thickness': 10.0}",
   "F033 step {'length': 122.0, 'width': 57.0, 'depth': 12.0, 'floor_radius': 3.0, 'area': 5719.23219}",
   "F034 step {'length': 240.0, 'width': 150.0, 'depth': 8.0, 'area': 35831.75216}",
   "F035 fillet {'radius': 14.0, 'angle': 90.0, 'length': 57.0, 'concave': 0.0, 'nx': 0.707107, 'ny': -0.707107, 'nz': 0.0}",
@@ -78,32 +80,479 @@
   "C004 None Body size X 8.00 (between body faces) 8.0 mm",
   "C005 None Body size Y 150.00 (between body faces) 150.0 mm",
   "C006 F001 F001 hole dia 28.00 [Cross bore dia H8] 28.0 mm",
-  "C007 F001 F001 through hole true position dia 0.5 | A | B | C 0.0 mm",
-  "C008 F002 F002..F015 12X hole dia 9.00 9.0 mm",
-  "C009 F002 F002..F015 12X through hole true position dia 0.8 | A | B | C 0.0 mm",
-  "C010 F007 F007..F009 2X hole dia 8.00 [Dowel hole dia H7, reamed] 8.0 mm",
-  "C011 F016 F016 hole dia 52.00 [Input bearing bore dia (6205) H7] 52.0 mm",
-  "C012 F016 F016 through hole true position dia 0.8 | A | B | C 0.0 mm",
-  "C013 F017 F017 hole dia 72.00 [Output bearing bore dia (6207) H7] 72.0 mm",
-  "C014 F017 F017 through hole true position dia 0.5 | A | B | C 0.0 mm",
-  "C015 F018 F018..F021 4X thread M5x0.8-6H depth 8 5.0 mm",
-  "C016 F018 F018..F021 4X hole depth 10.0 mm",
-  "C017 F018 F018..F021 4X blind hole true position dia 0.5 | A | B | C on PCD 38 BASIC, 4X 90 deg BASIC (pattern centre BASIC from the DRF) 0.0 mm",
-  "C018 F022 F022..F031 10X thread M6x1-6H depth 11 6.0 mm",
-  "C019 F022 F022..F031 10X hole depth 14.0 mm",
-  "C020 F022 F022..F025 4X blind hole around F016 true position dia 0.8 | A | B | C on PCD 66 BASIC, 4X 90 deg BASIC (pattern centre BASIC from the DRF) 0.0 mm",
-  "C021 F026 F026..F031 6X blind hole around F017 true position dia 0.8 | A | B | C on PCD 86 BASIC, 6X 60 deg BASIC (pattern centre BASIC from the DRF) 0.0 mm",
-  "C022 F032 F032 pocket width 134.0 mm",
-  "C023 F032 F032 pocket length 224.0 mm",
-  "C024 F032 F032 pocket depth 62.0 mm",
-  "C025 F032 F032 pocket true position 0.8 | A | B | C 0.0 mm",
-  "C026 F033 F033 step height 12.0 mm",
-  "C027 F033 F033 step width 57.0 mm",
-  "C028 F034 F034 step height 8.0 mm",
-  "C029 F034 F034 step width 150.0 mm",
-  "C030 F035 15X fillets / radii untoleranced, per general note (typ 3) 3.0 mm",
-  "C031 F017 F017-F016 centre distance 115.00 [Input-to-output bore centre distance] 115.0 mm",
-  "C032 None Split flange flatness flatness 0.03 0.03 0.0 mm",
-  "C033 None Bore axis perpendicularity to flange perpendicularity 0.02 to datum A 0.02 0.0 mm"
+  "C007 F001 F001 through hole position Y 100.00 from the Y min face 100.0 mm",
+  "C008 F001 F001 through hole position Z 42.00 from the Z min face 42.0 mm",
+  "C009 F002 F002..F015 12X hole dia 9.00 9.0 mm",
+  "C010 F002 F002 through hole position X 12.50 from the X min face 12.5 mm",
+  "C011 F002 F002 through hole position Y 12.50 from the Y min face 12.5 mm",
+  "C012 F003 F003 through hole position X 79.00 from the X min face 79.0 mm",
+  "C013 F003 F003 through hole position Y 12.50 from the Y min face 12.5 mm",
+  "C014 F004 F004 through hole position X 145.00 from the X min face 145.0 mm",
+  "C015 F004 F004 through hole position Y 12.50 from the Y min face 12.5 mm",
+  "C016 F005 F005 through hole position X 211.00 from the X min face 211.0 mm",
+  "C017 F005 F005 through hole position Y 12.50 from the Y min face 12.5 mm",
+  "C018 F006 F006 through hole position X 277.50 from the X min face 277.5 mm",
+  "C019 F006 F006 through hole position Y 12.50 from the Y min face 12.5 mm",
+  "C020 F008 F008 through hole position X 12.50 from the X min face 12.5 mm",
+  "C021 F008 F008 through hole position Y 100.00 from the Y min face 100.0 mm",
+  "C022 F010 F010 through hole position X 12.50 from the X min face 12.5 mm",
+  "C023 F010 F010 through hole position Y 187.50 from the Y min face 187.5 mm",
+  "C024 F011 F011 through hole position X 79.00 from the X min face 79.0 mm",
+  "C025 F011 F011 through hole position Y 187.50 from the Y min face 187.5 mm",
+  "C026 F012 F012 through hole position X 277.50 from the X min face 277.5 mm",
+  "C027 F012 F012 through hole position Y 100.00 from the Y min face 100.0 mm",
+  "C028 F013 F013 through hole position X 145.00 from the X min face 145.0 mm",
+  "C029 F013 F013 through hole position Y 187.50 from the Y min face 187.5 mm",
+  "C030 F014 F014 through hole position X 211.00 from the X min face 211.0 mm",
+  "C031 F014 F014 through hole position Y 187.50 from the Y min face 187.5 mm",
+  "C032 F015 F015 through hole position X 277.50 from the X min face 277.5 mm",
+  "C033 F015 F015 through hole position Y 187.50 from the Y min face 187.5 mm",
+  "C034 F007 F007..F009 2X hole dia 8.00 [Dowel hole dia H7, reamed] 8.0 mm",
+  "C035 F007 F007 through hole position X 277.50 from the X min face 277.5 mm",
+  "C036 F007 F007 through hole position Y 55.00 from the Y min face 55.0 mm",
+  "C037 F009 F009 through hole position X 12.50 from the X min face 12.5 mm",
+  "C038 F009 F009 through hole position Y 145.00 from the Y min face 145.0 mm",
+  "C039 F016 F016 hole dia 52.00 [Input bearing bore dia (6205) H7] 52.0 mm",
+  "C040 F016 F016 through hole position X 85.00 from the X min face 85.0 mm",
+  "C041 F016 F016 through hole position Y 100.00 from the Y min face 100.0 mm",
+  "C042 F017 F017 hole dia 72.00 [Output bearing bore dia (6207) H7] 72.0 mm",
+  "C043 F017 F017 through hole position Y 100.00 from the Y min face 100.0 mm",
+  "C044 F018 F018..F021 4X thread M5x0.8-6H depth 8 5.0 mm",
+  "C045 F018 F018..F021 4X hole depth 10.0 mm",
+  "C046 F018 F018..F021 4X blind hole bolt circle PCD 38 on the F001 axis 38.0 mm",
+  "C047 F022 F022..F031 10X thread M6x1-6H depth 11 6.0 mm",
+  "C048 F022 F022..F031 10X hole depth 14.0 mm",
+  "C049 F022 F022..F025 4X blind hole bolt circle PCD 66 on the F016 axis 66.0 mm",
+  "C050 F026 F026..F031 6X blind hole bolt circle PCD 86 on the F017 axis 86.0 mm",
+  "C051 F032 F032 pocket width 134.0 mm",
+  "C052 F032 F032 pocket length 224.0 mm",
+  "C053 F032 F032 pocket depth 62.0 mm",
+  "C054 F032 F032 pocket position X 145.00 from the X min face 145.0 mm",
+  "C055 F032 F032 pocket position Y 100.00 from the Y min face 100.0 mm",
+  "C056 F033 F033 step height 12.0 mm",
+  "C057 F033 F033 step width 57.0 mm",
+  "C058 F034 F034 step height 8.0 mm",
+  "C059 F034 F034 step width 150.0 mm",
+  "C060 F037 7X fillets / radii untoleranced, per general note (3) 3.0 mm",
+  "C061 F035 4X fillets / radii untoleranced, per general note (14) 14.0 mm",
+  "C062 F042 4X fillets / radii untoleranced, per general note (16) 16.0 mm",
+  "C063 F017 F017-F016 centre distance 115.00 [Input-to-output bore centre distance] 115.0 mm",
+  "C064 None Split flange flatness flatness 0.03 0.03 0.0 mm",
+  "C065 None Bore axis perpendicularity to flange perpendicularity 0.02 to datum A 0.02 0.0 mm"
+ ],
+ "bindings": [
+  {
+   "characteristic": "C003",
+   "balloon": 4,
+   "view": "front",
+   "text": "80"
+  },
+  {
+   "characteristic": "C044",
+   "balloon": 52,
+   "view": "right",
+   "text": "4X M5X0.8-6H \u21a78 \u00d84.2 \u21a710 EQ SP ON \u00d838 PCD"
+  },
+  {
+   "characteristic": "C045",
+   "balloon": 53,
+   "view": "right",
+   "text": "4X M5X0.8-6H \u21a78 \u00d84.2 \u21a710 EQ SP ON \u00d838 PCD"
+  },
+  {
+   "characteristic": "C046",
+   "balloon": 54,
+   "view": "right",
+   "text": "4X M5X0.8-6H \u21a78 \u00d84.2 \u21a710 EQ SP ON \u00d838 PCD"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 55,
+   "view": "right",
+   "text": "\u00d828 H8 (+0.033/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C065",
+   "balloon": 56,
+   "view": "right",
+   "text": "\u00d828 H8 (+0.033/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C057",
+   "balloon": 2,
+   "view": "front",
+   "text": "57"
+  },
+  {
+   "characteristic": "C056",
+   "balloon": 3,
+   "view": "front",
+   "text": "12"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 49,
+   "view": "right",
+   "text": "100"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 51,
+   "view": "right",
+   "text": "42"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 42,
+   "view": "top",
+   "text": "12X \u00d89 THRU"
+  },
+  {
+   "characteristic": "C034",
+   "balloon": 48,
+   "view": "top",
+   "text": "2X \u00d88 +0.015/0 THRU"
+  },
+  {
+   "characteristic": "C039",
+   "balloon": 43,
+   "view": "top",
+   "text": "\u00d852 H7 (+0.03/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C042",
+   "balloon": 47,
+   "view": "top",
+   "text": "\u00d872 H7 (+0.03/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C051",
+   "balloon": 45,
+   "view": "top",
+   "text": "224 X 134 POCKET \u21a762 R8"
+  },
+  {
+   "characteristic": "C052",
+   "balloon": 44,
+   "view": "top",
+   "text": "224 X 134 POCKET \u21a762 R8"
+  },
+  {
+   "characteristic": "C053",
+   "balloon": 46,
+   "view": "top",
+   "text": "224 X 134 POCKET \u21a762 R8"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 7,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 8,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 9,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C037",
+   "balloon": 10,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 16,
+   "view": "top",
+   "text": "79"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 17,
+   "view": "top",
+   "text": "79"
+  },
+  {
+   "characteristic": "C040",
+   "balloon": 34,
+   "view": "top",
+   "text": "85"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 18,
+   "view": "top",
+   "text": "145"
+  },
+  {
+   "characteristic": "C028",
+   "balloon": 19,
+   "view": "top",
+   "text": "145"
+  },
+  {
+   "characteristic": "C054",
+   "balloon": 20,
+   "view": "top",
+   "text": "145"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 21,
+   "view": "top",
+   "text": "211"
+  },
+  {
+   "characteristic": "C030",
+   "balloon": 22,
+   "view": "top",
+   "text": "211"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 23,
+   "view": "top",
+   "text": "277.5"
+  },
+  {
+   "characteristic": "C026",
+   "balloon": 24,
+   "view": "top",
+   "text": "277.5"
+  },
+  {
+   "characteristic": "C032",
+   "balloon": 25,
+   "view": "top",
+   "text": "277.5"
+  },
+  {
+   "characteristic": "C035",
+   "balloon": 26,
+   "view": "top",
+   "text": "277.5"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 37,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 38,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 39,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 40,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 41,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C036",
+   "balloon": 36,
+   "view": "top",
+   "text": "55"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 29,
+   "view": "top",
+   "text": "100"
+  },
+  {
+   "characteristic": "C027",
+   "balloon": 30,
+   "view": "top",
+   "text": "100"
+  },
+  {
+   "characteristic": "C041",
+   "balloon": 31,
+   "view": "top",
+   "text": "100"
+  },
+  {
+   "characteristic": "C043",
+   "balloon": 32,
+   "view": "top",
+   "text": "100"
+  },
+  {
+   "characteristic": "C055",
+   "balloon": 33,
+   "view": "top",
+   "text": "100"
+  },
+  {
+   "characteristic": "C038",
+   "balloon": 28,
+   "view": "top",
+   "text": "145"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 11,
+   "view": "top",
+   "text": "187.5"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 12,
+   "view": "top",
+   "text": "187.5"
+  },
+  {
+   "characteristic": "C029",
+   "balloon": 13,
+   "view": "top",
+   "text": "187.5"
+  },
+  {
+   "characteristic": "C031",
+   "balloon": 14,
+   "view": "top",
+   "text": "187.5"
+  },
+  {
+   "characteristic": "C033",
+   "balloon": 15,
+   "view": "top",
+   "text": "187.5"
+  },
+  {
+   "characteristic": "C047",
+   "balloon": 57,
+   "view": "bottom",
+   "text": "4X M6X1-6H \u21a711 \u00d85 \u21a714 EQ SP ON \u00d866 PCD"
+  },
+  {
+   "characteristic": "C048",
+   "balloon": 58,
+   "view": "bottom",
+   "text": "4X M6X1-6H \u21a711 \u00d85 \u21a714 EQ SP ON \u00d866 PCD"
+  },
+  {
+   "characteristic": "C049",
+   "balloon": 59,
+   "view": "bottom",
+   "text": "4X M6X1-6H \u21a711 \u00d85 \u21a714 EQ SP ON \u00d866 PCD"
+  },
+  {
+   "characteristic": "C050",
+   "balloon": 60,
+   "view": "bottom",
+   "text": "6X \u00d85 \u21a711 \u00d85 \u21a714 EQ SP ON \u00d886 PCD"
+  },
+  {
+   "characteristic": "C058",
+   "balloon": 62,
+   "view": "bottom",
+   "text": "240 X 150 RECESS \u21a78"
+  },
+  {
+   "characteristic": "C059",
+   "balloon": 61,
+   "view": "bottom",
+   "text": "240 X 150 RECESS \u21a78"
+  },
+  {
+   "characteristic": "C060",
+   "balloon": 63,
+   "view": "notes",
+   "text": "7X FILLET R3"
+  },
+  {
+   "characteristic": "C061",
+   "balloon": 64,
+   "view": "notes",
+   "text": "4X FILLET R14"
+  },
+  {
+   "characteristic": "C062",
+   "balloon": 65,
+   "view": "notes",
+   "text": "4X FILLET R16"
+  },
+  {
+   "characteristic": "C001",
+   "balloon": 27,
+   "view": "top",
+   "text": "290"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 6,
+   "view": "top",
+   "text": "200"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 1,
+   "view": "front",
+   "text": "8"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 50,
+   "view": "right",
+   "text": "150"
+  },
+  {
+   "characteristic": "C063",
+   "balloon": 35,
+   "view": "top",
+   "text": "115 \u00b10.025"
+  },
+  {
+   "characteristic": "C064",
+   "balloon": 5,
+   "view": "front",
+   "text": "\u2502 \u23e5 \u2502 0.03 \u2502   \u2502 A \u2502"
+  }
+ ],
+ "datums": [
+  {
+   "letter": "A",
+   "kind": "plane",
+   "feature": "F053",
+   "source": "engineer",
+   "note": "print: split flange face"
+  },
+  {
+   "letter": "B",
+   "kind": "axis",
+   "feature": "F009",
+   "source": "draft",
+   "note": "functional bore dia 8 (the one nearest the DRF corner)"
+  },
+  {
+   "letter": "C",
+   "kind": "axis",
+   "feature": "F007",
+   "source": "draft",
+   "note": "clocking bore dia 8 (rotation about B only)"
+  }
  ]
 }

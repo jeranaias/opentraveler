@@ -338,17 +338,86 @@ class Layout:
                 if ext > a + 0.5:
                     self._cl(x + sgn * a * dx, y + sgn * a * dy, x + sgn * ext * dx, y + sgn * ext * dy, own)
 
-    def angle_dim(self, v: View, cx: float, cy: float, a0: float, a1: float, r: float) -> None:
+    def _text_clear_of_view(self, v: View, r: Rect, rings=()) -> bool:
+        """No line of the view (visible or hidden), no bolt circle and no other annotation
+        runs through the rectangle (view outlines' own keep-out boxes aside)."""
+        rp = rect_inflate(r, 0.4)
+        f = self.frame
+        if rp[0] < f[0] + 1 or rp[1] < f[1] + 1 or rp[2] > f[2] - 1 or rp[3] > f[3] - 1:
+            return False
+        for q, o in self.rects:
+            if not o.startswith("view:") and o != "keepout" and rects_overlap(rp, q):
+                return False
+        for sg, o in self.segs:
+            if seg_hits_rect(*sg, rp):
+                return False
+        for pl in list(v.visible) + list(v.hidden):
+            q = [v.s(*u) for u in pl]
+            if any(seg_hits_rect(a[0], a[1], b[0], b[1], rp) for a, b in zip(q, q[1:])):
+                return False
+        for (cx, cy, R) in rings:
+            near = math.hypot(max(rp[0] - cx, 0, cx - rp[2]), max(rp[1] - cy, 0, cy - rp[3]))
+            far = max(math.hypot(x - cx, y - cy) for x in (rp[0], rp[2]) for y in (rp[1], rp[3]))
+            if near <= R <= far:
+                return False
+        return True
+
+    def angle_dim(self, v: View, cx: float, cy: float, a0: float, a1: float, r: float, rings=()) -> None:
         """Angular dimension: an arc about (cx, cy) from a0 to a1 degrees with arrows at
-        both ends, a thin radial line out to the arc, and the angle above the arc."""
+        both ends, a thin radial line out to the arc, and the angle above the arc. The arc
+        radius and the text spot are chosen so the value is crossed by no line of the view
+        (a hole circle, a hidden edge, the bolt circle)."""
         own = "ang:" + v.name
         if a1 < a0:
             a0, a1 = a1, a0
+        c0 = v.s(cx, cy)
+        rings_s = [(c0[0], c0[1], R * v.scale) for R in rings]
+        s = num(round(a1 - a0, 2)) + "°"
+        choice = None
+        reach = max(rings, default=r + 9.0)
+
+        def own_lines(rr: float) -> list:
+            """The dimension's own arc and radial extension at radius rr (sheet coords)."""
+            n = max(8, int((a1 - a0) / 2))
+            q = [v.s(cx + rr * math.cos(math.radians(a0 + (a1 - a0) * k / n)),
+                     cy + rr * math.sin(math.radians(a0 + (a1 - a0) * k / n))) for k in range(n + 1)]
+            out = [(a[0], a[1], b[0], b[1]) for a, b in zip(q, q[1:])]
+            t1 = math.radians(a1)
+            p0 = v.s(cx + max(reach, rr + 2.0) * math.cos(t1), cy + max(reach, rr + 2.0) * math.sin(t1))
+            p1 = v.s(cx + (rr - 2.0) * math.cos(t1), cy + (rr - 2.0) * math.sin(t1))
+            return out + [(p0[0], p0[1], p1[0], p1[1])]
+
+        for rf in (1.0, 0.85, 1.15, 0.7, 0.55):
+            ra = r * rf * v.scale
+            mine = own_lines(r * rf)
+            for tf in (0.5, 0.4, 0.6, 0.3, 0.7):
+                tm = math.radians(a0 + (a1 - a0) * tf)
+                for off in (3.0, -3.5, 4.5, -5.0):
+                    px, py = c0[0] + (ra + off) * math.cos(tm), c0[1] + (ra + off) * math.sin(tm)
+                    t = Text(px, py - TS / 2, s, TS, layer=DIMS, anchor="middle", owner=own)
+                    tb = rect_inflate(t.bbox(), 0.5)
+                    if any(seg_hits_rect(*sg, tb) for sg in mine):
+                        continue
+                    if self._text_clear_of_view(v, t.bbox(), rings_s):
+                        choice = (r * rf, t)
+                        break
+                if choice:
+                    break
+            if choice:
+                break
+        if choice is None:
+            tm = math.radians((a0 + a1) / 2)
+            ra = r * v.scale
+            t = Text(c0[0] + (ra + 3.0) * math.cos(tm), c0[1] + (ra + 3.0) * math.sin(tm) - TS / 2, s, TS,
+                     layer=DIMS, anchor="middle", owner=own)
+            choice = (r, t)
+            self.problems.append(f"text '{s}' of an angular dimension finds no spot clear of the {v.name} view")
+        r, t = choice
         n = max(8, int((a1 - a0) / 2))
         pts = []
         for k in range(n + 1):
-            t = math.radians(a0 + (a1 - a0) * k / n)
-            pts.append(v.s(cx + r * math.cos(t), cy + r * math.sin(t)))
+            tt = math.radians(a0 + (a1 - a0) * k / n)
+            pts.append(v.s(cx + r * math.cos(tt), cy + r * math.sin(tt)))
         self.sheet.add(Poly(pts, layer=DIMS, style="thin", closed=False, owner=own))
         for a, b in zip(pts, pts[1:]):
             self.segs.append(((a[0], a[1], b[0], b[1]), own))
@@ -357,23 +426,12 @@ class Layout:
         self.sheet.add(arrowhead(pts[-1], (pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1]), own))
         # radial extension along the far side (the near side is the view's centre line)
         t1 = math.radians(a1)
-        # from the hole centre on the bolt circle in to just past the arc
-        q0 = v.s(cx + (r + 9.0) * math.cos(t1), cy + (r + 9.0) * math.sin(t1))
+        q0 = v.s(cx + max(reach, r + 2.0) * math.cos(t1), cy + max(reach, r + 2.0) * math.sin(t1))
         q1 = v.s(cx + r * math.cos(t1), cy + r * math.sin(t1))
         e = math.hypot(q1[0] - q0[0], q1[1] - q0[1]) or 1.0
         q1 = (q1[0] + (q1[0] - q0[0]) / e * 2.0, q1[1] + (q1[1] - q0[1]) / e * 2.0)
         self.sheet.add(Line(q0[0], q0[1], q1[0], q1[1], layer=DIMS, style="thin", owner=own))
         self.segs.append(((q0[0], q0[1], q1[0], q1[1]), own))
-        tm = math.radians((a0 + a1) / 2)
-        c0 = v.s(cx, cy)
-        ra = math.hypot(pts[0][0] - c0[0], pts[0][1] - c0[1])
-        s = num(round(a1 - a0, 2)) + "°"
-        t = None
-        for off in (3.0, 4.0, -3.5, 5.5):
-            px, py = c0[0] + (ra + off) * math.cos(tm), c0[1] + (ra + off) * math.sin(tm)
-            t = Text(px, py - TS / 2, s, TS, layer=DIMS, anchor="middle", owner=own)
-            if self.free(t.bbox(), pad=0.4):
-                break
         self.text(t)
 
     def thread_line(self, v: View, p, q) -> None:
@@ -790,6 +848,7 @@ class Layout:
         passes = [(True, self.ANGLES), (True, self.FINE_ANGLES), (False, self.ANGLES + self.FINE_ANGLES)]
         outline = self._outline_grid(v)
         relaxed_best = None
+        weld = getattr(a, "weld", None)
         sh_datum = any(lines[k].count("│") == 2 and not lines[k - 1].strip() and "│" not in lines[k - 2]
                        for k in range(2, n))
         for strict, angles in passes:
@@ -813,6 +872,12 @@ class Layout:
                     tx0 = sh[0] + 1.0 if right else sh[0] - 1.0 - w - bw
                     top = el[1] + TS / 2
                     block = (tx0, top - TS - (n - 1) * LINE_H, tx0 + w + bw, top)
+                    if weld:  # the size and length sit under the reference line (over it too, both sides)
+                        block = (tx0, el[1] - 0.8 - TS, tx0 + w + bw, el[1] + (0.8 + TS if weld["both"] else 0.6))
+                        if weld.get("tol"):  # the tail and its limits beyond the far end
+                            tw = 3.4 + text_width(weld["tol"], TS)
+                            block = (block[0] - (0 if right else tw), min(block[1], el[1] - 1.8), block[2] +
+                                     (tw if right else 0), max(block[3], el[1] + 1.8))
                     if nb:  # balloons are taller than the text line they sit on
                         block = (block[0], min(block[1], el[1] - BALLOON_R - 0.5), block[2],
                                  max(block[3], el[1] + BALLOON_R + 0.5))
@@ -933,6 +998,9 @@ class Layout:
             self.leaders.append((t2[0], t2[1], el[0], el[1]))
             self.sheet.add(arrowhead(t2, (-dx / dn, -dy / dn), own))
         pl = self.placed.setdefault(a.id, Placed(a))
+        if weld:
+            self._weld_symbol(a, pl, el, right, tx0, w, bw, nb)
+            return
         for k, s in enumerate(lines):
             yc = top - TS / 2 - k * LINE_H
             if right:
@@ -1019,7 +1087,10 @@ class Layout:
             u0 = t.start_u()
             c = 0.475 * t.size
             base = -t.baseline_offset()
-            datum = len(us) == 2 and k >= 2 and not texts[k - 1].s.strip()
+            parts = t.s.split("│")
+            lead, tail = parts[0], parts[-1]
+            datum = (len(us) == 2 and k >= 2 and not texts[k - 1].s.strip() and not lead.strip()
+                     and not tail.strip())
             above = texts[k - 2] if datum else None
             on_shoulder = datum and shoulder is not None and "│" not in above.s
             dx = 0.0
@@ -1046,6 +1117,14 @@ class Layout:
                     xm = P_(u0 + (us[i] + us[i + 1]) / 2 + c, 0)[0]
                     self.sheet.add(Text(xm, t.y, cell, t.size, layer=t.layer, anchor="middle", owner=t.owner,
                                         kind=t.kind, tag=t.tag))
+                # a basic value inside a callout line ("EQ SP ON [Ø95] PCD"): the words
+                # either side of its frame stay where they were
+                if lead.strip():
+                    self.sheet.add(Text(P_(u0, 0)[0], t.y, lead.rstrip(), t.size, layer=t.layer, anchor="start",
+                                        owner=t.owner, kind=t.kind, tag=t.tag))
+                if tail.strip():
+                    self.sheet.add(Text(P_(u0 + us[-1] + 2 * c + 0.5 * c, 0)[0], t.y, tail.strip(), t.size,
+                                        layer=t.layer, anchor="start", owner=t.owner, kind=t.kind, tag=t.tag))
             if datum:
                 xm = P_(u0 + (us[0] + us[-1]) / 2 + c, 0)[0]
                 y_box = P_(0, base + 1.05 * t.size)[1]
@@ -1059,6 +1138,45 @@ class Layout:
                                     style="thin", closed=True, fill=True, owner=own))
                 if on_shoulder:
                     self.rects.append(((xm - 3.5, y_box - 0.3, xm + 3.5, y_top), own))
+
+    def _weld_symbol(self, a: Ann, pl, el, right: bool, tx0: float, w: float, bw: float, nb: int) -> None:
+        """AWS A2.4 fillet weld symbol on the leader's reference line: the triangle (its
+        upright leg on the left) under the line for the arrow side, over it too for the
+        other side; leg size to its left, length to its right."""
+        own = a.id
+        wd = a.weld
+        x_start = tx0 if right else tx0 + bw
+        x_end = x_start + w
+        yl = el[1]
+        self.line(min(el[0], x_start - 1.0), yl, max(el[0], x_end + 1.0), yl, own)
+        h = 2.6
+        ws = text_width(wd["size"], TS)
+        x0 = x_start + ws + 0.9
+        rows = [(-1.0, yl - 0.8 - TS / 2)] + ([(1.0, yl + 0.8 + TS / 2)] if wd["both"] else [])
+        first = None
+        for sgn, yc in rows:
+            self.sheet.add(Poly([(x0, yl), (x0 + h, yl), (x0, yl + sgn * h)], layer=DIMS, style="thin",
+                                closed=True, owner=own))
+            for txt, x in ((wd["size"], x_start), (wd["length"], x0 + h + 0.9)):
+                t = Text(x, yc, txt, TS, layer=DIMS, anchor="start", owner=own)
+                self.text(t)
+                pl.texts.append(t)
+                first = first or t
+        if wd.get("tol"):
+            # the tail: a fork at the far end of the reference line, the leg limits beside it
+            xf = max(el[0], x_end + bw + 1.0) if right else min(el[0], tx0 - 1.0)
+            self.line(xf, yl, x_end if right else x_start, yl, own)  # the reference line reaches its tail
+            s = 1.0 if right else -1.0
+            self.line(xf, yl, xf + s * 1.8, yl + 1.8, own)
+            self.line(xf, yl, xf + s * 1.8, yl - 1.8, own)
+            tt = Text(xf + s * 2.4, rows[0][1], wd["tol"], TS, layer=DIMS, anchor="start" if right else "end",
+                      owner=own)
+            self.text(tt)
+            pl.texts.append(tt)
+        if nb:
+            yc = rows[0][1]
+            box = (x_start, yc - TS / 2, x_end, yc + TS / 2)
+            self.balloons_for(a, box, prefer=[(1, 0)] if right else [(-1, 0)], nudge_first=True)
 
     def _first_edge(self, v: View, p, q):
         """Point where segment p->q leaves through the last visible edge it crosses

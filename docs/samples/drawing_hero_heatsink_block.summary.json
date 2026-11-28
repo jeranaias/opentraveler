@@ -1,18 +1,28 @@
 {
  "part": "OT-1006",
- "ready": true,
+ "ready": false,
  "checks": {
-  "all_characteristics_dimensioned": true,
+  "all_characteristics_dimensioned": false,
   "no_overlaps": true,
   "fits_sheet": true,
   "views_present": true,
   "outputs_valid": true,
   "geometry_matches_features": true
  },
- "reasons": [],
- "scale": 0.5,
- "characteristics": 25,
- "dimensions": 41,
+ "reasons": [
+  "C033 and C024 measure the same value with different tolerances",
+  "C006 'F001..F004 4X through hole pitch X 92' (92 mm) matches no dimension on the drawing; shown as a note",
+  "C007 'F001..F004 4X through hole pitch Y 56' (56 mm) matches no dimension on the drawing; shown as a note",
+  "C008 'F001..F004 4X through hole first of field position X 6.00 from the X min face' (6 mm) matches no dimension on the drawing; shown as a note",
+  "C012 'F005..F008 4X blind hole pitch X 54 [Device hole pattern]' (54 mm) matches no dimension on the drawing; shown as a note",
+  "C013 'F005..F008 4X blind hole pitch Y 40' (40 mm) matches no dimension on the drawing; shown as a note",
+  "C014 'F005..F008 4X blind hole first of field position X 25.00 from the X min face' (25 mm) matches no dimension on the drawing; shown as a note",
+  "C019 'F009 pocket position X 52.00 from the X min face' (52 mm) matches no dimension on the drawing; shown as a note",
+  "C025 'F010..F022 13X slot first of field position X 52.00 from the X min face' (52 mm) matches no dimension on the drawing; shown as a note"
+ ],
+ "scale": 1.0,
+ "characteristics": 33,
+ "dimensions": 46,
  "features": [
   "F001 through_hole {'diameter': 3.4, 'depth': 6.0}",
   "F002 through_hole {'diameter': 3.4, 'depth': 6.0}",
@@ -69,25 +79,256 @@
   "C003 None Overall size Z 40.00 40.0 mm",
   "C004 None Body size X 80.00 (between body faces) 80.0 mm",
   "C005 F001 F001..F004 4X hole dia 3.40 3.4 mm",
-  "C006 F001 F001..F004 4X through hole true position dia 0.5 | A | B | C on 2X 92 X x 2X 56 Y pitch BASIC (pattern centre BASIC from the DRF) 0.0 mm",
-  "C007 F005 F005..F008 4X thread M3x0.5-6H depth 4.5 3.0 mm",
-  "C008 F005 F005..F008 4X hole depth 6.0 mm",
-  "C009 F005 F005..F008 4X blind hole true position dia 0.5 | A | B | C on 2X 54 X x 2X 40 Y pitch BASIC (pattern centre BASIC from the DRF) 0.0 mm",
-  "C010 F009 F009 pocket width 30.0 mm",
-  "C011 F009 F009 pocket length 42.0 mm",
-  "C012 F009 F009 pocket depth [Die pad pocket depth] 0.5 mm",
-  "C013 F009 F009 pocket true position 0.5 | A | B | C 0.0 mm",
-  "C014 F010 F010..F022 13X slot width 4.0 mm",
-  "C015 F010 F010..F022 13X slot length 80.0 mm",
-  "C016 F010 F010..F022 13X slot depth 32.0 mm",
-  "C017 F010 F010..F022 13X slot true position 0.5 | A | B | C on 13X 6 Y pitch BASIC (pattern centre BASIC from the DRF) 0.0 mm",
-  "C018 F023 F023..F026 4X lug thickness 6 6.0 mm",
-  "C019 F023 F023..F026 4X lug width 12 12.0 mm",
-  "C020 F027 2X chamfers untoleranced, per general note (typ 0.5) 0.5 mm",
-  "C021 F029 4X fillets / radii untoleranced, per general note (typ 6) 6.0 mm",
-  "C022 None Device face flatness flatness 0.05 over pad 0.05 0.0 mm",
-  "C023 None Fin thickness 2 2.0 mm",
-  "C024 None Fin pitch 6 6.0 mm",
-  "C025 F005 F005-F006 centre distance 54.00 [Device hole pattern] 54.0 mm"
+  "C006 F001 F001..F004 4X through hole pitch X 92 92.0 mm",
+  "C007 F001 F001..F004 4X through hole pitch Y 56 56.0 mm",
+  "C008 F001 F001..F004 4X through hole first of field position X 6.00 from the X min face 6.0 mm",
+  "C009 F001 F001..F004 4X through hole first of field position Y 12.00 from the Y min face 12.0 mm",
+  "C010 F005 F005..F008 4X thread M3x0.5-6H depth 4.5 3.0 mm",
+  "C011 F005 F005..F008 4X hole depth 6.0 mm",
+  "C012 F005 F005..F008 4X blind hole pitch X 54 [Device hole pattern] 54.0 mm",
+  "C013 F005 F005..F008 4X blind hole pitch Y 40 40.0 mm",
+  "C014 F005 F005..F008 4X blind hole first of field position X 25.00 from the X min face 25.0 mm",
+  "C015 F005 F005..F008 4X blind hole first of field position Y 20.00 from the Y min face 20.0 mm",
+  "C016 F009 F009 pocket width 30.0 mm",
+  "C017 F009 F009 pocket length 42.0 mm",
+  "C018 F009 F009 pocket depth [Die pad pocket depth] 0.5 mm",
+  "C019 F009 F009 pocket position X 52.00 from the X min face 52.0 mm",
+  "C020 F009 F009 pocket position Y 40.00 from the Y min face 40.0 mm",
+  "C021 F010 F010..F022 13X slot width 4.0 mm",
+  "C022 F010 F010..F022 13X slot length 80.0 mm",
+  "C023 F010 F010..F022 13X slot depth 32.0 mm",
+  "C024 F010 F010..F022 13X slot pitch Y 6 6.0 mm",
+  "C025 F010 F010..F022 13X slot first of field position X 52.00 from the X min face 52.0 mm",
+  "C026 F010 F010..F022 13X slot first of field position Y 4.00 from the Y min face 4.0 mm",
+  "C027 F023 F023..F026 4X lug thickness 6 6.0 mm",
+  "C028 F023 F023..F026 4X lug width 12 12.0 mm",
+  "C029 F027 2X chamfers untoleranced, per general note (0.5) 0.5 mm",
+  "C030 F029 4X fillets / radii untoleranced, per general note (6) 6.0 mm",
+  "C031 None Device face flatness flatness 0.05 over pad 0.05 0.0 mm",
+  "C032 None Fin thickness 2 2.0 mm",
+  "C033 None Fin pitch 6 6.0 mm"
+ ],
+ "bindings": [
+  {
+   "characteristic": "C001",
+   "balloon": 4,
+   "view": "top",
+   "text": "104"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 6,
+   "view": "top",
+   "text": "80"
+  },
+  {
+   "characteristic": "C003",
+   "balloon": 1,
+   "view": "front",
+   "text": "40"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 8,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 7,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 10,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 11,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C026",
+   "balloon": 9,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C032",
+   "balloon": 13,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C033",
+   "balloon": 12,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 17,
+   "view": "top",
+   "text": "4X \u00d83.4 THRU"
+  },
+  {
+   "characteristic": "C027",
+   "balloon": 15,
+   "view": "top",
+   "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND"
+  },
+  {
+   "characteristic": "C028",
+   "balloon": 14,
+   "view": "top",
+   "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND"
+  },
+  {
+   "characteristic": "C030",
+   "balloon": 16,
+   "view": "top",
+   "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 5,
+   "view": "top",
+   "text": "12"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 21,
+   "view": "bottom",
+   "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 22,
+   "view": "bottom",
+   "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 24,
+   "view": "bottom",
+   "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 23,
+   "view": "bottom",
+   "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 25,
+   "view": "bottom",
+   "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 19,
+   "view": "bottom",
+   "text": "20"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 20,
+   "view": "bottom",
+   "text": "40"
+  },
+  {
+   "characteristic": "C029",
+   "balloon": 18,
+   "view": "right",
+   "text": "2X 0.5 X 45\u00b0"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 3,
+   "view": "top",
+   "text": "80"
+  },
+  {
+   "characteristic": "C031",
+   "balloon": 2,
+   "view": "front",
+   "text": "\u2502 \u23e5 \u2502 0.05 \u2502   \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 26,
+   "view": "notes",
+   "text": "4X THROUGH HOLE PITCH X 92"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 27,
+   "view": "notes",
+   "text": "4X THROUGH HOLE PITCH Y 56"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 28,
+   "view": "notes",
+   "text": "4X THROUGH HOLE FIRST OF FIELD POSITION X 6.00 FROM THE X MIN FACE"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 29,
+   "view": "notes",
+   "text": "4X BLIND HOLE PITCH X 54 \u00b10.1 [DEVICE HOLE PATTERN]"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 30,
+   "view": "notes",
+   "text": "4X BLIND HOLE PITCH Y 40"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 31,
+   "view": "notes",
+   "text": "4X BLIND HOLE FIRST OF FIELD POSITION X 25.00 FROM THE X MIN FACE"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 32,
+   "view": "notes",
+   "text": "POCKET POSITION X 52.00 FROM THE X MIN FACE"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 33,
+   "view": "notes",
+   "text": "13X SLOT FIRST OF FIELD POSITION X 52.00 FROM THE X MIN FACE"
+  }
+ ],
+ "datums": [
+  {
+   "letter": "A",
+   "kind": "plane",
+   "feature": "F048",
+   "source": "draft",
+   "note": "largest face"
+  },
+  {
+   "letter": "B",
+   "kind": "plane",
+   "feature": "F033",
+   "source": "draft",
+   "note": "body face -Y"
+  },
+  {
+   "letter": "C",
+   "kind": "plane",
+   "feature": "F033",
+   "source": "draft",
+   "note": "body face -X"
+  }
  ]
 }

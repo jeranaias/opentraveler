@@ -34,7 +34,8 @@ def run_chain(part: PartInput, step: str, out: str, meta: dict | None = None):
     geo = analyze(step, out)
     routing = draft_routing(part, geo, demo_shop())
     meta = meta or {}
-    plan = draft_plan(part, geo, routing, engineer_tolerances=meta.get("tolerances"))
+    # a part read from its meta carries the print's requirements and notes (its DRF)
+    plan = draft_plan(part, geo, routing) if part.requirements else         draft_plan(part, geo, routing, engineer_tolerances=meta.get("tolerances"))
     dwg = draft_drawing(part, step, geo, plan, out, notes=meta.get("notes"))
     summary = {
         "part": part.part_number, "ready": dwg.confidence.ready, "checks": dwg.checks,
@@ -42,8 +43,15 @@ def run_chain(part: PartInput, step: str, out: str, meta: dict | None = None):
         "characteristics": len(plan.characteristics), "dimensions": len(dwg.dimensions),
         "features": [f"{f.id} {f.kind.value} {f.params}" for f in geo.features],
         "plan": [f"{c.id} {c.feature_id} {c.description} {c.nominal} {c.unit}" for c in plan.characteristics],
+        # what each balloon sits on, for a reviewer to check against the plan row
+        "bindings": [{"characteristic": d.characteristic_id, "balloon": d.balloon, "view": d.view, "text": d.text}
+                     for d in dwg.dimensions if d.characteristic_id],
+        "datums": [{"letter": d.letter, "kind": d.kind, "feature": d.feature_id, "source": d.source, "note": d.note}
+                   for d in plan.datums],
     }
     Path(out, "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    # the full plan (row sources, datum refs) for the drawing linter's --plan
+    Path(out, "plan.json").write_text(plan.model_dump_json(indent=1), encoding="utf-8")
     return geo, plan, dwg
 
 
@@ -86,9 +94,9 @@ def test_hero_parts(tmp_path, name):
     out.mkdir(parents=True, exist_ok=True)
     step = str(out / f"{name}.step")
     export_step(shape, step)
-    part = PartInput(part_number=meta["part_number"], revision=meta.get("revision", "A"),
-                     description=meta.get("description", ""), material=meta.get("material"),
-                     quantity=meta.get("quantity"), finish=meta.get("finish"), step_path=step)
+    from mfgr.pipeline import part_from_meta
+
+    part = part_from_meta(meta, step)
     geo, plan, dwg = run_chain(part, step, str(out), meta)
     assert_complete(dwg, plan)
     # every stated tolerance is on the sheet, with its limits or fit
