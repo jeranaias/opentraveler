@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, field
 
 from mfgr.model import Feature, FeatureKind, Material, PartGeometry, PartInput, ShopConfig, Vec3, WorkCenter
-from mfgr.shopconf.match import shop_finish
+from mfgr.shopconf.match import shop_finish, words
 
 from .shop import cutting_data, sheet_gauge_mm, wc_data
 
@@ -424,7 +424,13 @@ def outside_terms(shop: ShopConfig, op: PlannedOp):
         return on_wc[0]
     if on_wc:
         sub = shop.model_copy(update={"finishes": on_wc})
-        return shop_finish(sub, op.description)
+        hit = shop_finish(sub, op.description)
+        if hit is not None:
+            return hit
+        # no keyword in the op's text (stress relief on the heat-treat center): the
+        # work center's own finish, the one named as the work center is
+        wname = f" {words(op.wc.name)} "
+        return next((f for f in on_wc if words(f.name) and f" {words(f.name)} " in wname), None)
     return None
 
 

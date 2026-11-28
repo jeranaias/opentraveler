@@ -52,6 +52,24 @@ def test_outside_op_with_no_shop_terms_asks_for_the_supplier():
     assert fix_for(an.confidence.reasons[0], demo_shop(), an.work_center_id) is not None
 
 
+def test_two_finishes_on_one_outside_center_fall_back_to_the_centers_own_finish():
+    """Stress relief names no finish keyword; on a heat-treat center that also carries a
+    Q&T finish, the center's own finish (named as the center is) gives the terms."""
+    from mfgr.routing.rules import PlannedOp, outside_terms
+
+    shop = demo_shop()
+    ht = next(w for w in shop.work_centers if w.id == "OSP-HT")
+    fins = [Finish(id="heat_treat", name="Heat treat", keywords=["heat treat"], work_center_id="OSP-HT",
+                   supplier="Heat Co", lead_days=5),
+            Finish(id="qt", name="Quench and temper", keywords=["quench and temper"], work_center_id="OSP-HT",
+                   supplier="Heat Co", lead_days=7)]
+    shop = _with(shop, finishes=fins)
+    op = PlannedOp("outside", ht, "Outside processing: stress relieve after welding, before machining")
+    assert outside_terms(shop, op).id == "heat_treat"
+    op = PlannedOp("outside", ht, "Outside processing: Quench and temper, quench and temper to 28-32HRC")
+    assert outside_terms(shop, op).id == "qt"
+
+
 # ---------------------------------------------------------------- workholding
 
 def _flip_part():
