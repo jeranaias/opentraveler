@@ -14,6 +14,7 @@ import { ApiError, getUser, normalizeJob, summarize } from "../api";
 import type { AcceptItem, AuditRow, Confidence, Draft, JobState, Me, Merge } from "../types";
 import { acceptableRefs, needsConfirm, pendingMerges, questionField, reasonOk } from "../flags";
 import { HERO, SCRIPT, draftId, heroDraft, heroFiles, heroFolders, heroRedraft } from "./sample";
+import { guardApproverName } from "../names";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -381,6 +382,7 @@ export const mockApi: Api = {
   async approve(id, accept, reason) {
     await wait(250);
     need("approver", "approval");
+    if (AUTH !== "proxy") guardApproverName();
     const d = get(id);
     const user = who();
     if (d.status !== "drafted" && d.status !== "in_review") throw err(409, `cannot approve a draft that is ${d.status}`);

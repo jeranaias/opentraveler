@@ -20,6 +20,7 @@ import type {
   AcceptItem, AuditRow, CharacteristicPatch, Draft, DraftSummary, JobState, Me, OperationPatch, ReleaseResult,
 } from "./types";
 import { countFlags, type AnswerField } from "./flags";
+import { guardApproverName } from "./names";
 
 export interface UploadFields {
   file: File;
@@ -222,6 +223,7 @@ const http: Api = {
     return isDraft(b) ? b : this.getDraft(id);
   },
   async approve(id, accept, reason) {
+    guardApproverName();
     const b = await req(`/drafts/${enc(id)}/approve`, json("POST", { accept, ...(reason ? { reason } : {}) }));
     return isDraft(b) ? b : this.getDraft(id);
   },

@@ -3,6 +3,9 @@ import { MOCK, api, setUser } from "./api";
 import type { Me } from "./types";
 import { PartsList } from "./screens/PartsList";
 import { DraftReview } from "./screens/DraftReview";
+import { ReleasesPage } from "./screens/ReleasesPage";
+import { SettingsPage } from "./screens/SettingsPage";
+import { nameProblem, setActing } from "./names";
 
 function useHash(): string {
   const [h, setH] = useState(location.hash);
@@ -46,6 +49,8 @@ export function App() {
   const hash = useHash();
   const m = /^#\/drafts\/([^/?]+)/.exec(hash);
   const draftId = m ? decodeURIComponent(m[1]) : null;
+  const page = draftId ? "draft" : /^#\/releases/.test(hash) ? "releases" : /^#\/settings/.test(hash) ? "settings"
+    : /^#\/shop/.test(hash) ? "shop" : "parts";
   const [reviewer, setReviewer] = useState(loadReviewer);
   setUser(reviewer); // sent as X-User and `user` on every API call
   // who the API sees: behind the sign-in proxy the name and roles come from the proxy
@@ -56,6 +61,8 @@ export function App() {
     return () => { off = true; };
   }, []);
   const local = !me || me.mode === "local";
+  setActing(local, reviewer);
+  const badName = local ? nameProblem(reviewer) : null;
   const [toast, setToast] = useState<{ msg: string; err: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
@@ -82,8 +89,11 @@ export function App() {
           OpenTraveler
         </a>
         <nav className="crumbs">
-          <a href="#/" className={draftId ? "" : "cur"}>Parts</a>
+          <a href="#/" className={page === "parts" ? "cur" : ""}>Parts</a>
           {draftId && <><span className="sep">/</span><span className="cur num">{draftId}</span></>}
+          <a href="#/releases" className={page === "releases" ? "cur" : ""}>Releases</a>
+          <a href="#/shop" className={page === "shop" ? "cur" : ""}>Shop</a>
+          <a href="#/settings" className={page === "settings" ? "cur" : ""}>Settings</a>
         </nav>
         <div className="spacer" />
         {MOCK && <span className="mode" title="Sample data, no backend">Sample data</span>}
@@ -100,10 +110,10 @@ export function App() {
           <span>{theme === "system" ? "Auto" : theme === "light" ? "Light" : "Dark"}</span>
         </button>
         {local ? (
-          <label className="who" title={me?.label ?? "Local mode: no sign-in. Every action is recorded under the name you type."}>
+          <label className={`who${badName ? " bad" : ""}`} title={badName ? `Approval is refused: ${badName}` : me?.label ?? "Local mode: no sign-in. Every action is recorded under the name you type."}>
             <span className="mode">Local mode</span>
             Name
-            <input value={reviewer} onChange={(e) => saveReviewer(e.target.value)}
+            <input value={reviewer} aria-invalid={!!badName} onChange={(e) => saveReviewer(e.target.value)}
               onBlur={(e) => { if (!e.target.value.trim()) saveReviewer("engineer"); }}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur(); }} />
           </label>
@@ -117,7 +127,9 @@ export function App() {
       <div className="main">
         {draftId
           ? <DraftReview key={draftId} id={draftId} reviewer={local ? reviewer.trim() || "engineer" : me?.user ?? ""} me={me} toast={show} />
-          : <PartsList toast={show} />}
+          : page === "releases" ? <ReleasesPage />
+            : page === "settings" ? <SettingsPage tab={/^#\/settings\/people/.test(hash) ? "people" : "connections"} />
+              : <PartsList toast={show} />}
       </div>
       {toast && <div className={`toast${toast.err ? " err" : ""}`} role="status">{toast.msg}</div>}
     </div>
