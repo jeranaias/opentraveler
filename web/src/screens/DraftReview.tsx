@@ -14,17 +14,32 @@ import { QuestionsTab } from "./QuestionsTab";
 import { HistoryTab } from "./HistoryTab";
 import { ApproveDialog, ReleaseDialog, ShortcutsDialog } from "./ReviewDialogs";
 import { fmtTime } from "../format";
-import { decisionSteps, drawingBlock, drawingGate, missingOperations, openDecisions, reviewSummary, type DecisionStep } from "../decide";
-import { DraftDecisions } from "../components/DraftDecisions";
+import { missingOperations, reviewSummary } from "../decide";
+import { decisionCards } from "../resolve";
+import { DecideTab, type DecideActions, type DrawingChoice } from "./DecideTab";
 
-type Tab = "routing" | "inspection" | "drawing" | "questions" | "history";
+type Tab = "decide" | "routing" | "inspection" | "drawing" | "questions" | "history";
 const TABS: { id: Tab; label: string }[] = [
+  { id: "decide", label: "To decide" },
   { id: "routing", label: "Routing" },
   { id: "inspection", label: "Inspection" },
   { id: "drawing", label: "Drawing" },
-  { id: "questions", label: "Questions" },
+  { id: "questions", label: "Part" },
   { id: "history", label: "History" },
 ];
+
+const CHOICE_KEY = "mfgr.drawingChoice";
+function loadChoice(id: string): DrawingChoice {
+  try { const v = (JSON.parse(sessionStorage.getItem(CHOICE_KEY) ?? "{}") as Record<string, DrawingChoice>)[id]; return v === "without" || v === "wait" ? v : null; }
+  catch { return null; }
+}
+function saveChoice(id: string, c: DrawingChoice) {
+  try {
+    const m = JSON.parse(sessionStorage.getItem(CHOICE_KEY) ?? "{}") as Record<string, DrawingChoice>;
+    if (c) m[id] = c; else delete m[id];
+    sessionStorage.setItem(CHOICE_KEY, JSON.stringify(m));
+  } catch { /* storage unavailable */ }
+}
 
 const COLOR_KEY = "mfgr.colorMode";
 function loadColorMode(): ColorMode {
@@ -66,22 +81,16 @@ function FlagCounter(props: { n: number; accepted?: boolean }) {
 
 /** Ready lines out of all review lines, then what is left: decisions (flagged lines, the
  * drawing, open questions) and draft-level confirmations. */
-function ReviewProgress(props: { draft: Draft }) {
+function ReviewProgress(props: { draft: Draft; open: number; onOpen: () => void }) {
   const s = reviewSummary(props.draft);
   const pct = (s.ready / s.lines) * 100;
-  const conf = s.general + s.other;
   return (
-    <span className="progress" title={`${s.ready} of ${s.lines} lines ready or confirmed`} aria-label={s.text}>
+    <span className="progress" title={`${s.ready} of ${s.lines} lines ready or confirmed`}>
       <span className="pg-bar"><span style={{ width: `${pct}%` }} /></span>
-      <span className="pg-t">
-        <b className="num">{s.ready}</b> ready
-        {s.decisions > 0 && <> · <span className="pg-dec"><b className="num">{s.decisions}</b> need{s.decisions === 1 ? "s" : ""} a decision</span></>}
-        {s.general > 0 && <> · <span className="pg-conf"><b className="num">{s.general}</b> general-tolerance confirmation{s.general > 1 ? "s" : ""}</span></>}
-        {s.other > 0 && <> · <span className="pg-conf"><b className="num">{s.other}</b> draft confirmation{s.other > 1 ? "s" : ""}</span></>}
-        {s.checksFailed > 0 && <> · <span className="pg-dec"><b className="num">{s.checksFailed}</b> drawing check{s.checksFailed === 1 ? "" : "s"} failed</span></>}
-        {s.checkerUnmet && <> · <span className="pg-conf">drawing not passed by the checker</span></>}
-        {!s.decisions && !conf && !s.checksFailed && !s.checkerUnmet && <span className="faint"> · nothing to decide</span>}
-      </span>
+      <span className="pg-t"><b className="num">{s.ready}</b> of {s.lines} ready</span>
+      <button className={`decide-chip${props.open ? " has" : " none"}`} onClick={props.onOpen} title="Open the To decide list">
+        {props.open ? <><b className="num">{props.open}</b> to decide</> : "Nothing to decide"}
+      </button>
     </span>
   );
 }
@@ -112,7 +121,12 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   const { id, toast } = props;
   const [draft, setDraft] = useState<Draft | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("routing");
+  const [tab, setTab] = useState<Tab>("decide");
+  const [drawingChoice, setDrawingChoiceState] = useState<DrawingChoice>(() => loadChoice(id));
+  const setDrawingChoice = useCallback((c: DrawingChoice) => { setDrawingChoiceState(c); saveChoice(id, c); }, [id]);
+  /** "Pick in 3D" for a datum: the next face clicked names it */
+  const [datumPick, setDatumPick] = useState<{ letter: string; done: (fid: string) => void } | null>(null);
+  const [cardFocus, setCardFocus] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -136,7 +150,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
     return () => clearTimeout(t);
   }, [pending, load]);
 
-  const run = useCallback(async (fn: () => Promise<Draft>) => {
+  const run = useCallback(async (fn: () => Promise<Draft>): Promise<boolean> => {
     try { setDraft(await fn()); return true; }
     catch (e) { toast(String((e as Error).message ?? e), true); return false; }
   }, [toast]);
@@ -153,7 +167,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   const faces = useMemo(() => (draft ? facesFor(draft, sel) : []), [draft, selected]); // eslint-disable-line react-hooks/exhaustive-deps
   const [hovered, setHovered] = useState<string | null>(null);
   const [charFilter, setCharFilter] = useState<CharFilter>("all");
-  const [qFocus, setQFocus] = useState<{ index: number; n: number } | null>(null);
+  const qFocus: { index: number; n: number } | null = null;
   const [focusTarget, setFocusTarget] = useState<{ ref: string; n: number } | null>(null);
   const approveBtn = useRef<HTMLButtonElement>(null);
   /** where "Next decision" is: the step's key, and its index for when that step got resolved */
@@ -205,10 +219,10 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   }, []);
 
   const patchOp = useCallback(async (seq: number, patch: OperationPatch) => {
-    await run(async () => (await api()).patchOperation(id, seq, patch));
+    return run(async () => (await api()).patchOperation(id, seq, patch));
   }, [id, run]);
   const patchChar = useCallback(async (cid: string, patch: CharacteristicPatch) => {
-    await run(async () => (await api()).patchCharacteristic(id, cid, patch));
+    return run(async () => (await api()).patchCharacteristic(id, cid, patch));
   }, [id, run]);
 
   /** Confirm a line (PATCH with a reason) and move on to the next flagged line. */
@@ -255,38 +269,22 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
     return ok;
   }, [draft, id, run, toast]);
 
-  // "Next decision": questions first (an answer re-drafts), then lines in review order, then Approve
-  const steps = useMemo(() => (draft ? decisionSteps(openDecisions(draft)) : []), [draft]);
-  const goStep = useCallback((st: DecisionStep) => {
-    const n = Date.now();
-    if (st.kind === "question") { setTab("questions"); setQFocus({ index: st.index, n }); return; }
-    if (st.ref === "drawing") setTab("drawing");
-    else { const l = parseKey(st.ref); if (l) goto(l); }
-    setFocusTarget({ ref: st.ref, n });
-  }, [goto]);
+  // the To decide list: one card per open decision; "n" walks it
+  const cards = useMemo(() => (draft ? decisionCards(draft) : []), [draft]);
+  const openCards = cards.filter((c) => !(c.kind === "drawing" && drawingChoice === "without"));
   const nextDecision = useCallback((dir: 1 | -1) => {
-    if (!steps.length) {
-      const block = draft ? drawingBlock(drawingGate(draft)) : null;
-      if (block) {
-        setTab("drawing");
-        toast(`${block}: fix or regenerate before Approve`);
-        return;
-      }
-      setFocusTarget({ ref: "approve", n: Date.now() });
-      toast("No decisions left: Approve when ready");
-      return;
-    }
+    setTab("decide");
+    const steps = cards.filter((c) => !(c.kind === "drawing" && drawingChoice === "without"));
+    if (!steps.length) { setFocusTarget({ ref: "approve", n: Date.now() }); return; }
     const cur = cursor.current;
-    // start from the line the engineer is on, if it is one of the decisions
-    const from = selected && steps.some((x) => x.key === selected) && selected !== cur.key ? selected : cur.key;
-    let i = from ? steps.findIndex((x) => x.key === from) : -1;
+    let i = cur.key ? steps.findIndex((x) => x.key === cur.key) : -1;
     if (i >= 0) i = (i + dir + steps.length) % steps.length;
-    // the step we were on is resolved: the next one moved into its place
     else if (cur.idx >= 0) i = dir === 1 ? Math.min(cur.idx, steps.length - 1) : (cur.idx - 1 + steps.length) % steps.length;
     else i = dir === 1 ? 0 : steps.length - 1;
     cursor.current = { key: steps[i].key, idx: i };
-    goStep(steps[i]);
-  }, [steps, selected, goStep, toast, draft]);
+    setCardFocus(`${steps[i].key}`);
+    window.setTimeout(() => setCardFocus(null), 400);
+  }, [cards, drawingChoice]);
   // put the keyboard on the step's action once the tab and row have rendered
   useEffect(() => {
     if (!focusTarget) return;
@@ -346,9 +344,9 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         case "c": setColorMode(colorMode === "plain" ? "setups" : colorMode === "setups" ? "features" : "plain"); break;
         case "ArrowLeft": if (setupMode) stepSetup(-1); else return; break;
         case "ArrowRight": if (setupMode) stepSetup(1); else return; break;
-        case "Escape": if (setupMode) setSetupMode(false); else if (selected) setSelected(null); else return; break;
+        case "Escape": if (datumPick) setDatumPick(null); else if (setupMode) setSetupMode(false); else if (selected) setSelected(null); else return; break;
         case "?": setDialog("keys"); break;
-        case "1": case "2": case "3": case "4": case "5": setTab(TABS[Number(e.key) - 1].id); break;
+        case "1": case "2": case "3": case "4": case "5": case "6": setTab(TABS[Number(e.key) - 1].id); break;
         default: return;
       }
       e.preventDefault();
@@ -356,6 +354,32 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [draft, flagged, selected, tab, locked, goto, accept, setups, setupMode, stepSetup, colorMode, setColorMode, nextDecision]);
+
+  const actions: DecideActions = {
+    patchOp, patchChar,
+    confirmConfirmation: (index, reason) => run(async () => { const a = await api(); return a.confirmConfirmation(id, index, reason); }),
+    answer: (field, value) => answer(field as AnswerField, value),
+    nameDatums: async (datums) => {
+      const ok = await run(async () => (await api()).answer(id, { datums }));
+      if (ok) toast(`Datums ${Object.keys(datums).sort().join(", ")} named; the part was re-drafted`);
+      return ok;
+    },
+    attachDrawing: async (file) => {
+      const ok = await run(async () => (await api()).attachDrawing(id, file));
+      if (ok) toast(file ? `${file.name} attached: it is released in place of the generated drawing` : "The generated drawing is used again");
+      return ok;
+    },
+    resolveMerge: (ref, patch) => void resolveMerge(ref, patch),
+    showLine: (ref) => { if (ref === "routing") setTab("routing"); else select(ref); },
+    pickFace: (letter, done) => { setDatumPick({ letter, done }); toast(`Click a face in the 3D view for datum ${letter}`); },
+  };
+  const [attachedUrl, setAttachedUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (!draft?.part.drawing_pdf) { setAttachedUrl(null); return; }
+    void api().then((a) => { if (live) setAttachedUrl(a.attachedDrawingUrl(draft.id)); });
+    return () => { live = false; };
+  }, [draft?.id, draft?.part.drawing_pdf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // viewer colour groups for the chosen mode, and the one-off feature replay
   const groups = useMemo<ColorGroup[]>(() => {
@@ -399,23 +423,17 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   if (!draft || !flags) return <ReviewSkeleton />;
 
   const p = draft.part;
-  // real flags block Approve; draft confirmations are confirmed in the approve dialog itself
   const flaggedReal = flags.ops + flags.chars + flags.drawing;
-  const blockers = flaggedReal + flags.questions;
   const approver = !props.me || props.me.roles.includes("approver");
   const independent = independenceBlock(draft, props.me && props.me.mode !== "local" ? props.me.user : props.reviewer);
   const firstMerge = merges[0] ? parseKey(merges[0].ref) : null;
-  const gate = drawingGate(draft);
-  const gateBlock = drawingBlock(gate);
   const missingOps = missingOperations(draft);
   const void_ = draft.approval_void;
   const rel = draft.release;
-  const approveTip = blockers
-    ? [flags.ops + flags.chars ? `${flags.ops + flags.chars} flagged line${flags.ops + flags.chars > 1 ? "s" : ""}` : "",
-      flags.drawing ? "drawing flagged" : "",
-      flags.questions ? `${flags.questions} open question${flags.questions > 1 ? "s" : ""}` : "",
-      merges.length ? `${merges.length} re-draft merge${merges.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(", ")
-    : "";
+  const approveBlock = !approver ? "Approval needs the approver role"
+    : independent ? "Independent approval: you edited this revision"
+      : openCards.length ? `${openCards.length} to decide first`
+        : missingOps.length ? `No operation for ${missingOps.map((m) => `'${m}'`).join(", ")}` : null;
 
   const selLabel = (() => {
     if (!sel) return null;
@@ -447,7 +465,18 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
     const o = draft.routing.operations.find((x) => x.feature_ids.includes(feat.id));
     return o ? { kind: "op", seq: o.seq } : null;
   };
-  const onPickFace = (face: number) => { const l = lineForFace(face); if (l) goto(l); };
+  const onPickFace = (face: number) => {
+    if (datumPick) {
+      const feat = draft.geometry.features.find((f) => f.face_ids.includes(face));
+      if (!feat) { toast("That face is not a feature of the part; pick another"); return; }
+      datumPick.done(feat.id);
+      setDatumPick(null);
+      toast(`Datum ${datumPick.letter}: ${KIND_LABEL[feat.kind]} ${feat.id}`);
+      return;
+    }
+    const l = lineForFace(face);
+    if (l) goto(l);
+  };
   const onHoverFace = (face: number | null) => { const l = face == null ? null : lineForFace(face); setHovered(l ? lineKey(l) : null); };
 
   const setup = setupMode && setups[setupIdx] ? setups[setupIdx] : null;
@@ -478,10 +507,11 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   ];
 
   const tabCount = (t: Tab): { n: number; warn: boolean } | null => {
+    if (t === "decide") return openCards.length ? { n: openCards.length, warn: true } : null;
     if (t === "routing") return { n: flags.ops || draft.routing.operations.length, warn: flags.ops > 0 };
     if (t === "inspection") return { n: flags.chars || draft.inspection.characteristics.length, warn: flags.chars > 0 };
-    if (t === "questions") return flags.questions ? { n: flags.questions, warn: true } : null;
-    if (t === "drawing") return flags.drawing ? { n: 1, warn: true } : null;
+    if (t === "questions") return null;
+    if (t === "drawing") return null;
     if (t === "history") return draft.edits.length ? { n: draft.edits.length, warn: false } : null;
     return null;
   };
@@ -510,12 +540,8 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         </div>
         {draft.approved_by && <span className="muted approved-by">Approved by {draft.approved_by} · {fmtTime(draft.approved_at)}{draft.release_without_drawing ? " · without drawing" : ""}</span>}
         <div className="spacer" />
-        <ReviewProgress draft={draft} />
         {(draft.status === "drafted" || draft.status === "in_review") && (
-          <button className={`btn small next-dec${steps.length ? "" : " done"}`} onClick={() => nextDecision(1)}
-            title={steps.length ? "Go to the next open decision (n) · previous (Shift+n)" : "Nothing left to decide: go to Approve (n)"}>
-            {steps.length ? "Next decision" : "Go to Approve"} <kbd>n</kbd>
-          </button>
+          <ReviewProgress draft={draft} open={openCards.length} onOpen={() => setTab("decide")} />
         )}
         {draft.approved_by && flaggedReal > 0 && <FlagCounter n={flaggedReal} accepted />}
         {firstMerge && (
@@ -526,19 +552,10 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         )}
         <button className="btn ghost kbd-help" title="Keyboard shortcuts (?)" onClick={() => setDialog("keys")}><kbd>?</kbd></button>
         {(draft.status === "drafted" || draft.status === "in_review") && (
-          <>
-            {flaggedReal > 0 && (
-              <span className="tip" data-tip={!approver ? "Approval needs the approver role" : gateBlock ? `${gateBlock}: fix or regenerate` : undefined}>
-                <button className="btn warn" disabled={!approver || !!gateBlock} onClick={() => setDialog("approve")}>Accept flagged…</button>
-              </span>
-            )}
-            <span className="tip" data-tip={!approver ? "Approval needs the approver role" : independent ? "Independent approval: you edited this revision"
-              : gateBlock ? `${gateBlock}: fix or regenerate` : missingOps.length ? `No operation for ${missingOps.map((m) => `'${m}'`).join(", ")}`
-              : blockers ? `Resolve first: ${approveTip}` : undefined}>
-              <button ref={approveBtn} className="btn primary" disabled={blockers > 0 || !approver || !!independent || !!gateBlock || missingOps.length > 0}
-                onClick={() => setDialog("approve")}>Approve</button>
-            </span>
-          </>
+          <span className="tip" data-tip={approveBlock ?? undefined}>
+            <button ref={approveBtn} className="btn primary" disabled={!!approveBlock}
+              onClick={() => setDialog("approve")}>Approve…</button>
+          </span>
         )}
         {(draft.status === "approved" || draft.status === "releasing" || (draft.status === "failed" && !!draft.approved_by)) && (
           <span className="tip" data-tip={!approver ? "Release needs the approver role" : undefined}>
@@ -547,23 +564,12 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         )}
       </div>
 
-      {(void_ || gateBlock || missingOps.length > 0 || rel || draft.status === "released") && (
+      {(void_ || rel || draft.status === "released") && (
         <div className="review-state">
           {void_ && (
             <div className="rs-row warn" role="status">
               <b>Approval void:</b> draft changed since {void_.approved_by ?? "the approver"} approved on {fmtTime(void_.approved_at)}.
               <span className="faint"> {void_.reason}. Review and approve again.</span>
-            </div>
-          )}
-          {gateBlock && (
-            <div className="rs-row bad" role="status">
-              <b>{gateBlock}</b> — fix or regenerate. Approve is blocked until the drawing's own checks pass.
-              <button className="btn small ghost" onClick={() => setTab("drawing")}>Show drawing</button>
-            </div>
-          )}
-          {missingOps.length > 0 && (
-            <div className="rs-row bad" role="status">
-              <b>No operation in the routing for {missingOps.map((m) => `'${m}'`).join(", ")}.</b> Add the operation or correct the finish before approval.
             </div>
           )}
           {draft.status === "released" && (rel ? (
@@ -583,7 +589,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         </div>
       )}
 
-      <div className="split">
+      <div className={`split${tab === "drawing" ? " wide-right" : ""}`}>
         <div className="left">
           <Viewer
             draftId={draft.id}
@@ -591,7 +597,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
             highlight={featureFaces.length ? featureFaces : hovered ? hoverFaces : faces}
             frame={faces}
             frameAxis={frameAxis}
-            label={selLabel}
+            label={datumPick ? `Click a face for datum ${datumPick.letter} (Esc cancels)` : selLabel}
             setup={setupView}
             colorMode={colorMode}
             onColorMode={setColorMode}
@@ -642,14 +648,20 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
               );
             })}
           </div>
-          <DraftDecisions draft={draft} onShowGeneral={() => { setTab("inspection"); setCharFilter("general"); }} />
-          {tab === "routing" && <RoutingTab {...tabProps} onPatch={patchOp} onHoverFeature={setHoverFeature} />}
-          {tab === "inspection" && <InspectionTab {...tabProps} onPatch={patchChar} filter={charFilter} onFilter={setCharFilter} />}
+          {tab === "decide" && (
+            <DecideTab draft={draft} cards={cards} actions={actions} locked={locked}
+              drawingChoice={drawingChoice} onDrawingChoice={setDrawingChoice} focusKey={cardFocus}
+              canApprove={!approveBlock} approveBlock={approveBlock} onApprove={() => setDialog("approve")}
+              attachedUrl={attachedUrl} />
+          )}
+          {tab === "routing" && <RoutingTab {...tabProps} onPatch={async (s, p) => { await patchOp(s, p); }} onHoverFeature={setHoverFeature} />}
+          {tab === "inspection" && <InspectionTab {...tabProps} onPatch={async (c, p) => { await patchChar(c, p); }} filter={charFilter} onFilter={setCharFilter} />}
           {tab === "drawing" && (
             <DrawingTab draft={draft} selectedCharId={sel?.kind === "char" ? sel.id : null}
               hoverCharIds={hoverChars}
               onHoverChar={(cid) => setHovered(cid ? `char:${cid}` : null)}
-              onSelectChar={(cid) => select(`char:${cid}`)} />
+              onSelectChar={(cid) => select(`char:${cid}`)}
+              onPatchChar={patchChar} locked={locked} onDecide={() => setTab("decide")} />
           )}
           {tab === "questions" && (
             <QuestionsTab draft={draft} locked={locked}
@@ -665,6 +677,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           draft={draft}
           me={props.me}
           reviewer={props.reviewer}
+          drawingChoice={drawingChoice}
           onClose={() => setDialog(null)}
           onApprove={async (items, reason, withoutDrawing) => {
             try {
@@ -672,7 +685,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
             } catch (e) {
               return e instanceof ApiError ? e.message : String((e as Error).message ?? e);
             }
-            setDialog(null); setSelected(null); toast("Draft approved");
+            setDialog(null); setSelected(null); setDrawingChoice(null); toast("Draft approved");
             return null;
           }}
         />

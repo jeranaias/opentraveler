@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MOCK, api, fileName } from "../api";
-import type { Draft } from "../types";
+import type { CharacteristicPatch, Draft } from "../types";
 import { ConfidenceChip } from "../components/Chips";
 import { fmtTol } from "../format";
-import { lineDecision } from "../decide";
-import { FlagShopFixes } from "../components/ShopFixLink";
 import { reducedMotion } from "../components/theme";
+import { charName, drawingProblems } from "../resolve";
+import { drawingNotReady } from "../decide";
+import { CharValue } from "./DecideTab";
 
 /** Parse the drawing SVG, strip anything executable, and tag balloons. */
 function prepareSvg(text: string): { svg: SVGSVGElement; aspect: number } | null {
@@ -38,7 +39,8 @@ function prepareSvg(text: string): { svg: SVGSVGElement; aspect: number } | null
 
 const SHEET_W = 1200; // css px at zoom 1
 
-/** The plan rows next to the sheet: hover links to the balloon, click selects. */
+/** The plan rows next to the sheet: hover links to the balloon, click selects. A flagged
+ * row shows why it is flagged and edits its value and tolerance in place. */
 function BalloonList(props: {
   draft: Draft;
   charToBalloon: Map<string, string>;
@@ -46,7 +48,15 @@ function BalloonList(props: {
   hoverCharIds: string[];
   onHoverChar?: (id: string | null) => void;
   onSelectChar: (id: string) => void;
+  onPatchChar?: (id: string, patch: CharacteristicPatch) => Promise<boolean>;
+  locked?: boolean;
 }) {
+  const [busy, setBusy] = useState(false);
+  const patch = async (id: string, p: CharacteristicPatch) => {
+    if (!props.onPatchChar || busy) return;
+    setBusy(true);
+    try { await props.onPatchChar(id, p); } finally { setBusy(false); }
+  };
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const chars = props.draft.inspection.characteristics;
@@ -71,14 +81,25 @@ function BalloonList(props: {
       </div>
       <div className="bl-rows" ref={list} onMouseLeave={() => props.onHoverChar?.(null)}>
         {rows.map(({ c, n }) => (
-          <button key={c.id} data-cid={c.id}
-            className={["bl-row", c.id === props.selectedCharId && "sel", hov.has(c.id) && "hov", !c.confidence.ready && "flag"].filter(Boolean).join(" ")}
-            onMouseEnter={() => props.onHoverChar?.(c.id)} onClick={() => props.onSelectChar(c.id)}>
-            <span className={`balloon-badge${c.critical ? " cc" : ""}`}>{n === 9999 ? "—" : n}</span>
-            <span className="bl-d">{c.description}</span>
-            <span className="bl-t num">{fmtTol(c.plus, c.minus)}</span>
-            <span className={`bl-s ${c.confidence.ready ? "ok" : "warn"}`} title={c.confidence.ready ? "Ready" : "Flagged"} />
-          </button>
+          <div key={c.id} className={`bl-item${!c.confidence.ready ? " flag" : ""}`}>
+            <button data-cid={c.id}
+              className={["bl-row", c.id === props.selectedCharId && "sel", hov.has(c.id) && "hov", !c.confidence.ready && "flag"].filter(Boolean).join(" ")}
+              onMouseEnter={() => props.onHoverChar?.(c.id)} onClick={() => props.onSelectChar(c.id)} title={c.description}>
+              <span className={`balloon-badge${c.critical ? " cc" : ""}`}>{n === 9999 ? "—" : n}</span>
+              <span className="bl-d">{charName(c)}</span>
+              <span className="bl-t num">{fmtTol(c.plus, c.minus)}</span>
+              <span className={`bl-s ${c.confidence.ready ? "ok" : "warn"}`} title={c.confidence.ready ? "Ready" : "Flagged"} />
+            </button>
+            {!c.confidence.ready && (
+              <div className="bl-fix">
+                <div className="bl-why">{c.confidence.reasons[0] ?? "not marked ready"}</div>
+                {c.id === props.selectedCharId && props.onPatchChar && !props.locked && (
+                  <CharValue c={c} busy={busy} onSave={(p) => void patch(c.id, p)}
+                    keepLabel="Confirm as drafted" onKeep={() => void patch(c.id, { reason: "Confirmed as drafted" })} />
+                )}
+              </div>
+            )}
+          </div>
         ))}
       </div>
     </aside>
@@ -123,6 +144,10 @@ export function DrawingTab(props: {
   hoverCharIds?: string[];
   onHoverChar?: (id: string | null) => void;
   onSelectChar: (id: string) => void;
+  onPatchChar?: (id: string, patch: CharacteristicPatch) => Promise<boolean>;
+  locked?: boolean;
+  /** opens the To decide list (the drawing's release choice is there) */
+  onDecide?: () => void;
 }) {
   const { draft } = props;
   const name = fileName(draft.drawing.svg_path);
@@ -243,21 +268,11 @@ export function DrawingTab(props: {
 
   const sel = draft.inspection.characteristics.find((c) => c.id === props.selectedCharId) ?? null;
   const d = draft.drawing;
-  const failedChecks = Object.entries(d.checks).filter(([, v]) => !v).map(([k]) => k);
+  const notReady = drawingNotReady(draft);
+  const own = draft.part.drawing_pdf;
 
   return (
     <>
-      {!d.confidence.ready && d.confidence.reasons.length > 0 && (
-        <details className="flagbox drawing-flag">
-          <summary>
-            <span className="dh">Drawing flagged</span>
-            <span>{d.confidence.reasons.length} reason{d.confidence.reasons.length > 1 ? "s" : ""}</span>
-            <span className="decide"><span className="dd-k">Decide</span>{lineDecision(d.confidence.reasons)}</span>
-          </summary>
-          <ul className="reasons">{d.confidence.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
-          <FlagShopFixes draft={draft} flagRef="drawing" />
-        </details>
-      )}
       <div className="tabbody drawing-split">
         <div
           ref={wrap}
@@ -290,19 +305,25 @@ export function DrawingTab(props: {
             <div className="drawing-sel">
               <span className="balloon-badge sel">{charToBalloon.get(sel.id) ?? "—"}</span>
               <span className="num faint">{sel.id}</span>
-              {sel.description} <span className="num">{fmtTol(sel.plus, sel.minus)}</span> · {sel.gauge}
+              {charName(sel)} <span className="num">{fmtTol(sel.plus, sel.minus)}</span> · {sel.gauge}
               <ConfidenceChip c={sel.confidence} />
             </div>
           )}
         </div>
         <BalloonList draft={draft} charToBalloon={charToBalloon} selectedCharId={props.selectedCharId}
-          hoverCharIds={props.hoverCharIds ?? []} onHoverChar={props.onHoverChar} onSelectChar={props.onSelectChar} />
+          hoverCharIds={props.hoverCharIds ?? []} onHoverChar={props.onHoverChar} onSelectChar={props.onSelectChar}
+          onPatchChar={props.onPatchChar} locked={props.locked} />
       </div>
       <div className="tabfoot">
         <span>Sheet {d.sheet}</span>
         <span>Views: {d.views.join(", ")}</span>
         <span>{d.dimensions.filter((x) => x.balloon != null).length} balloons</span>
-        <span>{failedChecks.length ? `Checks failed: ${failedChecks.map((k) => k.replace(/_/g, " ")).join(", ")}` : "All drawing checks passed"}</span>
+        {own ? <span>Released drawing: the shop's own PDF {own.split(/[\\/]/).pop()}</span>
+          : notReady ? (
+            <span className="tf-warn" title={drawingProblems(draft).problems.join("; ")}>
+              Not ready (generator issue){props.onDecide && <> · <button className="linkbtn" onClick={props.onDecide}>choose how to release</button></>}
+            </span>
+          ) : <span>All drawing checks passed</span>}
         <span style={{ marginLeft: "auto" }}>
           {!MOCK && [d.pdf_path, d.dxf_path, d.svg_path].filter(Boolean).map((p) => (
             <a key={p} style={{ marginLeft: 10 }} href={`${(import.meta.env.VITE_API_BASE as string | undefined) ?? "/api"}/files/${encodeURIComponent(draft.id)}/${encodeURIComponent(fileName(p))}`} target="_blank" rel="noreferrer">

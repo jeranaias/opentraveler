@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { AcceptItem, Draft, JobState, Me } from "../types";
-import { checkerText, confirmationDecision, drawingBlock, drawingGate, lineDecision, missingOperations } from "../decide";
-import { acceptableRefs, independenceBlock, needsConfirm, pendingMerges, reasonOk, recentReason, refLabel, rememberReason } from "../flags";
+import { confirmationDecision, drawingNotReady, lineDecision, missingOperations } from "../decide";
+import { acceptableRefs, confirmedConfirmations, independenceBlock, needsConfirm, pendingMerges, reasonOk, recentReason, refLabel, rememberReason } from "../flags";
+import { drawingProblems } from "../resolve";
 import { ReasonField } from "../components/Review";
 import { Dialog } from "../components/Dialog";
 
 export function ShortcutsDialog(props: { onClose: () => void }) {
   const rows: [string, string][] = [
-    ["n / Shift+n", "Next / previous decision: questions first, then flagged lines, then Approve"],
+    ["n / Shift+n", "Next / previous card in the To decide list, then Approve"],
     ["j", "Next flagged line"],
     ["k", "Previous flagged line"],
     ["↓ / ↑", "Next / previous line in the current table"],
@@ -18,7 +19,7 @@ export function ShortcutsDialog(props: { onClose: () => void }) {
     ["s", "Setup view: the part as it sits for each machining setup"],
     ["← / →", "Previous / next setup (in setup view)"],
     ["c", "Colour faces: material, setups, features"],
-    ["1 – 5", "Routing, Inspection, Drawing, Questions, History"],
+    ["1 – 6", "To decide, Routing, Inspection, Drawing, Part, History"],
     ["?", "This list"],
   ];
   return (
@@ -48,6 +49,8 @@ export function ApproveDialog(props: {
   draft: Draft;
   me: Me | null;
   reviewer: string;
+  /** what the engineer chose for a generated drawing that is not ready */
+  drawingChoice?: "without" | "wait" | null;
   onClose: () => void;
   /** returns an error message to show, or null */
   onApprove: (accept: AcceptItem[], reason: string, withoutDrawing: boolean) => Promise<string | null>;
@@ -62,19 +65,22 @@ export function ApproveDialog(props: {
   const user = props.me?.mode === "local" || !props.me ? props.reviewer : props.me.user ?? "";
   const approver = !props.me || props.me.roles.includes("approver");
   const independent = independenceBlock(draft, user);
-  const gate = drawingGate(draft);
-  const gateBlock = drawingBlock(gate);
-  const unmet = !gateBlock && gate.checker.ok !== true;
+  // a generated sheet that is not ready is released without (STEP + inspection plan); the
+  // shop's own PDF, when attached, replaces it
+  const unmet = drawingNotReady(draft);
   const missingOps = missingOperations(draft);
-  const blocked = questions.length > 0 || merges.length > 0 || !approver || !!independent || !!gateBlock || missingOps.length > 0;
+  const blocked = questions.length > 0 || merges.length > 0 || !approver || !!independent || missingOps.length > 0;
+  const chosen = props.drawingChoice === "without";
+  const DRAWING_REASON = "Released without drawing: the generated sheet is not ready (generator issue); the drawing follows";
+  const pre = [...confirmedConfirmations(draft).values()];
 
   const [shared, setShared] = useState(recentReason());
-  const [own, setOwn] = useState<Record<string, string>>({});
+  const [own, setOwn] = useState<Record<string, string>>(() => (chosen && refs.includes("drawing") ? { drawing: DRAWING_REASON } : ({} as Record<string, string>)));
   const [ownOpen, setOwnOpen] = useState<Set<string>>(new Set());
-  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [checked, setChecked] = useState<Set<string>>(() => new Set(chosen && refs.includes("drawing") ? ["drawing"] : []));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [withoutDrawing, setWithoutDrawing] = useState(false);
+  const [withoutDrawing, setWithoutDrawing] = useState(chosen);
 
   const sharedOk = reasonOk(shared);
   const missingEach = [...confirms, ...each].filter((r) => !checked.has(r) || !reasonOk(own[r]));
@@ -128,22 +134,30 @@ export function ApproveDialog(props: {
       {independent && <div className="err-box">{independent}</div>}
       {!approver && <div className="err-box">Approval needs the approver role. {props.me?.user} has: {props.me?.roles.join(", ") || "no roles"}.</div>}
       {err && <div className="err-box">{err}</div>}
-      {gateBlock && (
-        <div className="err-box">{gateBlock}. Fix or regenerate the drawing; approval is blocked until its own checks pass.</div>
-      )}
       {missingOps.length > 0 && (
         <div className="err-box">
           The routing has no operation for {missingOps.map((p) => `'${p}'`).join(", ")}. Add the operation or correct the finish first.
         </div>
       )}
+      {pre.length > 0 && (
+        <section className="acc pre">
+          <div className="acc-h">Confirmed before approval <span className="faint">signed with this approval</span></div>
+          <ul className="acc-list">
+            {pre.map((p) => (
+              <li key={p.text}><div className="acc-li"><span className="acc-name">{p.text.split(/(?<=[.:])\s/)[0]}
+                <span className="acc-why">{p.rule ? p.reason : `${p.by}: ${p.reason ?? "confirmed"}`}</span></span></div></li>
+            ))}
+          </ul>
+        </section>
+      )}
       {unmet && (
         <section className="acc no-drawing">
-          <div className="acc-h">Drawing <span className="faint">not passed by the checker: {checkerText(gate.checker)}. A sheet passes with 0 critical, 0 major, at most 2 minor.</span></div>
+          <div className="acc-h">Drawing not ready (generator issue) <span className="faint">{drawingProblems(draft).problems.join("; ")}</span></div>
           <label className="acc-row each">
             <span className="acc-l">
               <input type="checkbox" checked={withoutDrawing} onChange={(e) => setWithoutDrawing(e.target.checked)} />
               <span><b>Release without drawing</b>
-                <span className="acc-why">The release carries the STEP model only, flagged "drawing: not released". The drawing is not sent to Carbon.</span>
+                <span className="acc-why">Carbon gets the STEP model and the inspection plan, flagged "drawing: not released". The drawing follows when the generator passes it. Or attach the shop's own PDF on the To decide list.</span>
               </span>
             </span>
           </label>
@@ -186,8 +200,12 @@ export function ApproveDialog(props: {
               <label className="acc-l">
                 <input type="checkbox" checked={checked.has(ref)} onChange={() => setChecked((s) => toggle(s, ref))} />
                 <span><b>{refLabel(draft, ref)}</b>
-                  {reasonsFor(draft, ref).length > 0 && <span className="acc-why">{reasonsFor(draft, ref).join("; ")}</span>}
-                  <span className="acc-why">Decide: {lineDecision(reasonsFor(draft, ref))}</span>
+                  {ref === "drawing"
+                    ? <span className="acc-why">Generated sheet not ready: {drawingProblems(draft).problems.join("; ")}</span>
+                    : <>
+                      {reasonsFor(draft, ref).length > 0 && <span className="acc-why">{reasonsFor(draft, ref).join("; ")}</span>}
+                      <span className="acc-why">Decide: {lineDecision(reasonsFor(draft, ref))}</span>
+                    </>}
                 </span>
               </label>
               <ReasonField compact value={own[ref] ?? ""} placeholder="Reason for this line"

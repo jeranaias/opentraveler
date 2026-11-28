@@ -73,6 +73,21 @@ export interface ShopConfig {
   processes: Process[];
   finishes: Finish[];
   drafting: DraftingProfile | null;
+  /** labor/machine rates are fully burdened: no separate overhead */
+  rates_include_overhead?: boolean;
+  /** shop-level auto-resolve rules (mfgr.api.decisions) */
+  review_rules?: ReviewRule[];
+}
+
+/** "Always accept this kind": one kind of review decision accepted on every draft. */
+export interface ReviewRule {
+  id: string;
+  name: string;
+  cause: "general_tolerance" | "no_history" | "estimate_gap";
+  max_gap_pct?: number | null;
+  created_by: string;
+  created_at: string;
+  reason?: string | null;
 }
 
 export type Section = "work_centers" | "materials" | "processes" | "finishes" | "drafting" | "general";
