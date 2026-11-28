@@ -336,8 +336,15 @@ class Gdt:
             if p is None:
                 continue
             kind, tol, ref = p
+            if not ref and c.datum_refs:
+                ref = " │ ".join(c.datum_refs)  # the plan's own datum reference
             words = _target_words(c)
             sym = SYM[kind]
+            if kind in ("perpendicular", "parallel") and ref and self._on_named_face(c, kind, tol, ref, words):
+                self.placed.append(c)
+                if c.requirement in self.notes:
+                    self.used_notes.append(c.requirement)  # the print note is now the frame
+                continue
             if kind in ("perpendicular", "parallel") and not ref and not rot and self._to_base(c, kind, tol, words):
                 self.placed.append(c)
                 continue
@@ -536,6 +543,30 @@ class Gdt:
                     o.r2 = 0.0
             vals[0].nominal = plan_v if plan_v is not None else round(seen, 6)
             return
+
+    def _on_named_face(self, c, kind: str, tol: float, ref: str, words: str) -> bool:
+        """'Motor seat parallelism 0.1 to datum A': the face the row names is a plane
+        datum of the plan ("Datum B = motor seat face"): the frame is leadered to that
+        face where it is seen edge-on."""
+        subj = words.split(f" {kind}")[0]
+        sw = {w for w in re.split(r"[^a-z]+", subj) if len(w) >= 3} - {"face", "the", "surface"}
+        if not sw:
+            return False
+        for d in self.datums:
+            if d.kind != "plane" or d.origin is None or d.direction is None or d.letter in ref:
+                continue
+            dw = set(re.split(r"[^a-z]+", (d.note or "").lower()))
+            if not sw <= dw:
+                continue
+            hit = self._plane_point(_vec(d.direction), _vec(d.origin))
+            if hit is None:
+                return False
+            vn, pt, _ = hit
+            val = Fcf(0.0, unit="gdt", sym=SYM[kind], tol=tol, datums=ref, chars=[c])
+            self._frame_callout(vn, pt, [[val]], f"face:{d.letter}")
+            self.referenced |= {x for r in ref.split(" │ ") for x in r.split("-")}
+            return True
+        return False
 
     def _plane_point(self, n, origin):
         """(view, point) on a visible edge of the datum plane, seen edge-on."""
