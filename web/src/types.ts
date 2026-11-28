@@ -94,6 +94,8 @@ export interface Characteristic {
   operation_seq?: number | null;
   critical: boolean;
   confidence: Confidence;
+  /** the reviewer's text: no feature ids, no model-axis words; falls back to description */
+  label?: string | null;
 }
 
 export interface InspectionPlan {

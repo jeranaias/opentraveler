@@ -1820,6 +1820,8 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
             basic=list(dr.basic), requirement=dr.requirement, pattern=dr.pattern,
         ))
 
+    for c in chars:
+        c.label = engineer_label(c, drf.datums, geo)
     _link_routing(routing, chars)
     confirmations, notes = [], []
     if n_general:
@@ -1839,6 +1841,71 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
         notes.append("No PMI in the model: sizes come from the model and the print requirements")
     return InspectionPlan(part_number=part.part_number, revision=part.revision, characteristics=chars,
                           datums=drf.datums, confirmations=confirmations, notes=notes)
+
+
+# ---------------------------------------------------------------- reviewer labels
+
+_GDT_NAMES = (("total runout", "Total runout"), ("runout", "Runout"), ("perpendicular", "Perpendicularity"),
+              ("squareness", "Perpendicularity"), ("parallel", "Parallelism"), ("flat", "Flatness"),
+              ("concentric", "Concentricity"), ("coaxial", "Coaxiality"), ("cylindric", "Cylindricity"),
+              ("roundness", "Roundness"), ("circularity", "Circularity"), ("straightness", "Straightness"),
+              ("symmetry", "Symmetry"), ("profile", "Profile"), ("position", "Position"))
+# the part's min face along each model axis, in the words a shop uses for the plan view
+_MIN_FACE = {"X": "left end face", "Y": "front face", "Z": "bottom face"}
+_DIRECTION = {"X": "left to right", "Y": "front to back", "Z": "bottom to top"}
+_FID = re.compile(r"\bF\d{2,4}\b")
+
+
+def _gdt_label(c: Characteristic) -> str | None:
+    """'Flatness 0.05 (motor seat)', 'Total runout 0.003 | A-B (journals)': a geometric
+    tolerance from the print, its zone, its datums, what it is on."""
+    text = f"{c.requirement or ''} {c.description}".lower()
+    name = next((n for w, n in _GDT_NAMES if w in text), None)
+    if name is None or c.kind not in ("profile", "position") or abs(c.nominal) > 1e-9 or c.feature_id:
+        return None
+    zone = c.plus + c.minus
+    subj = c.requirement or ""
+    for w in ("total runout", "flatness", "flat", "perpendicularity", "perpendicular", "parallelism", "parallel",
+              "runout", "squareness", "profile", "position", "within"):
+        subj = re.sub(rf"\b{w}\b", " ", subj, flags=re.I)
+    subj = re.sub(r"\s+", " ", re.sub(r"[\d.]+", " ", subj)).strip(" ,;:-").lower()
+    refs = " | ".join(c.datum_refs)
+    m = re.search(r"\bto (?:datum )?([A-Z](?:-[A-Z])?)\b", c.description) if not refs else None
+    refs = refs or (m.group(1) if m else "")
+    return f"{name} {'dia ' if c.zone == 'diameter' else ''}{zone:g}" + (f" | {refs}" if refs else "") + (
+        f" ({subj})" if subj else "")
+
+
+def engineer_label(c: Characteristic, datums: list[Datum], geo: PartGeometry) -> str:
+    """The reviewer's text for a plan row, from its drafting description."""
+    g = _gdt_label(c)
+    if g is not None:
+        return g
+    d = c.description
+    lo = _xyz(geo.bbox.min)
+
+    def from_face(m: re.Match) -> str:
+        a, v = m.group(1), float(m.group(2))
+        k = "XYZ".index(a)
+        hit = next((x for x in datums if x.kind == "plane" and x.direction is not None and x.origin is not None
+                    and abs(abs(_xyz(x.direction)[k]) - 1.0) < 1e-6 and abs(_xyz(x.origin)[k] - lo[k]) < 0.01),
+                   None)
+        where = f"datum {hit.letter}" if hit is not None else f"the {_MIN_FACE[a]}"
+        return f"position {v:g} from {where}"
+
+    d = re.sub(r"\bposition ([XYZ]) (-?[\d.]+) from the \1 min face", lambda m: from_face(m).strip(), d)
+    d = re.sub(r"\bpitch ([XYZ]) ([\d.]+)", lambda m: f"pitch {float(m.group(2)):g} ({_DIRECTION[m.group(1)]})", d)
+    d = d.replace("first of field", "pattern, first hole").replace("field centre", "pattern centre")
+    d = re.sub(r"\bon the F\d{2,4} axis\b", "on the bore axis", d)
+    d = re.sub(r"\baround F\d{2,4}\b", "around the bore", d)
+    d = re.sub(r"\bF\d{2,4}(?:\.\.|-)F\d{2,4}\b", " ", d)
+    d = _FID.sub(" ", d)
+    d = re.sub(r"\b(\w+)( \1\b)+", r"\1", d, flags=re.I)  # "flatness flatness"
+    d = re.sub(r"\b(\d+\.\d*?)0+\b", lambda m: m.group(1).rstrip("."), d)  # 6.50 -> 6.5
+    d = re.sub(r"\s+", " ", d).strip(" ,;")
+    if c.nominal and not re.search(r"\d", re.sub(r"^\d+X\s*", "", d)):
+        d += f" {c.nominal:g}" + ("°" if c.unit == "deg" else "")
+    return d[:1].upper() + d[1:]
 
 
 def _covers(c: Characteristic) -> list[str]:

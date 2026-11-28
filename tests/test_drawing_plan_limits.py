@@ -240,3 +240,26 @@ def test_weld_legs_from_the_meta_make_ready_rows(tmp_path):
     assert sorted(c.nominal for c in rows) == [5.0] * 8 + [6.0]
     assert not any(c.requirement and "weld" in c.requirement.lower() and not c.feature_ids
                    for c in plan.characteristics)
+
+
+ALL_HEROES = PARTS + ["robot_elbow_bracket", "welded_bracket", "sheet_enclosure", "quad_motor_mount",
+                      "gearbox_housing"]
+
+
+@pytest.mark.parametrize("name", ALL_HEROES)
+def test_reviewer_labels_are_engineer_grade(tmp_path, name):
+    """What a reviewer reads: no feature ids (they live in feature_ids), no model-axis
+    words, a value on every row, and a geometric tolerance as its zone, never +/-."""
+    import re
+
+    _, geo, plan = _plan_only(name, tmp_path)
+    for c in plan.characteristics:
+        lab = c.label or ""
+        assert lab, c.description
+        assert not re.search(r"\bF\d{3}\b", lab), lab
+        assert "first of field" not in lab and "min face" not in lab, lab
+        assert not re.search(r"\b(?:pitch|position) [XYZ]\b", lab), lab
+        assert re.search(r"\d", lab), lab
+        assert not re.search(r"\b(\w{3,}) \1\b", lab, re.I), lab
+        if c.kind in ("profile", "position") and c.nominal == 0:
+            assert c.minus == 0 and "+" not in lab and "±" not in lab, lab

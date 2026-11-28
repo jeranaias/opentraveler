@@ -73,7 +73,7 @@ export function InspectionTab(props: {
         const f = c.feature_id ? features.get(c.feature_id) : null;
         return (
           <div className="opcell">
-            <div className="op-desc one">{c.description}{c.critical && <span className="cc-tag" title="Critical characteristic">CC</span>}</div>
+            <div className="op-desc one">{c.label ?? c.description}{c.critical && <span className="cc-tag" title="Critical characteristic">CC</span>}</div>
             <div className="op-meta">
               <span className="num faint">{c.id}</span>
               {f && <span className="kind" style={{ ["--c" as string]: kindColor(f.kind) }}><i />{f.id} {KIND_LABEL[f.kind]}</span>}

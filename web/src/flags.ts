@@ -95,7 +95,7 @@ export function refLabel(d: Draft, ref: string): string {
     return o ? `Op ${o.seq} ${o.description}` : ref;
   }
   const c = d.inspection.characteristics.find((x) => `char:${x.id}` === ref);
-  return c ? `${c.id} ${c.description}` : ref;
+  return c ? `${c.id} ${c.label ?? c.description}` : ref;
 }
 
 /** Reasons the engineer can pick with one key; the last reason typed comes first. */

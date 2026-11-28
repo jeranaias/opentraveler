@@ -263,6 +263,10 @@ class Characteristic(BaseModel):
     basic: list[BasicLocation] = Field(default_factory=list)  # true-position basic dims from the DRF origin
     requirement: str | None = None  # the Requirement.feature it carries (print requirement)
     pattern: dict[str, float | None] | None = None  # bolt circle basics: pcd, start_angle_deg, pitch_angle_deg
+    # what a reviewer reads: no feature ids (they are in feature_ids), no model-axis words,
+    # always the value; a geometric tolerance reads "Flatness 0.05", never +/-. The
+    # description keeps the drafting detail the drawing matches on.
+    label: str | None = None
 
 
 class Datum(BaseModel):
