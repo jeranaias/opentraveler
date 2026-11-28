@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Bring up the Carbon ERP test instance on jeranaias (run inside WSL Ubuntu-22.04).
+# Bring up the Carbon ERP test instance on the test machine (run inside its WSL).
+# MFGR_CARBON_HOST (or OT_TEST_HOST) is the host name browsers use to reach the machine.
 #
 #   bash testbench/carbon/up.sh            # DB tier: Supabase core + Carbon migrations + seed
 #   bash testbench/carbon/up.sh full       # + ERP UI, Inngest, Redis, mail catcher
@@ -12,7 +13,11 @@ TIER="${1:-db}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export CARBON_REPO="${CARBON_REPO:-$HOME/carbon}"
 export MFGR_CARBON_STATE="${MFGR_CARBON_STATE:-$HOME/.mfgr-carbon}"
-export MFGR_CARBON_HOST="${MFGR_CARBON_HOST:-jeranaias}"
+export MFGR_CARBON_HOST="${MFGR_CARBON_HOST:-${OT_TEST_HOST:-}}"
+if [ -z "$MFGR_CARBON_HOST" ]; then
+  echo "error: set MFGR_CARBON_HOST (or OT_TEST_HOST) to the host name browsers use to reach this machine" >&2
+  exit 2
+fi
 export MFGR_CARBON_PG_PORT="${MFGR_CARBON_PG_PORT:-54329}"
 export MFGR_CARBON_API_PORT="${MFGR_CARBON_API_PORT:-54321}"
 export MFGR_CARBON_ERP_PORT="${MFGR_CARBON_ERP_PORT:-3010}"

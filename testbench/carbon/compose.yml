@@ -1,4 +1,4 @@
-# Self-hosted Carbon ERP TEST instance for OpenTraveler (runs on jeranaias, Docker Desktop).
+# Self-hosted Carbon ERP TEST instance for OpenTraveler (runs on the test machine, Docker Desktop).
 #
 # Plain `docker compose` (no Swarm, no Caddy, no ports 80/443) with its own project
 # name so it cannot collide with anything else on the machine:
@@ -49,7 +49,7 @@ services:
       CARBON_PG_WORK_MEM: 8MB
       CARBON_PG_MAINTENANCE_WORK_MEM: 64MB
     ports:
-      # Tests run in WSL on the same machine; never published on the tailnet.
+      # Tests run in WSL on the same machine; never published beyond this machine.
       - "127.0.0.1:${MFGR_CARBON_PG_PORT:-54329}:5432"
     volumes:
       - *shim
@@ -187,7 +187,7 @@ services:
       ANON_KEY: __ANON_KEY__
       SERVICE_ROLE_KEY: __SERVICE_ROLE_KEY__
     ports:
-      # Supabase API (the browser calls it too), on the tailnet like the ERP.
+      # Supabase API (the browser calls it too), on the private network like the ERP.
       - "${MFGR_CARBON_API_PORT:-54321}:8000"
     volumes:
       - *shim
@@ -216,8 +216,8 @@ services:
     entrypoint: ["/usr/local/bin/carbon-secrets-entrypoint.sh"]
     command: [inngest, start, --sqlite-dir, /data, --sdk-url, "http://erp:3000/api/inngest"]
     extra_hosts:
-      # The ERP registers its functions under ERP_URL (the tailnet name); Inngest calls back there.
-      - "${MFGR_CARBON_HOST:-jeranaias}:host-gateway"
+      # The ERP registers its functions under ERP_URL (the test machine's host name); Inngest calls back there.
+      - "${MFGR_CARBON_HOST:?set MFGR_CARBON_HOST (up.sh does)}:host-gateway"
     secrets: [inngest_signing_key, inngest_event_key]
     environment:
       INNGEST_EVENT_KEY: __INNGEST_EVENT_KEY__
@@ -236,8 +236,8 @@ services:
     secrets: [postgres_password, jwt_secret, anon_key, service_role_key, session_secret,
               inngest_signing_key, inngest_event_key, smtp_password]
     extra_hosts:
-      # SUPABASE_URL uses the tailnet host name so the browser and the server agree on it.
-      - "${MFGR_CARBON_HOST:-jeranaias}:host-gateway"
+      # SUPABASE_URL uses the test machine's host name so the browser and the server agree on it.
+      - "${MFGR_CARBON_HOST:?set MFGR_CARBON_HOST (up.sh does)}:host-gateway"
     environment:
       NODE_ENV: production
       PORT: "3000"
@@ -245,7 +245,7 @@ services:
       CARBON_EDITION: community
       AUTH_PROVIDERS: email
       # Empty on purpose: a DOMAIN makes Carbon set Secure, domain-scoped auth cookies,
-      # which a browser drops over plain http on the tailnet. Unset = host-only, not Secure.
+      # which a browser drops over plain http on the private network. Unset = host-only, not Secure.
       DOMAIN: ""
       ERP_URL: ${ERP_URL}
       MES_URL: ${ERP_URL}

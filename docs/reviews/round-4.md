@@ -91,7 +91,7 @@ These fail the linter on the same systemic items as round 3: 3-decimal ordinates
 ## Linter changes this round (checker branch)
 - acf1b97: keyway depth across the shaft or the bore; ISO 1302 general symbol; cross-section end view.
 - 94b57ff: a cross-section is judged by its visible outline, and a thin centre mark counts as its crosshair.
-- 66 linter tests pass on jeranaias.
+- 66 linter tests pass on the test machine.
 
 ## Appendix - linter output (re-lint of f42b63b at 94b57ff)
 

@@ -1,6 +1,6 @@
 """Release into the live self-hosted Carbon test instance (testbench/carbon).
 
-Runs on jeranaias: ``bash scripts/jtest.sh carbon-db tests/test_carbon_db_release.py -s``.
+Runs on the test machine: ``bash scripts/jtest.sh carbon-db tests/test_carbon_db_release.py -s``.
 Skips cleanly when the instance is not reachable.
 
 Connection: ``CARBON_DSN`` (and optional ``CARBON_COMPANY_ID`` / ``CARBON_USER_ID``)

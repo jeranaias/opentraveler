@@ -1,8 +1,8 @@
 # Carbon ERP test instance
 
 A self-hosted Carbon used only to test the release path (`mfgr.carbon.release` with
-`DbBackend`). It runs on the shared test machine `jeranaias` (Windows, Docker Desktop,
-WSL `Ubuntu-22.04`) as one compose project, `mfgr-carbon`, next to everything else
+`DbBackend`). It runs on the shared test machine (Windows, Docker Desktop,
+WSL; see [TESTBENCH.md](TESTBENCH.md), 'The test machine') as one compose project, `mfgr-carbon`, next to everything else
 on that machine.
 
 Carbon is AGPL, and `packages/ee` plus `*.ee.*` files are under Carbon's commercial
@@ -20,15 +20,15 @@ interface facts: table names, column names and enum values.
 | Secrets + test `.env` | WSL `~/.mfgr-carbon/` (mode 700, outside the repo) |
 | Compose file | `testbench/carbon/compose.yml` |
 | Bring-up / tear-down | `testbench/carbon/up.sh`, `testbench/carbon/down.sh` |
-| ssh helper (laptop -> jeranaias, retries flaky sshd) | `testbench/carbon/jssh.sh` |
+| ssh helper (laptop -> test machine, retries flaky sshd) | `testbench/carbon/jssh.sh` |
 
 Ports are chosen so nothing else on the machine collides with them:
 
 | Service | Port | Exposure |
 |---|---|---|
-| ERP UI | 3010 | tailnet: `http://jeranaias:3010` |
-| Supabase API gateway (envoy) | 54321 | tailnet: `http://jeranaias:54321` (the browser calls it) |
-| Mail catcher UI (inbucket) | 54324 | tailnet: `http://jeranaias:54324` |
+| ERP UI | 3010 | private network: `http://<test-host>:3010` |
+| Supabase API gateway (envoy) | 54321 | private network: `http://<test-host>:54321` (the browser calls it) |
+| Mail catcher UI (inbucket) | 54324 | private network: `http://<test-host>:54324` |
 | Postgres | 54329 | `127.0.0.1` only (tests run on the same machine) |
 
 The stack does not use Swarm, Caddy, ports 80/443, Supavisor, Realtime, imgproxy, Studio,
@@ -38,22 +38,22 @@ the release path does not need them.
 
 ## Commands
 
-All commands run on jeranaias. Before any heavy step, check the load, and run one heavy
-job at a time. Never touch `~/cfd`, `~/cfd2d` or any process the owner runs.
+All commands run on the test machine. Before any heavy step, check the load, and run one heavy
+job at a time. Never touch other jobs or processes on the machine.
 
 From the laptop:
 
 ```bash
 # Check load and disk
 bash testbench/carbon/jssh.sh 60 "fsutil volume diskfree C:"
-bash testbench/carbon/jssh.sh 120 "wsl -d Ubuntu-22.04 -- bash -lc 'uptime; df -h /'"
+bash testbench/carbon/jssh.sh 120 "wsl -d $OT_TEST_WSL_DISTRO -- bash -lc 'uptime; df -h /'"
 
-# Copy the testbench to jeranaias (jtest.sh does the same tar/ssh for tests),
+# Copy the testbench to the test machine (jtest.sh does the same tar/ssh for tests),
 # then run it in WSL:
-bash testbench/carbon/jssh.sh 3600 "wsl -d Ubuntu-22.04 -- bash -lc 'cd ~/mfgr-runs/<run> && bash testbench/carbon/up.sh'"
+bash testbench/carbon/jssh.sh 3600 "wsl -d $OT_TEST_WSL_DISTRO -- bash -lc 'cd ~/mfgr-runs/<run> && bash testbench/carbon/up.sh'"
 ```
 
-In WSL on jeranaias:
+In WSL on the test machine:
 
 ```bash
 bash testbench/carbon/up.sh          # DB tier: postgres, gotrue, postgrest, storage, gateway,
@@ -92,8 +92,8 @@ bash testbench/carbon/down.sh --wipe # stop and delete this project's volumes on
 ## Admin user and company
 
 - **Admin user.** The seed creates the admin account. Sign-up is off and sign-in uses a
-  magic link. Open `http://jeranaias:3010`, enter the admin email, and read the link in
-  the mail catcher at `http://jeranaias:54324`. All mail goes to the catcher; nothing
+  magic link. Open `http://<test-host>:3010`, enter the admin email, and read the link in
+  the mail catcher at `http://<test-host>:54324`. All mail goes to the catcher; nothing
   leaves the machine.
 - **Company.** Create it with Carbon's onboarding screens, the first time you sign in.
   Onboarding sets up the company, its first location and the user's `userToCompany`
@@ -234,10 +234,10 @@ and uses the same read-back diff.
 ## Status (2026-11-27, 20:10)
 
 - **Up.** postgres, gotrue, postgrest, realtime, storage, gateway, inbucket, redis,
-  inngest and the ERP run as compose project `mfgr-carbon` on jeranaias. All Carbon
+  inngest and the ERP run as compose project `mfgr-carbon` on the test machine. All Carbon
   migrations are applied and the seed ran, so the admin account `admin@test.invalid` exists.
-- **Reachable.** The ERP login page answers at `http://jeranaias:3010`. The sign-in mail
-  (6-digit code plus magic link) arrives in the catcher at `http://jeranaias:54324`.
+- **Reachable.** The ERP login page answers at `http://<test-host>:3010`. The sign-in mail
+  (6-digit code plus magic link) arrives in the catcher at `http://<test-host>:54324`.
 - **Company onboarded** through Carbon's own screens: "OpenTraveler Test Shop", no demo data.
 - **DB test backend.** 100/100 releases pass with DbBackend, the direct-Postgres test path
   (`docs/status/carbon_db.json`, labelled "DB test backend", has the timings). This is not the
@@ -282,7 +282,7 @@ and uses the same read-back diff.
   WSL) signs the admin in the way the browser does: a GoTrue admin link, then
   `/auth/v1/verify`, then Carbon's `/callback`. It then loads every onboarding route
   and `/api/countries`, and creates nothing.
-- **Inngest.** It calls the ERP back under `ERP_URL` (the tailnet name), so its
+- **Inngest.** It calls the ERP back under `ERP_URL` (the test machine's host name; up.sh takes it from MFGR_CARBON_HOST or OT_TEST_HOST), so its
   container maps that name to the host.
 
 Lessons from the bring-up (the scripts now handle these):

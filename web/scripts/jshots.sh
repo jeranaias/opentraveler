@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Headless screenshots of the mock preview on jeranaias (run jbuild.sh serve first).
+# Headless screenshots of the mock preview on the test machine (run jbuild.sh serve first).
+# Needs OT_TEST_HOST, OT_TEST_USER, OT_TEST_KEY, OT_TEST_WSL_DISTRO (scripts/testhost.sh).
 # usage: web/scripts/jshots.sh <local-out-dir>
-# Installs Playwright + Chromium in jeranaias WSL ~/mfgr-web-shots (outside the
+# Installs Playwright + Chromium in the test machine's WSL ~/mfgr-web-shots (outside the
 # repo), runs scripts/shots.mjs against http://127.0.0.1:5180 and copies the
 # PNGs back as a tarball.
 set -euo pipefail
+. "$(cd "$(dirname "$0")/../.." && pwd)/scripts/testhost.sh"
+ot_need OT_TEST_WSL_DISTRO
 out="${1:?local output dir}"
 mkdir -p "$out"
 remote=$(cat <<'EOF'
@@ -24,10 +27,10 @@ b64=$(printf %s "$remote" | base64 -w0)
 shots=$(gzip -9c < "$(dirname "$0")/shots.mjs" | base64 -w0)
 tgz=$(mktemp)
 trap 'rm -f "$tgz"' EXIT
-# jeranaias drops connections under load: retry with backoff
+# the test machine drops connections under load: retry with backoff
 for i in 1 2 3 4 5 6; do
-  ssh -i ~/.ssh/id_ed25519_jeranaias -o BatchMode=yes -o ConnectTimeout=20 Jesse@jeranaias \
-    "wsl -d Ubuntu-22.04 -- env B64=$b64 SHOTS=$shots bash -lc 'eval \"\$(echo \$B64 | base64 -d)\"'" \
+  "${OT_SSH[@]}" \
+    "$OT_WSL env B64=$b64 SHOTS=$shots bash -lc 'eval \"\$(echo \$B64 | base64 -d)\"'" \
     > "$tgz" 2> >(grep -v -i "post-quantum\|store now\|server may need" >&2) || true
   [ -s "$tgz" ] && break
   echo "connection attempt $i failed; retrying" >&2

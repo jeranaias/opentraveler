@@ -1,5 +1,5 @@
 """Download the NIST real-world golden data (US government works) into
-testbench/golden/data/. Run on jeranaias only; the data is gitignored and never
+testbench/golden/data/. Run on the test machine only; the data is gitignored and never
 committed.
 
     python -m testbench.golden.fetch [--dest testbench/golden/data]

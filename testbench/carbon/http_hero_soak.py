@@ -14,7 +14,7 @@ test instance runs Carbon's community edition, where API keys are an enterprise 
 sends is also validated against the LIVE OpenAPI document of the pinned Carbon (saved by
 testbench/carbon/up.sh); one invalid body fails the soak.
 
-Run in WSL on jeranaias:
+Run in WSL on the test machine:
     uv run python testbench/carbon/http_hero_soak.py [--cycles 15] [--spec ~/mfgr-runs/carbon-up/out/openapi.json]
 The last line is "HTTP_HERO_SOAK_JSON {...}"; docs/status/carbon_http.json is written from it.
 """

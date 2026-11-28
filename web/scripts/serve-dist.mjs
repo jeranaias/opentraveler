@@ -1,5 +1,5 @@
 // Minimal static server for a built dist/ (no dependencies), used to show the
-// mock build on a LAN/tailnet host where `vite preview` inside WSL is only
+// mock build on a LAN host where `vite preview` inside WSL is only
 // reachable on localhost.  usage: node serve-dist.mjs <dist> [port] [host]
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";

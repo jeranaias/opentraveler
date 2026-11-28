@@ -2,7 +2,7 @@
 
 Drawing commit: 6f4a876, rebased on the accuracy branch fix/routing-realism ebcce5a. Linter: 506a50b, identical to the copy on the drawing branch.
 Gate per sheet: 0 critical, 0 major, at most 2 minor, on the linter AND on a full-size visual review against ASME Y14.5-2018 / Y14.100.
-All sheets were rendered on jeranaias from 6f4a876 with scripts/review_drawings.py. The linter output is in the appendix.
+All sheets were rendered on the test machine from 6f4a876 with scripts/review_drawings.py. The linter output is in the appendix.
 
 ## Verdict
 

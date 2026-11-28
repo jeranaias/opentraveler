@@ -136,7 +136,7 @@ We studied the NIST MBE PMI test cases (Combined Test Cases CTC 01 to 05 and
 Fully-Toleranced Test Cases FTC 06 to 11). These are US government work,
 published by NIST's Smart Connected Manufacturing Systems group. They are
 model-based (annotations on 3D views rather than orthographic sheets), but
-they apply the same Y14.5 grammar we need. The files are kept on jeranaias
+they apply the same Y14.5 grammar we need. The files are kept on the test machine
 under `~/golden/nist/` and are never committed. The conventions they use:
 
 1. **Notes block first, numbered, headed "NOTES (UNLESS OTHERWISE

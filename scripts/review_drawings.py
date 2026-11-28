@@ -1,6 +1,6 @@
 """Regenerate every review sheet, lint it, and render it for the visual check.
 
-Run on jeranaias from a tree that has both the drawing generator (mfgr.drawing)
+Run on the test machine from a tree that has both the drawing generator (mfgr.drawing)
 and the linter (mfgr.drawing_lint):
 
     uv run --with pypdfium2 --with pillow python scripts/review_drawings.py --out out/review/round-2

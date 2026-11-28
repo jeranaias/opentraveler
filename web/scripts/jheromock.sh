@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Regenerate the hero mock data (web/src/mock/hero/) on jeranaias.
+# Regenerate the hero mock data (web/src/mock/hero/) on the test machine.
+# Needs OT_TEST_HOST, OT_TEST_USER, OT_TEST_KEY, OT_TEST_WSL_DISTRO (scripts/testhost.sh).
 # usage: web/scripts/jheromock.sh [part,part,...]
-# Streams the repo to jeranaias WSL ~/mfgr-runs/heromock, runs hero_mock.py there
+# Streams the repo to the test machine's WSL ~/mfgr-runs/heromock, runs hero_mock.py there
 # (real geometry, routing and inspection stages; HLR drawing; thumbnails) and
 # copies the results back.
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
+. "$root/scripts/testhost.sh"
+ot_need OT_TEST_WSL_DISTRO
 only="${1:-}"
 dest="web/src/mock/hero"
 mkdir -p "$dest"
@@ -24,9 +27,9 @@ EOF
 b64=$(printf %s "$remote" | base64 -w0)
 tmp=$(mktemp -d)
 git ls-files -co --exclude-standard -z | grep -zv '^web/src/mock/hero/' | tar --null -T - -czf "$tmp/in.tgz"
-# jeranaias drops connections under load: retry with backoff
+# the test machine drops connections under load: retry with backoff
 for i in 1 2 3 4 5 6 7 8; do
-  if ssh -i ~/.ssh/id_ed25519_jeranaias -o BatchMode=yes -o ConnectTimeout=20 Jesse@jeranaias       "wsl -d Ubuntu-22.04 -- env ONLY=$only B64=$b64 bash -lc 'eval \"\$(echo \$B64 | base64 -d)\"'"       < "$tmp/in.tgz" > "$tmp/out.tgz" 2> >(grep -av -i "post-quantum\|store now\|server may need" >&2)       && [ -s "$tmp/out.tgz" ]; then break; fi
+  if "${OT_SSH[@]}"       "$OT_WSL env ONLY=$only B64=$b64 bash -lc 'eval \"\$(echo \$B64 | base64 -d)\"'"       < "$tmp/in.tgz" > "$tmp/out.tgz" 2> >(grep -av -i "post-quantum\|store now\|server may need" >&2)       && [ -s "$tmp/out.tgz" ]; then break; fi
   echo "attempt $i failed; retrying" >&2; sleep $((i * 40))
 done
 tar -xzf "$tmp/out.tgz" -C "$dest"

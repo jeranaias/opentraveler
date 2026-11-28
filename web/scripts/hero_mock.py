@@ -6,7 +6,7 @@ Geometry, routing and the inspection plan come from the real modules. The drawin
 stage is not in this tree yet, so the sheet is a hidden-line projection (build123d
 HLR) of the same STEP with one balloon per characteristic.
 
-Runs on jeranaias (web/scripts/jheromock.sh), from the repo root:
+Runs on the test machine (web/scripts/jheromock.sh), from the repo root:
     uv run python web/scripts/hero_mock.py web-hero-out
 """
 

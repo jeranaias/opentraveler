@@ -7,22 +7,37 @@ answer is known exactly, and shows the result as a static gallery anyone can ope
 testbench/synth    seeded part generator: STEP + ground-truth JSON per part
 testbench/e2e.py   parts -> pipeline -> automated review -> release (Carbon mock) -> read back -> score
 testbench/report   static gallery: one index.html + assets/ (thumbnails, drawings)
-testbench/golden   NIST real-world data: fetch (jeranaias only, never committed) + scoring
+testbench/golden   NIST real-world data: fetch (test machine only, never committed) + scoring
 ```
 
-Everything runs on **jeranaias**, never on the laptop.
+Everything runs on **the test machine**, never on the laptop.
+
+## The test machine
+
+A shared Windows machine with WSL that the maintainers reach over ssh on a private
+network. Nothing in the repo names it: the scripts read these from your shell and
+stop with an error when one is unset (`scripts/testhost.sh`).
+
+| Variable | Meaning |
+|---|---|
+| `OT_TEST_HOST` | ssh host name of the test machine |
+| `OT_TEST_USER` | ssh user on it |
+| `OT_TEST_KEY` | path to the ssh private key |
+| `OT_TEST_WSL_DISTRO` | WSL distribution for the Linux runs |
+
+Below, `<test-host>` is that host.
 
 ## Running it
 
-All commands run from a checkout on jeranaias. Two ways to get one:
+All commands run from a checkout on the test machine. Two ways to get one:
 
 - **WSL** (preferred when it is up): `scripts/jtest.sh bench-<name> tests/test_testbench_*.py`
   ships the tree to `~/mfgr-runs/bench-<name>` and runs the tests. For bigger runs:
   ```
-  ssh -i ~/.ssh/id_ed25519_jeranaias Jesse@jeranaias
-  wsl -d Ubuntu-22.04 -- bash -lc 'cd ~/mfgr-runs/<run-name> && uptime && uv run python -m testbench.e2e ...'
+  ssh -i "$OT_TEST_KEY" "$OT_TEST_USER@$OT_TEST_HOST"
+  wsl -d $OT_TEST_WSL_DISTRO -- bash -lc 'cd ~/mfgr-runs/<run-name> && uptime && uv run python -m testbench.e2e ...'
   ```
-- **Native Windows** (when WSL is down): the tree in `C:\Users\Jesse\mfgr-runs-win\<run-name>`,
+- **Native Windows** (when WSL is down): the tree in `%USERPROFILE%\mfgr-runs-win\<run-name>`,
   then `uv run python -m testbench.e2e ...` from cmd.
 
 Start long runs **detached** (for example `Start-Process cmd -ArgumentList '/c', 'runs.cmd'
@@ -31,7 +46,7 @@ loop: when sshd drops the connection the remote job keeps running, and a retry s
 second copy writing into the same run directory.
 
 Check the load first (`uptime`, or Task Manager) and run one heavy job at a time.
-`--workers` defaults to 8 so the machine stays usable. Never touch `~/cfd*`.
+`--workers` defaults to 8 so the machine stays usable. Never touch other jobs on the machine.
 
 ### 10 parts (smoke, about 30 s)
 
@@ -169,12 +184,12 @@ parts that pass with zero reviewer flags. Flag rate is the share of drafted line
 
 ## Real-world golden (NIST)
 
-Data comes from US government works and is downloaded only on jeranaias, into the
+Data comes from US government works and is downloaded only on the test machine, into the
 gitignored `testbench/golden/data/`:
 
 ```
-uv run python -m testbench.golden.fetch --dest C:\Users\Jesse\mfgr-runs-win\golden-data
-uv run python -m testbench.golden.score --data C:\Users\Jesse\mfgr-runs-win\golden-data
+uv run python -m testbench.golden.fetch --dest %USERPROFILE%\mfgr-runs-win\golden-data
+uv run python -m testbench.golden.score --data %USERPROFILE%\mfgr-runs-win\golden-data
 ```
 
 - NIST MTC box assembly TDP: CAD revisions A-D, PDF drawings, NC programs for 5

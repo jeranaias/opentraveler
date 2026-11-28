@@ -3,7 +3,7 @@
 STEP (examples/hero) -> mfgr.pipeline.run (geometry, routing, inspection, drawing)
 -> approved by this script as the reviewer -> mfgr.carbon.release with DbBackend.
 
-Run in WSL on jeranaias (the Carbon Postgres is on 127.0.0.1 there):
+Run in WSL on the test machine (the Carbon Postgres is on 127.0.0.1 there):
     uv run python testbench/carbon/release_hero.py [robot_elbow_bracket]
 
 Prints the part number, the Carbon item id, the ERP path to open, and any open

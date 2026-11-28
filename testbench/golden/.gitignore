@@ -1,4 +1,4 @@
-# NIST golden data is downloaded on jeranaias by fetch.py and never committed
+# NIST golden data is downloaded on the test machine by fetch.py and never committed
 data/
 *.zip
 *.part

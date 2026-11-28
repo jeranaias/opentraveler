@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-shot status of the Carbon test instance (run in WSL on jeranaias).
+# One-shot status of the Carbon test instance (run in WSL on the test machine).
 # Kept as a script so the ssh/cmd hop needs no pipes or redirects.
 #   bash testbench/carbon/status.sh [log-name]
 set -u

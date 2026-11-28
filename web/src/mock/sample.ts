@@ -1,6 +1,6 @@
 // Sample drafts for VITE_MOCK=1: the hero parts in examples/hero, drafted by the
 // real geometry, routing and inspection stages (web/scripts/hero_mock.py, run on
-// jeranaias). Each folder in ./hero holds draft.json, model.glb (one node per
+// the test machine). Each folder in ./hero holds draft.json, model.glb (one node per
 // B-rep face), drawing.svg and thumbnails.
 //
 // The review state on top (who confirmed what, statuses) is scripted here so the

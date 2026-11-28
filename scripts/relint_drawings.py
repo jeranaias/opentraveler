@@ -1,5 +1,5 @@
 """Re-lint the sheets of a review_drawings.py run without regenerating them
-(after a linter change). Run on jeranaias:
+(after a linter change). Run on the test machine:
 
     uv run python scripts/relint_drawings.py out/review/round-3
 """

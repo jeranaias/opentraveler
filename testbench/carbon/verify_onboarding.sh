@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Check, without a browser, that a signed-in user with no company can load every server
 # route Carbon's onboarding uses (the failure mode: a refusal that destroys the session).
-# Runs in WSL on jeranaias against localhost only. Read-only: it creates no company.
+# Runs in WSL on the test machine against localhost only. Read-only: it creates no company.
 #
 #   bash testbench/carbon/verify_onboarding.sh
 #

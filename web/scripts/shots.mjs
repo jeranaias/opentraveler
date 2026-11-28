@@ -1,5 +1,5 @@
 // Headless screenshots of the mock build, for review.
-// Runs on jeranaias from a scratch dir with playwright installed:
+// Runs on the test machine from a scratch dir with playwright installed:
 //   node shots.mjs http://127.0.0.1:5180 out/
 import { chromium } from "playwright";
 

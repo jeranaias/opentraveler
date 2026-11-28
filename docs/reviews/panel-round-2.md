@@ -17,7 +17,7 @@
   - the G001 test.
 
   The gaps that depend on it are marked **pending fix/routing-realism**, not open. They are re-reviewed when it merges.
-- **Tests run (jeranaias, targeted):** `test_exports`, `test_shopio`, `test_api_exports`, `test_api_approval`, `test_carbon_db_mapping`: **39 passed**. The exports still work with the new identity and approval layer.
+- **Tests run (test machine, targeted):** `test_exports`, `test_shopio`, `test_api_exports`, `test_api_approval`, `test_carbon_db_mapping`: **39 passed**. The exports still work with the new identity and approval layer.
 
 ## Verdict
 
