@@ -1649,16 +1649,33 @@ def rule_tol12_draft_datums(ctx: Ctx) -> list[Violation]:
              if d.get("letter") and (d.get("source") == "draft" or d.get("ready") is False)}
     if not draft:
         return []
+    rows = _rows(ctx)
     cited: dict[str, set[str]] = defaultdict(set)
+    by_engineer: set[str] = set()
     for d in (ctx.drawing or {}).get("dimensions") or []:
         t = str(d.get("text") or "")
         if "│" not in t:
             continue
-        for cell in t.split("│"):
-            for L in re.findall(r"\b([A-Z])\b", cell.strip()) if re.fullmatch(r"\s*[A-Z](?:\s*-\s*[A-Z])?\s*", cell) \
-                    else []:
-                cited[L].add(d.get("characteristic_id") or "?")
-    hit = [L for L in sorted(cited) if L in draft]
+        cid = d.get("characteristic_id") or "?"
+        engineer = (rows.get(cid) or {}).get("source") == "engineer"
+        # cells after the first bar; a blank cell separates frames. A group is a frame only when a
+        # tolerance value precedes the letters - '│ A │' alone is a datum feature symbol, not a citation
+        tol_seen = False
+        for cell in t.split("│")[1:]:
+            c = cell.strip()
+            if not c:
+                tol_seen = False
+                continue
+            if re.search(r"\d", c):
+                tol_seen = True
+                continue
+            if tol_seen and re.fullmatch(r"[A-Z](?:\s*-\s*[A-Z])?(?:\s*[ⓂⓁ])?", c):
+                for L in re.findall(r"[A-Z]", c):
+                    cited[L].add(cid)
+                    if engineer:
+                        by_engineer.add(L)
+    # a letter an engineer's own requirement cites is engineer-established, whatever the draft DRF says
+    hit = [L for L in sorted(cited) if L in draft and L not in by_engineer]
     if not hit:
         return []
     n = len({c for L in hit for c in cited[L]})

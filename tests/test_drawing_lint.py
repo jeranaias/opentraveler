@@ -814,6 +814,18 @@ def test_frame_on_a_draft_datum_is_major(tmp_path):
                 drawing={"dimensions": dims})
     hits = [v for v in found if v.rule == "TOL-12"]
     assert len(hits) == 1 and "A, B" in hits[0].message  # one finding per sheet, every draft letter named
+    # pump hub round 12: '│ A │' identifies the bore as datum A, and the engineer's runout row cites A
+    eng = [_row("C003", "F001 hole dia 25.00 [Shaft bore dia H7]", 25.0, 0.021, 0.0, ["F001"]),
+           _row("C025", "Flange face runout to bore axial runout 0.02 to datum A", 0.0, 0.02, 0.0)]
+    dims2 = [{"characteristic_id": "C003", "text": "Ø25 H7 (+0.021/0) THRU   │ A │", "view": "right"},
+             {"characteristic_id": "C025", "text": "│ ↗ │ 0.02 │ A │", "view": "front"}]
+    found = run(Sheet().plate(), tmp_path, plan={"characteristics": eng, "datums": draft},
+                drawing={"dimensions": dims2})
+    assert "TOL-12" not in rules(found)
+    ident = [{"characteristic_id": "C003", "text": "Ø25 H7 (+0.021/0) THRU   │ A │", "view": "right"}]
+    found = run(Sheet().plate(), tmp_path, plan={"characteristics": eng[:1], "datums": draft},
+                drawing={"dimensions": ident})
+    assert "TOL-12" not in rules(found)  # a datum feature symbol cites nothing
     confirmed = [dict(d, source="engineer") for d in draft]
     found = run(Sheet().plate(), tmp_path, plan={"characteristics": rows, "datums": confirmed},
                 drawing={"dimensions": dims})
