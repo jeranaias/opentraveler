@@ -52,5 +52,8 @@ So history is never rewritten in Carbon: every released state is an archived ver
 | No ECO record: reason, requester, effectivity date or serial | Require a `reason` (and optional ECO number and effectivity) when a new revision is created or a released draft is edited. Store it in the audit trail and write it to Carbon with the release. |
 | No diff between revisions | `GET /drafts/{id}/diff/{other}` listing changed ops (fields), added and removed characteristics, and changed limits. Show it in the review UI as a compare view. |
 | No partial-FAI list | From the diff, list the characteristics added or changed, and pre-fill Form 1 as a Partial FAI with those characteristics only on Form 3. |
-| Answering a question discards edits | Re-apply the edits that still match after the redraft (G020). |
-| The approver is not visible in Carbon | Write the approver, time and content hash to Carbon at release (G018). |
+
+Closed since the panel review: answering a question now keeps engineer edits and
+flags any conflict as a merge (G020, see the review rules in
+[QUICKSTART.md](QUICKSTART.md)), and release writes the approver, time and content
+hash to Carbon custom fields with every release (G018, see [carbon.md](carbon.md)).

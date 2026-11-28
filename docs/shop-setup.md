@@ -65,7 +65,7 @@ Fix the sheet and run the command again. Then point the app at the file:
 MFGR_SHOP_CONFIG=/data/shop.json docker compose up
 ```
 
-Known gap: until the routing module reads `WorkCenter.physics` (panel gap G010), work centers with your own ids use the generic time-model defaults for tool change, fixture and prove-out, and roughing is not power-limited. Your rates, envelopes and default setups are used today.
+The routing time model reads each work center's physics columns: your values first, then the demo data for the same id, then the demo data for the same kind of machine. A VMC with your own id and no physics columns therefore still gets a spindle power limit and the demo tool-change and prove-out times; fill the columns to use your own.
 
 ## 4. Job history: `actuals.csv`
 

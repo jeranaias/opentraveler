@@ -69,4 +69,3 @@ Edits to characteristics (tolerance, gauge, sampling) are kept in the audit trai
 
 - A UI page for the CSV import and a per-work-center calibration status (MAPE, rows, last import): panel gap G034.
 - A direct pull of actuals from Carbon (today it is a CSV export).
-- Re-applying edits after a redraft (G020); today answering a question replaces line edits, though they stay in the audit trail.

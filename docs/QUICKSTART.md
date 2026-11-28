@@ -27,9 +27,18 @@ Carbon, set the backend in the environment or in a `.env` file next to
 | `MFGR_SHOP_CONFIG` | Path to a ShopConfig JSON (work centers, rates, materials); default is the demo shop |
 | `MFGR_DATA_DIR` | Where the database and files go (`/data` in the container) |
 | `MFGR_MAX_UPLOAD_MB` | Upload limit, default 200 |
+| `MFGR_CARBON_MAPPING` | Path to the Carbon mapping JSON: which existing work centers, processes, location and materials a release uses ([carbon.md](carbon.md)) |
+| `MFGR_HISTORY_FILE` | Path to the shop history JSONL that calibrates times ([calibration-from-review.md](calibration-from-review.md)); `MFGR_HISTORY_EDITS=1` also uses engineer edits |
+| `MFGR_GEOMETRY_TIMEOUT_S`, `MFGR_GEOMETRY_MEM_MB`, `MFGR_GEOMETRY_MAX_BYTES` | Limits on reading one STEP file: 120 s, 8192 MB, 200 MB by default |
+
+The compose file passes only the four `CARBON_*` variables, `MFGR_SHOP_CONFIG`
+and `MFGR_MAX_UPLOAD_MB` into the container (the image sets `MFGR_DATA_DIR`). To
+use the others, or the identity variables below, add them under
+`services.api.environment` in `docker-compose.yml`. Paths are inside the
+container, so put the files in the `mfgr-data` volume (`/data/...`).
 
 ```sh
-CARBON_BACKEND=http CARBON_API_URL=https://carbon.example.com CARBON_API_KEY=crbn_xxx docker compose up
+CARBON_BACKEND=http CARBON_API_URL=<your Carbon URL> CARBON_API_KEY=<your crbn_ key> docker compose up
 ```
 
 `docker compose --profile mcp up` also starts the MCP server on
@@ -74,6 +83,11 @@ curl -X POST localhost:8000/drafts/3f2a.../approve -H 'X-User: j.smith' -H 'cont
 curl -X POST localhost:8000/drafts/3f2a.../release -H 'X-User: j.smith' -H 'content-type: application/json' -d '{}'
 curl localhost:8000/jobs/job_...
 ```
+
+The upload takes no print tolerances, datums or notes yet. Without them every
+characteristic starts at the general tolerance and is flagged for the engineer
+to set from the print (step 4). The review UI's upload form also has no finish
+field; answer it as a question or send `finish` over the API.
 
 ## API
 

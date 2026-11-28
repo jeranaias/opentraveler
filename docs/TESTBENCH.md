@@ -52,7 +52,7 @@ uv run python -m testbench.synth --n 1000 --seed 1 --out runs/r1000/synth --vali
 uv run python -m testbench.e2e --parts runs/r1000/synth --out runs/r1000 --kill-mid-release --dup-webhooks
 ```
 
-Timings are from the first runs and grow as the drawing stage lands.
+Timings are from the first runs, before the drawing stage was merged; expect longer runs now.
 
 ### Where the gallery lands
 
@@ -62,13 +62,15 @@ JSON results are in `<out>/results/`, stage outputs (geometry/routing/inspection
 drawing JSON, GLB) in `<out>/parts/<part>/`, the run summary in `<out>/e2e_summary.json`.
 
 `<out>/testbench_status.json` holds the headline figures (parts, passed, failed,
-incomplete, escaped_errors, flagged, release counts, accuracy, timing). The latest
-reference run's copy is committed as `docs/status/testbench.json` for the site.
+incomplete, escaped_errors, flagged, release counts, accuracy, timing). A reference
+run's copy is committed as `docs/status/testbench.json` for the site once it is
+published; none is committed today (see below).
 
-On jeranaias the reference run is in `C:\Users\Jesse\mfgr-runs-win\bench-tb\gallery-200`;
-open `gallery\index.html`. The 1,000-part run waits for the accuracy fixes.
+### First 200-part run (27 Nov 2026, withdrawn)
 
-### First 200-part run (27 Nov 2026)
+These figures predate the routing-accuracy and drawing merges. They are kept as
+history only, are not current, and the site does not show them. The rerun replaces
+them.
 
 330 s with 6 workers (9 s median per part). Release: 200 of 200 ok through the
 Carbon mock, each killed mid-release and resumed, no duplicates, webhooks handled
