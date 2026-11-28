@@ -929,12 +929,20 @@ class Builder:
                     first += [word]
                 lines = [first]
                 second = []
-                if dep is not None:
+                if P(pp, "through"):
+                    second += ["THRU"]  # through the plate: a depth would read as blind
+                elif dep is not None:
                     second += [DEPTH, Val(dep, feature_ids=fid)]
                 if rad is not None:
                     second += ([" "] if second else []) + ["R", Val(rad, feature_ids=fid, kind="edge")]
                 if second:
                     lines.append(second)
+                flo = P(pp, "floor_thickness")
+                if flo and g0.kind == FeatureKind.pocket and any(
+                        "floor thickness" in ch.description.lower() and set(ch.feature_ids or [ch.feature_id]) & set(fid)
+                        for ch in getattr(self, "plan_chars", [])):
+                    # the web left under a blind pocket, stated on the pocket it belongs to
+                    lines.append([Val(flo, feature_ids=fid, role="floor"), " FLOOR THK"])
             if pat is not None:
                 lines = lines + self._pattern_lines(view, pat, g, pos_pts)
             ann = Ann(self.nid("L"), "callout", view.name, lines, target=(tgt[0], tgt[1]), target_r=tgt[2],
