@@ -10,12 +10,18 @@
   "geometry_matches_features": false
  },
  "reasons": [
+  "C006 'F001..F053 8X through hole true position dia 0.8 | A | B': its datum reference frame (A, B) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C009 'F007..F048 4X through hole true position dia 0.8 | A | B | C on 2X 32 X x 2X 32 Y pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C011 'F008..F047 37X through hole true position dia 0.8 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C014 'F054 rectangular cutout true position 0.8 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C017 'F055..F066 12X slot true position 0.8 | A | B | C on 12X 12 X pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C020 'F067..F078 12X slot true position 0.8 | A | B | C on 12X 12 X pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
   "F001: \u00d84.22 is the M5 tap drill size; the part data does not say whether it is tapped. Engineer to confirm (name the thread in the part's tolerances, e.g. 'M10x1.5-6H holes').",
   "O12: '(45.7)' has more than 2 decimals; not a design value (construction point or bounding box)"
  ],
  "scale": 0.5,
  "characteristics": 26,
- "dimensions": 59,
+ "dimensions": 58,
  "features": [
   "F001 through_hole {'diameter': 4.22, 'depth': 1.5, 'tap_drill_for_M': 5.0}",
   "F002 through_hole {'diameter': 4.22, 'depth': 1.5, 'tap_drill_for_M': 5.0}",
@@ -128,5 +134,186 @@
   "C024 F082 F082 bend angle 90 deg 90.0 deg",
   "C025 None Inside width between walls 117 117.0 mm",
   "C026 F005 F005-F006 centre distance 92.00 [Standoff pattern] 92.0 mm"
+ ],
+ "bindings": [
+  {
+   "characteristic": "C002",
+   "balloon": 2,
+   "view": "front",
+   "text": "120"
+  },
+  {
+   "characteristic": "C003",
+   "balloon": 3,
+   "view": "front",
+   "text": "50 \u00b10.3"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 20,
+   "view": "notes",
+   "text": "MATERIAL THICKNESS 1.5"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 4,
+   "view": "front",
+   "text": "4X 90\u00b0 BEND R1.5"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 5,
+   "view": "front",
+   "text": "4X 90\u00b0 BEND R1.5"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 6,
+   "view": "front",
+   "text": "4X 90\u00b0 BEND R1.5"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 7,
+   "view": "front",
+   "text": "4X 90\u00b0 BEND R1.5"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 12,
+   "view": "top",
+   "text": "4X \u00d83.4 THRU ON 32 X 32 SQUARE"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 13,
+   "view": "top",
+   "text": "37X \u00d84 THRU STAGGERED 60\u00b0 ON 5.5 PITCH"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 11,
+   "view": "top",
+   "text": "8X \u00d84.22 +0.08/0 THRU"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 10,
+   "view": "top",
+   "text": "4X \u00d85.4 +0.08/0 THRU"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 19,
+   "view": "right",
+   "text": "16 X 13.5 POCKET \u21a71.5 R1"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 18,
+   "view": "right",
+   "text": "16 X 13.5 POCKET \u21a71.5 R1"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 16,
+   "view": "right",
+   "text": "24X 20 X 3 SLOT \u21a71.5 R1.5"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 14,
+   "view": "right",
+   "text": "24X 20 X 3 SLOT \u21a71.5 R1.5"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 17,
+   "view": "right",
+   "text": "24X 20 X 3 SLOT \u21a71.5 R1.5"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 15,
+   "view": "right",
+   "text": "24X 20 X 3 SLOT \u21a71.5 R1.5"
+  },
+  {
+   "characteristic": "C001",
+   "balloon": 9,
+   "view": "top",
+   "text": "200"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 1,
+   "view": "front",
+   "text": "117 \u00b10.3"
+  },
+  {
+   "characteristic": "C026",
+   "balloon": 8,
+   "view": "top",
+   "text": "92 \u00b10.1"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 21,
+   "view": "notes",
+   "text": "8X THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 22,
+   "view": "notes",
+   "text": "4X THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 23,
+   "view": "notes",
+   "text": "37X THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 24,
+   "view": "notes",
+   "text": "RECTANGULAR CUTOUT: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 25,
+   "view": "notes",
+   "text": "12X SLOT: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 26,
+   "view": "notes",
+   "text": "12X SLOT: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  }
+ ],
+ "datums": [
+  {
+   "letter": "A",
+   "kind": "plane",
+   "feature": null,
+   "source": "draft",
+   "note": "no planar face recognised: part bottom assumed"
+  },
+  {
+   "letter": "B",
+   "kind": "axis",
+   "feature": "F005",
+   "source": "draft",
+   "note": "functional bore dia 5.4"
+  },
+  {
+   "letter": "C",
+   "kind": "axis",
+   "feature": "F053",
+   "source": "draft",
+   "note": "clocking bore dia 4.22"
+  }
  ]
 }

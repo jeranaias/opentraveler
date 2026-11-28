@@ -10,6 +10,11 @@
   "geometry_matches_features": true
  },
  "reasons": [
+  "C007 'F002..F005 4X blind hole true position dia 0.8 | A | B | C on PCD 60 BASIC, 4X 90 deg BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C011 'F006 counterbore true position dia 0.8 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C015 'F007..F012 6X counterbore true position dia 0.5 | A | B | C on PCD 44 BASIC, 6X 60 deg BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C019 'F013..F014 2X pocket true position 0.5 | A | B | C on 2X 61.87 X pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C023 'F015..F017 3X pocket true position 0.5 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
   "L8: '20.22' has more than 2 decimals; not a design value (construction point or bounding box)",
   "L8: '10.64' has more than 2 decimals; not a design value (construction point or bounding box)",
   "L9: '40.69' has more than 2 decimals; not a design value (construction point or bounding box)",
@@ -22,7 +27,7 @@
  ],
  "scale": 1.0,
  "characteristics": 28,
- "dimensions": 45,
+ "dimensions": 43,
  "features": [
   "F001 through_hole {'diameter': 30.0, 'depth': 28.0}",
   "F002 blind_hole {'diameter': 3.3, 'depth': 10.0, 'tap_drill_for_M': 4.0}",
@@ -98,5 +103,198 @@
   "C026 F006 F006-F001 centre distance 150.00 [Bore-to-pilot centre distance] 150.0 mm",
   "C027 F007 F007..F012 6X counterbore PCD 44.00 [M5 counterbore bolt circle PCD] 44.0 mm",
   "C028 None Pocket floor thickness 6 6.0 mm"
+ ],
+ "bindings": [
+  {
+   "characteristic": "C003",
+   "balloon": 1,
+   "view": "front",
+   "text": "28"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 6,
+   "view": "top",
+   "text": "4X M4X0.7-6H \u21a78 \u00d83.3 \u21a710 EQ SP ON \u00d860 PCD"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 7,
+   "view": "top",
+   "text": "4X M4X0.7-6H \u21a78 \u00d83.3 \u21a710 EQ SP ON \u00d860 PCD"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 11,
+   "view": "top",
+   "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 13,
+   "view": "top",
+   "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 12,
+   "view": "top",
+   "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD"
+  },
+  {
+   "characteristic": "C027",
+   "balloon": 14,
+   "view": "top",
+   "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 18,
+   "view": "top",
+   "text": "\u00d830 H7 (+0.021/0) THRU"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 15,
+   "view": "top",
+   "text": "\u00d838 THRU \u2334 \u00d847 H7 (+0.025/0) \u21a715 +0.05/0"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 16,
+   "view": "top",
+   "text": "\u00d838 THRU \u2334 \u00d847 H7 (+0.025/0) \u21a715 +0.05/0"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 17,
+   "view": "top",
+   "text": "\u00d838 THRU \u2334 \u00d847 H7 (+0.025/0) \u21a715 +0.05/0"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 20,
+   "view": "top",
+   "text": "2X 20.22 X 10.64 POCKET \u21a710"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 19,
+   "view": "top",
+   "text": "2X 20.22 X 10.64 POCKET \u21a710"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 21,
+   "view": "top",
+   "text": "2X 20.22 X 10.64 POCKET \u21a710"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 9,
+   "view": "top",
+   "text": "3X 40.69 X 26.43 POCKET \u21a710"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 8,
+   "view": "top",
+   "text": "3X 40.69 X 26.43 POCKET \u21a710"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 10,
+   "view": "top",
+   "text": "3X 40.69 X 26.43 POCKET \u21a710"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 22,
+   "view": "notes",
+   "text": "ALL CHAMFERS SHOWN 1 X 45\u00b0 UNLESS OTHERWISE SPECIFIED"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 23,
+   "view": "notes",
+   "text": "15X FILLET R3"
+  },
+  {
+   "characteristic": "C001",
+   "balloon": 5,
+   "view": "top",
+   "text": "218"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 3,
+   "view": "top",
+   "text": "72"
+  },
+  {
+   "characteristic": "C026",
+   "balloon": 4,
+   "view": "top",
+   "text": "150 \u00b10.02"
+  },
+  {
+   "characteristic": "C028",
+   "balloon": 2,
+   "view": "front",
+   "text": "6"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 24,
+   "view": "notes",
+   "text": "4X BLIND HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 25,
+   "view": "notes",
+   "text": "COUNTERBORE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 26,
+   "view": "notes",
+   "text": "6X COUNTERBORE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 27,
+   "view": "notes",
+   "text": "2X POCKET: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 28,
+   "view": "notes",
+   "text": "3X POCKET: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  }
+ ],
+ "datums": [
+  {
+   "letter": "A",
+   "kind": "plane",
+   "feature": "F044",
+   "source": "draft",
+   "note": "largest face"
+  },
+  {
+   "letter": "B",
+   "kind": "axis",
+   "feature": "F001",
+   "source": "draft",
+   "note": "functional bore dia 30"
+  },
+  {
+   "letter": "C",
+   "kind": "plane",
+   "feature": null,
+   "source": "draft",
+   "note": "part edge (envelope X min), assumed"
+  }
  ]
 }

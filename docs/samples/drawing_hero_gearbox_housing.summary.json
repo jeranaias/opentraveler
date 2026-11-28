@@ -3,19 +3,30 @@
  "ready": false,
  "checks": {
   "all_characteristics_dimensioned": true,
-  "no_overlaps": true,
+  "no_overlaps": false,
   "fits_sheet": true,
   "views_present": true,
   "outputs_valid": true,
   "geometry_matches_features": true
  },
  "reasons": [
+  "C007 'F001 through hole true position dia 0.5 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C009 'F002..F015 12X through hole true position dia 0.8 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C012 'F016 through hole true position dia 0.8 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C014 'F017 through hole true position dia 0.5 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C017 'F018..F021 4X blind hole true position dia 0.5 | A | B | C on PCD 38 BASIC, 4X 90 deg BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C020 'F022..F025 4X blind hole around F016 true position dia 0.8 | A | B | C on PCD 66 BASIC, 4X 90 deg BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C021 'F026..F031 6X blind hole around F017 true position dia 0.8 | A | B | C on PCD 86 BASIC, 6X 60 deg BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C025 'F032 pocket true position 0.8 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
   "O18: '(138.1)' has more than 2 decimals; not a design value (construction point or bounding box)",
-  "O34: '(139.3)' has more than 2 decimals; not a design value (construction point or bounding box)"
+  "O34: '(139.3)' has more than 2 decimals; not a design value (construction point or bounding box)",
+  "text '45\u00b0' is crossed by a line (cl:right)",
+  "text '45\u00b0' is crossed by the right view",
+  "text '45\u00b0' of an angular dimension finds no spot clear of the right view"
  ],
  "scale": 0.5,
  "characteristics": 33,
- "dimensions": 58,
+ "dimensions": 59,
  "features": [
   "F001 through_hole {'diameter': 28.0, 'depth': 20.0}",
   "F002 through_hole {'diameter': 9.0, 'depth': 12.0}",
@@ -105,5 +116,228 @@
   "C031 F017 F017-F016 centre distance 115.00 [Input-to-output bore centre distance] 115.0 mm",
   "C032 None Split flange flatness flatness 0.03 0.03 0.0 mm",
   "C033 None Bore axis perpendicularity to flange perpendicularity 0.02 to datum A 0.02 0.0 mm"
+ ],
+ "bindings": [
+  {
+   "characteristic": "C003",
+   "balloon": 4,
+   "view": "front",
+   "text": "80"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 17,
+   "view": "right",
+   "text": "4X M5X0.8-6H \u21a78 \u00d84.2 \u21a710 EQ SP ON \u00d838 PCD"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 18,
+   "view": "right",
+   "text": "4X M5X0.8-6H \u21a78 \u00d84.2 \u21a710 EQ SP ON \u00d838 PCD"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 19,
+   "view": "right",
+   "text": "\u00d828 H8 (+0.033/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C033",
+   "balloon": 20,
+   "view": "right",
+   "text": "\u00d828 H8 (+0.033/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C027",
+   "balloon": 2,
+   "view": "front",
+   "text": "57"
+  },
+  {
+   "characteristic": "C026",
+   "balloon": 3,
+   "view": "front",
+   "text": "12"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 9,
+   "view": "top",
+   "text": "12X \u00d89 THRU"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 15,
+   "view": "top",
+   "text": "2X \u00d88 +0.015/0 THRU"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 10,
+   "view": "top",
+   "text": "\u00d852 H7 (+0.03/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 14,
+   "view": "top",
+   "text": "\u00d872 H7 (+0.03/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 12,
+   "view": "top",
+   "text": "224 X 134 POCKET \u21a762 R8"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 11,
+   "view": "top",
+   "text": "224 X 134 POCKET \u21a762 R8"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 13,
+   "view": "top",
+   "text": "224 X 134 POCKET \u21a762 R8"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 21,
+   "view": "bottom",
+   "text": "4X M6X1-6H \u21a711 \u00d85 \u21a714 EQ SP ON \u00d866 PCD"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 22,
+   "view": "bottom",
+   "text": "4X M6X1-6H \u21a711 \u00d85 \u21a714 EQ SP ON \u00d866 PCD"
+  },
+  {
+   "characteristic": "C028",
+   "balloon": 24,
+   "view": "bottom",
+   "text": "240 X 150 RECESS \u21a78"
+  },
+  {
+   "characteristic": "C029",
+   "balloon": 23,
+   "view": "bottom",
+   "text": "240 X 150 RECESS \u21a78"
+  },
+  {
+   "characteristic": "C001",
+   "balloon": 7,
+   "view": "top",
+   "text": "290"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 6,
+   "view": "top",
+   "text": "200"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 1,
+   "view": "front",
+   "text": "8"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 16,
+   "view": "right",
+   "text": "150"
+  },
+  {
+   "characteristic": "C031",
+   "balloon": 8,
+   "view": "top",
+   "text": "115 \u00b10.025"
+  },
+  {
+   "characteristic": "C032",
+   "balloon": 5,
+   "view": "front",
+   "text": "\u2502 \u23e5 \u2502 0.03 \u2502   \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 25,
+   "view": "notes",
+   "text": "THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 26,
+   "view": "notes",
+   "text": "12X THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 27,
+   "view": "notes",
+   "text": "THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 28,
+   "view": "notes",
+   "text": "THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 29,
+   "view": "notes",
+   "text": "4X BLIND HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 30,
+   "view": "notes",
+   "text": "4X BLIND HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 31,
+   "view": "notes",
+   "text": "6X BLIND HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 32,
+   "view": "notes",
+   "text": "POCKET: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C030",
+   "balloon": 33,
+   "view": "notes",
+   "text": "15X FILLETS / RADII UNTOLERANCED, PER GENERAL NOTE (TYP 3) (0.2)"
+  }
+ ],
+ "datums": [
+  {
+   "letter": "A",
+   "kind": "plane",
+   "feature": "F053",
+   "source": "draft",
+   "note": "largest face"
+  },
+  {
+   "letter": "B",
+   "kind": "axis",
+   "feature": "F007",
+   "source": "draft",
+   "note": "functional bore dia 8"
+  },
+  {
+   "letter": "C",
+   "kind": "axis",
+   "feature": "F009",
+   "source": "draft",
+   "note": "clocking bore dia 8"
+  }
  ]
 }

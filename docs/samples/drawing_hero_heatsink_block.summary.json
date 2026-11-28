@@ -1,6 +1,6 @@
 {
  "part": "OT-1006",
- "ready": true,
+ "ready": false,
  "checks": {
   "all_characteristics_dimensioned": true,
   "no_overlaps": true,
@@ -9,7 +9,12 @@
   "outputs_valid": true,
   "geometry_matches_features": true
  },
- "reasons": [],
+ "reasons": [
+  "C006 'F001..F004 4X through hole true position dia 0.5 | A | B | C on 2X 92 X x 2X 56 Y pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C009 'F005..F008 4X blind hole true position dia 0.5 | A | B | C on 2X 54 X x 2X 40 Y pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C013 'F009 pocket true position 0.5 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C017 'F010..F022 13X slot true position 0.5 | A | B | C on 13X 6 Y pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone"
+ ],
  "scale": 0.5,
  "characteristics": 25,
  "dimensions": 41,
@@ -89,5 +94,180 @@
   "C023 None Fin thickness 2 2.0 mm",
   "C024 None Fin pitch 6 6.0 mm",
   "C025 F005 F005-F006 centre distance 54.00 [Device hole pattern] 54.0 mm"
+ ],
+ "bindings": [
+  {
+   "characteristic": "C001",
+   "balloon": 4,
+   "view": "top",
+   "text": "104"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 5,
+   "view": "top",
+   "text": "80"
+  },
+  {
+   "characteristic": "C003",
+   "balloon": 1,
+   "view": "front",
+   "text": "40"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 7,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 6,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 8,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 10,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 9,
+   "view": "top",
+   "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 14,
+   "view": "top",
+   "text": "4X \u00d83.4 THRU"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 12,
+   "view": "top",
+   "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 11,
+   "view": "top",
+   "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 13,
+   "view": "top",
+   "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 17,
+   "view": "bottom",
+   "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 18,
+   "view": "bottom",
+   "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 20,
+   "view": "bottom",
+   "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 19,
+   "view": "bottom",
+   "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 21,
+   "view": "bottom",
+   "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 15,
+   "view": "right",
+   "text": "2X 0.5 X 45\u00b0"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 3,
+   "view": "top",
+   "text": "80"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 16,
+   "view": "bottom",
+   "text": "54 \u00b10.1"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 2,
+   "view": "front",
+   "text": "\u2502 \u23e5 \u2502 0.05 \u2502   \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 22,
+   "view": "notes",
+   "text": "4X THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 23,
+   "view": "notes",
+   "text": "4X BLIND HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 24,
+   "view": "notes",
+   "text": "POCKET: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 25,
+   "view": "notes",
+   "text": "13X SLOT: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  }
+ ],
+ "datums": [
+  {
+   "letter": "A",
+   "kind": "plane",
+   "feature": "F048",
+   "source": "draft",
+   "note": "largest face"
+  },
+  {
+   "letter": "B",
+   "kind": "plane",
+   "feature": "F033",
+   "source": "draft",
+   "note": "body face -Y"
+  },
+  {
+   "letter": "C",
+   "kind": "plane",
+   "feature": "F033",
+   "source": "draft",
+   "note": "body face -X"
+  }
  ]
 }

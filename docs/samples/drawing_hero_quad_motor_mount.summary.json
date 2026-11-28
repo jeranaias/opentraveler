@@ -3,23 +3,33 @@
  "ready": false,
  "checks": {
   "all_characteristics_dimensioned": true,
-  "no_overlaps": true,
+  "no_overlaps": false,
   "fits_sheet": true,
   "views_present": true,
   "outputs_valid": true,
   "geometry_matches_features": false
  },
  "reasons": [
+  "C007 'F001..F005 4X through hole true position dia 0.5 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C009 'F004 through hole true position dia 0.5 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C011 'F006 through hole true position dia 0.3 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C013 'F007..F008 2X through hole true position dia 0.5 | A | B | C on 2X 13 X pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C017 'F009..F010 2X counterbore true position dia 0.5 | A | B | C on 2X 13 X pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
   "F006: hole \u00d816 not found in the right view geometry",
   "F009: hole is hidden in the front view; dimensioned to hidden lines",
   "F010: hole is hidden in the front view; dimensioned to hidden lines",
   "L7: '(41.9)' has more than 2 decimals; not a design value (construction point or bounding box)",
   "L7: '31.87' has more than 2 decimals; not a design value (construction point or bounding box)",
-  "L14: '2.54' has more than 2 decimals; not a design value (construction point or bounding box)"
+  "L14: '2.54' has more than 2 decimals; not a design value (construction point or bounding box)",
+  "text '135\u00b0' is crossed by a line (cl:top)",
+  "text '135\u00b0' is crossed by the top view",
+  "text '32' is crossed by a line (cl:top)",
+  "text '45\u00b0' is crossed by a line (ang:top)",
+  "text '135\u00b0' of an angular dimension finds no spot clear of the top view"
  ],
- "scale": 1.0,
+ "scale": 2.0,
  "characteristics": 25,
- "dimensions": 34,
+ "dimensions": 32,
  "features": [
   "F001 through_hole {'diameter': 3.2, 'depth': 4.0}",
   "F002 through_hole {'diameter': 3.2, 'depth': 4.0}",
@@ -69,5 +79,180 @@
   "C023 F002 F002-F003 centre distance 19.00 [Motor hole pattern 19 mm] 19.0 mm",
   "C024 None Motor seat flatness flatness 0.05 0.05 0.0 mm",
   "C025 None Clamp slit width 1.5 1.5 mm"
+ ],
+ "bindings": [
+  {
+   "characteristic": "C001",
+   "balloon": 9,
+   "view": "top",
+   "text": "62"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 10,
+   "view": "top",
+   "text": "32"
+  },
+  {
+   "characteristic": "C003",
+   "balloon": 3,
+   "view": "front",
+   "text": "28"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 12,
+   "view": "top",
+   "text": "2X \u00d83.2 THRU ON \u00d816 \u00b10.05 PCD"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 13,
+   "view": "top",
+   "text": "2X \u00d83.2 THRU ON \u00d816 \u00b10.05 PCD"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 11,
+   "view": "top",
+   "text": "2X \u00d83.2 THRU ON \u00d819 \u00b10.05 PCD"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 16,
+   "view": "top",
+   "text": "\u00d88 THRU"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 15,
+   "view": "top",
+   "text": "(41.9) X 31.87 RECESS \u21a724"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 14,
+   "view": "top",
+   "text": "(41.9) X 31.87 RECESS \u21a724"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 18,
+   "view": "right",
+   "text": "\u00d816 H8 (+0.027/0) THRU"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 5,
+   "view": "front",
+   "text": "2X \u00d83.4 THRU"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 6,
+   "view": "front",
+   "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a72.54"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 7,
+   "view": "front",
+   "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a72.54"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 8,
+   "view": "front",
+   "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a72.54"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 19,
+   "view": "notes",
+   "text": "ALL CHAMFERS SHOWN 0.5 X 45\u00b0 UNLESS OTHERWISE SPECIFIED"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 20,
+   "view": "notes",
+   "text": "2X FILLET R1.5"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 2,
+   "view": "front",
+   "text": "26"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 17,
+   "view": "right",
+   "text": "12.4"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 1,
+   "view": "front",
+   "text": "1.5 +0.1/0"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 4,
+   "view": "front",
+   "text": "\u2502 \u23e5 \u2502 0.05 \u2502"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 21,
+   "view": "notes",
+   "text": "4X THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 22,
+   "view": "notes",
+   "text": "THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 23,
+   "view": "notes",
+   "text": "THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 24,
+   "view": "notes",
+   "text": "2X THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 25,
+   "view": "notes",
+   "text": "2X COUNTERBORE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  }
+ ],
+ "datums": [
+  {
+   "letter": "A",
+   "kind": "plane",
+   "feature": "F019",
+   "source": "draft",
+   "note": "largest face"
+  },
+  {
+   "letter": "B",
+   "kind": "plane",
+   "feature": "F018",
+   "source": "draft",
+   "note": "body face -X"
+  },
+  {
+   "letter": "C",
+   "kind": "plane",
+   "feature": "F018",
+   "source": "draft",
+   "note": "body face -Y"
+  }
  ]
 }

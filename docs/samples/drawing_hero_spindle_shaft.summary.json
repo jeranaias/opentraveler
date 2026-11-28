@@ -1,6 +1,6 @@
 {
  "part": "OT-1004",
- "ready": true,
+ "ready": false,
  "checks": {
   "all_characteristics_dimensioned": true,
   "no_overlaps": true,
@@ -9,7 +9,9 @@
   "outputs_valid": true,
   "geometry_matches_features": true
  },
- "reasons": [],
+ "reasons": [
+  "C007 'F002 slot true position 0.8 | A | B': its datum reference frame (A, B) is a draft; shown as a review note until the engineer confirms the datums and the zone"
+ ],
  "scale": 1.0,
  "characteristics": 31,
  "dimensions": 38,
@@ -69,5 +71,209 @@
   "C029 F013 F013 length 160 160.0 mm",
   "C030 F014 7X chamfers untoleranced, per general note (typ 1) 1.0 mm",
   "C031 None Journal runout to common axis total runout 0.003 A-B 0.003 0.0 mm"
+ ],
+ "bindings": [
+  {
+   "characteristic": "C014",
+   "balloon": 23,
+   "view": "front",
+   "text": "\u00d825 h6 (0/-0.013)"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 22,
+   "view": "front",
+   "text": "\u00d827.2 THREAD UNDERCUT DIN 76"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 20,
+   "view": "front",
+   "text": "\u00d829.2"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 21,
+   "view": "front",
+   "text": "\u00d829.2"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 16,
+   "view": "front",
+   "text": "M30X1.5-6g"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 17,
+   "view": "front",
+   "text": "\u00d830 j5 (+0.005/-0.004) \u2502 \u2330 \u2502 0.003 \u2502 A-B \u2502   \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C031",
+   "balloon": 18,
+   "view": "front",
+   "text": "\u00d830 j5 (+0.005/-0.004) \u2502 \u2330 \u2502 0.003 \u2502 A-B \u2502   \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 19,
+   "view": "front",
+   "text": "\u00d830 j5 (+0.005/-0.004) \u2502 \u2330 \u2502 0.003 \u2502 A-B \u2502   \u2502 B \u2502"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 14,
+   "view": "front",
+   "text": "\u00d838"
+  },
+  {
+   "characteristic": "C026",
+   "balloon": 15,
+   "view": "front",
+   "text": "\u00d838"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 12,
+   "view": "front",
+   "text": "\u00d845"
+  },
+  {
+   "characteristic": "C028",
+   "balloon": 13,
+   "view": "front",
+   "text": "\u00d845"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 10,
+   "view": "front",
+   "text": "20"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 2,
+   "view": "front",
+   "text": "4"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 3,
+   "view": "front",
+   "text": "38"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 4,
+   "view": "front",
+   "text": "2"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 5,
+   "view": "front",
+   "text": "2"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 7,
+   "view": "front",
+   "text": "8"
+  },
+  {
+   "characteristic": "C027",
+   "balloon": 8,
+   "view": "front",
+   "text": "8"
+  },
+  {
+   "characteristic": "C029",
+   "balloon": 9,
+   "view": "front",
+   "text": "160"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 6,
+   "view": "front",
+   "text": "22.5"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 1,
+   "view": "front",
+   "text": "47.5"
+  },
+  {
+   "characteristic": "C001",
+   "balloon": 11,
+   "view": "front",
+   "text": "312"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 29,
+   "view": "secD",
+   "text": "41"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 24,
+   "view": "front",
+   "text": "2X FLAT 20 LONG"
+  },
+  {
+   "characteristic": "C003",
+   "balloon": 27,
+   "view": "right",
+   "text": "\u00d812 THRU"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 28,
+   "view": "secC",
+   "text": "21 0/-0.2"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 25,
+   "view": "front",
+   "text": "KEYSEAT 8 JS9 (\u00b10.018) WIDE X 32 LONG"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 26,
+   "view": "front",
+   "text": "KEYSEAT 8 JS9 (\u00b10.018) WIDE X 32 LONG"
+  },
+  {
+   "characteristic": "C030",
+   "balloon": 30,
+   "view": "notes",
+   "text": "ALL CHAMFERS SHOWN 1 X 45\u00b0 UNLESS OTHERWISE SPECIFIED"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 31,
+   "view": "notes",
+   "text": "SLOT: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  }
+ ],
+ "datums": [
+  {
+   "letter": "A",
+   "kind": "axis",
+   "feature": "F013",
+   "source": "draft",
+   "note": "turning axis (largest turned diameter)"
+  },
+  {
+   "letter": "B",
+   "kind": "plane",
+   "feature": "F021",
+   "source": "draft",
+   "note": "end face"
+  }
  ]
 }

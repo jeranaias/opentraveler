@@ -1,6 +1,6 @@
 {
  "part": "OT-1007",
- "ready": true,
+ "ready": false,
  "checks": {
   "all_characteristics_dimensioned": true,
   "no_overlaps": true,
@@ -9,10 +9,15 @@
   "outputs_valid": true,
   "geometry_matches_features": true
  },
- "reasons": [],
+ "reasons": [
+  "C005 'F002 through hole true position dia 0.5 | A | B': its datum reference frame (A, B) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C007 'F003..F010 2X through hole true position dia 0.5 | A | B': its datum reference frame (A, B) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C009 'F004..F009 6X through hole true position dia 0.5 | A | B on PCD 95 BASIC, 6X 60 deg BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C012 'F011 slot true position 0.5 | A | B': its datum reference frame (A, B) is a draft; shown as a review note until the engineer confirms the datums and the zone"
+ ],
  "scale": 1.0,
  "characteristics": 25,
- "dimensions": 28,
+ "dimensions": 27,
  "features": [
   "F001 through_hole {'diameter': 25.0, 'depth': 56.0, 'keyed': 1.0, 'through': 1.0}",
   "F002 through_hole {'diameter': 6.8, 'depth': 19.20305, 'tap_drill_for_M': 8.0}",
@@ -65,5 +70,173 @@
   "C023 F016 7X chamfers untoleranced, per general note (typ 1) 1.0 mm",
   "C024 F004 F004..F009 6X through hole PCD 95.00 [Bolt circle PCD] 95.0 mm",
   "C025 None Flange face runout to bore axial runout 0.02 to datum A 0.02 0.0 mm"
+ ],
+ "bindings": [
+  {
+   "characteristic": "C017",
+   "balloon": 12,
+   "view": "front",
+   "text": "\u00d860 h7 (0/-0.03)"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 8,
+   "view": "front",
+   "text": "\u00d870"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 6,
+   "view": "front",
+   "text": "\u00d8120"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 7,
+   "view": "front",
+   "text": "\u00d8120"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 2,
+   "view": "front",
+   "text": "4"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 1,
+   "view": "front",
+   "text": "14"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 4,
+   "view": "front",
+   "text": "40"
+  },
+  {
+   "characteristic": "C001",
+   "balloon": 3,
+   "view": "front",
+   "text": "(58)"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 9,
+   "view": "front",
+   "text": "M8X1.25-6H THRU"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 20,
+   "view": "detail",
+   "text": "3.6 +0.1/0"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 19,
+   "view": "detail",
+   "text": "2 +0.05/0"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 11,
+   "view": "front",
+   "text": "FACE GROOVE ID \u00d866 OD (\u00d873.2) SEE DETAIL B"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 10,
+   "view": "front",
+   "text": "FACE GROOVE ID \u00d866 OD (\u00d873.2) SEE DETAIL B"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 16,
+   "view": "right",
+   "text": "2X M10X1.5-6H THRU ON \u00d895 PCD"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 14,
+   "view": "right",
+   "text": "6X \u00d811 THRU EQ SP ON \u00d895 \u00b10.1 PCD"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 15,
+   "view": "right",
+   "text": "6X \u00d811 THRU EQ SP ON \u00d895 \u00b10.1 PCD"
+  },
+  {
+   "characteristic": "C003",
+   "balloon": 18,
+   "view": "right",
+   "text": "\u00d825 H7 (+0.021/0) THRU   \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 13,
+   "view": "right",
+   "text": "28.3 +0.2/0"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 17,
+   "view": "right",
+   "text": "KEYWAY 8 JS9 (\u00b10.018) WIDE"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 21,
+   "view": "notes",
+   "text": "ALL CHAMFERS SHOWN 1 X 45\u00b0 UNLESS OTHERWISE SPECIFIED"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 5,
+   "view": "front",
+   "text": "\u2502 \u2197 \u2502 0.02 \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 22,
+   "view": "notes",
+   "text": "THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 23,
+   "view": "notes",
+   "text": "2X THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 24,
+   "view": "notes",
+   "text": "6X THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 25,
+   "view": "notes",
+   "text": "SLOT: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  }
+ ],
+ "datums": [
+  {
+   "letter": "A",
+   "kind": "axis",
+   "feature": "F014",
+   "source": "draft",
+   "note": "turning axis (largest turned diameter)"
+  },
+  {
+   "letter": "B",
+   "kind": "plane",
+   "feature": "F024",
+   "source": "draft",
+   "note": "end face"
+  }
  ]
 }

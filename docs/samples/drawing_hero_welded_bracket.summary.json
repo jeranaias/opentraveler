@@ -10,15 +10,21 @@
   "geometry_matches_features": true
  },
  "reasons": [
+  "C007 'F001 through hole true position dia 0.5 | A | B | C': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C009 'F002..F003 2X through hole true position dia 0.5 | A | B | C on 2X 26 Y pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C012 'F004..F005 2X slot true position 0.8 | A | B | C on 2X 44 Y pitch BASIC (pattern centre BASIC from the DRF)': its datum reference frame (A, B, C) is a draft; shown as a review note until the engineer confirms the datums and the zone",
+  "C025 'Fillet weld throat a6 upright, a5 gussets 6': a weld size belongs in a weld symbol on its joint; the geometry has no weld joints, so it is a flagged note",
   "C017 'F008 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
+  "C018 'F008 gusset leg X 80' (80 mm) matches no dimension on the drawing; shown as a note",
   "C019 'F008 gusset leg Z 66' (66 mm) matches no dimension on the drawing; shown as a note",
   "C020 'F009 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
+  "C021 'F009 gusset leg X 80' (80 mm) matches no dimension on the drawing; shown as a note",
   "C022 'F009 gusset leg Z 66' (66 mm) matches no dimension on the drawing; shown as a note",
   "O14: '(86.1)' has more than 2 decimals; not a design value (construction point or bounding box)"
  ],
  "scale": 1.0,
  "characteristics": 25,
- "dimensions": 40,
+ "dimensions": 38,
  "features": [
   "F001 through_hole {'diameter': 20.0, 'depth': 10.0}",
   "F002 through_hole {'diameter': 11.0, 'depth': 10.0}",
@@ -57,5 +63,180 @@
   "C023 None Pin bore height above base 90 90.0 mm",
   "C024 None Upright perpendicularity to base perpendicularity 0.3 0.3 0.0 mm",
   "C025 None Fillet weld throat a6 upright, a5 gussets 6 6.0 mm"
+ ],
+ "bindings": [
+  {
+   "characteristic": "C003",
+   "balloon": 3,
+   "view": "front",
+   "text": "130"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 15,
+   "view": "right",
+   "text": "\u00d820 H8 (+0.033/0) THRU"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 8,
+   "view": "top",
+   "text": "80"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 6,
+   "view": "top",
+   "text": "5"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 14,
+   "view": "right",
+   "text": "90 \u00b10.2"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 11,
+   "view": "top",
+   "text": "2X \u00d811 THRU"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 9,
+   "view": "top",
+   "text": "2X 11 X 11 SLOT \u21a710 R5.5"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 10,
+   "view": "top",
+   "text": "2X 11 X 11 SLOT \u21a710 R5.5"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 12,
+   "view": "right",
+   "text": "80"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 13,
+   "view": "right",
+   "text": "80"
+  },
+  {
+   "characteristic": "C001",
+   "balloon": 7,
+   "view": "top",
+   "text": "140"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 5,
+   "view": "top",
+   "text": "80"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 1,
+   "view": "front",
+   "text": "10"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 2,
+   "view": "front",
+   "text": "10"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 4,
+   "view": "front",
+   "text": "\u2502 \u27c2 \u2502 0.3 \u2502 A \u2502"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 16,
+   "view": "notes",
+   "text": "THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 17,
+   "view": "notes",
+   "text": "2X THROUGH HOLE: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 18,
+   "view": "notes",
+   "text": "2X SLOT: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 19,
+   "view": "notes",
+   "text": "2X GUSSET THICKNESS 8"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 20,
+   "view": "notes",
+   "text": "2X GUSSET THICKNESS 8"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 21,
+   "view": "notes",
+   "text": "2X GUSSET LEG X 80"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 22,
+   "view": "notes",
+   "text": "2X GUSSET LEG X 80"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 23,
+   "view": "notes",
+   "text": "2X GUSSET LEG Z 66"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 24,
+   "view": "notes",
+   "text": "2X GUSSET LEG Z 66"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 25,
+   "view": "notes",
+   "text": "FILLET WELD THROAT A6 UPRIGHT, A5 GUSSETS, +1/0 (WELD SYMBOL TO FOLLOW: THE WELD JOINTS ARE NOT IN THE MODEL)"
+  }
+ ],
+ "datums": [
+  {
+   "letter": "A",
+   "kind": "plane",
+   "feature": null,
+   "source": "draft",
+   "note": "no planar face recognised: part bottom assumed"
+  },
+  {
+   "letter": "B",
+   "kind": "plane",
+   "feature": "F010",
+   "source": "draft",
+   "note": "body face -X"
+  },
+  {
+   "letter": "C",
+   "kind": "plane",
+   "feature": null,
+   "source": "draft",
+   "note": "part edge (envelope Y min), assumed"
+  }
  ]
 }
