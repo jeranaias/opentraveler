@@ -1045,7 +1045,7 @@ class Builder:
                 # value (its diagonal, the bolt circle, is derived)
                 self.centermarks.append((view.name, cx, cy, 0.0))
                 if self.o.family != "rotational" and not any(math.hypot(q[0] - cx, q[1] - cy) < 0.02 for q in pos_pts):
-                    pos_pts.append((cx, cy, 0.0, ()))
+                    pos_pts.append((cx, cy, 0.0, ids))  # the pattern centre locates its members
                 return [["ON ", Val(round(side, 1), feature_ids=ids, role="pattern"), " X ",
                          Val(round(side, 1), feature_ids=ids, role="pattern"), " SQUARE"]]
         self.pcd_circles.append((view.name, cx, cy, r))
@@ -1071,7 +1071,7 @@ class Builder:
                 not any(math.hypot(q[0] - cx, q[1] - cy) < 0.02 for q in self.hole_pts.get(view.name, [])
                         if q[3] not in ids):
             if not (self.o.family == "rotational"):
-                pos_pts.append((cx, cy, 0.0, ()))
+                pos_pts.append((cx, cy, 0.0, ids))  # the circle centre locates its members
         return out
 
     def _special_slot_lines(self, ft: Feature) -> list[list] | None:
@@ -1640,6 +1640,8 @@ def bind(anns: list[Ann], chars: list, features=None) -> tuple[list, list[str]]:
                 return False  # an X position is not a Y position of the same value
             if v.role == "pitch" and not pitch:
                 return False  # the pattern's pitch is only ever a pitch
+            if v.role == "pattern" and am and not v.waxis:
+                return False  # a square's side runs both ways: an X pitch gets its own dimension
             if pitch and not c.feature_id and v.role != "pitch":
                 return False  # an unattached pitch (the fins') is the pattern's own value, never an offset
             if not c.feature_id:
