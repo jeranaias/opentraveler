@@ -265,6 +265,19 @@ def test_reviewer_labels_are_engineer_grade(tmp_path, name):
             assert c.minus == 0 and "+" not in lab and "±" not in lab, lab
 
 
+def test_heatsink_locations_from_the_body_datum_face(tmp_path):
+    """Lugs stand out of the heatsink body: locations start at the body face (datum C,
+    x -40) the drawing's ordinates start at, not the lug tip; lug holes are placed by the
+    lug's full round, not by a row from the lug tip."""
+    _, geo, plan = _plan_only("heatsink_block", tmp_path)
+    pocket = next(c for c in plan.characteristics if c.feature_id == "F009" and "position X" in c.description)
+    assert pocket.nominal == 40.0 and "from datum C" in pocket.description, pocket.description
+    assert "from datum C" in (pocket.label or "") and "min face" not in (pocket.label or "")
+    lug = {"F001", "F002", "F003", "F004"}
+    assert not [c for c in plan.characteristics if set(c.feature_ids or [c.feature_id]) & lug
+                and "position X" in c.description], "lug hole X row"
+
+
 def test_quad_motor_pattern_by_pcd_and_angle(tmp_path):
     """The 16 x 19 motor pattern: two opposite pairs round the centre bore, each pair
     by its PCD (the print's 16 and 19 centre distances) and the angle of its first hole,

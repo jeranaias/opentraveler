@@ -975,7 +975,7 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
     return [d]
 
 
-def _one_location_one_row(drafts: list[_Draft], geo: PartGeometry) -> list[_Draft]:
+def _one_location_one_row(drafts: list[_Draft], geo: PartGeometry, drf: _DRF | None = None) -> list[_Draft]:
     """A location the print tolerances (a centre distance, a PCD, a height above the
     base) is that characteristic only: the drafted true position or plus/minus location
     of the same features along that direction is dropped (the engineer's row wins)."""
@@ -996,7 +996,7 @@ def _one_location_one_row(drafts: list[_Draft], geo: PartGeometry) -> list[_Draf
             fs = [feats[i] for i in (d.feature_ids or []) if i in feats and feats[i].location is not None]
             if fs:
                 name = d.description.split(" true position")[0]
-                drafts = drafts + _pm_locations(fs, geo, name, None,
+                drafts = drafts + _pm_locations(fs, geo, name, drf,
                                                 why=f"the print tolerances {r.description} with plus/minus limits")
     for r in req:
         rids = set(r.fids() if hasattr(r, "fids") else r.feature_ids)
@@ -1068,6 +1068,48 @@ def _drf_fixes(drf: _DRF, refs: list[str], b: BasicLocation) -> bool:
     return math.sqrt(_dot(v, v)) < 0.01
 
 
+def _in_lug(f: Feature, geo: PartGeometry, i: int) -> bool:
+    """The hole sits in a full-round lug outside the body along axis i, concentric
+    with the lug's round end (the drawing's lug callout locates it)."""
+    try:
+        from mfgr.drawing.bodyfaces import on_lug
+    except Exception:  # noqa: BLE001
+        return False
+    if not on_lug(f, geo, i):
+        return False
+    p = _xyz(f.location)
+    for g in geo.features:
+        if g.kind == K.step and g.params.get("boss") and g.location is not None:
+            r = max(g.params.get("length") or 0.0, g.params.get("width") or 0.0) / 2
+            q = _xyz(g.location)
+            if r > 0 and all(abs(p[k] - q[k]) <= r + 0.01 for k in range(3) if k != _axis_index(g)):
+                return True
+    return False
+
+
+def _face_ref(geo: PartGeometry, drf: _DRF | None, i: int, x: float) -> tuple[float, str] | None:
+    """(distance, letter) of a coordinate from the body face the drawing measures from
+    on axis i (the body's min face, the face lugs stand out of when there are lugs),
+    when a datum plane of the frame is that face. None otherwise (the part's min face
+    locates it, as before), and for a point outside the body (a hole in a lug)."""
+    if drf is None:
+        return None
+    try:
+        from mfgr.drawing.bodyfaces import body_datums
+    except Exception:  # noqa: BLE001  (the drawing package is optional for a plan)
+        return None
+    lo = body_datums(geo)[0][i]
+    if x < lo - 0.01:
+        return None
+    for d in drf.datums:
+        if d.kind != "plane" or d.direction is None or d.origin is None:
+            continue
+        n = _xyz(d.direction)
+        if abs(abs(n[i]) - 1.0) <= 1e-6 and abs(_xyz(d.origin)[i] - lo) < 0.01:
+            return x - lo, d.letter
+    return None
+
+
 def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | None, why: str | None = None) -> list[_Draft]:
     """Locations as plus/minus dimensions from the part's faces when no final DRF exists
     (a draft frame is never printed as the print's): a pattern once (its PCD or pitches
@@ -1090,6 +1132,14 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
     def loc_row(f: Feature | None, p, i: int, what: str, ids: list[str]) -> None:
         if geo.is_rotational and abs(p[i] - (lo[i] + hi[i]) / 2) < 0.01:
             return  # on the turning axis
+        if f is not None and f.kind in HOLE_KINDS and _in_lug(f, geo, i):
+            return  # a hole in a lug: the lug's full round (its R) places it along the lug
+        ref = _face_ref(geo, drf, i, p[i])
+        if ref is not None:  # from the datum face the drawing's ordinates start at
+            v = _snap(ref[0])
+            out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} from datum {ref[1]}", round(v, 4),
+                              feature_ids=ids, match_kind="location", reasons=[reason]))
+            return
         v = _snap(p[i] - lo[i])
         out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} from the {ax[i]} min face", round(v, 4),
                           feature_ids=ids, match_kind="location", reasons=[reason]))
@@ -1780,7 +1830,7 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
     derived += _general_note_drafts(general)
     drafts = pmi + _overall(geo) + [d for d in derived if not _covered_by_pmi(d, pmi)]
     drafts += _apply_requirements(part.requirements, drafts, _candidates(geo, units), geo)
-    drafts = _one_location_one_row(drafts, geo)
+    drafts = _one_location_one_row(drafts, geo, drf)
     drafts += _note_orientations(part, drafts, drf)
 
     chars: list[Characteristic] = []
@@ -1947,6 +1997,8 @@ def engineer_label(c: Characteristic, datums: list[Datum], geo: PartGeometry) ->
         return f"position {v:g} from {where}"
 
     d = re.sub(r"\bposition ([XYZ]) (-?[\d.]+) from the \1 min face", lambda m: from_face(m).strip(), d)
+    d = re.sub(r"\bposition [XYZ] (-?[\d.]+) from datum ([A-Z])\b",
+               lambda m: f"position {float(m.group(1)):g} from datum {m.group(2)}", d)
     d = re.sub(r"\bpitch ([XYZ]) ([\d.]+)", lambda m: f"pitch {float(m.group(2)):g} ({_DIRECTION[m.group(1)]})", d)
     d = re.sub(r"\bdeg from the [XYZ] axis\b", "deg from the horizontal centre line", d)
     d = d.replace("first of field", "pattern, first hole").replace("field centre", "pattern centre")
