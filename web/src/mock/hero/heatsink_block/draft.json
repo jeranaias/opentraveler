@@ -81,34 +81,34 @@
   "bbox": {
    "min": {
     "x": -52.0,
-    "y": -40.0,
+    "y": -44.0,
     "z": -1.5308084989337498e-16
    },
    "max": {
     "x": 52.0,
-    "y": 40.0,
+    "y": 44.0,
     "z": 40.0
    }
   },
-  "volume_mm3": 126768.80754898002,
-  "surface_area_mm2": 88966.20634626232,
-  "face_count": 97,
+  "volume_mm3": 132026.15272440584,
+  "surface_area_mm2": 90240.29480022237,
+  "face_count": 103,
   "is_rotational": false,
   "is_sheet_metal": false,
   "sheet_thickness_mm": null,
   "stock": "plate",
   "stock_size_mm": [
    110.0,
-   86.0,
+   94.0,
    42.0
   ],
-  "removed_volume_mm3": 270551.19245102,
+  "removed_volume_mm3": 302253.84727559413,
   "features": [
    {
     "id": "F001",
     "kind": "through_hole",
     "face_ids": [
-     74
+     80
     ],
     "params": {
      "diameter": 3.4,
@@ -130,7 +130,7 @@
     "id": "F002",
     "kind": "through_hole",
     "face_ids": [
-     76
+     82
     ],
     "params": {
      "diameter": 3.4,
@@ -152,7 +152,7 @@
     "id": "F003",
     "kind": "through_hole",
     "face_ids": [
-     79
+     85
     ],
     "params": {
      "diameter": 3.4,
@@ -174,7 +174,7 @@
     "id": "F004",
     "kind": "through_hole",
     "face_ids": [
-     89
+     95
     ],
     "params": {
      "diameter": 3.4,
@@ -196,8 +196,8 @@
     "id": "F005",
     "kind": "blind_hole",
     "face_ids": [
-     75,
-     92
+     81,
+     98
     ],
     "params": {
      "diameter": 2.5,
@@ -220,8 +220,8 @@
     "id": "F006",
     "kind": "blind_hole",
     "face_ids": [
-     77,
-     93
+     83,
+     99
     ],
     "params": {
      "diameter": 2.5,
@@ -244,8 +244,8 @@
     "id": "F007",
     "kind": "blind_hole",
     "face_ids": [
-     78,
-     94
+     84,
+     100
     ],
     "params": {
      "diameter": 2.5,
@@ -268,8 +268,8 @@
     "id": "F008",
     "kind": "blind_hole",
     "face_ids": [
-     88,
-     96
+     94,
+     102
     ],
     "params": {
      "diameter": 2.5,
@@ -292,15 +292,15 @@
     "id": "F009",
     "kind": "pocket",
     "face_ids": [
-     80,
-     81,
-     82,
-     83,
-     84,
-     85,
      86,
      87,
-     95
+     88,
+     89,
+     90,
+     91,
+     92,
+     93,
+     101
     ],
     "params": {
      "length": 42.0,
@@ -325,9 +325,9 @@
     "id": "F010",
     "kind": "slot",
     "face_ids": [
-     2,
      3,
-     4
+     4,
+     5
     ],
     "params": {
      "full_radius": 1.0,
@@ -352,9 +352,9 @@
     "id": "F011",
     "kind": "slot",
     "face_ids": [
-     6,
      7,
-     8
+     8,
+     9
     ],
     "params": {
      "full_radius": 1.0,
@@ -379,9 +379,9 @@
     "id": "F012",
     "kind": "slot",
     "face_ids": [
-     10,
      11,
-     12
+     12,
+     13
     ],
     "params": {
      "full_radius": 1.0,
@@ -406,9 +406,9 @@
     "id": "F013",
     "kind": "slot",
     "face_ids": [
-     14,
      15,
-     16
+     16,
+     17
     ],
     "params": {
      "full_radius": 1.0,
@@ -433,9 +433,9 @@
     "id": "F014",
     "kind": "slot",
     "face_ids": [
-     18,
      19,
-     20
+     20,
+     21
     ],
     "params": {
      "full_radius": 1.0,
@@ -460,9 +460,9 @@
     "id": "F015",
     "kind": "slot",
     "face_ids": [
-     22,
      23,
-     24
+     24,
+     25
     ],
     "params": {
      "full_radius": 1.0,
@@ -487,9 +487,9 @@
     "id": "F016",
     "kind": "slot",
     "face_ids": [
-     26,
      27,
-     28
+     28,
+     29
     ],
     "params": {
      "full_radius": 1.0,
@@ -514,9 +514,9 @@
     "id": "F017",
     "kind": "slot",
     "face_ids": [
-     30,
      31,
-     32
+     32,
+     33
     ],
     "params": {
      "full_radius": 1.0,
@@ -541,9 +541,9 @@
     "id": "F018",
     "kind": "slot",
     "face_ids": [
-     34,
      35,
-     36
+     36,
+     37
     ],
     "params": {
      "full_radius": 1.0,
@@ -568,9 +568,9 @@
     "id": "F019",
     "kind": "slot",
     "face_ids": [
-     38,
      39,
-     40
+     40,
+     41
     ],
     "params": {
      "full_radius": 1.0,
@@ -595,9 +595,9 @@
     "id": "F020",
     "kind": "slot",
     "face_ids": [
-     42,
      43,
-     44
+     44,
+     45
     ],
     "params": {
      "full_radius": 1.0,
@@ -622,9 +622,9 @@
     "id": "F021",
     "kind": "slot",
     "face_ids": [
-     46,
      47,
-     48
+     48,
+     49
     ],
     "params": {
      "full_radius": 1.0,
@@ -649,9 +649,9 @@
     "id": "F022",
     "kind": "slot",
     "face_ids": [
-     50,
      51,
-     52
+     52,
+     53
     ],
     "params": {
      "full_radius": 1.0,
@@ -676,13 +676,18 @@
     "id": "F023",
     "kind": "step",
     "face_ids": [
-     58
+     0,
+     56,
+     57,
+     58,
+     71
     ],
     "params": {
-     "boss": 1.0,
-     "thickness": 6.0,
-     "width": 12.0,
-     "length": 12.0
+     "length": 80.0,
+     "width": 2.0,
+     "depth": 32.0,
+     "floor_radius": 2.0,
+     "area": 411.327412
     },
     "axis": {
      "x": 0.0,
@@ -690,9 +695,9 @@
      "z": 1.0
     },
     "location": {
-     "x": -45.397336,
-     "y": 28.0,
-     "z": 6.0
+     "x": 0.0,
+     "y": 43.0,
+     "z": 8.0
     },
     "tolerance": null
    },
@@ -700,13 +705,16 @@
     "id": "F024",
     "kind": "step",
     "face_ids": [
-     61
+     68,
+     69,
+     70
     ],
     "params": {
-     "boss": 1.0,
-     "thickness": 6.0,
-     "width": 12.0,
-     "length": 12.0
+     "length": 80.0,
+     "width": 2.0,
+     "depth": 31.5,
+     "floor_radius": 2.0,
+     "area": 411.327412
     },
     "axis": {
      "x": 0.0,
@@ -714,94 +722,17 @@
      "z": 1.0
     },
     "location": {
-     "x": -45.397336,
-     "y": -28.0,
-     "z": 6.0
+     "x": 0.0,
+     "y": -43.0,
+     "z": 8.0
     },
     "tolerance": null
    },
    {
     "id": "F025",
-    "kind": "step",
-    "face_ids": [
-     90
-    ],
-    "params": {
-     "boss": 1.0,
-     "thickness": 6.0,
-     "width": 12.0,
-     "length": 12.0
-    },
-    "axis": {
-     "x": 0.0,
-     "y": 0.0,
-     "z": 1.0
-    },
-    "location": {
-     "x": 45.397336,
-     "y": 28.0,
-     "z": 6.0
-    },
-    "tolerance": null
-   },
-   {
-    "id": "F026",
-    "kind": "step",
-    "face_ids": [
-     91
-    ],
-    "params": {
-     "boss": 1.0,
-     "thickness": 6.0,
-     "width": 12.0,
-     "length": 12.0
-    },
-    "axis": {
-     "x": 0.0,
-     "y": 0.0,
-     "z": 1.0
-    },
-    "location": {
-     "x": 45.397336,
-     "y": -28.0,
-     "z": 6.0
-    },
-    "tolerance": null
-   },
-   {
-    "id": "F027",
     "kind": "chamfer",
     "face_ids": [
-     54
-    ],
-    "params": {
-     "width": 0.5,
-     "length": 80.0,
-     "angle": 45.0,
-     "leg_a": 0.5,
-     "leg_b": 0.5,
-     "face_width": 0.707107,
-     "nx": 0.0,
-     "ny": 0.707107,
-     "nz": 0.707107
-    },
-    "axis": {
-     "x": 0.0,
-     "y": 0.707107,
-     "z": 0.707107
-    },
-    "location": {
-     "x": 0.0,
-     "y": 39.75,
-     "z": 39.75
-    },
-    "tolerance": null
-   },
-   {
-    "id": "F028",
-    "kind": "chamfer",
-    "face_ids": [
-     64
+     1
     ],
     "params": {
      "width": 0.5,
@@ -827,10 +758,66 @@
     "tolerance": null
    },
    {
-    "id": "F029",
+    "id": "F026",
+    "kind": "chamfer",
+    "face_ids": [
+     55
+    ],
+    "params": {
+     "width": 0.5,
+     "length": 80.0,
+     "angle": 45.0,
+     "leg_a": 0.5,
+     "leg_b": 0.5,
+     "face_width": 0.707107,
+     "nx": 0.0,
+     "ny": 0.707107,
+     "nz": 0.707107
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.707107,
+     "z": 0.707107
+    },
+    "location": {
+     "x": 0.0,
+     "y": 39.75,
+     "z": 39.75
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F027",
     "kind": "fillet",
     "face_ids": [
-     66
+     73
+    ],
+    "params": {
+     "radius": 6.0,
+     "angle": 180.0,
+     "length": 6.0,
+     "concave": 0.0,
+     "nx": 1.0,
+     "ny": 0.0,
+     "nz": 0.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": 49.819719,
+     "y": -28.0,
+     "z": 3.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F028",
+    "kind": "fillet",
+    "face_ids": [
+     74
     ],
     "params": {
      "radius": 6.0,
@@ -849,6 +836,33 @@
     "location": {
      "x": -49.819719,
      "y": -28.0,
+     "z": 3.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F029",
+    "kind": "fillet",
+    "face_ids": [
+     77
+    ],
+    "params": {
+     "radius": 6.0,
+     "angle": 180.0,
+     "length": 6.0,
+     "concave": 0.0,
+     "nx": 1.0,
+     "ny": 0.0,
+     "nz": 0.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": 49.819719,
+     "y": 28.0,
      "z": 3.0
     },
     "tolerance": null
@@ -857,34 +871,7 @@
     "id": "F030",
     "kind": "fillet",
     "face_ids": [
-     68
-    ],
-    "params": {
-     "radius": 6.0,
-     "angle": 180.0,
-     "length": 6.0,
-     "concave": 0.0,
-     "nx": 1.0,
-     "ny": 0.0,
-     "nz": 0.0
-    },
-    "axis": {
-     "x": 0.0,
-     "y": 0.0,
-     "z": 1.0
-    },
-    "location": {
-     "x": 49.819719,
-     "y": -28.0,
-     "z": 3.0
-    },
-    "tolerance": null
-   },
-   {
-    "id": "F031",
-    "kind": "fillet",
-    "face_ids": [
-     70
+     78
     ],
     "params": {
      "radius": 6.0,
@@ -908,59 +895,30 @@
     "tolerance": null
    },
    {
-    "id": "F032",
-    "kind": "fillet",
-    "face_ids": [
-     72
-    ],
-    "params": {
-     "radius": 6.0,
-     "angle": 180.0,
-     "length": 6.0,
-     "concave": 0.0,
-     "nx": 1.0,
-     "ny": 0.0,
-     "nz": 0.0
-    },
-    "axis": {
-     "x": 0.0,
-     "y": 0.0,
-     "z": 1.0
-    },
-    "location": {
-     "x": 49.819719,
-     "y": 28.0,
-     "z": 3.0
-    },
-    "tolerance": null
-   },
-   {
-    "id": "F033",
+    "id": "F031",
     "kind": "outer_profile",
     "face_ids": [
-     0,
-     55,
-     57,
-     62,
-     63,
-     65,
+     59,
+     61,
+     66,
      67,
-     73
+     72,
+     79
     ],
     "params": {
      "length": 104.0,
-     "width": 80.0,
+     "width": 88.0,
      "height": 40.0,
-     "perimeter": 419.398224,
-     "clamp_flats": 1.0,
+     "perimeter": 259.398224,
+     "clamp_flats": 0.0,
      "flat_minx": -40.0,
-     "flat_minx_area": 1414.068591,
+     "flat_minx_area": 1479.785406,
      "flat_maxy": 40.0,
-     "flat_maxy_area": 3160.0,
+     "flat_maxy_area": 2360.0,
      "flat_miny": -40.0,
-     "flat_miny_area": 3160.0,
+     "flat_miny_area": 2360.0,
      "flat_maxx": 40.0,
-     "flat_maxx_area": 1414.068591
+     "flat_maxx_area": 1479.785406
     },
     "axis": {
      "x": 0.0,
@@ -975,10 +933,10 @@
     "tolerance": null
    },
    {
-    "id": "F034",
+    "id": "F032",
     "kind": "planar_face",
     "face_ids": [
-     1
+     2
     ],
     "params": {
      "area": 120.0
@@ -996,10 +954,10 @@
     "tolerance": null
    },
    {
-    "id": "F035",
+    "id": "F033",
     "kind": "planar_face",
     "face_ids": [
-     5
+     6
     ],
     "params": {
      "area": 160.0
@@ -1017,10 +975,10 @@
     "tolerance": null
    },
    {
-    "id": "F036",
+    "id": "F034",
     "kind": "planar_face",
     "face_ids": [
-     9
+     10
     ],
     "params": {
      "area": 160.0
@@ -1038,10 +996,10 @@
     "tolerance": null
    },
    {
-    "id": "F037",
+    "id": "F035",
     "kind": "planar_face",
     "face_ids": [
-     13
+     14
     ],
     "params": {
      "area": 160.0
@@ -1059,10 +1017,10 @@
     "tolerance": null
    },
    {
-    "id": "F038",
+    "id": "F036",
     "kind": "planar_face",
     "face_ids": [
-     17
+     18
     ],
     "params": {
      "area": 160.0
@@ -1080,10 +1038,10 @@
     "tolerance": null
    },
    {
-    "id": "F039",
+    "id": "F037",
     "kind": "planar_face",
     "face_ids": [
-     21
+     22
     ],
     "params": {
      "area": 160.0
@@ -1101,10 +1059,10 @@
     "tolerance": null
    },
    {
-    "id": "F040",
+    "id": "F038",
     "kind": "planar_face",
     "face_ids": [
-     25
+     26
     ],
     "params": {
      "area": 160.0
@@ -1122,10 +1080,10 @@
     "tolerance": null
    },
    {
-    "id": "F041",
+    "id": "F039",
     "kind": "planar_face",
     "face_ids": [
-     29
+     30
     ],
     "params": {
      "area": 160.0
@@ -1143,10 +1101,10 @@
     "tolerance": null
    },
    {
-    "id": "F042",
+    "id": "F040",
     "kind": "planar_face",
     "face_ids": [
-     33
+     34
     ],
     "params": {
      "area": 160.0
@@ -1164,10 +1122,10 @@
     "tolerance": null
    },
    {
-    "id": "F043",
+    "id": "F041",
     "kind": "planar_face",
     "face_ids": [
-     37
+     38
     ],
     "params": {
      "area": 160.0
@@ -1185,10 +1143,10 @@
     "tolerance": null
    },
    {
-    "id": "F044",
+    "id": "F042",
     "kind": "planar_face",
     "face_ids": [
-     41
+     42
     ],
     "params": {
      "area": 160.0
@@ -1206,10 +1164,10 @@
     "tolerance": null
    },
    {
-    "id": "F045",
+    "id": "F043",
     "kind": "planar_face",
     "face_ids": [
-     45
+     46
     ],
     "params": {
      "area": 160.0
@@ -1227,10 +1185,10 @@
     "tolerance": null
    },
    {
-    "id": "F046",
+    "id": "F044",
     "kind": "planar_face",
     "face_ids": [
-     49
+     50
     ],
     "params": {
      "area": 160.0
@@ -1248,10 +1206,10 @@
     "tolerance": null
    },
    {
-    "id": "F047",
+    "id": "F045",
     "kind": "planar_face",
     "face_ids": [
-     53
+     54
     ],
     "params": {
      "area": 120.0
@@ -1269,13 +1227,13 @@
     "tolerance": null
    },
    {
-    "id": "F048",
+    "id": "F046",
     "kind": "planar_face",
     "face_ids": [
-     56
+     60
     ],
     "params": {
-     "area": 5605.968572
+     "area": 6245.968572
     },
     "axis": {
      "x": 0.0,
@@ -1305,36 +1263,36 @@
     "seq": 10,
     "work_center_id": "SAW-01",
     "process_id": "PRC-SAW",
-    "description": "Saw cut plate stock 110 x 86 x 42",
-    "setup_min": 9.74,
-    "run_min_per_part": 1.0,
-    "machine_min_per_part": 1.502,
+    "description": "Saw cut plate stock 110 x 94 x 42",
+    "setup_min": 9.79,
+    "run_min_per_part": 1.005,
+    "machine_min_per_part": 1.557,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.668,
+     "score": 0.67,
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 1.2013,
+      "physics_run": 1.2387,
       "history_rows_run": 289.0,
-      "physics_cal_run": 1.6451,
-      "model_run": 1.502,
-      "p10_run": 1.3566,
-      "p90_run": 1.6631,
-      "nearest_run": 1.4459,
-      "nearest_dist_run": 0.871,
+      "physics_cal_run": 1.6962,
+      "model_run": 1.5567,
+      "p10_run": 1.4059,
+      "p90_run": 1.7236,
+      "nearest_run": 1.4908,
+      "nearest_dist_run": 0.8567,
       "wc_ratio_run": 1.3694,
       "physics_setup": 10.0,
       "history_rows_setup": 289.0,
       "physics_cal_setup": 9.9516,
-      "model_setup": 9.7391,
-      "p10_setup": 8.2725,
-      "p90_setup": 11.4656,
-      "nearest_setup": 9.4214,
-      "nearest_dist_setup": 0.871,
+      "model_setup": 9.787,
+      "p10_setup": 8.3132,
+      "p90_setup": 11.522,
+      "nearest_setup": 9.419,
+      "nearest_dist_setup": 0.8567,
       "wc_ratio_setup": 0.9952,
-      "physics_cut": 0.4013,
+      "physics_cut": 0.4387,
       "physics_handling": 0.8
      }
     }
@@ -1344,9 +1302,9 @@
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
     "description": "Mill op 1, vise: +Z side, face, profile",
-    "setup_min": 88.89,
-    "run_min_per_part": 2.018,
-    "machine_min_per_part": 245.759,
+    "setup_min": 89.01,
+    "run_min_per_part": 2.04,
+    "machine_min_per_part": 248.624,
     "feature_ids": [
      "F001",
      "F002",
@@ -1367,8 +1325,8 @@
      "F022",
      "F023",
      "F024",
-     "F025",
-     "F026",
+     "F031",
+     "F032",
      "F033",
      "F034",
      "F035",
@@ -1382,22 +1340,19 @@
      "F043",
      "F044",
      "F045",
-     "F046",
-     "F047",
+     "F025",
+     "F026",
      "F027",
      "F028",
      "F029",
-     "F030",
-     "F031",
-     "F032"
+     "F030"
     ],
     "inspection_characteristic_ids": [
-     "C005",
      "C006",
      "C007",
      "C008",
-     "C020",
-     "C021",
+     "C009",
+     "C010",
      "C022",
      "C023",
      "C024",
@@ -1405,47 +1360,51 @@
      "C026",
      "C027",
      "C028",
-     "C029"
+     "C029",
+     "C030",
+     "C031",
+     "C032",
+     "C033"
     ],
     "confidence": {
-     "score": 0.458,
+     "score": 0.463,
      "ready": false,
      "reasons": [
       "no similar past part at this work center (distance 1.6) (run)",
       "no similar past part at this work center (distance 1.6) (setup)"
      ],
      "estimates": {
-      "physics_run": 182.6303,
+      "physics_run": 182.8528,
       "history_rows_run": 506.0,
-      "physics_cal_run": 263.1624,
-      "model_run": 245.7586,
-      "p10_run": 221.963,
-      "p90_run": 272.1052,
-      "nearest_run": 293.5656,
-      "nearest_dist_run": 1.625,
+      "physics_cal_run": 263.483,
+      "model_run": 248.6238,
+      "p10_run": 224.5508,
+      "p90_run": 275.2775,
+      "nearest_run": 293.9027,
+      "nearest_dist_run": 1.6123,
       "wc_ratio_run": 1.441,
       "physics_setup": 67.0,
       "history_rows_setup": 506.0,
       "physics_cal_setup": 86.8178,
-      "model_setup": 88.8907,
-      "p10_setup": 75.5049,
-      "p90_setup": 104.6496,
-      "nearest_setup": 96.0086,
-      "nearest_dist_setup": 1.625,
+      "model_setup": 89.0053,
+      "p10_setup": 75.6023,
+      "p90_setup": 104.7845,
+      "nearest_setup": 96.0007,
+      "nearest_dist_setup": 1.6123,
       "wc_ratio_setup": 1.2958,
-      "physics_positioning": 1.26,
+      "physics_positioning": 1.2,
       "physics_spot_drill": 0.2,
       "physics_drill": 0.0493,
       "physics_slot_rough": 144.1104,
       "physics_slot_finish": 30.8329,
-      "physics_step_rough": 0.4451,
-      "physics_step_finish": 0.2598,
+      "physics_step_rough": 0.2309,
+      "physics_step_finish": 0.6353,
       "physics_chamfer": 0.2404,
       "physics_fillet": 0.2887,
       "physics_profile": 0.255,
       "physics_face_mill": 0.051,
-      "physics_bulk_rough": 2.4813,
-      "physics_bulk_finish": 0.1965,
+      "physics_bulk_rough": 2.5828,
+      "physics_bulk_finish": 0.2162,
       "physics_tool_change": 0.96
      }
     }
@@ -1454,25 +1413,24 @@
     "seq": 30,
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
-    "description": "Mill op 2 (flip), vise: -Z side, face to thickness, back features",
-    "setup_min": 83.11,
-    "run_min_per_part": 1.619,
-    "machine_min_per_part": 4.017,
+    "description": "Mill op 2 (flip), soft jaws: -Z side, face to thickness, back features",
+    "setup_min": 114.11,
+    "run_min_per_part": 1.672,
+    "machine_min_per_part": 4.185,
     "feature_ids": [
      "F005",
      "F006",
      "F007",
      "F008",
      "F009",
-     "F048"
+     "F046"
     ],
     "inspection_characteristic_ids": [
      "C001",
      "C002",
      "C003",
      "C004",
-     "C009",
-     "C010",
+     "C005",
      "C011",
      "C012",
      "C013",
@@ -1482,40 +1440,43 @@
      "C017",
      "C018",
      "C019",
-     "C030",
-     "C031",
-     "C032"
+     "C020",
+     "C021",
+     "C034",
+     "C035"
     ],
     "confidence": {
-     "score": 0.646,
-     "ready": true,
-     "reasons": [],
+     "score": 0.3,
+     "ready": false,
+     "reasons": [
+      "op 2 holds the part on its machined profile (no parallel flats): soft jaws or a pin fixture through the bores assumed; confirm workholding"
+     ],
      "estimates": {
-      "physics_run": 2.9696,
+      "physics_run": 3.0044,
       "history_rows_run": 506.0,
-      "physics_cal_run": 4.2791,
-      "model_run": 4.0173,
-      "p10_run": 3.6283,
-      "p90_run": 4.4479,
-      "nearest_run": 3.8505,
-      "nearest_dist_run": 1.0606,
+      "physics_cal_run": 4.3292,
+      "model_run": 4.1852,
+      "p10_run": 3.78,
+      "p90_run": 4.6339,
+      "nearest_run": 4.6379,
+      "nearest_dist_run": 1.2534,
       "wc_ratio_run": 1.441,
-      "physics_setup": 61.0,
+      "physics_setup": 81.0,
       "history_rows_setup": 506.0,
-      "physics_cal_setup": 79.043,
-      "model_setup": 83.1145,
-      "p10_setup": 70.5985,
-      "p90_setup": 97.8493,
-      "nearest_setup": 79.5314,
-      "nearest_dist_setup": 1.0606,
+      "physics_cal_setup": 104.9588,
+      "model_setup": 114.1074,
+      "p10_setup": 96.9243,
+      "p90_setup": 134.3368,
+      "nearest_setup": 107.9979,
+      "nearest_dist_setup": 1.2534,
       "wc_ratio_setup": 1.2958,
       "physics_positioning": 0.18,
       "physics_spot_drill": 0.2,
       "physics_drill": 0.0583,
       "physics_pocket_rough": 0.7012,
       "physics_pocket_finish": 0.0212,
-      "physics_face_mill": 0.1324,
-      "physics_back_face": 0.1965,
+      "physics_face_mill": 0.1475,
+      "physics_back_face": 0.2162,
       "physics_tool_change": 0.48
      }
     }
@@ -1525,35 +1486,35 @@
     "work_center_id": "DEBURR-01",
     "process_id": "PRC-DEBURR",
     "description": "Deburr all edges",
-    "setup_min": 2.99,
-    "run_min_per_part": 3.116,
+    "setup_min": 2.98,
+    "run_min_per_part": 3.158,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.675,
+     "score": 0.674,
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 1.9704,
+      "physics_run": 1.9864,
       "history_rows_run": 400.0,
-      "physics_cal_run": 3.3982,
-      "model_run": 3.1159,
-      "p10_run": 2.8142,
-      "p90_run": 3.4499,
-      "nearest_run": 3.1992,
-      "nearest_dist_run": 0.7601,
+      "physics_cal_run": 3.4258,
+      "model_run": 3.1577,
+      "p10_run": 2.852,
+      "p90_run": 3.4962,
+      "nearest_run": 3.2247,
+      "nearest_dist_run": 0.7445,
       "wc_ratio_run": 1.7246,
       "physics_setup": 3.0,
       "history_rows_setup": 400.0,
       "physics_cal_setup": 3.0161,
-      "model_setup": 2.9853,
-      "p10_setup": 2.5358,
-      "p90_setup": 3.5146,
-      "nearest_setup": 2.5315,
-      "nearest_dist_setup": 0.7601,
+      "model_setup": 2.9836,
+      "p10_setup": 2.5343,
+      "p90_setup": 3.5125,
+      "nearest_setup": 2.5301,
+      "nearest_dist_setup": 0.7445,
       "wc_ratio_setup": 1.0054,
-      "physics_edges": 1.6704
+      "physics_edges": 1.6864
      }
     }
    },
@@ -1562,8 +1523,8 @@
     "work_center_id": "FINISH-01",
     "process_id": "PRC-WASH",
     "description": "Wash and dry",
-    "setup_min": 9.74,
-    "run_min_per_part": 0.823,
+    "setup_min": 9.79,
+    "run_min_per_part": 0.826,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
@@ -1572,25 +1533,25 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 0.7779,
+      "physics_run": 0.7805,
       "history_rows_run": 400.0,
-      "physics_cal_run": 0.8904,
-      "model_run": 0.8231,
-      "p10_run": 0.7434,
-      "p90_run": 0.9113,
-      "nearest_run": 0.9031,
-      "nearest_dist_run": 0.7565,
+      "physics_cal_run": 0.8933,
+      "model_run": 0.8262,
+      "p10_run": 0.7462,
+      "p90_run": 0.9148,
+      "nearest_run": 0.9065,
+      "nearest_dist_run": 0.7408,
       "wc_ratio_run": 1.1445,
       "physics_setup": 10.0,
       "history_rows_setup": 400.0,
       "physics_cal_setup": 10.0319,
-      "model_setup": 9.7386,
-      "p10_setup": 8.2721,
-      "p90_setup": 11.4651,
-      "nearest_setup": 9.8604,
-      "nearest_dist_setup": 0.7565,
+      "model_setup": 9.7865,
+      "p10_setup": 8.3128,
+      "p90_setup": 11.5215,
+      "nearest_setup": 9.8555,
+      "nearest_dist_setup": 0.7408,
       "wc_ratio_setup": 1.0032,
-      "physics_wash": 0.7779
+      "physics_wash": 0.7805
      }
     }
    },
@@ -1618,36 +1579,36 @@
     "work_center_id": "INSP-01",
     "process_id": "PRC-INSP",
     "description": "Final inspection",
-    "setup_min": 42.28,
-    "run_min_per_part": 10.314,
+    "setup_min": 41.26,
+    "run_min_per_part": 10.006,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.598,
+     "score": 0.613,
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 8.15,
+      "physics_run": 7.85,
       "history_rows_run": 593.0,
-      "physics_cal_run": 11.1055,
-      "model_run": 10.3143,
-      "p10_run": 9.3156,
-      "p90_run": 11.4201,
-      "nearest_run": 11.5073,
-      "nearest_dist_run": 1.2062,
+      "physics_cal_run": 10.6967,
+      "model_run": 10.0059,
+      "p10_run": 9.0371,
+      "p90_run": 11.0786,
+      "nearest_run": 11.0842,
+      "nearest_dist_run": 1.1616,
       "wc_ratio_run": 1.3626,
-      "physics_setup": 35.5,
+      "physics_setup": 34.5,
       "history_rows_setup": 593.0,
-      "physics_cal_setup": 40.6895,
-      "model_setup": 42.2796,
-      "p10_setup": 35.9128,
-      "p90_setup": 49.775,
-      "nearest_setup": 41.6905,
-      "nearest_dist_setup": 1.2062,
+      "physics_cal_setup": 39.5433,
+      "model_setup": 41.261,
+      "p10_setup": 35.0477,
+      "p90_setup": 48.576,
+      "nearest_setup": 40.5138,
+      "nearest_dist_setup": 1.1616,
       "wc_ratio_setup": 1.1462,
       "physics_visual": 0.5,
-      "physics_sample_checks": 7.65
+      "physics_sample_checks": 7.35
      }
     }
    },
@@ -1656,8 +1617,8 @@
     "work_center_id": "PACK-01",
     "process_id": "PRC-PACK",
     "description": "Pack",
-    "setup_min": 4.79,
-    "run_min_per_part": 0.736,
+    "setup_min": 4.84,
+    "run_min_per_part": 0.74,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
@@ -1666,25 +1627,25 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 0.5507,
+      "physics_run": 0.5538,
       "history_rows_run": 400.0,
-      "physics_cal_run": 0.8132,
-      "model_run": 0.7358,
-      "p10_run": 0.6646,
-      "p90_run": 0.8147,
-      "nearest_run": 0.7941,
-      "nearest_dist_run": 0.7524,
+      "physics_cal_run": 0.8177,
+      "model_run": 0.7404,
+      "p10_run": 0.6687,
+      "p90_run": 0.8198,
+      "nearest_run": 0.7984,
+      "nearest_dist_run": 0.7359,
       "wc_ratio_run": 1.4765,
       "physics_setup": 5.0,
       "history_rows_setup": 400.0,
       "physics_cal_setup": 4.9975,
-      "model_setup": 4.7871,
-      "p10_setup": 4.0662,
-      "p90_setup": 5.6358,
+      "model_setup": 4.84,
+      "p10_setup": 4.1112,
+      "p90_setup": 5.698,
       "nearest_setup": 5.3609,
-      "nearest_dist_setup": 0.7524,
+      "nearest_dist_setup": 0.7359,
       "wc_ratio_setup": 0.9995,
-      "physics_pack": 0.5507
+      "physics_pack": 0.5538
      }
     }
    }
@@ -1736,8 +1697,8 @@
    {
     "id": "C002",
     "feature_id": null,
-    "description": "Overall size Y 80.00",
-    "nominal": 80.0,
+    "description": "Overall size Y 88.00",
+    "nominal": 88.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -1766,7 +1727,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Overall size Y 80"
+    "label": "Overall size Y 88"
    },
    {
     "id": "C003",
@@ -1840,6 +1801,41 @@
    },
    {
     "id": "C005",
+    "feature_id": null,
+    "description": "Body size Y 80.00 (between body faces)",
+    "nominal": 80.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 30,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [],
+    "source": "general",
+    "count": null,
+    "kind": "outside_size",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Body size Y 80 (between body faces)"
+   },
+   {
+    "id": "C006",
     "feature_id": "F001",
     "description": "F001..F004 4X hole dia 3.40",
     "nominal": 3.4,
@@ -1879,7 +1875,7 @@
     "label": "4X hole dia 3.4"
    },
    {
-    "id": "C006",
+    "id": "C007",
     "feature_id": "F001",
     "description": "F001..F004 4X through hole pitch X 92",
     "nominal": 92.0,
@@ -1919,7 +1915,7 @@
     "label": "4X through hole pitch 92 (left to right)"
    },
    {
-    "id": "C007",
+    "id": "C008",
     "feature_id": "F001",
     "description": "F001..F004 4X through hole pitch Y 56",
     "nominal": 56.0,
@@ -1959,10 +1955,50 @@
     "label": "4X through hole pitch 56 (front to back)"
    },
    {
-    "id": "C008",
+    "id": "C009",
     "feature_id": "F001",
-    "description": "F001..F004 4X through hole first of field position Y 12.00 from datum B",
-    "nominal": 12.0,
+    "description": "F001..F004 4X through hole first of field position X 6.00 from the X min face",
+    "nominal": 6.0,
+    "plus": 0.1,
+    "minus": 0.1,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.2
+     }
+    },
+    "feature_ids": [
+     "F001",
+     "F002",
+     "F003",
+     "F004"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "4X through hole pattern, first hole position 6 from the left end face"
+   },
+   {
+    "id": "C010",
+    "feature_id": "F001",
+    "description": "F001..F004 4X through hole first of field position Y 16.00 from the Y min face",
+    "nominal": 16.0,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -1996,10 +2032,10 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "4X through hole pattern, first hole position 12 from datum B"
+    "label": "4X through hole pattern, first hole position 16 from the front face"
    },
    {
-    "id": "C009",
+    "id": "C011",
     "feature_id": "F005",
     "description": "F005..F008 4X thread M3x0.5-6H depth 4.5",
     "nominal": 3.0,
@@ -2039,7 +2075,7 @@
     "label": "4X thread M3x0.5-6H depth 4.5"
    },
    {
-    "id": "C010",
+    "id": "C012",
     "feature_id": "F005",
     "description": "F005..F008 4X hole depth",
     "nominal": 6.0,
@@ -2079,7 +2115,7 @@
     "label": "4X hole depth 6"
    },
    {
-    "id": "C011",
+    "id": "C013",
     "feature_id": "F005",
     "description": "F005..F008 4X blind hole pitch X 54 [Device hole pattern]",
     "nominal": 54.0,
@@ -2119,7 +2155,7 @@
     "label": "4X blind hole pitch 54 (left to right) [Device hole pattern]"
    },
    {
-    "id": "C012",
+    "id": "C014",
     "feature_id": "F005",
     "description": "F005..F008 4X blind hole pitch Y 40",
     "nominal": 40.0,
@@ -2159,87 +2195,87 @@
     "label": "4X blind hole pitch 40 (front to back)"
    },
    {
-    "id": "C013",
-    "feature_id": "F005",
-    "description": "F005..F008 4X blind hole first of field position X 13.00 from datum C",
-    "nominal": 13.0,
-    "plus": 0.15,
-    "minus": 0.15,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 30,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.3
-     }
-    },
-    "feature_ids": [
-     "F005",
-     "F006",
-     "F007",
-     "F008"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "4X blind hole pattern, first hole position 13 from datum C"
-   },
-   {
-    "id": "C014",
-    "feature_id": "F005",
-    "description": "F005..F008 4X blind hole first of field position Y 20.00 from datum B",
-    "nominal": 20.0,
-    "plus": 0.15,
-    "minus": 0.15,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 30,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.3
-     }
-    },
-    "feature_ids": [
-     "F005",
-     "F006",
-     "F007",
-     "F008"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "4X blind hole pattern, first hole position 20 from datum B"
-   },
-   {
     "id": "C015",
+    "feature_id": "F005",
+    "description": "F005..F008 4X blind hole first of field position X 25.00 from the X min face",
+    "nominal": 25.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 30,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [
+     "F005",
+     "F006",
+     "F007",
+     "F008"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "4X blind hole pattern, first hole position 25 from the left end face"
+   },
+   {
+    "id": "C016",
+    "feature_id": "F005",
+    "description": "F005..F008 4X blind hole first of field position Y 24.00 from the Y min face",
+    "nominal": 24.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 30,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [
+     "F005",
+     "F006",
+     "F007",
+     "F008"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "4X blind hole pattern, first hole position 24 from the front face"
+   },
+   {
+    "id": "C017",
     "feature_id": "F009",
     "description": "F009 pocket width",
     "nominal": 30.0,
@@ -2276,7 +2312,7 @@
     "label": "Pocket width 30"
    },
    {
-    "id": "C016",
+    "id": "C018",
     "feature_id": "F009",
     "description": "F009 pocket length",
     "nominal": 42.0,
@@ -2313,7 +2349,7 @@
     "label": "Pocket length 42"
    },
    {
-    "id": "C017",
+    "id": "C019",
     "feature_id": "F009",
     "description": "F009 pocket depth [Die pad pocket depth]",
     "nominal": 0.5,
@@ -2350,81 +2386,81 @@
     "label": "Pocket depth [Die pad pocket depth] 0.5"
    },
    {
-    "id": "C018",
-    "feature_id": "F009",
-    "description": "F009 pocket position X 40.00 from datum C",
-    "nominal": 40.0,
-    "plus": 0.25,
-    "minus": 0.25,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 30,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.5
-     }
-    },
-    "feature_ids": [
-     "F009"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "Pocket position 40 from datum C"
-   },
-   {
-    "id": "C019",
-    "feature_id": "F009",
-    "description": "F009 pocket position Y 40.00 from datum B",
-    "nominal": 40.0,
-    "plus": 0.25,
-    "minus": 0.25,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 30,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.5
-     }
-    },
-    "feature_ids": [
-     "F009"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "Pocket position 40 from datum B"
-   },
-   {
     "id": "C020",
+    "feature_id": "F009",
+    "description": "F009 pocket position X 52.00 from the X min face",
+    "nominal": 52.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 30,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F009"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Pocket position 52 from the left end face"
+   },
+   {
+    "id": "C021",
+    "feature_id": "F009",
+    "description": "F009 pocket position Y 44.00 from the Y min face",
+    "nominal": 44.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 30,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F009"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Pocket position 44 from the front face"
+   },
+   {
+    "id": "C022",
     "feature_id": "F010",
     "description": "F010..F022 13X slot width",
     "nominal": 4.0,
@@ -2473,7 +2509,7 @@
     "label": "13X slot width 4"
    },
    {
-    "id": "C021",
+    "id": "C023",
     "feature_id": "F010",
     "description": "F010..F022 13X slot length",
     "nominal": 80.0,
@@ -2522,7 +2558,7 @@
     "label": "13X slot length 80"
    },
    {
-    "id": "C022",
+    "id": "C024",
     "feature_id": "F010",
     "description": "F010..F022 13X slot depth",
     "nominal": 32.0,
@@ -2571,7 +2607,7 @@
     "label": "13X slot depth 32"
    },
    {
-    "id": "C023",
+    "id": "C025",
     "feature_id": "F010",
     "description": "F010..F022 13X slot pitch Y 6",
     "nominal": 6.0,
@@ -2620,10 +2656,10 @@
     "label": "13X slot pitch 6 (front to back)"
    },
    {
-    "id": "C024",
+    "id": "C026",
     "feature_id": "F010",
-    "description": "F010..F022 13X slot first of field position X 40.00 from datum C",
-    "nominal": 40.0,
+    "description": "F010..F022 13X slot first of field position X 52.00 from the X min face",
+    "nominal": 52.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -2666,15 +2702,15 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "13X slot pattern, first hole position 40 from datum C"
+    "label": "13X slot pattern, first hole position 52 from the left end face"
    },
    {
-    "id": "C025",
+    "id": "C027",
     "feature_id": "F010",
-    "description": "F010..F022 13X slot first of field position Y 4.00 from datum B",
-    "nominal": 4.0,
-    "plus": 0.1,
-    "minus": 0.1,
+    "description": "F010..F022 13X slot first of field position Y 8.00 from the Y min face",
+    "nominal": 8.0,
+    "plus": 0.15,
+    "minus": 0.15,
     "unit": "mm",
     "gauge": "caliper",
     "sampling": {
@@ -2689,7 +2725,7 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.2
+      "band": 0.3
      }
     },
     "feature_ids": [
@@ -2715,13 +2751,50 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "13X slot pattern, first hole position 4 from datum B"
+    "label": "13X slot pattern, first hole position 8 from the front face"
    },
    {
-    "id": "C026",
+    "id": "C028",
     "feature_id": "F023",
-    "description": "F023..F026 4X lug thickness 6",
-    "nominal": 6.0,
+    "description": "F023 step height",
+    "nominal": 32.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F023"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "height",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Step height 32"
+   },
+   {
+    "id": "C029",
+    "feature_id": "F023",
+    "description": "F023 step width [Fin thickness]",
+    "nominal": 2.0,
     "plus": 0.1,
     "minus": 0.1,
     "unit": "mm",
@@ -2742,28 +2815,25 @@
      }
     },
     "feature_ids": [
-     "F023",
-     "F024",
-     "F025",
-     "F026"
+     "F023"
     ],
-    "source": "general",
-    "count": 4,
+    "source": "engineer",
+    "count": null,
     "kind": "height",
     "zone": null,
     "datum_refs": [],
     "basic": [],
-    "requirement": null,
+    "requirement": "Fin thickness",
     "pattern": null,
-    "label": "4X lug thickness 6"
+    "label": "Step width [Fin thickness] 2"
    },
    {
-    "id": "C027",
-    "feature_id": "F023",
-    "description": "F023..F026 4X lug width 12",
-    "nominal": 12.0,
-    "plus": 0.15,
-    "minus": 0.15,
+    "id": "C030",
+    "feature_id": "F024",
+    "description": "F024 step height",
+    "nominal": 31.5,
+    "plus": 0.25,
+    "minus": 0.25,
     "unit": "mm",
     "gauge": "caliper",
     "sampling": {
@@ -2778,28 +2848,62 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.3
+      "band": 0.5
      }
     },
     "feature_ids": [
-     "F023",
-     "F024",
-     "F025",
-     "F026"
+     "F024"
     ],
     "source": "general",
-    "count": 4,
-    "kind": "outside_size",
+    "count": null,
+    "kind": "height",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "4X lug width 12"
+    "label": "Step height 31.5"
    },
    {
-    "id": "C028",
-    "feature_id": "F027",
+    "id": "C031",
+    "feature_id": "F024",
+    "description": "F024 step width",
+    "nominal": 2.0,
+    "plus": 0.1,
+    "minus": 0.1,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.2
+     }
+    },
+    "feature_ids": [
+     "F024"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "height",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Step width 2"
+   },
+   {
+    "id": "C032",
+    "feature_id": "F025",
     "description": "2X chamfers untoleranced, per general note (0.5)",
     "nominal": 0.5,
     "plus": 0.2,
@@ -2822,8 +2926,8 @@
      }
     },
     "feature_ids": [
-     "F027",
-     "F028"
+     "F025",
+     "F026"
     ],
     "source": "general",
     "count": 2,
@@ -2836,8 +2940,8 @@
     "label": "2X chamfers untoleranced, per general note (0.5)"
    },
    {
-    "id": "C029",
-    "feature_id": "F029",
+    "id": "C033",
+    "feature_id": "F027",
     "description": "4X fillets / radii untoleranced, per general note (6)",
     "nominal": 6.0,
     "plus": 0.5,
@@ -2860,10 +2964,10 @@
      }
     },
     "feature_ids": [
+     "F027",
+     "F028",
      "F029",
-     "F030",
-     "F031",
-     "F032"
+     "F030"
     ],
     "source": "general",
     "count": 4,
@@ -2876,7 +2980,7 @@
     "label": "4X fillets / radii untoleranced, per general note (6)"
    },
    {
-    "id": "C030",
+    "id": "C034",
     "feature_id": null,
     "description": "Device face flatness flatness 0.05 over pad 0.05",
     "nominal": 0.0,
@@ -2913,44 +3017,7 @@
     "label": "Flatness 0.05 (device face)"
    },
    {
-    "id": "C031",
-    "feature_id": null,
-    "description": "Fin thickness 2",
-    "nominal": 2.0,
-    "plus": 0.1,
-    "minus": 0.1,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 30,
-    "critical": false,
-    "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "print requirement 'Fin thickness' 2 matches no dimension of the model: pick the feature it applies to"
-     ],
-     "estimates": {
-      "band": 0.2
-     }
-    },
-    "feature_ids": [],
-    "source": "engineer",
-    "count": null,
-    "kind": "outside_size",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": "Fin thickness",
-    "pattern": null,
-    "label": "Fin thickness 2"
-   },
-   {
-    "id": "C032",
+    "id": "C035",
     "feature_id": null,
     "description": "Fin pitch 6",
     "nominal": 6.0,
@@ -2991,7 +3058,7 @@
    {
     "letter": "A",
     "kind": "plane",
-    "feature_id": "F048",
+    "feature_id": "F046",
     "origin": {
      "x": 0.0,
      "y": 0.0,
@@ -3009,7 +3076,7 @@
    {
     "letter": "B",
     "kind": "plane",
-    "feature_id": "F033",
+    "feature_id": "F031",
     "origin": {
      "x": -52.0,
      "y": -40.0,
@@ -3027,10 +3094,10 @@
    {
     "letter": "C",
     "kind": "plane",
-    "feature_id": "F033",
+    "feature_id": "F031",
     "origin": {
      "x": -40.0,
-     "y": -40.0,
+     "y": -44.0,
      "z": -0.0
     },
     "direction": {
@@ -3044,8 +3111,8 @@
    }
   ],
   "confirmations": [
-   "General tolerance block applies to 26 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance",
-   "12 location(s) are drafted as plus/minus dimensions from the part faces: the print gives no complete datum frame (the draft's suggested datums: A largest face, B body face -Y, C body face -X); confirm them, or name the datums on the print to locate by true position"
+   "General tolerance block applies to 29 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance",
+   "13 location(s) are drafted as plus/minus dimensions from the part faces: the print gives no complete datum frame (the draft's suggested datums: A largest face, B body face -Y, C body face -X); confirm them, or name the datums on the print to locate by true position"
   ],
   "notes": [
    "No PMI in the model: sizes come from the model and the print requirements"
@@ -3064,111 +3131,87 @@
   ],
   "dimensions": [
    {
-    "characteristic_id": "C001",
-    "view": "top",
-    "text": "104",
-    "balloon": 5
-   },
-   {
-    "characteristic_id": "C004",
-    "view": "top",
-    "text": "80",
-    "balloon": 9
-   },
-   {
     "characteristic_id": "C003",
     "view": "front",
     "text": "40",
-    "balloon": 1
-   },
-   {
-    "characteristic_id": "C020",
-    "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
-    "balloon": 11
-   },
-   {
-    "characteristic_id": "C021",
-    "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
-    "balloon": 10
+    "balloon": 2
    },
    {
     "characteristic_id": "C022",
     "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
-    "balloon": 13
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 THK",
+    "balloon": 14
    },
    {
     "characteristic_id": "C023",
     "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
-    "balloon": 14
-   },
-   {
-    "characteristic_id": "C025",
-    "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
-    "balloon": 12
-   },
-   {
-    "characteristic_id": "C031",
-    "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
-    "balloon": 16
-   },
-   {
-    "characteristic_id": "C032",
-    "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
-    "balloon": 15
-   },
-   {
-    "characteristic_id": "C005",
-    "view": "top",
-    "text": "4X \u00d83.4 THRU",
-    "balloon": 20
-   },
-   {
-    "characteristic_id": "C026",
-    "view": "top",
-    "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND",
-    "balloon": 18
-   },
-   {
-    "characteristic_id": "C027",
-    "view": "top",
-    "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND",
-    "balloon": 17
-   },
-   {
-    "characteristic_id": "C029",
-    "view": "top",
-    "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND",
-    "balloon": 19
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 THK",
+    "balloon": 13
    },
    {
     "characteristic_id": "C024",
     "view": "top",
-    "text": "40",
-    "balloon": 3
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 THK",
+    "balloon": 15
    },
    {
-    "characteristic_id": null,
+    "characteristic_id": "C025",
     "view": "top",
-    "text": "4",
-    "balloon": null
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 THK",
+    "balloon": 16
    },
    {
-    "characteristic_id": "C008",
+    "characteristic_id": "C035",
     "view": "top",
-    "text": "12",
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 THK",
+    "balloon": 17
+   },
+   {
+    "characteristic_id": "C006",
+    "view": "top",
+    "text": "4X \u00d83.4 THRU",
+    "balloon": 18
+   },
+   {
+    "characteristic_id": "C029",
+    "view": "right",
+    "text": "2",
+    "balloon": 21
+   },
+   {
+    "characteristic_id": "C028",
+    "view": "right",
+    "text": "32",
+    "balloon": 22
+   },
+   {
+    "characteristic_id": "C031",
+    "view": "right",
+    "text": "2",
+    "balloon": 19
+   },
+   {
+    "characteristic_id": "C030",
+    "view": "right",
+    "text": "31.5",
+    "balloon": 20
+   },
+   {
+    "characteristic_id": "C009",
+    "view": "top",
+    "text": "6",
     "balloon": 6
    },
    {
+    "characteristic_id": "C026",
+    "view": "top",
+    "text": "52",
+    "balloon": 5
+   },
+   {
     "characteristic_id": null,
     "view": "top",
-    "text": "(68)",
+    "text": "(98)",
     "balloon": null
    },
    {
@@ -3178,51 +3221,87 @@
     "balloon": null
    },
    {
-    "characteristic_id": "C009",
-    "view": "bottom",
-    "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76",
-    "balloon": 28
+    "characteristic_id": null,
+    "view": "top",
+    "text": "1",
+    "balloon": null
+   },
+   {
+    "characteristic_id": "C027",
+    "view": "top",
+    "text": "8",
+    "balloon": 11
    },
    {
     "characteristic_id": "C010",
+    "view": "top",
+    "text": "16",
+    "balloon": 8
+   },
+   {
+    "characteristic_id": null,
+    "view": "top",
+    "text": "(72)",
+    "balloon": null
+   },
+   {
+    "characteristic_id": null,
+    "view": "top",
+    "text": "87",
+    "balloon": null
+   },
+   {
+    "characteristic_id": null,
+    "view": "top",
+    "text": "0",
+    "balloon": null
+   },
+   {
+    "characteristic_id": "C011",
     "view": "bottom",
     "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76",
-    "balloon": 29
-   },
-   {
-    "characteristic_id": "C015",
-    "view": "bottom",
-    "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
-    "balloon": 31
-   },
-   {
-    "characteristic_id": "C016",
-    "view": "bottom",
-    "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
     "balloon": 30
+   },
+   {
+    "characteristic_id": "C012",
+    "view": "bottom",
+    "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76",
+    "balloon": 31
    },
    {
     "characteristic_id": "C017",
     "view": "bottom",
     "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
-    "balloon": 32
-   },
-   {
-    "characteristic_id": "C013",
-    "view": "bottom",
-    "text": "13",
-    "balloon": 27
+    "balloon": 33
    },
    {
     "characteristic_id": "C018",
     "view": "bottom",
-    "text": "40",
-    "balloon": 25
+    "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
+    "balloon": 32
+   },
+   {
+    "characteristic_id": "C019",
+    "view": "bottom",
+    "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
+    "balloon": 34
+   },
+   {
+    "characteristic_id": "C015",
+    "view": "bottom",
+    "text": "25",
+    "balloon": 29
+   },
+   {
+    "characteristic_id": "C020",
+    "view": "bottom",
+    "text": "52",
+    "balloon": 27
    },
    {
     "characteristic_id": null,
     "view": "bottom",
-    "text": "(67)",
+    "text": "(79)",
     "balloon": null
    },
    {
@@ -3232,82 +3311,94 @@
     "balloon": null
    },
    {
-    "characteristic_id": "C014",
+    "characteristic_id": "C016",
     "view": "bottom",
-    "text": "20",
-    "balloon": 22
+    "text": "24",
+    "balloon": 24
    },
    {
-    "characteristic_id": "C019",
+    "characteristic_id": "C021",
+    "view": "bottom",
+    "text": "44",
+    "balloon": 28
+   },
+   {
+    "characteristic_id": null,
+    "view": "bottom",
+    "text": "(64)",
+    "balloon": null
+   },
+   {
+    "characteristic_id": null,
+    "view": "bottom",
+    "text": "0",
+    "balloon": null
+   },
+   {
+    "characteristic_id": "C032",
+    "view": "right",
+    "text": "2X 0.5 X 45\u00b0",
+    "balloon": 23
+   },
+   {
+    "characteristic_id": "C033",
+    "view": "notes",
+    "text": "4X FILLET R6",
+    "balloon": 35
+   },
+   {
+    "characteristic_id": "C001",
+    "view": "top",
+    "text": "104",
+    "balloon": 7
+   },
+   {
+    "characteristic_id": "C002",
+    "view": "top",
+    "text": "88",
+    "balloon": 4
+   },
+   {
+    "characteristic_id": "C004",
+    "view": "front",
+    "text": "80",
+    "balloon": 1
+   },
+   {
+    "characteristic_id": "C005",
+    "view": "top",
+    "text": "80",
+    "balloon": 12
+   },
+   {
+    "characteristic_id": "C007",
+    "view": "top",
+    "text": "92",
+    "balloon": 9
+   },
+   {
+    "characteristic_id": "C008",
+    "view": "top",
+    "text": "56",
+    "balloon": 10
+   },
+   {
+    "characteristic_id": "C013",
+    "view": "bottom",
+    "text": "54 \u00b10.1",
+    "balloon": 25
+   },
+   {
+    "characteristic_id": "C014",
     "view": "bottom",
     "text": "40",
     "balloon": 26
    },
    {
-    "characteristic_id": null,
-    "view": "bottom",
-    "text": "(60)",
-    "balloon": null
-   },
-   {
-    "characteristic_id": null,
-    "view": "bottom",
-    "text": "0",
-    "balloon": null
-   },
-   {
-    "characteristic_id": "C028",
-    "view": "right",
-    "text": "2X 0.5 X 45\u00b0",
-    "balloon": 21
-   },
-   {
-    "characteristic_id": "C002",
-    "view": "top",
-    "text": "80",
-    "balloon": 4
-   },
-   {
-    "characteristic_id": "C006",
-    "view": "top",
-    "text": "92",
-    "balloon": 7
-   },
-   {
-    "characteristic_id": "C007",
-    "view": "top",
-    "text": "56",
-    "balloon": 8
-   },
-   {
-    "characteristic_id": "C011",
-    "view": "bottom",
-    "text": "54 \u00b10.1",
-    "balloon": 23
-   },
-   {
-    "characteristic_id": "C012",
-    "view": "bottom",
-    "text": "40",
-    "balloon": 24
-   },
-   {
-    "characteristic_id": "C030",
+    "characteristic_id": "C034",
     "view": "front",
-    "text": "\u2502 \u23e5 \u2502 0.05 \u2502   \u2502 A \u2502",
-    "balloon": 2
-   },
-   {
-    "characteristic_id": null,
-    "view": "top",
-    "text": "\u2502 B \u2502",
-    "balloon": null
-   },
-   {
-    "characteristic_id": null,
-    "view": "bottom",
-    "text": "\u2502 C \u2502",
-    "balloon": null
+    "text": "\u2502 \u23e5 \u2502 0.05 \u2502",
+    "balloon": 3
    },
    {
     "characteristic_id": null,
@@ -3331,11 +3422,11 @@
    "score": 0.88,
    "ready": false,
    "reasons": [
-    "C032 and C023 measure the same value with different tolerances"
+    "C035 and C025 measure the same value with different tolerances"
    ],
    "estimates": {
     "scale": 1.0,
-    "iso_scale": 1.0
+    "iso_scale": 0.5
    }
   }
  },

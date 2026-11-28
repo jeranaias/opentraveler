@@ -113,16 +113,16 @@
    "min": {
     "x": -60.0,
     "y": -60.0,
-    "z": -4.0000000000001865
+    "z": -4.0
    },
    "max": {
     "x": 60.0,
     "y": 60.0,
-    "z": 54.000000000000185
+    "z": 54.0
    }
   },
-  "volume_mm3": 281101.39183913264,
-  "surface_area_mm2": 44013.71035081098,
+  "volume_mm3": 281101.1310731357,
+  "surface_area_mm2": 44013.68819527116,
   "face_count": 31,
   "is_rotational": true,
   "is_sheet_metal": false,
@@ -133,7 +133,7 @@
    130.0,
    130.0
   ],
-  "removed_volume_mm3": 555112.0327301305,
+  "removed_volume_mm3": 555112.2934961275,
   "features": [
    {
     "id": "F001",
@@ -177,7 +177,7 @@
     },
     "location": {
      "x": 0.0,
-     "y": 35.00305,
+     "y": -15.8,
      "z": 40.0
     },
     "tolerance": null
@@ -378,12 +378,12 @@
     },
     "axis": {
      "x": 0.0,
-     "y": 1.0,
+     "y": -1.0,
      "z": 0.0
     },
     "location": {
      "x": 0.0,
-     "y": 15.8,
+     "y": -15.8,
      "z": 23.726272
     },
     "tolerance": null
@@ -525,7 +525,7 @@
      "diameter": 27.0,
      "concave": 1.0,
      "nx": -0.0,
-     "ny": 0.707107,
+     "ny": -0.707107,
      "nz": -0.707107
     },
     "axis": {
@@ -544,7 +544,7 @@
     "id": "F018",
     "kind": "chamfer",
     "face_ids": [
-     8
+     9
     ],
     "params": {
      "width": 1.0,
@@ -553,8 +553,8 @@
      "length": 81.681409,
      "diameter": 27.0,
      "concave": 1.0,
-     "nx": -0.0,
-     "ny": 0.707107,
+     "nx": 0.0,
+     "ny": -0.707107,
      "nz": 0.707107
     },
     "axis": {
@@ -701,7 +701,7 @@
     },
     "location": {
      "x": 0.0,
-     "y": -0.141932,
+     "y": 0.141932,
      "z": -4.0
     },
     "tolerance": null
@@ -710,7 +710,7 @@
     "id": "F024",
     "kind": "planar_face",
     "face_ids": [
-     9
+     8
     ],
     "params": {
      "area": 3039.124108
@@ -722,7 +722,7 @@
     },
     "location": {
      "x": 0.0,
-     "y": -0.095716,
+     "y": 0.095716,
      "z": 54.0
     },
     "tolerance": null
@@ -870,7 +870,7 @@
       "model_run": 41.7846,
       "p10_run": 37.7388,
       "p90_run": 46.2641,
-      "nearest_run": 41.2276,
+      "nearest_run": 41.2277,
       "nearest_dist_run": 1.4299,
       "wc_ratio_run": 1.0408,
       "physics_setup": 54.5,
@@ -953,49 +953,43 @@
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
     "description": "Mill op 2, vise, V-block on the turned diameter: +Y side",
-    "setup_min": 75.12,
-    "run_min_per_part": 1.778,
-    "machine_min_per_part": 4.454,
+    "setup_min": 72.1,
+    "run_min_per_part": 1.583,
+    "machine_min_per_part": 2.274,
     "feature_ids": [
-     "F002",
-     "F011"
+     "F002"
     ],
     "inspection_characteristic_ids": [
      "C004",
-     "C005",
-     "C009",
-     "C010",
-     "C011"
+     "C005"
     ],
     "confidence": {
-     "score": 0.668,
+     "score": 0.5,
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 3.0089,
+      "physics_run": 1.5097,
       "history_rows_run": 506.0,
-      "physics_cal_run": 4.3357,
-      "model_run": 4.4539,
-      "p10_run": 4.0227,
-      "p90_run": 4.9314,
-      "nearest_run": 4.9276,
-      "nearest_dist_run": 0.7203,
+      "physics_cal_run": 2.1754,
+      "model_run": 2.2744,
+      "p10_run": 2.0542,
+      "p90_run": 2.5183,
+      "nearest_run": 2.6593,
+      "nearest_dist_run": 0.5936,
       "wc_ratio_run": 1.441,
-      "physics_setup": 59.5,
+      "physics_setup": 58.0,
       "history_rows_setup": 506.0,
-      "physics_cal_setup": 77.0994,
-      "model_setup": 75.118,
-      "p10_setup": 63.8062,
-      "p90_setup": 88.4353,
-      "nearest_setup": 75.3146,
-      "nearest_dist_setup": 0.7203,
+      "physics_cal_setup": 75.1557,
+      "model_setup": 72.1019,
+      "p10_setup": 61.2443,
+      "p90_setup": 84.8844,
+      "nearest_setup": 74.1146,
+      "nearest_dist_setup": 0.5936,
       "wc_ratio_setup": 1.2958,
-      "physics_positioning": 0.06,
+      "physics_positioning": 0.03,
       "physics_spot_drill": 0.05,
       "physics_drill": 0.1897,
-      "physics_slot_rough": 0.9941,
-      "physics_slot_finish": 0.3551,
-      "physics_tool_change": 0.36
+      "physics_tool_change": 0.24
      }
     }
    },
@@ -1003,7 +997,53 @@
     "seq": 60,
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
-    "description": "Mill op 3 (flip), vise, V-block on the turned diameter: -Z side, back features",
+    "description": "Mill op 3, vise, V-block on the turned diameter: -Y side",
+    "setup_min": 71.26,
+    "run_min_per_part": 1.694,
+    "machine_min_per_part": 3.681,
+    "feature_ids": [
+     "F011"
+    ],
+    "inspection_characteristic_ids": [
+     "C009",
+     "C010",
+     "C011"
+    ],
+    "confidence": {
+     "score": 0.641,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "physics_run": 2.4992,
+      "history_rows_run": 506.0,
+      "physics_cal_run": 3.6013,
+      "model_run": 3.6812,
+      "p10_run": 3.3248,
+      "p90_run": 4.0759,
+      "nearest_run": 4.1295,
+      "nearest_dist_run": 0.6802,
+      "wc_ratio_run": 1.441,
+      "physics_setup": 56.5,
+      "history_rows_setup": 506.0,
+      "physics_cal_setup": 73.212,
+      "model_setup": 71.2562,
+      "p10_setup": 60.5259,
+      "p90_setup": 83.8887,
+      "nearest_setup": 79.6706,
+      "nearest_dist_setup": 0.6802,
+      "wc_ratio_setup": 1.2958,
+      "physics_positioning": 0.03,
+      "physics_slot_rough": 0.9941,
+      "physics_slot_finish": 0.3551,
+      "physics_tool_change": 0.12
+     }
+    }
+   },
+   {
+    "seq": 70,
+    "work_center_id": "VMC-01",
+    "process_id": "PRC-MILL",
+    "description": "Mill op 4 (flip), vise, V-block on the turned diameter: -Z side, back features",
     "setup_min": 71.32,
     "run_min_per_part": 2.212,
     "machine_min_per_part": 14.552,
@@ -1050,7 +1090,7 @@
     }
    },
    {
-    "seq": 70,
+    "seq": 80,
     "work_center_id": "DEBURR-01",
     "process_id": "PRC-DEBURR",
     "description": "Deburr all edges",
@@ -1087,7 +1127,7 @@
     }
    },
    {
-    "seq": 80,
+    "seq": 90,
     "work_center_id": "FINISH-01",
     "process_id": "PRC-WASH",
     "description": "Wash and dry",
@@ -1124,7 +1164,7 @@
     }
    },
    {
-    "seq": 90,
+    "seq": 100,
     "work_center_id": "OSP-PASS",
     "process_id": "PRC-OSP-PASS",
     "description": "Outside processing: passivate (Passivate per ASTM A967)",
@@ -1143,7 +1183,7 @@
     }
    },
    {
-    "seq": 100,
+    "seq": 110,
     "work_center_id": "INSP-01",
     "process_id": "PRC-INSP",
     "description": "Final inspection",
@@ -1181,7 +1221,7 @@
     }
    },
    {
-    "seq": 110,
+    "seq": 120,
     "work_center_id": "PACK-01",
     "process_id": "PRC-PACK",
     "description": "Pack",
@@ -1229,11 +1269,12 @@
      "LATHE-01: Turn op 2 (flip, second end): OD, face, center",
      "VMC-01: Mill op 1, vise, V-block on the turned diameter: +Z side",
      "VMC-01: Mill op 2, vise, V-block on the turned diameter: +Y side",
-     "VMC-01: Mill op 3 (flip), vise, V-block on the turned diameter: -Z side, back features"
+     "VMC-01: Mill op 3, vise, V-block on the turned diameter: -Y side",
+     "VMC-01: Mill op 4 (flip), vise, V-block on the turned diameter: -Z side, back features"
     ],
-    "setups": 5,
-    "machine_min_per_part": 67.52,
-    "cost_per_part": 37.65,
+    "setups": 6,
+    "machine_min_per_part": 68.52,
+    "cost_per_part": 41.21,
     "lot_quantity": 20,
     "chosen": true
    },
@@ -1242,11 +1283,11 @@
     "operations": [
      "LATHE-01: Turn op 1 (first end): OD, face, center",
      "LATHE-01: Turn op 2 (flip, second end): OD, face, center",
-     "5AX-01: 5-axis op 1, fixture plate: +Z side and +Y, -Z in one clamping (3+2 indexing)"
+     "5AX-01: 5-axis op 1, fixture plate: +Z side and +Y, -Y, -Z in one clamping (3+2 indexing)"
     ],
     "setups": 3,
-    "machine_min_per_part": 66.23,
-    "cost_per_part": 41.96,
+    "machine_min_per_part": 66.38,
+    "cost_per_part": 42.44,
     "lot_quantity": 20,
     "chosen": false
    }
@@ -1270,7 +1311,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 60,
+    "operation_seq": 70,
     "critical": false,
     "confidence": {
      "score": 0.95,
@@ -1305,7 +1346,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 60,
+    "operation_seq": 70,
     "critical": false,
     "confidence": {
      "score": 0.95,
@@ -1439,7 +1480,7 @@
      {
       "feature_id": "F002",
       "x": 0.0,
-      "y": 35.0,
+      "y": -15.8,
       "z": 40.0
      }
     ],
@@ -1597,7 +1638,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 50,
+    "operation_seq": 60,
     "critical": true,
     "confidence": {
      "score": 0.95,
@@ -1634,7 +1675,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 50,
+    "operation_seq": 60,
     "critical": false,
     "confidence": {
      "score": 0.95,
@@ -1671,7 +1712,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 50,
+    "operation_seq": 60,
     "critical": false,
     "confidence": {
      "score": 0.2,
@@ -1698,7 +1739,7 @@
      {
       "feature_id": "F011",
       "x": 0.0,
-      "y": 15.8,
+      "y": -15.8,
       "z": 23.73
      }
     ],
@@ -1720,7 +1761,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 60,
+    "operation_seq": 70,
     "critical": true,
     "confidence": {
      "score": 0.95,
@@ -1757,7 +1798,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 60,
+    "operation_seq": 70,
     "critical": true,
     "confidence": {
      "score": 0.95,
@@ -1794,7 +1835,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 60,
+    "operation_seq": 70,
     "critical": false,
     "confidence": {
      "score": 0.95,
@@ -1831,7 +1872,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 60,
+    "operation_seq": 70,
     "critical": false,
     "confidence": {
      "score": 0.95,
@@ -2175,7 +2216,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 60,
+    "operation_seq": 70,
     "critical": true,
     "confidence": {
      "score": 0.2,
@@ -2259,7 +2300,7 @@
     "characteristic_id": "C016",
     "view": "front",
     "text": "\u00d860 h7 (0/-0.03)",
-    "balloon": 13
+    "balloon": 11
    },
    {
     "characteristic_id": "C018",
@@ -2307,13 +2348,13 @@
     "characteristic_id": "C004",
     "view": "front",
     "text": "M8X1.25-6H THRU \u2502 \u2316 \u2502 \u00d80.5 \u2502 A \u2502 B \u2502",
-    "balloon": 9
+    "balloon": 12
    },
    {
     "characteristic_id": "C005",
     "view": "front",
     "text": "M8X1.25-6H THRU \u2502 \u2316 \u2502 \u00d80.5 \u2502 A \u2502 B \u2502",
-    "balloon": 10
+    "balloon": 13
    },
    {
     "characteristic_id": null,
@@ -2337,13 +2378,13 @@
     "characteristic_id": "C014",
     "view": "front",
     "text": "FACE GROOVE ID \u00d866 OD (\u00d873.2) SEE DETAIL C",
-    "balloon": 12
+    "balloon": 10
    },
    {
     "characteristic_id": "C015",
     "view": "front",
     "text": "FACE GROOVE ID \u00d866 OD (\u00d873.2) SEE DETAIL C",
-    "balloon": 11
+    "balloon": 9
    },
    {
     "characteristic_id": "C006",

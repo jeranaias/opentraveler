@@ -72,7 +72,8 @@
   ],
   "notes": [
    "Inside bend radius 1.5 (1t)",
-   "K-factor 0.42 for flat pattern"
+   "K-factor 0.42 for flat pattern",
+   "Holes and cutouts at least 4.5 (2T + R) from bend lines"
   ]
  },
  "geometry": {
@@ -90,19 +91,19 @@
     "z": 50.0
    }
   },
-  "volume_mm3": 67970.80642421234,
-  "surface_area_mm2": 94613.77009750351,
+  "volume_mm3": 69170.80642421232,
+  "surface_area_mm2": 96225.77009750351,
   "face_count": 179,
   "is_rotational": false,
   "is_sheet_metal": true,
   "sheet_thickness_mm": 1.5,
   "stock": "sheet",
   "stock_size_mm": [
-   248.0,
+   252.0,
    210.0,
    1.5
   ],
-  "removed_volume_mm3": 10149.193575787664,
+  "removed_volume_mm3": 10209.193575787678,
   "features": [
    {
     "id": "F001",
@@ -122,7 +123,7 @@
     },
     "location": {
      "x": -80.0,
-     "y": -53.0,
+     "y": -50.0,
      "z": 50.0
     },
     "tolerance": null
@@ -145,7 +146,7 @@
     },
     "location": {
      "x": -27.0,
-     "y": -53.0,
+     "y": -50.0,
      "z": 50.0
     },
     "tolerance": null
@@ -168,7 +169,7 @@
     },
     "location": {
      "x": 27.0,
-     "y": -53.0,
+     "y": -50.0,
      "z": 50.0
     },
     "tolerance": null
@@ -191,7 +192,7 @@
     },
     "location": {
      "x": 80.0,
-     "y": -53.0,
+     "y": -50.0,
      "z": 50.0
     },
     "tolerance": null
@@ -1204,7 +1205,7 @@
     },
     "location": {
      "x": -80.0,
-     "y": 53.0,
+     "y": 50.0,
      "z": 50.0
     },
     "tolerance": null
@@ -1227,7 +1228,7 @@
     },
     "location": {
      "x": -27.0,
-     "y": 53.0,
+     "y": 50.0,
      "z": 50.0
     },
     "tolerance": null
@@ -1250,7 +1251,7 @@
     },
     "location": {
      "x": 27.0,
-     "y": 53.0,
+     "y": 50.0,
      "z": 50.0
     },
     "tolerance": null
@@ -1273,7 +1274,7 @@
     },
     "location": {
      "x": 80.0,
-     "y": 53.0,
+     "y": 50.0,
      "z": 50.0
     },
     "tolerance": null
@@ -2143,7 +2144,7 @@
      21
     ],
     "params": {
-     "perimeter": 876.274334,
+     "perimeter": 884.274334,
      "hole_perimeter": 681.599942,
      "thickness": 1.5
     },
@@ -2174,7 +2175,7 @@
     "description": "Laser cut blank, holes and cutouts",
     "setup_min": 14.97,
     "run_min_per_part": 0.556,
-    "machine_min_per_part": 2.191,
+    "machine_min_per_part": 2.192,
     "feature_ids": [
      "F001",
      "F002",
@@ -2308,14 +2309,14 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 1.971,
+      "physics_run": 1.9716,
       "history_rows_run": 111.0,
-      "physics_cal_run": 2.5268,
-      "model_run": 2.1909,
-      "p10_run": 1.9788,
-      "p90_run": 2.4258,
-      "nearest_run": 2.2548,
-      "nearest_dist_run": 1.1255,
+      "physics_cal_run": 2.5275,
+      "model_run": 2.1916,
+      "p10_run": 1.9794,
+      "p90_run": 2.4265,
+      "nearest_run": 2.2555,
+      "nearest_dist_run": 1.1253,
       "wc_ratio_run": 1.282,
       "physics_setup": 17.0,
       "history_rows_setup": 111.0,
@@ -2324,9 +2325,9 @@
       "p10_setup": 12.7199,
       "p90_setup": 17.6298,
       "nearest_setup": 15.6495,
-      "nearest_dist_setup": 1.1255,
+      "nearest_dist_setup": 1.1253,
       "wc_ratio_setup": 0.9045,
-      "physics_cut": 0.2004,
+      "physics_cut": 0.201,
       "physics_pierce": 1.1521,
       "physics_rapid": 0.1185,
       "physics_handling": 0.5
@@ -2373,7 +2374,7 @@
       "p10_run": 2.4185,
       "p90_run": 2.9648,
       "nearest_run": 2.9069,
-      "nearest_dist_run": 2.1788,
+      "nearest_dist_run": 2.1786,
       "wc_ratio_run": 1.4998,
       "physics_setup": 25.0,
       "history_rows_setup": 91.0,
@@ -2382,7 +2383,7 @@
       "p10_setup": 27.7314,
       "p90_setup": 38.4356,
       "nearest_setup": 32.902,
-      "nearest_dist_setup": 2.1788,
+      "nearest_dist_setup": 2.1786,
       "wc_ratio_setup": 1.2811,
       "physics_bends": 1.3867,
       "physics_flips": 0.3,
@@ -2412,7 +2413,7 @@
       "p10_run": 4.2661,
       "p90_run": 5.2299,
       "nearest_run": 4.7614,
-      "nearest_dist_run": 1.0056,
+      "nearest_dist_run": 1.0055,
       "wc_ratio_run": 1.7246,
       "physics_setup": 3.0,
       "history_rows_setup": 400.0,
@@ -2421,7 +2422,7 @@
       "p10_setup": 2.5556,
       "p90_setup": 3.5421,
       "nearest_setup": 2.8819,
-      "nearest_dist_setup": 1.0056,
+      "nearest_dist_setup": 1.0055,
       "wc_ratio_setup": 1.0054,
       "physics_edges": 2.6708
      }
@@ -2432,8 +2433,8 @@
     "work_center_id": "FINISH-01",
     "process_id": "PRC-WASH",
     "description": "Wash and dry",
-    "setup_min": 10.0,
-    "run_min_per_part": 0.827,
+    "setup_min": 10.02,
+    "run_min_per_part": 0.83,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
@@ -2442,25 +2443,25 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 0.7892,
+      "physics_run": 0.7925,
       "history_rows_run": 400.0,
-      "physics_cal_run": 0.9033,
-      "model_run": 0.8271,
-      "p10_run": 0.747,
-      "p90_run": 0.9157,
-      "nearest_run": 0.9522,
-      "nearest_dist_run": 0.9424,
+      "physics_cal_run": 0.907,
+      "model_run": 0.8304,
+      "p10_run": 0.75,
+      "p90_run": 0.9195,
+      "nearest_run": 0.9561,
+      "nearest_dist_run": 0.9426,
       "wc_ratio_run": 1.1445,
       "physics_setup": 10.0,
       "history_rows_setup": 400.0,
       "physics_cal_setup": 10.0319,
-      "model_setup": 9.999,
-      "p10_setup": 8.4933,
-      "p90_setup": 11.7717,
-      "nearest_setup": 9.8463,
-      "nearest_dist_setup": 0.9424,
+      "model_setup": 10.024,
+      "p10_setup": 8.5145,
+      "p90_setup": 11.8011,
+      "nearest_setup": 9.8464,
+      "nearest_dist_setup": 0.9426,
       "wc_ratio_setup": 1.0032,
-      "physics_wash": 0.7892
+      "physics_wash": 0.7925
      }
     }
    },
@@ -2571,7 +2572,7 @@
       "p10_run": 14.6778,
       "p90_run": 17.9935,
       "nearest_run": 18.4251,
-      "nearest_dist_run": 1.816,
+      "nearest_dist_run": 1.8159,
       "wc_ratio_run": 1.3626,
       "physics_setup": 53.0,
       "history_rows_setup": 593.0,
@@ -2579,8 +2580,8 @@
       "model_setup": 68.759,
       "p10_setup": 58.4048,
       "p90_setup": 80.9488,
-      "nearest_setup": 62.547,
-      "nearest_dist_setup": 1.816,
+      "nearest_setup": 62.5469,
+      "nearest_dist_setup": 1.8159,
       "wc_ratio_setup": 1.1462,
       "physics_visual": 0.5,
       "physics_sample_checks": 12.9
@@ -2593,7 +2594,7 @@
     "process_id": "PRC-PACK",
     "description": "Pack",
     "setup_min": 4.89,
-    "run_min_per_part": 0.774,
+    "run_min_per_part": 0.775,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
@@ -2602,13 +2603,13 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 0.5782,
+      "physics_run": 0.5785,
       "history_rows_run": 400.0,
-      "physics_cal_run": 0.8538,
-      "model_run": 0.7744,
-      "p10_run": 0.6994,
-      "p90_run": 0.8574,
-      "nearest_run": 0.8278,
+      "physics_cal_run": 0.8542,
+      "model_run": 0.7748,
+      "p10_run": 0.6998,
+      "p90_run": 0.8579,
+      "nearest_run": 0.8282,
       "nearest_dist_run": 0.9392,
       "wc_ratio_run": 1.4765,
       "physics_setup": 5.0,
@@ -2620,7 +2621,7 @@
       "nearest_setup": 5.0731,
       "nearest_dist_setup": 0.9392,
       "wc_ratio_setup": 0.9995,
-      "physics_pack": 0.5782
+      "physics_pack": 0.5785
      }
     }
    }
@@ -2858,8 +2859,8 @@
    {
     "id": "C007",
     "feature_id": "F001",
-    "description": "F001 through hole position Y 7.00 from the Y min face",
-    "nominal": 7.0,
+    "description": "F001 through hole position Y 10.00 from the Y min face",
+    "nominal": 10.0,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -2890,7 +2891,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 7 from the front face"
+    "label": "Through hole position 10 from the front face"
    },
    {
     "id": "C008",
@@ -2932,8 +2933,8 @@
    {
     "id": "C009",
     "feature_id": "F002",
-    "description": "F002 through hole position Y 7.00 from the Y min face",
-    "nominal": 7.0,
+    "description": "F002 through hole position Y 10.00 from the Y min face",
+    "nominal": 10.0,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -2964,7 +2965,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 7 from the front face"
+    "label": "Through hole position 10 from the front face"
    },
    {
     "id": "C010",
@@ -3006,8 +3007,8 @@
    {
     "id": "C011",
     "feature_id": "F003",
-    "description": "F003 through hole position Y 7.00 from the Y min face",
-    "nominal": 7.0,
+    "description": "F003 through hole position Y 10.00 from the Y min face",
+    "nominal": 10.0,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -3038,7 +3039,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 7 from the front face"
+    "label": "Through hole position 10 from the front face"
    },
    {
     "id": "C012",
@@ -3080,8 +3081,8 @@
    {
     "id": "C013",
     "feature_id": "F004",
-    "description": "F004 through hole position Y 7.00 from the Y min face",
-    "nominal": 7.0,
+    "description": "F004 through hole position Y 10.00 from the Y min face",
+    "nominal": 10.0,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -3112,7 +3113,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 7 from the front face"
+    "label": "Through hole position 10 from the front face"
    },
    {
     "id": "C014",
@@ -3154,8 +3155,8 @@
    {
     "id": "C015",
     "feature_id": "F050",
-    "description": "F050 through hole position Y 113.00 from the Y min face",
-    "nominal": 113.0,
+    "description": "F050 through hole position Y 110.00 from the Y min face",
+    "nominal": 110.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -3186,7 +3187,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 113 from the front face"
+    "label": "Through hole position 110 from the front face"
    },
    {
     "id": "C016",
@@ -3228,8 +3229,8 @@
    {
     "id": "C017",
     "feature_id": "F051",
-    "description": "F051 through hole position Y 113.00 from the Y min face",
-    "nominal": 113.0,
+    "description": "F051 through hole position Y 110.00 from the Y min face",
+    "nominal": 110.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -3260,7 +3261,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 113 from the front face"
+    "label": "Through hole position 110 from the front face"
    },
    {
     "id": "C018",
@@ -3302,8 +3303,8 @@
    {
     "id": "C019",
     "feature_id": "F052",
-    "description": "F052 through hole position Y 113.00 from the Y min face",
-    "nominal": 113.0,
+    "description": "F052 through hole position Y 110.00 from the Y min face",
+    "nominal": 110.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -3334,7 +3335,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 113 from the front face"
+    "label": "Through hole position 110 from the front face"
    },
    {
     "id": "C020",
@@ -3376,8 +3377,8 @@
    {
     "id": "C021",
     "feature_id": "F053",
-    "description": "F053 through hole position Y 113.00 from the Y min face",
-    "nominal": 113.0,
+    "description": "F053 through hole position Y 110.00 from the Y min face",
+    "nominal": 110.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -3408,7 +3409,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 113 from the front face"
+    "label": "Through hole position 110 from the front face"
    },
    {
     "id": "C022",
@@ -5011,25 +5012,25 @@
    {
     "characteristic_id": "C007",
     "view": "top",
-    "text": "7",
+    "text": "10",
     "balloon": 12
    },
    {
     "characteristic_id": "C009",
     "view": "top",
-    "text": "7",
+    "text": "10",
     "balloon": 13
    },
    {
     "characteristic_id": "C011",
     "view": "top",
-    "text": "7",
+    "text": "10",
     "balloon": 14
    },
    {
     "characteristic_id": "C013",
     "view": "top",
-    "text": "7",
+    "text": "10",
     "balloon": 15
    },
    {
@@ -5059,25 +5060,25 @@
    {
     "characteristic_id": "C015",
     "view": "top",
-    "text": "113",
+    "text": "110",
     "balloon": 18
    },
    {
     "characteristic_id": "C017",
     "view": "top",
-    "text": "113",
+    "text": "110",
     "balloon": 19
    },
    {
     "characteristic_id": "C019",
     "view": "top",
-    "text": "113",
+    "text": "110",
     "balloon": 20
    },
    {
     "characteristic_id": "C021",
     "view": "top",
-    "text": "113",
+    "text": "110",
     "balloon": 21
    },
    {
@@ -5404,7 +5405,7 @@
  "drawing_checker": {
   "ok": false,
   "critical": 0,
-  "major": 3,
-  "minor": 2
+  "major": 5,
+  "minor": 4
  }
 }

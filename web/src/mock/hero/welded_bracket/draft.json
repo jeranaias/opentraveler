@@ -3,7 +3,7 @@
  "part": {
   "part_number": "OT-1008",
   "revision": "A",
-  "description": "Welded clevis bracket, base, upright and two gussets",
+  "description": "Welded clevis bracket, base, two lugs and two gussets",
   "material": "S355JR / ASTM A572 Gr 50 plate",
   "quantity": 12,
   "finish": "Shot blast, zinc-rich primer",
@@ -30,17 +30,17 @@
     "source": "engineer"
    },
    {
-    "feature": "Upright perpendicularity to base",
+    "feature": "Pin bore axis parallelism to base",
     "nominal": 0.0,
-    "plus": 0.3,
+    "plus": 0.2,
     "minus": 0.0,
     "unit": "mm",
     "critical": true,
-    "note": "perpendicularity 0.3",
+    "note": "parallelism 0.2 to datum A",
     "source": "engineer"
    },
    {
-    "feature": "Fillet weld leg, upright to base",
+    "feature": "Fillet weld leg, lugs to base",
     "nominal": 6.0,
     "plus": 1.0,
     "minus": 0.0,
@@ -61,8 +61,9 @@
    }
   ],
   "notes": [
+   "Datum A = base bottom face",
    "Weld per ISO 5817 class C",
-   "Machine pin bore after welding and stress relief"
+   "Line-bore the pin bore through both lugs after welding and stress relief"
   ]
  },
  "geometry": {
@@ -70,48 +71,48 @@
   "units": "mm",
   "bbox": {
    "min": {
-    "x": -60.00000000000001,
-    "y": -40.0,
+    "x": -75.0,
+    "y": -60.0,
     "z": 0.0
    },
    "max": {
-    "x": 80.0,
-    "y": 40.0,
-    "z": 130.0
+    "x": 75.0,
+    "y": 60.0,
+    "z": 120.0
    }
   },
-  "volume_mm3": 245717.8214642866,
-  "surface_area_mm2": 56965.01776068338,
-  "face_count": 54,
+  "volume_mm3": 313657.8214642784,
+  "surface_area_mm2": 73147.67012969684,
+  "face_count": 62,
   "is_rotational": false,
   "is_sheet_metal": false,
   "sheet_thickness_mm": null,
   "stock": "bar_rect",
   "stock_size_mm": [
-   145.0,
-   132.0,
-   82.0
+   155.0,
+   122.0,
+   122.0
   ],
-  "removed_volume_mm3": 1323762.1785357133,
+  "removed_volume_mm3": 1993362.1785357217,
   "features": [
    {
     "id": "F001",
     "kind": "through_hole",
     "face_ids": [
-     21
+     15
     ],
     "params": {
      "diameter": 20.0,
      "depth": 10.0
     },
     "axis": {
-     "x": 1.0,
-     "y": 0.0,
+     "x": 0.0,
+     "y": 1.0,
      "z": 0.0
     },
     "location": {
-     "x": -50.0,
-     "y": 0.0,
+     "x": 0.0,
+     "y": -15.0,
      "z": 90.0
     },
     "tolerance": null
@@ -120,7 +121,7 @@
     "id": "F002",
     "kind": "through_hole",
     "face_ids": [
-     33
+     28
     ],
     "params": {
      "diameter": 11.0,
@@ -132,8 +133,8 @@
      "z": 1.0
     },
     "location": {
-     "x": -25.0,
-     "y": -13.0,
+     "x": -55.0,
+     "y": -40.0,
      "z": 10.0
     },
     "tolerance": null
@@ -142,7 +143,7 @@
     "id": "F003",
     "kind": "through_hole",
     "face_ids": [
-     38
+     37
     ],
     "params": {
      "diameter": 11.0,
@@ -154,20 +155,42 @@
      "z": 1.0
     },
     "location": {
-     "x": -25.0,
-     "y": 13.0,
+     "x": -55.0,
+     "y": 40.0,
      "z": 10.0
     },
     "tolerance": null
    },
    {
     "id": "F004",
+    "kind": "through_hole",
+    "face_ids": [
+     55
+    ],
+    "params": {
+     "diameter": 20.0,
+     "depth": 10.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 1.0,
+     "z": 0.0
+    },
+    "location": {
+     "x": 0.0,
+     "y": 25.0,
+     "z": 90.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F005",
     "kind": "slot",
     "face_ids": [
-     34,
-     35,
-     36,
-     37
+     29,
+     30,
+     31,
+     32
     ],
     "params": {
      "length": 20.0,
@@ -184,14 +207,14 @@
      "z": 1.0
     },
     "location": {
-     "x": 58.0,
-     "y": -22.0,
+     "x": 55.0,
+     "y": -40.0,
      "z": 10.0
     },
     "tolerance": null
    },
    {
-    "id": "F005",
+    "id": "F006",
     "kind": "slot",
     "face_ids": [
      44,
@@ -214,42 +237,9 @@
      "z": 1.0
     },
     "location": {
-     "x": 58.0,
-     "y": 22.0,
+     "x": 55.0,
+     "y": 40.0,
      "z": 10.0
-    },
-    "tolerance": null
-   },
-   {
-    "id": "F006",
-    "kind": "gusset",
-    "face_ids": [
-     1,
-     6,
-     8
-    ],
-    "params": {
-     "thickness": 8.0,
-     "leg_x": 80.0,
-     "leg_z": 66.0,
-     "slant_angle": 53.130102,
-     "heel_x": -50.0,
-     "leg_x_end": 30.0,
-     "heel_z": 10.0,
-     "leg_z_end": 76.0,
-     "heel_y": -30.0,
-     "face_lo": -34.0,
-     "face_hi": -26.0
-    },
-    "axis": {
-     "x": 0.0,
-     "y": 1.0,
-     "z": 0.0
-    },
-    "location": {
-     "x": -10.0,
-     "y": -30.0,
-     "z": 43.0
     },
     "tolerance": null
    },
@@ -257,58 +247,65 @@
     "id": "F007",
     "kind": "gusset",
     "face_ids": [
-     26,
-     50,
-     52
+     2,
+     9,
+     10
     ],
     "params": {
      "thickness": 8.0,
-     "leg_x": 80.0,
-     "leg_z": 66.0,
-     "slant_angle": 53.130102,
-     "heel_x": -50.0,
-     "leg_x_end": 30.0,
+     "leg_y": 30.0,
+     "leg_z": 55.0,
+     "slant_angle": 31.476839,
+     "heel_y": -25.0,
+     "leg_y_end": -55.0,
      "heel_z": 10.0,
-     "leg_z_end": 76.0,
-     "heel_y": 30.0,
-     "face_lo": 26.0,
-     "face_hi": 34.0
+     "leg_z_end": 65.0,
+     "heel_x": 0.0,
+     "face_lo": -4.0,
+     "face_hi": 4.0
     },
     "axis": {
-     "x": 0.0,
-     "y": 1.0,
+     "x": 1.0,
+     "y": 0.0,
      "z": 0.0
     },
     "location": {
-     "x": -10.0,
-     "y": 30.0,
-     "z": 43.0
+     "x": 0.0,
+     "y": -40.0,
+     "z": 37.5
     },
     "tolerance": null
    },
    {
     "id": "F008",
-    "kind": "weld",
+    "kind": "gusset",
     "face_ids": [
-     2
+     52,
+     53,
+     54
     ],
     "params": {
-     "leg_x": 5.0,
-     "leg_y": 5.0,
-     "length": 58.0,
-     "throat": 3.535534,
-     "toe_face_x": -50.0,
-     "toe_face_y": -26.0
+     "thickness": 8.0,
+     "leg_y": 30.0,
+     "leg_z": 55.0,
+     "slant_angle": 31.476839,
+     "heel_y": 25.0,
+     "leg_y_end": 55.0,
+     "heel_z": 10.0,
+     "leg_z_end": 65.0,
+     "heel_x": 0.0,
+     "face_lo": -4.0,
+     "face_hi": 4.0
     },
     "axis": {
-     "x": 0.0,
+     "x": 1.0,
      "y": 0.0,
-     "z": 1.0
+     "z": 0.0
     },
     "location": {
-     "x": -47.5,
-     "y": -23.5,
-     "z": 47.0
+     "x": 0.0,
+     "y": 40.0,
+     "z": 37.5
     },
     "tolerance": null
    },
@@ -316,14 +313,40 @@
     "id": "F009",
     "kind": "weld",
     "face_ids": [
-     11
+     0
     ],
     "params": {
+     "leg_x": 5.0,
      "leg_y": 5.0,
-     "leg_z": 5.0,
-     "length": 72.0,
+     "length": 38.0,
      "throat": 3.535534,
-     "toe_face_y": -26.0,
+     "toe_face_y": -25.0,
+     "toe_face_x": 4.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": 6.5,
+     "y": -27.5,
+     "z": 37.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F010",
+    "kind": "weld",
+    "face_ids": [
+     6
+    ],
+    "params": {
+     "leg_y": 6.0,
+     "leg_z": 6.0,
+     "length": 60.0,
+     "throat": 4.242641,
+     "toe_face_y": -25.0,
      "toe_face_z": 10.0
     },
     "axis": {
@@ -332,35 +355,9 @@
      "z": 0.0
     },
     "location": {
-     "x": -6.0,
-     "y": -23.5,
-     "z": 12.5
-    },
-    "tolerance": null
-   },
-   {
-    "id": "F010",
-    "kind": "weld",
-    "face_ids": [
-     12
-    ],
-    "params": {
-     "leg_y": 5.0,
-     "leg_z": 5.0,
-     "length": 72.0,
-     "throat": 3.535534,
-     "toe_face_z": 10.0,
-     "toe_face_y": -34.0
-    },
-    "axis": {
-     "x": 1.0,
-     "y": 0.0,
-     "z": 0.0
-    },
-    "location": {
-     "x": -6.0,
-     "y": -36.5,
-     "z": 12.5
+     "x": 0.0,
+     "y": -28.0,
+     "z": 13.0
     },
     "tolerance": null
    },
@@ -368,25 +365,25 @@
     "id": "F011",
     "kind": "weld",
     "face_ids": [
-     14
+     12
     ],
     "params": {
-     "leg_x": 6.0,
-     "leg_z": 6.0,
-     "length": 80.0,
-     "throat": 4.242641,
-     "toe_face_z": 10.0,
-     "toe_face_x": -50.0
+     "leg_x": 5.0,
+     "leg_y": 5.0,
+     "length": 38.0,
+     "throat": 3.535534,
+     "toe_face_y": -25.0,
+     "toe_face_x": -4.0
     },
     "axis": {
      "x": 0.0,
-     "y": 1.0,
-     "z": 0.0
+     "y": 0.0,
+     "z": 1.0
     },
     "location": {
-     "x": -47.0,
-     "y": 0.0,
-     "z": 13.0
+     "x": -6.5,
+     "y": -27.5,
+     "z": 37.0
     },
     "tolerance": null
    },
@@ -398,21 +395,21 @@
     ],
     "params": {
      "leg_x": 5.0,
-     "leg_y": 5.0,
-     "length": 58.0,
+     "leg_z": 5.0,
+     "length": 22.0,
      "throat": 3.535534,
-     "toe_face_x": -50.0,
-     "toe_face_y": -34.0
+     "toe_face_x": 4.0,
+     "toe_face_z": 10.0
     },
     "axis": {
      "x": 0.0,
-     "y": 0.0,
-     "z": 1.0
+     "y": 1.0,
+     "z": 0.0
     },
     "location": {
-     "x": -47.5,
-     "y": -36.5,
-     "z": 47.0
+     "x": 6.5,
+     "y": -44.0,
+     "z": 12.5
     },
     "tolerance": null
    },
@@ -420,25 +417,25 @@
     "id": "F013",
     "kind": "weld",
     "face_ids": [
-     22
+     20
     ],
     "params": {
-     "leg_x": 5.0,
-     "leg_y": 5.0,
-     "length": 58.0,
-     "throat": 3.535534,
-     "toe_face_x": -50.0,
-     "toe_face_y": 26.0
+     "leg_y": 6.0,
+     "leg_z": 6.0,
+     "length": 60.0,
+     "throat": 4.242641,
+     "toe_face_y": -15.0,
+     "toe_face_z": 10.0
     },
     "axis": {
-     "x": 0.0,
+     "x": 1.0,
      "y": 0.0,
-     "z": 1.0
+     "z": 0.0
     },
     "location": {
-     "x": -47.5,
-     "y": 23.5,
-     "z": 47.0
+     "x": 0.0,
+     "y": -12.0,
+     "z": 13.0
     },
     "tolerance": null
    },
@@ -446,25 +443,25 @@
     "id": "F014",
     "kind": "weld",
     "face_ids": [
-     29
+     22
     ],
     "params": {
      "leg_x": 5.0,
-     "leg_y": 5.0,
-     "length": 58.0,
+     "leg_z": 5.0,
+     "length": 22.0,
      "throat": 3.535534,
-     "toe_face_x": -50.0,
-     "toe_face_y": 34.0
+     "toe_face_x": -4.0,
+     "toe_face_z": 10.0
     },
     "axis": {
      "x": 0.0,
-     "y": 0.0,
-     "z": 1.0
+     "y": 1.0,
+     "z": 0.0
     },
     "location": {
-     "x": -47.5,
-     "y": 36.5,
-     "z": 47.0
+     "x": -6.5,
+     "y": -44.0,
+     "z": 12.5
     },
     "tolerance": null
    },
@@ -472,15 +469,15 @@
     "id": "F015",
     "kind": "weld",
     "face_ids": [
-     40
+     33
     ],
     "params": {
-     "leg_y": 5.0,
-     "leg_z": 5.0,
-     "length": 72.0,
-     "throat": 3.535534,
-     "toe_face_z": 10.0,
-     "toe_face_y": 26.0
+     "leg_y": 6.0,
+     "leg_z": 6.0,
+     "length": 60.0,
+     "throat": 4.242641,
+     "toe_face_y": 15.0,
+     "toe_face_z": 10.0
     },
     "axis": {
      "x": 1.0,
@@ -488,9 +485,9 @@
      "z": 0.0
     },
     "location": {
-     "x": -6.0,
-     "y": 23.5,
-     "z": 12.5
+     "x": 0.0,
+     "y": 12.0,
+     "z": 13.0
     },
     "tolerance": null
    },
@@ -498,15 +495,15 @@
     "id": "F016",
     "kind": "weld",
     "face_ids": [
-     43
+     36
     ],
     "params": {
-     "leg_y": 5.0,
-     "leg_z": 5.0,
-     "length": 72.0,
-     "throat": 3.535534,
-     "toe_face_z": 10.0,
-     "toe_face_y": 34.0
+     "leg_y": 6.0,
+     "leg_z": 6.0,
+     "length": 60.0,
+     "throat": 4.242641,
+     "toe_face_y": 25.0,
+     "toe_face_z": 10.0
     },
     "axis": {
      "x": 1.0,
@@ -514,42 +511,25 @@
      "z": 0.0
     },
     "location": {
-     "x": -6.0,
-     "y": 36.5,
-     "z": 12.5
+     "x": 0.0,
+     "y": 28.0,
+     "z": 13.0
     },
     "tolerance": null
    },
    {
     "id": "F017",
-    "kind": "outer_profile",
+    "kind": "weld",
     "face_ids": [
-     3,
-     4,
-     5,
-     10,
-     19,
-     24,
-     28,
-     32,
-     42,
-     48,
-     49
+     41
     ],
     "params": {
-     "length": 140.0,
-     "width": 130.0,
-     "height": 80.0,
-     "perimeter": 470.0,
-     "clamp_flats": 1.0,
-     "flat_maxz": 10.0,
-     "flat_maxz_area": 6749.867289,
-     "flat_maxx": -50.0,
-     "flat_maxx_area": 6031.114858,
-     "flat_minx": -60.0,
-     "flat_minx_area": 9399.114858,
-     "flat_minz": 0.0,
-     "flat_minz_area": 10621.867289
+     "leg_x": 5.0,
+     "leg_z": 5.0,
+     "length": 22.0,
+     "throat": 3.535534,
+     "toe_face_x": -4.0,
+     "toe_face_z": 10.0
     },
     "axis": {
      "x": 0.0,
@@ -557,20 +537,25 @@
      "z": 0.0
     },
     "location": {
-     "x": 10.0,
-     "y": 0.0,
-     "z": 65.0
+     "x": -6.5,
+     "y": 44.0,
+     "z": 12.5
     },
     "tolerance": null
    },
    {
     "id": "F018",
-    "kind": "planar_face",
+    "kind": "weld",
     "face_ids": [
-     13
+     42
     ],
     "params": {
-     "area": 2218.0
+     "leg_x": 5.0,
+     "leg_z": 5.0,
+     "length": 22.0,
+     "throat": 3.535534,
+     "toe_face_x": 4.0,
+     "toe_face_z": 10.0
     },
     "axis": {
      "x": 0.0,
@@ -578,20 +563,139 @@
      "z": 0.0
     },
     "location": {
-     "x": -13.915239,
-     "y": 40.0,
-     "z": 21.287647
+     "x": 6.5,
+     "y": 44.0,
+     "z": 12.5
     },
     "tolerance": null
    },
    {
     "id": "F019",
-    "kind": "planar_face",
+    "kind": "weld",
     "face_ids": [
-     16
+     58
     ],
     "params": {
-     "area": 2218.0
+     "leg_x": 5.0,
+     "leg_y": 5.0,
+     "length": 38.0,
+     "throat": 3.535534,
+     "toe_face_y": 25.0,
+     "toe_face_x": -4.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": -6.5,
+     "y": 27.5,
+     "z": 37.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F020",
+    "kind": "weld",
+    "face_ids": [
+     59
+    ],
+    "params": {
+     "leg_x": 5.0,
+     "leg_y": 5.0,
+     "length": 38.0,
+     "throat": 3.535534,
+     "toe_face_y": 25.0,
+     "toe_face_x": 4.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": 6.5,
+     "y": 27.5,
+     "z": 37.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F021",
+    "kind": "outer_profile",
+    "face_ids": [
+     4,
+     5,
+     7,
+     8,
+     11,
+     21,
+     24,
+     27,
+     34,
+     35,
+     48,
+     51,
+     56,
+     57
+    ],
+    "params": {
+     "length": 150.0,
+     "width": 120.0,
+     "height": 120.0,
+     "perimeter": 848.495559,
+     "clamp_flats": 1.0,
+     "flat_maxx": 30.0,
+     "flat_maxx_area": 1672.0,
+     "flat_maxz": 10.0,
+     "flat_maxz_area": 13989.867289,
+     "flat_minx": -30.0,
+     "flat_minx_area": 1672.0,
+     "flat_minz": 0.0,
+     "flat_minz_area": 17421.867289
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 1.0,
+     "z": 0.0
+    },
+    "location": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 60.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F022",
+    "kind": "planar_face",
+    "face_ids": [
+     25
+    ],
+    "params": {
+     "area": 1500.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 1.0,
+     "z": 0.0
+    },
+    "location": {
+     "x": 0.0,
+     "y": 60.0,
+     "z": 5.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F023",
+    "kind": "planar_face",
+    "face_ids": [
+     26
+    ],
+    "params": {
+     "area": 1500.0
     },
     "axis": {
      "x": 0.0,
@@ -599,9 +703,9 @@
      "z": 0.0
     },
     "location": {
-     "x": -13.915239,
-     "y": -40.0,
-     "z": 21.287647
+     "x": 0.0,
+     "y": -60.0,
+     "z": 5.0
     },
     "tolerance": null
    }
@@ -622,48 +726,48 @@
     "work_center_id": "LASER-01",
     "process_id": "PRC-LASER",
     "description": "Laser cut 4 plate member(s) with their holes and slots (2 gusset(s))",
-    "setup_min": 14.93,
-    "run_min_per_part": 0.678,
-    "machine_min_per_part": 1.728,
+    "setup_min": 14.78,
+    "run_min_per_part": 0.701,
+    "machine_min_per_part": 1.786,
     "feature_ids": [
      "F002",
      "F003",
-     "F004",
-     "F005"
+     "F005",
+     "F006"
     ],
     "inspection_characteristic_ids": [
-     "C009",
-     "C010",
      "C011",
      "C012",
      "C013",
      "C014",
      "C015",
      "C016",
-     "C017"
+     "C017",
+     "C018",
+     "C019"
     ],
     "confidence": {
-     "score": 0.723,
+     "score": 0.603,
      "ready": true,
      "reasons": [],
      "estimates": {
       "physics_run": 1.2735,
       "history_rows_run": 111.0,
       "physics_cal_run": 1.6326,
-      "model_run": 1.7281,
-      "p10_run": 1.5608,
-      "p90_run": 1.9134,
-      "nearest_run": 1.5474,
-      "nearest_dist_run": 0.5904,
+      "model_run": 1.7855,
+      "p10_run": 1.6126,
+      "p90_run": 1.9769,
+      "nearest_run": 1.5263,
+      "nearest_dist_run": 0.6535,
       "wc_ratio_run": 1.282,
       "physics_setup": 17.0,
       "history_rows_setup": 111.0,
       "physics_cal_setup": 15.3762,
-      "model_setup": 14.9334,
-      "p10_setup": 12.6847,
-      "p90_setup": 17.5809,
-      "nearest_setup": 15.2362,
-      "nearest_dist_setup": 0.5904,
+      "model_setup": 14.7835,
+      "p10_setup": 12.5573,
+      "p90_setup": 17.4044,
+      "nearest_setup": 14.4138,
+      "nearest_dist_setup": 0.6535,
       "wc_ratio_setup": 0.9045,
       "physics_cut": 0.5577,
       "physics_pierce": 0.2083,
@@ -676,12 +780,11 @@
     "seq": 20,
     "work_center_id": "WELD-01",
     "process_id": "PRC-WELD",
-    "description": "Fit up, tack and weld 4 plates (9 fillet weld(s))",
+    "description": "Fit up, tack and weld 4 plates (12 fillet weld(s))",
     "setup_min": 30.0,
-    "run_min_per_part": 11.0,
-    "machine_min_per_part": 11.0,
+    "run_min_per_part": 10.2,
+    "machine_min_per_part": 10.2,
     "feature_ids": [
-     "F008",
      "F009",
      "F010",
      "F011",
@@ -690,12 +793,14 @@
      "F014",
      "F015",
      "F016",
-     "F006",
-     "F007"
+     "F017",
+     "F018",
+     "F019",
+     "F020",
+     "F007",
+     "F008"
     ],
     "inspection_characteristic_ids": [
-     "C018",
-     "C019",
      "C020",
      "C021",
      "C022",
@@ -708,7 +813,12 @@
      "C029",
      "C030",
      "C031",
-     "C032"
+     "C032",
+     "C033",
+     "C034",
+     "C035",
+     "C036",
+     "C037"
     ],
     "confidence": {
      "score": 0.15,
@@ -718,11 +828,11 @@
       "no history for this work center (setup)"
      ],
      "estimates": {
-      "physics_run": 11.0,
+      "physics_run": 10.2,
       "history_rows_run": 0.0,
       "physics_setup": 30.0,
       "history_rows_setup": 0.0,
-      "physics_arc": 4.0,
+      "physics_arc": 3.2,
       "physics_fit_tack": 6.0,
       "physics_handling": 1.0
      }
@@ -732,7 +842,7 @@
     "seq": 30,
     "work_center_id": "OSP-HT",
     "process_id": "PRC-OSP-HT",
-    "description": "Outside processing: stress relieve after welding, before machining (Machine pin bore after welding and stress relief)",
+    "description": "Outside processing: stress relieve after welding, before machining (Line-bore the pin bore through both lugs after welding and stress relief)",
     "setup_min": 0.0,
     "run_min_per_part": 0.0,
     "machine_min_per_part": 0.0,
@@ -751,12 +861,13 @@
     "seq": 40,
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
-    "description": "Post-weld mill op 1, clamped on the base plate (angle plate or weld fixture): +X side",
-    "setup_min": 71.27,
-    "run_min_per_part": 1.579,
-    "machine_min_per_part": 2.126,
+    "description": "Post-weld mill op 1, clamped on the base plate (angle plate or weld fixture): +Y side",
+    "setup_min": 75.32,
+    "run_min_per_part": 1.674,
+    "machine_min_per_part": 2.476,
     "feature_ids": [
-     "F001"
+     "F001",
+     "F004"
     ],
     "inspection_characteristic_ids": [
      "C001",
@@ -767,34 +878,36 @@
      "C006",
      "C007",
      "C008",
-     "C033"
+     "C009",
+     "C010",
+     "C038"
     ],
     "confidence": {
-     "score": 0.5,
+     "score": 0.637,
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 1.4008,
+      "physics_run": 1.5616,
       "history_rows_run": 506.0,
-      "physics_cal_run": 2.0185,
-      "model_run": 2.126,
-      "p10_run": 1.9201,
-      "p90_run": 2.3539,
-      "nearest_run": 2.467,
-      "nearest_dist_run": 0.5954,
+      "physics_cal_run": 2.2502,
+      "model_run": 2.4757,
+      "p10_run": 2.236,
+      "p90_run": 2.7411,
+      "nearest_run": 2.6097,
+      "nearest_dist_run": 0.7755,
       "wc_ratio_run": 1.441,
       "physics_setup": 58.0,
       "history_rows_setup": 506.0,
       "physics_cal_setup": 75.1557,
-      "model_setup": 71.2742,
-      "p10_setup": 60.5413,
-      "p90_setup": 83.91,
-      "nearest_setup": 73.9639,
-      "nearest_dist_setup": 0.5954,
+      "model_setup": 75.3155,
+      "p10_setup": 63.9739,
+      "p90_setup": 88.6677,
+      "nearest_setup": 77.7114,
+      "nearest_dist_setup": 0.7755,
       "wc_ratio_setup": 1.2958,
-      "physics_positioning": 0.03,
-      "physics_spot_drill": 0.05,
-      "physics_drill": 0.0808,
+      "physics_positioning": 0.06,
+      "physics_spot_drill": 0.1,
+      "physics_drill": 0.1616,
       "physics_tool_change": 0.24
      }
     }
@@ -805,44 +918,7 @@
     "process_id": "PRC-DEBURR",
     "description": "Deburr all edges",
     "setup_min": 2.99,
-    "run_min_per_part": 2.171,
-    "machine_min_per_part": 0.0,
-    "feature_ids": [],
-    "inspection_characteristic_ids": [],
-    "confidence": {
-     "score": 0.723,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "physics_run": 1.1939,
-      "history_rows_run": 400.0,
-      "physics_cal_run": 2.0591,
-      "model_run": 2.1713,
-      "p10_run": 1.9611,
-      "p90_run": 2.4041,
-      "nearest_run": 2.2996,
-      "nearest_dist_run": 0.3986,
-      "wc_ratio_run": 1.7246,
-      "physics_setup": 3.0,
-      "history_rows_setup": 400.0,
-      "physics_cal_setup": 3.0161,
-      "model_setup": 2.9908,
-      "p10_setup": 2.5405,
-      "p90_setup": 3.5211,
-      "nearest_setup": 3.1723,
-      "nearest_dist_setup": 0.3986,
-      "wc_ratio_setup": 1.0054,
-      "physics_edges": 0.8939
-     }
-    }
-   },
-   {
-    "seq": 60,
-    "work_center_id": "FINISH-01",
-    "process_id": "PRC-WASH",
-    "description": "Wash and dry, bead blast",
-    "setup_min": 10.25,
-    "run_min_per_part": 2.036,
+    "run_min_per_part": 2.464,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
@@ -851,25 +927,62 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 1.6697,
+      "physics_run": 1.3368,
       "history_rows_run": 400.0,
-      "physics_cal_run": 1.9109,
-      "model_run": 2.0364,
-      "p10_run": 1.8393,
-      "p90_run": 2.2547,
-      "nearest_run": 2.0032,
-      "nearest_dist_run": 0.6754,
+      "physics_cal_run": 2.3054,
+      "model_run": 2.4636,
+      "p10_run": 2.225,
+      "p90_run": 2.7277,
+      "nearest_run": 2.4389,
+      "nearest_dist_run": 0.5225,
+      "wc_ratio_run": 1.7246,
+      "physics_setup": 3.0,
+      "history_rows_setup": 400.0,
+      "physics_cal_setup": 3.0161,
+      "model_setup": 2.9885,
+      "p10_setup": 2.5385,
+      "p90_setup": 3.5183,
+      "nearest_setup": 3.0031,
+      "nearest_dist_setup": 0.5225,
+      "wc_ratio_setup": 1.0054,
+      "physics_edges": 1.0368
+     }
+    }
+   },
+   {
+    "seq": 60,
+    "work_center_id": "FINISH-01",
+    "process_id": "PRC-WASH",
+    "description": "Wash and dry, bead blast",
+    "setup_min": 10.0,
+    "run_min_per_part": 2.276,
+    "machine_min_per_part": 0.0,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "physics_run": 1.8315,
+      "history_rows_run": 400.0,
+      "physics_cal_run": 2.0961,
+      "model_run": 2.2763,
+      "p10_run": 2.0559,
+      "p90_run": 2.5203,
+      "nearest_run": 2.1981,
+      "nearest_dist_run": 0.7887,
       "wc_ratio_run": 1.1445,
       "physics_setup": 10.0,
       "history_rows_setup": 400.0,
       "physics_cal_setup": 10.0319,
-      "model_setup": 10.2507,
-      "p10_setup": 8.7071,
-      "p90_setup": 12.068,
-      "nearest_setup": 10.0562,
-      "nearest_dist_setup": 0.6754,
+      "model_setup": 10.0024,
+      "p10_setup": 8.4962,
+      "p90_setup": 11.7757,
+      "nearest_setup": 10.0532,
+      "nearest_dist_setup": 0.7887,
       "wc_ratio_setup": 1.0032,
-      "physics_wash": 1.6697
+      "physics_wash": 1.8315
      }
     }
    },
@@ -897,36 +1010,36 @@
     "work_center_id": "INSP-01",
     "process_id": "PRC-INSP",
     "description": "Final inspection",
-    "setup_min": 25.98,
-    "run_min_per_part": 5.639,
+    "setup_min": 28.19,
+    "run_min_per_part": 6.724,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.6,
+     "score": 0.704,
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 3.8,
+      "physics_run": 4.4,
       "history_rows_run": 593.0,
-      "physics_cal_run": 5.178,
-      "model_run": 5.6385,
-      "p10_run": 5.0926,
-      "p90_run": 6.243,
-      "nearest_run": 5.7898,
-      "nearest_dist_run": 0.5083,
+      "physics_cal_run": 5.9956,
+      "model_run": 6.7239,
+      "p10_run": 6.0728,
+      "p90_run": 7.4447,
+      "nearest_run": 6.1481,
+      "nearest_dist_run": 0.7079,
       "wc_ratio_run": 1.3626,
-      "physics_setup": 21.0,
+      "physics_setup": 23.0,
       "history_rows_setup": 593.0,
-      "physics_cal_setup": 24.0698,
-      "model_setup": 25.9765,
-      "p10_setup": 22.0648,
-      "p90_setup": 30.5818,
-      "nearest_setup": 21.1603,
-      "nearest_dist_setup": 0.5083,
+      "physics_cal_setup": 26.3622,
+      "model_setup": 28.1943,
+      "p10_setup": 23.9486,
+      "p90_setup": 33.1927,
+      "nearest_setup": 25.7282,
+      "nearest_dist_setup": 0.7079,
       "wc_ratio_setup": 1.1462,
       "physics_visual": 0.5,
-      "physics_sample_checks": 3.3
+      "physics_sample_checks": 3.9
      }
     }
    },
@@ -935,8 +1048,8 @@
     "work_center_id": "PACK-01",
     "process_id": "PRC-PACK",
     "description": "Pack",
-    "setup_min": 4.94,
-    "run_min_per_part": 1.188,
+    "setup_min": 5.02,
+    "run_min_per_part": 1.364,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
@@ -945,25 +1058,25 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "physics_run": 0.7657,
+      "physics_run": 0.8542,
       "history_rows_run": 400.0,
-      "physics_cal_run": 1.1306,
-      "model_run": 1.1881,
-      "p10_run": 1.0731,
-      "p90_run": 1.3155,
-      "nearest_run": 1.2081,
-      "nearest_dist_run": 0.418,
+      "physics_cal_run": 1.2613,
+      "model_run": 1.3642,
+      "p10_run": 1.2321,
+      "p90_run": 1.5104,
+      "nearest_run": 1.3625,
+      "nearest_dist_run": 0.52,
       "wc_ratio_run": 1.4765,
       "physics_setup": 5.0,
       "history_rows_setup": 400.0,
       "physics_cal_setup": 4.9975,
-      "model_setup": 4.9442,
-      "p10_setup": 4.1997,
-      "p90_setup": 5.8208,
-      "nearest_setup": 4.8773,
-      "nearest_dist_setup": 0.418,
+      "model_setup": 5.0183,
+      "p10_setup": 4.2626,
+      "p90_setup": 5.908,
+      "nearest_setup": 4.7055,
+      "nearest_dist_setup": 0.52,
       "wc_ratio_setup": 0.9995,
-      "physics_pack": 0.7657
+      "physics_pack": 0.8542
      }
     }
    }
@@ -982,8 +1095,8 @@
    {
     "id": "C001",
     "feature_id": null,
-    "description": "Overall size X 140.00",
-    "nominal": 140.0,
+    "description": "Overall size X 150.00",
+    "nominal": 150.0,
     "plus": 0.4,
     "minus": 0.4,
     "unit": "mm",
@@ -1012,13 +1125,13 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Overall size X 140"
+    "label": "Overall size X 150"
    },
    {
     "id": "C002",
     "feature_id": null,
-    "description": "Overall size Y 80.00",
-    "nominal": 80.0,
+    "description": "Overall size Y 120.00",
+    "nominal": 120.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -1047,15 +1160,15 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Overall size Y 80"
+    "label": "Overall size Y 120"
    },
    {
     "id": "C003",
     "feature_id": null,
-    "description": "Overall size Z 130.00",
-    "nominal": 130.0,
-    "plus": 0.4,
-    "minus": 0.4,
+    "description": "Overall size Z 120.00",
+    "nominal": 120.0,
+    "plus": 0.25,
+    "minus": 0.25,
     "unit": "mm",
     "gauge": "caliper",
     "sampling": {
@@ -1070,7 +1183,7 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.8
+      "band": 0.5
      }
     },
     "feature_ids": [],
@@ -1082,15 +1195,15 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Overall size Z 130"
+    "label": "Overall size Z 120"
    },
    {
     "id": "C004",
     "feature_id": null,
-    "description": "Body size X 10.00 (between body faces)",
-    "nominal": 10.0,
-    "plus": 0.15,
-    "minus": 0.15,
+    "description": "Body size X 60.00 (between body faces)",
+    "nominal": 60.0,
+    "plus": 0.25,
+    "minus": 0.25,
     "unit": "mm",
     "gauge": "caliper",
     "sampling": {
@@ -1105,7 +1218,7 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.3
+      "band": 0.5
      }
     },
     "feature_ids": [],
@@ -1117,7 +1230,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Body size X 10 (between body faces)"
+    "label": "Body size X 60 (between body faces)"
    },
    {
     "id": "C005",
@@ -1157,7 +1270,7 @@
    {
     "id": "C006",
     "feature_id": "F001",
-    "description": "F001 hole dia 20.00 [Pin bore dia (after welding) H8]",
+    "description": "F001..F004 2X hole dia 20.00 [Pin bore dia (after welding) H8]",
     "nominal": 20.0,
     "plus": 0.033,
     "minus": 0.0,
@@ -1179,23 +1292,24 @@
      }
     },
     "feature_ids": [
-     "F001"
+     "F001",
+     "F004"
     ],
     "source": "engineer",
-    "count": null,
+    "count": 2,
     "kind": "hole_diameter",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": "Pin bore dia (after welding)",
     "pattern": null,
-    "label": "Hole dia 20 [Pin bore dia (after welding) H8]"
+    "label": "2X hole dia 20 [Pin bore dia (after welding) H8]"
    },
    {
     "id": "C007",
     "feature_id": "F001",
-    "description": "F001 through hole position Y 40.00 from the Y min face",
-    "nominal": 40.0,
+    "description": "F001 through hole position X 75.00 from the X min face",
+    "nominal": 75.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -1226,12 +1340,12 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 40 from the front face"
+    "label": "Through hole position 75 from the left end face"
    },
    {
     "id": "C008",
     "feature_id": "F001",
-    "description": "F001 through hole position Z 90.00 from datum B [Pin bore height above base]",
+    "description": "F001 through hole position Z 90.00 from the Z min face [Pin bore height above base]",
     "nominal": 90.0,
     "plus": 0.2,
     "minus": 0.2,
@@ -1263,10 +1377,84 @@
     "basic": [],
     "requirement": "Pin bore height above base",
     "pattern": null,
-    "label": "Through hole position 90 from datum B [Pin bore height above base]"
+    "label": "Through hole position 90 from the bottom face [Pin bore height above base]"
    },
    {
     "id": "C009",
+    "feature_id": "F004",
+    "description": "F004 through hole position X 75.00 from the X min face",
+    "nominal": 75.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 40,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F004"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Through hole position 75 from the left end face"
+   },
+   {
+    "id": "C010",
+    "feature_id": "F004",
+    "description": "F004 through hole position Z 90.00 from the Z min face",
+    "nominal": 90.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 40,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F004"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Through hole position 90 from the bottom face"
+   },
+   {
+    "id": "C011",
     "feature_id": "F002",
     "description": "F002..F003 2X hole dia 11.00",
     "nominal": 11.0,
@@ -1304,48 +1492,10 @@
     "label": "2X hole dia 11"
    },
    {
-    "id": "C010",
+    "id": "C012",
     "feature_id": "F002",
-    "description": "F002..F003 2X through hole pitch Y 26",
-    "nominal": 26.0,
-    "plus": 0.15,
-    "minus": 0.15,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 10,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.3
-     }
-    },
-    "feature_ids": [
-     "F002",
-     "F003"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "2X through hole pitch 26 (front to back)"
-   },
-   {
-    "id": "C011",
-    "feature_id": "F002",
-    "description": "F002..F003 2X through hole first of field position X 35.00 from datum C",
-    "nominal": 35.0,
+    "description": "F002..F003 2X through hole pitch Y 80",
+    "nominal": 80.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -1377,88 +1527,12 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "2X through hole pattern, first hole position 35 from datum C"
-   },
-   {
-    "id": "C012",
-    "feature_id": "F002",
-    "description": "F002..F003 2X through hole first of field position Y 27.00 from the Y min face",
-    "nominal": 27.0,
-    "plus": 0.15,
-    "minus": 0.15,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 10,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.3
-     }
-    },
-    "feature_ids": [
-     "F002",
-     "F003"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "2X through hole pattern, first hole position 27 from the front face"
+    "label": "2X through hole pitch 80 (front to back)"
    },
    {
     "id": "C013",
-    "feature_id": "F004",
-    "description": "F004..F005 2X slot width",
-    "nominal": 11.0,
-    "plus": 0.15,
-    "minus": 0.15,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 10,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.3
-     }
-    },
-    "feature_ids": [
-     "F004",
-     "F005"
-    ],
-    "source": "general",
-    "count": 2,
-    "kind": "inside_size",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "2X slot width 11"
-   },
-   {
-    "id": "C014",
-    "feature_id": "F004",
-    "description": "F004..F005 2X slot length",
+    "feature_id": "F002",
+    "description": "F002..F003 2X through hole first of field position X 20.00 from the X min face",
     "nominal": 20.0,
     "plus": 0.15,
     "minus": 0.15,
@@ -1480,8 +1554,122 @@
      }
     },
     "feature_ids": [
-     "F004",
-     "F005"
+     "F002",
+     "F003"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "2X through hole pattern, first hole position 20 from the left end face"
+   },
+   {
+    "id": "C014",
+    "feature_id": "F002",
+    "description": "F002..F003 2X through hole first of field position Y 20.00 from the Y min face",
+    "nominal": 20.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 10,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [
+     "F002",
+     "F003"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "2X through hole pattern, first hole position 20 from the front face"
+   },
+   {
+    "id": "C015",
+    "feature_id": "F005",
+    "description": "F005..F006 2X slot width",
+    "nominal": 11.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 10,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [
+     "F005",
+     "F006"
+    ],
+    "source": "general",
+    "count": 2,
+    "kind": "inside_size",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "2X slot width 11"
+   },
+   {
+    "id": "C016",
+    "feature_id": "F005",
+    "description": "F005..F006 2X slot length",
+    "nominal": 20.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 10,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [
+     "F005",
+     "F006"
     ],
     "source": "general",
     "count": 2,
@@ -1494,160 +1682,9 @@
     "label": "2X slot length 20"
    },
    {
-    "id": "C015",
-    "feature_id": "F004",
-    "description": "F004..F005 2X slot pitch Y 44",
-    "nominal": 44.0,
-    "plus": 0.25,
-    "minus": 0.25,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 10,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.5
-     }
-    },
-    "feature_ids": [
-     "F004",
-     "F005"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "2X slot pitch 44 (front to back)"
-   },
-   {
-    "id": "C016",
-    "feature_id": "F004",
-    "description": "F004..F005 2X slot first of field position X 118.00 from datum C",
-    "nominal": 118.0,
-    "plus": 0.25,
-    "minus": 0.25,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 10,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.5
-     }
-    },
-    "feature_ids": [
-     "F004",
-     "F005"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "2X slot pattern, first hole position 118 from datum C"
-   },
-   {
     "id": "C017",
-    "feature_id": "F004",
-    "description": "F004..F005 2X slot first of field position Y 18.00 from the Y min face",
-    "nominal": 18.0,
-    "plus": 0.15,
-    "minus": 0.15,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 10,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.3
-     }
-    },
-    "feature_ids": [
-     "F004",
-     "F005"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "2X slot pattern, first hole position 18 from the front face"
-   },
-   {
-    "id": "C018",
-    "feature_id": "F006",
-    "description": "F006 gusset thickness 8",
-    "nominal": 8.0,
-    "plus": 0.15,
-    "minus": 0.15,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 20,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.3
-     }
-    },
-    "feature_ids": [
-     "F006"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "outside_size",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "Gusset thickness 8"
-   },
-   {
-    "id": "C019",
-    "feature_id": "F006",
-    "description": "F006 gusset leg X 80",
+    "feature_id": "F005",
+    "description": "F005..F006 2X slot pitch Y 80",
     "nominal": 80.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -1658,7 +1695,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 10,
     "critical": false,
     "confidence": {
      "score": 0.95,
@@ -1669,25 +1706,26 @@
      }
     },
     "feature_ids": [
+     "F005",
      "F006"
     ],
     "source": "general",
     "count": null,
-    "kind": "outside_size",
+    "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Gusset leg X 80"
+    "label": "2X slot pitch 80 (front to back)"
    },
    {
-    "id": "C020",
-    "feature_id": "F006",
-    "description": "F006 gusset leg Z 66",
-    "nominal": 66.0,
-    "plus": 0.25,
-    "minus": 0.25,
+    "id": "C018",
+    "feature_id": "F005",
+    "description": "F005..F006 2X slot first of field position X 130.00 from the X min face",
+    "nominal": 130.0,
+    "plus": 0.4,
+    "minus": 0.4,
     "unit": "mm",
     "gauge": "caliper",
     "sampling": {
@@ -1695,31 +1733,70 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 10,
     "critical": false,
     "confidence": {
      "score": 0.95,
      "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.5
+      "band": 0.8
      }
     },
     "feature_ids": [
+     "F005",
      "F006"
     ],
     "source": "general",
     "count": null,
-    "kind": "outside_size",
+    "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Gusset leg Z 66"
+    "label": "2X slot pattern, first hole position 130 from the left end face"
    },
    {
-    "id": "C021",
+    "id": "C019",
+    "feature_id": "F005",
+    "description": "F005..F006 2X slot first of field position Y 20.00 from the Y min face",
+    "nominal": 20.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 10,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [
+     "F005",
+     "F006"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "2X slot pattern, first hole position 20 from the front face"
+   },
+   {
+    "id": "C020",
     "feature_id": "F007",
     "description": "F007 gusset thickness 8",
     "nominal": 8.0,
@@ -1756,10 +1833,47 @@
     "label": "Gusset thickness 8"
    },
    {
+    "id": "C021",
+    "feature_id": "F007",
+    "description": "F007 gusset leg Y 30",
+    "nominal": 30.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [
+     "F007"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "outside_size",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Gusset leg Y 30"
+   },
+   {
     "id": "C022",
     "feature_id": "F007",
-    "description": "F007 gusset leg X 80",
-    "nominal": 80.0,
+    "description": "F007 gusset leg Z 55",
+    "nominal": 55.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -1790,15 +1904,15 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Gusset leg X 80"
+    "label": "Gusset leg Z 55"
    },
    {
     "id": "C023",
-    "feature_id": "F007",
-    "description": "F007 gusset leg Z 66",
-    "nominal": 66.0,
-    "plus": 0.25,
-    "minus": 0.25,
+    "feature_id": "F008",
+    "description": "F008 gusset thickness 8",
+    "nominal": 8.0,
+    "plus": 0.15,
+    "minus": 0.15,
     "unit": "mm",
     "gauge": "caliper",
     "sampling": {
@@ -1813,63 +1927,100 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.5
-     }
-    },
-    "feature_ids": [
-     "F007"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "outside_size",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null,
-    "label": "Gusset leg Z 66"
-   },
-   {
-    "id": "C024",
-    "feature_id": "F008",
-    "description": "F008 fillet weld z5 (a3.5) x 58 long, X -50 face to Y -26 face [Fillet weld leg, gussets z5 (a3.5)]",
-    "nominal": 5.0,
-    "plus": 1.0,
-    "minus": 0.0,
-    "unit": "mm",
-    "gauge": "fillet weld gauge",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 20,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 1.0
+      "band": 0.3
      }
     },
     "feature_ids": [
      "F008"
     ],
-    "source": "engineer",
+    "source": "general",
     "count": null,
-    "kind": "weld",
+    "kind": "outside_size",
     "zone": null,
     "datum_refs": [],
     "basic": [],
-    "requirement": "Fillet weld leg, gussets",
+    "requirement": null,
     "pattern": null,
-    "label": "Fillet weld z5 (a3.5) x 58 long, X -50 face to Y -26 face [Fillet weld leg, gussets z5 (a3.5)]"
+    "label": "Gusset thickness 8"
+   },
+   {
+    "id": "C024",
+    "feature_id": "F008",
+    "description": "F008 gusset leg Y 30",
+    "nominal": 30.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [
+     "F008"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "outside_size",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Gusset leg Y 30"
    },
    {
     "id": "C025",
+    "feature_id": "F008",
+    "description": "F008 gusset leg Z 55",
+    "nominal": 55.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F008"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "outside_size",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Gusset leg Z 55"
+   },
+   {
+    "id": "C026",
     "feature_id": "F009",
-    "description": "F009 fillet weld z5 (a3.5) x 72 long, Y -26 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]",
+    "description": "F009 fillet weld z5 (a3.5) x 38 long, X 4 face to Y -25 face [Fillet weld leg, gussets z5 (a3.5)]",
     "nominal": 5.0,
     "plus": 1.0,
     "minus": 0.0,
@@ -1901,13 +2052,13 @@
     "basic": [],
     "requirement": "Fillet weld leg, gussets",
     "pattern": null,
-    "label": "Fillet weld z5 (a3.5) x 72 long, Y -26 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
+    "label": "Fillet weld z5 (a3.5) x 38 long, X 4 face to Y -25 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
-    "id": "C026",
+    "id": "C027",
     "feature_id": "F010",
-    "description": "F010 fillet weld z5 (a3.5) x 72 long, Y -34 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]",
-    "nominal": 5.0,
+    "description": "F010 fillet weld z6 (a4.2) x 60 long, Y -25 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]",
+    "nominal": 6.0,
     "plus": 1.0,
     "minus": 0.0,
     "unit": "mm",
@@ -1936,15 +2087,15 @@
     "zone": null,
     "datum_refs": [],
     "basic": [],
-    "requirement": "Fillet weld leg, gussets",
+    "requirement": "Fillet weld leg, lugs to base",
     "pattern": null,
-    "label": "Fillet weld z5 (a3.5) x 72 long, Y -34 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
+    "label": "Fillet weld z6 (a4.2) x 60 long, Y -25 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]"
    },
    {
-    "id": "C027",
+    "id": "C028",
     "feature_id": "F011",
-    "description": "F011 fillet weld z6 (a4.2) x 80 long, X -50 face to Z 10 face [Fillet weld leg, upright to base z6 (a4.2)]",
-    "nominal": 6.0,
+    "description": "F011 fillet weld z5 (a3.5) x 38 long, X -4 face to Y -25 face [Fillet weld leg, gussets z5 (a3.5)]",
+    "nominal": 5.0,
     "plus": 1.0,
     "minus": 0.0,
     "unit": "mm",
@@ -1973,14 +2124,14 @@
     "zone": null,
     "datum_refs": [],
     "basic": [],
-    "requirement": "Fillet weld leg, upright to base",
+    "requirement": "Fillet weld leg, gussets",
     "pattern": null,
-    "label": "Fillet weld z6 (a4.2) x 80 long, X -50 face to Z 10 face [Fillet weld leg, upright to base z6 (a4.2)]"
+    "label": "Fillet weld z5 (a3.5) x 38 long, X -4 face to Y -25 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
-    "id": "C028",
+    "id": "C029",
     "feature_id": "F012",
-    "description": "F012 fillet weld z5 (a3.5) x 58 long, X -50 face to Y -34 face [Fillet weld leg, gussets z5 (a3.5)]",
+    "description": "F012 fillet weld z5 (a3.5) x 22 long, X 4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]",
     "nominal": 5.0,
     "plus": 1.0,
     "minus": 0.0,
@@ -2012,13 +2163,13 @@
     "basic": [],
     "requirement": "Fillet weld leg, gussets",
     "pattern": null,
-    "label": "Fillet weld z5 (a3.5) x 58 long, X -50 face to Y -34 face [Fillet weld leg, gussets z5 (a3.5)]"
+    "label": "Fillet weld z5 (a3.5) x 22 long, X 4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
-    "id": "C029",
+    "id": "C030",
     "feature_id": "F013",
-    "description": "F013 fillet weld z5 (a3.5) x 58 long, X -50 face to Y 26 face [Fillet weld leg, gussets z5 (a3.5)]",
-    "nominal": 5.0,
+    "description": "F013 fillet weld z6 (a4.2) x 60 long, Y -15 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]",
+    "nominal": 6.0,
     "plus": 1.0,
     "minus": 0.0,
     "unit": "mm",
@@ -2047,14 +2198,14 @@
     "zone": null,
     "datum_refs": [],
     "basic": [],
-    "requirement": "Fillet weld leg, gussets",
+    "requirement": "Fillet weld leg, lugs to base",
     "pattern": null,
-    "label": "Fillet weld z5 (a3.5) x 58 long, X -50 face to Y 26 face [Fillet weld leg, gussets z5 (a3.5)]"
+    "label": "Fillet weld z6 (a4.2) x 60 long, Y -15 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]"
    },
    {
-    "id": "C030",
+    "id": "C031",
     "feature_id": "F014",
-    "description": "F014 fillet weld z5 (a3.5) x 58 long, X -50 face to Y 34 face [Fillet weld leg, gussets z5 (a3.5)]",
+    "description": "F014 fillet weld z5 (a3.5) x 22 long, X -4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]",
     "nominal": 5.0,
     "plus": 1.0,
     "minus": 0.0,
@@ -2086,13 +2237,13 @@
     "basic": [],
     "requirement": "Fillet weld leg, gussets",
     "pattern": null,
-    "label": "Fillet weld z5 (a3.5) x 58 long, X -50 face to Y 34 face [Fillet weld leg, gussets z5 (a3.5)]"
+    "label": "Fillet weld z5 (a3.5) x 22 long, X -4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
-    "id": "C031",
+    "id": "C032",
     "feature_id": "F015",
-    "description": "F015 fillet weld z5 (a3.5) x 72 long, Y 26 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]",
-    "nominal": 5.0,
+    "description": "F015 fillet weld z6 (a4.2) x 60 long, Y 15 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]",
+    "nominal": 6.0,
     "plus": 1.0,
     "minus": 0.0,
     "unit": "mm",
@@ -2121,15 +2272,15 @@
     "zone": null,
     "datum_refs": [],
     "basic": [],
-    "requirement": "Fillet weld leg, gussets",
+    "requirement": "Fillet weld leg, lugs to base",
     "pattern": null,
-    "label": "Fillet weld z5 (a3.5) x 72 long, Y 26 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
+    "label": "Fillet weld z6 (a4.2) x 60 long, Y 15 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]"
    },
    {
-    "id": "C032",
+    "id": "C033",
     "feature_id": "F016",
-    "description": "F016 fillet weld z5 (a3.5) x 72 long, Y 34 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]",
-    "nominal": 5.0,
+    "description": "F016 fillet weld z6 (a4.2) x 60 long, Y 25 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]",
+    "nominal": 6.0,
     "plus": 1.0,
     "minus": 0.0,
     "unit": "mm",
@@ -2158,16 +2309,164 @@
     "zone": null,
     "datum_refs": [],
     "basic": [],
-    "requirement": "Fillet weld leg, gussets",
+    "requirement": "Fillet weld leg, lugs to base",
     "pattern": null,
-    "label": "Fillet weld z5 (a3.5) x 72 long, Y 34 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
+    "label": "Fillet weld z6 (a4.2) x 60 long, Y 25 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]"
    },
    {
-    "id": "C033",
+    "id": "C034",
+    "feature_id": "F017",
+    "description": "F017 fillet weld z5 (a3.5) x 22 long, X -4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]",
+    "nominal": 5.0,
+    "plus": 1.0,
+    "minus": 0.0,
+    "unit": "mm",
+    "gauge": "fillet weld gauge",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 1.0
+     }
+    },
+    "feature_ids": [
+     "F017"
+    ],
+    "source": "engineer",
+    "count": null,
+    "kind": "weld",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": "Fillet weld leg, gussets",
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 22 long, X -4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
+   },
+   {
+    "id": "C035",
+    "feature_id": "F018",
+    "description": "F018 fillet weld z5 (a3.5) x 22 long, X 4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]",
+    "nominal": 5.0,
+    "plus": 1.0,
+    "minus": 0.0,
+    "unit": "mm",
+    "gauge": "fillet weld gauge",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 1.0
+     }
+    },
+    "feature_ids": [
+     "F018"
+    ],
+    "source": "engineer",
+    "count": null,
+    "kind": "weld",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": "Fillet weld leg, gussets",
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 22 long, X 4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
+   },
+   {
+    "id": "C036",
+    "feature_id": "F019",
+    "description": "F019 fillet weld z5 (a3.5) x 38 long, X -4 face to Y 25 face [Fillet weld leg, gussets z5 (a3.5)]",
+    "nominal": 5.0,
+    "plus": 1.0,
+    "minus": 0.0,
+    "unit": "mm",
+    "gauge": "fillet weld gauge",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 1.0
+     }
+    },
+    "feature_ids": [
+     "F019"
+    ],
+    "source": "engineer",
+    "count": null,
+    "kind": "weld",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": "Fillet weld leg, gussets",
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 38 long, X -4 face to Y 25 face [Fillet weld leg, gussets z5 (a3.5)]"
+   },
+   {
+    "id": "C037",
+    "feature_id": "F020",
+    "description": "F020 fillet weld z5 (a3.5) x 38 long, X 4 face to Y 25 face [Fillet weld leg, gussets z5 (a3.5)]",
+    "nominal": 5.0,
+    "plus": 1.0,
+    "minus": 0.0,
+    "unit": "mm",
+    "gauge": "fillet weld gauge",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 1.0
+     }
+    },
+    "feature_ids": [
+     "F020"
+    ],
+    "source": "engineer",
+    "count": null,
+    "kind": "weld",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": "Fillet weld leg, gussets",
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 38 long, X 4 face to Y 25 face [Fillet weld leg, gussets z5 (a3.5)]"
+   },
+   {
+    "id": "C038",
     "feature_id": null,
-    "description": "Upright perpendicularity to base perpendicularity 0.3 0.3",
+    "description": "Pin bore axis parallelism to base parallelism 0.2 to datum A 0.2",
     "nominal": 0.0,
-    "plus": 0.3,
+    "plus": 0.2,
     "minus": 0.0,
     "unit": "mm",
     "gauge": "CMM",
@@ -2182,10 +2481,10 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "print calls for 'Upright perpendicularity to base perpendicularity 0.3': pick the feature (and datum) it applies to"
+      "print calls for 'Pin bore axis parallelism to base parallelism 0.2 to datum A': pick the feature (and datum) it applies to"
      ],
      "estimates": {
-      "band": 0.3
+      "band": 0.2
      }
     },
     "feature_ids": [],
@@ -2195,20 +2494,38 @@
     "zone": null,
     "datum_refs": [],
     "basic": [],
-    "requirement": "Upright perpendicularity to base",
+    "requirement": "Pin bore axis parallelism to base",
     "pattern": null,
-    "label": "Perpendicularity 0.3 (upright to base)"
+    "label": "Parallelism 0.2 | A (pin bore axis to base)"
    }
   ],
   "datums": [
    {
     "letter": "A",
     "kind": "plane",
-    "feature_id": "F018",
+    "feature_id": "F022",
     "origin": {
-     "x": -13.915239,
-     "y": 40.0,
-     "z": 21.287647
+     "x": 0.0,
+     "y": 60.0,
+     "z": 5.0
+    },
+    "direction": {
+     "x": 0.0,
+     "y": 1.0,
+     "z": 0.0
+    },
+    "source": "engineer",
+    "note": "print: base bottom face",
+    "clocking": false
+   },
+   {
+    "letter": "B",
+    "kind": "axis",
+    "feature_id": "F001",
+    "origin": {
+     "x": 0.0,
+     "y": -15.0,
+     "z": 90.0
     },
     "direction": {
      "x": 0.0,
@@ -2216,49 +2533,13 @@
      "z": 0.0
     },
     "source": "draft",
-    "note": "largest face",
-    "clocking": false
-   },
-   {
-    "letter": "B",
-    "kind": "plane",
-    "feature_id": "F017",
-    "origin": {
-     "x": -60.0,
-     "y": -40.0,
-     "z": 0.0
-    },
-    "direction": {
-     "x": 0.0,
-     "y": 0.0,
-     "z": -1.0
-    },
-    "source": "draft",
-    "note": "body face -Z",
-    "clocking": false
-   },
-   {
-    "letter": "C",
-    "kind": "plane",
-    "feature_id": "F017",
-    "origin": {
-     "x": -60.0,
-     "y": -40.0,
-     "z": 0.0
-    },
-    "direction": {
-     "x": -1.0,
-     "y": 0.0,
-     "z": 0.0
-    },
-    "source": "draft",
-    "note": "body face -X",
+    "note": "functional bore dia 20 (the one nearest the DRF corner)",
     "clocking": false
    }
   ],
   "confirmations": [
-   "General tolerance block applies to 21 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance",
-   "8 location(s) are drafted as plus/minus dimensions from the part faces: the print gives no complete datum frame (the draft's suggested datums: A largest face, B body face -Z, C body face -X); confirm them, or name the datums on the print to locate by true position"
+   "General tolerance block applies to 23 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance",
+   "10 location(s) are drafted as plus/minus dimensions from the part faces: the print gives no complete datum frame (the draft's suggested datums: B functional bore dia 20 (the one nearest the DRF corner)); confirm them, or name the datums on the print to locate by true position"
   ],
   "notes": [
    "No PMI in the model: sizes come from the model and the print requirements"
@@ -2278,231 +2559,249 @@
    {
     "characteristic_id": "C001",
     "view": "top",
-    "text": "140",
-    "balloon": 10
-   },
-   {
-    "characteristic_id": "C003",
-    "view": "front",
-    "text": "130",
-    "balloon": 7
-   },
-   {
-    "characteristic_id": "C006",
-    "view": "right",
-    "text": "\u00d820 H8 (+0.033/0) THRU",
-    "balloon": 29
-   },
-   {
-    "characteristic_id": "C007",
-    "view": "right",
-    "text": "40",
-    "balloon": 25
-   },
-   {
-    "characteristic_id": "C008",
-    "view": "right",
-    "text": "90 \u00b10.2",
-    "balloon": 28
-   },
-   {
-    "characteristic_id": "C009",
-    "view": "top",
-    "text": "2X \u00d811 THRU",
-    "balloon": 22
-   },
-   {
-    "characteristic_id": "C013",
-    "view": "top",
-    "text": "2X 20 X 11 SLOT THRU R5.5",
-    "balloon": 21
-   },
-   {
-    "characteristic_id": "C014",
-    "view": "top",
-    "text": "2X 20 X 11 SLOT THRU R5.5",
-    "balloon": 20
-   },
-   {
-    "characteristic_id": "C011",
-    "view": "top",
-    "text": "35",
-    "balloon": 11
-   },
-   {
-    "characteristic_id": "C016",
-    "view": "top",
-    "text": "118",
-    "balloon": 12
-   },
-   {
-    "characteristic_id": "C017",
-    "view": "top",
-    "text": "18",
-    "balloon": 16
-   },
-   {
-    "characteristic_id": "C012",
-    "view": "top",
-    "text": "27",
+    "text": "150",
     "balloon": 14
-   },
-   {
-    "characteristic_id": null,
-    "view": "top",
-    "text": "(53)",
-    "balloon": null
-   },
-   {
-    "characteristic_id": null,
-    "view": "top",
-    "text": "(62)",
-    "balloon": null
-   },
-   {
-    "characteristic_id": null,
-    "view": "top",
-    "text": "0",
-    "balloon": null
    },
    {
     "characteristic_id": "C002",
     "view": "top",
-    "text": "80",
-    "balloon": 13
+    "text": "120",
+    "balloon": 19
    },
    {
-    "characteristic_id": "C018",
-    "view": "right",
-    "text": "2X 8",
-    "balloon": 26
-   },
-   {
-    "characteristic_id": "C021",
-    "view": "right",
-    "text": "2X 8",
-    "balloon": 27
-   },
-   {
-    "characteristic_id": "C019",
+    "characteristic_id": "C003",
     "view": "front",
-    "text": "2X 80",
+    "text": "120",
+    "balloon": 5
+   },
+   {
+    "characteristic_id": "C006",
+    "view": "front",
+    "text": "2X \u00d820 H8 (+0.033/0) THRU \u2502 \u2225 \u2502 0.2 \u2502 A \u2502",
+    "balloon": 8
+   },
+   {
+    "characteristic_id": "C038",
+    "view": "front",
+    "text": "2X \u00d820 H8 (+0.033/0) THRU \u2502 \u2225 \u2502 0.2 \u2502 A \u2502",
+    "balloon": 9
+   },
+   {
+    "characteristic_id": "C007",
+    "view": "front",
+    "text": "75",
     "balloon": 2
    },
    {
-    "characteristic_id": "C022",
+    "characteristic_id": "C009",
     "view": "front",
-    "text": "2X 80",
+    "text": "75",
     "balloon": 3
    },
    {
-    "characteristic_id": "C020",
+    "characteristic_id": "C008",
     "view": "front",
-    "text": "2X 66",
-    "balloon": 4
+    "text": "90 \u00b10.2",
+    "balloon": 6
    },
    {
-    "characteristic_id": "C023",
+    "characteristic_id": "C010",
     "view": "front",
-    "text": "2X 66",
-    "balloon": 5
+    "text": "90 \u00b10.2",
+    "balloon": 7
+   },
+   {
+    "characteristic_id": "C011",
+    "view": "top",
+    "text": "2X \u00d811 THRU",
+    "balloon": 21
+   },
+   {
+    "characteristic_id": "C015",
+    "view": "top",
+    "text": "2X 20 X 11 SLOT THRU R5.5",
+    "balloon": 24
+   },
+   {
+    "characteristic_id": "C016",
+    "view": "top",
+    "text": "2X 20 X 11 SLOT THRU R5.5",
+    "balloon": 22
+   },
+   {
+    "characteristic_id": "C019",
+    "view": "top",
+    "text": "2X 20 X 11 SLOT THRU R5.5",
+    "balloon": 23
+   },
+   {
+    "characteristic_id": "C013",
+    "view": "top",
+    "text": "20",
+    "balloon": 15
+   },
+   {
+    "characteristic_id": "C018",
+    "view": "top",
+    "text": "130",
+    "balloon": 16
+   },
+   {
+    "characteristic_id": "C014",
+    "view": "top",
+    "text": "20",
+    "balloon": 20
+   },
+   {
+    "characteristic_id": null,
+    "view": "top",
+    "text": "100",
+    "balloon": null
    },
    {
     "characteristic_id": "C004",
     "view": "front",
-    "text": "10",
+    "text": "60",
     "balloon": 1
    },
    {
     "characteristic_id": "C005",
     "view": "front",
     "text": "10",
-    "balloon": 6
+    "balloon": 4
    },
    {
-    "characteristic_id": "C010",
+    "characteristic_id": "C012",
     "view": "top",
-    "text": "26",
-    "balloon": 15
-   },
-   {
-    "characteristic_id": "C015",
-    "view": "top",
-    "text": "44",
+    "text": "80",
     "balloon": 17
    },
    {
-    "characteristic_id": "C024",
+    "characteristic_id": "C017",
     "view": "top",
-    "text": "5 +1/0 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES",
-    "balloon": 23
+    "text": "80",
+    "balloon": 18
+   },
+   {
+    "characteristic_id": "C026",
+    "view": "top",
+    "text": "5 +1/0 \u25e3 38 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 27
    },
    {
     "characteristic_id": "C028",
     "view": "top",
-    "text": "5 +1/0 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES",
-    "balloon": 24
-   },
-   {
-    "characteristic_id": "C025",
-    "view": "right",
-    "text": "5 +1/0 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES",
-    "balloon": 30
-   },
-   {
-    "characteristic_id": "C026",
-    "view": "right",
-    "text": "5 +1/0 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES",
-    "balloon": 31
+    "text": "5 +1/0 \u25e3 38 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 28
    },
    {
     "characteristic_id": "C027",
-    "view": "front",
-    "text": "6 +1/0 \u25e3 80 FILLET WELD SYMBOL, ARROW SIDE",
-    "balloon": 9
-   },
-   {
-    "characteristic_id": "C029",
-    "view": "top",
-    "text": "5 +1/0 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES",
-    "balloon": 18
+    "view": "right",
+    "text": "6 +1/0 \u25e3 60 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 29
    },
    {
     "characteristic_id": "C030",
-    "view": "top",
-    "text": "5 +1/0 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES",
-    "balloon": 19
-   },
-   {
-    "characteristic_id": "C031",
     "view": "right",
-    "text": "5 +1/0 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES",
-    "balloon": 32
+    "text": "6 +1/0 \u25e3 60 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 30
    },
    {
     "characteristic_id": "C032",
     "view": "right",
-    "text": "5 +1/0 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES",
-    "balloon": 33
+    "text": "6 +1/0 \u25e3 60 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 31
+   },
+   {
+    "characteristic_id": "C033",
+    "view": "right",
+    "text": "6 +1/0 \u25e3 60 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 32
+   },
+   {
+    "characteristic_id": "C029",
+    "view": "front",
+    "text": "5 +1/0 \u25e3 22 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 10
+   },
+   {
+    "characteristic_id": "C031",
+    "view": "front",
+    "text": "5 +1/0 \u25e3 22 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 12
+   },
+   {
+    "characteristic_id": "C034",
+    "view": "front",
+    "text": "5 +1/0 \u25e3 22 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 13
+   },
+   {
+    "characteristic_id": "C035",
+    "view": "front",
+    "text": "5 +1/0 \u25e3 22 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 11
+   },
+   {
+    "characteristic_id": "C036",
+    "view": "top",
+    "text": "5 +1/0 \u25e3 38 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 25
+   },
+   {
+    "characteristic_id": "C037",
+    "view": "top",
+    "text": "5 +1/0 \u25e3 38 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 26
    },
    {
     "characteristic_id": null,
-    "view": "front",
+    "view": "top",
     "text": "\u2502 A \u2502",
     "balloon": null
    },
    {
-    "characteristic_id": "C033",
-    "view": "front",
-    "text": "\u2502 \u27c2 \u2502 0.3 \u2502 A \u2502",
-    "balloon": 8
+    "characteristic_id": "C020",
+    "view": "notes",
+    "text": "2X GUSSET THICKNESS 8",
+    "balloon": 33
+   },
+   {
+    "characteristic_id": "C023",
+    "view": "notes",
+    "text": "2X GUSSET THICKNESS 8",
+    "balloon": 34
+   },
+   {
+    "characteristic_id": "C021",
+    "view": "notes",
+    "text": "2X GUSSET LEG Y 30",
+    "balloon": 35
+   },
+   {
+    "characteristic_id": "C024",
+    "view": "notes",
+    "text": "2X GUSSET LEG Y 30",
+    "balloon": 36
+   },
+   {
+    "characteristic_id": "C022",
+    "view": "notes",
+    "text": "2X GUSSET LEG Z 55",
+    "balloon": 37
+   },
+   {
+    "characteristic_id": "C025",
+    "view": "notes",
+    "text": "2X GUSSET LEG Z 55",
+    "balloon": 38
    }
   ],
   "svg_path": "out/welded_bracket/drawing.svg",
   "pdf_path": "out/welded_bracket/drawing.pdf",
   "dxf_path": "out/welded_bracket/drawing.dxf",
   "checks": {
-   "all_characteristics_dimensioned": true,
+   "all_characteristics_dimensioned": false,
    "no_overlaps": true,
    "fits_sheet": true,
    "views_present": true,
@@ -2510,11 +2809,19 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 1.0,
-   "ready": true,
-   "reasons": [],
+   "score": 0.61,
+   "ready": false,
+   "reasons": [
+    "C010 and C008 measure the same value with different tolerances",
+    "C020 'F007 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
+    "C021 'F007 gusset leg Y 30' (30 mm) matches no dimension on the drawing; shown as a note",
+    "C022 'F007 gusset leg Z 55' (55 mm) matches no dimension on the drawing; shown as a note",
+    "C023 'F008 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
+    "C024 'F008 gusset leg Y 30' (30 mm) matches no dimension on the drawing; shown as a note",
+    "C025 'F008 gusset leg Z 55' (55 mm) matches no dimension on the drawing; shown as a note"
+   ],
    "estimates": {
-    "scale": 1.0,
+    "scale": 0.5,
     "iso_scale": 0.5
    }
   }
@@ -2525,9 +2832,9 @@
  "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
-  "ok": true,
+  "ok": false,
   "critical": 0,
-  "major": 0,
+  "major": 5,
   "minor": 1
  }
 }
