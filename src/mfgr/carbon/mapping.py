@@ -26,6 +26,9 @@ each of ours stands for:
   has more than one location; a release refuses to pick one.
 * ``materials``: our shop material code -> the readable id of a Carbon item of type
   Material (the stock the part is cut from). Unmapped -> no stock line, a flag.
+* ``tools``: a tool the routing names (``drill_6.80``, ``spot``, ... see
+  :func:`mfgr.routing.physics.feature_tools`) or a shop tool id (``ShopConfig.tools``) -> the
+  readable id of a Carbon item of type Tool. Unmapped -> not on the operation's tool list, a flag.
 * ``outside``: our outside-processing work center id -> the Carbon supplier process
   (supplier + process, which carries Carbon's lead time and minimum cost), with
   optional overrides. Unmapped -> the operation is released with no supplier and
@@ -65,6 +68,7 @@ class CarbonMapping(BaseModel):
     processes: dict[str, str] = Field(default_factory=dict)
     materials: dict[str, str] = Field(default_factory=dict)
     outside: dict[str, OutsideProcess] = Field(default_factory=dict)
+    tools: dict[str, str] = Field(default_factory=dict)  # tool key or shop tool id -> Carbon Tool item readable id
     create_missing: bool = False
 
 
@@ -84,7 +88,7 @@ def with_shop(mapping: CarbonMapping, shop: ShopConfig | None) -> CarbonMapping:
     center. A value set in the shop file wins over the mapping file; the mapping file
     fills what the shop file leaves empty."""
     if shop is None or not (any(x.carbon_item for x in shop.materials) or any(w.carbon_id for w in shop.work_centers)
-                            or any(p.carbon_id for p in shop.processes)
+                            or any(p.carbon_id for p in shop.processes) or any(t.carbon_item for t in shop.tools)
                             or any(f.carbon_supplier_process_id or f.lead_days is not None or f.minimum_cost is not None
                                    or f.unit_cost is not None for f in shop.finishes)):
         return mapping  # nothing to add: the same object, so a caller's later edits to it still apply
@@ -92,6 +96,7 @@ def with_shop(mapping: CarbonMapping, shop: ShopConfig | None) -> CarbonMapping:
     m.materials.update({x.code: x.carbon_item for x in shop.materials if x.carbon_item})
     m.work_centers.update({w.id: w.carbon_id for w in shop.work_centers if w.carbon_id})
     m.processes.update({p.id: p.carbon_id for p in shop.processes if p.carbon_id})
+    m.tools.update({t.id: t.carbon_item for t in shop.tools if t.carbon_item})
     for f in shop.finishes:
         terms = {"supplier_process_id": f.carbon_supplier_process_id, "lead_days": f.lead_days,
                  "minimum_cost": f.minimum_cost,
