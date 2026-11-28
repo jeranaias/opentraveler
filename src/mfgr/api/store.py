@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import hashlib
 import json
@@ -20,7 +21,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from mfgr.model import Draft, DraftStatus
 
@@ -192,7 +193,8 @@ class Store:
         meta["superseded_by"] = [r["id"] for r in later]
         return meta
 
-    def list_drafts(self) -> list[dict]:
+    def list_drafts(self, counts: Callable[[Draft], dict] | None = None) -> list[dict]:
+        """Draft rows, newest first. ``counts(draft)`` adds per-draft fields (the API's work counts)."""
         rows = self._q("SELECT id, root_id, revision, status, part_number, data, created_at,"
                        " updated_at FROM drafts ORDER BY created_at DESC")
         out = []
@@ -203,6 +205,9 @@ class Store:
                         "part_revision": d["part"]["revision"],
                         "description": d["part"].get("description", ""),
                         "created_at": r["created_at"], "updated_at": r["updated_at"]})
+            if counts is not None:
+                with contextlib.suppress(Exception):  # an old row that no longer validates keeps its basics
+                    out[-1].update(counts(Draft.model_validate(d)))
         return out
 
     def new_revision(self, draft: Draft, actor: str) -> Draft:

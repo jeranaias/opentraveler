@@ -30,9 +30,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
-from mfgr.api.service import Conflict, Invalid, Service, flags, pending_merges
+from mfgr.api.service import Conflict, Invalid, Service, flags, open_decisions, pending_merges
 from mfgr.api.store import FrozenDraft, NotFound, Store, now
-from mfgr.model import PartInput
+from mfgr.model import Draft, PartInput
 
 STEP_SUFFIXES = {".step", ".stp"}
 MAX_META_BYTES = 1024 * 1024
@@ -161,6 +161,12 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     # every other route needs an identity in proxy mode (no-op in local mode)
     r = APIRouter(dependencies=[Depends(auth.current_identity)])
 
+    def list_counts(d: Draft) -> dict:
+        """Work left on a draft, for the parts list: distinct decisions, flagged lines, questions."""
+        dec = open_decisions(d)
+        return {"decision_count": dec["count"], "flag_count": dec["flagged"],
+                "question_count": len(d.routing.questions)}
+
     def view(draft_id: str) -> dict:
         d = svc.store.get_draft(draft_id)
         out = d.model_dump(mode="json")
@@ -168,6 +174,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         out["lineage"] = svc.store.draft_meta(draft_id)
         out["approval"] = svc.store.get_approval(draft_id)
         out["merges"] = pending_merges(d)
+        out["decisions"] = open_decisions(d)
         # separation of duties (G047): who authored this revision, when the policy is on
         out["independent_approval"] = svc.independent_approval
         out["authors"] = sorted(svc.authors(draft_id)) if svc.independent_approval else []
@@ -273,7 +280,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     def list_drafts():
         pending = [{"id": s["id"], "state": s["state"], "filename": s["filename"], "error": s["error"],
                     "created_at": s["created_at"]} for s in svc.store.open_submissions()]
-        return {"drafts": svc.store.list_drafts(), "pending": pending}
+        return {"drafts": svc.store.list_drafts(counts=list_counts), "pending": pending}
 
     @r.get("/drafts/{draft_id}")
     def get_draft(draft_id: str):

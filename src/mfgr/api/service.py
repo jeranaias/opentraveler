@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 import threading
 from dataclasses import dataclass, field
@@ -110,6 +111,70 @@ def draft_confirmations(d: Draft) -> list[str]:
     """Draft-level decisions the approver confirms once: routing first, then inspection.
     Refs are ``confirm:<index>`` into this list."""
     return list(getattr(d.routing, "confirmations", []) or []) + list(getattr(d.inspection, "confirmations", []) or [])
+
+
+_QUOTED = re.compile(r"'([^']+)'")
+
+
+def question_field(q: str) -> str:
+    """Which part field answers a routing question. Mirrors questionField in web/src/flags.ts."""
+    s = q.lower()
+    if re.search(r"lot size|quantity|qty|batch", s):
+        return "quantity"
+    if re.search(r"finish|anodi|plating|coat|paint", s):
+        return "finish"
+    if re.search(r"revision|\brev\b", s):
+        return "revision"
+    if "description" in s:
+        return "description"
+    return "material"
+
+
+def question_covers(q: str, reason: str) -> bool:
+    """True when a flag reason is caused by the open question (answering it re-drafts that line).
+    Mirrors questionCovers in web/src/decide.ts."""
+    r = reason.lower()
+    field_ = question_field(q)
+    if field_ == "quantity":
+        return "lot quantity unknown" in r or "lot size" in r
+    if field_ == "material":
+        return "material unknown" in r or bool(re.search(r"material .* not in the shop", r))
+    if field_ == "finish":
+        names = [m.lower() for m in _QUOTED.findall(q)]
+        if names:
+            return any(f"'{n}'" in r for n in names)
+        return bool(re.search(r"finish .* not routed", r))
+    return False
+
+
+def _flagged_lines(d: Draft) -> list[tuple[str, list[str]]]:
+    """(ref, reasons) for every line that needs a decision: flagged ops and characteristics,
+    lines with an open merge, and the drawing."""
+    merged = {m["ref"] for m in pending_merges(d)}
+    out = [(f"op:{o.seq}", list(o.confidence.reasons)) for o in d.routing.operations
+           if not o.confidence.ready or f"op:{o.seq}" in merged]
+    out += [(f"char:{c.id}", list(c.confidence.reasons)) for c in d.inspection.characteristics
+            if not c.confidence.ready or f"char:{c.id}" in merged]
+    if not d.drawing.confidence.ready:
+        out.append(("drawing", list(d.drawing.confidence.reasons)))
+    return out
+
+
+def open_decisions(d: Draft) -> dict:
+    """Distinct decisions left on a draft: each open question (with the flagged lines answering it
+    clears), each flagged line no question explains, and each draft confirmation. A line clears when
+    every one of its reasons comes from that question. Mirrors openDecisions in web/src/decide.ts."""
+    lines = _flagged_lines(d)
+    questions, absorbed = [], set()
+    for i, q in enumerate(d.routing.questions):
+        clears = [ref for ref, rs in lines if rs and all(question_covers(q, r) for r in rs)]
+        touches = [ref for ref, rs in lines if ref not in clears and any(question_covers(q, r) for r in rs)]
+        questions.append({"index": i, "text": q, "clears": clears, "touches": touches})
+        absorbed.update(clears)
+    rest = [ref for ref, _ in lines if ref not in absorbed]
+    confirmations = len(draft_confirmations(d))
+    return {"questions": questions, "lines": rest, "confirmations": confirmations,
+            "flagged": len(lines), "count": len(questions) + len(rest) + confirmations}
 
 
 def pending_merges(d: Draft) -> list[dict]:
