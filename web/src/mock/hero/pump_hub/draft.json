@@ -744,38 +744,35 @@
     "work_center_id": "SAW-01",
     "process_id": "PRC-SAW",
     "description": "Saw cut bar round stock 63 x 130 x 130",
-    "setup_min": 10.14,
-    "run_min_per_part": 1.934,
-    "machine_min_per_part": 1.934,
+    "setup_min": 10.1,
+    "run_min_per_part": 1.159,
+    "machine_min_per_part": 7.817,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "material unknown; times use a 6061-T6 placeholder",
-      "routing incomplete: finish 'Passivate per ASTM A967' not routed"
-     ],
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "physics_run": 1.5147,
+      "physics_run": 5.3946,
       "history_rows_run": 289.0,
-      "physics_cal_run": 2.0742,
-      "model_run": 1.9344,
-      "p10_run": 1.7471,
-      "p90_run": 2.1418,
-      "nearest_run": 1.9779,
-      "nearest_dist_run": 0.5445,
+      "physics_cal_run": 7.3872,
+      "model_run": 7.8173,
+      "p10_run": 7.0604,
+      "p90_run": 8.6553,
+      "nearest_run": 7.6666,
+      "nearest_dist_run": 0.5953,
       "wc_ratio_run": 1.3694,
       "physics_setup": 10.0,
       "history_rows_setup": 289.0,
       "physics_cal_setup": 9.9516,
-      "model_setup": 10.1369,
-      "p10_setup": 8.6104,
-      "p90_setup": 11.934,
-      "nearest_setup": 9.5471,
-      "nearest_dist_setup": 0.5445,
+      "model_setup": 10.0981,
+      "p10_setup": 8.5775,
+      "p90_setup": 11.8884,
+      "nearest_setup": 9.7547,
+      "nearest_dist_setup": 0.5953,
       "wc_ratio_setup": 0.9952,
-      "physics_cut": 0.7147,
+      "physics_cut": 4.5946,
       "physics_handling": 0.8
      }
     }
@@ -784,81 +781,125 @@
     "seq": 20,
     "work_center_id": "LATHE-01",
     "process_id": "PRC-TURN",
-    "description": "Turn OD, face, drill on center",
-    "setup_min": 63.17,
-    "run_min_per_part": 1.049,
-    "machine_min_per_part": 9.379,
+    "description": "Turn op 1 (first end): OD, face, center",
+    "setup_min": 55.78,
+    "run_min_per_part": 1.16,
+    "machine_min_per_part": 12.648,
     "feature_ids": [
-     "F001",
      "F013",
-     "F014",
      "F015",
      "F016",
      "F017",
-     "F018",
-     "F019",
-     "F020",
-     "F021",
      "F022",
-     "F023",
-     "F024"
+     "F023"
     ],
     "inspection_characteristic_ids": [
-     "C003",
      "C016",
      "C017",
-     "C018",
-     "C019",
      "C020",
      "C021",
      "C022"
     ],
     "confidence": {
-     "score": 0.3,
+     "score": 0.464,
      "ready": false,
      "reasons": [
-      "material unknown; times use a 6061-T6 placeholder",
-      "routing incomplete: finish 'Passivate per ASTM A967' not routed",
-      "no similar past part at this work center (distance 1.7) (run)",
-      "no similar past part at this work center (distance 1.7) (setup)"
+      "no similar past part at this work center (distance 1.6) (run)",
+      "nearest past part and history model disagree by 27% (setup time)",
+      "no similar past part at this work center (distance 1.6) (setup)"
      ],
      "estimates": {
-      "physics_run": 9.8385,
+      "physics_run": 11.9889,
       "history_rows_run": 100.0,
-      "physics_cal_run": 10.2397,
-      "model_run": 9.3794,
-      "p10_run": 8.4713,
-      "p90_run": 10.385,
-      "nearest_run": 10.7451,
-      "nearest_dist_run": 1.6815,
+      "physics_cal_run": 12.4778,
+      "model_run": 12.6482,
+      "p10_run": 11.4235,
+      "p90_run": 14.0041,
+      "nearest_run": 12.6678,
+      "nearest_dist_run": 1.6085,
       "wc_ratio_run": 1.0408,
-      "physics_setup": 54.5,
+      "physics_setup": 53.0,
       "history_rows_setup": 100.0,
-      "physics_cal_setup": 59.5104,
-      "model_setup": 63.1666,
-      "p10_setup": 53.6546,
-      "p90_setup": 74.3651,
-      "nearest_setup": 61.939,
-      "nearest_dist_setup": 1.6815,
+      "physics_cal_setup": 57.8725,
+      "model_setup": 55.7835,
+      "p10_setup": 47.3832,
+      "p90_setup": 65.673,
+      "nearest_setup": 71.2631,
+      "nearest_dist_setup": 1.6085,
       "wc_ratio_setup": 1.0919,
-      "physics_positioning": 0.39,
-      "physics_drill": 0.0857,
-      "physics_turn_finish": 0.4482,
-      "physics_chamfer": 1.6302,
-      "physics_face": 0.4423,
-      "physics_bulk_rough": 6.122,
-      "physics_tool_change": 0.12
+      "physics_positioning": 0.18,
+      "physics_turn_finish": 0.6362,
+      "physics_chamfer": 2.2863,
+      "physics_face": 0.466,
+      "physics_bulk_rough": 7.7405,
+      "physics_tool_change": 0.08
      }
     }
    },
    {
     "seq": 30,
+    "work_center_id": "LATHE-01",
+    "process_id": "PRC-TURN",
+    "description": "Turn op 2 (flip, second end): OD, face, center",
+    "setup_min": 63.76,
+    "run_min_per_part": 1.166,
+    "machine_min_per_part": 41.785,
+    "feature_ids": [
+     "F001",
+     "F014",
+     "F018",
+     "F019",
+     "F020",
+     "F021",
+     "F024"
+    ],
+    "inspection_characteristic_ids": [
+     "C003",
+     "C018",
+     "C019",
+     "C022"
+    ],
+    "confidence": {
+     "score": 0.523,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "physics_run": 39.4092,
+      "history_rows_run": 100.0,
+      "physics_cal_run": 41.0163,
+      "model_run": 41.7846,
+      "p10_run": 37.7388,
+      "p90_run": 46.2641,
+      "nearest_run": 41.2276,
+      "nearest_dist_run": 1.4299,
+      "wc_ratio_run": 1.0408,
+      "physics_setup": 54.5,
+      "history_rows_setup": 100.0,
+      "physics_cal_setup": 59.5104,
+      "model_setup": 63.7607,
+      "p10_setup": 54.1592,
+      "p90_setup": 75.0645,
+      "nearest_setup": 63.8694,
+      "nearest_dist_setup": 1.4299,
+      "wc_ratio_setup": 1.0919,
+      "physics_positioning": 0.21,
+      "physics_drill": 0.5345,
+      "physics_turn_finish": 1.0446,
+      "physics_chamfer": 3.1845,
+      "physics_face": 0.6427,
+      "physics_bulk_rough": 33.0729,
+      "physics_tool_change": 0.12
+     }
+    }
+   },
+   {
+    "seq": 40,
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
     "description": "Mill op 1, vise, V-block on the turned diameter: +Z side",
-    "setup_min": 77.85,
-    "run_min_per_part": 1.539,
-    "machine_min_per_part": 3.023,
+    "setup_min": 78.61,
+    "run_min_per_part": 1.846,
+    "machine_min_per_part": 4.895,
     "feature_ids": [
      "F003",
      "F004",
@@ -876,46 +917,45 @@
      "C023"
     ],
     "confidence": {
-     "score": 0.3,
+     "score": 0.384,
      "ready": false,
      "reasons": [
-      "material unknown; times use a 6061-T6 placeholder",
-      "routing incomplete: finish 'Passivate per ASTM A967' not routed"
+      "nearest past part and physics (shop-calibrated) disagree by 25% (run time)"
      ],
      "estimates": {
-      "physics_run": 2.2001,
+      "physics_run": 3.2477,
       "history_rows_run": 506.0,
-      "physics_cal_run": 3.1703,
-      "model_run": 3.0234,
-      "p10_run": 2.7307,
-      "p90_run": 3.3476,
-      "nearest_run": 3.0178,
-      "nearest_dist_run": 0.8785,
+      "physics_cal_run": 4.6797,
+      "model_run": 4.895,
+      "p10_run": 4.4211,
+      "p90_run": 5.4198,
+      "nearest_run": 5.8861,
+      "nearest_dist_run": 0.852,
       "wc_ratio_run": 1.441,
       "physics_setup": 59.5,
       "history_rows_setup": 506.0,
       "physics_cal_setup": 77.0994,
-      "model_setup": 77.848,
-      "p10_setup": 66.1251,
-      "p90_setup": 91.6492,
-      "nearest_setup": 74.1759,
-      "nearest_dist_setup": 0.8785,
+      "model_setup": 78.6118,
+      "p10_setup": 66.7739,
+      "p90_setup": 92.5484,
+      "nearest_setup": 75.1658,
+      "nearest_dist_setup": 0.852,
       "wc_ratio_setup": 1.2958,
       "physics_positioning": 0.24,
       "physics_spot_drill": 0.4,
-      "physics_drill": 0.2001,
+      "physics_drill": 1.2477,
       "physics_tool_change": 0.36
      }
     }
    },
    {
-    "seq": 40,
+    "seq": 50,
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
     "description": "Mill op 2, vise, V-block on the turned diameter: +Y side",
-    "setup_min": 72.66,
-    "run_min_per_part": 1.439,
-    "machine_min_per_part": 2.403,
+    "setup_min": 75.12,
+    "run_min_per_part": 1.778,
+    "machine_min_per_part": 4.454,
     "feature_ids": [
      "F002",
      "F011"
@@ -928,48 +968,45 @@
      "C011"
     ],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "material unknown; times use a 6061-T6 placeholder",
-      "routing incomplete: finish 'Passivate per ASTM A967' not routed"
-     ],
+     "score": 0.668,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "physics_run": 1.8051,
+      "physics_run": 3.0089,
       "history_rows_run": 506.0,
-      "physics_cal_run": 2.6011,
-      "model_run": 2.4034,
-      "p10_run": 2.1707,
-      "p90_run": 2.6611,
-      "nearest_run": 2.4954,
-      "nearest_dist_run": 0.7527,
+      "physics_cal_run": 4.3357,
+      "model_run": 4.4539,
+      "p10_run": 4.0227,
+      "p90_run": 4.9314,
+      "nearest_run": 4.9276,
+      "nearest_dist_run": 0.7203,
       "wc_ratio_run": 1.441,
       "physics_setup": 59.5,
       "history_rows_setup": 506.0,
       "physics_cal_setup": 77.0994,
-      "model_setup": 72.6649,
-      "p10_setup": 61.7225,
-      "p90_setup": 85.5472,
-      "nearest_setup": 69.7631,
-      "nearest_dist_setup": 0.7527,
+      "model_setup": 75.118,
+      "p10_setup": 63.8062,
+      "p90_setup": 88.4353,
+      "nearest_setup": 75.3146,
+      "nearest_dist_setup": 0.7203,
       "wc_ratio_setup": 1.2958,
       "physics_positioning": 0.06,
       "physics_spot_drill": 0.05,
-      "physics_drill": 0.0304,
-      "physics_slot_rough": 0.2139,
-      "physics_slot_finish": 0.0907,
+      "physics_drill": 0.1897,
+      "physics_slot_rough": 0.9941,
+      "physics_slot_finish": 0.3551,
       "physics_tool_change": 0.36
      }
     }
    },
    {
-    "seq": 50,
+    "seq": 60,
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
     "description": "Mill op 3 (flip), vise, V-block on the turned diameter: -Z side, back features",
-    "setup_min": 69.59,
-    "run_min_per_part": 1.849,
-    "machine_min_per_part": 6.471,
+    "setup_min": 71.32,
+    "run_min_per_part": 2.212,
+    "machine_min_per_part": 14.552,
     "feature_ids": [
      "F012"
     ],
@@ -983,150 +1020,160 @@
      "C024"
     ],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "material unknown; times use a 6061-T6 placeholder",
-      "routing incomplete: finish 'Passivate per ASTM A967' not routed"
-     ],
+     "score": 0.643,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "physics_run": 4.8449,
+      "physics_run": 9.8668,
       "history_rows_run": 506.0,
-      "physics_cal_run": 6.9813,
-      "model_run": 6.4709,
-      "p10_run": 5.8443,
-      "p90_run": 7.1646,
-      "nearest_run": 6.0949,
-      "nearest_dist_run": 0.7356,
+      "physics_cal_run": 14.2176,
+      "model_run": 14.5517,
+      "p10_run": 13.1427,
+      "p90_run": 16.1117,
+      "nearest_run": 16.297,
+      "nearest_dist_run": 0.7816,
       "wc_ratio_run": 1.441,
       "physics_setup": 56.5,
       "history_rows_setup": 506.0,
       "physics_cal_setup": 73.212,
-      "model_setup": 69.5924,
-      "p10_setup": 59.1126,
-      "p90_setup": 81.93,
-      "nearest_setup": 66.6869,
-      "nearest_dist_setup": 0.7356,
+      "model_setup": 71.3172,
+      "p10_setup": 60.5777,
+      "p90_setup": 83.9606,
+      "nearest_setup": 79.5998,
+      "nearest_dist_setup": 0.7816,
       "wc_ratio_setup": 1.2958,
       "physics_positioning": 0.03,
-      "physics_slot_rough": 3.2833,
-      "physics_slot_finish": 0.4116,
+      "physics_slot_rough": 7.1062,
+      "physics_slot_finish": 1.6105,
       "physics_tool_change": 0.12
      }
     }
    },
    {
-    "seq": 60,
+    "seq": 70,
     "work_center_id": "DEBURR-01",
     "process_id": "PRC-DEBURR",
     "description": "Deburr all edges",
-    "setup_min": 2.96,
-    "run_min_per_part": 2.34,
-    "machine_min_per_part": 2.34,
+    "setup_min": 3.08,
+    "run_min_per_part": 2.598,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "routing incomplete: finish 'Passivate per ASTM A967' not routed"
-     ],
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 1.5449,
       "history_rows_run": 400.0,
       "physics_cal_run": 2.6644,
-      "model_run": 2.34,
-      "p10_run": 2.1134,
-      "p90_run": 2.5908,
-      "nearest_run": 2.4952,
-      "nearest_dist_run": 0.485,
+      "model_run": 2.5978,
+      "p10_run": 2.3463,
+      "p90_run": 2.8763,
+      "nearest_run": 2.8181,
+      "nearest_dist_run": 0.4798,
       "wc_ratio_run": 1.7246,
       "physics_setup": 3.0,
       "history_rows_setup": 400.0,
       "physics_cal_setup": 3.0161,
-      "model_setup": 2.9642,
-      "p10_setup": 2.5178,
-      "p90_setup": 3.4897,
-      "nearest_setup": 2.755,
-      "nearest_dist_setup": 0.485,
+      "model_setup": 3.0752,
+      "p10_setup": 2.6121,
+      "p90_setup": 3.6203,
+      "nearest_setup": 2.8165,
+      "nearest_dist_setup": 0.4798,
       "wc_ratio_setup": 1.0054,
       "physics_edges": 1.2449
      }
     }
    },
    {
-    "seq": 70,
+    "seq": 80,
     "work_center_id": "FINISH-01",
     "process_id": "PRC-WASH",
     "description": "Wash and dry",
-    "setup_min": 10.04,
-    "run_min_per_part": 0.718,
-    "machine_min_per_part": 0.718,
+    "setup_min": 10.09,
+    "run_min_per_part": 0.8,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "routing incomplete: finish 'Passivate per ASTM A967' not routed"
-     ],
+     "score": 0.585,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 0.688,
       "history_rows_run": 400.0,
       "physics_cal_run": 0.7875,
-      "model_run": 0.7182,
-      "p10_run": 0.6487,
-      "p90_run": 0.7952,
-      "nearest_run": 0.7317,
-      "nearest_dist_run": 0.4852,
+      "model_run": 0.8001,
+      "p10_run": 0.7226,
+      "p90_run": 0.8858,
+      "nearest_run": 0.9202,
+      "nearest_dist_run": 0.4639,
       "wc_ratio_run": 1.1445,
       "physics_setup": 10.0,
       "history_rows_setup": 400.0,
       "physics_cal_setup": 10.0319,
-      "model_setup": 10.0375,
-      "p10_setup": 8.526,
-      "p90_setup": 11.817,
-      "nearest_setup": 10.424,
-      "nearest_dist_setup": 0.4852,
+      "model_setup": 10.0894,
+      "p10_setup": 8.5701,
+      "p90_setup": 11.8781,
+      "nearest_setup": 8.4613,
+      "nearest_dist_setup": 0.4639,
       "wc_ratio_setup": 1.0032,
       "physics_wash": 0.688
      }
     }
    },
    {
-    "seq": 80,
-    "work_center_id": "INSP-01",
-    "process_id": "PRC-INSP",
-    "description": "Final inspection",
-    "setup_min": 28.21,
-    "run_min_per_part": 5.826,
-    "machine_min_per_part": 5.826,
+    "seq": 90,
+    "work_center_id": "OSP-PASS",
+    "process_id": "PRC-OSP-PASS",
+    "description": "Outside processing: passivate (Passivate per ASTM A967)",
+    "setup_min": 0.0,
+    "run_min_per_part": 0.0,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
+     "score": 0.0,
      "ready": false,
      "reasons": [
-      "routing incomplete: finish 'Passivate per ASTM A967' not routed"
+      "purchasing: choose the supplier for passivate and confirm price and lead time"
      ],
+     "estimates": {}
+    }
+   },
+   {
+    "seq": 100,
+    "work_center_id": "INSP-01",
+    "process_id": "PRC-INSP",
+    "description": "Final inspection",
+    "setup_min": 28.88,
+    "run_min_per_part": 6.552,
+    "machine_min_per_part": 0.0,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 4.55,
       "history_rows_run": 593.0,
       "physics_cal_run": 6.2,
-      "model_run": 5.8258,
-      "p10_run": 5.2617,
-      "p90_run": 6.4504,
-      "nearest_run": 5.5349,
-      "nearest_dist_run": 0.704,
+      "model_run": 6.5516,
+      "p10_run": 5.9173,
+      "p90_run": 7.254,
+      "nearest_run": 6.8664,
+      "nearest_dist_run": 0.6008,
       "wc_ratio_run": 1.3626,
       "physics_setup": 23.5,
       "history_rows_setup": 593.0,
       "physics_cal_setup": 26.9353,
-      "model_setup": 28.2132,
-      "p10_setup": 23.9647,
-      "p90_setup": 33.215,
-      "nearest_setup": 28.3109,
-      "nearest_dist_setup": 0.704,
+      "model_setup": 28.8767,
+      "p10_setup": 24.5282,
+      "p90_setup": 33.9961,
+      "nearest_setup": 27.2436,
+      "nearest_dist_setup": 0.6008,
       "wc_ratio_setup": 1.1462,
       "physics_visual": 0.5,
       "physics_sample_checks": 4.05
@@ -1134,74 +1181,72 @@
     }
    },
    {
-    "seq": 90,
+    "seq": 110,
     "work_center_id": "PACK-01",
     "process_id": "PRC-PACK",
     "description": "Pack",
-    "setup_min": 4.72,
-    "run_min_per_part": 0.852,
-    "machine_min_per_part": 0.852,
+    "setup_min": 4.98,
+    "run_min_per_part": 1.156,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "material unknown; times use a 6061-T6 placeholder",
-      "routing incomplete: finish 'Passivate per ASTM A967' not routed"
-     ],
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "physics_run": 0.6177,
+      "physics_run": 0.7666,
       "history_rows_run": 400.0,
-      "physics_cal_run": 0.912,
-      "model_run": 0.8515,
-      "p10_run": 0.7691,
-      "p90_run": 0.9428,
-      "nearest_run": 0.9158,
-      "nearest_dist_run": 0.4834,
+      "physics_cal_run": 1.132,
+      "model_run": 1.1558,
+      "p10_run": 1.0439,
+      "p90_run": 1.2797,
+      "nearest_run": 1.208,
+      "nearest_dist_run": 0.4828,
       "wc_ratio_run": 1.4765,
       "physics_setup": 5.0,
       "history_rows_setup": 400.0,
       "physics_cal_setup": 4.9975,
-      "model_setup": 4.7249,
-      "p10_setup": 4.0134,
-      "p90_setup": 5.5625,
-      "nearest_setup": 4.8273,
-      "nearest_dist_setup": 0.4834,
+      "model_setup": 4.9784,
+      "p10_setup": 4.2287,
+      "p90_setup": 5.861,
+      "nearest_setup": 4.9019,
+      "nearest_dist_setup": 0.4828,
       "wc_ratio_setup": 0.9995,
-      "physics_pack": 0.6177
+      "physics_pack": 0.7666
      }
     }
    }
   ],
-  "questions": [
-   "Material '316 stainless steel' is not in the shop material list; choose one of AL6061-T6, AL7075-T6, SS304, CS1018, AS4140, A36, POM.",
-   "Finish 'Passivate per ASTM A967' is not a process this shop routes; add the operation manually."
-  ],
+  "questions": [],
+  "confirmations": [],
+  "notes": [],
   "alternatives": [
    {
     "label": "3-axis: one setup per side",
     "operations": [
-     "LATHE-01: Turn OD, face, drill on center",
+     "LATHE-01: Turn op 1 (first end): OD, face, center",
+     "LATHE-01: Turn op 2 (flip, second end): OD, face, center",
      "VMC-01: Mill op 1, vise, V-block on the turned diameter: +Z side",
      "VMC-01: Mill op 2, vise, V-block on the turned diameter: +Y side",
      "VMC-01: Mill op 3 (flip), vise, V-block on the turned diameter: -Z side, back features"
     ],
-    "setups": 4,
-    "machine_min_per_part": 18.69,
-    "cost_per_part": 19.57,
+    "setups": 5,
+    "machine_min_per_part": 67.52,
+    "cost_per_part": 37.65,
     "lot_quantity": 20,
     "chosen": true
    },
    {
     "label": "5-axis: side features in one clamping",
     "operations": [
-     "LATHE-01: Turn OD, face, drill on center",
+     "LATHE-01: Turn op 1 (first end): OD, face, center",
+     "LATHE-01: Turn op 2 (flip, second end): OD, face, center",
      "5AX-01: 5-axis op 1, fixture plate: +Z side and +Y, -Z in one clamping (3+2 indexing)"
     ],
-    "setups": 2,
-    "machine_min_per_part": 17.4,
-    "cost_per_part": 20.58,
+    "setups": 3,
+    "machine_min_per_part": 66.23,
+    "cost_per_part": 41.96,
     "lot_quantity": 20,
     "chosen": false
    }
@@ -1225,20 +1270,18 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 50,
+    "operation_seq": 60,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1261,20 +1304,18 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 50,
+    "operation_seq": 60,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_diameter",
     "zone": null,
@@ -1297,7 +1338,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": true,
     "confidence": {
      "score": 0.95,
@@ -1333,7 +1374,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 40,
+    "operation_seq": 50,
     "critical": false,
     "confidence": {
      "score": 0.95,
@@ -1369,14 +1410,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 40,
+    "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1384,7 +1423,7 @@
     "feature_ids": [
      "F002"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": "diameter",
@@ -1417,7 +1456,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": false,
     "confidence": {
      "score": 0.95,
@@ -1454,14 +1493,13 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": false,
     "confidence": {
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "basic location from the model is not a design dimension (more than 2 decimals); drafted rounded, confirm against the print",
-      "default general tolerance; engineer must confirm"
+      "basic location of F003, F010 from the model is not a round design value: enter the print value (drafted rounded)"
      ],
      "estimates": {
       "band": 0.5
@@ -1471,7 +1509,7 @@
      "F003",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "position",
     "zone": "diameter",
@@ -1510,14 +1548,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1530,7 +1566,7 @@
      "F008",
      "F009"
     ],
-    "source": "default",
+    "source": "general",
     "count": 6,
     "kind": "hole_diameter",
     "zone": null,
@@ -1553,7 +1589,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 40,
+    "operation_seq": 50,
     "critical": true,
     "confidence": {
      "score": 0.95,
@@ -1589,14 +1625,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 40,
+    "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -1604,7 +1638,7 @@
     "feature_ids": [
      "F011"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "depth",
     "zone": null,
@@ -1627,14 +1661,13 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 40,
+    "operation_seq": 50,
     "critical": false,
     "confidence": {
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "basic location from the model is not a design dimension (more than 2 decimals); drafted rounded, confirm against the print",
-      "default general tolerance; engineer must confirm"
+      "basic location of F011 from the model is not a round design value: enter the print value (drafted rounded)"
      ],
      "estimates": {
       "band": 0.3
@@ -1643,7 +1676,7 @@
     "feature_ids": [
      "F011"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1676,7 +1709,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 50,
+    "operation_seq": 60,
     "critical": true,
     "confidence": {
      "score": 0.95,
@@ -1712,7 +1745,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 50,
+    "operation_seq": 60,
     "critical": true,
     "confidence": {
      "score": 0.95,
@@ -1748,14 +1781,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 50,
+    "operation_seq": 60,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1763,7 +1794,7 @@
     "feature_ids": [
      "F012"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "hole_diameter",
     "zone": null,
@@ -1786,14 +1817,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 50,
+    "operation_seq": 60,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1801,7 +1830,7 @@
     "feature_ids": [
      "F012"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_diameter",
     "zone": null,
@@ -1863,11 +1892,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -1875,7 +1902,7 @@
     "feature_ids": [
      "F013"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1898,14 +1925,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1913,7 +1938,7 @@
     "feature_ids": [
      "F014"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_diameter",
     "zone": null,
@@ -1936,14 +1961,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1951,7 +1974,7 @@
     "feature_ids": [
      "F014"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1977,11 +2000,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1989,7 +2010,7 @@
     "feature_ids": [
      "F015"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_diameter",
     "zone": null,
@@ -2015,11 +2036,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2027,7 +2046,7 @@
     "feature_ids": [
      "F015"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -2050,14 +2069,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2071,7 +2088,7 @@
      "F021",
      "F022"
     ],
-    "source": "default",
+    "source": "general",
     "count": 7,
     "kind": "chamfer",
     "zone": null,
@@ -2094,7 +2111,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": true,
     "confidence": {
      "score": 0.95,
@@ -2135,14 +2152,14 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 50,
+    "operation_seq": 60,
     "critical": true,
     "confidence": {
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "geometric tolerance from the print: attach it to its feature and datums on the drawing",
-      "no gauge meets 10:1 for a 0.02 band; best is CMM at 6.7:1 (needs a measurement study)"
+      "print calls for 'Flange face runout to bore axial runout 0.02 to datum A': pick the feature (and datum) it applies to",
+      "gauge: no listed gauge reaches 10:1 on the 0.02 band (best CMM, 6.7:1): choose the gauge or run a gauge study"
      ],
      "estimates": {
       "band": 0.02
@@ -2196,6 +2213,12 @@
     "note": "print: flange face, spigot side",
     "clocking": false
    }
+  ],
+  "confirmations": [
+   "General tolerance block applies to 15 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance"
+  ],
+  "notes": [
+   "No PMI in the model: sizes come from the model and the print requirements"
   ]
  },
  "drawing": {
@@ -2211,25 +2234,25 @@
    {
     "characteristic_id": "C016",
     "view": "front",
-    "text": "Ø60 h7 (0/-0.03)",
+    "text": "\u00d860 h7 (0/-0.03)",
     "balloon": 13
    },
    {
     "characteristic_id": "C018",
     "view": "front",
-    "text": "Ø70",
+    "text": "\u00d870",
     "balloon": 8
    },
    {
     "characteristic_id": "C002",
     "view": "front",
-    "text": "Ø120",
+    "text": "\u00d8120",
     "balloon": 6
    },
    {
     "characteristic_id": "C020",
     "view": "front",
-    "text": "Ø120",
+    "text": "\u00d8120",
     "balloon": 7
    },
    {
@@ -2259,13 +2282,13 @@
    {
     "characteristic_id": "C004",
     "view": "front",
-    "text": "M8X1.25-6H THRU │ ⌖ │ Ø0.5 │ A │ B │",
+    "text": "M8X1.25-6H THRU \u2502 \u2316 \u2502 \u00d80.5 \u2502 A \u2502 B \u2502",
     "balloon": 9
    },
    {
     "characteristic_id": "C005",
     "view": "front",
-    "text": "M8X1.25-6H THRU │ ⌖ │ Ø0.5 │ A │ B │",
+    "text": "M8X1.25-6H THRU \u2502 \u2316 \u2502 \u00d80.5 \u2502 A \u2502 B \u2502",
     "balloon": 10
    },
    {
@@ -2289,43 +2312,43 @@
    {
     "characteristic_id": "C014",
     "view": "front",
-    "text": "FACE GROOVE ID Ø66 OD (Ø73.2) SEE DETAIL B",
+    "text": "FACE GROOVE ID \u00d866 OD (\u00d873.2) SEE DETAIL B",
     "balloon": 12
    },
    {
     "characteristic_id": "C015",
     "view": "front",
-    "text": "FACE GROOVE ID Ø66 OD (Ø73.2) SEE DETAIL B",
+    "text": "FACE GROOVE ID \u00d866 OD (\u00d873.2) SEE DETAIL B",
     "balloon": 11
    },
    {
     "characteristic_id": "C006",
     "view": "right",
-    "text": "2X M10X1.5-6H THRU ON Ø95 PCD │ ⌖ │ Ø0.5 │ A │ B │",
+    "text": "2X M10X1.5-6H THRU ON \u00d895 PCD \u2502 \u2316 \u2502 \u00d80.5 \u2502 A \u2502 B \u2502",
     "balloon": 17
    },
    {
     "characteristic_id": "C007",
     "view": "right",
-    "text": "2X M10X1.5-6H THRU ON Ø95 PCD │ ⌖ │ Ø0.5 │ A │ B │",
+    "text": "2X M10X1.5-6H THRU ON \u00d895 PCD \u2502 \u2316 \u2502 \u00d80.5 \u2502 A \u2502 B \u2502",
     "balloon": 18
    },
    {
     "characteristic_id": "C008",
     "view": "right",
-    "text": "6X Ø11 THRU EQ SP ON Ø95 ±0.1 PCD",
+    "text": "6X \u00d811 THRU EQ SP ON \u00d895 \u00b10.1 PCD",
     "balloon": 15
    },
    {
     "characteristic_id": "C023",
     "view": "right",
-    "text": "6X Ø11 THRU EQ SP ON Ø95 ±0.1 PCD",
+    "text": "6X \u00d811 THRU EQ SP ON \u00d895 \u00b10.1 PCD",
     "balloon": 16
    },
    {
     "characteristic_id": "C003",
     "view": "right",
-    "text": "Ø25 H7 (+0.021/0) THRU   │ A │",
+    "text": "\u00d825 H7 (+0.021/0) THRU   \u2502 A \u2502",
     "balloon": 21
    },
    {
@@ -2337,37 +2360,37 @@
    {
     "characteristic_id": "C009",
     "view": "right",
-    "text": "KEYWAY 8 JS9 (±0.018) WIDE │ ⌖ │ 0.3 │ A │ B │",
+    "text": "KEYWAY 8 JS9 (\u00b10.018) WIDE \u2502 \u2316 \u2502 0.3 \u2502 A \u2502 B \u2502",
     "balloon": 19
    },
    {
     "characteristic_id": "C011",
     "view": "right",
-    "text": "KEYWAY 8 JS9 (±0.018) WIDE │ ⌖ │ 0.3 │ A │ B │",
+    "text": "KEYWAY 8 JS9 (\u00b10.018) WIDE \u2502 \u2316 \u2502 0.3 \u2502 A \u2502 B \u2502",
     "balloon": 20
    },
    {
     "characteristic_id": "C022",
     "view": "notes",
-    "text": "ALL CHAMFERS SHOWN 1 X 45° UNLESS OTHERWISE SPECIFIED",
+    "text": "ALL CHAMFERS SHOWN 1 X 45\u00b0 UNLESS OTHERWISE SPECIFIED",
     "balloon": 24
    },
    {
     "characteristic_id": "C024",
     "view": "front",
-    "text": "│ ↗ │ 0.02 │ A │",
+    "text": "\u2502 \u2197 \u2502 0.02 \u2502 A \u2502",
     "balloon": 5
    },
    {
     "characteristic_id": null,
     "view": "front",
-    "text": "│ B │",
+    "text": "\u2502 B \u2502",
     "balloon": null
    },
    {
     "characteristic_id": null,
     "view": "detail",
-    "text": "√ Ra 0.8",
+    "text": "\u221a Ra 0.8",
     "balloon": null
    }
   ],
@@ -2395,5 +2418,11 @@
  "status": "drafted",
  "approved_by": null,
  "approved_at": null,
- "edits": []
+ "edits": [],
+ "drawing_checker": {
+  "ok": true,
+  "critical": 0,
+  "major": 0,
+  "minor": 1
+ }
 }

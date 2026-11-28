@@ -429,14 +429,13 @@
 <line x1="342.000" y1="194.500" x2="372.406" y2="224.906" stroke-width="0.25"/>
 <line x1="372.406" y1="224.906" x2="376.406" y2="224.906" stroke-width="0.25"/>
 <polygon points="342.000,194.500 343.768,196.975 344.475,196.268" stroke-width="0.25" fill="#111111"/>
-<line x1="379.068" y1="232.956" x2="420.809" y2="232.956" stroke-width="0.25"/>
-<line x1="379.068" y1="227.706" x2="420.809" y2="227.706" stroke-width="0.25"/>
+<line x1="379.068" y1="232.956" x2="416.704" y2="232.956" stroke-width="0.25"/>
+<line x1="379.068" y1="227.706" x2="416.704" y2="227.706" stroke-width="0.25"/>
 <line x1="379.068" y1="232.956" x2="379.068" y2="227.706" stroke-width="0.25"/>
 <line x1="387.664" y1="232.956" x2="387.664" y2="227.706" stroke-width="0.25"/>
 <line x1="397.800" y1="232.956" x2="397.800" y2="227.706" stroke-width="0.25"/>
-<line x1="405.406" y1="232.956" x2="405.406" y2="227.706" stroke-width="0.25"/>
-<line x1="413.011" y1="232.956" x2="413.011" y2="227.706" stroke-width="0.25"/>
-<line x1="420.809" y1="232.956" x2="420.809" y2="227.706" stroke-width="0.25"/>
+<line x1="408.906" y1="232.956" x2="408.906" y2="227.706" stroke-width="0.25"/>
+<line x1="416.704" y1="232.956" x2="416.704" y2="227.706" stroke-width="0.25"/>
 <line x1="97.000" y1="179.500" x2="109.682" y2="132.170" stroke-width="0.25"/>
 <line x1="109.682" y1="132.170" x2="113.682" y2="132.170" stroke-width="0.25"/>
 <polygon points="97.000,179.500 98.259,176.732 97.293,176.473" stroke-width="0.25" fill="#111111"/>
@@ -649,9 +648,8 @@
 <polyline points="381.966,230.121 384.766,230.121" fill="none" stroke="#111111" stroke-width="0.315"/>
 <polyline points="383.366,231.521 383.366,228.721" fill="none" stroke="#111111" stroke-width="0.315"/>
 <text x="390.300" y="231.381" font-size="3.50" xml:space="preserve">0.8</text>
-<text x="400.436" y="231.381" font-size="3.50" xml:space="preserve">A</text>
-<text x="408.041" y="231.381" font-size="3.50" xml:space="preserve">B</text>
-<text x="415.647" y="231.381" font-size="3.50" xml:space="preserve">C</text>
+<text x="400.436" y="231.381" font-size="3.50" xml:space="preserve">A-B</text>
+<text x="411.541" y="231.381" font-size="3.50" xml:space="preserve">C</text>
 <text x="114.682" y="133.220" font-size="3.50" xml:space="preserve">Ø30 j5 (+0.005/-0.004)</text>
 <text x="114.682" y="144.070" font-size="3.50" xml:space="preserve"> </text>
 <polyline points="119.155,138.645 120.905,138.645" fill="none" stroke="#111111" stroke-width="0.315"/>

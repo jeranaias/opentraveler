@@ -1451,27 +1451,23 @@
     "process_id": "PRC-SAW",
     "description": "Saw cut plate stock 296 x 206 x 82",
     "setup_min": 9.94,
-    "run_min_per_part": 3.503,
-    "machine_min_per_part": 3.503,
+    "run_min_per_part": 1.053,
+    "machine_min_per_part": 3.833,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "material unknown; times use a 6061-T6 placeholder",
-      "routing incomplete: finish 'Machined faces as machined' not routed",
-      "routing incomplete: finish 'cast surfaces primed' not routed"
-     ],
+     "score": 0.677,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "physics_run": 2.6769,
+      "physics_run": 2.9115,
       "history_rows_run": 289.0,
-      "physics_cal_run": 3.6657,
-      "model_run": 3.5033,
-      "p10_run": 3.1641,
-      "p90_run": 3.8789,
-      "nearest_run": 3.951,
-      "nearest_dist_run": 0.959,
+      "physics_cal_run": 3.9869,
+      "model_run": 3.8335,
+      "p10_run": 3.4623,
+      "p90_run": 4.2444,
+      "nearest_run": 4.2973,
+      "nearest_dist_run": 0.9692,
       "wc_ratio_run": 1.3694,
       "physics_setup": 10.0,
       "history_rows_setup": 289.0,
@@ -1479,10 +1475,10 @@
       "model_setup": 9.9404,
       "p10_setup": 8.4435,
       "p90_setup": 11.7027,
-      "nearest_setup": 9.6666,
-      "nearest_dist_setup": 0.959,
+      "nearest_setup": 9.6774,
+      "nearest_dist_setup": 0.9692,
       "wc_ratio_setup": 0.9952,
-      "physics_cut": 1.8769,
+      "physics_cut": 2.1115,
       "physics_handling": 0.8
      }
     }
@@ -1493,8 +1489,8 @@
     "process_id": "PRC-MILL",
     "description": "Mill op 1, vise: +Z side, face, profile",
     "setup_min": 92.42,
-    "run_min_per_part": 2.144,
-    "machine_min_per_part": 140.01,
+    "run_min_per_part": 2.167,
+    "machine_min_per_part": 167.531,
     "feature_ids": [
      "F002",
      "F003",
@@ -1570,22 +1566,18 @@
      "C063"
     ],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "material unknown; times use a 6061-T6 placeholder",
-      "routing incomplete: finish 'Machined faces as machined' not routed",
-      "routing incomplete: finish 'cast surfaces primed' not routed"
-     ],
+     "score": 0.538,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "physics_run": 97.964,
+      "physics_run": 115.9649,
       "history_rows_run": 506.0,
-      "physics_cal_run": 141.1619,
-      "model_run": 140.01,
-      "p10_run": 126.4535,
-      "p90_run": 155.0198,
-      "nearest_run": 144.255,
-      "nearest_dist_run": 1.3617,
+      "physics_cal_run": 167.1004,
+      "model_run": 167.5315,
+      "p10_run": 151.3102,
+      "p90_run": 185.4917,
+      "nearest_run": 170.8199,
+      "nearest_dist_run": 1.3847,
       "wc_ratio_run": 1.441,
       "physics_setup": 67.0,
       "history_rows_setup": 506.0,
@@ -1593,20 +1585,20 @@
       "model_setup": 92.4246,
       "p10_setup": 78.5067,
       "p90_setup": 108.81,
-      "nearest_setup": 92.2434,
-      "nearest_dist_setup": 1.3617,
+      "nearest_setup": 92.1767,
+      "nearest_dist_setup": 1.3847,
       "wc_ratio_setup": 1.2958,
       "physics_positioning": 0.81,
       "physics_spot_drill": 0.7,
-      "physics_drill": 0.3053,
-      "physics_hole_interpolate": 6.892,
-      "physics_pocket_rough": 51.5996,
-      "physics_pocket_finish": 4.9324,
-      "physics_fillet": 2.7038,
-      "physics_profile": 0.9811,
-      "physics_face_mill": 0.6049,
-      "physics_bulk_rough": 25.1734,
-      "physics_bulk_finish": 1.3015,
+      "physics_drill": 0.37,
+      "physics_hole_interpolate": 8.1665,
+      "physics_pocket_rough": 61.9195,
+      "physics_pocket_finish": 5.549,
+      "physics_fillet": 2.9918,
+      "physics_profile": 1.1112,
+      "physics_face_mill": 0.6913,
+      "physics_bulk_rough": 30.2081,
+      "physics_bulk_finish": 1.4874,
       "physics_tool_change": 0.96
      }
     }
@@ -1617,8 +1609,8 @@
     "process_id": "PRC-MILL",
     "description": "Mill op 2, vise: +X side",
     "setup_min": 80.0,
-    "run_min_per_part": 2.103,
-    "machine_min_per_part": 7.644,
+    "run_min_per_part": 2.211,
+    "machine_min_per_part": 8.587,
     "feature_ids": [
      "F001",
      "F018",
@@ -1638,22 +1630,18 @@
      "C057"
     ],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "material unknown; times use a 6061-T6 placeholder",
-      "routing incomplete: finish 'Machined faces as machined' not routed",
-      "routing incomplete: finish 'cast surfaces primed' not routed"
-     ],
+     "score": 0.599,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "physics_run": 5.1408,
+      "physics_run": 5.713,
       "history_rows_run": 506.0,
-      "physics_cal_run": 7.4077,
-      "model_run": 7.6442,
-      "p10_run": 6.9041,
-      "p90_run": 8.4638,
-      "nearest_run": 7.7188,
-      "nearest_dist_run": 1.2032,
+      "physics_cal_run": 8.2322,
+      "model_run": 8.5871,
+      "p10_run": 7.7556,
+      "p90_run": 9.5077,
+      "nearest_run": 8.6945,
+      "nearest_dist_run": 1.2026,
       "wc_ratio_run": 1.441,
       "physics_setup": 61.0,
       "history_rows_setup": 506.0,
@@ -1661,15 +1649,15 @@
       "model_setup": 79.9994,
       "p10_setup": 67.9525,
       "p90_setup": 94.182,
-      "nearest_setup": 79.544,
-      "nearest_dist_setup": 1.2032,
+      "nearest_setup": 73.6152,
+      "nearest_dist_setup": 1.2026,
       "wc_ratio_setup": 1.2958,
       "physics_positioning": 0.18,
-      "physics_hole_interpolate": 0.5376,
+      "physics_hole_interpolate": 0.6304,
       "physics_spot_drill": 0.2,
-      "physics_drill": 0.0694,
-      "physics_step_rough": 1.7385,
-      "physics_step_finish": 0.9353,
+      "physics_drill": 0.0842,
+      "physics_step_rough": 2.0862,
+      "physics_step_finish": 1.0522,
       "physics_tool_change": 0.48
      }
     }
@@ -1680,8 +1668,8 @@
     "process_id": "PRC-MILL",
     "description": "Mill op 3 (flip), soft jaws: -Z side, face to thickness, back features",
     "setup_min": 108.61,
-    "run_min_per_part": 2.183,
-    "machine_min_per_part": 23.714,
+    "run_min_per_part": 2.16,
+    "machine_min_per_part": 26.538,
     "feature_ids": [
      "F022",
      "F023",
@@ -1724,20 +1712,17 @@
      "score": 0.3,
      "ready": false,
      "reasons": [
-      "material unknown; times use a 6061-T6 placeholder",
-      "routing incomplete: finish 'Machined faces as machined' not routed",
-      "routing incomplete: finish 'cast surfaces primed' not routed",
       "op 2 holds the part on its machined profile (no parallel flats): soft jaws or a pin fixture through the bores assumed; confirm workholding"
      ],
      "estimates": {
-      "physics_run": 16.2917,
+      "physics_run": 18.4278,
       "history_rows_run": 506.0,
-      "physics_cal_run": 23.4757,
-      "model_run": 23.714,
-      "p10_run": 21.4179,
-      "p90_run": 26.2563,
-      "nearest_run": 23.0141,
-      "nearest_dist_run": 1.3685,
+      "physics_cal_run": 26.5536,
+      "model_run": 26.538,
+      "p10_run": 23.9685,
+      "p90_run": 29.383,
+      "nearest_run": 27.1153,
+      "nearest_dist_run": 1.3751,
       "wc_ratio_run": 1.441,
       "physics_setup": 84.0,
       "history_rows_setup": 506.0,
@@ -1745,17 +1730,17 @@
       "model_setup": 108.6133,
       "p10_setup": 92.2576,
       "p90_setup": 127.8687,
-      "nearest_setup": 123.6542,
-      "nearest_dist_setup": 1.3685,
+      "nearest_setup": 115.6137,
+      "nearest_dist_setup": 1.3751,
       "wc_ratio_setup": 1.2958,
       "physics_positioning": 0.6,
       "physics_spot_drill": 0.5,
-      "physics_drill": 0.2291,
-      "physics_step_rough": 6.0,
-      "physics_step_finish": 4.2133,
-      "physics_fillet": 1.5822,
-      "physics_face_mill": 0.1456,
-      "physics_back_face": 1.3015,
+      "physics_drill": 0.2777,
+      "physics_step_rough": 7.2,
+      "physics_step_finish": 4.74,
+      "physics_fillet": 1.7362,
+      "physics_face_mill": 0.1664,
+      "physics_back_face": 1.4874,
       "physics_tool_change": 0.72
      }
     }
@@ -1766,26 +1751,23 @@
     "process_id": "PRC-DEBURR",
     "description": "Deburr all edges",
     "setup_min": 2.88,
-    "run_min_per_part": 4.37,
-    "machine_min_per_part": 4.37,
+    "run_min_per_part": 4.48,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "routing incomplete: finish 'Machined faces as machined' not routed",
-      "routing incomplete: finish 'cast surfaces primed' not routed"
-     ],
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 2.77,
       "history_rows_run": 400.0,
       "physics_cal_run": 4.7772,
-      "model_run": 4.3695,
-      "p10_run": 3.9464,
-      "p90_run": 4.838,
-      "nearest_run": 4.5099,
-      "nearest_dist_run": 0.8329,
+      "model_run": 4.4796,
+      "p10_run": 4.0458,
+      "p90_run": 4.9598,
+      "nearest_run": 4.9074,
+      "nearest_dist_run": 0.798,
       "wc_ratio_run": 1.7246,
       "physics_setup": 3.0,
       "history_rows_setup": 400.0,
@@ -1793,8 +1775,8 @@
       "model_setup": 2.8818,
       "p10_setup": 2.4479,
       "p90_setup": 3.3927,
-      "nearest_setup": 2.8089,
-      "nearest_dist_setup": 0.8329,
+      "nearest_setup": 2.6965,
+      "nearest_dist_setup": 0.798,
       "wc_ratio_setup": 1.0054,
       "physics_edges": 2.47
      }
@@ -1806,26 +1788,23 @@
     "process_id": "PRC-WASH",
     "description": "Wash and dry",
     "setup_min": 9.83,
-    "run_min_per_part": 1.142,
-    "machine_min_per_part": 1.142,
+    "run_min_per_part": 1.175,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "routing incomplete: finish 'Machined faces as machined' not routed",
-      "routing incomplete: finish 'cast surfaces primed' not routed"
-     ],
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 1.0702,
       "history_rows_run": 400.0,
       "physics_cal_run": 1.2248,
-      "model_run": 1.142,
-      "p10_run": 1.0314,
-      "p90_run": 1.2644,
-      "nearest_run": 1.2749,
-      "nearest_dist_run": 0.8283,
+      "model_run": 1.1754,
+      "p10_run": 1.0616,
+      "p90_run": 1.3014,
+      "nearest_run": 1.3013,
+      "nearest_dist_run": 0.7932,
       "wc_ratio_run": 1.1445,
       "physics_setup": 10.0,
       "history_rows_setup": 400.0,
@@ -1833,8 +1812,8 @@
       "model_setup": 9.8277,
       "p10_setup": 8.3477,
       "p90_setup": 11.57,
-      "nearest_setup": 10.6843,
-      "nearest_dist_setup": 0.8283,
+      "nearest_setup": 10.566,
+      "nearest_dist_setup": 0.7932,
       "wc_ratio_setup": 1.0032,
       "physics_wash": 1.0702
      }
@@ -1842,30 +1821,46 @@
    },
    {
     "seq": 70,
+    "work_center_id": "OSP-PAINT",
+    "process_id": "PRC-OSP-PAINT",
+    "description": "Outside processing: paint / primer (cast surfaces primed)",
+    "setup_min": 0.0,
+    "run_min_per_part": 0.0,
+    "machine_min_per_part": 0.0,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.0,
+     "ready": false,
+     "reasons": [
+      "purchasing: choose the supplier for paint / primer and confirm price and lead time"
+     ],
+     "estimates": {}
+    }
+   },
+   {
+    "seq": 80,
     "work_center_id": "INSP-01",
     "process_id": "PRC-INSP",
     "description": "Final inspection",
     "setup_min": 47.16,
-    "run_min_per_part": 11.793,
-    "machine_min_per_part": 11.793,
+    "run_min_per_part": 11.796,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "routing incomplete: finish 'Machined faces as machined' not routed",
-      "routing incomplete: finish 'cast surfaces primed' not routed"
-     ],
+     "score": 0.561,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 8.9,
       "history_rows_run": 593.0,
       "physics_cal_run": 12.1274,
-      "model_run": 11.7933,
-      "p10_run": 10.6514,
-      "p90_run": 13.0576,
-      "nearest_run": 11.1015,
-      "nearest_dist_run": 1.3132,
+      "model_run": 11.7956,
+      "p10_run": 10.6535,
+      "p90_run": 13.0602,
+      "nearest_run": 12.0477,
+      "nearest_dist_run": 1.3159,
       "wc_ratio_run": 1.3626,
       "physics_setup": 38.0,
       "history_rows_setup": 593.0,
@@ -1873,8 +1868,8 @@
       "model_setup": 47.1647,
       "p10_setup": 40.0623,
       "p90_setup": 55.5262,
-      "nearest_setup": 45.5827,
-      "nearest_dist_setup": 1.3132,
+      "nearest_setup": 47.032,
+      "nearest_dist_setup": 1.3159,
       "wc_ratio_setup": 1.1462,
       "physics_visual": 0.5,
       "physics_sample_checks": 8.4
@@ -1882,52 +1877,46 @@
     }
    },
    {
-    "seq": 80,
+    "seq": 90,
     "work_center_id": "PACK-01",
     "process_id": "PRC-PACK",
     "description": "Pack",
-    "setup_min": 4.83,
-    "run_min_per_part": 1.394,
-    "machine_min_per_part": 1.394,
+    "setup_min": 4.82,
+    "run_min_per_part": 1.395,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "material unknown; times use a 6061-T6 placeholder",
-      "routing incomplete: finish 'Machined faces as machined' not routed",
-      "routing incomplete: finish 'cast surfaces primed' not routed"
-     ],
+     "score": 0.58,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "physics_run": 1.0162,
+      "physics_run": 1.0141,
       "history_rows_run": 400.0,
-      "physics_cal_run": 1.5004,
-      "model_run": 1.3936,
-      "p10_run": 1.2586,
-      "p90_run": 1.5429,
-      "nearest_run": 1.5398,
-      "nearest_dist_run": 0.8175,
+      "physics_cal_run": 1.4973,
+      "model_run": 1.3949,
+      "p10_run": 1.2598,
+      "p90_run": 1.5444,
+      "nearest_run": 1.6465,
+      "nearest_dist_run": 0.7875,
       "wc_ratio_run": 1.4765,
       "physics_setup": 5.0,
       "history_rows_setup": 400.0,
       "physics_cal_setup": 4.9975,
-      "model_setup": 4.8268,
-      "p10_setup": 4.1,
-      "p90_setup": 5.6826,
-      "nearest_setup": 4.7924,
-      "nearest_dist_setup": 0.8175,
+      "model_setup": 4.8165,
+      "p10_setup": 4.0912,
+      "p90_setup": 5.6704,
+      "nearest_setup": 4.7346,
+      "nearest_dist_setup": 0.7875,
       "wc_ratio_setup": 0.9995,
-      "physics_pack": 1.0162
+      "physics_pack": 1.0141
      }
     }
    }
   ],
-  "questions": [
-   "Material 'A356-T6 aluminium casting' is not in the shop material list; choose one of AL6061-T6, AL7075-T6, SS304, CS1018, AS4140, A36, POM.",
-   "Finish 'Machined faces as machined' is not a process this shop routes; add the operation manually.",
-   "Finish 'cast surfaces primed' is not a process this shop routes; add the operation manually."
-  ],
+  "questions": [],
+  "confirmations": [],
+  "notes": [],
   "alternatives": [
    {
     "label": "3-axis: one setup per side",
@@ -1937,8 +1926,8 @@
      "VMC-01: Mill op 3 (flip), soft jaws: -Z side, face to thickness, back features"
     ],
     "setups": 3,
-    "machine_min_per_part": 119.4,
-    "cost_per_part": 58.86,
+    "machine_min_per_part": 140.11,
+    "cost_per_part": 65.12,
     "lot_quantity": 10,
     "chosen": true
    },
@@ -1949,8 +1938,8 @@
      "VMC-01: Mill op 2 (flip), soft jaws: -Z side, face to thickness, back features"
     ],
     "setups": 2,
-    "machine_min_per_part": 128.03,
-    "cost_per_part": 116.97,
+    "machine_min_per_part": 150.61,
+    "cost_per_part": 133.66,
     "lot_quantity": 10,
     "chosen": false
    }
@@ -1977,17 +1966,15 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -2013,17 +2000,15 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -2049,17 +2034,15 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -2085,17 +2068,15 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -2121,17 +2102,15 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -2193,12 +2172,9 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2206,7 +2182,7 @@
     "feature_ids": [
      "F001"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2232,12 +2208,9 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2245,7 +2218,7 @@
     "feature_ids": [
      "F001"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2271,11 +2244,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2294,7 +2265,7 @@
      "F014",
      "F015"
     ],
-    "source": "default",
+    "source": "general",
     "count": 12,
     "kind": "hole_diameter",
     "zone": null,
@@ -2320,12 +2291,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2333,7 +2301,7 @@
     "feature_ids": [
      "F002"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2359,12 +2327,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2372,7 +2337,7 @@
     "feature_ids": [
      "F002"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2398,12 +2363,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2411,7 +2373,7 @@
     "feature_ids": [
      "F003"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2437,12 +2399,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2450,7 +2409,7 @@
     "feature_ids": [
      "F003"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2476,12 +2435,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -2489,7 +2445,7 @@
     "feature_ids": [
      "F004"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2515,12 +2471,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2528,7 +2481,7 @@
     "feature_ids": [
      "F004"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2554,12 +2507,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -2567,7 +2517,7 @@
     "feature_ids": [
      "F005"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2593,12 +2543,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2606,7 +2553,7 @@
     "feature_ids": [
      "F005"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2632,12 +2579,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -2645,7 +2589,7 @@
     "feature_ids": [
      "F006"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2671,12 +2615,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2684,7 +2625,7 @@
     "feature_ids": [
      "F006"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2710,12 +2651,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2723,7 +2661,7 @@
     "feature_ids": [
      "F008"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2749,12 +2687,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2762,7 +2697,7 @@
     "feature_ids": [
      "F008"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2788,12 +2723,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2801,7 +2733,7 @@
     "feature_ids": [
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2827,12 +2759,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -2840,7 +2769,7 @@
     "feature_ids": [
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2866,12 +2795,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2879,7 +2805,7 @@
     "feature_ids": [
      "F011"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2905,12 +2831,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -2918,7 +2841,7 @@
     "feature_ids": [
      "F011"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2944,12 +2867,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -2957,7 +2877,7 @@
     "feature_ids": [
      "F012"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2983,12 +2903,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2996,7 +2913,7 @@
     "feature_ids": [
      "F012"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3022,12 +2939,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -3035,7 +2949,7 @@
     "feature_ids": [
      "F013"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3061,12 +2975,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -3074,7 +2985,7 @@
     "feature_ids": [
      "F013"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3100,12 +3011,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -3113,7 +3021,7 @@
     "feature_ids": [
      "F014"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3139,12 +3047,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -3152,7 +3057,7 @@
     "feature_ids": [
      "F014"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3178,12 +3083,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -3191,7 +3093,7 @@
     "feature_ids": [
      "F015"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3217,12 +3119,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -3230,7 +3129,7 @@
     "feature_ids": [
      "F015"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3259,7 +3158,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "no gauge meets 10:1 for a 0.015 band; best is bore gauge at 7.5:1 (needs a measurement study)"
+      "gauge: no listed gauge reaches 10:1 on the 0.015 band (best bore gauge, 7.5:1): choose the gauge or run a gauge study"
      ],
      "estimates": {
       "band": 0.015
@@ -3295,12 +3194,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -3308,7 +3204,7 @@
     "feature_ids": [
      "F007"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3334,12 +3230,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -3347,7 +3240,7 @@
     "feature_ids": [
      "F007"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3373,12 +3266,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -3386,7 +3276,7 @@
     "feature_ids": [
      "F009"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3412,12 +3302,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -3425,7 +3312,7 @@
     "feature_ids": [
      "F009"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3487,12 +3374,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -3500,7 +3384,7 @@
     "feature_ids": [
      "F016"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3526,12 +3410,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -3539,7 +3420,7 @@
     "feature_ids": [
      "F016"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3601,12 +3482,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -3614,7 +3492,7 @@
     "feature_ids": [
      "F017"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3679,11 +3557,9 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -3694,7 +3570,7 @@
      "F020",
      "F021"
     ],
-    "source": "default",
+    "source": "general",
     "count": 4,
     "kind": "depth",
     "zone": null,
@@ -3720,12 +3596,9 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -3736,7 +3609,7 @@
      "F020",
      "F021"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3807,11 +3680,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -3828,7 +3699,7 @@
      "F030",
      "F031"
     ],
-    "source": "default",
+    "source": "general",
     "count": 10,
     "kind": "depth",
     "zone": null,
@@ -3854,12 +3725,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -3870,7 +3738,7 @@
      "F024",
      "F025"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3896,12 +3764,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -3914,7 +3779,7 @@
      "F030",
      "F031"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -3940,11 +3805,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -3952,7 +3815,7 @@
     "feature_ids": [
      "F032"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "inside_size",
     "zone": null,
@@ -3978,11 +3841,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -3990,7 +3851,7 @@
     "feature_ids": [
      "F032"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "inside_size",
     "zone": null,
@@ -4016,11 +3877,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -4028,7 +3887,7 @@
     "feature_ids": [
      "F032"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "depth",
     "zone": null,
@@ -4054,12 +3913,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -4067,7 +3923,7 @@
     "feature_ids": [
      "F032"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -4093,12 +3949,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -4106,7 +3959,7 @@
     "feature_ids": [
      "F032"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -4132,11 +3985,9 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -4144,7 +3995,7 @@
     "feature_ids": [
      "F033"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "height",
     "zone": null,
@@ -4170,11 +4021,9 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -4182,7 +4031,7 @@
     "feature_ids": [
      "F033"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "height",
     "zone": null,
@@ -4208,11 +4057,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -4220,7 +4067,7 @@
     "feature_ids": [
      "F034"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "height",
     "zone": null,
@@ -4246,11 +4093,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -4258,7 +4103,7 @@
     "feature_ids": [
      "F034"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "height",
     "zone": null,
@@ -4284,11 +4129,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -4302,7 +4145,7 @@
      "F048",
      "F049"
     ],
-    "source": "default",
+    "source": "general",
     "count": 7,
     "kind": "radius",
     "zone": null,
@@ -4328,11 +4171,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 2.0
      }
@@ -4343,7 +4184,7 @@
      "F039",
      "F040"
     ],
-    "source": "default",
+    "source": "general",
     "count": 4,
     "kind": "radius",
     "zone": null,
@@ -4369,11 +4210,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 2.0
      }
@@ -4384,7 +4223,7 @@
      "F044",
      "F045"
     ],
-    "source": "default",
+    "source": "general",
     "count": 4,
     "kind": "radius",
     "zone": null,
@@ -4450,7 +4289,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "geometric tolerance from the print: attach it to its feature and datums on the drawing"
+      "print calls for 'Split flange flatness flatness 0.03': pick the feature (and datum) it applies to"
      ],
      "estimates": {
       "band": 0.03
@@ -4486,8 +4325,8 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "geometric tolerance from the print: attach it to its feature and datums on the drawing",
-      "no gauge meets 10:1 for a 0.02 band; best is CMM at 6.7:1 (needs a measurement study)"
+      "print calls for 'Bore axis perpendicularity to flange perpendicularity 0.02 to datum A': pick the feature (and datum) it applies to",
+      "gauge: no listed gauge reaches 10:1 on the 0.02 band (best CMM, 6.7:1): choose the gauge or run a gauge study"
      ],
      "estimates": {
       "band": 0.02
@@ -4559,6 +4398,13 @@
     "note": "clocking bore dia 8 (rotation about B only)",
     "clocking": true
    }
+  ],
+  "confirmations": [
+   "General tolerance block applies to 56 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance",
+   "38 location(s) are drafted as plus/minus dimensions from the part faces: the print gives no complete datum frame (the draft's suggested datums: B functional bore dia 8 (the one nearest the DRF corner), C clocking bore dia 8 (rotation about B only)); confirm them, or name the datums on the print to locate by true position"
+  ],
+  "notes": [
+   "No PMI in the model: sizes come from the model and the print requirements"
   ]
  },
  "drawing": {
@@ -4582,31 +4428,31 @@
    {
     "characteristic_id": "C044",
     "view": "right",
-    "text": "4X M5X0.8-6H ↧8 Ø4.2 ↧10 EQ SP ON Ø38 PCD 45° FROM HORIZ CL",
+    "text": "4X M5X0.8-6H \u21a78 \u00d84.2 \u21a710 EQ SP ON \u00d838 PCD 45\u00b0 FROM HORIZ CL",
     "balloon": 50
    },
    {
     "characteristic_id": "C045",
     "view": "right",
-    "text": "4X M5X0.8-6H ↧8 Ø4.2 ↧10 EQ SP ON Ø38 PCD 45° FROM HORIZ CL",
+    "text": "4X M5X0.8-6H \u21a78 \u00d84.2 \u21a710 EQ SP ON \u00d838 PCD 45\u00b0 FROM HORIZ CL",
     "balloon": 51
    },
    {
     "characteristic_id": "C046",
     "view": "right",
-    "text": "4X M5X0.8-6H ↧8 Ø4.2 ↧10 EQ SP ON Ø38 PCD 45° FROM HORIZ CL",
+    "text": "4X M5X0.8-6H \u21a78 \u00d84.2 \u21a710 EQ SP ON \u00d838 PCD 45\u00b0 FROM HORIZ CL",
     "balloon": 52
    },
    {
     "characteristic_id": "C006",
     "view": "right",
-    "text": "Ø28 H8 (+0.033/0) THRU │ ⟂ │ 0.02 │ A │",
+    "text": "\u00d828 H8 (+0.033/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502",
     "balloon": 53
    },
    {
     "characteristic_id": "C065",
     "view": "right",
-    "text": "Ø28 H8 (+0.033/0) THRU │ ⟂ │ 0.02 │ A │",
+    "text": "\u00d828 H8 (+0.033/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502",
     "balloon": 54
    },
    {
@@ -4636,43 +4482,43 @@
    {
     "characteristic_id": "C009",
     "view": "top",
-    "text": "12X Ø9 THRU",
+    "text": "12X \u00d89 THRU",
     "balloon": 41
    },
    {
     "characteristic_id": "C034",
     "view": "top",
-    "text": "2X Ø8 +0.015/0 THRU",
+    "text": "2X \u00d88 +0.015/0 THRU",
     "balloon": 47
    },
    {
     "characteristic_id": "C039",
     "view": "top",
-    "text": "Ø52 H7 (+0.03/0) THRU │ ⟂ │ 0.02 │ A │",
+    "text": "\u00d852 H7 (+0.03/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502",
     "balloon": 42
    },
    {
     "characteristic_id": "C042",
     "view": "top",
-    "text": "Ø72 H7 (+0.03/0) THRU │ ⟂ │ 0.02 │ A │",
+    "text": "\u00d872 H7 (+0.03/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502",
     "balloon": 46
    },
    {
     "characteristic_id": "C051",
     "view": "top",
-    "text": "224 X 134 POCKET ↧62 R8",
+    "text": "224 X 134 POCKET \u21a762 R8",
     "balloon": 44
    },
    {
     "characteristic_id": "C052",
     "view": "top",
-    "text": "224 X 134 POCKET ↧62 R8",
+    "text": "224 X 134 POCKET \u21a762 R8",
     "balloon": 43
    },
    {
     "characteristic_id": "C053",
     "view": "top",
-    "text": "224 X 134 POCKET ↧62 R8",
+    "text": "224 X 134 POCKET \u21a762 R8",
     "balloon": 45
    },
    {
@@ -4894,49 +4740,49 @@
    {
     "characteristic_id": "C047",
     "view": "bottom",
-    "text": "4X M6X1-6H ↧11 Ø5 ↧14 EQ SP ON Ø66 PCD 45° FROM HORIZ CL",
+    "text": "4X M6X1-6H \u21a711 \u00d85 \u21a714 EQ SP ON \u00d866 PCD 45\u00b0 FROM HORIZ CL",
     "balloon": 55
    },
    {
     "characteristic_id": "C048",
     "view": "bottom",
-    "text": "4X M6X1-6H ↧11 Ø5 ↧14 EQ SP ON Ø66 PCD 45° FROM HORIZ CL",
+    "text": "4X M6X1-6H \u21a711 \u00d85 \u21a714 EQ SP ON \u00d866 PCD 45\u00b0 FROM HORIZ CL",
     "balloon": 56
    },
    {
     "characteristic_id": "C049",
     "view": "bottom",
-    "text": "4X M6X1-6H ↧11 Ø5 ↧14 EQ SP ON Ø66 PCD 45° FROM HORIZ CL",
+    "text": "4X M6X1-6H \u21a711 \u00d85 \u21a714 EQ SP ON \u00d866 PCD 45\u00b0 FROM HORIZ CL",
     "balloon": 57
    },
    {
     "characteristic_id": "C050",
     "view": "bottom",
-    "text": "6X Ø5 ↧11 Ø5 ↧14 EQ SP ON Ø86 PCD",
+    "text": "6X \u00d85 \u21a711 \u00d85 \u21a714 EQ SP ON \u00d886 PCD",
     "balloon": 58
    },
    {
     "characteristic_id": "C004",
     "view": "bottom",
-    "text": "240 X 150 RECESS ↧8",
+    "text": "240 X 150 RECESS \u21a78",
     "balloon": 61
    },
    {
     "characteristic_id": "C005",
     "view": "bottom",
-    "text": "240 X 150 RECESS ↧8",
+    "text": "240 X 150 RECESS \u21a78",
     "balloon": 59
    },
    {
     "characteristic_id": "C058",
     "view": "bottom",
-    "text": "240 X 150 RECESS ↧8",
+    "text": "240 X 150 RECESS \u21a78",
     "balloon": 62
    },
    {
     "characteristic_id": "C059",
     "view": "bottom",
-    "text": "240 X 150 RECESS ↧8",
+    "text": "240 X 150 RECESS \u21a78",
     "balloon": 60
    },
    {
@@ -5002,13 +4848,13 @@
    {
     "characteristic_id": "C063",
     "view": "top",
-    "text": "115 ±0.025",
+    "text": "115 \u00b10.025",
     "balloon": 34
    },
    {
     "characteristic_id": "C064",
     "view": "front",
-    "text": "│ ⏥ │ 0.03 │   │ A │",
+    "text": "\u2502 \u23e5 \u2502 0.03 \u2502   \u2502 A \u2502",
     "balloon": 4
    }
   ],
@@ -5038,5 +4884,11 @@
  "status": "drafted",
  "approved_by": null,
  "approved_at": null,
- "edits": []
+ "edits": [],
+ "drawing_checker": {
+  "ok": false,
+  "critical": 2,
+  "major": 1,
+  "minor": 4
+ }
 }
