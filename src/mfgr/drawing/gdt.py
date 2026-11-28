@@ -77,6 +77,17 @@ def _target_words(c) -> str:
     return d[:d.index("(")].lower() if "(" in d else d.lower()
 
 
+def _review_text(c) -> str:
+    """The note for a drafted true-position row: what it covers and that it waits on the
+    engineer, with no zone or datum letters an inspector could take for a requirement."""
+    d = c.description
+    i = d.lower().find(" true position")
+    lead = (d[:i] if i > 0 else "feature").strip()
+    lead = re.sub(r"\s+around F\d+", "", re.sub(r"^F\d+(?:\.\.F\d+)?\s+", "", lead))
+    # no geometric-tolerance word either: the note asks for a frame, it is not one
+    return f"{lead.upper()}: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
+
+
 class Gdt:
     def __init__(self, b: Builder, geo, chars, part_notes: list[str], all_chars=None, datums=None):
         self.b, self.geo, self.chars, self.notes = b, geo, chars, part_notes
@@ -389,6 +400,8 @@ class Gdt:
     def _positions(self) -> None:
         """A true-position row of the plan (zone, datum references, basic location)
         becomes a frame under the size callout of the features it controls."""
+        by_letter = {d.letter: d for d in self.datums}
+        review = self.b.__dict__.setdefault("review_text", {})
         for c in self.chars:
             if c in self.placed or c.kind not in ("position", "profile") or abs(c.nominal) > 1e-9 \
                     or not c.datum_refs:
@@ -396,6 +409,16 @@ class Gdt:
             sym = SYM["profile"] if "outline profile" in c.description else SYM["position"]
             tol = c.plus + c.minus
             fids = set(c.feature_ids or ([c.feature_id] if c.feature_id else []))
+            draft = [r for r in c.datum_refs if r not in by_letter or by_letter[r].source == "draft"]
+            if draft or not c.confidence.ready:
+                # a drafted datum reference frame or zone is not a requirement yet: a flagged
+                # review note, never a frame an inspector would measure to
+                review[c.id] = _review_text(c)
+                why = (f"its datum reference frame ({', '.join(c.datum_refs)}) is a draft" if draft
+                       else "the plan row is not ready")
+                self.reasons.append(f"{c.id} '{c.description}': {why}; shown as a review note until the engineer "
+                                    "confirms the datums and the zone")
+                continue
             a = self._feature_callout(fids) if fids and tol > 0 else None
             if a is None:
                 continue
@@ -403,10 +426,26 @@ class Gdt:
                                 dia=c.zone == "diameter", chars=[c])])
             self.placed.append(c)
             self.referenced |= {x for r in c.datum_refs for x in r.split("-")}  # A-B: a common datum
-            for o in self.b.anns:  # its untoleranced location dimensions are basic
-                if o.kind in ("linear", "ordinate") and not o.char_ids and not o.ref and any(
-                        fids & set(v.feature_ids) for v in o.values()):
-                    o.basic = True
+            for o in self.b.anns:
+                if not any(fids & set(v.feature_ids) for v in o.values()):
+                    continue
+                if o.kind in ("linear", "ordinate") and not o.ref:
+                    if o.char_ids:
+                        # an engineer +/- on a location the position also controls: located twice
+                        self.reasons.append(f"{c.id} positions {', '.join(sorted(fids))}, which "
+                                            f"{', '.join(o.char_ids)} also locates with +/- limits; the plan must "
+                                            "make the location basic or drop the position row")
+                    else:
+                        o.basic = True  # its untoleranced location dimensions are basic
+                elif o.kind == "callout":
+                    for v in o.values():
+                        if v.role in ("pcd", "pitch", "pattern", "angle") and fids & set(v.feature_ids):
+                            if v.chars:
+                                self.reasons.append(f"{c.id} positions {', '.join(sorted(fids))}, whose pattern "
+                                                    f"{v.chars[0].id} also tolerates with +/- limits; the plan must "
+                                                    "make it basic or drop the position row")
+                            else:
+                                v.basic = True  # the bolt circle, pitch or square of a positioned pattern
 
     def _plane_point(self, n, origin):
         """(view, point) on a visible edge of the datum plane, seen edge-on."""
