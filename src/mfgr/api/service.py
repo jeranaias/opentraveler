@@ -92,8 +92,9 @@ def clean_reason(reason: Any) -> str | None:
 
 def needs_line_confirmation(d: Draft, ref: str) -> bool:
     """Lines that can only be accepted as drafted with their own confirmation and reason:
-    critical characteristics, print-required lines, and the drawing (the print itself)."""
-    if ref == "drawing":
+    critical characteristics, print-required lines, the drawing (the print itself) and the
+    draft-level confirmations (each covers many lines)."""
+    if ref == "drawing" or ref.startswith("confirm:"):
         return True
     kind, _, key = ref.partition(":")
     if kind == "char":
@@ -103,6 +104,12 @@ def needs_line_confirmation(d: Draft, ref: str) -> bool:
         o = next((o for o in d.routing.operations if str(o.seq) == key), None)
         return bool(o and getattr(o, "print_required", False))
     return False
+
+
+def draft_confirmations(d: Draft) -> list[str]:
+    """Draft-level decisions the approver confirms once: routing first, then inspection.
+    Refs are ``confirm:<index>`` into this list."""
+    return list(getattr(d.routing, "confirmations", []) or []) + list(getattr(d.inspection, "confirmations", []) or [])
 
 
 def pending_merges(d: Draft) -> list[dict]:
@@ -671,6 +678,10 @@ def flags(d: Draft) -> list[dict]:
     for q_i, q in enumerate(d.routing.questions):
         out.append({"ref": f"question:{q_i}", "kind": "question", "label": q, "reasons": [q],
                     "acceptable": False, "confirm_each": False})
+    # one confirmation for many lines (general tolerances, +/- locations, no shop history)
+    for c_i, c in enumerate(draft_confirmations(d)):
+        out.append({"ref": f"confirm:{c_i}", "kind": "confirmation", "label": c, "reasons": [c],
+                    "acceptable": True, "confirm_each": True})
 
     def line(ref, kind, label, conf, **extra):
         m = merges.get(ref)

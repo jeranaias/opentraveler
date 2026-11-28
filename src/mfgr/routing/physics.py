@@ -54,7 +54,15 @@ FACE_MILL_TEETH = 5
 FACE_FZ = 0.10
 FACE_STEPOVER = 0.7 * FACE_MILL_DIA
 # end-mill feed per tooth at the reference diameter, by material group (carbide, flood)
-FZ_REF = {"aluminum": 0.08, "plastic": 0.10, "steel": 0.05, "stainless": 0.04}
+FZ_REF = {"aluminum": 0.08, "plastic": 0.10, "steel": 0.05, "stainless": 0.04, "brass": 0.07, "titanium": 0.04}
+
+# bench work done by hand: labor time only, no machine time
+MANUAL_TAGS = frozenset({"deburr", "wash", "inspect_inproc", "inspect_final", "pack"})
+
+# press-in (self-clinching) hardware, manual insertion press: pick, place, press one insert
+PRESS_MIN_PER_INSERT = 0.12  # min (about 7 s) per insert
+PRESS_HANDLE_MIN = 0.3  # min per part: orient the panel at the anvil, put it down
+PRESS_TOOLING_MIN = 3.0  # min per insert type: change the anvil and punch, test press
 EM_REF_DIA = 12.0  # fz and axial depth stop growing above this diameter
 EM_FLUTES = 3
 EM_MIN_DIA = 1.0  # smallest end mill the shop runs
@@ -279,7 +287,8 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             n_pockets += 1
             L, W, D = (_p(f, "length"), _p(f, "width"), _p(f, "depth"))
             if None in (L, W, D):
-                notes.append(f"{f.id}: {f.kind.value} length/width/depth incomplete; time understated")
+                notes.append(f"{f.id} {f.kind.value}: the model gives no full length/width/depth, so its cut "
+                             f"time is understated: check the cycle time for {f.id}")
             L, W, D = L or 0.0, W or 0.0, D or 0.0
             through = (f.params.get("through") or 0) > 0
             area = _p(f, "area", default=L * W) or 0.0
@@ -307,7 +316,8 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
         elif f.kind == K.step:
             L, W, D = (_p(f, "length"), _p(f, "width"), _p(f, "depth", "height"))
             if None in (L, W, D):
-                notes.append(f"{f.id}: step length/width/height incomplete; time understated")
+                notes.append(f"{f.id} step: the model gives no full length/width/height, so its cut time is "
+                             f"understated: check the cycle time for {f.id}")
             L, W, D = L or 0.0, W or 0.0, D or 0.0
             fvol += L * W * D
             add("step_rough", L * W * D / (mrr * 0.8))
@@ -416,7 +426,8 @@ def _saw(op: PlannedOp, geo: PartGeometry, mat: Material) -> OpTimes:
     cut = (area / 100.0) / cd.saw_rate_cm2_min
     run = cut + wcd.load_unload_min
     setup = op.wc.default_setup_min
-    return OpTimes(setup, run, run, {"cut": cut, "handling": wcd.load_unload_min},
+    # the saw cuts unattended: the operator loads and unloads
+    return OpTimes(setup, wcd.load_unload_min, run, {"cut": cut, "handling": wcd.load_unload_min},
                    {"cut_area_cm2": area / 100.0})
 
 
@@ -526,6 +537,17 @@ def _deburr(op: PlannedOp, geo: PartGeometry) -> OpTimes:
     return OpTimes(op.wc.default_setup_min, run, run, {"edges": e / rate}, {"edge_length_mm": e})
 
 
+def _press(op: PlannedOp, geo: PartGeometry) -> OpTimes:
+    """Install press-in hardware: per insert, per part handling, tooling per insert type."""
+    wcd = wc_data(op.wc)
+    n = int(op.ctx.get("inserts") or 0)
+    types = max(int(op.ctx.get("insert_types") or 1), 1)
+    run = PRESS_HANDLE_MIN + wcd.load_unload_min + PRESS_MIN_PER_INSERT * n
+    setup = op.wc.default_setup_min + PRESS_TOOLING_MIN * types + wcd.prove_out_min
+    return OpTimes(setup, run, run, {"inserts": PRESS_MIN_PER_INSERT * n, "handle": PRESS_HANDLE_MIN},
+                   {"n_inserts": float(n), "n_insert_types": float(types)})
+
+
 def _wash(op: PlannedOp, geo: PartGeometry) -> OpTimes:
     wcd = wc_data(op.wc)
     area_m2 = geo.surface_area_mm2 / 1e6
@@ -601,10 +623,14 @@ def op_times(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material) -
         t = _cmm(op, geo)
     elif op.tag == "pack":
         t = _pack(op, geo, mat)
+    elif op.tag == "press":
+        t = _press(op, geo)
     elif op.tag == "outside":
         t = OpTimes(0.0, 0.0, 0.0, {}, {})
     else:  # pragma: no cover - every tag above is handled
         raise ValueError(f"unknown op tag {op.tag}")
+    if op.tag in MANUAL_TAGS:
+        t.machine_min = 0.0  # bench work: labor only, or Carbon counts the time twice
     # part-level context features for the calibration model
     s = sorted(part_dims(geo), reverse=True)
     mass = geo.volume_mm3 / 1000.0 * mat.density_g_cm3 / 1000.0

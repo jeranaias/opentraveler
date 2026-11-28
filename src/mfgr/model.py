@@ -49,7 +49,8 @@ class FeatureKind(str, Enum):
 class Tolerance(BaseModel):
     plus: float
     minus: float  # positive number, applied as nominal - minus
-    source: Literal["pmi", "drawing", "default", "engineer"] = "default"
+    # "general": the shop's general tolerance block (title block / ISO 2768 / default table)
+    source: Literal["pmi", "drawing", "default", "engineer", "general"] = "default"
 
 
 class Feature(BaseModel):
@@ -153,7 +154,7 @@ class WorkCenter(BaseModel):
     process_id: str  # Carbon process id
     process_name: str
     kind: Literal["saw", "mill_3ax", "mill_5ax", "lathe", "laser", "brake", "weld", "deburr",
-                  "finish", "inspect", "cmm", "pack", "outside"]
+                  "finish", "inspect", "cmm", "pack", "outside", "press"]
     max_envelope_mm: tuple[float, float, float]
     labor_rate_per_hr: float
     machine_rate_per_hr: float
@@ -220,6 +221,9 @@ class Routing(BaseModel):
     revision: str
     operations: list[Operation]
     questions: list[str] = Field(default_factory=list)  # missing info the engineer must answer
+    # draft-level decisions the approver confirms once (no shop history behind the times)
+    confirmations: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)  # draft-level facts, no decision
     alternatives: list[RoutingAlternative] = Field(default_factory=list)  # setup plans priced (chosen first)
 
 
@@ -250,7 +254,8 @@ class Characteristic(BaseModel):
     critical: bool = False
     confidence: Confidence
     feature_ids: list[str] = Field(default_factory=list)  # every feature it covers (a 4X pattern lists all 4)
-    source: Literal["pmi", "drawing", "default", "engineer"] | None = None  # where the tolerance came from
+    # where the tolerance came from; "general" = the shop's general tolerance block
+    source: Literal["pmi", "drawing", "default", "engineer", "general"] | None = None
     count: int | None = None  # pattern size: one characteristic, one (range) balloon, n features
     kind: str | None = None  # gauge class: hole_diameter, position, profile, ... (drawing symbol choice)
     zone: Literal["diameter"] | None = None  # geometric tolerance with a cylindrical zone
@@ -258,6 +263,10 @@ class Characteristic(BaseModel):
     basic: list[BasicLocation] = Field(default_factory=list)  # true-position basic dims from the DRF origin
     requirement: str | None = None  # the Requirement.feature it carries (print requirement)
     pattern: dict[str, float | None] | None = None  # bolt circle basics: pcd, start_angle_deg, pitch_angle_deg
+    # what a reviewer reads: no feature ids (they are in feature_ids), no model-axis words,
+    # always the value; a geometric tolerance reads "Flatness 0.05", never +/-. The
+    # description keeps the drafting detail the drawing matches on.
+    label: str | None = None
 
 
 class Datum(BaseModel):
@@ -279,6 +288,9 @@ class InspectionPlan(BaseModel):
     revision: str
     characteristics: list[Characteristic]
     datums: list[Datum] = Field(default_factory=list)  # datum reference frame (A, B, C)
+    # draft-level decisions the approver confirms once (not one flag per line)
+    confirmations: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)  # draft-level facts, no decision (no PMI in the model)
 
 
 class DrawingDimension(BaseModel):

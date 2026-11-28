@@ -204,18 +204,31 @@ def test_pocket_sits_at_its_outline_centre(tmp_path):
 def test_meta_datums_complete_the_drf(tmp_path):
     """Our own hero metas name the whole frame: the spindle's C is the front end face
     (the keyseat's 288 is from it), the pump hub's B the flange face on the spigot side.
-    A print-only DRF is final: the keyseat prints as a frame on A | B | C."""
+    A print-only DRF is final: the keyseat prints as a frame on A-B | C, the two journals
+    being one common datum axis (checker TOL-13), never a primary A and a secondary B."""
     _, geo, plan = _plan_only("spindle_shaft", tmp_path / "s")
     d = {x.letter: x for x in plan.datums}
     assert sorted(d) == ["A", "B", "C"] and all(x.source == "engineer" for x in d.values())
     assert d["C"].kind == "plane" and d["C"].origin.z == pytest.approx(0.0, abs=1e-3)
     (key,) = [c for c in plan.characteristics if c.kind == "position" and c.datum_refs and "slot" in c.description]
-    assert key.datum_refs == ["A", "B", "C"] and [b.z for b in key.basic] == [288.0]
+    assert key.datum_refs == ["A-B", "C"] and [b.z for b in key.basic] == [288.0]
+    assert not any(c.datum_refs[:2] == ["A", "B"] for c in plan.characteristics)
     assert not any("chosen by the draft" in r for r in key.confidence.reasons)
     _, geo, plan = _plan_only("pump_hub", tmp_path / "p")
     d = {x.letter: x for x in plan.datums}
     assert sorted(d) == ["A", "B"] and d["B"].kind == "plane"
     assert d["B"].origin.z == pytest.approx(0.0, abs=1e-3) and d["B"].direction.z == pytest.approx(-1.0)
+    # B is the flange's large annular face on the spigot side, 4 above the spigot end
+    # face (the envelope's low end), never that small end face
+    flange = next(f for f in geo.features if f.id == d["B"].feature_id)
+    assert flange.kind.value == "turned_diameter" and flange.params["diameter"] == pytest.approx(120.0)
+    assert d["B"].origin.z - geo.bbox.min.z == pytest.approx(4.0, abs=1e-3)
+    end = min((f for f in geo.features if f.kind.value == "planar_face"), key=lambda f: f.location.z)
+    assert end.id != d["B"].feature_id and end.location.z == pytest.approx(geo.bbox.min.z, abs=1e-3)
+    # the M8 set screw is 40 BASIC from B (z = 40 on the model), not 44 from the spigot end
+    m8 = next(c for c in plan.characteristics if c.kind == "position" and c.datum_refs == ["A", "B"]
+              and any(abs(b.y - 35.0) < 1e-6 for b in c.basic))
+    assert [b.z for b in m8.basic] == [40.0]
 
 
 def test_weld_legs_from_the_meta_make_ready_rows(tmp_path):
@@ -227,3 +240,41 @@ def test_weld_legs_from_the_meta_make_ready_rows(tmp_path):
     assert sorted(c.nominal for c in rows) == [5.0] * 8 + [6.0]
     assert not any(c.requirement and "weld" in c.requirement.lower() and not c.feature_ids
                    for c in plan.characteristics)
+
+
+ALL_HEROES = PARTS + ["robot_elbow_bracket", "welded_bracket", "sheet_enclosure", "quad_motor_mount",
+                      "gearbox_housing"]
+
+
+@pytest.mark.parametrize("name", ALL_HEROES)
+def test_reviewer_labels_are_engineer_grade(tmp_path, name):
+    """What a reviewer reads: no feature ids (they live in feature_ids), no model-axis
+    words, a value on every row, and a geometric tolerance as its zone, never +/-."""
+    import re
+
+    _, geo, plan = _plan_only(name, tmp_path)
+    for c in plan.characteristics:
+        lab = c.label or ""
+        assert lab, c.description
+        assert not re.search(r"\bF\d{3}\b", lab), lab
+        assert "first of field" not in lab and "min face" not in lab, lab
+        assert not re.search(r"\b(?:pitch|position) [XYZ]\b", lab), lab
+        assert re.search(r"\d", lab), lab
+        assert not re.search(r"\b(\w{3,}) \1\b", lab, re.I), lab
+        if c.kind in ("profile", "position") and c.nominal == 0:
+            assert c.minus == 0 and "+" not in lab and "±" not in lab, lab
+
+
+def test_quad_motor_pattern_by_pcd_and_angle(tmp_path):
+    """The 16 x 19 motor pattern: two opposite pairs round the centre bore, each pair
+    by its PCD (the print's 16 and 19 centre distances) and the angle of its first hole,
+    never a hole's X/Y from a part face."""
+    _, geo, plan = _plan_only("quad_motor_mount", tmp_path)
+    motor = {"F001", "F002", "F003", "F005"}
+    on = [c for c in plan.characteristics if set(c.feature_ids or [c.feature_id]) & motor]
+    assert not [c for c in on if c.kind == "position" and " from " in (c.label or "")], [c.label for c in on]
+    angles = sorted((c.nominal, c.label) for c in on if c.unit == "deg")
+    assert [a for a, _ in angles] == [45.0, 135.0], angles
+    assert all("horizontal centre line" in lab and "PCD" in lab for _, lab in angles), angles
+    pcds = sorted(c.nominal for c in on if c.kind == "position" and c.nominal in (16.0, 19.0))
+    assert pcds == [16.0, 19.0], [c.label for c in on]

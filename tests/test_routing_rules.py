@@ -29,9 +29,10 @@ def test_demo_shop_contents():
     ids = [w.id for w in shop.work_centers]
     assert len(ids) == len(set(ids))
     codes = {m.code for m in shop.materials}
-    assert codes == {"AL6061-T6", "AL7075-T6", "SS304", "CS1018", "AS4140", "A36", "POM"}
+    assert {"AL6061-T6", "AL7075-T6", "AL5052-H32", "SS304", "SS316", "CS1018", "AS4140", "AS4140-QT", "A36",
+            "S355", "C360", "TI6AL4V", "POM", "PEEK", "UHMW"} <= codes
     for m in shop.materials:
-        assert 1.0 < m.density_g_cm3 < 9.0 and 0.1 < m.machinability <= 1.5
+        assert 0.9 < m.density_g_cm3 < 9.0 and 0.1 < m.machinability <= 1.5
     # sourced rates: BLS median x burden, machine cost-of-ownership formula
     assert 35 < labor_rate("machinist") < 42
     vmc = next(w for w in shop.work_centers if w.id == "VMC-01")
@@ -236,7 +237,8 @@ def test_oversize_part_is_flagged():
 
 def test_finish_parsing_and_outside_processing():
     assert parse_finish("Anodize Type II black")["anodize"]
-    assert parse_finish("heat treat to 28-32 HRC, black oxide")["unknown"] == ["black oxide"]
+    f = parse_finish("heat treat to 28-32 HRC, black oxide")
+    assert f["heat_treat"] and f["black_oxide"] and f["unknown"] == []
     shop = demo_shop()
     part, geo = bracket(finish="Anodize Type II clear")
     r = draft_routing(part, geo, shop)
@@ -248,11 +250,11 @@ def test_finish_parsing_and_outside_processing():
     part = part.model_copy(update={"finish": "anodize"})
     r = draft_routing(part, geo, shop)
     assert any("does not suit" in q for q in r.questions)
-    # unknown finish is routed nowhere -> question + every line blocked
-    part, geo = bracket(finish="powder coat RAL 9005")
+    # an unknown finish is a question (approval waits on it), not a flag on every line
+    part, geo = bracket(finish="electroless nickel")
     r = draft_routing(part, geo, shop)
-    assert any("powder coat" in q for q in r.questions)
-    assert not any(o.confidence.ready for o in r.operations)
+    assert any("electroless nickel" in q for q in r.questions)
+    assert not any("electroless" in x for o in r.operations for x in o.confidence.reasons)
 
 
 def test_missing_material_and_quantity_are_questions():
@@ -260,11 +262,8 @@ def test_missing_material_and_quantity_are_questions():
     part, geo = bracket(material=None)
     r = draft_routing(part, geo, shop)
     assert any(q.startswith("Material not given") for q in r.questions)
-    mill = next(o for o in r.operations if o.work_center_id == "VMC-01")
-    assert not mill.confidence.ready
-    assert any("material unknown" in x for x in mill.confidence.reasons)
-    deburr = next(o for o in r.operations if o.work_center_id == "DEBURR-01")
-    assert not any("material unknown" in x for x in deburr.confidence.reasons)
+    # one question gates approval; no copy of it on every line
+    assert not any("material" in x for o in r.operations for x in o.confidence.reasons)
 
     part, geo = bracket(material="Unobtainium")
     r = draft_routing(part, geo, shop)
@@ -294,11 +293,16 @@ def test_feature_without_axis_blocks_its_setup():
     assert any("F004" in x and "no access axis" in x for x in s1.confidence.reasons)
 
 
-def test_no_history_means_nothing_ready():
+def test_no_history_is_one_draft_confirmation():
+    """Physics-only times are confirmed once for the draft, not flagged on every line;
+    outside processes still carry their purchasing flag."""
     shop = demo_shop()
     part, geo = bracket()
     r = draft_routing(part, geo, shop, history=None)
     assert r.operations
+    timed = [o for o in r.operations if not o.work_center_id.startswith("OSP")]
+    assert len(r.confirmations) == 1 and r.confirmations[0].startswith(f"No shop history: {len(timed)} operation")
     for o in r.operations:
-        assert not o.confidence.ready
-        assert o.confidence.reasons
+        assert not any("history" in x for x in o.confidence.reasons)
+        if o.work_center_id.startswith("OSP"):
+            assert not o.confidence.ready and any("purchasing" in x for x in o.confidence.reasons)

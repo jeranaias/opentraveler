@@ -73,7 +73,7 @@ export function InspectionTab(props: {
         const f = c.feature_id ? features.get(c.feature_id) : null;
         return (
           <div className="opcell">
-            <div className="op-desc one">{c.description}{c.critical && <span className="cc-tag" title="Critical characteristic">CC</span>}</div>
+            <div className="op-desc one">{c.label ?? c.description}{c.critical && <span className="cc-tag" title="Critical characteristic">CC</span>}</div>
             <div className="op-meta">
               <span className="num faint">{c.id}</span>
               {f && <span className="kind" style={{ ["--c" as string]: kindColor(f.kind) }}><i />{f.id} {KIND_LABEL[f.kind]}</span>}
@@ -170,7 +170,12 @@ export function InspectionTab(props: {
       <div className="tabfoot">
         <span>{chars.length} characteristics</span>
         <span>{chars.filter((c) => c.critical).length} critical</span>
-        <span>{draft.geometry.has_pmi ? "Tolerances from PMI where present" : "No PMI in model; tolerances from defaults unless edited"}</span>
+        <span>{draft.geometry.has_pmi ? "Tolerances from PMI where present" : "No PMI in model; tolerances from the print or the general tolerance block"}</span>
+        {(draft.inspection.confirmations ?? []).length > 0 && (
+          <span title={(draft.inspection.confirmations ?? []).join("\n")}>
+            {(draft.inspection.confirmations ?? []).length} draft confirmation{(draft.inspection.confirmations ?? []).length > 1 ? "s" : ""} at approval
+          </span>
+        )}
       </div>
     </>
   );

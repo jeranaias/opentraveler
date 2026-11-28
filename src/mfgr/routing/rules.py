@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 from mfgr.model import Feature, FeatureKind, Material, PartGeometry, PartInput, ShopConfig, Vec3, WorkCenter
 
-from .shop import cutting_data, wc_data
+from .shop import cutting_data, sheet_gauge_mm, wc_data
 
 K = FeatureKind
 
@@ -158,7 +158,32 @@ _SPEC_RE = re.compile(r"^(?:(?:MIL|AMS|ASTM|ISO|SAE|DIN|EN|BS|JIS|QQ|DTL|PRF|A|S
                       r"|[0-9.]+\s*(?:MM|UM|IN|MILS?|\"|MICRONS?)(?:\s+(?:THK|THICK|MIN|MAX))?"
                       r"|PER\s+.+)$")
 _SPEC_IMPLIES = (("MIL-A-8625", "anodize"), ("AMS 2469", "anodize"), ("AMS2469", "anodize"),
-                 ("AMS-A-8625", "anodize"), ("AMS 2471", "anodize"), ("AMS2471", "anodize"))
+                 ("AMS-A-8625", "anodize"), ("AMS 2471", "anodize"), ("AMS2471", "anodize"),
+                 ("MIL-DTL-5541", "chem_film"), ("MIL-C-5541", "chem_film"), ("ASTM A967", "passivate"),
+                 ("ASTM A380", "passivate"), ("AMS 2700", "passivate"), ("AMS2700", "passivate"),
+                 ("ASTM B633", "zinc"), ("MIL-DTL-13924", "black_oxide"), ("AMS 2485", "black_oxide"),
+                 ("AMS2485", "black_oxide"))
+
+# (process, words that name it). The first match wins, so "induction hardened" is not a
+# furnace heat treat and "zinc-rich primer" is a primer, not zinc plating.
+FINISH_PROCESSES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("hardware", ("pem", "press-in", "press in", "self-clinch", "clinch nut", "clinch stud", "install hardware",
+                  "insert hardware")),
+    ("anodize", ("anod",)),
+    ("induction_harden", ("induction",)),
+    ("heat_treat", ("heat treat", "harden", "temper", "quench", "normaliz", "normalis", "stress reliev",
+                    "stress-reliev", "stress reli", "carburiz", "carburis", "nitrid")),
+    ("grind", ("grind", "ground")),
+    ("chem_film", ("chromate", "chem film", "chem-film", "chemfilm", "conversion coat", "alodine", "iridite")),
+    ("passivate", ("passivat",)),
+    ("paint", ("primer", "primed", "prime coat", "paint", "e-coat", "ecoat")),
+    ("powder_coat", ("powder",)),
+    ("black_oxide", ("black oxide", "blacken", "gun blue", "bluing")),
+    ("zinc", ("zinc", "galvaniz", "galvanis")),
+    ("bead_blast", ("bead", "blast")),
+)
+COATINGS = ("anodize", "chem_film", "passivate", "paint", "powder_coat", "black_oxide", "zinc")
+_RA_RE = re.compile(r"\b(?:ra|rz)\s*[0-9.]+", re.I)
 
 
 def _qualifier_only(t: str) -> bool:
@@ -178,40 +203,63 @@ def _qualifier_only(t: str) -> bool:
     return True
 
 
+def _process_of(t: str) -> str | None:
+    if re.match(r"ht\b", t):
+        return "heat_treat"
+    return next((p for p, words in FINISH_PROCESSES if any(w in t for w in words)), None)
+
+
 def parse_finish(finish: str | None) -> dict:
-    """-> {"anodize": bool, "heat_treat": bool, "bead_blast": bool, "unknown": [tokens],
-    "specs": [qualifier clauses]}. A clause that is only a specification, type, class or
-    colour ("MIL-A-8625 Type II Class 1") qualifies the process before it instead of
-    becoming an unknown finish; a spec that names the process (MIL-A-8625 = anodize) counts
-    as that process even on its own."""
-    out = {"anodize": False, "heat_treat": False, "bead_blast": False, "unknown": [], "specs": []}
+    """-> {<process>: bool for each of FINISH_PROCESSES, "unknown": [clauses], "specs":
+    [qualifier clauses], "roughness": [Ra clauses], "order": [processes in text order],
+    "src": {process: clause}, "hardware_first": bool}.
+    A clause that is only a specification, type, class or colour ("MIL-A-8625 Type II
+    Class 1") qualifies the process before it; a spec that names the process (MIL-A-8625 =
+    anodize) counts as that process even on its own. "as machined" is no finish, and an
+    Ra clause ("elsewhere Ra 1.6") is a surface requirement, not a process. Press-in
+    hardware goes after the coatings unless the text puts it first ("install PEM nuts,
+    then zinc plate")."""
+    out: dict = {p: False for p, _ in FINISH_PROCESSES}
+    out.update({"unknown": [], "specs": [], "roughness": [], "order": [], "src": {}, "hardware_first": False})
     if not finish:
         return out
     last: str | None = None
+    clauses: list[tuple[str, str]] = []
     for raw in finish.replace(";", ",").replace("+", ",").replace("/", ",").split(","):
         t = raw.strip().lower()
         if not t:
             continue
         implied = next((proc for spec, proc in _SPEC_IMPLIES if spec.lower() in t), None)
-        if "anod" in t:
-            out["anodize"] = True
-            last = "anodize"
-        elif "heat treat" in t or "harden" in t or t.startswith("ht") or "temper" in t or "quench" in t:
-            out["heat_treat"] = True
-            last = "heat_treat"
-        elif "bead" in t or "blast" in t:
-            out["bead_blast"] = True
-            last = "bead_blast"
-        elif t in _NO_FINISH:
+        proc = _process_of(t)
+        if proc is not None:
+            out[proc] = True
+            out["src"].setdefault(proc, raw.strip())
+            if proc not in out["order"]:
+                out["order"].append(proc)
+            clauses.append((proc, t))
+            last = proc
+        elif t in _NO_FINISH or "as machined" in t or "as-machined" in t:
             pass
         elif implied is not None and _qualifier_only(t):
             out[implied] = True
             out["specs"].append(raw.strip())
+            out["src"].setdefault(implied, raw.strip())
+            if implied not in out["order"]:
+                out["order"].append(implied)
             last = implied
         elif last is not None and _qualifier_only(t):
             out["specs"].append(raw.strip())
+            if last in out["src"]:
+                out["src"][last] += ", " + raw.strip()
+        elif _RA_RE.search(t):
+            out["roughness"].append(raw.strip())
         else:
             out["unknown"].append(raw.strip())
+    if out["hardware"]:
+        hw = next(i for i, (p, _) in enumerate(clauses) if p == "hardware")
+        later = [t for p, t in clauses[hw + 1:] if p in COATINGS]
+        out["hardware_first"] = bool(later) and (any("then" in t or "after" in t for t in later)
+                                                 or "before" in clauses[hw][1])
     return out
 
 
@@ -551,7 +599,10 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
     if doubts:
         questions.append("The part may not be one machined body from one stock (" + "; ".join(
             d.split("(", 1)[-1].rstrip(")") for d in doubts) + "): confirm the route.")
-        gblock.extend(doubts)
+        # one reason per line, saying what to decide (not one line flag per symptom)
+        tag = "possible weldment / multi-body: route needs engineer"
+        gblock.append(f"{tag} (" + "; ".join(d.split(" (", 1)[-1].rstrip(")") for d in doubts)
+                      + "): confirm the route (cut, fit up, weld, then machine) and the weld sizes")
     if part.quantity is None:
         questions.append("Lot quantity not given: enter the typical order quantity.")
         gblock.append("lot quantity unknown; setup/fixture plan and history match depend on it")
@@ -570,6 +621,11 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
     pdims = part_dims(geo)
     feats = list(geo.features)
     used: set[str] = set()
+    # a fused weldment model (one body with gussets / weld beads): plates are cut, welded,
+    # then only the features the print says are machined after welding are machined
+    fused = (not geo.is_sheet_metal and fab_bodies(geo) <= 1
+             and any(f.kind in (K.gusset, K.weld) for f in feats))
+    post = _post_weld(part, feats) if fused else set()
 
     # ---- stock prep ------------------------------------------------------
     cut_ops: list[PlannedOp] = []
@@ -591,6 +647,12 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
                     questions.append(f"Sheet thickness {t:.1f} mm is over the laser limit ({maxt:.0f} mm).")
                 if geo.sheet_thickness_mm is None:
                     op.blockers.append("sheet thickness not reported by geometry; using smallest stock dimension")
+                ga = sheet_gauge_mm(" ".join(x for x in (part.material, getattr(part, "stock", None)) if x),
+                                    cd.group if cd else None)
+                if ga is not None and ga[1] is not None and abs(ga[1] - t) > max(0.05, 0.05 * ga[1]):
+                    op.blockers.append(f"the material calls for {ga[0]} gauge ({ga[1]:.2f} mm) but the model sheet "
+                                       f"is {t:.2f} mm: confirm the gauge")
+                    questions.append(f"Material says {ga[0]} gauge ({ga[1]:.2f} mm); the model sheet is {t:.2f} mm.")
                 op.ctx["thickness"] = t
                 odd = [f.id for f in lf if f.params.get("unrecognised")]
                 if odd:
@@ -626,6 +688,9 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
             op.blockers.append("weld sizes and lengths estimated from member contacts; take them from the "
                                "weld symbols on the print")
             cut_ops.append(op)
+    elif fused:
+        cut_ops += _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, need, pdims, on,
+                                   questions)
     elif on("stock_prep") and geo.stock.value in ("bar_round", "bar_rect", "plate"):
         wc, why = pick_wc(shop, "saw", sdims)
         if wc is not None:
@@ -635,6 +700,18 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
             questions.append(f"Stock {' x '.join(f'{x:.0f}' for x in sdims)} mm does not fit the saw: "
                              "order stock cut to size?")
     ops += cut_ops
+    qt = _qt_clause(part.material)
+    if qt and on("outside_finish") and not geo.is_sheet_metal:
+        wc = next((w for w in shop.work_centers if w.id == "OSP-HT" and fits(w, sdims)), None) or next(
+            (w for w in shop.work_centers if w.kind == "outside" and "heat" in w.name.lower() and fits(w, sdims)),
+            None)
+        if wc is None:
+            questions.append("No outside-processing work center for heat treat: add the supplier process.")
+        else:
+            op = PlannedOp("outside", wc, f"Outside processing: heat treat, {qt} (sawn blank, before machining)")
+            op.blockers.append(f"heat treat: {qt} is drafted on the sawn blank before machining; if the bar is "
+                               "bought pre-hardened, delete this operation")
+            ops.append(op)
 
     # ---- turning ---------------------------------------------------------
     machining: list[PlannedOp] = []
@@ -654,21 +731,38 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
                 tf.append(f)
         wc = need("lathe", pdims, "turning")
         if wc is not None:
-            op = PlannedOp("turn", wc, "Turn OD, face, drill on center" if tf else "Turn and face",
-                           [f.id for f in tf])
-            op.ctx["bulk"] = True
-            op.ctx["axis"] = ax
-            machining.append(op)
+            ends = _turned_ends(geo, ax, tf)
+            if ends is not None and not wc_data(wc).sub_spindle:
+                # both ends turned: op 1 turns one end, the part is flipped, op 2 the other
+                (a, sa), (b, sb) = ends
+                for k, (fs, share, what) in enumerate(((a, sa, "first end"), (b, sb, "flip, second end")), 1):
+                    op = PlannedOp("turn", wc, f"Turn op {k} ({what}): OD, face, center", [f.id for f in fs])
+                    op.ctx["bulk_share"] = share
+                    op.ctx["axis"] = ax
+                    machining.append(op)
+            else:
+                op = PlannedOp("turn", wc, "Turn OD, face, drill on center" if tf else "Turn and face",
+                               [f.id for f in tf])
+                op.ctx["bulk"] = True
+                op.ctx["axis"] = ax
+                machining.append(op)
             used |= {f.id for f in tf}
 
     # ---- milling: the fewest setups a shop would use ----------------------
-    mill_feats = [f for f in feats if f.id not in used and f.kind not in (K.bend, K.gusset)
+    mill_feats = [f for f in feats if f.id not in used and f.kind not in (K.bend, K.gusset, K.weld)
                   and not (geo.is_sheet_metal and f.kind == K.chamfer)
                   and not (fab_bodies(geo) > 1 and f.kind in (K.planar_face, K.outer_profile, K.chamfer,
-                                                              K.fillet))]
-    prismatic = not geo.is_sheet_metal and not machining and fab_bodies(geo) <= 1
+                                                              K.fillet))
+                  and not (fused and f.id not in post)]
+    prismatic = not geo.is_sheet_metal and not machining and fab_bodies(geo) <= 1 and not fused
     mill_ops, deburr_feats = plan_setups(geo, shop, mill_feats, prismatic, on, need, questions, gblock,
-                                         pdims if machining else stock_dims(geo))
+                                         pdims if machining or fused else stock_dims(geo))
+    for o in mill_ops:
+        if fused:  # held on the welded base plate, not on a turned diameter
+            hold = "clamped on the base plate (angle plate or weld fixture)"
+            o.description = "Post-weld " + o.description[0].lower() + o.description[1:].replace(
+                str(o.ctx.get("workholding")), hold)
+            o.ctx["workholding"] = hold
     machining += mill_ops
     ops += machining
 
@@ -710,30 +804,43 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
             op.ctx["bead_blast"] = True
             ops.append(op)
 
-    # ---- outside processing ---------------------------------------------
+    # ---- outside processing, press-in hardware ---------------------------
+    if "induction" in (part.material or "").lower() and not fin["induction_harden"]:
+        fin["induction_harden"] = True
+        fin["src"]["induction_harden"] = part.material
+    press = _press_op(part, geo, fin, on, need, pdims)
+    if press is not None and fin["hardware_first"]:
+        ops.append(press)
     if on("outside_finish"):
-        for flag, wid, what, prop in (("heat_treat", "OSP-HT", "heat treat", "heat_treatable"),
-                                      ("anodize", "OSP-ANOD", "anodize", "anodizable")):
-            if not fin[flag]:
-                continue
+        cd = cutting_data(material) if material is not None and not placeholder else None
+        for flag, wid, what in OUTSIDE:
+            if not fin[flag] or (flag == "heat_treat" and (qt or (fused and _stress_text(part)))):
+                continue  # placed already: on the blank (Q&T) or after welding (stress relief)
             wc = next((w for w in shop.work_centers if w.id == wid and fits(w, pdims)), None)
             if wc is None:
                 wc = next((w for w in shop.work_centers if w.kind == "outside" and what.split()[0] in w.name.lower()
                            and fits(w, pdims)), None)
             if wc is None:
-                questions.append(f"No outside-processing work center for {what}.")
+                questions.append(f"No outside-processing work center for {what}: add the supplier process.")
                 gblock.append(f"routing incomplete: no work center for {what}")
                 continue
-            op = PlannedOp("outside", wc, f"Outside processing: {what} ({part.finish})")
-            if material is not None and not placeholder and not getattr(cutting_data(material), prop):
-                op.blockers.append(f"{what} specified but {material.code} is not normally {what}d")
-                questions.append(f"Finish '{part.finish}' asks for {what}, which does not suit {material.code}.")
+            src = fin["src"].get(flag) or part.finish or what
+            op = PlannedOp("outside", wc, f"Outside processing: {what} ({src})")
+            bad = _unsuited(flag, cd)
+            if bad:
+                op.blockers.append(f"{what} is called for but {material.code} {bad}: change the finish or the "
+                                   "material")
+                questions.append(f"Finish '{src}' asks for {what}, which does not suit {material.code}.")
             if flag == "heat_treat":
-                op.blockers.append("confirm heat treat sequence relative to finish machining")
+                op.blockers.append("heat treat: decide when it is done (before finish machining, or after with a "
+                                   "grind allowance) and the hardness to call out")
             ops.append(op)
+    if press is not None and not fin["hardware_first"]:
+        ops.append(press)
     for tok in fin["unknown"]:
-        questions.append(f"Finish '{tok}' is not a process this shop routes; add the operation manually.")
-        gblock.append(f"routing incomplete: finish '{tok}' not routed")
+        # a question for the engineer, not a flag on every line: the route is otherwise sound
+        questions.append(f"Finish '{tok}' is not a process this shop routes: add it as an outside operation "
+                         "or correct the finish.")
 
     # ---- inspection -----------------------------------------------------
     tight = [f for f in feats if (hb := half_band(f)) is not None and hb <= CMM_HALF_BAND_MM + 1e-12]
@@ -771,6 +878,192 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
     seen: set[str] = set()
     qs = [q for q in questions if not (q in seen or seen.add(q))]
     return Plan(ops=ops, questions=qs, global_blockers=gblock, material=material, material_placeholder=placeholder)
+
+
+# outside processes in shop order: hardening, then grinding, then coatings
+OUTSIDE: tuple[tuple[str, str, str], ...] = (
+    ("heat_treat", "OSP-HT", "heat treat"),
+    ("induction_harden", "OSP-IH", "induction harden"),
+    ("grind", "OSP-GRIND", "cylindrical grind"),
+    ("chem_film", "OSP-CHEM", "chem film"),
+    ("anodize", "OSP-ANOD", "anodize"),
+    ("passivate", "OSP-PASS", "passivate"),
+    ("zinc", "OSP-ZINC", "zinc plate"),
+    ("black_oxide", "OSP-BOX", "black oxide"),
+    ("powder_coat", "OSP-PCOAT", "powder coat"),
+    ("paint", "OSP-PAINT", "paint / primer"),
+)
+
+
+def _unsuited(flag: str, cd) -> str | None:
+    """Why the material does not take the process, or None (None too when unknown)."""
+    if cd is None:
+        return None
+    g = cd.group
+    if flag == "anodize" and not cd.anodizable:
+        return "is not normally anodized"
+    if flag == "heat_treat" and not cd.heat_treatable:
+        return "is not normally heat treated"
+    if flag == "induction_harden" and (g != "steel" or not cd.heat_treatable):
+        return "is not an induction-hardening steel"
+    if flag == "chem_film" and g != "aluminum":
+        return "is not aluminium (chem film is an aluminium conversion coat)"
+    if flag == "passivate" and g not in ("stainless", "titanium"):
+        return "is not stainless (passivation is for stainless steel)"
+    if flag in ("zinc", "black_oxide") and g not in ("steel", "stainless"):
+        return "is not a steel"
+    return None
+
+
+HW_WORDS = ("pem", "press-in", "press in", "self-clinch", "clinch nut", "clinch stud")
+PEM_HOLE_KINDS = ("through_hole", "blind_hole")
+
+
+def _press_op(part: PartInput, geo: PartGeometry, fin: dict, on, need, pdims) -> PlannedOp | None:
+    """Install press-in (self-clinching) hardware: one insert per model hole sized to a
+    print requirement that names the hardware ("PEM CLS-M3 hole dia 4.22 +0.08/-0")."""
+    texts = [part.finish or "", *part.notes, *(r.feature for r in part.requirements)]
+    if not (fin["hardware"] or any(w in t.lower() for t in texts for w in HW_WORDS)) or not on("hardware_insert"):
+        return None
+    wc = need("press", pdims, "installing press-in hardware")
+    if wc is None:
+        return None
+    holes: list[str] = []
+    types: list[str] = []
+    for r in part.requirements:
+        low = r.feature.lower()
+        if r.unit != "mm" or not any(w in low for w in HW_WORDS):
+            continue
+        lo, hi = r.nominal - r.minus - 0.02, r.nominal + r.plus + 0.02
+        hit = [f.id for f in geo.features if f.kind.value in PEM_HOLE_KINDS and f.id not in holes
+               and lo <= f.params.get("diameter", -1.0) <= hi]
+        if hit:
+            m = re.search(r"(?:pem|press-in|self-clinching)\s+([a-z0-9-]+)", low)
+            types.append((m.group(1).upper() if m else r.feature) + f" x{len(hit)}")
+            holes += hit
+    desc = (f"Install press-in hardware: {len(holes)} insert(s) ({', '.join(types)})" if holes
+            else "Install press-in hardware")
+    op = PlannedOp("press", wc, desc, holes)
+    op.ctx["inserts"] = len(holes)
+    op.ctx["insert_types"] = max(len(types), 1)
+    if not holes:
+        op.blockers.append("press-in hardware is called for but no model hole matches an insert hole size on the "
+                           "print: enter the insert part numbers and how many of each")
+    return op
+
+
+_QT_RE = re.compile(r"\b(q\s*&\s*t|q\s*\+\s*t|\+\s*qt|quench(?:ed)?\s+(?:and|&)\s+temper(?:ed)?|hardened and "
+                    r"tempered)\b(?:\s*(\d+\s*-\s*\d+\s*hrc))?", re.I)
+
+
+def _qt_clause(material: str | None) -> str | None:
+    """"Q&T 28-32 HRC" in the material text: the stock is quenched and tempered. Drafted
+    as an outside heat treat of the blank (pre-hardened bar is the engineer's call)."""
+    if not material or re.search(r"pre-?hard", material, re.I):
+        return None
+    m = _QT_RE.search(material)
+    if not m:
+        return None
+    return "quench and temper" + (f" to {m.group(2).replace(' ', '').upper()}" if m.group(2) else "")
+
+
+def _turned_ends(geo: PartGeometry, ax, tf: list[Feature]):
+    """A part turned at both ends (a face or chamfer at each end of the axis, a shoulder
+    between): the features of each end, split at the largest diameter (which goes with
+    the first end), with each end's share of the stock removal. None: one end only."""
+    k = max(range(3), key=lambda i: abs(ax[i]))
+    lo, hi = _xyz(geo.bbox.min)[k], _xyz(geo.bbox.max)[k]
+    span = hi - lo
+    if span <= 0:
+        return None
+    pos = {f.id: _xyz(f.location)[k] for f in tf if f.location is not None}
+    tds = [f for f in tf if f.kind == K.turned_diameter and f.id in pos]
+    if len(tds) < 3:
+        return None
+    big = max(tds, key=lambda f: (f.params.get("diameter", 0.0), -abs(pos[f.id] - (lo + hi) / 2)))
+    split = pos[big.id]
+    near_lo = any(pos.get(f.id, 1e9) - lo < 0.15 * span for f in tf if f.kind in (K.planar_face, K.chamfer))
+    near_hi = any(hi - pos.get(f.id, -1e9) < 0.15 * span for f in tf if f.kind in (K.planar_face, K.chamfer))
+    if not (near_lo and near_hi):
+        return None
+    a = [f for f in tf if pos.get(f.id, lo) <= split]
+    b = [f for f in tf if pos.get(f.id, lo) > split]
+    if not b:
+        return None
+    share = (split - lo) / span
+    return (a, share), (b, 1.0 - share)
+
+
+def _xyz(p) -> tuple[float, float, float]:
+    return (p.x, p.y, p.z)
+
+
+def _stress_text(part: PartInput) -> str | None:
+    for t in [part.finish or "", *part.notes]:
+        if re.search(r"stress[- ]reli", t, re.I):
+            return t
+    return None
+
+
+def _post_weld(part: PartInput, feats: list[Feature]) -> set[str]:
+    """Features machined after welding: the holes a print requirement sizes and calls
+    "after welding", or holds to +/-0.05 or tighter (a fit cannot be laser cut)."""
+    out: set[str] = set()
+    for r in part.requirements:
+        low = r.feature.lower()
+        after = "after weld" in low
+        fit = r.unit == "mm" and (r.plus + r.minus) / 2 <= CRITICAL_HALF_BAND_MM + 1e-12 and r.nominal > 0
+        if not (after or fit) or not re.search(r"\b(bore|hole|dia)", low):
+            continue
+        for f in feats:
+            if f.kind in HOLE_KINDS and abs(f.params.get("diameter", -1.0) - r.nominal) <= 0.05:
+                out.add(f.id)
+    return out
+
+
+def _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, need, pdims, on, questions):
+    """Cut the plates (laser, else saw), fit up and weld them, stress relieve when the
+    print says so. Holes and slots not machined after welding are cut with the plates."""
+    out: list[PlannedOp] = []
+    gus = [f for f in feats if f.kind == K.gusset]
+    beads = [f for f in feats if f.kind == K.weld]
+    n = 2 + len(gus) if gus else 2
+    t = max([f.params.get("thickness", 0.0) for f in gus] + [geo.sheet_thickness_mm or 0.0])
+    cd = cutting_data(material) if material is not None else None
+    cut = [f for f in feats if f.kind in HOLE_KINDS | {K.slot} and f.id not in post]
+    wc = next((w for w in shop.work_centers if w.kind == "laser"), None)
+    maxt = wc_data(wc).max_sheet_mm.get(cd.group, 0.0) if wc is not None and cd is not None else 0.0
+    plate_t = max(t, min(stock_dims(geo)) if not gus else t)
+    if wc is not None and cd is not None and cd.laser_k is not None and plate_t <= maxt + 1e-9:
+        op = PlannedOp("laser", wc, f"Laser cut {n} plate member(s) with their holes and slots"
+                       + (f" ({len(gus)} gusset(s))" if gus else ""), [f.id for f in cut])
+        op.ctx["thickness"] = plate_t
+        out.append(op)
+        used |= {f.id for f in cut}
+    else:
+        wc, why = pick_wc(shop, "saw", stock_dims(geo))
+        if wc is not None:
+            out.append(PlannedOp("stock_saw", wc, f"Saw cut {n} plate member(s)"))
+    wc = need("weld", pdims, "welding the plates")
+    if wc is not None:
+        length = sum(f.params.get("length", 0.0) for f in beads) or sum(
+            2 * max(v for k, v in f.params.items() if k.startswith("leg_") and not k.endswith("_end"))
+            for f in gus)
+        op = PlannedOp("weld", wc, f"Fit up, tack and weld {n} plates ({len(beads) or 'all'} fillet weld(s))",
+                       [f.id for f in beads + gus])
+        op.ctx["weld_length_mm"] = length
+        op.ctx["members"] = n
+        if not any("weld" in r.feature.lower() for r in part.requirements):
+            op.blockers.append("weld sizes not on the print: take them from the weld symbols")
+        out.append(op)
+        used |= {f.id for f in beads + gus}
+    st = _stress_text(part)
+    if st and on("outside_finish"):
+        ht = next((w for w in shop.work_centers if w.id == "OSP-HT" and fits(w, pdims)), None)
+        if ht is not None:
+            out.append(PlannedOp("outside", ht, "Outside processing: stress relieve after welding, before "
+                                 f"machining ({st})"))
+    return out
 
 
 def _feat(geo: PartGeometry, fid: str) -> Feature | None:
