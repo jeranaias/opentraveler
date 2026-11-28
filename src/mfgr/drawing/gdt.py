@@ -423,7 +423,8 @@ class Gdt:
             sym = SYM["profile"] if "outline profile" in c.description else SYM["position"]
             tol = c.plus + c.minus
             fids = set(c.feature_ids or ([c.feature_id] if c.feature_id else []))
-            draft = [r for r in c.datum_refs if r not in by_letter or by_letter[r].source == "draft"]
+            letters = [x for r in c.datum_refs for x in r.split("-")]  # A-B: a common datum of A and B
+            draft = [r for r in letters if r not in by_letter or by_letter[r].source == "draft"]
             flags = _flagged(c)
             if draft or flags:
                 # a drafted datum reference frame or basic location is not a requirement yet:
@@ -454,6 +455,7 @@ class Gdt:
                                             "make the location basic or drop the position row")
                     else:
                         o.basic = True  # its untoleranced location dimensions are basic
+                        self._from_datum(o, c, [by_letter[r] for r in letters if r in by_letter])
                 elif o.kind == "callout":
                     for v in o.values():
                         if v.role in ("pcd", "pitch", "pattern", "angle") and fids & set(v.feature_ids):
@@ -463,6 +465,60 @@ class Gdt:
                                                     "make it basic or drop the position row")
                             else:
                                 v.basic = True  # the bolt circle, pitch or square of a positioned pattern
+
+    def _from_datum(self, o: Ann, c, datums: list) -> None:
+        """A basic location runs from the datum plane the frame cites, not from whatever
+        face the annotator chose: when a cited plane datum is seen edge-on across the
+        dimension, the end that is not on the feature moves onto that plane and the value
+        is the plan's basic along the datum normal (Y14.5: basic dimensions originate at
+        the datums). A plan basic the model does not show is reported, never printed."""
+        if o.kind != "linear":
+            return
+        v = self.b.views.get(o.view)
+        if v is None:
+            return
+        k = 0 if o.orient == "h" else 1
+        vals = o.values()
+        if len(vals) != 1:
+            return
+        for d in datums:
+            if d.kind != "plane" or d.origin is None or d.direction is None:
+                continue
+            n = v.project_dir(_vec(d.direction))
+            if abs(abs(n[k]) - 1.0) > 1e-3:
+                continue  # not seen edge-on across this dimension
+            at = v.project(_vec(d.origin))[k]
+            ends = [o.p1, o.p2]
+            # the plan's basic value along the datum normal: the number the sheet prints
+            fid = set(vals[0].feature_ids)
+            bl = [b for b in (c.basic or []) if b.feature_id in fid] or list(c.basic or [])
+            nrm = _vec(d.direction) / max(float(np.linalg.norm(_vec(d.direction))), 1e-12)
+            plan_v = (abs(float((np.array([bl[0].x, bl[0].y, bl[0].z]) - _vec(d.origin)) @ nrm))
+                      if len(bl) == 1 else None)
+            if any(abs(e[k] - at) < 1e-3 for e in ends):
+                j = None  # already from the datum
+                other = max(ends, key=lambda e: abs(e[k] - at))
+            else:
+                j = min((0, 1), key=lambda i: abs(ends[i][k] - at))  # the end nearer the plane
+                other = ends[1 - j]
+                if (other[k] - at) * (other[k] - ends[j][k]) <= 0:
+                    return  # the plane is not on that end's side of the feature
+            seen = abs(other[k] - at)
+            if plan_v is not None and abs(plan_v - seen) > 0.01:
+                self.reasons.append(f"{c.id}: the plan's basic {num(plan_v)} from datum {d.letter} does not match "
+                                    f"the model ({num(seen)}); the dimension is left as drawn")
+                return
+            if j is not None:
+                e = list(ends[j])
+                e[k] = at
+                ends[j] = (e[0], e[1])
+                o.p1, o.p2 = ends
+                if j == 0:
+                    o.r1 = 0.0
+                else:
+                    o.r2 = 0.0
+            vals[0].nominal = plan_v if plan_v is not None else round(seen, 6)
+            return
 
     def _plane_point(self, n, origin):
         """(view, point) on a visible edge of the datum plane, seen edge-on."""
