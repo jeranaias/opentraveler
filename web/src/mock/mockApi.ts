@@ -11,9 +11,10 @@
 
 import type { Api } from "../api";
 import { ApiError, getUser, normalizeJob, summarize } from "../api";
-import type { AcceptItem, AuditRow, Confidence, Draft, JobState, Me, Merge } from "../types";
+import type { AcceptItem, ApprovalVoid, AuditRow, Confidence, Draft, JobState, Me, Merge, ReleaseRecord } from "../types";
 import { acceptableRefs, needsConfirm, pendingMerges, questionField, reasonOk } from "../flags";
-import { HERO, SCRIPT, draftId, heroDraft, heroFiles, heroFolders, heroRedraft } from "./sample";
+import { drawingBlock, drawingGate, hasOperationFor, manualOpQuestion, missingOperations, openDecisions } from "../decide";
+import { DRAFTED_AT, HERO, draftId, heroDraft, heroFiles, heroFolders, heroRedraft } from "./sample";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -34,9 +35,26 @@ function authors(id: string): string[] {
     .map((a) => String(a.actor)))].sort();
 }
 
-/** The API's draft view: the draft plus the independent-approval facts. */
+const voids = new Map<string, ApprovalVoid>();     // approvals an edit or answer made void
+const withheld = new Map<string, boolean>();        // approved as "release without drawing"
+const releases = new Map<string, ReleaseRecord>();  // what the release returned
+const DRAWING_WITHHELD = "drawing: not released; the sheet has not passed the checker gate (STEP only)";
+
+/** The API's draft view: the draft plus the review facts (app.view). */
 function view(d: Draft): Draft {
-  return { ...clone(d), independent_approval: INDEPENDENT, authors: INDEPENDENT ? authors(d.id) : [] };
+  const v: Draft = { ...clone(d), decisions: undefined, drawing_gate: undefined, missing_operations: undefined };
+  const gate = drawingGate(v);
+  const dec = openDecisions(v);
+  const open = v.status === "drafted" || v.status === "in_review";
+  const drawing = open && (gate.checks_failed.length > 0 || gate.checker.ok !== true) ? 1 : 0;
+  return {
+    ...v, independent_approval: INDEPENDENT, authors: INDEPENDENT ? authors(d.id) : [],
+    drawing_gate: gate, decisions: { ...dec, drawing, count: dec.count + drawing },
+    missing_operations: missingOperations(v),
+    approval_void: v.approved_by ? null : voids.get(d.id) ?? null,
+    release_without_drawing: !!v.approved_by && !!withheld.get(d.id),
+    release: v.status === "released" ? releases.get(d.id) ?? null : null,
+  };
 }
 
 const AUTH = (() => { try { return new URLSearchParams(location.search).get("auth") ?? "local"; } catch { return "local"; } })();
@@ -65,84 +83,25 @@ function log(id: string, actor: string, action: string, field: string | null, ol
 
 const confirm = (c: Confidence): Confidence => ({ ...c, ready: true, reasons: [REVIEWED] });
 const reviewed = (c: Confidence) => c.reasons.includes(REVIEWED) || c.reasons.includes(MERGE_REASON);
-const minus = (iso: string, min: number) => new Date(new Date(iso).getTime() - min * 60_000).toISOString();
-const SEED_REASONS = ["Checked against the print", "Matches shop standard", "Verified with the programmer"];
 
-/** Seed: every hero part, with the review state from SCRIPT. */
+/** Seed: every hero part as drafted. Its history is the "drafted" event and nothing
+ * else: no seeded confirmations, answers, approvals or releases. */
 for (const f of heroFolders) {
   const d = heroDraft(f);
-  const s = SCRIPT[f] ?? { stage: "drafted" as const, at: "2026-11-20T09:00:00Z" };
+  const at = DRAFTED_AT[f] ?? "2026-11-20T09:00:00Z";
   d.id = draftId(d);
   folder.set(d.id, f);
-  const t0 = minus(s.at, 240);
-  log(d.id, "system", "drafted", null, null, `${d.geometry.source_file}: ${d.geometry.features.length} features, ${d.routing.operations.length} operations, ${d.inspection.characteristics.length} characteristics`, t0);
   d.status = "drafted";
-  if (s.stage !== "drafted") {
-    d.status = "in_review";
-    // In review: the engineer has been through most of the inspection plan; the
-    // routing waits for the open questions. Approved and released: everything.
-    const review = s.stage === "in_review";
-    const keep = review ? (s.keepFlags ?? 4) : 0;
-    const flaggedOps = d.routing.operations.filter((o) => !o.confidence.ready);
-    const flaggedChars = d.inspection.characteristics.filter((c) => !c.confidence.ready);
-    const keepOps = new Set(review ? flaggedOps.map((o) => o.seq) : []);
-    const critical = flaggedChars.filter((c) => c.critical);
-    const keepChars = new Set([...critical, ...flaggedChars].slice(0, keep).map((c) => c.id));
-    let k = 0;
-    for (const o of flaggedOps) {
-      if (keepOps.has(o.seq)) continue;
-      const at = minus(s.at, 200 - (k++ % 180));
-      log(d.id, "engineer", "confirm", `routing.operations[${o.seq}].confidence`, o.confidence, confirm(o.confidence), at, SEED_REASONS[k % 3]);
-      o.confidence = confirm(o.confidence);
-    }
-    for (const c of flaggedChars) {
-      if (keepChars.has(c.id)) continue;
-      const at = minus(s.at, 200 - (k++ % 180));
-      log(d.id, "engineer", "confirm", `inspection.characteristics[${c.id}].confidence`, c.confidence, confirm(c.confidence), at, SEED_REASONS[k % 3]);
-      c.confidence = confirm(c.confidence);
-    }
-    if (!d.drawing.confidence.ready && s.stage !== "in_review") d.drawing.confidence = confirm(d.drawing.confidence);
-    if (s.stage === "in_review" && f !== HERO) {
-      for (const q of d.routing.questions.slice(1)) log(d.id, "engineer", "answer", "question", q, "resolved", minus(s.at, 30));
-      d.routing.questions = d.routing.questions.slice(0, 1);
-    }
-    if (f === HERO) {
-      // the engineer already corrected one run time; answering the lot size re-drafts it
-      const op = d.routing.operations.find((o) => o.run_min_per_part > 0 && o.machine_min_per_part > 0 && o.seq >= 20);
-      if (op) {
-        const at = minus(s.at, 45);
-        const path = `routing.operations[${op.seq}]`;
-        const v = Math.round(op.run_min_per_part * 0.8 * 1000) / 1000;
-        const why = "Timed on the last lot of rev A";
-        log(d.id, "engineer", "edit", `${path}.run_min_per_part`, op.run_min_per_part, v, at, why);
-        d.edits.push({ at, by: "engineer", field: `${path}.run_min_per_part`, old: op.run_min_per_part, new: v, reason: why });
-        log(d.id, "engineer", "confirm", `${path}.confidence`, op.confidence, confirm(op.confidence), at, why);
-        op.run_min_per_part = v;
-        op.confidence = confirm(op.confidence);
-      }
-    }
-  }
-  if (s.stage === "approved" || s.stage === "released") {
-    for (const q of d.routing.questions) log(d.id, "engineer", "answer", "question", q, "resolved", minus(s.at, 20));
-    d.routing.questions = [];
-    d.status = "approved";
-    d.approved_by = "engineer";
-    d.approved_at = minus(s.at, 10);
-    log(d.id, "engineer", "approve", "status", "in_review", "approved", d.approved_at);
-    log(d.id, "engineer", "sign", "content_sha256", null, "3f9c2b7e41d0a85c6e2f1b94d7a03c58e6b1f2a9d4c7e0b3a5f8d2c1e4b7a690", d.approved_at);
-  }
-  if (s.stage === "released") {
-    d.status = "released";
-    log(d.id, "engineer", "release_requested", "status", "approved", "releasing", minus(s.at, 2));
-    log(d.id, "system", "released", "status", "releasing", "released", s.at);
-  }
-  updated.set(d.id, s.at);
+  d.approved_by = null;
+  d.approved_at = null;
+  d.edits = [];
+  log(d.id, "system", "drafted", null, null, `${d.geometry.source_file}: ${d.geometry.features.length} features, ${d.routing.operations.length} operations, ${d.inspection.characteristics.length} characteristics`, at);
   drafts.set(d.id, d);
 }
 
 const RELEASE_STEPS = ["Part", "Make method", "Operations", "Inspection plan", "Activate", "Read-back"];
 
-interface MockJob { draftId: string; started: number }
+interface MockJob { draftId: string; started: number; by: string }
 const jobs = new Map<string, MockJob>();
 const STEP_MS = 620;
 
@@ -166,9 +125,13 @@ function editable(d: Draft, actor: string) {
   if (d.status === "releasing") throw err(409, "draft is being released; wait for the release job to finish");
   if (d.status === "released") throw err(409, "draft is released; changes go into a new revision");
   if (d.status === "approved") {
-    log(d.id, actor, "approval_revoked", "approved_by", d.approved_by, null);
+    const why = "draft changed since it was approved";
+    log(d.id, actor, "approval_revoked", "approved_by", d.approved_by, null, now(), why);
+    voids.set(d.id, { approved_by: d.approved_by ?? null, approved_at: d.approved_at ?? null, reason: why, voided_at: now(), voided_by: actor });
     d.approved_by = null;
     d.approved_at = null;
+    d.approval = null;
+    withheld.delete(d.id);
   }
   d.status = "in_review";
 }
@@ -269,7 +232,7 @@ function carry(d: Draft, red: { routing: Draft["routing"]; inspection: Draft["in
 }
 
 function summary(d: Draft) {
-  const s = summarize(d as unknown as Record<string, unknown>);
+  const s = summarize(view(d) as unknown as Record<string, unknown>);
   s.updated_at = updated.get(d.id) ?? s.updated_at;
   const f = folder.get(d.id);
   s.thumb = f ? heroFiles[f].thumb : null;
@@ -354,7 +317,17 @@ export const mockApi: Api = {
       log(d.id, user, "answer", `part.${k}`, part[k], v, at);
       d.edits.push({ at, by: user, field: `part.${k}`, old: part[k], new: v });
       part[k] = v;
-      d.routing.questions = d.routing.questions.filter((q) => questionField(q) !== k);
+      d.routing.questions = d.routing.questions.filter((q) => {
+        if (questionField(q) !== k) return true;
+        const p = manualOpQuestion(q);
+        // the finish still names a process with no operation: the question stays open
+        if (p !== null && k === "finish" && String(v ?? "").toLowerCase().includes(p.toLowerCase())) return true;
+        if (p !== null) {
+          log(d.id, user, "question_closed", "routing.questions", q, null, at,
+            hasOperationFor(d, p) ? "the routing has an operation for it" : "the finish no longer asks for it; no operation was added");
+        }
+        return false;
+      });
     }
     const qty = answers.quantity;
     let result: Record<string, unknown> = { questions: d.routing.questions };
@@ -379,7 +352,7 @@ export const mockApi: Api = {
     return view(d);
   },
 
-  async approve(id, accept, reason) {
+  async approve(id, accept, reason, withoutDrawing) {
     await wait(250);
     need("approver", "approval");
     const d = get(id);
@@ -389,6 +362,22 @@ export const mockApi: Api = {
       const msg = `independent approval is required: ${user} edited or confirmed items in this revision; another approver must approve it`;
       log(d.id, user, "approval_refused", "status", null, null, now(), "independent approval: approver authored edits in this revision");
       throw err(409, msg, { message: msg, independent_approval: true });
+    }
+    const gate = drawingGate(d);
+    const block = drawingBlock(gate);
+    if (block) {
+      const msg = `${block}; fix or regenerate the drawing`;
+      throw err(409, msg, { message: msg, drawing_gate: gate });
+    }
+    const unmet = gate.checker.ok !== true;
+    if (unmet && !withoutDrawing) {
+      const msg = "the drawing has not passed the checker gate (0 critical, 0 major, at most 2 minor); approve with release without drawing to release the STEP only";
+      throw err(409, msg, { message: msg, drawing_gate: gate, needs_without_drawing: true });
+    }
+    const missingOps = missingOperations({ ...d, missing_operations: undefined });
+    if (missingOps.length) {
+      const msg = `the routing has no operation for ${missingOps.map((p) => `'${p}'`).join(", ")}: add the operation or correct the finish before approval`;
+      throw err(409, msg, { message: msg, missing_operations: missingOps });
     }
     const items = new Map<string, AcceptItem>();
     for (const a of accept as (AcceptItem | string)[]) {
@@ -429,6 +418,10 @@ export const mockApi: Api = {
     d.approval = { approved_by: user, approved_at: at, content_sha256: "3f9c2b7e41d0a85c6e2f1b94d7a03c58e6b1f2a9d4c7e0b3a5f8d2c1e4b7a690", accepted };
     log(d.id, user, "approve", "status", "in_review", "approved", at, shared);
     log(d.id, user, "sign", "content_sha256", null, d.approval.content_sha256, at);
+    withheld.set(d.id, unmet);
+    voids.delete(d.id);
+    if (unmet) log(d.id, user, "release_without_drawing", "drawing", null, "withheld", at,
+      "the drawing has not passed the checker gate; the release carries the STEP only");
     return view(d);
   },
 
@@ -440,7 +433,7 @@ export const mockApi: Api = {
     d.status = "releasing";
     log(d.id, who(), "release_requested", "status", "approved", "releasing");
     const jobId = Math.random().toString(16).slice(2, 14);
-    jobs.set(jobId, { draftId: id, started: Date.now() });
+    jobs.set(jobId, { draftId: id, started: Date.now(), by: who() });
     return { job_id: jobId };
   },
 
@@ -453,25 +446,31 @@ export const mockApi: Api = {
     const step = Math.min(total, Math.floor((Date.now() - j.started) / STEP_MS) + 1);
     const done = Date.now() - j.started >= STEP_MS * total;
     if (!done) return normalizeJob(jobId, { state: "running", step, total, message: RELEASE_STEPS[step - 1], step_labels: RELEASE_STEPS });
-    if (d.status !== "released") {
-      d.status = "released";
-      log(d.id, "system", "released", "status", "releasing", "released");
-    }
     const n = d.routing.operations.length;
     const hex = (seed: number, len = 6) => ((seed * 2654435761) >>> 0).toString(16).padStart(8, "0").slice(0, len);
     const base = [...d.part.part_number].reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7);
-    return normalizeJob(jobId, {
-      state: "done", step: total, total, message: "Released", step_labels: RELEASE_STEPS,
-      result: {
-        draft_id: d.id, ok: true,
-        carbon_item_id: `itm_${d.part.part_number.replace(/\W/g, "").toLowerCase()}_${d.part.revision.toLowerCase()}`,
-        carbon_make_method_id: `mm_${hex(base + 1)}`,
-        carbon_operation_ids: Array.from({ length: n }, (_, i) => `op_${hex(base + 100 + i, 5)}`),
-        carbon_inspection_plan_id: `ip_${hex(base + 2)}`,
-        calls: 9 + n + d.inspection.characteristics.length,
-        error: null, readback_diff: [],
-      },
-    });
+    // the in-page mock Carbon: its ids exist only in this browser tab
+    const result = {
+      draft_id: d.id, ok: true,
+      carbon_item_id: `itm_${d.part.part_number.replace(/\W/g, "").toLowerCase()}_${d.part.revision.toLowerCase()}`,
+      carbon_make_method_id: `mm_${hex(base + 1)}`,
+      carbon_operation_ids: Array.from({ length: n }, (_, i) => `op_${hex(base + 100 + i, 5)}`),
+      carbon_inspection_plan_id: `ip_${hex(base + 2)}`,
+      calls: 9 + n + d.inspection.characteristics.length,
+      error: null, readback_diff: [] as string[],
+      warnings: withheld.get(d.id) ? [DRAWING_WITHHELD] : [],
+    };
+    if (d.status !== "released") {
+      const at = now();
+      d.status = "released";
+      releases.set(d.id, {
+        backend: "mock", requested_by: j.by, at, carbon_item_id: result.carbon_item_id,
+        carbon_make_method_id: result.carbon_make_method_id, carbon_operation_ids: result.carbon_operation_ids,
+        carbon_inspection_plan_id: result.carbon_inspection_plan_id, warnings: result.warnings, part_url: null,
+      });
+      log(d.id, "system", "released", "status", "releasing", "released", at);
+    }
+    return normalizeJob(jobId, { state: "done", step: total, total, message: "Released", step_labels: RELEASE_STEPS, result });
   },
 
   async getAudit(id) {

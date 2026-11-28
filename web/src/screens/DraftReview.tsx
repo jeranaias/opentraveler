@@ -14,7 +14,7 @@ import { QuestionsTab } from "./QuestionsTab";
 import { HistoryTab } from "./HistoryTab";
 import { ApproveDialog, ReleaseDialog, ShortcutsDialog } from "./ReviewDialogs";
 import { fmtTime } from "../format";
-import { decisionSteps, openDecisions, reviewSummary, type DecisionStep } from "../decide";
+import { decisionSteps, drawingBlock, drawingGate, missingOperations, openDecisions, reviewSummary, type DecisionStep } from "../decide";
 import { DraftDecisions } from "../components/DraftDecisions";
 
 type Tab = "routing" | "inspection" | "drawing" | "questions" | "history";
@@ -78,7 +78,9 @@ function ReviewProgress(props: { draft: Draft }) {
         {s.decisions > 0 && <> · <span className="pg-dec"><b className="num">{s.decisions}</b> need{s.decisions === 1 ? "s" : ""} a decision</span></>}
         {s.general > 0 && <> · <span className="pg-conf"><b className="num">{s.general}</b> general-tolerance confirmation{s.general > 1 ? "s" : ""}</span></>}
         {s.other > 0 && <> · <span className="pg-conf"><b className="num">{s.other}</b> draft confirmation{s.other > 1 ? "s" : ""}</span></>}
-        {!s.decisions && !conf && <span className="faint"> · nothing to decide</span>}
+        {s.checksFailed > 0 && <> · <span className="pg-dec"><b className="num">{s.checksFailed}</b> drawing check{s.checksFailed === 1 ? "" : "s"} failed</span></>}
+        {s.checkerUnmet && <> · <span className="pg-conf">drawing not passed by the checker</span></>}
+        {!s.decisions && !conf && !s.checksFailed && !s.checkerUnmet && <span className="faint"> · nothing to decide</span>}
       </span>
     </span>
   );
@@ -264,6 +266,12 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   }, [goto]);
   const nextDecision = useCallback((dir: 1 | -1) => {
     if (!steps.length) {
+      const block = draft ? drawingBlock(drawingGate(draft)) : null;
+      if (block) {
+        setTab("drawing");
+        toast(`${block}: fix or regenerate before Approve`);
+        return;
+      }
       setFocusTarget({ ref: "approve", n: Date.now() });
       toast("No decisions left: Approve when ready");
       return;
@@ -278,7 +286,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
     else i = dir === 1 ? 0 : steps.length - 1;
     cursor.current = { key: steps[i].key, idx: i };
     goStep(steps[i]);
-  }, [steps, selected, goStep, toast]);
+  }, [steps, selected, goStep, toast, draft]);
   // put the keyboard on the step's action once the tab and row have rendered
   useEffect(() => {
     if (!focusTarget) return;
@@ -397,6 +405,11 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   const approver = !props.me || props.me.roles.includes("approver");
   const independent = independenceBlock(draft, props.me && props.me.mode !== "local" ? props.me.user : props.reviewer);
   const firstMerge = merges[0] ? parseKey(merges[0].ref) : null;
+  const gate = drawingGate(draft);
+  const gateBlock = drawingBlock(gate);
+  const missingOps = missingOperations(draft);
+  const void_ = draft.approval_void;
+  const rel = draft.release;
   const approveTip = blockers
     ? [flags.ops + flags.chars ? `${flags.ops + flags.chars} flagged line${flags.ops + flags.chars > 1 ? "s" : ""}` : "",
       flags.drawing ? "drawing flagged" : "",
@@ -495,7 +508,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           <span className="pn"><span className="num">{p.part_number}</span><span className="rev-chip">rev {p.revision}</span><StatusChip s={draft.status} /></span>
           <span className="sub" title={p.description}>{p.description}{p.material ? ` · ${p.material}` : ""}{p.quantity ? ` · lot ${p.quantity}` : ""}</span>
         </div>
-        {draft.approved_by && <span className="muted approved-by">Approved by {draft.approved_by} · {fmtTime(draft.approved_at)}</span>}
+        {draft.approved_by && <span className="muted approved-by">Approved by {draft.approved_by} · {fmtTime(draft.approved_at)}{draft.release_without_drawing ? " · without drawing" : ""}</span>}
         <div className="spacer" />
         <ReviewProgress draft={draft} />
         {(draft.status === "drafted" || draft.status === "in_review") && (
@@ -515,12 +528,15 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         {(draft.status === "drafted" || draft.status === "in_review") && (
           <>
             {flaggedReal > 0 && (
-              <span className="tip" data-tip={!approver ? "Approval needs the approver role" : undefined}>
-                <button className="btn warn" disabled={!approver} onClick={() => setDialog("approve")}>Accept flagged…</button>
+              <span className="tip" data-tip={!approver ? "Approval needs the approver role" : gateBlock ? `${gateBlock}: fix or regenerate` : undefined}>
+                <button className="btn warn" disabled={!approver || !!gateBlock} onClick={() => setDialog("approve")}>Accept flagged…</button>
               </span>
             )}
-            <span className="tip" data-tip={!approver ? "Approval needs the approver role" : independent ? "Independent approval: you edited this revision" : blockers ? `Resolve first: ${approveTip}` : undefined}>
-              <button ref={approveBtn} className="btn primary" disabled={blockers > 0 || !approver || !!independent} onClick={() => setDialog("approve")}>Approve</button>
+            <span className="tip" data-tip={!approver ? "Approval needs the approver role" : independent ? "Independent approval: you edited this revision"
+              : gateBlock ? `${gateBlock}: fix or regenerate` : missingOps.length ? `No operation for ${missingOps.map((m) => `'${m}'`).join(", ")}`
+              : blockers ? `Resolve first: ${approveTip}` : undefined}>
+              <button ref={approveBtn} className="btn primary" disabled={blockers > 0 || !approver || !!independent || !!gateBlock || missingOps.length > 0}
+                onClick={() => setDialog("approve")}>Approve</button>
             </span>
           </>
         )}
@@ -530,6 +546,42 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           </span>
         )}
       </div>
+
+      {(void_ || gateBlock || missingOps.length > 0 || rel || draft.status === "released") && (
+        <div className="review-state">
+          {void_ && (
+            <div className="rs-row warn" role="status">
+              <b>Approval void:</b> draft changed since {void_.approved_by ?? "the approver"} approved on {fmtTime(void_.approved_at)}.
+              <span className="faint"> {void_.reason}. Review and approve again.</span>
+            </div>
+          )}
+          {gateBlock && (
+            <div className="rs-row bad" role="status">
+              <b>{gateBlock}</b> — fix or regenerate. Approve is blocked until the drawing's own checks pass.
+              <button className="btn small ghost" onClick={() => setTab("drawing")}>Show drawing</button>
+            </div>
+          )}
+          {missingOps.length > 0 && (
+            <div className="rs-row bad" role="status">
+              <b>No operation in the routing for {missingOps.map((m) => `'${m}'`).join(", ")}.</b> Add the operation or correct the finish before approval.
+            </div>
+          )}
+          {draft.status === "released" && (rel ? (
+            <div className="rs-row ok">
+              <b>Released</b> to {rel.backend === "mock" ? "the preview's mock Carbon (nothing left this page)" : "Carbon"} by {rel.requested_by} · {fmtTime(rel.at)}
+              <span className="rs-ids num">
+                part {rel.part_url ? <a href={rel.part_url} target="_blank" rel="noreferrer">{rel.carbon_item_id}</a> : rel.carbon_item_id}
+                {rel.carbon_make_method_id && <> · make method {rel.carbon_make_method_id}</>}
+                {rel.carbon_inspection_plan_id && <> · inspection plan {rel.carbon_inspection_plan_id}</>}
+                {rel.carbon_operation_ids.length > 0 && <> · {rel.carbon_operation_ids.length} operations</>}
+              </span>
+              {rel.warnings.map((w) => <span key={w} className="rs-warn">{w}</span>)}
+            </div>
+          ) : (
+            <div className="rs-row warn">Marked released, but no release record with Carbon ids exists for this draft.</div>
+          ))}
+        </div>
+      )}
 
       <div className="split">
         <div className="left">
@@ -614,9 +666,9 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           me={props.me}
           reviewer={props.reviewer}
           onClose={() => setDialog(null)}
-          onApprove={async (items, reason) => {
+          onApprove={async (items, reason, withoutDrawing) => {
             try {
-              setDraft(await (await api()).approve(id, items, reason || undefined));
+              setDraft(await (await api()).approve(id, items, reason || undefined, withoutDrawing));
             } catch (e) {
               return e instanceof ApiError ? e.message : String((e as Error).message ?? e);
             }

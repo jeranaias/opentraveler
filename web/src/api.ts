@@ -54,7 +54,8 @@ export interface Api {
   patchOperation(id: string, seq: number, patch: OperationPatch): Promise<Draft>;
   patchCharacteristic(id: string, charId: string, patch: CharacteristicPatch): Promise<Draft>;
   answer(id: string, answers: Partial<Record<AnswerField, string | number>>): Promise<Draft>;
-  approve(id: string, accept: AcceptItem[], reason?: string): Promise<Draft>;
+  /** withoutDrawing: the approver chose "release without drawing" (the sheet has not passed the checker gate) */
+  approve(id: string, accept: AcceptItem[], reason?: string, withoutDrawing?: boolean): Promise<Draft>;
   /** Who the API sees, their roles and the auth mode. */
   me(): Promise<Me>;
   release(id: string): Promise<{ job_id: string }>;
@@ -142,6 +143,7 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
       flags: f.ops + f.chars + f.drawing,
       decisions: openDecisions(x).count,
       questions: x.routing.questions.length,
+      drawing_checks_failed: x.drawing_gate?.checks_failed.length ?? null,
       updated_at: ((x as unknown as Record<string, unknown>).updated_at as string | undefined) ?? lastEditTime(x),
       pending: null,
       material: x.part.material ?? null,
@@ -168,6 +170,7 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
     flags: num(x.flag_count ?? (Array.isArray(x.flags) ? x.flags.length : x.flags)),
     decisions: num(x.decision_count ?? (x.decisions as { count?: number } | undefined)?.count),
     questions: num(x.question_count ?? x.questions),
+    drawing_checks_failed: num(x.drawing_checks_failed),
     updated_at: (x.updated_at ?? x.updated ?? x.created_at ?? null) as string | null,
     pending: null,
   };
@@ -242,8 +245,9 @@ const http: Api = {
     const b = await req(`/drafts/${enc(id)}/answers`, json("POST", { answers }));
     return isDraft(b) ? b : this.getDraft(id);
   },
-  async approve(id, accept, reason) {
-    const b = await req(`/drafts/${enc(id)}/approve`, json("POST", { accept, ...(reason ? { reason } : {}) }));
+  async approve(id, accept, reason, withoutDrawing) {
+    const b = await req(`/drafts/${enc(id)}/approve`, json("POST", {
+      accept, ...(reason ? { reason } : {}), ...(withoutDrawing ? { without_drawing: true } : {}) }));
     return isDraft(b) ? b : this.getDraft(id);
   },
   async release(id) {

@@ -161,6 +161,48 @@ export interface Draft {
   /** distinct decisions left (questions, unexplained flagged lines, confirmations) */
   decisions?: Decisions;
   approval?: { approved_by: string; approved_at: string; content_sha256: string; accepted: (AcceptedLine | string)[] } | null;
+  /** what stands between the drawing and approval (service.drawing_gate) */
+  drawing_gate?: DrawingGate;
+  /** the checker verdict recorded with the sample data (hero_mock.py) */
+  drawing_checker?: CheckerVerdict;
+  /** an approval that no longer holds: the draft or its drawing changed after it */
+  approval_void?: ApprovalVoid | null;
+  /** approved as "release without drawing": the release carries the STEP only */
+  release_without_drawing?: boolean;
+  /** processes open questions ask for that the routing has no operation for */
+  missing_operations?: string[];
+  /** the last successful release: the target system's ids */
+  release?: ReleaseRecord | null;
+}
+
+/** The checker gate on a drawing sheet: 0 critical, 0 major, at most 2 minor. ok null: not checked. */
+export interface CheckerVerdict { ok: boolean | null; critical?: number; major?: number; minor?: number; error?: string }
+
+export interface DrawingGate {
+  /** the drawing's own checks that failed: approval is blocked */
+  checks_failed: string[];
+  checker: CheckerVerdict;
+}
+
+export interface ApprovalVoid {
+  approved_by: string | null;
+  approved_at: string | null;
+  reason: string;
+  voided_at?: string;
+  voided_by?: string;
+}
+
+export interface ReleaseRecord {
+  backend: string;
+  requested_by: string;
+  at: string;
+  carbon_item_id: string | null;
+  carbon_make_method_id: string | null;
+  carbon_operation_ids: string[];
+  carbon_inspection_plan_id: string | null;
+  warnings: string[];
+  /** link to the part in the Carbon web app, when CARBON_APP_URL is set */
+  part_url: string | null;
 }
 
 /** Distinct decisions left on a draft (the API's `decisions`, open_decisions in service.py). */
@@ -171,6 +213,8 @@ export interface Decisions {
   confirmations: number;
   /** every line that needs a decision, explained by a question or not */
   flagged: number;
+  /** 1 while the drawing's checks fail or it has not passed the checker gate */
+  drawing?: number;
   count: number;
 }
 
@@ -225,6 +269,7 @@ export interface ReleaseResult {
   calls: number;
   error?: string | null;
   readback_diff: string[];
+  warnings?: string[];
 }
 
 /** Row in the parts list. GET /drafts may return full drafts or summaries; api.ts normalises. */
@@ -239,6 +284,8 @@ export interface DraftSummary {
   /** distinct decisions left (a question that clears 8 lines is 1); null when not reported */
   decisions?: number | null;
   questions: number | null;
+  /** the drawing's own checks that failed */
+  drawing_checks_failed?: number | null;
   updated_at: string | null;
   /** set for an upload that is still being drafted (or failed drafting) */
   pending: { state: string; error: string | null } | null;

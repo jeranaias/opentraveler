@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { openDecisions } from "../decide";
+import { manualOpQuestion, openDecisions } from "../decide";
 import type { Draft } from "../types";
 import { ANSWER_FIELDS, questionField, type AnswerField } from "../flags";
 
@@ -34,6 +34,9 @@ function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean; clear
     <div className={`q${props.focus ? " focus" : ""}`}>
       <p>{props.q}</p>
       {effect && <p className="q-effect">{effect}.</p>}
+      {manualOpQuestion(props.q) !== null && (
+        <p className="q-effect">Closes only when the routing has an operation for '{manualOpQuestion(props.q)}', or the finish no longer asks for it. Approval is blocked until then.</p>
+      )}
       <form onSubmit={async (e) => {
         e.preventDefault();
         if (!valid) return;

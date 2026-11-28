@@ -86,6 +86,8 @@ export function App() {
           {draftId && <><span className="sep">/</span><span className="cur num">{draftId}</span></>}
         </nav>
         <div className="spacer" />
+        {/* section links (the Shop settings page, #/shop, is added here by its own change) */}
+        <nav className="appnav" aria-label="Sections" />
         {MOCK && <span className="mode" title="Sample data, no backend">Sample data</span>}
         <button className="theme-toggle" title={`Theme: ${theme} (click for ${theme === "system" ? "light" : theme === "light" ? "dark" : "system"})`}
           aria-label={`Theme: ${theme}`}

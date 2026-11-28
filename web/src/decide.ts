@@ -1,4 +1,4 @@
-import type { Decisions, Draft } from "./types";
+import type { CheckerVerdict, Decisions, Draft, DrawingGate } from "./types";
 import { draftConfirmations, pendingMerges, questionField } from "./flags";
 
 /** What the engineer has to decide for a flag, from its reasons. First matching rule wins,
@@ -92,6 +92,50 @@ export function openDecisions(d: Draft): Decisions {
   return { questions, lines: rest, confirmations, flagged: lines.length, count: questions.length + rest.length + confirmations };
 }
 
+/** The drawing gate as the API reports it, or worked out from the draft (mock, older API). */
+export function drawingGate(d: Draft): DrawingGate {
+  if (d.drawing_gate) return d.drawing_gate;
+  return {
+    checks_failed: Object.entries(d.drawing.checks ?? {}).filter(([, v]) => !v).map(([k]) => k).sort(),
+    checker: d.drawing_checker ?? { ok: null, error: "not checked" },
+  };
+}
+
+/** "Drawing checks failed: all characteristics dimensioned, no overlaps" or null. */
+export function drawingBlock(g: DrawingGate): string | null {
+  return g.checks_failed.length ? `Drawing checks failed: ${g.checks_failed.map((k) => k.replace(/_/g, " ")).join(", ")}` : null;
+}
+
+/** What the checker found on the sheet, in words: "1 critical, 2 major, 0 minor" or why it did not run. */
+export function checkerText(c: CheckerVerdict): string {
+  if (c.ok === null || c.ok === undefined) return c.error ? `not checked (${c.error})` : "not checked";
+  return `${c.critical ?? 0} critical, ${c.major ?? 0} major, ${c.minor ?? 0} minor`;
+}
+
+// a question that only an added operation (or a corrected finish) closes; mirrors service.manual_op_question
+const MANUAL_OP = /not a process this shop routes|add the operation manually|add it as an outside operation/i;
+
+export function manualOpQuestion(q: string): string | null {
+  if (!MANUAL_OP.test(q)) return null;
+  const m = /'([^']+)'/.exec(q);
+  return m ? m[1] : q;
+}
+
+export function hasOperationFor(d: Draft, process: string): boolean {
+  const want = process.toLowerCase().trim();
+  const words = (want.match(/[a-z0-9]+/g) ?? []).filter((w) => w.length > 3);
+  return d.routing.operations.some((o) => {
+    const text = `${o.description} ${o.process_id}`.toLowerCase();
+    return text.includes(want) || (words.length > 0 && text.includes(words[0]));
+  });
+}
+
+/** Processes open questions ask for that the routing still has no operation for. */
+export function missingOperations(d: Draft): string[] {
+  if (d.missing_operations) return d.missing_operations;
+  return d.routing.questions.map(manualOpQuestion).filter((p): p is string => p !== null && !hasOperationFor(d, p));
+}
+
 /** One stop of "Next decision": questions first (an answer re-drafts), then lines in review order. */
 export type DecisionStep = { kind: "question"; index: number; key: string } | { kind: "line"; ref: string; key: string };
 
@@ -109,6 +153,10 @@ export interface ReviewSummary {
   decisions: number;
   general: number;
   other: number;
+  /** the drawing's own checks that failed (approval is blocked) */
+  checksFailed: number;
+  /** the sheet has not passed the checker gate (approval needs "release without drawing") */
+  checkerUnmet: boolean;
   text: string;
 }
 
@@ -122,10 +170,15 @@ export function reviewSummary(d: Draft): ReviewSummary {
   const conf = draftConfirmations(d);
   const general = conf.filter(isGeneralConfirmation).length;
   const other = conf.length - general;
+  const gate = drawingGate(d);
+  const checksFailed = gate.checks_failed.length;
+  const checkerUnmet = !checksFailed && gate.checker.ok !== true;
   const pl = (n: number, s: string) => `${n} ${s}${n === 1 ? "" : "s"}`;
   const parts = [`${ready} ready`];
   if (decisions) parts.push(`${decisions} need${decisions === 1 ? "s" : ""} a decision`);
   if (general) parts.push(pl(general, "general-tolerance confirmation"));
   if (other) parts.push(pl(other, "draft confirmation"));
-  return { lines, ready, decisions, general, other, text: parts.join(" · ") };
+  if (checksFailed) parts.push(`${pl(checksFailed, "drawing check")} failed`);
+  else if (checkerUnmet) parts.push("drawing not passed by the checker");
+  return { lines, ready, decisions, general, other, checksFailed, checkerUnmet, text: parts.join(" · ") };
 }
