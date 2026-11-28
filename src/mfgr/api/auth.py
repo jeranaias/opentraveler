@@ -185,14 +185,42 @@ def current_identity(request: Request) -> Identity:
     return _local(request)
 
 
+#: a typed name: starts with a letter or digit; letters, digits, spaces and . , ' - _ @ ( )
+_NAME = re.compile(r"[^\W_][\w .,'@()-]*")
+MAX_NAME = 80
+
+
+def name_problem(name: str | None) -> str | None:
+    """Why a typed (local-mode) name cannot go into the audit trail, or None. Refuses empty
+    names, markup or script (``<``, ``>``, quotes, braces, ``javascript:``), control
+    characters, spreadsheet formulas (a leading ``=``, ``+``, ``-`` or ``@``) and names
+    with no letter in them."""
+    n = (name or "").strip()
+    if not n:
+        return "a name is required"
+    if len(n) > MAX_NAME:
+        return f"a name is at most {MAX_NAME} characters"
+    if not _NAME.fullmatch(n):
+        return ("a name may hold letters, digits, spaces and . , ' - _ @ ( ), and starts with a "
+                "letter or digit")
+    if not any(c.isalpha() for c in n):
+        return "a name needs at least one letter"
+    return None
+
+
 def acting(ident: Identity, claimed: str | None, what: str, role: str = REVIEWER) -> Identity:
     """The identity for a state change: the verified one wins; in local mode a body
-    ``user`` fills in a missing name. Refuses without a name or without ``role``."""
+    ``user`` fills in a missing name. Refuses without a name or without ``role``, and in
+    local mode refuses a typed name that is not a plain person's name (:func:`name_problem`)."""
     if ident.mode == "local" and not ident.user:
         claimed = (claimed or "").strip()
         ident = Identity(user=claimed or None, roles=ident.roles, mode="local")
     if not ident.user:
         raise HTTPException(422, f"{what} needs a user name (X-User header or 'user' field)")
+    if ident.mode == "local":
+        problem = name_problem(ident.user)
+        if problem:
+            raise HTTPException(422, f"{what} needs a person's name: {problem}")
     if not ident.has(role):
         raise HTTPException(403, f"{what} needs the {role} role; {ident.user} has "
                                  f"{', '.join(sorted(ident.roles)) or 'no role'}")

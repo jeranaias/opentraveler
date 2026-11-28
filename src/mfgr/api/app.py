@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from mfgr.api import auth
+from mfgr.api import auth, ops
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
 from mfgr.api.service import Conflict, Invalid, Service, flags, pending_merges
 from mfgr.api.store import FrozenDraft, NotFound, Store, now
@@ -257,7 +257,11 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                 ident: Identity = Depends(auth.current_identity)):
         body = body or UserBody()
         who = auth.acting(ident, body.user, "release", APPROVER)
-        job_id = svc.request_release(draft_id, who)
+        try:
+            job_id = svc.request_release(draft_id, who)
+        except Conflict as e:  # a refused attempt is still an attempt: it goes into the register
+            ops.record_refusal(svc, draft_id, who, e.args[0] if e.args else str(e))
+            raise
         background.add_task(svc.run_release, job_id)
         return {"job_id": job_id, "draft_id": draft_id, "backend": svc.carbon.backend,
                 "status_url": f"/jobs/{job_id}"}
@@ -326,7 +330,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                  ".pdf": "application/pdf", ".qif": "application/xml", ".csv": "text/csv"}
         return FileResponse(p, media_type=media.get(p.suffix, "application/octet-stream"), filename=p.name)
 
-    for router in (open_r, r):
+    for router in (open_r, r, ops.ops_router(svc)):
         app.include_router(router)
         app.include_router(router, prefix="/api", include_in_schema=False)
 

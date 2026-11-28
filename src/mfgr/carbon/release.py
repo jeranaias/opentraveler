@@ -194,6 +194,7 @@ def release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None
             res.carbon_operation_ids = list(live.get("operation_ids") or [])
             res.carbon_inspection_plan_id = live.get("inspection_plan_id")
             res.warnings = _warnings(backend, live)
+            res.documents = docs
             res.calls, res.ok = calls, True
             return res
 
@@ -214,6 +215,7 @@ def release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None
         res.calls = calls
         res.error = f"{step}: {type(e).__name__}: {e}"
         res.warnings = _warnings(backend, {})
+        res.documents = docs
         return res
 
     res.calls = calls
@@ -221,6 +223,7 @@ def release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None
     res.carbon_operation_ids = list(after.get("operation_ids") or out.get("op_ids") or [])
     res.carbon_inspection_plan_id = after.get("inspection_plan_id")
     res.warnings = _warnings(backend, after)
+    res.documents = docs
     res.readback_diff = diff(draft, after, wc_map, shop, docs, mapping)
     res.ok = not res.readback_diff
     if not res.ok:

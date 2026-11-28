@@ -336,3 +336,6 @@ class ReleaseResult(BaseModel):
     # Carbon master-data differences (never written) and release flags left for people
     # (e.g. outside processing with no supplier, unmapped stock material).
     warnings: list[str] = Field(default_factory=list)
+    # files Carbon was asked to hold for the item (published name -> bytes); None when the
+    # backend has no attach step or the release stopped before it
+    documents: dict[str, int] | None = None

@@ -509,7 +509,7 @@ class Service:
                 raise Conflict(f"only an approved draft can be released (draft is {d.status.value})")
             if appr is None or appr["content_sha256"] != content_hash(d):
                 raise Conflict("draft content no longer matches the signed approval; approve again")
-            job_id = self.store.add_job(d.id, self.carbon.backend, user)
+            job_id = self.store.add_job(d.id, self.carbon.backend, user, target=self.carbon.target())
             self.store.audit(d.id, user, "release_requested", "status", d.status.value, "releasing")
             self.store.save_draft(d.model_copy(update={"status": DraftStatus.releasing}))
             return job_id

@@ -124,6 +124,9 @@ class Store:
         for col in ("reason", "auth"):
             if col not in cols:
                 self._db.execute(f"ALTER TABLE audit ADD COLUMN {col} TEXT")
+        # where a release went (backend, redacted instance), recorded per job
+        if "target" not in {r["name"] for r in self._db.execute("PRAGMA table_info(jobs)")}:
+            self._db.execute("ALTER TABLE jobs ADD COLUMN target TEXT")
 
     def close(self) -> None:
         self._db.close()
@@ -292,13 +295,13 @@ class Store:
 
     # ---------- jobs ----------
 
-    def add_job(self, draft_id: str, backend: str, user: str) -> str:
+    def add_job(self, draft_id: str, backend: str, user: str, target: dict | None = None) -> str:
         job_id = "job_" + uuid.uuid4().hex[:12]
         t = now()
         with self._lock:
             self._db.execute("INSERT INTO jobs (id, draft_id, backend, state, requested_by,"
-                             " created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
-                             (job_id, draft_id, backend, "queued", user, t, t))
+                             " created_at, updated_at, target) VALUES (?,?,?,?,?,?,?,?)",
+                             (job_id, draft_id, backend, "queued", user, t, t, _j(target)))
         return job_id
 
     def set_job(self, job_id: str, state: str, result: dict | None = None,
@@ -311,9 +314,37 @@ class Store:
         rows = self._q("SELECT * FROM jobs WHERE id=?", (job_id,))
         if not rows:
             raise NotFound(job_id)
-        d = dict(rows[0])
+        return self._job_row(rows[0])
+
+    @staticmethod
+    def _job_row(row: sqlite3.Row) -> dict:
+        d = dict(row)
         d["result"] = None if d["result"] is None else json.loads(d["result"])
+        d["target"] = None if d.get("target") is None else json.loads(d["target"])
         return d
+
+    def list_jobs(self) -> list[dict]:
+        """Every release job, newest first."""
+        return [self._job_row(r) for r in self._q("SELECT * FROM jobs ORDER BY created_at DESC, id")]
+
+    def audit_rows(self, actions: tuple[str, ...]) -> list[dict]:
+        """Audit rows with one of ``actions``, across all drafts, oldest first."""
+        marks = ",".join("?" * len(actions))
+        rows = self._q(f"SELECT * FROM audit WHERE action IN ({marks}) ORDER BY seq", actions)
+        out = []
+        for r in rows:
+            d = dict(r)
+            for k in ("old", "new", "auth"):
+                d[k] = None if d.get(k) is None else json.loads(d[k])
+            out.append(d)
+        return out
+
+    def actors(self) -> list[dict]:
+        """Every name in the audit trail: when it last acted and how it was identified then."""
+        rows = self._q("SELECT actor, MAX(at) AS last_at, auth, COUNT(*) AS n FROM audit"
+                       " WHERE actor != 'system' GROUP BY actor ORDER BY last_at DESC")
+        return [{"user": r["actor"], "last_at": r["last_at"], "actions": r["n"],
+                 "auth": None if r["auth"] is None else json.loads(r["auth"])} for r in rows]
 
     def fail_stale(self) -> None:
         """On startup: work that was in flight when the process died cannot finish."""
