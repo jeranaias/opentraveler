@@ -42,6 +42,11 @@ def run_chain(part: PartInput, step: str, out: str, meta: dict | None = None):
         "characteristics": len(plan.characteristics), "dimensions": len(dwg.dimensions),
         "features": [f"{f.id} {f.kind.value} {f.params}" for f in geo.features],
         "plan": [f"{c.id} {c.feature_id} {c.description} {c.nominal} {c.unit}" for c in plan.characteristics],
+        # what each balloon sits on, for a reviewer to check against the plan row
+        "bindings": [{"characteristic": d.characteristic_id, "balloon": d.balloon, "view": d.view, "text": d.text}
+                     for d in dwg.dimensions if d.characteristic_id],
+        "datums": [{"letter": d.letter, "kind": d.kind, "feature": d.feature_id, "source": d.source, "note": d.note}
+                   for d in plan.datums],
     }
     Path(out, "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     return geo, plan, dwg
