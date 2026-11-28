@@ -805,6 +805,17 @@ def test_location_both_basic_and_toleranced_is_major(tmp_path):
     assert "TOL-11" not in rules(run(Sheet().plate(), tmp_path, plan={"characteristics": rows[:1]}))
 
 
+def test_common_datum_cited_as_two_datums_is_major(tmp_path):
+    # spindle round 13: journals A and B make A-B, but the keyseat frame cites | A | B | C |
+    dims = [{"characteristic_id": "C017", "view": "front",
+             "text": "Ø30 j5 (+0.005/-0.004) │ ⌰ │ 0.003 │ A-B │   │ A │"},
+            {"characteristic_id": "C007", "view": "front",
+             "text": "KEYSEAT 8 JS9 (±0.018) WIDE X 32 LONG │ ⌖ │ 0.8 │ A │ B │ C │"}]
+    assert "TOL-13" in rules(run(Sheet().plate(), tmp_path, drawing={"dimensions": dims}), "major")
+    dims[1]["text"] = "KEYSEAT 8 JS9 (±0.018) WIDE X 32 LONG │ ⌖ │ 0.8 │ A-B │ C │"
+    assert "TOL-13" not in rules(run(Sheet().plate(), tmp_path, drawing={"dimensions": dims}))
+
+
 def test_frame_on_a_draft_datum_is_major(tmp_path):
     rows = [_row("C007", "F002 slot true position 0.8 | A | B", 0.0, 0.8, 0.0, ["F002"], "default")]
     dims = [{"characteristic_id": "C007", "text": "KEYSEAT 8 JS9 │ ⌖ │ 0.8 │ A │ B │", "view": "front"}]
