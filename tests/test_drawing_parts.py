@@ -273,7 +273,14 @@ def test_bracket(tmp_path):
     assert "90° BEND R2" in t  # the general block covers formed angles ±1°
     assert "2X Ø5 THRU" in t and "Ø6 THRU" in t
     assert "60" in t and "50" in t and "40" in t
-    assert "MATERIAL THICKNESS 2" in t
+    # the sheet thickness the plan checks is a dimension on a view (INS-08: never a note);
+    # a note only when no plan row asks for it
+    thk = [c for c in plan.characteristics if "thickness" in c.description.lower() and c.feature_id is None]
+    if thk:
+        d = next(d for d in dwg.dimensions if d.characteristic_id == thk[0].id)
+        assert d.view != "notes" and d.text.startswith("2"), d
+    else:
+        assert "MATERIAL THICKNESS 2" in t
 
 
 def test_unmatched_characteristic_blocks_ready(tmp_path):

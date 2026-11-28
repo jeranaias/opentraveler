@@ -362,7 +362,7 @@ class Layout:
                 return False
         return True
 
-    def angle_dim(self, v: View, cx: float, cy: float, a0: float, a1: float, r: float, rings=()) -> None:
+    def angle_dim(self, v: View, cx: float, cy: float, a0: float, a1: float, r: float, rings=(), ann=None) -> None:
         """Angular dimension: an arc about (cx, cy) from a0 to a1 degrees with arrows at
         both ends, a thin radial line out to the arc, and the angle above the arc. The arc
         radius and the text spot are chosen so the value is crossed by no line of the view
@@ -373,6 +373,8 @@ class Layout:
         c0 = v.s(cx, cy)
         rings_s = [(c0[0], c0[1], R * v.scale) for R in rings]
         s = num(round(a1 - a0, 2)) + "°"
+        if ann is not None and ann.char_ids:
+            s = ann.text()  # the plan row's angle with its limits
         choice = None
         reach = max(rings, default=r + 9.0)
 
@@ -433,6 +435,11 @@ class Layout:
         self.sheet.add(Line(q0[0], q0[1], q1[0], q1[1], layer=DIMS, style="thin", owner=own))
         self.segs.append(((q0[0], q0[1], q1[0], q1[1]), own))
         self.text(t)
+        if ann is not None and ann.char_ids:
+            pl = self.placed.setdefault(ann.id, Placed(ann))
+            pl.texts.append(t)
+            out = 1 if t.x >= c0[0] else -1  # the balloon outboard of the text, away from the centre
+            self.balloons_for(ann, t.bbox(), prefer=[(out, 0), (0, 1 if t.y >= c0[1] else -1)])
 
     def thread_line(self, v: View, p, q) -> None:
         """Thin continuous thread line (minor diameter of an external thread, major of

@@ -356,10 +356,11 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     for vname, p, q in getattr(b, "thread_lines", []):
         if vname in names:
             lay.thread_line(views[vname], p, q)
-    for vname, cx, cy, a0, a1, rr in getattr(b, "angle_dims", []):
+    for k, ad in enumerate(getattr(b, "angle_dims", [])):
+        vname, cx, cy, a0, a1, rr = ad[:6]
         if vname in names:
             rings = [r2 for vn2, x2, y2, r2 in b.pcd_circles if vn2 == vname and math.hypot(x2 - cx, y2 - cy) < 0.02]
-            lay.angle_dim(views[vname], cx, cy, a0, a1, rr, rings)
+            lay.angle_dim(views[vname], cx, cy, a0, a1, rr, rings, ann=getattr(b, "angle_anns", {}).get(k))
     for vname, cx, cy, rr in b.pcd_circles:
         if vname in names:
             lay.pcd_circle(views[vname], cx, cy, rr)
@@ -499,6 +500,30 @@ def _wrap_notes(notes, maxw: float, nsz: float):
     return out
 
 
+def _angle_rows(b: Builder, chars: list) -> list:
+    """A plan angle row ('2X hole on PCD 16, first at 45 deg') on the angular dimension
+    of its bolt circle: the dimension carries the row's limits and balloon."""
+    placed = []
+    b.angle_anns = {}
+    for k, ad in enumerate(getattr(b, "angle_dims", [])):
+        vname, cx, cy, a0, a1 = ad[:5]
+        ids = set(ad[6]) if len(ad) > 6 else set()
+        for c in chars:
+            if c in placed or not (c.unit == "deg" or c.kind == "angle"):
+                continue
+            if not (ids & set(c.feature_ids or [c.feature_id])) or abs(c.nominal - abs(a1 - a0)) > 0.05:
+                continue
+            a = b.angle_anns.get(k)
+            if a is None:
+                a = Ann(b.nid("A"), "angle", vname, [[Val(c.nominal, unit="deg", feature_ids=tuple(ids))]],
+                        p1=(cx, cy))
+                b.angle_anns[k] = a
+                b.add(a)
+            a.values()[0].chars.append(c)
+            placed.append(c)
+    return placed
+
+
 def number_balloons(anns: list[Ann], plan: InspectionPlan, names: list[str]) -> dict[str, int]:
     """Balloon numbers follow the drawing (view by view, reading order) so that the
     characteristics of one callout get consecutive numbers and collapse into a
@@ -512,7 +537,7 @@ def number_balloons(anns: list[Ann], plan: InspectionPlan, names: list[str]) -> 
             x, y = a.target
         else:
             x, y = a.p1
-        kind_rank = {"linear": 0, "ordinate": 0, "callout": 1, "note": 2}[a.kind]
+        kind_rank = {"linear": 0, "ordinate": 0, "angle": 1, "callout": 1, "note": 2}[a.kind]
         return (vi, kind_rank, -round(y, 1), round(x, 1))
 
     out: dict[str, int] = {}
@@ -734,6 +759,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
                                                      and ln[0].startswith("(TAP DRILL"))]
     placed = engineer_dims(b, unbound, names)
     placed += weld_symbols(b, unbound, names)  # fillet welds as AWS A2.4 symbols on their joints
+    placed += _angle_rows(b, [c for c in unbound if c not in placed])
     unbound = [c for c in unbound if c not in placed]
     # a vertical dimension between two faces the ordinates already stand on goes to the
     # other side of the view: its extension lines would run through the ordinate values

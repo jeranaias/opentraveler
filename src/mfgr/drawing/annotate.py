@@ -384,7 +384,10 @@ class Builder:
             self.overall(f, "x", "bottom")
             self.overall(f, "y", "left")
             self.overall(t, "y", "left")
-            if self.geo.sheet_thickness_mm:
+            if self.geo.sheet_thickness_mm and not any("thickness" in c.description.lower() and c.feature_id is None
+                                                       for c in self.plan_chars):
+                # with a plan row the thickness is dimensioned where a wall is seen edge-on
+                # (engineer.py); a note only when nothing asks for it
                 self.add(Ann(self.nid("N"), "note", None,
                              [["MATERIAL THICKNESS ", Val(self.geo.sheet_thickness_mm, generic=True)]]))
             self.bends()
@@ -1020,9 +1023,26 @@ class Builder:
             return True
         return False
 
+    @staticmethod
+    def _centre_pt(pos_pts, cx: float, cy: float, ids: tuple) -> None:
+        """A pattern centre to locate: a point already there (another pattern's centre)
+        takes these features too, so its ordinates bind both patterns' rows."""
+        for i, q in enumerate(pos_pts):
+            if math.hypot(q[0] - cx, q[1] - cy) < 0.02:
+                if not set(ids) <= set(q[3]) and q[2] == 0.0:
+                    pos_pts[i] = (q[0], q[1], q[2], tuple(q[3]) + tuple(f for f in ids if f not in q[3])) + tuple(q[4:])
+                return
+        pos_pts.append((cx, cy, 0.0, ids))
+
     def _pattern_lines(self, view: View, pat, g: list[Feature], pos_pts) -> list[list]:
         ids = tuple(ft.id for ft in g)
         if pat.kind == "grid":
+            if self.o.family != "rotational":
+                # the field is located by its centre (the plan's 'field centre position' rows)
+                xs = [view.project(_vec(ft.location)) for ft in g if ft.location is not None]
+                if xs:
+                    self._centre_pt(pos_pts, float(np.mean([p[0] for p in xs])),
+                                    float(np.mean([p[1] for p in xs])), ids)
             return [[("STAGGERED 60° " if pat.hexagonal else "SQUARE GRID ") + "ON ",
                      Val(pat.pitch, feature_ids=ids, role="pitch"), " PITCH"]]
         if pat.kind == "linear":
@@ -1044,8 +1064,8 @@ class Builder:
                 # four holes on the corners of a square: the square's side is the design
                 # value (its diagonal, the bolt circle, is derived)
                 self.centermarks.append((view.name, cx, cy, 0.0))
-                if self.o.family != "rotational" and not any(math.hypot(q[0] - cx, q[1] - cy) < 0.02 for q in pos_pts):
-                    pos_pts.append((cx, cy, 0.0, ids))  # the pattern centre locates its members
+                if self.o.family != "rotational":
+                    self._centre_pt(pos_pts, cx, cy, ids)  # the pattern centre locates its members
                 return [["ON ", Val(round(side, 1), feature_ids=ids, role="pattern"), " X ",
                          Val(round(side, 1), feature_ids=ids, role="pattern"), " SQUARE"]]
         self.pcd_circles.append((view.name, cx, cy, r))
@@ -1062,7 +1082,7 @@ class Builder:
             first = min(angs, key=lambda a: a if a <= 90 else a + 360)
             # dimensioned as an angle from the horizontal centre line, inside the bolt circle
             # (never in words: "45° FROM HORIZ CL" is not a dimension)
-            self.angle_dims.append((view.name, cx, cy, 0.0, first, max(0.6 * r, r - 9.0)))
+            self.angle_dims.append((view.name, cx, cy, 0.0, first, max(0.6 * r, r - 9.0), ids))
             if self.o.family != "rotational":
                 # the angle's zero leg is the horizontal centre line: carried out across the circle
                 self.centermarks.append((view.name, cx, cy, r))

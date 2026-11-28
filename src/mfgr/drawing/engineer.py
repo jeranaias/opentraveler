@@ -67,8 +67,18 @@ def engineer_dims(b: Builder, chars: list, names: list[str]) -> list:
         if a is None:
             continue
         d = c.description.lower()
-        if any(w in d for w in ("dia", "bore", "journal", "spigot")) and "distance" not in d:
+        if any(w in d for w in ("dia", "bore", "journal", "spigot")) and "distance" not in d and not pitch2:
             a.values()[0].prefix = DIA  # a bore seen side-on: its silhouette edges are a diameter
+        same = next((o for o in b.anns if o.kind == "linear" and o.view == a.view and o.orient == a.orient
+                     and {tuple(np.round(o.p1, 3)), tuple(np.round(o.p2, 3))} ==
+                     {tuple(np.round(a.p1, 3)), tuple(np.round(a.p2, 3))} and len(o.values()) == 1
+                     and abs(o.values()[0].nominal - c.nominal) < TOL), None)
+        if same is not None:
+            # the same span already dimensioned (coaxial features: a counterbore and the
+            # tapped hole it clears): one dimension carries both rows
+            same.values()[0].chars.append(c)
+            placed.append(c)
+            continue
         a.values()[0].chars.append(c)
         b.add(a)
         placed.append(c)
@@ -157,20 +167,33 @@ def gusset_dims(b: Builder, chars: list, names: list[str]) -> list:
     placed = []
     for (what, nom), cs in groups.items():
         prm = feats[cs[0].feature_id].params
-        need = ("heel_x", "leg_x_end", "heel_z", "leg_z_end", "face_lo", "face_hi")
-        if any(prm.get(k) is None for k in need):
+        # the two leg axes carry heel_<a> and leg_<a>_end; the third is the thickness axis
+        legs = [a for a in "xyz" if prm.get(f"leg_{a}_end") is not None and prm.get(f"heel_{a}") is not None]
+        thk = [a for a in "xyz" if a not in legs]
+        if len(legs) != 2 or len(thk) != 1 or prm.get("face_lo") is None or prm.get("face_hi") is None \
+                or prm.get(f"heel_{thk[0]}") is None:
             continue
-        hx, xe, hz, ze, lo, hi = (float(prm[k]) for k in need)
-        ym = (lo + hi) / 2
+        ia, ib, it = ("xyz".index(legs[0]), "xyz".index(legs[1]), "xyz".index(thk[0]))
+        heel = np.zeros(3)
+        heel[ia], heel[ib] = float(prm[f"heel_{legs[0]}"]), float(prm[f"heel_{legs[1]}"])
+        heel[it] = (float(prm["face_lo"]) + float(prm["face_hi"])) / 2
+        e = np.eye(3)
         if what == "thickness":
-            ends = (np.array([hx, lo, ze]), np.array([hx, hi, ze]))
-            normal = np.array([1.0, 0.0, 0.0])  # seen along X: the plate edge-on (end view)
-        elif what == "leg_x":
-            ends = (np.array([hx, ym, hz]), np.array([xe, ym, hz]))
-            normal = np.array([0.0, 1.0, 0.0])
-        elif what == "leg_z":
-            ends = (np.array([hx, ym, hz]), np.array([hx, ym, ze]))
-            normal = np.array([0.0, 1.0, 0.0])
+            # across the plate where it is seen edge-on, at the end of the longer leg
+            far = max(legs, key=lambda a: abs(float(prm[f"leg_{a}_end"]) - float(prm[f"heel_{a}"])))
+            p = heel.copy()
+            p["xyz".index(far)] = float(prm[f"leg_{far}_end"])
+            p0, p1_ = p.copy(), p.copy()
+            p0[it], p1_[it] = float(prm["face_lo"]), float(prm["face_hi"])
+            ends = (p0, p1_)
+            other = [a for a in legs if a != far][0]
+            normal = e["xyz".index(other)]  # looking along the other leg: the plate edge-on
+        elif what[-1:] in legs:
+            a = what[-1]
+            p = heel.copy()
+            p["xyz".index(a)] = float(prm[f"leg_{a}_end"])
+            ends = (heel.copy(), p)
+            normal = e[it]  # the triangle true size: looking through the plate
         else:
             continue
         v = next((b.views[n] for n in order if b.views[n].looks_along(normal)), None)

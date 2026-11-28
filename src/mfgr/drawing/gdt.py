@@ -82,7 +82,8 @@ def _target_words(c) -> str:
 
 # a plan row's reasons that make its frame a draft (not merely a default zone to confirm)
 FLAGGED = ("not a design dimension", "not a clean design value", "no datum reference frame", "chosen by the draft",
-           "assumed", "not found on the model", "no clocking", "do not fix every basic")
+           "assumed", "not found on the model", "no clocking", "do not fix every basic",
+           "needs datums on the print")
 
 
 def _flagged(c) -> list[str]:
