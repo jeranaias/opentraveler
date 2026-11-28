@@ -18,6 +18,10 @@ AGREE_SETUP = 0.25  # setup actuals are noisier
 MAX_INTERVAL = 0.60  # max (P90 - P10) / point estimate
 MAX_NEAREST_DIST = 1.5  # nearest past op further than this (z-units RMS) -> novel part
 WC_RATIO_RANGE = (0.5, 2.0)  # standard data off by more than this at a work center -> review the data
+# an estimate disagreement / wide interval is a flag only when the gap matters: more than
+# this in absolute terms, or more than LOT_SHARE of the part's whole lot labor
+GAP_MIN = {"run": 1.0, "setup": 10.0}  # min/part run, min setup
+LOT_SHARE = 0.05
 
 MATERIAL_TAGS = {"stock_saw", "laser", "turn", "mill", "mill5", "brake", "weld", "outside", "pack"}
 _NAMES = {"physics_cal": "physics (shop-calibrated)", "model": "history model", "nearest": "nearest past part"}
@@ -111,17 +115,36 @@ def _spread(vals: dict[str, float]) -> tuple[float, str]:
     return s, f"{_NAMES.get(hi[0], hi[0])} and {_NAMES.get(lo[0], lo[0])} disagree by {s * 100:.0f}%"
 
 
-def assess(tag: str, est: dict[str, Estimate] | None, blockers: list[str]) -> tuple[Confidence, float, float]:
-    """Confidence for one op, plus the chosen setup and run multipliers on physics."""
+NO_HISTORY = ("No shop history: {n} operation time(s) are physics / standard data only (no past jobs to check "
+              "them against): confirm the times, or load the shop's job history")
+
+
+def _matters(name: str, gap: float, lot: int, lot_labor: float | None) -> bool:
+    """A time gap (minutes per part for run, minutes for setup) worth an engineer's look."""
+    if gap > GAP_MIN[name]:
+        return True
+    if lot_labor and lot_labor > 0:
+        return (gap * lot if name == "run" else gap) > LOT_SHARE * lot_labor
+    return False
+
+
+def assess(tag: str, est: dict[str, Estimate] | None, blockers: list[str],
+           process: str | None = None, lot: int = 1,
+           lot_labor: float | None = None) -> tuple[Confidence, float, float]:
+    """Confidence for one op, plus the chosen setup and run multipliers on physics.
+    `lot` and `lot_labor` (the part's whole lot labor, minutes) size the gaps: a spread
+    too small to matter stays in the estimates, not in the reasons."""
     reasons = list(blockers)
     estimates: dict[str, float] = {}
     s_mult = r_mult = 1.0
     if tag == "outside":
-        reasons.append("outside processing: supplier, price and lead time must be confirmed by purchasing")
+        reasons.append(f"purchasing: choose the supplier for {process or 'this outside process'} and confirm "
+                       "price and lead time")
         return Confidence(score=0.0, ready=False, reasons=reasons, estimates=estimates), 1.0, 1.0
     if est is None:
-        reasons.append("no shop history supplied; times are physics/standard data only")
-        return Confidence(score=0.2 if not blockers else 0.1, ready=False, reasons=reasons,
+        # times from physics / standard data only: one draft-level confirmation
+        # (NO_HISTORY), not a flag on every line
+        return Confidence(score=0.5 if not blockers else 0.1, ready=not blockers, reasons=reasons,
                           estimates=estimates), 1.0, 1.0
 
     ratios: list[float] = []
@@ -151,13 +174,17 @@ def assess(tag: str, est: dict[str, Estimate] | None, blockers: list[str]) -> tu
             ratios.append(math.inf)
         else:
             width = (e.p90 - e.p10) / e.model if e.p10 is not None and e.p90 is not None else math.inf
-            if width > MAX_INTERVAL:
+            big = not math.isfinite(width) or _matters(name, width * e.model, lot, lot_labor)
+            if width > MAX_INTERVAL and big:
                 reasons.append(f"P10-P90 interval is {width * 100:.0f}% of the estimate ({name}); too wide")
-            ratios.append(width / MAX_INTERVAL)
-        spread, msg = _spread({"physics_cal": e.physics_cal, "model": e.model, "nearest": e.nearest})
-        if spread > thr:
+            ratios.append(width / MAX_INTERVAL if big else min(width / MAX_INTERVAL, 1.0))
+        vals = {"physics_cal": e.physics_cal, "model": e.model, "nearest": e.nearest}
+        spread, msg = _spread(vals)
+        live = [v for v in vals.values() if v is not None and v > 0]
+        big = len(live) > 1 and _matters(name, max(live) - min(live), lot, lot_labor)
+        if spread > thr and big:
             reasons.append(f"{msg} ({name} time)")
-        ratios.append(spread / thr)
+        ratios.append(spread / thr if big else min(spread / thr, 1.0))
         if e.nearest_dist is not None:
             if e.nearest_dist > MAX_NEAREST_DIST:
                 reasons.append(f"no similar past part at this work center (distance {e.nearest_dist:.1f}) ({name})")
@@ -184,12 +211,17 @@ def draft_routing(part: PartInput, geo: PartGeometry, shop: ShopConfig, history:
     plan, timed, alts = _plan_choice(part, geo, shop)
     cal: Calibrator | None = as_calibrator(history)
     ops: list[Operation] = []
+    n_physics = 0
+    lot = part.quantity if part.quantity and part.quantity > 0 else DEFAULT_LOT_FOR_COST
+    lot_labor = sum(t.setup_min + t.run_min * lot for _, t, _ in timed)
     for i, (op, t, notes) in enumerate(timed):
         blockers = list(plan.global_blockers) + list(op.blockers) + list(notes)
-        if plan.material_placeholder and op.tag in MATERIAL_TAGS:
-            blockers.insert(0, "material unknown; times use a 6061-T6 placeholder")
+        # an unknown material is one question (approval waits on it), not a copy on every line
         est = cal.estimate(op.wc.id, t.features) if cal is not None and op.tag != "outside" else None
-        conf, s_mult, r_mult = assess(op.tag, est, blockers)
+        if est is None and op.tag != "outside":
+            n_physics += 1
+        conf, s_mult, r_mult = assess(op.tag, est, blockers, op.wc.process_name.replace(" (outside)", "").lower(),
+                                      lot, lot_labor)
         conf.estimates.update({f"physics_{k}": round(v, 4) for k, v in t.breakdown.items()
                                if f"physics_{k}" not in conf.estimates})
         desc = op.description
@@ -210,4 +242,5 @@ def draft_routing(part: PartInput, geo: PartGeometry, shop: ShopConfig, history:
             confidence=conf,
         ))
     return Routing(part_number=part.part_number, revision=part.revision, operations=ops,
-                   questions=list(plan.questions), alternatives=alts)
+                   questions=list(plan.questions), alternatives=alts,
+                   confirmations=[NO_HISTORY.format(n=n_physics)] if n_physics else [])

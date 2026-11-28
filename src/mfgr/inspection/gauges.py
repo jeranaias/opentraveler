@@ -66,5 +66,5 @@ def select(char_type: str, nominal: float, band: float) -> tuple[str, str | None
             return g.name, None
     best = min(options, key=lambda g: g.accuracy)
     ratio = band / best.accuracy if best.accuracy > 0 else float("inf")
-    return best.name, (f"no gauge meets 10:1 for a {band:g} band; best is {best.name} at {ratio:.1f}:1 "
-                       "(needs a measurement study)")
+    return best.name, (f"gauge: no listed gauge reaches 10:1 on the {band:g} band (best {best.name}, "
+                       f"{ratio:.1f}:1): choose the gauge or run a gauge study")

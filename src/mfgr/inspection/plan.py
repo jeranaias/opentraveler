@@ -34,6 +34,7 @@ from . import gauges, tolerances
 K = FeatureKind
 
 CRITICAL_HALF_BAND_MM = 0.05  # same threshold the routing uses for in-process inspection
+PM_LOCATION = "located by plus/minus dimensions from the part faces (no datum frame on the print)"
 AQL_LOT_SIZE = 500  # non-critical characteristics on lots this big go to AQL sampling
 CONFIRMED_SOURCES = ("pmi", "drawing", "engineer")
 HOLE_KINDS = {K.through_hole, K.blind_hole, K.threaded_hole, K.counterbore}
@@ -220,8 +221,6 @@ def _size_drafts(f: Feature, geo: PartGeometry) -> list[_Draft]:
                         _p(f, "thickness"), primary=True))
         for key in sorted(x for x in f.params if re.fullmatch(r"leg_[xyz]", x)):  # heel to leg end (leg_x_end)
             d.append(_Draft(f, "outside_size", f"gusset leg {key[-1].upper()} {f.params[key]:g}", f.params[key]))
-        for x in d:
-            x.reasons.append("gusset of a weldment: sizes are the plate's; fit-up and weld per the weld symbols")
     elif k == K.weld:
         # the joint list: throat a (ISO 2553), legs on each plate, length, the faces joined
         a, L = _p(f, "throat"), _p(f, "length")
@@ -931,11 +930,8 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
         # axes and no face): not a printable position
         return _pm_locations(fs, geo, name, drf, "the datums it would cite do not fix every basic coordinate")
     if odd:
-        d.reasons.append(f"basic location from the model is not a design dimension (more than {NOMINAL_DP} "
-                         f"decimals); drafted rounded, confirm against the print")
-    if not refs:
-        d.reasons.append("no datum reference frame on the print: the outline's place is not fixed; locate it on "
-                         "the print")
+        d.reasons.append(f"basic location of {', '.join(odd)} from the model is not a round design value: enter "
+                         "the print value (drafted rounded)")
     d.reasons += drf.reasons
     return [d]
 
@@ -1041,13 +1037,12 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
     f0 = fs[0]
     if f0.kind in (K.gusset, K.weld) or (geo.is_rotational and all(_on_axis(geo, f) for f in fs)):
         return []
-    why = why or ("the print gives no datum reference frame (the plan's DRF is a draft for the engineer to "
-                  "confirm)")
-    reason = f"located by plus/minus dimensions from the part faces: {why}"
+    reason = PM_LOCATION  # a draft-level confirmation (one for the draft), not a line flag
     ai = _axis_index(f0)
     if ai is None:
         return [_Draft(f0, "profile", f"{name} true position (compound axis)", 0.0, feature_ids=[f.id for f in fs],
-                       reasons=[reason, "compound axis: position on the CMM; set the DRF on the print"])]
+                       reasons=[f"{f0.id} sits on a compound angle: no datums on the print to locate it from; "
+                                "name the datums, then it is checked as a true position on the CMM"])]
     lo, hi = _xyz(geo.bbox.min), _xyz(geo.bbox.max)
     plane = [i for i in range(3) if i != ai]
     ax = "XYZ"
@@ -1286,8 +1281,7 @@ def _apply_requirements(reqs: list[Requirement], drafts: list[_Draft], cands: li
             extra.append(_Draft(None, "profile", f"{tag} {zone:g}", 0.0, tol=Tolerance(plus=zone, minus=0.0,
                                                                                      source=r.source),
                                 requirement=r.feature, critical=r.critical,
-                                reasons=["geometric tolerance from the print: attach it to its feature and datums "
-                                         "on the drawing"]))
+                                reasons=[f"print calls for '{tag}': pick the feature (and datum) it applies to"]))
             continue
         fam = _families(r.feature)
         if "thread" in fam:
@@ -1376,7 +1370,8 @@ def _apply_requirements(reqs: list[Requirement], drafts: list[_Draft], cands: li
                 best.optional = None
                 extra.append(best)
         else:
-            why = ["print requirement not located on a model feature; locate and balloon it on the drawing"]
+            why = [f"print requirement '{tag}' {r.nominal:g} matches no dimension of the model: pick the feature "
+                   "it applies to"]
             welds = sorted({round(d.nominal, 1) for d in drafts if d.char_type == "weld" and d.nominal})
             if "weld" in fam and welds:
                 # a weld size the model's beads do not show (a leg read as a throat, or the other way)
@@ -1512,9 +1507,9 @@ def _outline_profile(fs: list[Feature], name: str, drf: _DRF) -> list[_Draft]:
     d = _Draft(f0, "profile", f"{name} outline profile {zone:g}{frame} (to the model)", 0.0,
                default_kind="zone", feature_ids=[f.id for f in fs], datum_refs=refs, ref_size=dist,
                count=len(fs) if len(fs) > 1 else None,
-               reasons=["outline with sides at odd angles: profile of a surface to the CAD model, which gives "
-                        "its shape and place; the envelope and centroid are not design dimensions"])
-    d.reasons += drf.reasons
+               reasons=[] if refs else [
+                   f"{name.split(' ')[0]} outline has angled sides: it is checked as a profile to the CAD model, "
+                   "which needs datums on the print to place it; name the datums (or accept a form-only check)"])
     return [d]
 
 
@@ -1690,7 +1685,7 @@ def _note_orientations(part: PartInput, drafts: list[_Draft], drf: _DRF) -> list
         name = {"perpendicular": "perpendicularity", "parallel": "parallelism", "square": "perpendicularity"}[kind]
         d = _Draft(None, "profile", f"{subject} {name} {zone:g}", 0.0,
                    tol=Tolerance(plus=zone, minus=0.0, source="drawing"), requirement=note,
-                   reasons=["orientation tolerance from a print note; confirm the feature and datum on the drawing"])
+                   reasons=[f"print note '{note}': drafted as a {name} frame; confirm the feature and datum"])
         if hit is not None:
             f = hit.feature
             have = next((x for x in drf.datums if x.feature_id == f.id), None)
@@ -1736,19 +1731,22 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
     drafts += _note_orientations(part, drafts, drf)
 
     chars: list[Characteristic] = []
+    n_general = n_aql = 0
+    feat_by = {f.id: f for f in geo.features}
+    n_pm = sum(1 for dr in drafts if PM_LOCATION in dr.reasons)
     for i, dr in enumerate(drafts, start=1):
         reasons: list[str] = list(dr.reasons)
         f = dr.feature
         nominal = dr.nominal
         if nominal is None:
-            reasons.append("nominal not available from the geometry; enter it")
+            reasons.append("the model gives no value for this dimension: enter the nominal")
             nominal = 0.0
         exact = dr.tol is not None and dr.tol.source in CONFIRMED_SOURCES  # a print / PMI value stays as given
         if not exact and dr.unit == "mm":
             nominal = _snap(nominal)
         if not exact and abs(nominal - round(nominal, NOMINAL_DP)) > 1e-9:
-            reasons.append(f"model value {nominal:g} is not a design dimension (more than {NOMINAL_DP} decimals); "
-                           f"drafted as {round(nominal, NOMINAL_DP):g}, confirm")
+            reasons.append(f"model value {nominal:g} is not a round design value: enter the print value "
+                           f"(drafted {round(nominal, NOMINAL_DP):g})")
             nominal = round(nominal, NOMINAL_DP)
         # tolerance
         if dr.tol is not None:
@@ -1756,7 +1754,7 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
         elif dr.primary and f is not None and f.tolerance is not None:
             plus, minus, source = abs(f.tolerance.plus), abs(f.tolerance.minus), f.tolerance.source
         else:
-            source = "default"
+            source = "general"  # the shop's general tolerance block
             if dr.default_kind == "zone":
                 dev = 0.0
             elif dr.char_type == "profile":
@@ -1772,8 +1770,10 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
             plus = minus = dev
             if dr.default_kind == "zone":  # true position: total zone, nothing below zero
                 plus, minus = 2 * tolerances.linear(dr.ref_size or 50.0), 0.0
-        if source not in CONFIRMED_SOURCES:
-            reasons.append("default general tolerance; engineer must confirm")
+        if source == "default":
+            source = "general"  # a drafted standard value (DIN keyway depth): the general block's
+        if source == "general" and dr.char_type not in ("thread", "weld"):
+            n_general += 1
         band = plus + minus
         half = band / 2.0
         critical = (source in CONFIRMED_SOURCES and dr.char_type != "thread" and half <= CRITICAL_HALF_BAND_MM + 1e-12)
@@ -1787,11 +1787,9 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
             sampling = SamplingRule(kind="all")
         elif part.quantity is not None and part.quantity >= AQL_LOT_SIZE:
             sampling = SamplingRule(kind="aql", aql=1.0)
-            reasons.append("AQL 1.0 is a placeholder; confirm the sampling standard and level")
+            n_aql += 1
         else:
             sampling = SamplingRule(kind="first_last")
-        if part.quantity is None:
-            reasons.append("lot quantity unknown; sampling not final")
         # operation link: the last op that makes any of the features (a pattern is done then)
         fids = dr.fids()
         if fids:
@@ -1800,9 +1798,15 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
         else:
             seq = last_op
         if seq is None:
-            reasons.append("no routing operation makes this feature")
+            reasons.append(f"no operation in the routing makes {', '.join(fids) or 'this feature'}: add the "
+                           "operation that makes it")
+        reasons = [x for x in reasons if x != PM_LOCATION]
+        odd = [x for x in fids if (g := feat_by.get(x)) is not None and g.params.get("unrecognised")]
+        if odd and not reasons:  # its location too: the model's opening is not the print's shape
+            reasons.append(f"{', '.join(odd)}: an opening of a shape the geometry does not recognise; take its "
+                           "place from the print")
         ready = not reasons
-        score = 0.95 if ready else (0.4 if reasons == ["default general tolerance; engineer must confirm"] else 0.2)
+        score = 0.95 if ready else 0.2
         fid = f.id if f is not None else (fids[0] if fids else None)
         chars.append(Characteristic(
             id=f"C{i:03d}", feature_id=fid, description=dr.description,
@@ -1817,8 +1821,24 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
         ))
 
     _link_routing(routing, chars)
+    confirmations, notes = [], []
+    if n_general:
+        confirmations.append(f"General tolerance block applies to {n_general} line(s): confirm the shop's general "
+                             "tolerances (title block / ISO 2768-m) hold for every dimension without its own "
+                             "tolerance")
+    if n_pm:
+        draft_datums = [d for d in drf.datums if d.source == "draft"]
+        frame = ", ".join(f"{d.letter} {d.note}" for d in draft_datums) or "none"
+        confirmations.append(f"{n_pm} location(s) are drafted as plus/minus dimensions from the part faces: the "
+                             f"print gives no complete datum frame (the draft's suggested datums: {frame}); confirm "
+                             "them, or name the datums on the print to locate by true position")
+    if n_aql:
+        confirmations.append(f"Sampling: AQL 1.0 is drafted for {n_aql} line(s) (lot of {part.quantity}); confirm "
+                             "the sampling standard and level")
+    if not geo.has_pmi:
+        notes.append("No PMI in the model: sizes come from the model and the print requirements")
     return InspectionPlan(part_number=part.part_number, revision=part.revision, characteristics=chars,
-                          datums=drf.datums)
+                          datums=drf.datums, confirmations=confirmations, notes=notes)
 
 
 def _covers(c: Characteristic) -> list[str]:
