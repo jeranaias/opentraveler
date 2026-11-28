@@ -5,6 +5,8 @@ import type { Draft, Operation, OperationPatch } from "../types";
 import { Breakdown, ConfidenceChip, Estimates, RangeBar, ScoreRing, estimateSet, physicsBreakdown } from "../components/Chips";
 import { ReviewTable, type ColSpec } from "../components/ReviewTable";
 import { OpTimeline } from "../components/OpTimeline";
+import { ShopFixLink } from "../components/ShopFixLink";
+import { flagFixes } from "../shopTypes";
 import { fmtMin } from "../format";
 import { KIND_LABEL, kindColor, machiningSetups, setupColor, setupOf } from "../setups";
 
@@ -122,6 +124,11 @@ export function RoutingTab(props: {
                 <div className="grow flagbox">
                   <div className="dh">Flagged because</div>
                   <ul className="reasons">{o.confidence.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
+                  {flagFixes(draft, opKey(o)).length > 0 && (
+                    <div className="shop-fixes">{flagFixes(draft, opKey(o)).map((fx) => (
+                      <ShopFixLink key={fx.href} fix={fx} draftId={draft.id} partLabel={draft.part.part_number} />
+                    ))}</div>
+                  )}
                 </div>
               )}
               <div className="grow">

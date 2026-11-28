@@ -1,0 +1,28 @@
+import type { ShopFix } from "../shopTypes";
+
+const RETURN_KEY = "mfgr.shop.return";
+
+/** Where the Shop page's "Back to …" goes: the draft the fix link was followed from. */
+export function readReturn(): { draftId: string; label: string } | null {
+  try {
+    const v = sessionStorage.getItem(RETURN_KEY);
+    return v ? (JSON.parse(v) as { draftId: string; label: string }) : null;
+  } catch { return null; }
+}
+
+function remember(draftId: string, label: string) {
+  try { sessionStorage.setItem(RETURN_KEY, JSON.stringify({ draftId, label })); } catch { /* storage unavailable */ }
+}
+
+/** "Add AL7075-T6 to the shop's materials →": opens the Shop section and row, pre-filled. */
+export function ShopFixLink(props: { fix: ShopFix; draftId?: string; partLabel?: string; compact?: boolean }) {
+  const { fix } = props;
+  return (
+    <a className={`shop-fix${props.compact ? " compact" : ""}`} href={fix.href} title={fix.reason ?? "Opens the Shop page"}
+      onClick={(e) => { e.stopPropagation(); if (props.draftId) remember(props.draftId, props.partLabel ?? props.draftId); }}>
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 3.5h8v6H2zM4 3.5V2.2h4v1.3" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" /></svg>
+      <span>{fix.label}</span>
+      <span aria-hidden="true">→</span>
+    </a>
+  );
+}
