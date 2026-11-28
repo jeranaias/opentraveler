@@ -3,7 +3,7 @@
   "revision": "A",
   "description": "Bent sheet-metal electronics chassis, 4 bends",
   "material": "5052-H32 aluminium sheet 1.5 mm",
-  "stock": "sheet 1.5 mm, flat blank about 200 x 239",
+  "stock": "sheet 1.5 mm, flat blank about 200 x 243",
   "quantity": 50,
   "finish": "Clear chromate conversion (MIL-DTL-5541 Type II), then install PEM hardware",
   "tolerances": [
@@ -60,7 +60,8 @@
   ],
   "notes": [
     "Inside bend radius 1.5 (1t)",
-    "K-factor 0.42 for flat pattern"
+    "K-factor 0.42 for flat pattern",
+    "Holes and cutouts at least 4.5 (2T + R) from bend lines"
   ],
   "step": "out/sheet_enclosure.step",
   "image": "img/sheet_enclosure.png"
