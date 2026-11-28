@@ -234,9 +234,11 @@ def test_meta_datums_complete_the_drf(tmp_path):
     end = min((f for f in geo.features if f.kind.value == "planar_face"), key=lambda f: f.location.z)
     assert end.id != d["B"].feature_id and end.location.z == pytest.approx(geo.bbox.min.z, abs=1e-3)
     # the M8 set screw is 40 BASIC from B (z = 40 on the model), not 44 from the spigot end
-    # (it sits at r = 35 on the far side of the bore, y = -35, since the keyway moved there)
+    # (found by its tap drill: it moved to -Y with the keyway, and its basic sits where
+    # the model places the hole, not at a fixed radius)
+    tap = next(f for f in geo.features if f.params.get("tap_drill_for_M") == 8.0)
     m8 = next(c for c in plan.characteristics if c.kind == "position" and c.datum_refs == ["A", "B"]
-              and any(abs(abs(b.y) - 35.0) < 1e-6 for b in c.basic))
+              and tap.id in (c.feature_ids or [c.feature_id]))
     assert [b.z for b in m8.basic] == [40.0]
 
 
