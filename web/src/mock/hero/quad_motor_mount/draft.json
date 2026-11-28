@@ -644,7 +644,7 @@
     "process_id": "PRC-SAW",
     "description": "Saw cut bar rect stock 68 x 34 x 30",
     "setup_min": 10.2,
-    "run_min_per_part": 1.093,
+    "run_min_per_part": 0.943,
     "machine_min_per_part": 1.093,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
@@ -920,7 +920,7 @@
     "description": "Deburr all edges",
     "setup_min": 3.13,
     "run_min_per_part": 1.103,
-    "machine_min_per_part": 1.103,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
@@ -957,7 +957,7 @@
     "description": "Wash and dry",
     "setup_min": 10.93,
     "run_min_per_part": 0.653,
-    "machine_min_per_part": 0.653,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
@@ -1001,7 +1001,7 @@
      "score": 0.0,
      "ready": false,
      "reasons": [
-      "outside processing: supplier, price and lead time must be confirmed by purchasing"
+      "purchasing: choose the supplier for anodize and confirm price and lead time"
      ],
      "estimates": {}
     }
@@ -1013,7 +1013,7 @@
     "description": "Final inspection",
     "setup_min": 27.34,
     "run_min_per_part": 5.068,
-    "machine_min_per_part": 5.068,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
@@ -1051,7 +1051,7 @@
     "description": "Pack",
     "setup_min": 4.96,
     "run_min_per_part": 0.661,
-    "machine_min_per_part": 0.661,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
@@ -1083,6 +1083,8 @@
    }
   ],
   "questions": [],
+  "confirmations": [],
+  "notes": [],
   "alternatives": [
    {
     "label": "3-axis: one setup per side",
@@ -1133,17 +1135,15 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1169,17 +1169,15 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1205,17 +1203,15 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1241,17 +1237,15 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1277,17 +1271,15 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1313,11 +1305,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -1328,7 +1318,7 @@
      "F003",
      "F005"
     ],
-    "source": "default",
+    "source": "general",
     "count": 4,
     "kind": "hole_diameter",
     "zone": null,
@@ -1357,9 +1347,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 40.3431 is not a design dimension (more than 2 decimals); drafted as 40.34, confirm",
-      "default general tolerance; engineer must confirm"
+      "model value 40.3431 is not a round design value: enter the print value (drafted 40.34)"
      ],
      "estimates": {
       "band": 0.5
@@ -1368,7 +1356,7 @@
     "feature_ids": [
      "F001"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1397,9 +1385,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 10.3431 is not a design dimension (more than 2 decimals); drafted as 10.34, confirm",
-      "default general tolerance; engineer must confirm"
+      "model value 10.3431 is not a round design value: enter the print value (drafted 10.34)"
      ],
      "estimates": {
       "band": 0.3
@@ -1408,7 +1394,7 @@
     "feature_ids": [
      "F001"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1437,9 +1423,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 39.2825 is not a design dimension (more than 2 decimals); drafted as 39.28, confirm",
-      "default general tolerance; engineer must confirm"
+      "model value 39.2825 is not a round design value: enter the print value (drafted 39.28)"
      ],
      "estimates": {
       "band": 0.5
@@ -1448,7 +1432,7 @@
     "feature_ids": [
      "F003"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1477,9 +1461,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 22.7175 is not a design dimension (more than 2 decimals); drafted as 22.72, confirm",
-      "default general tolerance; engineer must confirm"
+      "model value 22.7175 is not a round design value: enter the print value (drafted 22.72)"
      ],
      "estimates": {
       "band": 0.3
@@ -1488,7 +1470,7 @@
     "feature_ids": [
      "F003"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1514,11 +1496,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1526,7 +1506,7 @@
     "feature_ids": [
      "F004"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "hole_diameter",
     "zone": null,
@@ -1552,12 +1532,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1565,7 +1542,7 @@
     "feature_ids": [
      "F004"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1591,12 +1568,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1604,7 +1578,7 @@
     "feature_ids": [
      "F004"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1666,12 +1640,9 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1679,7 +1650,7 @@
     "feature_ids": [
      "F006"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1705,12 +1676,9 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1718,7 +1686,7 @@
     "feature_ids": [
      "F006"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1744,11 +1712,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -1757,7 +1723,7 @@
      "F007",
      "F008"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "hole_diameter",
     "zone": null,
@@ -1783,12 +1749,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1797,7 +1760,7 @@
      "F007",
      "F008"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1823,12 +1786,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1837,7 +1797,7 @@
      "F007",
      "F008"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1863,12 +1823,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -1877,7 +1834,7 @@
      "F007",
      "F008"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1903,11 +1860,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -1916,7 +1871,7 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "hole_diameter",
     "zone": null,
@@ -1942,11 +1897,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -1955,7 +1908,7 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "hole_diameter",
     "zone": null,
@@ -1984,8 +1937,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "model value 2.54065 is not a design dimension (more than 2 decimals); drafted as 2.54, confirm",
-      "default general tolerance; engineer must confirm"
+      "model value 2.54065 is not a round design value: enter the print value (drafted 2.54)"
      ],
      "estimates": {
       "band": 0.2
@@ -1995,7 +1947,7 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "depth",
     "zone": null,
@@ -2021,12 +1973,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2035,7 +1984,7 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2061,12 +2010,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2075,7 +2021,7 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2101,12 +2047,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2115,7 +2058,7 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2141,11 +2084,9 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2153,7 +2094,7 @@
     "feature_ids": [
      "F011"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "height",
     "zone": null,
@@ -2182,8 +2123,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "model value 31.8655 is not a design dimension (more than 2 decimals); drafted as 31.87, confirm",
-      "default general tolerance; engineer must confirm"
+      "model value 31.8655 is not a round design value: enter the print value (drafted 31.87)"
      ],
      "estimates": {
       "band": 0.5
@@ -2192,7 +2132,7 @@
     "feature_ids": [
      "F011"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "height",
     "zone": null,
@@ -2218,11 +2158,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2233,7 +2171,7 @@
      "F014",
      "F015"
     ],
-    "source": "default",
+    "source": "general",
     "count": 4,
     "kind": "chamfer",
     "zone": null,
@@ -2259,11 +2197,9 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2272,7 +2208,7 @@
      "F016",
      "F017"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "radius",
     "zone": null,
@@ -2375,7 +2311,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "geometric tolerance from the print: attach it to its feature and datums on the drawing"
+      "print calls for 'Motor seat flatness flatness 0.05': pick the feature (and datum) it applies to"
      ],
      "estimates": {
       "band": 0.05
@@ -2411,7 +2347,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "print requirement not located on a model feature; locate and balloon it on the drawing"
+      "print requirement 'Clamp slit width' 1.5 matches no dimension of the model: pick the feature it applies to"
      ],
      "estimates": {
       "band": 0.1
@@ -2447,7 +2383,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "orientation tolerance from a print note; confirm the feature and datum on the drawing"
+      "print note 'Motor seat perpendicular to tube axis within 0.1': drafted as a perpendicularity frame; confirm the feature and datum"
      ],
      "estimates": {
       "band": 0.1
@@ -2539,6 +2475,13 @@
     "note": "Arm tube bore dia (datum for: Motor seat perpendicular to tube axis within 0.1)",
     "clocking": false
    }
+  ],
+  "confirmations": [
+   "General tolerance block applies to 29 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance",
+   "14 location(s) are drafted as plus/minus dimensions from the part faces: the print gives no complete datum frame (the draft's suggested datums: A largest face, B body face -X, C body face -Y, D Arm tube bore dia (datum for: Motor seat perpendicular to tube axis within 0.1)); confirm them, or name the datums on the print to locate by true position"
+  ],
+  "notes": [
+   "No PMI in the model: sizes come from the model and the print requirements"
   ]
  },
  "drawing": {
@@ -2573,37 +2516,37 @@
    {
     "characteristic_id": "C006",
     "view": "top",
-    "text": "2X Ø3.2 THRU ON Ø16 ±0.05 PCD 45° FROM HORIZ CL",
+    "text": "2X \u00d83.2 THRU ON \u00d816 \u00b10.05 PCD 45\u00b0 FROM HORIZ CL",
     "balloon": 18
    },
    {
     "characteristic_id": "C031",
     "view": "top",
-    "text": "2X Ø3.2 THRU ON Ø16 ±0.05 PCD 45° FROM HORIZ CL",
+    "text": "2X \u00d83.2 THRU ON \u00d816 \u00b10.05 PCD 45\u00b0 FROM HORIZ CL",
     "balloon": 19
    },
    {
     "characteristic_id": "C032",
     "view": "top",
-    "text": "2X Ø3.2 THRU ON Ø19 ±0.05 PCD 135° FROM HORIZ CL",
+    "text": "2X \u00d83.2 THRU ON \u00d819 \u00b10.05 PCD 135\u00b0 FROM HORIZ CL",
     "balloon": 17
    },
    {
     "characteristic_id": "C011",
     "view": "top",
-    "text": "Ø8 THRU",
+    "text": "\u00d88 THRU",
     "balloon": 22
    },
    {
     "characteristic_id": "C027",
     "view": "top",
-    "text": "(41.9) X 31.87 RECESS ↧24",
+    "text": "(41.9) X 31.87 RECESS \u21a724",
     "balloon": 21
    },
    {
     "characteristic_id": "C028",
     "view": "top",
-    "text": "(41.9) X 31.87 RECESS ↧24",
+    "text": "(41.9) X 31.87 RECESS \u21a724",
     "balloon": 20
    },
    {
@@ -2621,19 +2564,19 @@
    {
     "characteristic_id": "C014",
     "view": "right",
-    "text": "Ø16 H8 (+0.027/0) THRU",
+    "text": "\u00d816 H8 (+0.027/0) THRU",
     "balloon": 24
    },
    {
     "characteristic_id": "C015",
     "view": "right",
-    "text": "Ø16 H8 (+0.027/0) THRU",
+    "text": "\u00d816 H8 (+0.027/0) THRU",
     "balloon": 25
    },
    {
     "characteristic_id": "C016",
     "view": "right",
-    "text": "Ø16 H8 (+0.027/0) THRU",
+    "text": "\u00d816 H8 (+0.027/0) THRU",
     "balloon": 26
    },
    {
@@ -2651,25 +2594,25 @@
    {
     "characteristic_id": "C017",
     "view": "front",
-    "text": "2X Ø3.4 THRU",
+    "text": "2X \u00d83.4 THRU",
     "balloon": 9
    },
    {
     "characteristic_id": "C021",
     "view": "front",
-    "text": "2X Ø3.4 THRU ⌴ Ø6 ↧2.54",
+    "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a72.54",
     "balloon": 10
    },
    {
     "characteristic_id": "C022",
     "view": "front",
-    "text": "2X Ø3.4 THRU ⌴ Ø6 ↧2.54",
+    "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a72.54",
     "balloon": 11
    },
    {
     "characteristic_id": "C023",
     "view": "front",
-    "text": "2X Ø3.4 THRU ⌴ Ø6 ↧2.54",
+    "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a72.54",
     "balloon": 12
    },
    {
@@ -2705,7 +2648,7 @@
    {
     "characteristic_id": "C029",
     "view": "notes",
-    "text": "ALL CHAMFERS SHOWN 0.5 X 45° UNLESS OTHERWISE SPECIFIED",
+    "text": "ALL CHAMFERS SHOWN 0.5 X 45\u00b0 UNLESS OTHERWISE SPECIFIED",
     "balloon": 27
    },
    {
@@ -2735,7 +2678,7 @@
    {
     "characteristic_id": "C033",
     "view": "front",
-    "text": "│ ⏥ │ 0.05 │",
+    "text": "\u2502 \u23e5 \u2502 0.05 \u2502",
     "balloon": 8
    },
    {
@@ -2799,7 +2742,7 @@
     "C015 and C014 measure the same value with different tolerances",
     "C016 and C014 measure the same value with different tolerances",
     "C035 'Motor seat perpendicularity 0.1 to datum D (tube axis)': a perpendicular tolerance needs a datum reference; shown as a note",
-    "F006: hole Ø16 not found in the right view geometry",
+    "F006: hole \u00d816 not found in the right view geometry",
     "F009: hole is hidden in the front view; dimensioned to hidden lines",
     "F010: hole is hidden in the front view; dimensioned to hidden lines",
     "C007 'F001 through hole position X 40.34 from the X min face' (40.34 mm) matches no dimension on the drawing; shown as a note",
@@ -2822,5 +2765,11 @@
  "status": "drafted",
  "approved_by": null,
  "approved_at": null,
- "edits": []
+ "edits": [],
+ "drawing_checker": {
+  "ok": false,
+  "critical": 0,
+  "major": 11,
+  "minor": 2
+ }
 }

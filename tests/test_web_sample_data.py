@@ -23,6 +23,9 @@ def test_sample_draft_starts_drafted(path):
     assert d["status"] == "drafted"
     assert d.get("approved_by") is None and d.get("approved_at") is None
     assert d["edits"] == []
+    # the checker verdict the preview gates approval on, as the API computes it
+    c = d["drawing_checker"]
+    assert "ok" in c and c["ok"] in (True, False, None)
 
 
 def _seed_block() -> str:

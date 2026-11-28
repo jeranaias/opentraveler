@@ -680,17 +680,14 @@
     "process_id": "PRC-SAW",
     "description": "Saw cut bar round stock 317 x 50 x 50",
     "setup_min": 9.97,
-    "run_min_per_part": 2.416,
+    "run_min_per_part": 1.219,
     "machine_min_per_part": 2.416,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "routing incomplete: finish 'Journals ground Ra 0.4' not routed",
-      "routing incomplete: finish 'elsewhere Ra 1.6' not routed"
-     ],
+     "score": 0.71,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 1.5854,
       "history_rows_run": 289.0,
@@ -719,98 +716,141 @@
     "seq": 20,
     "work_center_id": "LATHE-01",
     "process_id": "PRC-TURN",
-    "description": "Turn OD, face, drill on center",
-    "setup_min": 56.94,
-    "run_min_per_part": 1.237,
-    "machine_min_per_part": 23.855,
+    "description": "Turn op 1 (first end): OD, face, center",
+    "setup_min": 55.41,
+    "run_min_per_part": 1.239,
+    "machine_min_per_part": 11.624,
     "feature_ids": [
-     "F001",
      "F004",
      "F005",
-     "F006",
      "F007",
-     "F008",
      "F009",
-     "F010",
      "F011",
-     "F012",
      "F013",
      "F014",
      "F015",
-     "F016",
-     "F017",
-     "F018",
      "F019",
-     "F020",
-     "F021",
-     "F022"
+     "F021"
     ],
     "inspection_characteristic_ids": [
-     "C003",
      "C011",
      "C012",
      "C013",
      "C014",
-     "C015",
-     "C016",
      "C017",
      "C018",
-     "C019",
-     "C020",
      "C021",
      "C022",
-     "C023",
-     "C024",
      "C025",
      "C026",
-     "C027",
-     "C028",
      "C029",
      "C030",
      "C031",
-     "C032",
-     "C033"
+     "C032"
     ],
     "confidence": {
-     "score": 0.3,
+     "score": 0.484,
      "ready": false,
      "reasons": [
-      "routing incomplete: finish 'Journals ground Ra 0.4' not routed",
-      "routing incomplete: finish 'elsewhere Ra 1.6' not routed",
-      "no similar past part at this work center (distance 1.8) (run)",
-      "no similar past part at this work center (distance 1.8) (setup)"
+      "no similar past part at this work center (distance 1.5) (run)",
+      "no similar past part at this work center (distance 1.5) (setup)"
      ],
      "estimates": {
-      "physics_run": 21.2077,
+      "physics_run": 10.3181,
       "history_rows_run": 100.0,
-      "physics_cal_run": 22.0726,
-      "model_run": 23.8553,
-      "p10_run": 21.5455,
-      "p90_run": 26.4127,
-      "nearest_run": 22.1792,
-      "nearest_dist_run": 1.8151,
+      "physics_cal_run": 10.7389,
+      "model_run": 11.6244,
+      "p10_run": 10.4989,
+      "p90_run": 12.8706,
+      "nearest_run": 10.5206,
+      "nearest_dist_run": 1.5471,
       "wc_ratio_run": 1.0408,
-      "physics_setup": 54.5,
+      "physics_setup": 53.0,
       "history_rows_setup": 100.0,
-      "physics_cal_setup": 59.5104,
-      "model_setup": 56.9381,
-      "p10_setup": 48.3639,
-      "p90_setup": 67.0323,
-      "nearest_setup": 64.1019,
-      "nearest_dist_setup": 1.8151,
+      "physics_cal_setup": 57.8725,
+      "model_setup": 55.4146,
+      "p10_setup": 47.0699,
+      "p90_setup": 65.2387,
+      "nearest_setup": 57.4522,
+      "nearest_dist_setup": 1.5471,
       "wc_ratio_setup": 1.0919,
-      "physics_positioning": 0.6,
-      "physics_drill": 2.4406,
-      "physics_turn_finish": 2.7858,
-      "physics_chamfer": 1.7044,
-      "physics_face": 0.2756,
-      "physics_bulk_rough": 12.6814,
-      "physics_tool_change": 0.12
+      "physics_positioning": 0.3,
+      "physics_turn_finish": 2.2666,
+      "physics_chamfer": 0.7469,
+      "physics_face": 0.1465,
+      "physics_bulk_rough": 6.1781,
+      "physics_tool_change": 0.08
      }
     }
    },
    {
     "seq": 30,
+    "work_center_id": "LATHE-01",
+    "process_id": "PRC-TURN",
+    "description": "Turn op 2 (flip, second end): OD, face, center",
+    "setup_min": 56.29,
+    "run_min_per_part": 1.239,
+    "machine_min_per_part": 13.028,
+    "feature_ids": [
+     "F001",
+     "F006",
+     "F008",
+     "F010",
+     "F012",
+     "F016",
+     "F017",
+     "F018",
+     "F020",
+     "F022"
+    ],
+    "inspection_characteristic_ids": [
+     "C003",
+     "C015",
+     "C016",
+     "C019",
+     "C020",
+     "C023",
+     "C024",
+     "C027",
+     "C028",
+     "C031",
+     "C033"
+    ],
+    "confidence": {
+     "score": 0.553,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "physics_run": 11.5696,
+      "history_rows_run": 100.0,
+      "physics_cal_run": 12.0414,
+      "model_run": 13.0276,
+      "p10_run": 11.7662,
+      "p90_run": 14.4242,
+      "nearest_run": 11.6995,
+      "nearest_dist_run": 1.3414,
+      "wc_ratio_run": 1.0408,
+      "physics_setup": 54.5,
+      "history_rows_setup": 100.0,
+      "physics_cal_setup": 59.5104,
+      "model_setup": 56.2933,
+      "p10_setup": 47.8163,
+      "p90_setup": 66.2732,
+      "nearest_setup": 60.9929,
+      "nearest_dist_setup": 1.3414,
+      "wc_ratio_setup": 1.0919,
+      "physics_positioning": 0.3,
+      "physics_drill": 2.4406,
+      "physics_turn_finish": 0.5192,
+      "physics_chamfer": 0.9575,
+      "physics_face": 0.1291,
+      "physics_bulk_rough": 6.5033,
+      "physics_tool_change": 0.12
+     }
+    }
+   },
+   {
+    "seq": 40,
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
     "description": "Mill op 1, vise, V-block on the turned diameter: +X side",
@@ -837,9 +877,7 @@
      "score": 0.3,
      "ready": false,
      "reasons": [
-      "routing incomplete: finish 'Journals ground Ra 0.4' not routed",
-      "routing incomplete: finish 'elsewhere Ra 1.6' not routed",
-      "F003: step length/width/height incomplete; time understated"
+      "F003 step: the model gives no full length/width/height, so its cut time is understated: check the cycle time for F003"
      ],
      "estimates": {
       "physics_run": 1.9191,
@@ -870,22 +908,19 @@
     }
    },
    {
-    "seq": 40,
+    "seq": 50,
     "work_center_id": "DEBURR-01",
     "process_id": "PRC-DEBURR",
     "description": "Deburr all edges",
     "setup_min": 2.97,
     "run_min_per_part": 2.171,
-    "machine_min_per_part": 2.171,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "routing incomplete: finish 'Journals ground Ra 0.4' not routed",
-      "routing incomplete: finish 'elsewhere Ra 1.6' not routed"
-     ],
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 1.1817,
       "history_rows_run": 400.0,
@@ -910,22 +945,19 @@
     }
    },
    {
-    "seq": 50,
+    "seq": 60,
     "work_center_id": "FINISH-01",
     "process_id": "PRC-WASH",
     "description": "Wash and dry",
     "setup_min": 9.9,
     "run_min_per_part": 0.881,
-    "machine_min_per_part": 0.881,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "routing incomplete: finish 'Journals ground Ra 0.4' not routed",
-      "routing incomplete: finish 'elsewhere Ra 1.6' not routed"
-     ],
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 0.703,
       "history_rows_run": 400.0,
@@ -950,22 +982,38 @@
     }
    },
    {
-    "seq": 60,
+    "seq": 70,
+    "work_center_id": "OSP-GRIND",
+    "process_id": "PRC-OSP-GRIND",
+    "description": "Outside processing: cylindrical grind (Journals ground Ra 0.4)",
+    "setup_min": 0.0,
+    "run_min_per_part": 0.0,
+    "machine_min_per_part": 0.0,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.0,
+     "ready": false,
+     "reasons": [
+      "purchasing: choose the supplier for cylindrical grind and confirm price and lead time"
+     ],
+     "estimates": {}
+    }
+   },
+   {
+    "seq": 80,
     "work_center_id": "INSP-01",
     "process_id": "PRC-INSP",
     "description": "Final inspection",
     "setup_min": 28.2,
     "run_min_per_part": 6.409,
-    "machine_min_per_part": 6.409,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "routing incomplete: finish 'Journals ground Ra 0.4' not routed",
-      "routing incomplete: finish 'elsewhere Ra 1.6' not routed"
-     ],
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 4.25,
       "history_rows_run": 593.0,
@@ -991,22 +1039,19 @@
     }
    },
    {
-    "seq": 70,
+    "seq": 90,
     "work_center_id": "PACK-01",
     "process_id": "PRC-PACK",
     "description": "Pack",
     "setup_min": 4.98,
     "run_min_per_part": 1.277,
-    "machine_min_per_part": 1.277,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "routing incomplete: finish 'Journals ground Ra 0.4' not routed",
-      "routing incomplete: finish 'elsewhere Ra 1.6' not routed"
-     ],
+     "score": 0.698,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 0.7828,
       "history_rows_run": 400.0,
@@ -1031,10 +1076,9 @@
     }
    }
   ],
-  "questions": [
-   "Finish 'Journals ground Ra 0.4' is not a process this shop routes; add the operation manually.",
-   "Finish 'elsewhere Ra 1.6' is not a process this shop routes; add the operation manually."
-  ],
+  "questions": [],
+  "confirmations": [],
+  "notes": [],
   "alternatives": []
  },
  "inspection": {
@@ -1055,20 +1099,18 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1091,20 +1133,18 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_diameter",
     "zone": null,
@@ -1127,14 +1167,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1142,7 +1180,7 @@
     "feature_ids": [
      "F001"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "hole_diameter",
     "zone": null,
@@ -1165,7 +1203,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": true,
     "confidence": {
      "score": 0.95,
@@ -1201,7 +1239,7 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": true,
     "confidence": {
      "score": 0.95,
@@ -1237,14 +1275,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1252,7 +1288,7 @@
     "feature_ids": [
      "F002"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "inside_size",
     "zone": null,
@@ -1275,14 +1311,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -1290,13 +1324,12 @@
     "feature_ids": [
      "F002"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
     "datum_refs": [
-     "A",
-     "B",
+     "A-B",
      "C"
     ],
     "basic": [
@@ -1324,14 +1357,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1339,7 +1370,7 @@
     "feature_ids": [
      "F003"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1362,14 +1393,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1377,7 +1406,7 @@
     "feature_ids": [
      "F003"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1400,14 +1429,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1415,7 +1442,7 @@
     "feature_ids": [
      "F003"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1477,11 +1504,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1489,7 +1514,7 @@
     "feature_ids": [
      "F004"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1515,11 +1540,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1527,7 +1550,7 @@
     "feature_ids": [
      "F005"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_diameter",
     "zone": null,
@@ -1553,11 +1576,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -1565,7 +1586,7 @@
     "feature_ids": [
      "F005"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1588,13 +1609,13 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": true,
     "confidence": {
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "no gauge meets 10:1 for a 0.013 band; best is micrometer at 6.5:1 (needs a measurement study)"
+      "gauge: no listed gauge reaches 10:1 on the 0.013 band (best micrometer, 6.5:1): choose the gauge or run a gauge study"
      ],
      "estimates": {
       "band": 0.013
@@ -1626,14 +1647,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1641,7 +1660,7 @@
     "feature_ids": [
      "F006"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1670,7 +1689,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "no gauge meets 10:1 for a 0.009 band; best is micrometer at 4.5:1 (needs a measurement study)"
+      "gauge: no listed gauge reaches 10:1 on the 0.009 band (best micrometer, 4.5:1): choose the gauge or run a gauge study"
      ],
      "estimates": {
       "band": 0.009
@@ -1705,11 +1724,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1717,7 +1734,7 @@
     "feature_ids": [
      "F007"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1740,13 +1757,13 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": true,
     "confidence": {
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "no gauge meets 10:1 for a 0.009 band; best is micrometer at 4.5:1 (needs a measurement study)"
+      "gauge: no listed gauge reaches 10:1 on the 0.009 band (best micrometer, 4.5:1): choose the gauge or run a gauge study"
      ],
      "estimates": {
       "band": 0.009
@@ -1778,14 +1795,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1793,7 +1808,7 @@
     "feature_ids": [
      "F008"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1819,11 +1834,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1831,7 +1844,7 @@
     "feature_ids": [
      "F009"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_diameter",
     "zone": null,
@@ -1857,11 +1870,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -1869,7 +1880,7 @@
     "feature_ids": [
      "F009"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1892,14 +1903,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1907,7 +1916,7 @@
     "feature_ids": [
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_diameter",
     "zone": null,
@@ -1930,14 +1939,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -1945,7 +1952,7 @@
     "feature_ids": [
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1971,11 +1978,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1983,7 +1988,7 @@
     "feature_ids": [
      "F011"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_diameter",
     "zone": null,
@@ -2009,11 +2014,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2021,7 +2024,7 @@
     "feature_ids": [
      "F011"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -2044,14 +2047,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2059,7 +2060,7 @@
     "feature_ids": [
      "F012"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_diameter",
     "zone": null,
@@ -2082,14 +2083,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2097,7 +2096,7 @@
     "feature_ids": [
      "F012"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -2123,11 +2122,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2135,7 +2132,7 @@
     "feature_ids": [
      "F013"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_diameter",
     "zone": null,
@@ -2161,11 +2158,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
@@ -2173,7 +2168,7 @@
     "feature_ids": [
      "F013"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -2196,14 +2191,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2215,7 +2208,7 @@
      "F019",
      "F020"
     ],
-    "source": "default",
+    "source": "general",
     "count": 5,
     "kind": "chamfer",
     "zone": null,
@@ -2241,11 +2234,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2253,7 +2244,7 @@
     "feature_ids": [
      "F015"
     ],
-    "source": "default",
+    "source": "general",
     "count": 1,
     "kind": "chamfer",
     "zone": null,
@@ -2276,14 +2267,12 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 20,
+    "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2291,7 +2280,7 @@
     "feature_ids": [
      "F018"
     ],
-    "source": "default",
+    "source": "general",
     "count": 1,
     "kind": "chamfer",
     "zone": null,
@@ -2314,14 +2303,14 @@
      "n": null,
      "aql": null
     },
-    "operation_seq": 30,
+    "operation_seq": 40,
     "critical": true,
     "confidence": {
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "geometric tolerance from the print: attach it to its feature and datums on the drawing",
-      "no gauge meets 10:1 for a 0.003 band; best is CMM at 1.0:1 (needs a measurement study)"
+      "print calls for 'Journal runout to common axis total runout 0.003 A-B': pick the feature (and datum) it applies to",
+      "gauge: no listed gauge reaches 10:1 on the 0.003 band (best CMM, 1.0:1): choose the gauge or run a gauge study"
      ],
      "estimates": {
       "band": 0.003
@@ -2393,6 +2382,12 @@
     "note": "print: front end face",
     "clocking": false
    }
+  ],
+  "confirmations": [
+   "General tolerance block applies to 27 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance"
+  ],
+  "notes": [
+   "No PMI in the model: sizes come from the model and the print requirements"
   ]
  },
  "drawing": {
@@ -2408,25 +2403,25 @@
    {
     "characteristic_id": "C015",
     "view": "front",
-    "text": "Ø25 h6 (0/-0.013)",
+    "text": "\u00d825 h6 (0/-0.013)",
     "balloon": 26
    },
    {
     "characteristic_id": "C013",
     "view": "front",
-    "text": "Ø27.2 THREAD UNDERCUT DIN 76",
+    "text": "\u00d827.2 THREAD UNDERCUT DIN 76",
     "balloon": 25
    },
    {
     "characteristic_id": "C021",
     "view": "front",
-    "text": "Ø29.2",
+    "text": "\u00d829.2",
     "balloon": 21
    },
    {
     "characteristic_id": "C023",
     "view": "front",
-    "text": "Ø29.2",
+    "text": "\u00d829.2",
     "balloon": 22
    },
    {
@@ -2438,43 +2433,43 @@
    {
     "characteristic_id": "C017",
     "view": "front",
-    "text": "Ø30 j5 (+0.005/-0.004) │ ⌰ │ 0.003 │ A-B │   │ A │",
+    "text": "\u00d830 j5 (+0.005/-0.004) \u2502 \u2330 \u2502 0.003 \u2502 A-B \u2502   \u2502 A \u2502",
     "balloon": 18
    },
    {
     "characteristic_id": "C034",
     "view": "front",
-    "text": "Ø30 j5 (+0.005/-0.004) │ ⌰ │ 0.003 │ A-B │   │ A │",
+    "text": "\u00d830 j5 (+0.005/-0.004) \u2502 \u2330 \u2502 0.003 \u2502 A-B \u2502   \u2502 A \u2502",
     "balloon": 19
    },
    {
     "characteristic_id": "C019",
     "view": "front",
-    "text": "Ø30 j5 (+0.005/-0.004) │ ⌰ │ 0.003 │ A-B │   │ B │",
+    "text": "\u00d830 j5 (+0.005/-0.004) \u2502 \u2330 \u2502 0.003 \u2502 A-B \u2502   \u2502 B \u2502",
     "balloon": 20
    },
    {
     "characteristic_id": "C025",
     "view": "front",
-    "text": "Ø38",
+    "text": "\u00d838",
     "balloon": 15
    },
    {
     "characteristic_id": "C027",
     "view": "front",
-    "text": "Ø38",
+    "text": "\u00d838",
     "balloon": 16
    },
    {
     "characteristic_id": "C002",
     "view": "front",
-    "text": "Ø45",
+    "text": "\u00d845",
     "balloon": 13
    },
    {
     "characteristic_id": "C029",
     "view": "front",
-    "text": "Ø45",
+    "text": "\u00d845",
     "balloon": 14
    },
    {
@@ -2570,7 +2565,7 @@
    {
     "characteristic_id": "C003",
     "view": "right",
-    "text": "Ø12 THRU",
+    "text": "\u00d812 THRU",
     "balloon": 31
    },
    {
@@ -2582,19 +2577,19 @@
    {
     "characteristic_id": "C004",
     "view": "front",
-    "text": "KEYSEAT 8 JS9 (±0.018) WIDE X 32 LONG │ ⌖ │ 0.8 │ A │ B │ C │",
+    "text": "KEYSEAT 8 JS9 (\u00b10.018) WIDE X 32 LONG \u2502 \u2316 \u2502 0.8 \u2502 A-B \u2502 C \u2502",
     "balloon": 28
    },
    {
     "characteristic_id": "C006",
     "view": "front",
-    "text": "KEYSEAT 8 JS9 (±0.018) WIDE X 32 LONG │ ⌖ │ 0.8 │ A │ B │ C │",
+    "text": "KEYSEAT 8 JS9 (\u00b10.018) WIDE X 32 LONG \u2502 \u2316 \u2502 0.8 \u2502 A-B \u2502 C \u2502",
     "balloon": 29
    },
    {
     "characteristic_id": "C007",
     "view": "front",
-    "text": "KEYSEAT 8 JS9 (±0.018) WIDE X 32 LONG │ ⌖ │ 0.8 │ A │ B │ C │",
+    "text": "KEYSEAT 8 JS9 (\u00b10.018) WIDE X 32 LONG \u2502 \u2316 \u2502 0.8 \u2502 A-B \u2502 C \u2502",
     "balloon": 30
    },
    {
@@ -2606,37 +2601,37 @@
    {
     "characteristic_id": "C031",
     "view": "notes",
-    "text": "ALL CHAMFERS SHOWN 1 X 45° UNLESS OTHERWISE SPECIFIED",
+    "text": "ALL CHAMFERS SHOWN 1 X 45\u00b0 UNLESS OTHERWISE SPECIFIED",
     "balloon": 34
    },
    {
     "characteristic_id": "C032",
     "view": "front",
-    "text": "1.5 X 45°",
+    "text": "1.5 X 45\u00b0",
     "balloon": 23
    },
    {
     "characteristic_id": "C033",
     "view": "front",
-    "text": "2.5 X 45°",
+    "text": "2.5 X 45\u00b0",
     "balloon": 24
    },
    {
     "characteristic_id": null,
     "view": "front",
-    "text": "│ C │",
+    "text": "\u2502 C \u2502",
     "balloon": null
    },
    {
     "characteristic_id": null,
     "view": "front",
-    "text": "√ Ra 0.4",
+    "text": "\u221a Ra 0.4",
     "balloon": null
    },
    {
     "characteristic_id": null,
     "view": "front",
-    "text": "√ Ra 0.4",
+    "text": "\u221a Ra 0.4",
     "balloon": null
    }
   ],
@@ -2664,5 +2659,11 @@
  "status": "drafted",
  "approved_by": null,
  "approved_at": null,
- "edits": []
+ "edits": [],
+ "drawing_checker": {
+  "ok": true,
+  "critical": 0,
+  "major": 0,
+  "minor": 1
+ }
 }

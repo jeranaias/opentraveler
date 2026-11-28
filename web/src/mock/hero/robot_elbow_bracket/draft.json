@@ -1321,7 +1321,7 @@
     "process_id": "PRC-SAW",
     "description": "Saw cut bar rect stock 224 x 75 x 30",
     "setup_min": 9.97,
-    "run_min_per_part": 1.324,
+    "run_min_per_part": 1.008,
     "machine_min_per_part": 1.324,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
@@ -1537,7 +1537,7 @@
     "description": "Deburr all edges",
     "setup_min": 2.92,
     "run_min_per_part": 2.191,
-    "machine_min_per_part": 2.191,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
@@ -1576,7 +1576,7 @@
     "description": "Wash and dry",
     "setup_min": 9.92,
     "run_min_per_part": 0.73,
-    "machine_min_per_part": 0.73,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
@@ -1623,7 +1623,7 @@
      "ready": false,
      "reasons": [
       "lot quantity unknown; setup/fixture plan and history match depend on it",
-      "outside processing: supplier, price and lead time must be confirmed by purchasing"
+      "purchasing: choose the supplier for anodize and confirm price and lead time"
      ],
      "estimates": {}
     }
@@ -1635,7 +1635,7 @@
     "description": "Final inspection",
     "setup_min": 42.43,
     "run_min_per_part": 9.642,
-    "machine_min_per_part": 9.642,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
@@ -1675,15 +1675,14 @@
     "description": "Pack",
     "setup_min": 4.86,
     "run_min_per_part": 0.785,
-    "machine_min_per_part": 0.785,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
      "score": 0.3,
      "ready": false,
      "reasons": [
-      "lot quantity unknown; setup/fixture plan and history match depend on it",
-      "nearest past part and history model disagree by 22% (run time)"
+      "lot quantity unknown; setup/fixture plan and history match depend on it"
      ],
      "estimates": {
       "physics_run": 0.5771,
@@ -1712,6 +1711,8 @@
   "questions": [
    "Lot quantity not given: enter the typical order quantity."
   ],
+  "confirmations": [],
+  "notes": [],
   "alternatives": []
  },
  "inspection": {
@@ -1735,18 +1736,15 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.8
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1772,18 +1770,15 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1809,18 +1804,15 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
@@ -1846,11 +1838,9 @@
     "operation_seq": 20,
     "critical": true,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.021
      }
@@ -1884,13 +1874,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1898,7 +1884,7 @@
     "feature_ids": [
      "F001"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -1924,11 +1910,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.0
      }
@@ -1965,12 +1949,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1981,7 +1962,7 @@
      "F004",
      "F005"
     ],
-    "source": "default",
+    "source": "general",
     "count": 4,
     "kind": "depth",
     "zone": null,
@@ -2007,13 +1988,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2024,7 +2001,7 @@
      "F004",
      "F005"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2050,12 +2027,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2063,7 +2037,7 @@
     "feature_ids": [
      "F006"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "hole_diameter",
     "zone": null,
@@ -2089,11 +2063,9 @@
     "operation_seq": 20,
     "critical": true,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.025
      }
@@ -2127,11 +2099,9 @@
     "operation_seq": 20,
     "critical": true,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.05
      }
@@ -2165,13 +2135,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2179,7 +2145,7 @@
     "feature_ids": [
      "F006"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2205,13 +2171,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -2219,7 +2181,7 @@
     "feature_ids": [
      "F006"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
@@ -2245,12 +2207,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2263,7 +2222,7 @@
      "F011",
      "F012"
     ],
-    "source": "default",
+    "source": "general",
     "count": 6,
     "kind": "hole_diameter",
     "zone": null,
@@ -2289,12 +2248,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2307,7 +2263,7 @@
      "F011",
      "F012"
     ],
-    "source": "default",
+    "source": "general",
     "count": 6,
     "kind": "hole_diameter",
     "zone": null,
@@ -2333,12 +2289,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2351,7 +2304,7 @@
      "F011",
      "F012"
     ],
-    "source": "default",
+    "source": "general",
     "count": 6,
     "kind": "depth",
     "zone": null,
@@ -2377,12 +2330,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2421,12 +2371,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2435,7 +2382,7 @@
      "F013",
      "F014"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "depth",
     "zone": null,
@@ -2464,12 +2411,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "outline with sides at odd angles: profile of a surface to the CAD model, which gives its shape and place; the envelope and centroid are not design dimensions",
-      "datum on an assumed part edge (no flat side face recognised); confirm on the print",
-      "datum reference frame chosen by the draft (A largest face, B / C functional bores or body faces); confirm on the print",
-      "no datum feature for the draft's part edge (envelope X min), assumed: not offered as a datum; the print must set the reference frame",
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
+      "F013..F014 outline has angled sides: it is checked as a profile to the CAD model, which needs datums on the print to place it; name the datums (or accept a form-only check)"
      ],
      "estimates": {
       "band": 0.5
@@ -2479,7 +2421,7 @@
      "F013",
      "F014"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "profile",
     "zone": null,
@@ -2505,12 +2447,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2520,7 +2459,7 @@
      "F016",
      "F017"
     ],
-    "source": "default",
+    "source": "general",
     "count": 3,
     "kind": "depth",
     "zone": null,
@@ -2549,12 +2488,7 @@
      "score": 0.2,
      "ready": false,
      "reasons": [
-      "outline with sides at odd angles: profile of a surface to the CAD model, which gives its shape and place; the envelope and centroid are not design dimensions",
-      "datum on an assumed part edge (no flat side face recognised); confirm on the print",
-      "datum reference frame chosen by the draft (A largest face, B / C functional bores or body faces); confirm on the print",
-      "no datum feature for the draft's part edge (envelope X min), assumed: not offered as a datum; the print must set the reference frame",
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
+      "F015..F017 outline has angled sides: it is checked as a profile to the CAD model, which needs datums on the print to place it; name the datums (or accept a form-only check)"
      ],
      "estimates": {
       "band": 0.5
@@ -2565,7 +2499,7 @@
      "F016",
      "F017"
     ],
-    "source": "default",
+    "source": "general",
     "count": 3,
     "kind": "profile",
     "zone": null,
@@ -2591,12 +2525,9 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2607,7 +2538,7 @@
      "F020",
      "F021"
     ],
-    "source": "default",
+    "source": "general",
     "count": 4,
     "kind": "chamfer",
     "zone": null,
@@ -2633,12 +2564,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2660,7 +2588,7 @@
      "F039",
      "F040"
     ],
-    "source": "default",
+    "source": "general",
     "count": 15,
     "kind": "radius",
     "zone": null,
@@ -2686,12 +2614,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2700,7 +2625,7 @@
      "F025",
      "F027"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "radius",
     "zone": null,
@@ -2726,12 +2651,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm",
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2740,7 +2662,7 @@
      "F024",
      "F026"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "radius",
     "zone": null,
@@ -2766,11 +2688,9 @@
     "operation_seq": 20,
     "critical": true,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.04
      }
@@ -2805,11 +2725,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2843,11 +2761,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2881,11 +2797,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2919,11 +2833,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2957,11 +2869,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "lot quantity unknown; sampling not final"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -3016,6 +2926,13 @@
     "note": "functional bore dia 30",
     "clocking": false
    }
+  ],
+  "confirmations": [
+   "General tolerance block applies to 20 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance",
+   "5 location(s) are drafted as plus/minus dimensions from the part faces: the print gives no complete datum frame (the draft's suggested datums: A largest face, B functional bore dia 30); confirm them, or name the datums on the print to locate by true position"
+  ],
+  "notes": [
+   "No PMI in the model: sizes come from the model and the print requirements"
   ]
  },
  "drawing": {
@@ -3038,79 +2955,79 @@
    {
     "characteristic_id": "C006",
     "view": "top",
-    "text": "4X M4X0.7-6H ↧8 Ø3.3 ↧10 EQ SP ON Ø60 PCD 45° FROM HORIZ CL",
+    "text": "4X M4X0.7-6H \u21a78 \u00d83.3 \u21a710 EQ SP ON \u00d860 PCD 45\u00b0 FROM HORIZ CL",
     "balloon": 8
    },
    {
     "characteristic_id": "C007",
     "view": "top",
-    "text": "4X M4X0.7-6H ↧8 Ø3.3 ↧10 EQ SP ON Ø60 PCD 45° FROM HORIZ CL",
+    "text": "4X M4X0.7-6H \u21a78 \u00d83.3 \u21a710 EQ SP ON \u00d860 PCD 45\u00b0 FROM HORIZ CL",
     "balloon": 9
    },
    {
     "characteristic_id": "C008",
     "view": "top",
-    "text": "4X M4X0.7-6H ↧8 Ø3.3 ↧10 EQ SP ON Ø60 PCD 45° FROM HORIZ CL",
+    "text": "4X M4X0.7-6H \u21a78 \u00d83.3 \u21a710 EQ SP ON \u00d860 PCD 45\u00b0 FROM HORIZ CL",
     "balloon": 10
    },
    {
     "characteristic_id": "C014",
     "view": "top",
-    "text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5 EQ SP ON Ø44 ±0.1 PCD",
+    "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD",
     "balloon": 12
    },
    {
     "characteristic_id": "C015",
     "view": "top",
-    "text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5 EQ SP ON Ø44 ±0.1 PCD",
+    "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD",
     "balloon": 14
    },
    {
     "characteristic_id": "C016",
     "view": "top",
-    "text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5 EQ SP ON Ø44 ±0.1 PCD",
+    "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD",
     "balloon": 13
    },
    {
     "characteristic_id": "C017",
     "view": "top",
-    "text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5 EQ SP ON Ø44 ±0.1 PCD",
+    "text": "6X \u00d85.5 THRU \u2334 \u00d89.5 \u21a75.5 EQ SP ON \u00d844 \u00b10.1 PCD",
     "balloon": 15
    },
    {
     "characteristic_id": "C004",
     "view": "top",
-    "text": "Ø30 H7 (+0.021/0) THRU",
+    "text": "\u00d830 H7 (+0.021/0) THRU",
     "balloon": 19
    },
    {
     "characteristic_id": "C009",
     "view": "top",
-    "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0",
+    "text": "\u00d838 THRU \u2334 \u00d847 H7 (+0.025/0) \u21a715 +0.05/0",
     "balloon": 16
    },
    {
     "characteristic_id": "C010",
     "view": "top",
-    "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0",
+    "text": "\u00d838 THRU \u2334 \u00d847 H7 (+0.025/0) \u21a715 +0.05/0",
     "balloon": 17
    },
    {
     "characteristic_id": "C011",
     "view": "top",
-    "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0",
+    "text": "\u00d838 THRU \u2334 \u00d847 H7 (+0.025/0) \u21a715 +0.05/0",
     "balloon": 18
    },
    {
     "characteristic_id": "C018",
     "view": "top",
-    "text": "2X (20.2) X (10.6) POCKET ↧10",
+    "text": "2X (20.2) X (10.6) POCKET \u21a710",
     "balloon": 20
    },
    {
     "characteristic_id": "C020",
     "view": "top",
-    "text": "3X (40.7) X (26.4) POCKET ↧10",
+    "text": "3X (40.7) X (26.4) POCKET \u21a710",
     "balloon": 11
    },
    {
@@ -3200,7 +3117,7 @@
    {
     "characteristic_id": "C022",
     "view": "notes",
-    "text": "ALL CHAMFERS SHOWN 1 X 45° UNLESS OTHERWISE SPECIFIED",
+    "text": "ALL CHAMFERS SHOWN 1 X 45\u00b0 UNLESS OTHERWISE SPECIFIED",
     "balloon": 21
    },
    {
@@ -3236,7 +3153,7 @@
    {
     "characteristic_id": "C026",
     "view": "top",
-    "text": "150 ±0.02",
+    "text": "150 \u00b10.02",
     "balloon": 6
    },
    {
@@ -3254,31 +3171,31 @@
    {
     "characteristic_id": "C027",
     "view": "notes",
-    "text": "5X POCKET FLOOR THICKNESS 6.00 ±0.1 [POCKET FLOOR THICKNESS]",
+    "text": "5X POCKET FLOOR THICKNESS 6.00 \u00b10.1 [POCKET FLOOR THICKNESS]",
     "balloon": 27
    },
    {
     "characteristic_id": "C028",
     "view": "notes",
-    "text": "5X POCKET FLOOR THICKNESS 6.00 ±0.1 [POCKET FLOOR THICKNESS]",
+    "text": "5X POCKET FLOOR THICKNESS 6.00 \u00b10.1 [POCKET FLOOR THICKNESS]",
     "balloon": 28
    },
    {
     "characteristic_id": "C029",
     "view": "notes",
-    "text": "5X POCKET FLOOR THICKNESS 6.00 ±0.1 [POCKET FLOOR THICKNESS]",
+    "text": "5X POCKET FLOOR THICKNESS 6.00 \u00b10.1 [POCKET FLOOR THICKNESS]",
     "balloon": 29
    },
    {
     "characteristic_id": "C030",
     "view": "notes",
-    "text": "5X POCKET FLOOR THICKNESS 6.00 ±0.1 [POCKET FLOOR THICKNESS]",
+    "text": "5X POCKET FLOOR THICKNESS 6.00 \u00b10.1 [POCKET FLOOR THICKNESS]",
     "balloon": 30
    },
    {
     "characteristic_id": "C031",
     "view": "notes",
-    "text": "5X POCKET FLOOR THICKNESS 6.00 ±0.1 [POCKET FLOOR THICKNESS]",
+    "text": "5X POCKET FLOOR THICKNESS 6.00 \u00b10.1 [POCKET FLOOR THICKNESS]",
     "balloon": 31
    }
   ],
@@ -3321,5 +3238,11 @@
  "status": "drafted",
  "approved_by": null,
  "approved_at": null,
- "edits": []
+ "edits": [],
+ "drawing_checker": {
+  "ok": false,
+  "critical": 0,
+  "major": 4,
+  "minor": 2
+ }
 }
