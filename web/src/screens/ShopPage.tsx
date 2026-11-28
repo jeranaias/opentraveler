@@ -4,14 +4,14 @@ import { SECTION_LABEL, type Affected, type PageSection, type SaveResult, type S
 import { readReturn } from "../components/ShopFixLink";
 import { ChangeHistory } from "./shop/ChangeHistory";
 import { AffectedBanner, type SectionCtx } from "./shop/SectionEditor";
-import { FinishesSection, MaterialsSection, WorkCentersSection, type Focus } from "./shop/sections";
+import { FinishesSection, MaterialsSection, ToolsSection, WorkCentersSection, type Focus } from "./shop/sections";
 import { DraftingSection, TimeHistorySection } from "./shop/sections2";
 import "./shop/shop.css";
 
-const PAGES: PageSection[] = ["work_centers", "materials", "finishes", "drafting", "time_history", "history"];
+const PAGES: PageSection[] = ["work_centers", "materials", "finishes", "tools", "drafting", "time_history", "history"];
 // which saved sections live on which page
 const PAGE_OF: Record<Section, PageSection> = {
-  work_centers: "work_centers", materials: "materials", finishes: "finishes", processes: "finishes", drafting: "drafting", general: "work_centers",
+  work_centers: "work_centers", materials: "materials", finishes: "finishes", processes: "finishes", tools: "tools", drafting: "drafting", general: "work_centers",
 };
 
 /** `#/shop/<section>?row=&field=&add=<json>` */
@@ -88,6 +88,7 @@ export function ShopPage(props: { hash: string; toast: (m: string, err?: boolean
     if (p === "work_centers") return view.shop.work_centers.length;
     if (p === "materials") return view.shop.materials.length;
     if (p === "finishes") return view.shop.finishes.length;
+    if (p === "tools") return (view.shop.tools ?? []).length;
     return null;
   };
 
@@ -130,6 +131,7 @@ export function ShopPage(props: { hash: string; toast: (m: string, err?: boolean
               <div hidden={page !== "work_centers"}><WorkCentersSection ctx={ctx} focus={page === "work_centers" ? focus : null} refresh={refresh} onImported={onImported} /></div>
               <div hidden={page !== "materials"}><MaterialsSection ctx={ctx} focus={page === "materials" ? focus : null} refresh={refresh} onImported={(r) => onSaved(r, "materials")} /></div>
               <div hidden={page !== "finishes"}><FinishesSection ctx={ctx} focus={page === "finishes" ? focus : null} refresh={refresh} /></div>
+              <div hidden={page !== "tools"}><ToolsSection ctx={ctx} focus={page === "tools" ? focus : null} refresh={refresh} /></div>
               <div hidden={page !== "drafting"}><DraftingSection ctx={ctx} refresh={refresh} /></div>
               {page === "time_history" && <TimeHistorySection refresh={refresh} toast={toast} focusRow={focus?.row} onImported={(a) => { setAffected(a); setRefresh((x) => x + 1); }} />}
               {page === "history" && (

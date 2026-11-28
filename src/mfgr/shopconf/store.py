@@ -29,7 +29,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from mfgr.model import DraftingProfile, Finish, Process, ShopConfig, ToleranceStep
+from mfgr.model import DraftingProfile, Finish, Process, ShopConfig, ShopTool, ToleranceStep
 
 #: section name -> (ShopConfig attribute, row key); None key = a single object
 SECTIONS: dict[str, tuple[str | None, str | None]] = {
@@ -37,6 +37,7 @@ SECTIONS: dict[str, tuple[str | None, str | None]] = {
     "materials": ("materials", "code"),
     "processes": ("processes", "id"),
     "finishes": ("finishes", "id"),
+    "tools": ("tools", "id"),  # cutting tools, mapped to Carbon tool items
     "drafting": ("drafting", None),
     "general": (None, None),  # name and enabled rules
 }
@@ -105,7 +106,19 @@ def seed_shop() -> ShopConfig:
         seen.add(fid)
         finishes.append(Finish(id=fid, name=name, keywords=[name.lower()], work_center_id=wc.id))
     return normalize(shop.model_copy(update={"work_centers": wcs, "materials": mats, "finishes": finishes,
-                                             "drafting": default_drafting()}))
+                                             "tools": demo_tools(), "drafting": default_drafting()}))
+
+
+def demo_tools() -> list[ShopTool]:
+    """A starter tool crib: the tools the planner names most often (metric tap drills, taps,
+    end mills, a face mill). Not mapped: each shop names its own Carbon tool items."""
+    rows = [("T-SPOT", "Spot drill 90 deg", "spot", None), ("T-FACE50", "Face mill 50", "face_mill", 50.0),
+            ("T-CHAM", "Chamfer mill 90 deg", "chamfer_mill", None), ("T-BALL6", "Ball end mill 6", "ball_em", 6.0),
+            ("T-ROUGH12", "Roughing end mill 12", "rough_em", 12.0), ("T-FIN10", "Finishing end mill 10", "finish_em", 10.0)]
+    rows += [(f"T-DR{d:g}", f"Drill {d:g}", "drill", d) for d in (3.3, 4.2, 5.0, 6.8, 8.5, 10.2)]
+    rows += [(f"T-TAPM{m:g}", f"Tap M{m:g}", "tap", m) for m in (4.0, 5.0, 6.0, 8.0, 10.0, 12.0)]
+    rows += [(f"T-EM{d:g}", f"End mill {d:g}", "em", d) for d in (6.0, 10.0, 12.0)]
+    return [ShopTool(id=i, name=n, kind=k, diameter_mm=dia) for i, n, k, dia in rows]
 
 
 def normalize(shop: ShopConfig) -> ShopConfig:

@@ -52,6 +52,15 @@ export interface Finish {
   carbon_supplier_process_id?: string | null;
 }
 
+/** A cutting tool the shop keeps; ``carbon_item`` is its Tool item in Carbon (readable id). */
+export interface ShopTool {
+  id: string;
+  name: string;
+  kind: string;
+  diameter_mm?: number | null;
+  carbon_item?: string | null;
+}
+
 export interface ToleranceStep { up_to_mm: number | null; plus_minus: number }
 export interface DraftingProfile {
   standard: string;
@@ -74,6 +83,7 @@ export interface ShopConfig {
   rates_include_overhead?: boolean;
   processes: Process[];
   finishes: Finish[];
+  tools: ShopTool[];
   drafting: DraftingProfile | null;
   /** shop-level auto-resolve rules (mfgr.api.decisions) */
   review_rules?: ReviewRule[];
@@ -99,8 +109,8 @@ export interface WorkholdingRule {
   max_part_mm: number | null;
 }
 
-export type Section = "work_centers" | "materials" | "processes" | "finishes" | "drafting" | "general";
-export type PageSection = "work_centers" | "materials" | "finishes" | "drafting" | "time_history" | "history";
+export type Section = "work_centers" | "materials" | "processes" | "finishes" | "tools" | "drafting" | "general";
+export type PageSection = "work_centers" | "materials" | "finishes" | "tools" | "drafting" | "time_history" | "history";
 
 export interface Problem { section: string; row: string | null; field: string | null; message: string }
 
@@ -113,6 +123,7 @@ export interface ShopMeta {
   min_rows_wc: number;
   min_rows_model: number;
   sections: string[];
+  tool_kinds?: string[];
 }
 
 export interface ShopView {
@@ -216,6 +227,7 @@ export const SECTION_LABEL: Record<PageSection | "processes", string> = {
   materials: "Materials",
   processes: "Processes",
   finishes: "Processes & finishes",
+  tools: "Tools",
   drafting: "Drafting profile",
   time_history: "Time history",
   history: "Change history",

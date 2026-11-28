@@ -37,11 +37,13 @@ function MappingTable(props: { m: MappingCheck }) {
   if (!m.ok) return <div className="warn-box">{m.error}</div>;
   const wcUnmapped = m.unmapped?.work_centers.length ?? 0;
   const matUnmapped = m.unmapped?.materials.length ?? 0;
+  const toolUnmapped = m.unmapped?.tools?.length ?? 0;
+  const tools = m.tools ?? [];
   return (
     <div className="map-check">
       <p className="muted">
         Shop <b>{m.shop}</b> against {m.mapping.file_set ? <>the mapping file <span className="num">{m.mapping.file}</span></> : "no mapping file (MFGR_CARBON_MAPPING is not set)"}.
-        {" "}{wcUnmapped + matUnmapped === 0 ? "Everything is mapped." : `${wcUnmapped} work center(s) and ${matUnmapped} material(s) are unmapped.`}
+        {" "}{wcUnmapped + matUnmapped + toolUnmapped === 0 ? "Everything is mapped." : `${wcUnmapped} work center(s), ${matUnmapped} material(s) and ${toolUnmapped} tool(s) are unmapped.`}
         {m.carbon_note && <span className="faint"> {m.carbon_note}.</span>}
         {" "}<a href="#/shop">Edit the shop</a>
       </p>
@@ -65,6 +67,22 @@ function MappingTable(props: { m: MappingCheck }) {
             <tr key={x.code} className={x.mapped ? "" : "flagged"}>
               <td><span className="num">{x.code}</span> <span className="muted">{x.name}</span></td>
               <td>{x.carbon_id ? <span className="num">{x.carbon_id}</span> : <span className="warn-text">unmapped: no stock line is written</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <table className="grid compact">
+        <thead><tr><th>Tool</th><th>Kind</th><th>Carbon tool item</th><th>In Carbon</th></tr></thead>
+        <tbody>
+          {tools.length === 0 && (
+            <tr><td colSpan={4} className="muted">No tools in the shop. Releases list each operation's tools as unmapped. <a href="#/shop/tools">Add tools</a></td></tr>
+          )}
+          {tools.map((t) => (
+            <tr key={t.id} className={t.mapped ? "" : "flagged"}>
+              <td><span className="num">{t.id}</span> <span className="muted">{t.name}</span></td>
+              <td className="muted">{t.kind}{t.diameter_mm != null && <span className="num"> Ø{t.diameter_mm}</span>}{t.mapped_by === "mapping file" && <span className="faint"> (mapping file)</span>}</td>
+              <td>{t.carbon_item ? <span className="num">{t.carbon_item}</span> : <span className="warn-text">unmapped: flagged, not written</span>}</td>
+              <td>{t.in_carbon == null ? <span className="faint">not checked</span> : t.in_carbon ? <span className="ops-ok">yes</span> : <span className="ops-bad">missing</span>}</td>
             </tr>
           ))}
         </tbody>
@@ -125,7 +143,7 @@ function Connections() {
         )}
         <div className="ops-actions">
           <button className="btn" disabled={!!busy} onClick={() => void run("test")} title="A read-only call: lists Carbon's work centers. Nothing is written.">Test connection</button>
-          <button className="btn" disabled={!!busy} onClick={() => void run("map")} title="Shop work centers and materials with the Carbon record each maps to">{busy === "map" ? "Checking…" : "Check mapping"}</button>
+          <button className="btn" disabled={!!busy} onClick={() => void run("map")} title="Shop work centers, materials and tools with the Carbon record each maps to">{busy === "map" ? "Checking…" : "Check mapping"}</button>
           <span className="spacer" />
           <span className="faint ops-env">Set on the server ({c.env.join(", ")}); the browser cannot change them.</span>
         </div>

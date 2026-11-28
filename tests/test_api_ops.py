@@ -188,6 +188,7 @@ def test_connection_test_against_carbon_mock(tmp_path):
             assert [w["id"] for w in m["work_centers"]] == ["saw1", "vmc1", "vmc2", "qc1"]
             assert m["unmapped"]["work_centers"] == ["saw1", "vmc1", "vmc2", "qc1"]  # no mapping file
             assert m["unmapped"]["materials"] == ["6061-T6"]
+            assert m["tools_checked"] is True and m["tools"] == [] and m["unmapped"]["tools"] == []
 
     # a wrong key: the test fails and the key is not echoed back
     with serve(MockConfig(window_s=1.0)) as srv:
@@ -209,13 +210,17 @@ def test_connection_test_mock_backend_is_not_a_carbon(ctx):
 def test_mapping_lists_mapped_and_unmapped(ctx, tmp_path, monkeypatch):
     client, _, _ = ctx
     p = tmp_path / "mapping.json"
-    p.write_text(json.dumps({"work_centers": {"vmc1": "wc_abc"}, "materials": {"6061-T6": "AL-PLATE"}}))
+    p.write_text(json.dumps({"work_centers": {"vmc1": "wc_abc"}, "materials": {"6061-T6": "AL-PLATE"},
+                             "tools": {"drill_6.80": "DR-6.8"}}))
     monkeypatch.setenv("MFGR_CARBON_MAPPING", str(p))
     m = client.post("/settings/connection/mapping", headers=U).json()
     by = {w["id"]: w for w in m["work_centers"]}
     assert by["vmc1"]["carbon_id"] == "wc_abc" and by["vmc1"]["mapped"] is True
     assert by["vmc1"]["in_carbon"] is None  # mock backend: not checked against a Carbon
-    assert m["unmapped"] == {"work_centers": ["saw1", "vmc2", "qc1"], "materials": []}
+    assert m["unmapped"] == {"work_centers": ["saw1", "vmc2", "qc1"], "materials": [], "tools": []}
+    # a routing tool key mapped in the file is listed with the tool it names
+    assert m["tools"] == [{"id": "drill_6.80", "name": "Drill Ø6.8", "kind": "drill", "diameter_mm": 6.8,
+                           "carbon_item": "DR-6.8", "mapped": True, "mapped_by": "mapping file", "in_carbon": None}]
     assert m["materials"] == [{"code": "6061-T6", "name": "Al 6061-T6", "carbon_id": "AL-PLATE", "mapped": True}]
 
 

@@ -53,6 +53,8 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from mfgr.carbon.base import CarbonBackend
+from mfgr.carbon import floor as floor_mod
+from mfgr.carbon.floor import char_labels, doc_text, feature_description, feature_type, paragraph_doc
 from mfgr.carbon.mapping import (STOCK_FLAG, CarbonMapping, approval_record, document_names, drawing_flags,
                                  load_mapping, mapping_fingerprint, overhead_rate, overhead_warning,
                                  rates_include_overhead, stock_quantity, stock_spec, stock_tag)
@@ -339,6 +341,56 @@ class CreateWorkCenterArgs(_Args):
     alwaysOn: bool = False
 
 
+class SetWorkInstructionArgs(_Args):
+    id: str
+    text: str  # Markdown; Carbon stores it as its rich text. Empty clears it.
+
+
+class GetToolsArgs(_Args):
+    limit: int | None = None
+    offset: int = 0
+    search: str | None = None
+
+
+class MethodOperationToolArgs(_Args):
+    operationId: str
+    toolId: str
+    quantity: float = Field(gt=0)
+    id: str | None = None
+
+
+class UpdateMethodOperationToolArgs(MethodOperationToolArgs):
+    id: str
+
+
+class MethodOperationStepArgs(_Args):
+    operationId: str
+    name: str = Field(min_length=1)
+    description: str | dict[str, Any]
+    type: StepType
+    minValue: float | None = None
+    maxValue: float | None = None
+    sortOrder: float | None = None
+    id: str | None = None
+
+
+class UpdateMethodOperationStepArgs(MethodOperationStepArgs):
+    id: str
+
+
+class StepSlideArgs(_Args):
+    stepId: str
+    imagePath: str
+    caption: str | None = None
+    sortOrder: float | None = None
+    size: Literal["large", "medium", "small"] | None = None
+    id: str | None = None
+
+
+class UpdateStepSlideArgs(StepSlideArgs):
+    id: str
+
+
 Kind = Literal["read", "write", "create"]
 """read: no side effect. write: safe to resend (update by id, delete, activate).
 create: may duplicate if resent after an ambiguous failure."""
@@ -362,6 +414,18 @@ OPERATIONS: dict[str, tuple[type[_Args], Kind]] = {
     "items/deleteMethodMaterial": (IdArgs, "write"),
     "items/getItemFiles": (ItemIdArgs, "read"),
     "items/createItemDocumentUploadUrl": (ItemDocumentArgs, "write"),  # mints a URL; safe to repeat
+    "items/setMethodOperationWorkInstruction": (SetWorkInstructionArgs, "write"),  # replaces: safe to repeat
+    "items/getTools": (GetToolsArgs, "read"),
+    "items/getTool": (ItemIdArgs, "read"),
+    "items/createMethodOperationTool": (MethodOperationToolArgs, "create"),
+    "items/updateMethodOperationTool": (UpdateMethodOperationToolArgs, "write"),
+    "items/deleteMethodOperationTool": (IdArgs, "write"),
+    "items/createMethodOperationStep": (MethodOperationStepArgs, "create"),
+    "items/updateMethodOperationStep": (UpdateMethodOperationStepArgs, "write"),
+    "items/deleteMethodOperationStep": (IdArgs, "write"),
+    "items/createMethodOperationStepSlide": (StepSlideArgs, "create"),
+    "items/updateMethodOperationStepSlide": (UpdateStepSlideArgs, "write"),
+    "items/deleteMethodOperationStepSlide": (IdArgs, "write"),
     "purchasing/getSupplierProcessesByProcess": (ProcessIdArgs, "read"),
     "quality/getInspectionDocumentsForItem": (ItemIdArgs, "read"),
     "quality/upsertInspectionDocument": (UpsertInspectionDocumentArgs, "create"),
@@ -550,7 +614,8 @@ def _ours(row: dict) -> dict:
     return v if isinstance(v, dict) else {}
 
 
-_CTYPES = {"pdf": "application/pdf", "dxf": "image/vnd.dxf", "step": "model/step"}
+_CTYPES = {"pdf": "application/pdf", "dxf": "image/vnd.dxf", "step": "model/step", "png": "image/png",
+           "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 
 
 # ---------------------------------------------------------------- backend
@@ -637,6 +702,9 @@ class HttpBackend(CarbonBackend):
         self._wc_kind: dict[str, str] = {}
         self._inspection_plan_id: str | None = None
         self._gauge_types: dict[str, str] | None = None
+        self._tool_cache: dict[str, str | None] = {}
+        self._file_paths: dict[str, str] = {}  # item file name -> storage path Carbon gave it
+        self._floor_item_id: str | None = None
 
     # ------------------------------------------------------------ plumbing
 
@@ -1119,6 +1187,23 @@ class HttpBackend(CarbonBackend):
             "lead_time_days": parse_num(row.get("operationLeadTime")),
             "minimum_cost": parse_num(row.get("operationMinimumCost")),
             "unit_cost": parse_num(row.get("operationUnitCost")),
+            **({"floor": HttpBackend.normalize_floor(row)} if "methodOperationStep" in row else {}),
+        }
+
+    @staticmethod
+    def normalize_floor(row: dict) -> dict[str, Any]:
+        """The operation's setup sheet, tool lines and steps (with slides), as read back."""
+        return {
+            "work_instruction": row.get("workInstruction"),
+            "record": _ours(row).get("floor"),
+            "tools": [{"tool_id": t.get("toolId"), "quantity": parse_num(t.get("quantity"))}
+                      for t in row.get("methodOperationTool") or []],
+            "steps": [{"name": st.get("name"), "type": st.get("type"), "min": parse_num(st.get("minValue")),
+                       "max": parse_num(st.get("maxValue")), "description": st.get("description"),
+                       "slides": [{"image_path": sl.get("imagePath"), "caption": sl.get("caption")}
+                                  for sl in st.get("methodOperationStepSlide") or []]}
+                      for st in sorted(row.get("methodOperationStep") or [],
+                                       key=lambda x: (parse_num(x.get("sortOrder")) or 0, str(x.get("id"))))],
         }
 
     @staticmethod
@@ -1171,12 +1256,24 @@ class HttpBackend(CarbonBackend):
         flags: list[str] = []
         stock = self._stock_want(make_method_id, flags)
         wanted = {o.seq: self._op_args(make_method_id, o, wc_map, flags) for o in desired}
+        view = None
+        tool_ids: dict[str, str | None] = {}
         if self._draft is not None:
             flags += drawing_flags(self._draft)
+            view = floor_mod.floor_view(self._draft, self._shop, self.mapping)
+            tool_ids = {r: self._tool_item_id(r) for o in view.ops.values() for r in o.tools.values() if r}
+            flags += view.flags + floor_mod.missing_tool_flag(view, {
+                k: r for o in view.ops.values() for k, r in o.tools.items() if r and not tool_ids.get(r)})
+            for seq, args in wanted.items():
+                if seq in view.ops:
+                    vo = view.ops[seq]
+                    args["customFields"][MFGR_KEY]["floor"] = floor_mod.tool_record(
+                        vo, {k: tool_ids.get(r) for k, r in vo.tools.items() if r})
         if wanted:
             wanted[min(wanted)]["customFields"][MFGR_KEY]["release"] = self._release_record(flags)
 
         existing = self._list_ops(make_method_id)
+        prev_floor = {int(round(float(r.get("order") or 0))): (_ours(r).get("floor") or {}) for r in existing}
         by_seq: dict[int, dict] = {}
         extras: list[dict] = []
         for row in sorted(existing, key=lambda r: (float(r.get("order") or 0), str(r.get("id")))):
@@ -1215,7 +1312,179 @@ class HttpBackend(CarbonBackend):
                                                    MethodOperationArgs(**a)) or {}).get("id"))
 
         self._write_stock_line(make_method_id, stock)
-        return self._verify_ops(make_method_id, wanted)
+        ids = self._verify_ops(make_method_id, wanted)
+        if view is not None:
+            self._write_floor(make_method_id, view, tool_ids, prev_floor)
+        return ids
+
+    # ------------------------------------------------------------ shop floor: sheet, tools, steps
+
+    def _tool_item_id(self, readable: str) -> str | None:
+        """The Carbon item id of the active Tool item with this readable id, or None."""
+        if readable in self._tool_cache:
+            return self._tool_cache[readable]
+        rows: list[dict] = []
+        offset, page = 0, 100
+        while True:
+            got = _rows(self.call("items/getTools", GetToolsArgs(search=readable, limit=page, offset=offset)))
+            rows += got
+            if len(got) < page:
+                break
+            offset += page
+        hits = [r for r in rows if r.get("readableIdWithRevision") == readable] or \
+            [r for r in rows if r.get("readableId") == readable]
+        found = None
+        if len(hits) == 1:
+            rec = self.call("items/getTool", ItemIdArgs(itemId=hits[0].get("itemId") or hits[0]["id"]))
+            if isinstance(rec, dict) and "id" not in rec and isinstance(rec.get("data"), dict):
+                rec = rec["data"]
+            if isinstance(rec, dict) and rec.get("id") and rec.get("active") is not False:
+                found = rec["id"]
+        self._tool_cache[readable] = found
+        return found
+
+    def _op_rows(self, make_method_id: str) -> dict[int, dict]:
+        out: dict[int, dict] = {}
+        for r in sorted(self._list_ops(make_method_id), key=lambda r: str(r.get("id"))):
+            out.setdefault(int(round(float(r.get("order") or 0))), r)
+        return out
+
+    def _image_path(self, name: str) -> str:
+        """Where Carbon stored an item file: the path its upload URL names."""
+        if self._file_paths.get(name):
+            return self._file_paths[name]
+        if not self._floor_item_id:
+            raise CarbonConfigError(f"no item to find {name} on")
+        signed = self.call("items/createItemDocumentUploadUrl",
+                           ItemDocumentArgs(itemId=self._floor_item_id, name=name))
+        path = (signed or {}).get("path") if isinstance(signed, dict) else None
+        if not path:
+            raise CarbonApiError("items/createItemDocumentUploadUrl", None, f"no path for {name}")
+        self._file_paths[name] = path
+        return path
+
+    def _create_child(self, what: str, lookup: Callable[[], str | None], create: Callable[[], str | None]) -> str:
+        """Create a tool line, step or slide; look it up first only after an ambiguous create."""
+        first = [True]
+
+        def look() -> str | None:
+            if first[0]:  # the caller just listed it: not there
+                first[0] = False
+                return None
+            return lookup()
+
+        return self._ensure(what, look, create)
+
+    def _step_row(self, make_method_id: str, seq: int, sid: str | None = None, name: str | None = None) -> dict | None:
+        r = self._op_rows(make_method_id).get(seq) or {}
+        return next((x for x in r.get("methodOperationStep") or []
+                     if (sid is not None and x.get("id") == sid) or (name is not None and x.get("name") == name)), None)
+
+    def _write_floor(self, make_method_id: str, view: Any, tool_ids: dict[str, str | None],
+                     prev: dict[int, dict]) -> None:
+        """Setup sheet, tool lines and steps (with the setup picture) on each operation. Only what
+        differs is written; tool lines and steps that are not ours are left alone."""
+        rows = self._op_rows(make_method_id)
+        for seq, vo in sorted(view.ops.items()):
+            row = rows.get(seq)
+            if row is None:
+                raise CarbonVerifyError(f"op {seq} missing after writing the operations")
+            op_id = row["id"]
+            if doc_text(row.get("workInstruction")) != vo.text:
+                self.call("items/setMethodOperationWorkInstruction", SetWorkInstructionArgs(id=op_id, text=vo.markdown))
+            self._write_tools(make_method_id, seq, row, vo, tool_ids, prev.get(seq) or {})
+            self._write_steps(make_method_id, seq, row, vo, prev.get(seq) or {})
+
+    def _write_tools(self, mm: str, seq: int, row: dict, vo: Any, tool_ids: dict[str, str | None],
+                     prev: dict) -> None:
+        op_id = row["id"]
+        want: list[str] = []
+        for r in vo.tools.values():
+            tid = tool_ids.get(r) if r else None
+            if tid and tid not in want:
+                want.append(tid)
+        ours_before = {v[1] for v in (prev.get("tools") or {}).values() if isinstance(v, list) and len(v) > 1}
+        kept: set[str] = set()
+        for t in sorted(row.get("methodOperationTool") or [], key=lambda t: str(t.get("id"))):
+            tid = t.get("toolId")
+            if tid in want and tid not in kept:
+                kept.add(tid)
+                if parse_num(t.get("quantity")) != 1:
+                    self.call("items/updateMethodOperationTool", UpdateMethodOperationToolArgs(
+                        id=t["id"], operationId=op_id, toolId=tid, quantity=1))
+            elif tid in want or tid in ours_before:
+                self._delete_quiet("items/deleteMethodOperationTool", t["id"])
+        for tid in want:
+            if tid in kept:
+                continue
+
+            def lookup(tid=tid) -> str | None:
+                r = self._op_rows(mm).get(seq) or {}
+                return next((t["id"] for t in r.get("methodOperationTool") or [] if t.get("toolId") == tid), None)
+
+            self._create_child(f"tool {tid} on op {seq}", lookup, lambda tid=tid: (self.call(
+                "items/createMethodOperationTool",
+                MethodOperationToolArgs(operationId=op_id, toolId=tid, quantity=1)) or {}).get("id"))
+
+    def _write_steps(self, mm: str, seq: int, row: dict, vo: Any, prev: dict) -> None:
+        op_id = row["id"]
+        names = {st.name for st in vo.steps}
+        ours = names | set(prev.get("steps") or [])
+        by_name: dict[str, dict] = {}
+        for st in sorted(row.get("methodOperationStep") or [], key=lambda x: str(x.get("id"))):
+            n = st.get("name")
+            if n in names and n not in by_name:
+                by_name[n] = st
+            elif n in ours:
+                self._delete_quiet("items/deleteMethodOperationStep", st["id"])
+        for st in vo.steps:
+            have = by_name.get(st.name)
+            fields = dict(operationId=op_id, name=st.name, description=paragraph_doc(st.description),
+                          type=st.type, minValue=st.min, maxValue=st.max, sortOrder=float(st.sort))
+            slides: list[dict] = []
+            if have is None:
+                sid = self._create_child(
+                    f"step {st.name!r} on op {seq}",
+                    lambda name=st.name: (self._step_row(mm, seq, name=name) or {}).get("id"),
+                    lambda f=fields: (self.call("items/createMethodOperationStep",
+                                                MethodOperationStepArgs(**f)) or {}).get("id"))
+            else:
+                sid = have["id"]
+                same = (have.get("type") == st.type and _close(parse_num(have.get("minValue")), st.min)
+                        and _close(parse_num(have.get("maxValue")), st.max)
+                        and doc_text(have.get("description")) == " ".join(st.description.split())
+                        and _close(parse_num(have.get("sortOrder")), float(st.sort)))
+                if not same:
+                    self.call("items/updateMethodOperationStep", UpdateMethodOperationStepArgs(**{**fields, "id": sid}))
+                slides = list(have.get("methodOperationStepSlide") or [])
+            keep = None
+            for sl in sorted(slides, key=lambda x: str(x.get("id"))):
+                if st.image and keep is None and str(sl.get("imagePath") or "").split("/")[-1] == st.image:
+                    keep = sl
+                else:
+                    self._delete_quiet("items/deleteMethodOperationStepSlide", sl["id"])
+            if not st.image:
+                continue
+            if keep is None:
+                def look_slide(sid=sid) -> str | None:
+                    s_ = self._step_row(mm, seq, sid=sid) or {}
+                    return next((x["id"] for x in s_.get("methodOperationStepSlide") or []), None)
+
+                self._create_child(f"picture on step {st.name!r}", look_slide, lambda sid=sid, st=st: (self.call(
+                    "items/createMethodOperationStepSlide", StepSlideArgs(
+                        stepId=sid, imagePath=self._image_path(st.image), caption=st.caption or "",
+                        sortOrder=1.0, size="large")) or {}).get("id"))
+            elif (keep.get("caption") or "") != (st.caption or ""):
+                self.call("items/updateMethodOperationStepSlide", UpdateStepSlideArgs(
+                    id=keep["id"], stepId=sid, imagePath=keep["imagePath"], caption=st.caption or "",
+                    sortOrder=1.0, size="large"))
+
+    def _delete_quiet(self, op: str, rid: str) -> None:
+        try:
+            self.call(op, IdArgs(id=rid))
+        except CarbonApiError as e:
+            if e.status != 404:
+                raise
 
     # ------------------------------------------------------------ stock line
 
@@ -1405,11 +1674,11 @@ class HttpBackend(CarbonBackend):
                 self.warnings.append(msg)
         return gid
 
-    def _feature_fields(self, c: Characteristic) -> dict[str, Any]:
+    def _feature_fields(self, c: Characteristic, labels: dict[str, str] | None = None) -> dict[str, Any]:
         return {
-            "label": c.id, "pageNumber": 1, "description": c.description,
+            "label": (labels or {}).get(c.id, c.id), "pageNumber": 1, "description": feature_description(c),
             "nominalValue": fmt_num(c.nominal), "tolerancePlus": fmt_num(c.plus),
-            "toleranceMinus": fmt_num(c.minus), "unit": c.unit, "type": "Measurement",
+            "toleranceMinus": fmt_num(c.minus), "unit": c.unit, "type": feature_type(c),
             "gaugeTypeId": self._gauge_type_id(c.gauge),
             **sampling_to_carbon(c.sampling),
         }
@@ -1441,7 +1710,12 @@ class HttpBackend(CarbonBackend):
         if len(set(ids)) != len(ids):
             raise CarbonConfigError(f"duplicate characteristic ids: {ids}")
         plan_id = self._draft_plan(item_id)
-        wanted = {c.id: self._feature_fields(c) for c in chars}
+        # labelled with the drawing's balloon numbers (the draft from the release context)
+        labels = char_labels(self._draft) if self._draft is not None else {}
+        wanted = {(f := self._feature_fields(c, labels))["label"]: f for c in chars}
+        if len(wanted) != len(chars):
+            raise CarbonConfigError(f"characteristic labels are not unique: {sorted(wanted)}")
+        client = {self._feature_fields(c, labels)["label"]: c.id for c in chars}
         last: Exception | None = None
         for _ in range(self.ambiguity_rounds):
             rows = _rows(self.call("quality/getInspectionFeatures",
@@ -1460,7 +1734,7 @@ class HttpBackend(CarbonBackend):
                     update.append(FeatureUpdate(id=r["id"], **wanted[label]))
             for cid, f in wanted.items():
                 if cid not in seen:
-                    create.append(FeatureCreate(id=self.feature_client_id(plan_id, cid), **f))
+                    create.append(FeatureCreate(id=self.feature_client_id(plan_id, client[cid]), **f))
             if not (create or update or delete):
                 return plan_id
             try:
@@ -1492,6 +1766,7 @@ class HttpBackend(CarbonBackend):
             "plus": parse_num(row.get("tolerancePlus")),
             "minus": parse_num(row.get("toleranceMinus")),
             "unit": row.get("unit"),
+            "type": row.get("type"),
             "gauge_type_id": row.get("gaugeTypeId"),
             "sampling": {k: row.get(k) for k in (
                 "samplingPlanType", "samplingSampleSize", "samplingPercentage", "samplingAql",
@@ -1541,6 +1816,8 @@ class HttpBackend(CarbonBackend):
         then PUT the bytes there. A file whose MD5 equals the stored ETag is not sent again.
         Returns {file name: size} of what should be there."""
         files = document_names(draft)
+        self._floor_item_id = item_id
+        files.update(floor_mod.floor_files(draft, self._shop, self.mapping))
         if not files:
             self.warnings.append("documents: no drawing or STEP file on this machine to attach")
             return {}
@@ -1554,6 +1831,8 @@ class HttpBackend(CarbonBackend):
                 continue
             signed = self.call("items/createItemDocumentUploadUrl", ItemDocumentArgs(itemId=item_id, name=name))
             url = (signed or {}).get("signedUrl") if isinstance(signed, dict) else None
+            if isinstance(signed, dict) and signed.get("path"):
+                self._file_paths[name] = signed["path"]
             if not url:
                 raise CarbonApiError("items/createItemDocumentUploadUrl", None, f"no signedUrl for {name}")
             self._upload(name, url, data)

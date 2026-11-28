@@ -336,6 +336,33 @@ def carbon_work_centers(backend) -> list[dict] | None:
     return None
 
 
+def carbon_tools(backend) -> set[str] | None:
+    """Readable ids (with and without revision) of the active Tool items Carbon has, or None
+    when the backend cannot list them."""
+    call = getattr(backend, "call", None)
+    if callable(call):  # HttpBackend
+        from mfgr.carbon.http_backend import GetToolsArgs, _rows
+
+        out: set[str] = set()
+        offset, page = 0, 100
+        while True:
+            got = _rows(call("items/getTools", GetToolsArgs(limit=page, offset=offset)))
+            out |= {str(r[k]) for r in got if r.get("active") is not False
+                    for k in ("readableIdWithRevision", "readableId") if r.get(k)}
+            if len(got) < page:
+                return out
+            offset += page
+    q = getattr(backend, "_q", None)
+    company = getattr(backend, "company_id", None)
+    if callable(q) and company:  # DbBackend
+        rows = q('SELECT i."readableId", i."readableIdWithRevision" FROM "item" i '
+                 'WHERE i."companyId" = %s AND i."type" = \'Tool\' AND i."active" '
+                 'AND EXISTS (SELECT 1 FROM "tool" t WHERE t."id" = i."readableId" AND t."companyId" = i."companyId")',
+                 (company,))
+        return {str(r[k]) for r in rows for k in ("readableIdWithRevision", "readableId") if r.get(k)}
+    return None
+
+
 def _close(backend) -> None:
     fn = getattr(backend, "close", None)
     if callable(fn):
@@ -370,9 +397,11 @@ def run_connection_test(svc) -> dict:
 
 
 def check_mapping(svc) -> dict:
-    """Shop work centers and materials with the Carbon record each maps to (from the mapping
-    file), and whether Carbon lists that work center (when it can be reached)."""
-    from mfgr.carbon.mapping import load_mapping
+    """Shop work centers, materials and cutting tools with the Carbon record each maps to (the
+    shop file's Carbon ids over the mapping file's), and whether Carbon has that work center
+    and tool item (when it can be reached)."""
+    from mfgr.carbon.floor import parse_tool, tool_name
+    from mfgr.carbon.mapping import load_mapping, with_shop
 
     cfg = svc.carbon
     out: dict[str, Any] = {"at": now(), "backend": cfg.backend, "mapping": _mapping_state()}
@@ -380,13 +409,15 @@ def check_mapping(svc) -> dict:
         mapping = load_mapping()
     except Exception as e:  # noqa: BLE001
         return {**out, "ok": False, "error": f"mapping file unreadable: {type(e).__name__}: {e}",
-                "work_centers": [], "materials": []}
+                "work_centers": [], "materials": [], "tools": []}
     try:
         shop = svc.stages.shop()
     except Exception as e:  # noqa: BLE001
         return {**out, "ok": False, "error": f"no shop config: {type(e).__name__}: {e}",
-                "work_centers": [], "materials": []}
+                "work_centers": [], "materials": [], "tools": []}
+    mapping = with_shop(mapping, shop)
     carbon_ids: set[str] | None = None
+    carbon_tool_ids: set[str] | None = None
     carbon_note = None
     if cfg.backend != "mock":
         backend = None
@@ -394,6 +425,7 @@ def check_mapping(svc) -> dict:
             backend = svc.backend_factory(cfg)
             wcs = carbon_work_centers(backend)
             carbon_ids = None if wcs is None else {str(w["id"]) for w in wcs}
+            carbon_tool_ids = carbon_tools(backend)
         except Exception as e:  # noqa: BLE001
             carbon_note = _redact(f"Carbon not reached: {type(e).__name__}: {e}", cfg)[:300]
         finally:
@@ -416,10 +448,26 @@ def check_mapping(svc) -> dict:
                         "process_id": wc.process_id, "carbon_process_id": mapping.processes.get(wc.process_id)})
     mats_out = [{"code": m.code, "name": m.name, "carbon_id": mapping.materials.get(m.code),
                  "mapped": m.code in mapping.materials} for m in shop.materials]
+
+    def tool_row(tid: str, name: str, kind: str, dia, via: str) -> dict:
+        cid = mapping.tools.get(tid)
+        return {"id": tid, "name": name, "kind": kind, "diameter_mm": dia, "carbon_item": cid,
+                "mapped": cid is not None, "mapped_by": via,
+                "in_carbon": None if cid is None or carbon_tool_ids is None else cid in carbon_tool_ids}
+
+    tools_out = [tool_row(t.id, t.name or tool_name(f"{t.kind}_{t.diameter_mm:g}" if t.diameter_mm else t.kind),
+                          t.kind, t.diameter_mm, "shop") for t in shop.tools]
+    shop_ids = {t.id for t in shop.tools}
+    for key in sorted(k for k in mapping.tools if k not in shop_ids):  # routing tool keys in the mapping file
+        kind, dia = parse_tool(key)
+        tools_out.append(tool_row(key, tool_name(key), kind, dia, "mapping file"))
     return {**out, "ok": True, "shop": shop.name, "carbon_checked": carbon_ids is not None, "carbon_note": carbon_note,
+            "tools_checked": carbon_tool_ids is not None,
             "create_missing": mapping.create_missing, "work_centers": wcs_out, "materials": mats_out,
+            "tools": tools_out,
             "unmapped": {"work_centers": [w["id"] for w in wcs_out if not w["mapped"]],
-                         "materials": [m["code"] for m in mats_out if not m["mapped"]]}}
+                         "materials": [m["code"] for m in mats_out if not m["mapped"]],
+                         "tools": [t["id"] for t in tools_out if not t["mapped"]]}}
 
 
 # ---------------------------------------------------------------- people

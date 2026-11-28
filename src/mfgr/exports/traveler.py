@@ -67,7 +67,7 @@ def control_text(d: Draft, printed: PrintInfo | None = None, content_sha256: str
 
 def write_traveler(d: Draft, path: str | Path, shop: ShopConfig | None = None, units: U.Units = "mm",
                    page: str = "letter", content_sha256: str | None = None,
-                   printed: PrintInfo | None = None) -> Path:
+                   printed: PrintInfo | None = None, invariant: bool = False) -> Path:
     from reportlab.graphics.barcode import code128
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape, letter
@@ -100,7 +100,8 @@ def write_traveler(d: Draft, path: str | Path, shop: ShopConfig | None = None, u
 
     doc = SimpleDocTemplate(str(p), pagesize=size, leftMargin=12 * mm, rightMargin=12 * mm,
                             topMargin=10 * mm, bottomMargin=12 * mm,
-                            title=f"Traveler {d.part.part_number} rev {d.part.revision}")
+                            title=f"Traveler {d.part.part_number} rev {d.part.revision}",
+                            invariant=1 if invariant else None)  # invariant: no creation date or random id
     g = d.geometry
     stock = " x ".join(U.length(x, units) for x in g.stock_size_mm) + f" {units} {g.stock.value.replace('_', ' ')}"
     qty = "-" if d.part.quantity is None else str(d.part.quantity)

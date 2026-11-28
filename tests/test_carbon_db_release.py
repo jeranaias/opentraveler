@@ -233,10 +233,13 @@ def counts(b, item_id: str) -> dict[str, int]:
             "stock_lines": q('SELECT count(*) AS n FROM "methodMaterial" x JOIN "makeMethod" m '
                              "ON m.\"id\" = x.\"makeMethodId\" WHERE m.\"itemId\" = %s "
                              "AND (x.\"customFields\"->'mfgr'->>'stock') = 'true'", (item_id,))[0]["n"],
+            # this module's test shop (other test modules tag their own work centers T-*)
             "work_centers": q('SELECT count(*) AS n FROM "workCenter" WHERE "companyId" = %s '
-                              "AND \"customFields\"->'mfgr'->>'id' LIKE 'T-%%'", (b.company_id,))[0]["n"],
+                              "AND \"customFields\"->'mfgr'->>'id' = ANY(%s)",
+                              (b.company_id, [w.id for w in SHOP.work_centers]))[0]["n"],
             "processes": q('SELECT count(*) AS n FROM "process" WHERE "companyId" = %s '
-                           "AND \"customFields\"->'mfgr'->>'id' LIKE 'T-P-%%'", (b.company_id,))[0]["n"],
+                           "AND \"customFields\"->'mfgr'->>'id' = ANY(%s)",
+                           (b.company_id, sorted({w.process_id for w in SHOP.work_centers})))[0]["n"],
         }
 
 
@@ -528,8 +531,13 @@ def test_unmapped_stock_and_outside_processing_are_flagged_not_invented(backend)
 
 
 def _not_drawing(flags: list[str]) -> list[str]:
-    """The flags other than the drawing one (these fixture drawings have no sheet to review)."""
-    return [f for f in flags if not f.startswith("drawing:")]
+    """The flags other than the drawing one and the shop-floor ones these fixtures raise: their
+    drawings have no sheet to review (so no AS9102 forms) and no balloons, and their hand-built
+    routings were never planned (tools from the features only). tests/test_carbon_floor.py
+    covers those flags on a drafted part."""
+    from mfgr.carbon.floor import BALLOON_FLAG, FAI_FLAG, TOOLS_FLAG
+
+    return [f for f in flags if not f.startswith(("drawing:", BALLOON_FLAG, FAI_FLAG, TOOLS_FLAG))]
 
 
 def test_documents_attach_to_the_item(backend, tmp_path, monkeypatch):
@@ -548,6 +556,9 @@ def test_documents_attach_to_the_item(backend, tmp_path, monkeypatch):
     assert r.ok, (r.error, r.readback_diff)
     docs = backend.read_back(r.carbon_item_id)["documents"]
     pn = d.part.part_number
-    assert docs == {f"{pn}_revA_drawing.pdf": pdf.stat().st_size, f"{pn}_revA_model.step": step.stat().st_size}
+    assert {k: v for k, v in docs.items() if k.endswith((".pdf", ".step")) and "_traveler" not in k} ==         {f"{pn}_revA_drawing.pdf": pdf.stat().st_size, f"{pn}_revA_model.step": step.stat().st_size}
+    # the traveler goes on approval, the AS9102 forms with the reviewed drawing they number
+    assert docs[f"{pn}_revA_traveler.pdf"] > 0 and docs[f"{pn}_revA_AS9102.xlsx"] > 0
+    assert len(docs) == 4
     r2 = _release(d, backend)
     assert r2.ok and r2.carbon_make_method_id == r.carbon_make_method_id

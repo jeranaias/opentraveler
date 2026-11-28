@@ -228,6 +228,23 @@ class WorkholdingRule(BaseModel):
     max_part_mm: float | None = None  # None: any size
 
 
+ToolKind = Literal["spot", "drill", "tap", "cbore", "em", "rough_em", "finish_em", "face_mill", "chamfer_mill",
+                   "ball_em", "turn_rough", "turn_finish"]
+
+
+class ShopTool(BaseModel):
+    """A cutting tool the shop keeps, and the Carbon tool item it stands for. The routing
+    names the tools an operation needs by kind and size (``mfgr.routing.physics``); a need
+    matches a row of the same kind whose diameter agrees (kinds without a size match a row
+    with no diameter)."""
+
+    id: str
+    name: str = ""
+    kind: ToolKind
+    diameter_mm: float | None = None
+    carbon_item: str | None = None  # readable id of the Carbon item of type Tool
+
+
 class ToleranceStep(BaseModel):
     up_to_mm: float | None  # None: and above
     plus_minus: float
@@ -277,6 +294,7 @@ class ShopConfig(BaseModel):
     drafting: DraftingProfile | None = None
     review_rules: list[ReviewRule] = Field(default_factory=list)
     workholding: list[WorkholdingRule] = Field(default_factory=list)  # the shop's fixture defaults
+    tools: list[ShopTool] = Field(default_factory=list)  # cutting tools mapped to Carbon tool items
 
 
 # ---------- drafts ----------

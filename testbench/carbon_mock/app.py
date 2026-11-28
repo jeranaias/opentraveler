@@ -177,6 +177,69 @@ SPEC: dict[str, dict] = {
     }, ("name", "description", "defaultStandardFactor", "laborRate", "locationId", "machineRate", "overheadRate")),
 }
 
+_DOC = {"anyOf": [_s(), _obj({"type": _e(["doc"]), "content": {"type": "array"}}, ("type",))]}
+_STEP = {"operationId": _s(), "name": _s(), "description": _DOC, "type": _e(STEP_TYPES), "unitOfMeasureCode": _s(),
+         "minValue": _null(_n()), "maxValue": _null(_n()), "listValues": {"type": "array", "items": _s()},
+         "sortOrder": _n(), "id": _s(), "updatedAt": _s()}
+_SLIDE = {"stepId": _s(), "imagePath": _s(), "modelUploadId": _s(), "caption": _s(), "sortOrder": _n(),
+          "size": _e(["large", "medium", "small"]), "annotations": {"type": ["array", "null"]}, "id": _s(),
+          "updatedAt": _s()}
+_OP_TOOL = {"operationId": _s(), "toolId": _s(), "quantity": _n(), "id": _s(), "updatedAt": _s()}
+SPEC.update({
+    "items/setMethodOperationWorkInstruction": _obj({"id": _s(), "text": _s()}, ("id", "text"), additional=False),
+    "items/getTools": _obj({"limit": _n(), "offset": _n(), "search": _null(_s()), "supplierId": _null(_s()),
+                            "filters": {"type": "array"}, "sorts": {"type": "array"}}),
+    "items/getTool": _obj({"itemId": _s()}, ("itemId",)),
+    "items/createMethodOperationTool": _obj(_OP_TOOL, ("operationId", "toolId", "quantity")),
+    "items/updateMethodOperationTool": _obj(_OP_TOOL, ("operationId", "toolId", "quantity", "id")),
+    "items/deleteMethodOperationTool": _obj({"id": _s()}, ("id",)),
+    "items/createMethodOperationStep": _obj(_STEP, ("operationId", "name", "description", "type")),
+    "items/updateMethodOperationStep": _obj(_STEP, ("operationId", "name", "description", "type", "id")),
+    "items/deleteMethodOperationStep": _obj({"id": _s()}, ("id",)),
+    "items/createMethodOperationStepSlide": _obj(_SLIDE, ("stepId",)),
+    "items/updateMethodOperationStepSlide": _obj(_SLIDE, ("stepId",)),
+    "items/deleteMethodOperationStepSlide": _obj({"id": _s()}, ("id",)),
+})
+
+
+def markdown_doc(text: str) -> dict:
+    """Markdown (headings, bullets, paragraphs, backslash escapes) as rich-text JSON: the
+    conversion Carbon makes when a work instruction is set over the API."""
+    def inline(t: str) -> list[dict]:
+        t = re.sub(r"\\(.)", r"\1", t)
+        return [{"type": "text", "text": t}] if t else []
+
+    content: list[dict] = []
+    para: list[str] = []
+
+    def flush() -> None:
+        if para:
+            content.append({"type": "paragraph", "content": inline(" ".join(para))})
+            para.clear()
+
+    for line in text.splitlines():
+        if not line.strip():
+            flush()
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*)$", line)
+        if m:
+            flush()
+            content.append({"type": "heading", "attrs": {"level": len(m.group(1))}, "content": inline(m.group(2))})
+            continue
+        m = re.match(r"^[-*]\s+(.*)$", line)
+        if m:
+            flush()
+            item = {"type": "listItem", "content": [{"type": "paragraph", "content": inline(m.group(1))}]}
+            if content and content[-1]["type"] == "bulletList" and not para:
+                content[-1]["content"].append(item)
+            else:
+                content.append({"type": "bulletList", "content": [item]})
+            continue
+        para.append(line.strip())
+    flush()
+    return {"type": "doc", "content": content} if content else {}
+
+
 PAGED = {"items/getParts", "items/getMaterials", "items/getMethodMaterialsByMakeMethod", "items/getItemFiles",
          "purchasing/getSupplierProcessesByProcess"}
 
@@ -411,6 +474,9 @@ class Company:
         self.gauge_types: dict[str, dict] = {}
         self.materials: dict[str, dict] = {}  # methodMaterial lines
         self.supplier_processes: dict[str, dict] = {}
+        self.op_tools: dict[str, dict] = {}  # methodOperationTool
+        self.op_steps: dict[str, dict] = {}  # methodOperationStep
+        self.step_slides: dict[str, dict] = {}  # methodOperationStepSlide
         self.files: dict[str, dict] = {}  # storage key "<cid>/parts/<itemId>/<name>" -> {data, eTag, ...}
         self.upload_tokens: dict[str, str] = {}  # token -> storage key
         self.blobs: dict[str, bytes] = {}  # storage key -> bytes
@@ -474,6 +540,18 @@ class CarbonState:
                                                                "defaultMethodType": "Pull from Inventory",
                                                                "itemTrackingType": "Inventory"})
             item["type"] = "Material"
+            return item["id"]
+
+    def seed_tool(self, cid: str, readable_id: str, active: bool = True) -> str:
+        """A Tool item (a cutting tool the shop keeps), as a customer's Carbon would have it."""
+        co = self.company(cid)
+        with self.lock:
+            item = self._new_item(co, readable_id, "", {"name": readable_id, "unitOfMeasureCode": "EA",
+                                                        "replenishmentSystem": "Buy",
+                                                        "defaultMethodType": "Pull from Inventory",
+                                                        "itemTrackingType": "Inventory"})
+            item["type"] = "Tool"
+            item["active"] = active
             return item["id"]
 
     def seed_supplier_process(self, cid: str, process_id: str, lead_time: float = 0.0,
@@ -552,9 +630,22 @@ class CarbonState:
         for op in sorted((o for o in co.ops.values() if o["makeMethodId"] == src_mm), key=lambda o: o["_seq"]):
             nid = self._id("mop")
             co.ops[nid] = {**copy.deepcopy(op), "id": nid, "makeMethodId": dst_mm, "_seq": next(self._seq)}
+            self._copy_children(co, op["id"], nid)
         for m in sorted((m for m in co.materials.values() if m["makeMethodId"] == src_mm), key=lambda m: m["_seq"]):
             nid = self._id("mmat")
             co.materials[nid] = {**copy.deepcopy(m), "id": nid, "makeMethodId": dst_mm, "_seq": next(self._seq)}
+
+    def _copy_children(self, co: Company, src_op: str, dst_op: str) -> None:
+        """Tools, steps and slides go with an operation into a new version (get-method)."""
+        for t in [t for t in co.op_tools.values() if t["operationId"] == src_op]:
+            nid = self._id("mot")
+            co.op_tools[nid] = {**copy.deepcopy(t), "id": nid, "operationId": dst_op, "_seq": next(self._seq)}
+        for st in [x for x in co.op_steps.values() if x["operationId"] == src_op]:
+            nid = self._id("mos")
+            co.op_steps[nid] = {**copy.deepcopy(st), "id": nid, "operationId": dst_op, "_seq": next(self._seq)}
+            for sl in [x for x in co.step_slides.values() if x["stepId"] == st["id"]]:
+                sid = self._id("slide")
+                co.step_slides[sid] = {**copy.deepcopy(sl), "id": sid, "stepId": nid, "_seq": next(self._seq)}
 
     def op_items_createPart(self, co: Company, a: dict) -> dict:
         pn = a["id"]
@@ -736,9 +827,137 @@ class CarbonState:
         mm["status"] = "Active"
         return {"id": mm["id"]}
 
+    def _op_out(self, co: Company, o: dict) -> dict:
+        row = self._pub(o)
+        row.setdefault("workInstruction", {})
+        row["methodOperationTool"] = [self._pub(t) for t in sorted(co.op_tools.values(), key=lambda t: t["_seq"])
+                                      if t["operationId"] == o["id"]]
+        row["methodOperationParameter"] = []
+        row["methodOperationStep"] = [
+            {**self._pub(st), "methodOperationStepSlide": [
+                self._pub(sl) for sl in sorted(co.step_slides.values(), key=lambda x: x["_seq"]) if sl["stepId"] == st["id"]]}
+            for st in sorted(co.op_steps.values(), key=lambda x: (x.get("sortOrder") or 0, x["_seq"]))
+            if st["operationId"] == o["id"]]
+        return row
+
     def op_items_getMethodOperationsByMakeMethodId(self, co: Company, a: dict) -> list:
-        return [self._pub(o) for o in sorted(co.ops.values(), key=lambda o: (o["order"], o["_seq"]))
+        return [self._op_out(co, o) for o in sorted(co.ops.values(), key=lambda o: (o["order"], o["_seq"]))
                 if o["makeMethodId"] == a["makeMethodId"]]
+
+    def _draft_op(self, co: Company, op_id: str) -> dict:
+        op = co.ops.get(op_id)
+        if op is None:
+            raise ApiRefusal(404, "Method operation not found")
+        if co.methods[op["makeMethodId"]]["status"] != "Draft":
+            raise ApiRefusal(422, "Only a Draft make method can be edited")
+        return op
+
+    def op_items_setMethodOperationWorkInstruction(self, co: Company, a: dict) -> dict:
+        op = self._draft_op(co, a["id"])
+        op["workInstruction"] = markdown_doc(a["text"]) if a["text"].strip() else {}
+        return {"id": op["id"]}
+
+    def op_items_getTools(self, co: Company, a: dict) -> dict:
+        s = (a.get("search") or "").casefold()
+        tools = sorted((i for i in co.items.values() if i["type"] == "Tool"
+                        and s in i["readableIdWithRevision"].casefold()), key=lambda i: i["_seq"])
+        rows = [{k: i.get(k) for k in ("id", "readableId", "readableIdWithRevision", "revision", "name", "active")}
+                | {"itemId": i["id"]} for i in tools]
+        off = int(a.get("offset") or 0)
+        lim = a.get("limit")
+        return {"results": rows[off:] if lim is None else rows[off:off + int(lim)], "count": len(rows)}
+
+    def op_items_getTool(self, co: Company, a: dict) -> dict:
+        item = co.items.get(a["itemId"])
+        if item is None or item["type"] != "Tool":
+            raise ApiRefusal(404, "Tool not found")
+        return self._pub(item)
+
+    def _check_tool(self, co: Company, a: dict) -> None:
+        self._draft_op(co, a["operationId"])
+        item = co.items.get(a["toolId"])
+        if item is None or item["type"] != "Tool":
+            raise ApiRefusal(422, f"Tool {a['toolId']} does not exist")
+        if float(a["quantity"]) != int(float(a["quantity"])) or float(a["quantity"]) < 1:
+            raise ApiRefusal(400, "quantity is a whole number of tools")
+
+    def op_items_createMethodOperationTool(self, co: Company, a: dict) -> dict:
+        self._check_tool(co, a)
+        tid = a.get("id") or self._id("mot")
+        old = co.op_tools.get(tid)
+        co.op_tools[tid] = {"id": tid, "operationId": a["operationId"], "toolId": a["toolId"],
+                            "quantity": int(float(a["quantity"])), "_seq": old["_seq"] if old else next(self._seq)}
+        return {"id": tid}
+
+    def op_items_updateMethodOperationTool(self, co: Company, a: dict) -> dict:
+        if a["id"] not in co.op_tools:
+            raise ApiRefusal(404, "Method operation tool not found")
+        return self.op_items_createMethodOperationTool(co, a)
+
+    def op_items_deleteMethodOperationTool(self, co: Company, a: dict) -> dict:
+        t = co.op_tools.get(a["id"])
+        if t is None:
+            raise ApiRefusal(404, "Method operation tool not found")
+        self._draft_op(co, t["operationId"])
+        del co.op_tools[a["id"]]
+        return {"results": [{"id": a["id"]}], "count": 1}
+
+    def op_items_createMethodOperationStep(self, co: Company, a: dict) -> dict:
+        self._draft_op(co, a["operationId"])
+        sid = a.get("id") or self._id("mos")
+        old = co.op_steps.get(sid)
+        desc = a["description"]
+        co.op_steps[sid] = {"id": sid, "operationId": a["operationId"], "name": a["name"], "type": a["type"],
+                            "description": desc if isinstance(desc, dict) else markdown_doc(desc),
+                            "minValue": a.get("minValue"), "maxValue": a.get("maxValue"),
+                            "unitOfMeasureCode": a.get("unitOfMeasureCode"), "listValues": a.get("listValues"),
+                            "sortOrder": a.get("sortOrder", 1), "required": False,
+                            "_seq": old["_seq"] if old else next(self._seq)}
+        return {"id": sid}
+
+    def op_items_updateMethodOperationStep(self, co: Company, a: dict) -> dict:
+        if a["id"] not in co.op_steps:
+            raise ApiRefusal(404, "Method operation step not found")
+        return self.op_items_createMethodOperationStep(co, a)
+
+    def op_items_deleteMethodOperationStep(self, co: Company, a: dict) -> dict:
+        st = co.op_steps.get(a["id"])
+        if st is None:
+            raise ApiRefusal(404, "Method operation step not found")
+        self._draft_op(co, st["operationId"])
+        del co.op_steps[a["id"]]
+        for k in [k for k, sl in co.step_slides.items() if sl["stepId"] == a["id"]]:
+            del co.step_slides[k]
+        return {"results": [{"id": a["id"]}], "count": 1}
+
+    def op_items_createMethodOperationStepSlide(self, co: Company, a: dict) -> dict:
+        st = co.op_steps.get(a["stepId"])
+        if st is None:
+            raise ApiRefusal(404, "Method operation step not found")
+        self._draft_op(co, st["operationId"])
+        if not a.get("imagePath") and not a.get("modelUploadId"):
+            raise ApiRefusal(400, "A slide needs an image or a model")
+        sid = a.get("id") or self._id("slide")
+        old = co.step_slides.get(sid)
+        co.step_slides[sid] = {"id": sid, "stepId": a["stepId"], "imagePath": a.get("imagePath"),
+                               "modelUploadId": a.get("modelUploadId"), "caption": a.get("caption"),
+                               "sortOrder": a.get("sortOrder", 1), "size": a.get("size", "medium"),
+                               "annotations": a.get("annotations") or [],
+                               "_seq": old["_seq"] if old else next(self._seq)}
+        return {"id": sid}
+
+    def op_items_updateMethodOperationStepSlide(self, co: Company, a: dict) -> dict:
+        if not a.get("id") or a["id"] not in co.step_slides:
+            raise ApiRefusal(404, "Method operation step slide not found")
+        return self.op_items_createMethodOperationStepSlide(co, a)
+
+    def op_items_deleteMethodOperationStepSlide(self, co: Company, a: dict) -> dict:
+        sl = co.step_slides.get(a["id"])
+        if sl is None:
+            raise ApiRefusal(404, "Method operation step slide not found")
+        self._draft_op(co, co.op_steps[sl["stepId"]]["operationId"])
+        del co.step_slides[a["id"]]
+        return {"results": [{"id": a["id"]}], "count": 1}
 
     def _check_op(self, co: Company, a: dict) -> None:
         mm = co.methods.get(a["makeMethodId"])
@@ -778,6 +997,8 @@ class CarbonState:
                 row[k] = old.get(k) if old is not None else (None if k == "operationSupplierProcessId" else 0)
         row["id"] = oid
         row["_seq"] = seq if seq is not None else next(self._seq)
+        prior = old if old is not None else co.ops.get(oid)
+        row["workInstruction"] = (prior or {}).get("workInstruction", {})
         co.ops[oid] = row
         return row
 
@@ -811,6 +1032,12 @@ class CarbonState:
         if co.methods[old["makeMethodId"]]["status"] != "Draft":
             raise ApiRefusal(422, "Only a Draft make method can be edited")
         del co.ops[a["id"]]
+        for t in [k for k, v in co.op_tools.items() if v["operationId"] == a["id"]]:
+            del co.op_tools[t]
+        for st in [k for k, v in co.op_steps.items() if v["operationId"] == a["id"]]:
+            del co.op_steps[st]
+            for sl in [k for k, v in co.step_slides.items() if v["stepId"] == st]:
+                del co.step_slides[sl]
         return {"id": a["id"]}
 
     # -------------------------------------------------------------- quality

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pytest  # noqa: E402
 
 from mfgr.carbon import mapping as carbon_mapping  # noqa: E402
+from mfgr.carbon.floor import BALLOON_FLAG, FAI_FLAG, TOOLS_FLAG  # noqa: E402
 from mfgr.carbon.mapping import DRAWING_FLAG, STOCK_FLAG, CarbonMapping, OutsideProcess, approval_record  # noqa: E402
 from mfgr.carbon.queue import ReleaseQueue, release_via_queue  # noqa: E402
 from mfgr.carbon.release import release  # noqa: E402
@@ -94,7 +95,11 @@ def test_stock_line_osp_terms_and_approval_record(srv, q):
                 osp["operationUnitCost"]) == (mapping.outside["wc_anod"].supplier_process_id, 7, 50, 4.5)
         rec = _ops(srv, mm["id"])[0]["customFields"]["mfgr"]["release"]
         # the fixture's drawing has no sheet on disk to review: held back, and flagged as such
-        assert rec["approval"] == approval_record(d) and [f[:len(DRAWING_FLAG)] for f in rec["flags"]] == [DRAWING_FLAG]
+        # the fixture's drawing has no balloons and no sheet (so no AS9102 forms), and its
+        # hand-built ops were never planned: those floor flags are covered in test_carbon_floor
+        floor = (BALLOON_FLAG, FAI_FLAG, TOOLS_FLAG)
+        assert rec["approval"] == approval_record(d)
+        assert [f[:len(DRAWING_FLAG)] for f in rec["flags"] if not f.startswith(floor)] == [DRAWING_FLAG]
         assert rec["mapping"]["material"] == "TB-AL6061-PLATE"
         assert not [w for w in r.warnings if w.startswith(STOCK_FLAG) or "outside processing" in w]
 
@@ -158,7 +163,7 @@ def test_unreviewed_drawing_is_not_attached_and_is_flagged(srv, q, tmp_path):
         assert r.ok, (r.error, r.readback_diff)
         co = srv.state.company(srv.company)
         names = sorted(k.rsplit("/", 1)[1] for k in co.files if f"/parts/{r.carbon_item_id}/" in k)
-        assert names == ["TP-2009_revA_model.step"] and be.uploads == 1
+        assert names == ["TP-2009_revA_model.step", "TP-2009_revA_traveler.pdf"] and be.uploads == 2
     held = [w for w in r.warnings if w.startswith(DRAWING_FLAG)]
     assert len(held) == 1 and "not attached" in held[0] and "has not passed review" in held[0]
 
@@ -177,7 +182,8 @@ def test_drawing_flag_must_match_the_review(srv, q, tmp_path, monkeypatch):
         monkeypatch.setattr(carbon_mapping, "drawing_review", lambda d: (True, "passed"))
         assert any("drawing passed review" in x for x in diff(d, rb, wc_map, shop()))
         r2 = release_via_queue(q, be, d, shop())  # so the next release makes a new version that attaches it
-        assert r2.ok and not q.latest_for_draft(d.id).unchanged and be.uploads == 3
+        # drawing PDF and DXF, and the AS9102 forms that number its balloons
+        assert r2.ok and not q.latest_for_draft(d.id).unchanged and be.uploads == 5
 
 
 def test_documents_attach_over_presigned_urls(srv, q, tmp_path, reviewed):
@@ -188,21 +194,23 @@ def test_documents_attach_over_presigned_urls(srv, q, tmp_path, reviewed):
         co = srv.state.company(srv.company)
         item = r.carbon_item_id
         names = sorted(k.rsplit("/", 1)[1] for k in co.files if f"/parts/{item}/" in k)
-        assert names == ["TP-2007_revA_drawing.dxf", "TP-2007_revA_drawing.pdf", "TP-2007_revA_model.step"]
+        assert names == ["TP-2007_revA_AS9102.xlsx", "TP-2007_revA_drawing.dxf", "TP-2007_revA_drawing.pdf",
+                         "TP-2007_revA_model.step", "TP-2007_revA_traveler.pdf"]
         key = f"{srv.company}/parts/{item}/TP-2007_revA_drawing.pdf"
         assert co.blobs[key] == b"%PDF-1.7 drawing"
         assert co.files[key]["metadata"]["eTag"] == f'"{hashlib.md5(b"%PDF-1.7 drawing").hexdigest()}"'
-        assert be.uploads == 3
+        assert be.uploads == 5
 
         # same files: nothing uploaded again, and nothing else written
         r2 = release_via_queue(q, be, d, shop())
-        assert r2.ok and be.uploads == 3 and q.latest_for_draft(d.id).unchanged
+        assert r2.ok and be.uploads == 5 and q.latest_for_draft(d.id).unchanged
 
         # a changed drawing goes up again (Carbon signs with upsert), the read-back sees its size
         d3 = _with_files(d, tmp_path / "files", pdf=b"%PDF-1.7 drawing, rev 2 of the sheet")
         r3 = release(d3, be, shop())
         assert r3.ok, (r3.error, r3.readback_diff)
-        assert be.uploads == 4 and co.blobs[key] == b"%PDF-1.7 drawing, rev 2 of the sheet"
+        # the sheet only: the draft names the same file, so the traveler and forms are unchanged
+        assert be.uploads == 6 and co.blobs[key] == b"%PDF-1.7 drawing, rev 2 of the sheet"
 
 
 def test_upload_never_sends_the_api_key(srv, tmp_path, reviewed):
@@ -211,7 +219,7 @@ def test_upload_never_sends_the_api_key(srv, tmp_path, reviewed):
     with fast_backend(srv, mapping=CarbonMapping()) as be:
         be._upload_http.event_hooks = {"request": [lambda req: seen.append(dict(req.headers))], "response": []}
         assert release(d, be, shop()).ok
-    assert len(seen) == 3
+    assert len(seen) == 5  # drawing PDF and DXF, model, traveler, AS9102 forms
     assert all("authorization" not in {k.lower() for k in h} for h in seen)
 
 

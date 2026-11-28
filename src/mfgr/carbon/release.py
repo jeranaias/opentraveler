@@ -102,7 +102,9 @@ def _extras_diff(draft: Draft, rb: dict, shop: ShopConfig | None,
 def diff(draft: Draft, readback: dict, wc_map: dict[str, str], shop: ShopConfig | None = None,
          documents: dict[str, int] | None = None, mapping: CarbonMapping | None = None) -> list[str]:
     """Differences between the draft and Carbon's read-back. Empty == identical."""
-    extras = _extras_diff(draft, readback, shop, documents, mapping)
+    from mfgr.carbon.floor import diff_floor
+
+    extras = _extras_diff(draft, readback, shop, documents, mapping) + diff_floor(draft, readback, shop, mapping)
     draft = at_carbon_precision(draft)
     out = diff_readback(draft, readback, wc_map) + extras
     seqs = [o.get("seq") for o in readback.get("operations") or []]

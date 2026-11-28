@@ -15,7 +15,7 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 let shop: ShopConfig = clone(SHOP_SEED);
 let ver = 1;
 const audit: ShopAuditRow[] = [];
-const KEY: Record<string, string> = { work_centers: "id", materials: "code", processes: "id", finishes: "id" };
+const KEY: Record<string, string> = { work_centers: "id", materials: "code", processes: "id", finishes: "id", tools: "id" };
 const version = () => `mock${String(ver).padStart(12, "0")}`;
 
 function get(s: ShopConfig, section: Section): unknown {
@@ -95,6 +95,13 @@ function problems(s: ShopConfig): Problem[] {
     if (!wcs.has(f.work_center_id)) out.push(P("finishes", f.id, "work_center_id", `work center '${f.work_center_id}' is not in the shop`));
     if (f.lead_days != null && !(f.lead_days >= 0)) out.push(P("finishes", f.id, "lead_days", "lead days must be >= 0"));
   }
+  const tools = s.tools ?? [];
+  dup("tools", "id", tools.map((t) => t.id));
+  for (const t of tools) {
+    if (t.diameter_mm != null && !(t.diameter_mm > 0)) out.push(P("tools", t.id, "diameter_mm", "diameter must be > 0 mm"));
+    if (["drill", "tap", "cbore", "em"].includes(t.kind) && t.diameter_mm == null)
+      out.push(P("tools", t.id, "diameter_mm", `a ${t.kind} needs its diameter (the planner picks it by size)`));
+  }
   if (s.drafting) {
     for (const name of ["linear", "edges", "angles"] as const) {
       const steps = s.drafting[name];
@@ -138,7 +145,7 @@ export const shopMock: ShopApi = {
       throw new ApiError(422, `422: ${message}`, { message, problems: blocking });
     }
     const out: SaveResult = { version: version(), changed: false, diff: {}, warnings: [], affected: [] };
-    for (const s of ["work_centers", "materials", "processes", "finishes", "drafting", "general"] as Section[]) {
+    for (const s of ["work_centers", "materials", "processes", "finishes", "tools", "drafting", "general"] as Section[]) {
       const d = diff(get(shop, s), get(next, s), KEY[s]);
       if (d.added.length || d.removed.length || Object.keys(d.changed).length) out.diff[s] = d;
     }

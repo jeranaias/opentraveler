@@ -79,6 +79,7 @@ class OpTimes:
     machine_min: float  # machine-run per part
     breakdown: dict[str, float] = field(default_factory=dict)
     features: dict[str, float] = field(default_factory=dict)
+    tools: list[str] = field(default_factory=list)  # tool keys (feature_tools) the op loads
 
     @property
     def run_min(self) -> float:
@@ -231,6 +232,47 @@ def _missing(f: Feature, names: list[str]) -> bool:
 # per-op models
 # ---------------------------------------------------------------------------
 
+def feature_tools(geo: PartGeometry, f: Feature, lathe: bool) -> set[str]:
+    """The tools a feature is cut with, as keys: ``spot``, ``drill_<dia .2f>``, ``tap_<dia .1f>``,
+    ``cbore_<dia .1f>``, ``em_<dia .1f>``, ``rough_em``, ``finish_em``, ``face_mill``,
+    ``chamfer_mill``, ``ball_em``, ``turn_rough``, ``turn_finish``. The same choices the time
+    model makes (hole sizes default as it does), so the tool list and the tool-change count agree."""
+    out: set[str] = set()
+    if f.kind in HOLE_KINDS:
+        d = _p(f, "diameter")
+        d = 6.0 if d is None else d
+        if d > INTERPOLATE_ABOVE_DIA and not lathe:
+            return {"rough_em", "finish_em"}
+        if not lathe:
+            out.add("spot")
+        drill_d = d
+        if f.kind == K.threaded_hole:
+            p = _p(f, "pitch", "thread_pitch")
+            drill_d = d - (p or metric_pitch(d))
+        out.add(f"drill_{drill_d:.2f}")
+        if f.kind == K.threaded_hole:
+            out.add(f"tap_{d:.1f}")
+        if f.kind == K.counterbore:
+            cdia = _p(f, "cbore_diameter", "counterbore_diameter", default=d * 1.6) or d * 1.6
+            out.add(f"cbore_{cdia:.1f}")
+    elif f.kind in (K.pocket, K.slot):
+        out.add(f"em_{pocket_tool_dia(f):.1f}")
+    elif f.kind == K.step:
+        out |= {"rough_em", "finish_em"}
+    elif f.kind == K.planar_face:
+        if not lathe:
+            out.add("face_mill")
+    elif f.kind == K.outer_profile:
+        out.add("finish_em")
+    elif f.kind == K.turned_diameter:
+        out |= {"turn_rough", "turn_finish"}
+    elif f.kind == K.chamfer:
+        out.add("chamfer_mill" if not lathe else "turn_finish")
+    elif f.kind == K.fillet:
+        out.add("ball_em" if not lathe else "turn_finish")
+    return out
+
+
 def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material, notes: list[str]) -> OpTimes:
     cd = cutting_data(mat)
     wcd = wc_data(op.wc)
@@ -247,6 +289,7 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
     fvol = 0.0
     for f in feats:
         add("positioning", POSITION_MIN)
+        tools |= feature_tools(geo, f, lathe)
         if f.kind in HOLE_KINDS:
             n_holes += 1
             d = _p(f, "diameter")
@@ -260,29 +303,24 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             if d > INTERPOLATE_ABOVE_DIA and not lathe:
                 vol = math.pi / 4 * d * d * depth
                 add("hole_interpolate", vol / (mrr * 0.6) + math.pi * d * depth / cd.finish_rate_mm2_min)
-                tools |= {"rough_em", "finish_em"}
             else:
                 if not lathe:
                     add("spot_drill", SPOT_DRILL_MIN)
-                    tools.add("spot")
                 drill_d = d
                 if f.kind == K.threaded_hole:
                     p = _p(f, "pitch", "thread_pitch")
                     drill_d = d - (p or metric_pitch(d))
                 add("drill", drill_min(cd, drill_d, depth))
-                tools.add(f"drill_{drill_d:.2f}")
                 if f.kind == K.threaded_hole:
                     n_threads += 1
                     tdepth = _p(f, "thread_depth", default=depth) or depth
                     add("tap", tap_min(cd, d, tdepth, _p(f, "pitch", "thread_pitch")))
-                    tools.add(f"tap_{d:.1f}")
                 if f.kind == K.counterbore:
                     cdia = _p(f, "cbore_diameter", "counterbore_diameter", default=d * 1.6) or d * 1.6
                     cdep = _p(f, "cbore_depth", "counterbore_depth", default=d * 0.6) or d * 0.6
                     if _missing(f, ["cbore_diameter", "counterbore_diameter"]):
                         notes.append(f"{f.id}: counterbore size missing; assumed 1.6D x 0.6D")
                     add("counterbore", drill_min(cd, cdia, cdep) * 0.8)
-                    tools.add(f"cbore_{cdia:.1f}")
         elif f.kind in (K.pocket, K.slot):
             n_pockets += 1
             L, W, D = (_p(f, "length"), _p(f, "width"), _p(f, "depth"))
@@ -312,7 +350,6 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             factor = 0.5 if f.kind == K.slot else 0.6  # power limit for big tools
             add(f.kind.value + "_rough", max(t_cut, vol / (mrr * factor)))
             add(f.kind.value + "_finish", per * D / (cd.finish_rate_mm2_min * min(dt / EM_REF_DIA, 1.0)))
-            tools.add(f"em_{dt:.1f}")
         elif f.kind == K.step and _p(f, "flat") and _p(f, "across_flats") and _p(f, "shaft_diameter") \
                 and _p(f, "length") and _p(f, "shaft_diameter") > _p(f, "across_flats"):
             # wrench flats on a shaft: each flat cuts a circular segment off the round,
@@ -324,7 +361,6 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             fvol += n_flats * seg * L
             add("flat_rough", n_flats * seg * L / (mrr * 0.8))
             add("flat_finish", n_flats * L * W / cd.finish_rate_mm2_min)
-            tools |= {"rough_em", "finish_em"}
         elif f.kind == K.step:
             L, W, D = (_p(f, "length"), _p(f, "width"), _p(f, "depth", "height"))
             if D is None and _p(f, "boss") and _p(f, "thickness") and axis_extent(geo, f) > _p(f, "thickness"):
@@ -338,7 +374,6 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             fvol += L * W * D
             add("step_rough", L * W * D / (mrr * 0.8))
             add("step_finish", (L * W + L * D) / cd.finish_rate_mm2_min)
-            tools |= {"rough_em", "finish_em"}
         elif f.kind == K.planar_face:
             area = _p(f, "area")
             if area is None:
@@ -353,7 +388,6 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
                 add("face", (d / 2) / (n * cd.f_turn_finish) + 0.1)
             else:
                 add("face_mill", area / face_mill_rate_mm2_min(cd))
-                tools.add("face_mill")
         elif f.kind == K.outer_profile:
             per = _p(f, "length", "perimeter")
             dep = _p(f, "depth", "height")
@@ -363,7 +397,6 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             vf = em_feed_mm_min(cd, EM_REF_DIA)
             passes = em_passes(EM_REF_DIA, dep)
             add("profile", (passes + 1) * per / vf + passes * PASS_RETRACT_MIN)  # rough passes + finish
-            tools.add("finish_em")
         elif f.kind == K.turned_diameter:
             d = _p(f, "diameter")
             if d is None:
@@ -372,19 +405,16 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             L = _p(f, "length") or axis_extent(geo, f)
             n = rpm(cd.vc_turn, d, MAX_RPM_LATHE)
             add("turn_finish", L / (n * cd.f_turn_finish) + L / (n * cd.f_turn_rough))  # semi + finish
-            tools |= {"turn_rough", "turn_finish"}
         elif f.kind == K.chamfer:
             L = _p(f, "length", default=None)
             if L is None:
                 d = _p(f, "diameter")
                 L = math.pi * d if d else 40.0
             add("chamfer", L / (1200.0 * max(cd.vc_mill / 400.0, 0.25)) + 0.05)
-            tools.add("chamfer_mill" if not lathe else "turn_finish")
         elif f.kind == K.fillet:
             r = _p(f, "radius", default=2.0) or 2.0
             L = _p(f, "length", default=40.0) or 40.0
             add("fillet", (math.pi / 2 * r * L) / (cd.finish_rate_mm2_min * 0.3) + 0.05)
-            tools.add("ball_em" if not lathe else "turn_finish")
 
     # bulk removal (stock to envelope) assigned to this op
     bulk = 0.0
@@ -424,7 +454,7 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
         "n_pockets": float(n_pockets), "n_tools": float(n_tools),
         "removed_cm3": (fvol + bulk) / 1000.0, "cycle_min": cycle,
         "tightest_half_band": min(tight) if tight else 1.0,
-    })
+    }, sorted(tools))
 
 
 def _all_feature_volume(geo: PartGeometry) -> float:

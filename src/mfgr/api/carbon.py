@@ -243,6 +243,11 @@ class InMemoryBackend(CarbonBackend):
     plans: dict[str, dict] = field(default_factory=dict)
     kinds: dict[str, str] = field(default_factory=dict)  # Carbon work-center id -> our kind
     calls: list[str] = field(default_factory=list)
+    draft: Draft | None = None  # the draft being released (release context)
+
+    def set_release_context(self, *, draft: Draft | None = None, **_: object) -> None:
+        if draft is not None:
+            self.draft = draft
 
     def ensure_shop(self, shop: ShopConfig) -> dict[str, str]:
         self.calls.append("ensure_shop")
@@ -286,8 +291,12 @@ class InMemoryBackend(CarbonBackend):
 
         self.calls.append("replace_inspection_plan")
         pid = f"ip_{item_id}"
+        from mfgr.carbon.floor import char_labels, feature_description, feature_type
+
+        labels = char_labels(self.draft) if self.draft is not None else {}
         self.plans[pid] = {"item": item_id, "active": False, "chars": [
-            {"id": c.id, "description": c.description, "nominal": c.nominal, "plus": c.plus,
+            {"id": labels.get(c.id, c.id), "description": feature_description(c), "type": feature_type(c),
+             "nominal": c.nominal, "plus": c.plus,
              "minus": c.minus, "unit": c.unit, "gauge_type_id": f"gauge_{c.gauge}",
              "sampling": sampling_to_carbon(c.sampling)}
             for c in chars]}
