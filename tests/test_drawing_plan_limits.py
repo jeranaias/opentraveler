@@ -278,6 +278,18 @@ def test_heatsink_locations_from_the_body_datum_face(tmp_path):
                 and "position X" in c.description], "lug hole X row"
 
 
+def test_enclosure_square_pattern_is_located_at_its_centre(tmp_path):
+    """The 4X 32 x 32 square is drawn and located at its centre (ON 32 X 32 SQUARE): the
+    plan locates it there too, one row per direction, with its two pitch rows."""
+    _, geo, plan = _plan_only("sheet_enclosure", tmp_path)
+    sq = {"F007", "F010", "F045", "F048"}
+    on = [c for c in plan.characteristics if set(c.feature_ids or []) == sq]
+    locs = sorted(c.nominal for c in on if c.kind == "position" and "centre" in c.description)
+    assert locs == [60.0, 150.0], [c.description for c in on]
+    assert not [c for c in on if "first of field" in c.description]
+    assert sorted(c.nominal for c in on if "pitch" in c.description) == [32.0, 32.0]
+
+
 def test_quad_motor_pattern_by_pcd_and_angle(tmp_path):
     """The 16 x 19 motor pattern: two opposite pairs round the centre bore, each pair
     by its PCD (the print's 16 and 19 centre distances) and the angle of its first hole,

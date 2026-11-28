@@ -1179,6 +1179,13 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
                     p = round(_snap((vals[-1] - vals[0]) / (len(vals) - 1)), NOMINAL_DP)
                     out.append(_Draft(f0, "position", f"{name} pitch {ax[i]} {p:g}", p, feature_ids=ids,
                                       match_kind="distance", reasons=[reason]))
+            if len(cols) == 2 and len(rows) == 2 and abs((cols[1] - cols[0]) - (rows[1] - rows[0])) < 0.01:
+                # four holes on a square: the drawing draws and locates the square's
+                # centre (ON 32 X 32 SQUARE), so the pattern is located there
+                centre[plane[0]], centre[plane[1]] = (cols[0] + cols[1]) / 2, (rows[0] + rows[1]) / 2
+                for i in plane:
+                    loc_row(f0, centre, i, f"{name} square centre", ids)
+                return out
             first = min(fs, key=lambda f: tuple(_xyz(f.location)[i] for i in plane))
             for i in plane:
                 loc_row(first, _xyz(first.location), i, f"{name} first of field", ids)
