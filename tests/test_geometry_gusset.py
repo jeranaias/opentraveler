@@ -59,12 +59,18 @@ def test_gussets_are_plates_not_steps(welded):
                    for f in geo.features)
 
 
-def test_gusset_rows_and_routing_are_flagged(welded):
+def test_fused_weldment_route_flags_only_what_it_does_not_know(welded):
     step, geo = welded
     part = PartInput(part_number="OT-1008", material="S355", quantity=10, step_path=str(step))
     r = draft_routing(part, geo, demo_shop())
-    assert not any(o.confidence.ready for o in r.operations)
-    assert any("gusset plate(s)" in x for o in r.operations for x in o.confidence.reasons)
+    # the route is built from the recognised plates, gussets and beads: no fail-safe on
+    # every line, one weld procedure confirmation for the draft; with no weld symbols on
+    # the print the weld op itself still asks for the sizes
+    assert not any("possible weldment" in x for o in r.operations for x in o.confidence.reasons)
+    assert any("weld procedure (WPS)" in c for c in r.confirmations)
+    weld = next(o for o in r.operations if o.work_center_id.startswith("WELD"))
+    assert not weld.confidence.ready and any("weld sizes not on the print" in x for x in weld.confidence.reasons)
+    assert [o.work_center_id for o in r.operations][:2] == ["LASER-01", weld.work_center_id]
     plan = draft_plan(part, geo, r)
     rows = [c for c in plan.characteristics if "gusset" in c.description]
     assert rows and not any("true position" in c.description for c in rows)
@@ -93,3 +99,19 @@ def test_weld_beads_are_the_joint_list(welded):
     rows = [c for c in plan.characteristics if c.kind == "weld"]
     assert len(rows) == 9 and not any(c.confidence.ready for c in rows)
     assert all(c.gauge == "fillet weld gauge" and not c.datum_refs for c in rows)
+
+
+def test_fused_weldment_with_print_weld_sizes_is_ready_but_outside_ops(welded):
+    """The hero's meta gives the weld sizes: every op is ready except the outside
+    processes (supplier, price, lead time) and anything with its own reason."""
+    import json
+
+    from mfgr.pipeline import part_from_meta
+
+    step, geo = welded
+    meta = json.loads((HERO / "welded_bracket.meta.json").read_text(encoding="utf-8"))
+    r = draft_routing(part_from_meta(meta, str(step)), geo, demo_shop())
+    flagged = [o for o in r.operations if not o.confidence.ready]
+    assert flagged and all(o.work_center_id.startswith("OSP-") for o in flagged), [
+        (o.description, o.confidence.reasons) for o in flagged]
+    assert not any("one machined body" in q for q in r.questions)

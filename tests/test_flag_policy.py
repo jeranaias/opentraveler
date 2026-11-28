@@ -210,3 +210,25 @@ def test_qt_material_gets_a_blank_heat_treat():
     ht = r.operations[ids.index("OSP-HT")]
     assert ids.index("OSP-HT") < ids.index("LATHE-01") and "28-32HRC" in ht.description
     assert any("pre-hardened" in x for x in ht.confidence.reasons)
+
+
+def test_wrench_flats_and_lugs_have_full_cut_dimensions():
+    """Wrench flats (across flats on a shaft) and lugs left at their thickness carry
+    their cut size in the params: no "cut time understated" flag on the mill op."""
+    part, geo = shaft()
+    flats = Feature(id="F007", kind=FeatureKind.step, axis=v(0, 0, 1), location=v(130, 0, 0),
+                    params={"flat": 1.0, "across_flats": 21.0, "length": 20.0, "count": 2.0,
+                            "shaft_diameter": 25.0})
+    geo = geo.model_copy(update={"features": [*geo.features, flats]})
+    r = draft_routing(part, geo, demo_shop())
+    mill = [o for o in r.operations if "F007" in o.feature_ids]
+    assert mill and not any("understated" in x for o in mill for x in o.confidence.reasons)
+    assert mill[0].machine_min_per_part > 0
+
+    part, geo = bracket()
+    lug = Feature(id="F099", kind=FeatureKind.step, axis=v(0, 0, 1), location=v(5, 5, 6),
+                  params={"boss": 1.0, "thickness": 6.0, "width": 10.0, "length": 10.0})
+    geo = geo.model_copy(update={"features": [*geo.features, lug]})
+    r = draft_routing(part, geo, demo_shop())
+    ops = [o for o in r.operations if "F099" in o.feature_ids]
+    assert ops and not any("understated" in x for o in ops for x in o.confidence.reasons)

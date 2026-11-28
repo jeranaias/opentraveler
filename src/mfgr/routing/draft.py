@@ -243,4 +243,4 @@ def draft_routing(part: PartInput, geo: PartGeometry, shop: ShopConfig, history:
         ))
     return Routing(part_number=part.part_number, revision=part.revision, operations=ops,
                    questions=list(plan.questions), alternatives=alts,
-                   confirmations=[NO_HISTORY.format(n=n_physics)] if n_physics else [])
+                   confirmations=list(plan.confirmations) + ([NO_HISTORY.format(n=n_physics)] if n_physics else []))
