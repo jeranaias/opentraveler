@@ -1,0 +1,93 @@
+"""Fillet weld symbols (AWS A2.4) for the plan's weld joints.
+
+Each weld row of the plan is a modelled fillet bead (feature kind ``weld``: its legs, its
+length and the two plate faces it joins). A bead is called out in the view that looks
+along it, where the joint shows end-on: an arrow to the bead, a reference line, the
+fillet triangle under the line (arrow side) with the leg size to its left and the length
+to its right. Two like beads either side of one plate are one symbol with a triangle on
+both sides of the line; like pairs close together share the symbol by a second arrow.
+A bead no view shows end-on stays a flagged note (draft.py), never a borrowed dimension.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+
+from mfgr.model import FeatureKind
+
+from .annotate import Ann, Builder, _vec
+from .fmt import num
+
+PAIR_MM = 20.0  # two beads this close (either side of one plate) are one both-sides weld
+SHARE_MM = 45.0  # like welds this close share one symbol (a second arrow)
+
+
+def _size(c, f) -> float | None:
+    m = re.search(r"\bz(\d+(?:\.\d+)?)", c.description)
+    if m:
+        return float(m.group(1))
+    legs = [v for k, v in f.params.items() if re.fullmatch(r"leg_[xyz]", k)]
+    return min(legs) if legs else None
+
+
+def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
+    """Adds a weld symbol callout for each group of like beads; returns the rows placed."""
+    feats = {f.id: f for f in b.geo.features if f.kind == FeatureKind.weld and f.location is not None}
+    rows = [c for c in chars if c.kind == "weld" and c.feature_id in feats]
+    order = sorted(names, key=lambda n: n != getattr(b, "section_view", None))
+    items = []
+    for c in rows:
+        f = feats[c.feature_id]
+        size = _size(c, f)
+        if size is None or f.axis is None:
+            continue
+        v = next((b.views[n] for n in order if b.views[n].looks_along(_vec(f.axis))), None)
+        if v is None:
+            continue
+        x, y = v.project(_vec(f.location))
+        items.append({"c": c, "v": v, "pt": (x, y), "size": size, "len": float(f.params.get("length") or 0.0)})
+    placed = []
+    used: set[int] = set()
+    for i, it in enumerate(items):
+        if i in used:
+            continue
+        used.add(i)
+        like = [j for j, o in enumerate(items) if j not in used and o["v"] is it["v"]
+                and abs(o["size"] - it["size"]) < 1e-6 and abs(o["len"] - it["len"]) < 0.5]
+
+        def dist(j, k=i):
+            return math.hypot(items[j]["pt"][0] - items[k]["pt"][0], items[j]["pt"][1] - items[k]["pt"][1])
+        partner = min((j for j in like if dist(j) <= PAIR_MM), key=dist, default=None)
+        group = [i]
+        if partner is not None:
+            used.add(partner)
+            group.append(partner)
+        # like welds nearby (the same joint on the other gusset): a second arrow from the
+        # same reference line, to one bead of each further pair
+        arrows = []
+        for j in sorted(like, key=dist):
+            if j in used or dist(j) > SHARE_MM:
+                continue
+            mate = min((k for k in like if k not in used and k != j and dist(k, j) <= PAIR_MM),
+                       key=lambda k: dist(k, j), default=None)
+            if (partner is None) != (mate is None):
+                continue  # a single and a pair are not the same weld
+            used.add(j)
+            group.append(j)
+            arrows.append(items[j]["pt"])
+            if mate is not None:
+                used.add(mate)
+                group.append(mate)
+        size, length = it["size"], it["len"]
+        a = Ann(b.nid("W"), "callout", it["v"].name, [[f"{num(size)}      {num(length)}"]], target=it["pt"],
+                target_r=0.0)
+        a.weld = {"size": num(size), "length": num(length), "both": partner is not None}
+        a.extra_targets = arrows
+        a.extra_chars = [items[j]["c"] for j in group]
+        b.add(a)
+        placed += a.extra_chars
+    return placed
+
+
+__all__ = ["weld_symbols"]

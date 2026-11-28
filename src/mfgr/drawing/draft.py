@@ -15,6 +15,7 @@ from .annotate import (HOLE_KINDS, Ann, Builder, Val, _vec, bind, choose_orienta
                        is_note_characteristic, is_weld, view_for_axis)
 from .annotate import P
 from .engineer import engineer_dims
+from .weld import weld_symbols
 from .export import read_dxf_texts, write_dxf, write_pdf, write_svg
 from .fmt import general_block_lines, num, tol_suffix
 from .layout import BALLOON_R, Layout, notes_height
@@ -731,6 +732,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
             a.lines = [ln for ln in a.lines if not (len(ln) == 1 and isinstance(ln[0], str)
                                                      and ln[0].startswith("(TAP DRILL"))]
     placed = engineer_dims(b, unbound, names)
+    placed += weld_symbols(b, unbound, names)  # fillet welds as AWS A2.4 symbols on their joints
     unbound = [c for c in unbound if c not in placed]
     # a vertical dimension between two faces the ordinates already stand on goes to the
     # other side of the view: its extension lines would run through the ordinate values
@@ -813,6 +815,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
             else:
                 lim = f"+{c.plus:g}/-{c.minus:g}" if c.minus else f"+{c.plus:g}/0"
                 what = re.sub(rf"\s+{re.escape(num(c.nominal))}$", "", c.description.strip())  # no bare size
+                what = re.sub(r"^F\d+(?:\.\.F\d+)?\s+", "", what)  # named, never by its internal id
                 txt = (f"{what.upper()}, {lim} (WELD SYMBOL TO FOLLOW: THE WELD JOINTS ARE NOT IN "
                        "THE MODEL)")
                 reasons.append(f"{c.id} '{c.description}': a weld size belongs in a weld symbol on its joint; "
@@ -824,7 +827,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         desc = c.description.upper()
         # a feature is named on the sheet, never by its internal id: identical
         # requirements on like features share one note ('2X ...')
-        m = re.match(r"^(F\d+)\s+", desc)
+        m = re.match(r"^(F\d+(?:\.\.F\d+)?)\s+", desc)
         if m:
             desc = desc[m.end():]
         if is_note_characteristic(c) and (c.plus or c.minus) and abs(c.nominal) > 1e-9:

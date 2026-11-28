@@ -848,6 +848,7 @@ class Layout:
         passes = [(True, self.ANGLES), (True, self.FINE_ANGLES), (False, self.ANGLES + self.FINE_ANGLES)]
         outline = self._outline_grid(v)
         relaxed_best = None
+        weld = getattr(a, "weld", None)
         sh_datum = any(lines[k].count("│") == 2 and not lines[k - 1].strip() and "│" not in lines[k - 2]
                        for k in range(2, n))
         for strict, angles in passes:
@@ -871,6 +872,8 @@ class Layout:
                     tx0 = sh[0] + 1.0 if right else sh[0] - 1.0 - w - bw
                     top = el[1] + TS / 2
                     block = (tx0, top - TS - (n - 1) * LINE_H, tx0 + w + bw, top)
+                    if weld:  # the size and length sit under the reference line (over it too, both sides)
+                        block = (tx0, el[1] - 0.8 - TS, tx0 + w + bw, el[1] + (0.8 + TS if weld["both"] else 0.6))
                     if nb:  # balloons are taller than the text line they sit on
                         block = (block[0], min(block[1], el[1] - BALLOON_R - 0.5), block[2],
                                  max(block[3], el[1] + BALLOON_R + 0.5))
@@ -991,6 +994,9 @@ class Layout:
             self.leaders.append((t2[0], t2[1], el[0], el[1]))
             self.sheet.add(arrowhead(t2, (-dx / dn, -dy / dn), own))
         pl = self.placed.setdefault(a.id, Placed(a))
+        if weld:
+            self._weld_symbol(a, pl, el, right, tx0, w, bw, nb)
+            return
         for k, s in enumerate(lines):
             yc = top - TS / 2 - k * LINE_H
             if right:
@@ -1128,6 +1134,34 @@ class Layout:
                                     style="thin", closed=True, fill=True, owner=own))
                 if on_shoulder:
                     self.rects.append(((xm - 3.5, y_box - 0.3, xm + 3.5, y_top), own))
+
+    def _weld_symbol(self, a: Ann, pl, el, right: bool, tx0: float, w: float, bw: float, nb: int) -> None:
+        """AWS A2.4 fillet weld symbol on the leader's reference line: the triangle (its
+        upright leg on the left) under the line for the arrow side, over it too for the
+        other side; leg size to its left, length to its right."""
+        own = a.id
+        wd = a.weld
+        x_start = tx0 if right else tx0 + bw
+        x_end = x_start + w
+        yl = el[1]
+        self.line(min(el[0], x_start - 1.0), yl, max(el[0], x_end + 1.0), yl, own)
+        h = 2.6
+        ws = text_width(wd["size"], TS)
+        x0 = x_start + ws + 0.9
+        rows = [(-1.0, yl - 0.8 - TS / 2)] + ([(1.0, yl + 0.8 + TS / 2)] if wd["both"] else [])
+        first = None
+        for sgn, yc in rows:
+            self.sheet.add(Poly([(x0, yl), (x0 + h, yl), (x0, yl + sgn * h)], layer=DIMS, style="thin",
+                                closed=True, owner=own))
+            for txt, x in ((wd["size"], x_start), (wd["length"], x0 + h + 0.9)):
+                t = Text(x, yc, txt, TS, layer=DIMS, anchor="start", owner=own)
+                self.text(t)
+                pl.texts.append(t)
+                first = first or t
+        if nb:
+            yc = rows[0][1]
+            box = (x_start, yc - TS / 2, x_end, yc + TS / 2)
+            self.balloons_for(a, box, prefer=[(1, 0)] if right else [(-1, 0)], nudge_first=True)
 
     def _first_edge(self, v: View, p, q):
         """Point where segment p->q leaves through the last visible edge it crosses
