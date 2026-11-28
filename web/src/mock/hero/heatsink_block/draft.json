@@ -1346,7 +1346,7 @@
     "description": "Mill op 1, vise: +Z side, face, profile",
     "setup_min": 88.89,
     "run_min_per_part": 2.018,
-    "machine_min_per_part": 244.901,
+    "machine_min_per_part": 245.759,
     "feature_ids": [
      "F001",
      "F002",
@@ -1396,7 +1396,7 @@
      "C006",
      "C007",
      "C008",
-     "C009",
+     "C020",
      "C021",
      "C022",
      "C023",
@@ -1405,29 +1405,24 @@
      "C026",
      "C027",
      "C028",
-     "C029",
-     "C030"
+     "C029"
     ],
     "confidence": {
-     "score": 0.3,
+     "score": 0.458,
      "ready": false,
      "reasons": [
-      "F023 step: the model gives no full length/width/height, so its cut time is understated: check the cycle time for F023",
-      "F024 step: the model gives no full length/width/height, so its cut time is understated: check the cycle time for F024",
-      "F025 step: the model gives no full length/width/height, so its cut time is understated: check the cycle time for F025",
-      "F026 step: the model gives no full length/width/height, so its cut time is understated: check the cycle time for F026",
       "no similar past part at this work center (distance 1.6) (run)",
       "no similar past part at this work center (distance 1.6) (setup)"
      ],
      "estimates": {
-      "physics_run": 181.9932,
+      "physics_run": 182.6303,
       "history_rows_run": 506.0,
-      "physics_cal_run": 262.2443,
-      "model_run": 244.9013,
-      "p10_run": 221.1887,
-      "p90_run": 271.156,
-      "nearest_run": 292.5438,
-      "nearest_dist_run": 1.6238,
+      "physics_cal_run": 263.1624,
+      "model_run": 245.7586,
+      "p10_run": 221.963,
+      "p90_run": 272.1052,
+      "nearest_run": 293.5656,
+      "nearest_dist_run": 1.625,
       "wc_ratio_run": 1.441,
       "physics_setup": 67.0,
       "history_rows_setup": 506.0,
@@ -1435,16 +1430,16 @@
       "model_setup": 88.8907,
       "p10_setup": 75.5049,
       "p90_setup": 104.6496,
-      "nearest_setup": 96.0095,
-      "nearest_dist_setup": 1.6238,
+      "nearest_setup": 96.0086,
+      "nearest_dist_setup": 1.625,
       "wc_ratio_setup": 1.2958,
       "physics_positioning": 1.26,
       "physics_spot_drill": 0.2,
       "physics_drill": 0.0493,
       "physics_slot_rough": 144.1104,
       "physics_slot_finish": 30.8329,
-      "physics_step_rough": 0.0,
-      "physics_step_finish": 0.0678,
+      "physics_step_rough": 0.4451,
+      "physics_step_finish": 0.2598,
       "physics_chamfer": 0.2404,
       "physics_fillet": 0.2887,
       "physics_profile": 0.255,
@@ -1476,6 +1471,7 @@
      "C002",
      "C003",
      "C004",
+     "C009",
      "C010",
      "C011",
      "C012",
@@ -1486,10 +1482,9 @@
      "C017",
      "C018",
      "C019",
-     "C020",
+     "C030",
      "C031",
-     "C032",
-     "C033"
+     "C032"
     ],
     "confidence": {
      "score": 0.646,
@@ -1735,7 +1730,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size X 104"
    },
    {
     "id": "C002",
@@ -1769,7 +1765,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size Y 80"
    },
    {
     "id": "C003",
@@ -1803,7 +1800,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size Z 40"
    },
    {
     "id": "C004",
@@ -1837,7 +1835,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Body size X 80 (between body faces)"
    },
    {
     "id": "C005",
@@ -1876,7 +1875,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X hole dia 3.4"
    },
    {
     "id": "C006",
@@ -1915,7 +1915,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X through hole pitch 92 (left to right)"
    },
    {
     "id": "C007",
@@ -1954,51 +1955,13 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X through hole pitch 56 (front to back)"
    },
    {
     "id": "C008",
     "feature_id": "F001",
-    "description": "F001..F004 4X through hole first of field position X 6.00 from the X min face",
-    "nominal": 6.0,
-    "plus": 0.1,
-    "minus": 0.1,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 20,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.2
-     }
-    },
-    "feature_ids": [
-     "F001",
-     "F002",
-     "F003",
-     "F004"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null
-   },
-   {
-    "id": "C009",
-    "feature_id": "F001",
-    "description": "F001..F004 4X through hole first of field position Y 12.00 from the Y min face",
+    "description": "F001..F004 4X through hole first of field position Y 12.00 from datum B",
     "nominal": 12.0,
     "plus": 0.15,
     "minus": 0.15,
@@ -2032,10 +1995,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X through hole pattern, first hole position 12 from datum B"
    },
    {
-    "id": "C010",
+    "id": "C009",
     "feature_id": "F005",
     "description": "F005..F008 4X thread M3x0.5-6H depth 4.5",
     "nominal": 3.0,
@@ -2071,10 +2035,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Thread M3x0.5-6H, 4X device holes",
-    "pattern": null
+    "pattern": null,
+    "label": "4X thread M3x0.5-6H depth 4.5"
    },
    {
-    "id": "C011",
+    "id": "C010",
     "feature_id": "F005",
     "description": "F005..F008 4X hole depth",
     "nominal": 6.0,
@@ -2110,10 +2075,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X hole depth 6"
    },
    {
-    "id": "C012",
+    "id": "C011",
     "feature_id": "F005",
     "description": "F005..F008 4X blind hole pitch X 54 [Device hole pattern]",
     "nominal": 54.0,
@@ -2149,10 +2115,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Device hole pattern",
-    "pattern": null
+    "pattern": null,
+    "label": "4X blind hole pitch 54 (left to right) [Device hole pattern]"
    },
    {
-    "id": "C013",
+    "id": "C012",
     "feature_id": "F005",
     "description": "F005..F008 4X blind hole pitch Y 40",
     "nominal": 40.0,
@@ -2188,13 +2155,14 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X blind hole pitch 40 (front to back)"
    },
    {
-    "id": "C014",
+    "id": "C013",
     "feature_id": "F005",
-    "description": "F005..F008 4X blind hole first of field position X 25.00 from the X min face",
-    "nominal": 25.0,
+    "description": "F005..F008 4X blind hole first of field position X 13.00 from datum C",
+    "nominal": 13.0,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -2227,12 +2195,13 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X blind hole pattern, first hole position 13 from datum C"
    },
    {
-    "id": "C015",
+    "id": "C014",
     "feature_id": "F005",
-    "description": "F005..F008 4X blind hole first of field position Y 20.00 from the Y min face",
+    "description": "F005..F008 4X blind hole first of field position Y 20.00 from datum B",
     "nominal": 20.0,
     "plus": 0.15,
     "minus": 0.15,
@@ -2266,10 +2235,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X blind hole pattern, first hole position 20 from datum B"
    },
    {
-    "id": "C016",
+    "id": "C015",
     "feature_id": "F009",
     "description": "F009 pocket width",
     "nominal": 30.0,
@@ -2302,10 +2272,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Pocket width 30"
    },
    {
-    "id": "C017",
+    "id": "C016",
     "feature_id": "F009",
     "description": "F009 pocket length",
     "nominal": 42.0,
@@ -2338,10 +2309,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Pocket length 42"
    },
    {
-    "id": "C018",
+    "id": "C017",
     "feature_id": "F009",
     "description": "F009 pocket depth [Die pad pocket depth]",
     "nominal": 0.5,
@@ -2374,48 +2346,13 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Die pad pocket depth",
-    "pattern": null
+    "pattern": null,
+    "label": "Pocket depth [Die pad pocket depth] 0.5"
    },
    {
-    "id": "C019",
+    "id": "C018",
     "feature_id": "F009",
-    "description": "F009 pocket position X 52.00 from the X min face",
-    "nominal": 52.0,
-    "plus": 0.25,
-    "minus": 0.25,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 30,
-    "critical": false,
-    "confidence": {
-     "score": 0.95,
-     "ready": true,
-     "reasons": [],
-     "estimates": {
-      "band": 0.5
-     }
-    },
-    "feature_ids": [
-     "F009"
-    ],
-    "source": "general",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null
-   },
-   {
-    "id": "C020",
-    "feature_id": "F009",
-    "description": "F009 pocket position Y 40.00 from the Y min face",
+    "description": "F009 pocket position X 40.00 from datum C",
     "nominal": 40.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -2446,10 +2383,48 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Pocket position 40 from datum C"
    },
    {
-    "id": "C021",
+    "id": "C019",
+    "feature_id": "F009",
+    "description": "F009 pocket position Y 40.00 from datum B",
+    "nominal": 40.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 30,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F009"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Pocket position 40 from datum B"
+   },
+   {
+    "id": "C020",
     "feature_id": "F010",
     "description": "F010..F022 13X slot width",
     "nominal": 4.0,
@@ -2494,10 +2469,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "13X slot width 4"
    },
    {
-    "id": "C022",
+    "id": "C021",
     "feature_id": "F010",
     "description": "F010..F022 13X slot length",
     "nominal": 80.0,
@@ -2542,10 +2518,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "13X slot length 80"
    },
    {
-    "id": "C023",
+    "id": "C022",
     "feature_id": "F010",
     "description": "F010..F022 13X slot depth",
     "nominal": 32.0,
@@ -2590,10 +2567,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "13X slot depth 32"
    },
    {
-    "id": "C024",
+    "id": "C023",
     "feature_id": "F010",
     "description": "F010..F022 13X slot pitch Y 6",
     "nominal": 6.0,
@@ -2638,13 +2616,14 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "13X slot pitch 6 (front to back)"
    },
    {
-    "id": "C025",
+    "id": "C024",
     "feature_id": "F010",
-    "description": "F010..F022 13X slot first of field position X 52.00 from the X min face",
-    "nominal": 52.0,
+    "description": "F010..F022 13X slot first of field position X 40.00 from datum C",
+    "nominal": 40.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -2686,12 +2665,13 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "13X slot pattern, first hole position 40 from datum C"
    },
    {
-    "id": "C026",
+    "id": "C025",
     "feature_id": "F010",
-    "description": "F010..F022 13X slot first of field position Y 4.00 from the Y min face",
+    "description": "F010..F022 13X slot first of field position Y 4.00 from datum B",
     "nominal": 4.0,
     "plus": 0.1,
     "minus": 0.1,
@@ -2734,10 +2714,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "13X slot pattern, first hole position 4 from datum B"
    },
    {
-    "id": "C027",
+    "id": "C026",
     "feature_id": "F023",
     "description": "F023..F026 4X lug thickness 6",
     "nominal": 6.0,
@@ -2773,10 +2754,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X lug thickness 6"
    },
    {
-    "id": "C028",
+    "id": "C027",
     "feature_id": "F023",
     "description": "F023..F026 4X lug width 12",
     "nominal": 12.0,
@@ -2812,10 +2794,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X lug width 12"
    },
    {
-    "id": "C029",
+    "id": "C028",
     "feature_id": "F027",
     "description": "2X chamfers untoleranced, per general note (0.5)",
     "nominal": 0.5,
@@ -2849,10 +2832,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X chamfers untoleranced, per general note (0.5)"
    },
    {
-    "id": "C030",
+    "id": "C029",
     "feature_id": "F029",
     "description": "4X fillets / radii untoleranced, per general note (6)",
     "nominal": 6.0,
@@ -2888,10 +2872,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X fillets / radii untoleranced, per general note (6)"
    },
    {
-    "id": "C031",
+    "id": "C030",
     "feature_id": null,
     "description": "Device face flatness flatness 0.05 over pad 0.05",
     "nominal": 0.0,
@@ -2924,10 +2909,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Device face flatness",
-    "pattern": null
+    "pattern": null,
+    "label": "Flatness 0.05 (device face)"
    },
    {
-    "id": "C032",
+    "id": "C031",
     "feature_id": null,
     "description": "Fin thickness 2",
     "nominal": 2.0,
@@ -2960,10 +2946,11 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Fin thickness",
-    "pattern": null
+    "pattern": null,
+    "label": "Fin thickness 2"
    },
    {
-    "id": "C033",
+    "id": "C032",
     "feature_id": null,
     "description": "Fin pitch 6",
     "nominal": 6.0,
@@ -2996,7 +2983,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Fin pitch",
-    "pattern": null
+    "pattern": null,
+    "label": "Fin pitch 6"
    }
   ],
   "datums": [
@@ -3056,8 +3044,8 @@
    }
   ],
   "confirmations": [
-   "General tolerance block applies to 27 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance",
-   "13 location(s) are drafted as plus/minus dimensions from the part faces: the print gives no complete datum frame (the draft's suggested datums: A largest face, B body face -Y, C body face -X); confirm them, or name the datums on the print to locate by true position"
+   "General tolerance block applies to 26 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance",
+   "12 location(s) are drafted as plus/minus dimensions from the part faces: the print gives no complete datum frame (the draft's suggested datums: A largest face, B body face -Y, C body face -X); confirm them, or name the datums on the print to locate by true position"
   ],
   "notes": [
    "No PMI in the model: sizes come from the model and the print requirements"
@@ -3085,7 +3073,7 @@
     "characteristic_id": "C004",
     "view": "top",
     "text": "80",
-    "balloon": 8
+    "balloon": 9
    },
    {
     "characteristic_id": "C003",
@@ -3094,76 +3082,76 @@
     "balloon": 1
    },
    {
-    "characteristic_id": "C013",
-    "view": "front",
-    "text": "40",
-    "balloon": 2
+    "characteristic_id": "C020",
+    "view": "top",
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
+    "balloon": 11
    },
    {
     "characteristic_id": "C021",
     "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 PITCH 14X FIN 2 \u00b10.1 THK",
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
     "balloon": 10
    },
    {
     "characteristic_id": "C022",
     "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 PITCH 14X FIN 2 \u00b10.1 THK",
-    "balloon": 9
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
+    "balloon": 13
    },
    {
     "characteristic_id": "C023",
     "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 PITCH 14X FIN 2 \u00b10.1 THK",
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
+    "balloon": 14
+   },
+   {
+    "characteristic_id": "C025",
+    "view": "top",
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
     "balloon": 12
    },
    {
-    "characteristic_id": "C024",
+    "characteristic_id": "C031",
     "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 PITCH 14X FIN 2 \u00b10.1 THK",
-    "balloon": 13
-   },
-   {
-    "characteristic_id": "C026",
-    "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 PITCH 14X FIN 2 \u00b10.1 THK",
-    "balloon": 11
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
+    "balloon": 16
    },
    {
     "characteristic_id": "C032",
     "view": "top",
-    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 PITCH 14X FIN 2 \u00b10.1 THK",
-    "balloon": 14
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 \u00b10.1 THK",
+    "balloon": 15
    },
    {
     "characteristic_id": "C005",
     "view": "top",
     "text": "4X \u00d83.4 THRU",
+    "balloon": 20
+   },
+   {
+    "characteristic_id": "C026",
+    "view": "top",
+    "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND",
     "balloon": 18
    },
    {
     "characteristic_id": "C027",
     "view": "top",
     "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND",
-    "balloon": 16
-   },
-   {
-    "characteristic_id": "C028",
-    "view": "top",
-    "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND",
-    "balloon": 15
-   },
-   {
-    "characteristic_id": "C030",
-    "view": "top",
-    "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND",
     "balloon": 17
    },
    {
-    "characteristic_id": null,
+    "characteristic_id": "C029",
+    "view": "top",
+    "text": "4X LUG 12 WIDE 6 THK R6 FULL ROUND",
+    "balloon": 19
+   },
+   {
+    "characteristic_id": "C024",
     "view": "top",
     "text": "40",
-    "balloon": null
+    "balloon": 3
    },
    {
     "characteristic_id": null,
@@ -3172,7 +3160,7 @@
     "balloon": null
    },
    {
-    "characteristic_id": "C009",
+    "characteristic_id": "C008",
     "view": "top",
     "text": "12",
     "balloon": 6
@@ -3180,7 +3168,7 @@
    {
     "characteristic_id": null,
     "view": "top",
-    "text": "68",
+    "text": "(68)",
     "balloon": null
    },
    {
@@ -3190,51 +3178,75 @@
     "balloon": null
    },
    {
+    "characteristic_id": "C009",
+    "view": "bottom",
+    "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76",
+    "balloon": 28
+   },
+   {
     "characteristic_id": "C010",
     "view": "bottom",
     "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76",
-    "balloon": 22
+    "balloon": 29
    },
    {
-    "characteristic_id": "C011",
+    "characteristic_id": "C015",
     "view": "bottom",
-    "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76",
-    "balloon": 23
+    "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
+    "balloon": 31
    },
    {
     "characteristic_id": "C016",
     "view": "bottom",
     "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
-    "balloon": 25
+    "balloon": 30
    },
    {
     "characteristic_id": "C017",
     "view": "bottom",
     "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
-    "balloon": 24
+    "balloon": 32
+   },
+   {
+    "characteristic_id": "C013",
+    "view": "bottom",
+    "text": "13",
+    "balloon": 27
    },
    {
     "characteristic_id": "C018",
     "view": "bottom",
-    "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
+    "text": "40",
+    "balloon": 25
+   },
+   {
+    "characteristic_id": null,
+    "view": "bottom",
+    "text": "(67)",
+    "balloon": null
+   },
+   {
+    "characteristic_id": null,
+    "view": "bottom",
+    "text": "0",
+    "balloon": null
+   },
+   {
+    "characteristic_id": "C014",
+    "view": "bottom",
+    "text": "20",
+    "balloon": 22
+   },
+   {
+    "characteristic_id": "C019",
+    "view": "bottom",
+    "text": "40",
     "balloon": 26
    },
    {
     "characteristic_id": null,
     "view": "bottom",
-    "text": "13",
-    "balloon": null
-   },
-   {
-    "characteristic_id": null,
-    "view": "bottom",
-    "text": "40",
-    "balloon": null
-   },
-   {
-    "characteristic_id": null,
-    "view": "bottom",
-    "text": "67",
+    "text": "(60)",
     "balloon": null
    },
    {
@@ -3244,34 +3256,10 @@
     "balloon": null
    },
    {
-    "characteristic_id": "C015",
-    "view": "bottom",
-    "text": "20",
-    "balloon": 20
-   },
-   {
-    "characteristic_id": "C020",
-    "view": "bottom",
-    "text": "40",
-    "balloon": 21
-   },
-   {
-    "characteristic_id": null,
-    "view": "bottom",
-    "text": "60",
-    "balloon": null
-   },
-   {
-    "characteristic_id": null,
-    "view": "bottom",
-    "text": "0",
-    "balloon": null
-   },
-   {
-    "characteristic_id": "C029",
+    "characteristic_id": "C028",
     "view": "right",
     "text": "2X 0.5 X 45\u00b0",
-    "balloon": 19
+    "balloon": 21
    },
    {
     "characteristic_id": "C002",
@@ -3280,16 +3268,34 @@
     "balloon": 4
    },
    {
-    "characteristic_id": "C033",
+    "characteristic_id": "C006",
     "view": "top",
-    "text": "6 \u00b10.05",
+    "text": "92",
     "balloon": 7
    },
    {
-    "characteristic_id": "C031",
+    "characteristic_id": "C007",
+    "view": "top",
+    "text": "56",
+    "balloon": 8
+   },
+   {
+    "characteristic_id": "C011",
+    "view": "bottom",
+    "text": "54 \u00b10.1",
+    "balloon": 23
+   },
+   {
+    "characteristic_id": "C012",
+    "view": "bottom",
+    "text": "40",
+    "balloon": 24
+   },
+   {
+    "characteristic_id": "C030",
     "view": "front",
     "text": "\u2502 \u23e5 \u2502 0.05 \u2502   \u2502 A \u2502",
-    "balloon": 3
+    "balloon": 2
    },
    {
     "characteristic_id": null,
@@ -3308,55 +3314,13 @@
     "view": "front",
     "text": "\u221a Ra 0.8",
     "balloon": null
-   },
-   {
-    "characteristic_id": "C006",
-    "view": "notes",
-    "text": "F001..F004 4X THROUGH HOLE PITCH X 92",
-    "balloon": 27
-   },
-   {
-    "characteristic_id": "C007",
-    "view": "notes",
-    "text": "F001..F004 4X THROUGH HOLE PITCH Y 56",
-    "balloon": 28
-   },
-   {
-    "characteristic_id": "C008",
-    "view": "notes",
-    "text": "F001..F004 4X THROUGH HOLE FIRST OF FIELD POSITION X 6.00 FROM THE X MIN FACE",
-    "balloon": 29
-   },
-   {
-    "characteristic_id": "C012",
-    "view": "notes",
-    "text": "F005..F008 4X BLIND HOLE PITCH X 54 \u00b10.1 [DEVICE HOLE PATTERN]",
-    "balloon": 30
-   },
-   {
-    "characteristic_id": "C014",
-    "view": "notes",
-    "text": "F005..F008 4X BLIND HOLE FIRST OF FIELD POSITION X 25.00 FROM THE X MIN FACE",
-    "balloon": 31
-   },
-   {
-    "characteristic_id": "C019",
-    "view": "notes",
-    "text": "POCKET POSITION X 52.00 FROM THE X MIN FACE",
-    "balloon": 32
-   },
-   {
-    "characteristic_id": "C025",
-    "view": "notes",
-    "text": "F010..F022 13X SLOT FIRST OF FIELD POSITION X 52.00 FROM THE X MIN FACE",
-    "balloon": 33
    }
   ],
   "svg_path": "out/heatsink_block/drawing.svg",
   "pdf_path": "out/heatsink_block/drawing.pdf",
   "dxf_path": "out/heatsink_block/drawing.dxf",
   "checks": {
-   "all_characteristics_dimensioned": false,
+   "all_characteristics_dimensioned": true,
    "no_overlaps": true,
    "fits_sheet": true,
    "views_present": true,
@@ -3364,16 +3328,10 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 0.61,
+   "score": 0.88,
    "ready": false,
    "reasons": [
-    "C006 'F001..F004 4X through hole pitch X 92' (92 mm) matches no dimension on the drawing; shown as a note",
-    "C007 'F001..F004 4X through hole pitch Y 56' (56 mm) matches no dimension on the drawing; shown as a note",
-    "C008 'F001..F004 4X through hole first of field position X 6.00 from the X min face' (6 mm) matches no dimension on the drawing; shown as a note",
-    "C012 'F005..F008 4X blind hole pitch X 54 [Device hole pattern]' (54 mm) matches no dimension on the drawing; shown as a note",
-    "C014 'F005..F008 4X blind hole first of field position X 25.00 from the X min face' (25 mm) matches no dimension on the drawing; shown as a note",
-    "C019 'F009 pocket position X 52.00 from the X min face' (52 mm) matches no dimension on the drawing; shown as a note",
-    "C025 'F010..F022 13X slot first of field position X 52.00 from the X min face' (52 mm) matches no dimension on the drawing; shown as a note"
+    "C032 and C023 measure the same value with different tolerances"
    ],
    "estimates": {
     "scale": 1.0,
@@ -3384,11 +3342,12 @@
  "status": "drafted",
  "approved_by": null,
  "approved_at": null,
+ "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
-  "ok": false,
-  "critical": 2,
-  "major": 11,
+  "ok": true,
+  "critical": 0,
+  "major": 0,
   "minor": 2
  }
 }

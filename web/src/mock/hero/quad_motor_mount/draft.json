@@ -8,8 +8,74 @@
   "quantity": 100,
   "finish": "Black anodize",
   "step_path": "uploads/quad_motor_mount.step",
-  "requirements": [],
-  "notes": []
+  "requirements": [
+   {
+    "feature": "Arm tube bore dia",
+    "nominal": 16.0,
+    "plus": 0.027,
+    "minus": 0.0,
+    "unit": "mm",
+    "critical": true,
+    "note": "H8",
+    "source": "engineer"
+   },
+   {
+    "feature": "Motor hole pattern 16 mm",
+    "nominal": 16.0,
+    "plus": 0.05,
+    "minus": 0.05,
+    "unit": "mm",
+    "critical": true,
+    "note": null,
+    "source": "engineer"
+   },
+   {
+    "feature": "Motor hole pattern 19 mm",
+    "nominal": 19.0,
+    "plus": 0.05,
+    "minus": 0.05,
+    "unit": "mm",
+    "critical": true,
+    "note": null,
+    "source": "engineer"
+   },
+   {
+    "feature": "Motor seat flatness",
+    "nominal": 0.0,
+    "plus": 0.05,
+    "minus": 0.0,
+    "unit": "mm",
+    "critical": true,
+    "note": "flatness 0.05",
+    "source": "engineer"
+   },
+   {
+    "feature": "Clamp slit width",
+    "nominal": 1.5,
+    "plus": 0.1,
+    "minus": 0.0,
+    "unit": "mm",
+    "critical": false,
+    "note": null,
+    "source": "engineer"
+   },
+   {
+    "feature": "Thread M3x0.5-6H, 2X clamp screws",
+    "nominal": 3.0,
+    "plus": 0.0,
+    "minus": 0.0,
+    "unit": "mm",
+    "critical": false,
+    "note": "thread gauge; through the -Y ear; tap drill 2.5",
+    "source": "engineer"
+   }
+  ],
+  "notes": [
+   "Datum A = 16 H8 tube bore",
+   "Datum B = motor seat face",
+   "Motor seat parallel to tube axis within 0.1",
+   "Break all other sharp edges 0.2 max"
+  ]
  },
  "geometry": {
   "source_file": "quad_motor_mount.step",
@@ -758,7 +824,7 @@
     "process_id": "PRC-SAW",
     "description": "Saw cut bar rect stock 63 x 35 x 34",
     "setup_min": 10.25,
-    "run_min_per_part": 1.118,
+    "run_min_per_part": 0.943,
     "machine_min_per_part": 1.118,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
@@ -822,14 +888,10 @@
      "C012",
      "C013",
      "C014",
-     "C015",
-     "C016",
-     "C017",
-     "C018",
-     "C019",
-     "C020",
-     "C033",
-     "C036"
+     "C027",
+     "C030",
+     "C031",
+     "C032"
     ],
     "confidence": {
      "score": 0.661,
@@ -930,18 +992,18 @@
      "F021"
     ],
     "inspection_characteristic_ids": [
+     "C015",
+     "C016",
+     "C017",
+     "C018",
+     "C019",
+     "C020",
      "C021",
      "C022",
      "C023",
      "C024",
-     "C025",
-     "C026",
-     "C027",
      "C028",
-     "C029",
-     "C030",
-     "C034",
-     "C035"
+     "C029"
     ],
     "confidence": {
      "score": 0.684,
@@ -996,8 +1058,11 @@
      "C003",
      "C004",
      "C005",
-     "C031",
-     "C032",
+     "C025",
+     "C026",
+     "C028",
+     "C029",
+     "C033",
      "C034",
      "C035"
     ],
@@ -1043,7 +1108,7 @@
     "description": "Deburr all edges",
     "setup_min": 3.18,
     "run_min_per_part": 1.093,
-    "machine_min_per_part": 1.093,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
@@ -1080,7 +1145,7 @@
     "description": "Wash and dry",
     "setup_min": 11.04,
     "run_min_per_part": 0.653,
-    "machine_min_per_part": 0.653,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
@@ -1124,7 +1189,7 @@
      "score": 0.0,
      "ready": false,
      "reasons": [
-      "outside processing: supplier, price and lead time must be confirmed by purchasing"
+      "purchasing: choose the supplier for anodize and confirm price and lead time"
      ],
      "estimates": {}
     }
@@ -1136,7 +1201,7 @@
     "description": "Final inspection",
     "setup_min": 31.19,
     "run_min_per_part": 6.244,
-    "machine_min_per_part": 6.244,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
@@ -1174,7 +1239,7 @@
     "description": "Pack",
     "setup_min": 4.99,
     "run_min_per_part": 0.66,
-    "machine_min_per_part": 0.66,
+    "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
@@ -1206,6 +1271,8 @@
    }
   ],
   "questions": [],
+  "confirmations": [],
+  "notes": [],
   "alternatives": [
    {
     "label": "3-axis: one setup per side",
@@ -1256,24 +1323,23 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size X 57.5"
    },
    {
     "id": "C002",
@@ -1292,24 +1358,23 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size Y 32"
    },
    {
     "id": "C003",
@@ -1328,24 +1393,23 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size Z 32"
    },
    {
     "id": "C004",
@@ -1364,24 +1428,23 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Body size X 28 (between body faces)"
    },
    {
     "id": "C005",
@@ -1400,62 +1463,60 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
     },
     "feature_ids": [],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "outside_size",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Body size Y 22 (between body faces)"
    },
    {
     "id": "C006",
     "feature_id": "F001",
-    "description": "F001 hole dia 16.00",
+    "description": "F001 hole dia 16.00 [Arm tube bore dia H8]",
     "nominal": 16.0,
-    "plus": 0.15,
-    "minus": 0.15,
+    "plus": 0.027,
+    "minus": 0.0,
     "unit": "mm",
-    "gauge": "caliper",
+    "gauge": "pin gauge",
     "sampling": {
-     "kind": "first_last",
+     "kind": "all",
      "n": null,
      "aql": null
     },
     "operation_seq": 30,
-    "critical": false,
+    "critical": true,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "band": 0.3
+      "band": 0.027
      }
     },
     "feature_ids": [
      "F001"
     ],
-    "source": "default",
+    "source": "engineer",
     "count": null,
     "kind": "hole_diameter",
     "zone": null,
     "datum_refs": [],
     "basic": [],
-    "requirement": null,
-    "pattern": null
+    "requirement": "Arm tube bore dia",
+    "pattern": null,
+    "label": "Hole dia 16 [Arm tube bore dia H8]"
    },
    {
     "id": "C007",
@@ -1474,12 +1535,9 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1487,14 +1545,15 @@
     "feature_ids": [
      "F001"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 16 from the front face"
    },
    {
     "id": "C008",
@@ -1513,12 +1572,9 @@
     "operation_seq": 30,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1526,14 +1582,15 @@
     "feature_ids": [
      "F001"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 18.5 from the bottom face"
    },
    {
     "id": "C009",
@@ -1552,11 +1609,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -1567,24 +1622,25 @@
      "F004",
      "F006"
     ],
-    "source": "default",
+    "source": "general",
     "count": 4,
     "kind": "hole_diameter",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X hole dia 3.2"
    },
    {
     "id": "C010",
     "feature_id": "F002",
-    "description": "F002 through hole position X 35.84 from the X min face",
-    "nominal": 35.84,
-    "plus": 0.25,
-    "minus": 0.25,
-    "unit": "mm",
-    "gauge": "caliper",
+    "description": "F002..F006 2X through hole on PCD 16 first hole at 45 deg from the X axis, 2X 180 deg apart",
+    "nominal": 45.0,
+    "plus": 0.5,
+    "minus": 0.5,
+    "unit": "deg",
+    "gauge": "protractor",
     "sampling": {
      "kind": "first_last",
      "n": null,
@@ -1593,38 +1649,36 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 35.8431 is not a design dimension (more than 2 decimals); drafted as 35.84, confirm",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "band": 0.5
+      "band": 1.0
      }
     },
     "feature_ids": [
-     "F002"
+     "F002",
+     "F006"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
-    "kind": "position",
+    "kind": "angle",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X through hole on PCD 16 first hole at 45 deg from the horizontal centre line, 2X 180 deg apart"
    },
    {
     "id": "C011",
-    "feature_id": "F002",
-    "description": "F002 through hole position Y 10.34 from the Y min face",
-    "nominal": 10.34,
-    "plus": 0.15,
-    "minus": 0.15,
-    "unit": "mm",
-    "gauge": "caliper",
+    "feature_id": "F003",
+    "description": "F003..F004 2X through hole on PCD 19 first hole at 135 deg from the X axis, 2X 180 deg apart",
+    "nominal": 135.0,
+    "plus": 0.5,
+    "minus": 0.5,
+    "unit": "deg",
+    "gauge": "protractor",
     "sampling": {
      "kind": "first_last",
      "n": null,
@@ -1633,271 +1687,29 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 10.3431 is not a design dimension (more than 2 decimals); drafted as 10.34, confirm",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "band": 0.3
+      "band": 1.0
      }
     },
     "feature_ids": [
-     "F002"
+     "F003",
+     "F004"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
-    "kind": "position",
+    "kind": "angle",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X through hole on PCD 19 first hole at 135 deg from the horizontal centre line, 2X 180 deg apart"
    },
    {
     "id": "C012",
-    "feature_id": "F003",
-    "description": "F003 through hole position X 48.22 from the X min face",
-    "nominal": 48.22,
-    "plus": 0.25,
-    "minus": 0.25,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 20,
-    "critical": false,
-    "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 48.2175 is not a design dimension (more than 2 decimals); drafted as 48.22, confirm",
-      "default general tolerance; engineer must confirm"
-     ],
-     "estimates": {
-      "band": 0.5
-     }
-    },
-    "feature_ids": [
-     "F003"
-    ],
-    "source": "default",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null
-   },
-   {
-    "id": "C013",
-    "feature_id": "F003",
-    "description": "F003 through hole position Y 9.28 from the Y min face",
-    "nominal": 9.28,
-    "plus": 0.15,
-    "minus": 0.15,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 20,
-    "critical": false,
-    "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 9.2825 is not a design dimension (more than 2 decimals); drafted as 9.28, confirm",
-      "default general tolerance; engineer must confirm"
-     ],
-     "estimates": {
-      "band": 0.3
-     }
-    },
-    "feature_ids": [
-     "F003"
-    ],
-    "source": "default",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null
-   },
-   {
-    "id": "C014",
-    "feature_id": "F004",
-    "description": "F004 through hole position X 34.78 from the X min face",
-    "nominal": 34.78,
-    "plus": 0.25,
-    "minus": 0.25,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 20,
-    "critical": false,
-    "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 34.7825 is not a design dimension (more than 2 decimals); drafted as 34.78, confirm",
-      "default general tolerance; engineer must confirm"
-     ],
-     "estimates": {
-      "band": 0.5
-     }
-    },
-    "feature_ids": [
-     "F004"
-    ],
-    "source": "default",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null
-   },
-   {
-    "id": "C015",
-    "feature_id": "F004",
-    "description": "F004 through hole position Y 22.72 from the Y min face",
-    "nominal": 22.72,
-    "plus": 0.15,
-    "minus": 0.15,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 20,
-    "critical": false,
-    "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 22.7175 is not a design dimension (more than 2 decimals); drafted as 22.72, confirm",
-      "default general tolerance; engineer must confirm"
-     ],
-     "estimates": {
-      "band": 0.3
-     }
-    },
-    "feature_ids": [
-     "F004"
-    ],
-    "source": "default",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null
-   },
-   {
-    "id": "C016",
-    "feature_id": "F006",
-    "description": "F006 through hole position X 47.16 from the X min face",
-    "nominal": 47.16,
-    "plus": 0.25,
-    "minus": 0.25,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 20,
-    "critical": false,
-    "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 47.1569 is not a design dimension (more than 2 decimals); drafted as 47.16, confirm",
-      "default general tolerance; engineer must confirm"
-     ],
-     "estimates": {
-      "band": 0.5
-     }
-    },
-    "feature_ids": [
-     "F006"
-    ],
-    "source": "default",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null
-   },
-   {
-    "id": "C017",
-    "feature_id": "F006",
-    "description": "F006 through hole position Y 21.66 from the Y min face",
-    "nominal": 21.66,
-    "plus": 0.15,
-    "minus": 0.15,
-    "unit": "mm",
-    "gauge": "caliper",
-    "sampling": {
-     "kind": "first_last",
-     "n": null,
-     "aql": null
-    },
-    "operation_seq": 20,
-    "critical": false,
-    "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "model value 21.6569 is not a design dimension (more than 2 decimals); drafted as 21.66, confirm",
-      "default general tolerance; engineer must confirm"
-     ],
-     "estimates": {
-      "band": 0.3
-     }
-    },
-    "feature_ids": [
-     "F006"
-    ],
-    "source": "default",
-    "count": null,
-    "kind": "position",
-    "zone": null,
-    "datum_refs": [],
-    "basic": [],
-    "requirement": null,
-    "pattern": null
-   },
-   {
-    "id": "C018",
     "feature_id": "F005",
     "description": "F005 hole dia 8.00",
     "nominal": 8.0,
@@ -1913,11 +1725,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -1925,19 +1735,20 @@
     "feature_ids": [
      "F005"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "hole_diameter",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Hole dia 8"
    },
    {
-    "id": "C019",
+    "id": "C013",
     "feature_id": "F005",
-    "description": "F005 through hole position X 41.50 from the X min face",
+    "description": "F005 through hole position X 41.50 from datum C",
     "nominal": 41.5,
     "plus": 0.25,
     "minus": 0.25,
@@ -1951,12 +1762,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.5
      }
@@ -1964,17 +1772,18 @@
     "feature_ids": [
      "F005"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 41.5 from datum C"
    },
    {
-    "id": "C020",
+    "id": "C014",
     "feature_id": "F005",
     "description": "F005 through hole position Y 16.00 from the Y min face",
     "nominal": 16.0,
@@ -1990,12 +1799,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2003,24 +1809,25 @@
     "feature_ids": [
      "F005"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 16 from the front face"
    },
    {
-    "id": "C021",
+    "id": "C015",
     "feature_id": "F007",
-    "description": "F007..F008 2X hole dia 2.50",
-    "nominal": 2.5,
-    "plus": 0.1,
-    "minus": 0.1,
+    "description": "F007..F008 2X thread M3x0.5-6H",
+    "nominal": 3.0,
+    "plus": 0.0,
+    "minus": 0.0,
     "unit": "mm",
-    "gauge": "caliper",
+    "gauge": "thread gauge",
     "sampling": {
      "kind": "first_last",
      "n": null,
@@ -2029,30 +1836,29 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "band": 0.2
+      "band": 0.0
      }
     },
     "feature_ids": [
      "F007",
      "F008"
     ],
-    "source": "default",
+    "source": "engineer",
     "count": 2,
-    "kind": "hole_diameter",
+    "kind": "thread",
     "zone": null,
     "datum_refs": [],
     "basic": [],
-    "requirement": null,
-    "pattern": null
+    "requirement": "Thread M3x0.5-6H, 2X clamp screws",
+    "pattern": null,
+    "label": "2X thread M3x0.5-6H"
    },
    {
-    "id": "C022",
+    "id": "C016",
     "feature_id": "F007",
     "description": "F007..F008 2X through hole pitch X 14",
     "nominal": 14.0,
@@ -2068,12 +1874,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2082,19 +1885,20 @@
      "F007",
      "F008"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X through hole pitch 14 (left to right)"
    },
    {
-    "id": "C023",
+    "id": "C017",
     "feature_id": "F008",
-    "description": "F007..F008 2X through hole first of field position X 7.00 from the X min face",
+    "description": "F007..F008 2X through hole first of field position X 7.00 from datum C",
     "nominal": 7.0,
     "plus": 0.15,
     "minus": 0.15,
@@ -2108,12 +1912,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2122,17 +1923,18 @@
      "F007",
      "F008"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X through hole pattern, first hole position 7 from datum C"
    },
    {
-    "id": "C024",
+    "id": "C018",
     "feature_id": "F008",
     "description": "F007..F008 2X through hole first of field position Z 6.00 from the Z min face",
     "nominal": 6.0,
@@ -2148,12 +1950,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2162,17 +1961,18 @@
      "F007",
      "F008"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X through hole pattern, first hole position 6 from the bottom face"
    },
    {
-    "id": "C025",
+    "id": "C019",
     "feature_id": "F009",
     "description": "F009..F010 2X hole dia 3.40",
     "nominal": 3.4,
@@ -2188,11 +1988,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2201,17 +1999,18 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "hole_diameter",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X hole dia 3.4"
    },
    {
-    "id": "C026",
+    "id": "C020",
     "feature_id": "F009",
     "description": "F009..F010 2X counterbore dia",
     "nominal": 6.0,
@@ -2227,11 +2026,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2240,17 +2037,18 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "hole_diameter",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X counterbore dia 6"
    },
    {
-    "id": "C027",
+    "id": "C021",
     "feature_id": "F009",
     "description": "F009..F010 2X counterbore depth",
     "nominal": 3.2,
@@ -2266,11 +2064,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2279,17 +2075,18 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "depth",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X counterbore depth 3.2"
    },
    {
-    "id": "C028",
+    "id": "C022",
     "feature_id": "F009",
     "description": "F009..F010 2X counterbore pitch X 14",
     "nominal": 14.0,
@@ -2305,12 +2102,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2319,19 +2113,20 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X counterbore pitch 14 (left to right)"
    },
    {
-    "id": "C029",
+    "id": "C023",
     "feature_id": "F010",
-    "description": "F009..F010 2X counterbore first of field position X 7.00 from the X min face",
+    "description": "F009..F010 2X counterbore first of field position X 7.00 from datum C",
     "nominal": 7.0,
     "plus": 0.15,
     "minus": 0.15,
@@ -2345,12 +2140,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2359,17 +2151,18 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X counterbore pattern, first hole position 7 from datum C"
    },
    {
-    "id": "C030",
+    "id": "C024",
     "feature_id": "F010",
     "description": "F009..F010 2X counterbore first of field position Z 6.00 from the Z min face",
     "nominal": 6.0,
@@ -2385,12 +2178,9 @@
     "operation_seq": 40,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
-     "reasons": [
-      "located by plus/minus dimensions from the part faces: the print gives no datum reference frame (the plan's DRF is a draft for the engineer to confirm)",
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.2
      }
@@ -2399,17 +2189,18 @@
      "F009",
      "F010"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "position",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X counterbore pattern, first hole position 6 from the bottom face"
    },
    {
-    "id": "C031",
+    "id": "C025",
     "feature_id": "F011",
     "description": "F011 step height",
     "nominal": 28.0,
@@ -2425,11 +2216,9 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2437,17 +2226,18 @@
     "feature_ids": [
      "F011"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "height",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Step height 28"
    },
    {
-    "id": "C032",
+    "id": "C026",
     "feature_id": "F011",
     "description": "F011 step width",
     "nominal": 26.5,
@@ -2463,11 +2253,9 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.3
      }
@@ -2475,17 +2263,18 @@
     "feature_ids": [
      "F011"
     ],
-    "source": "default",
+    "source": "general",
     "count": null,
     "kind": "height",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Step width 26.5"
    },
    {
-    "id": "C033",
+    "id": "C027",
     "feature_id": "F012",
     "description": "6X chamfers untoleranced, per general note (0.5)",
     "nominal": 0.5,
@@ -2501,11 +2290,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2518,17 +2305,18 @@
      "F016",
      "F017"
     ],
-    "source": "default",
+    "source": "general",
     "count": 6,
     "kind": "chamfer",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "6X chamfers untoleranced, per general note (0.5)"
    },
    {
-    "id": "C034",
+    "id": "C028",
     "feature_id": "F021",
     "description": "2X fillets / radii untoleranced, per general note (1.5)",
     "nominal": 1.5,
@@ -2544,11 +2332,9 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2557,17 +2343,18 @@
      "F021",
      "F022"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "radius",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X fillets / radii untoleranced, per general note (1.5)"
    },
    {
-    "id": "C035",
+    "id": "C029",
     "feature_id": "F020",
     "description": "2X fillets / radii untoleranced, per general note (2)",
     "nominal": 2.0,
@@ -2583,11 +2370,9 @@
     "operation_seq": 50,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 0.4
      }
@@ -2596,17 +2381,18 @@
      "F020",
      "F023"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "radius",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X fillets / radii untoleranced, per general note (2)"
    },
    {
-    "id": "C036",
+    "id": "C030",
     "feature_id": "F018",
     "description": "2X fillets / radii untoleranced, per general note (4)",
     "nominal": 4.0,
@@ -2622,11 +2408,9 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.4,
-     "ready": false,
-     "reasons": [
-      "default general tolerance; engineer must confirm"
-     ],
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "band": 1.0
      }
@@ -2635,19 +2419,227 @@
      "F018",
      "F019"
     ],
-    "source": "default",
+    "source": "general",
     "count": 2,
     "kind": "radius",
     "zone": null,
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X fillets / radii untoleranced, per general note (4)"
+   },
+   {
+    "id": "C031",
+    "feature_id": "F002",
+    "description": "F002-F006 centre distance 16.00 [Motor hole pattern 16 mm]",
+    "nominal": 16.0,
+    "plus": 0.05,
+    "minus": 0.05,
+    "unit": "mm",
+    "gauge": "height gauge",
+    "sampling": {
+     "kind": "all",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": true,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.1
+     }
+    },
+    "feature_ids": [
+     "F002",
+     "F006"
+    ],
+    "source": "engineer",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": "Motor hole pattern 16 mm",
+    "pattern": null,
+    "label": "Centre distance 16 [Motor hole pattern 16 mm]"
+   },
+   {
+    "id": "C032",
+    "feature_id": "F003",
+    "description": "F003-F004 centre distance 19.00 [Motor hole pattern 19 mm]",
+    "nominal": 19.0,
+    "plus": 0.05,
+    "minus": 0.05,
+    "unit": "mm",
+    "gauge": "height gauge",
+    "sampling": {
+     "kind": "all",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": true,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.1
+     }
+    },
+    "feature_ids": [
+     "F003",
+     "F004"
+    ],
+    "source": "engineer",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": "Motor hole pattern 19 mm",
+    "pattern": null,
+    "label": "Centre distance 19 [Motor hole pattern 19 mm]"
+   },
+   {
+    "id": "C033",
+    "feature_id": null,
+    "description": "Motor seat flatness flatness 0.05 0.05",
+    "nominal": 0.0,
+    "plus": 0.05,
+    "minus": 0.0,
+    "unit": "mm",
+    "gauge": "CMM",
+    "sampling": {
+     "kind": "all",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 50,
+    "critical": true,
+    "confidence": {
+     "score": 0.2,
+     "ready": false,
+     "reasons": [
+      "print calls for 'Motor seat flatness flatness 0.05': pick the feature (and datum) it applies to"
+     ],
+     "estimates": {
+      "band": 0.05
+     }
+    },
+    "feature_ids": [],
+    "source": "engineer",
+    "count": null,
+    "kind": "profile",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": "Motor seat flatness",
+    "pattern": null,
+    "label": "Flatness 0.05 (motor seat)"
+   },
+   {
+    "id": "C034",
+    "feature_id": null,
+    "description": "Clamp slit width 1.5",
+    "nominal": 1.5,
+    "plus": 0.1,
+    "minus": 0.0,
+    "unit": "mm",
+    "gauge": "micrometer",
+    "sampling": {
+     "kind": "all",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 50,
+    "critical": true,
+    "confidence": {
+     "score": 0.2,
+     "ready": false,
+     "reasons": [
+      "print requirement 'Clamp slit width' 1.5 matches no dimension of the model: pick the feature it applies to"
+     ],
+     "estimates": {
+      "band": 0.1
+     }
+    },
+    "feature_ids": [],
+    "source": "engineer",
+    "count": null,
+    "kind": "outside_size",
+    "zone": null,
+    "datum_refs": [],
+    "basic": [],
+    "requirement": "Clamp slit width",
+    "pattern": null,
+    "label": "Clamp slit width 1.5"
+   },
+   {
+    "id": "C035",
+    "feature_id": null,
+    "description": "Motor seat parallelism 0.1 to datum A (tube axis)",
+    "nominal": 0.0,
+    "plus": 0.1,
+    "minus": 0.0,
+    "unit": "mm",
+    "gauge": "CMM",
+    "sampling": {
+     "kind": "all",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 50,
+    "critical": true,
+    "confidence": {
+     "score": 0.2,
+     "ready": false,
+     "reasons": [
+      "print note 'Motor seat parallel to tube axis within 0.1': drafted as a parallelism frame; confirm the feature and datum"
+     ],
+     "estimates": {
+      "band": 0.1
+     }
+    },
+    "feature_ids": [],
+    "source": "drawing",
+    "count": null,
+    "kind": "profile",
+    "zone": null,
+    "datum_refs": [
+     "A"
+    ],
+    "basic": [],
+    "requirement": "Motor seat parallel to tube axis within 0.1",
+    "pattern": null,
+    "label": "Parallelism 0.1 | A (motor seat to tube axis)"
    }
   ],
   "datums": [
    {
     "letter": "A",
+    "kind": "axis",
+    "feature_id": "F001",
+    "origin": {
+     "x": -27.5,
+     "y": 0.0,
+     "z": -13.5
+    },
+    "direction": {
+     "x": 1.0,
+     "y": 0.0,
+     "z": 0.0
+    },
+    "source": "engineer",
+    "note": "print: 16 H8 tube bore",
+    "clocking": false
+   },
+   {
+    "letter": "B",
     "kind": "plane",
     "feature_id": "F025",
     "origin": {
@@ -2660,12 +2652,12 @@
      "y": 0.0,
      "z": 1.0
     },
-    "source": "draft",
-    "note": "largest face",
+    "source": "engineer",
+    "note": "print: motor seat face",
     "clocking": false
    },
    {
-    "letter": "B",
+    "letter": "C",
     "kind": "plane",
     "feature_id": "F024",
     "origin": {
@@ -2683,7 +2675,7 @@
     "clocking": false
    },
    {
-    "letter": "C",
+    "letter": "D",
     "kind": "plane",
     "feature_id": "F024",
     "origin": {
@@ -2700,253 +2692,299 @@
     "note": "body face -Y",
     "clocking": false
    }
+  ],
+  "confirmations": [
+   "General tolerance block applies to 28 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance",
+   "12 location(s) are drafted as plus/minus dimensions from the part faces: the print gives no complete datum frame (the draft's suggested datums: C body face -X, D body face -Y); confirm them, or name the datums on the print to locate by true position"
+  ],
+  "notes": [
+   "No PMI in the model: sizes come from the model and the print requirements"
   ]
  },
  "drawing": {
   "part_number": "OT-1003",
   "revision": "A",
-  "sheet": "A3",
+  "sheet": "C",
   "views": [
-   "top",
    "front",
+   "top",
    "right",
    "iso"
   ],
   "dimensions": [
    {
     "characteristic_id": "C001",
-    "view": "front",
-    "text": "Overall size X 57.50",
-    "balloon": 1
+    "view": "top",
+    "text": "57.5",
+    "balloon": 16
    },
    {
     "characteristic_id": "C002",
-    "view": "front",
-    "text": "Overall size Y 32.00",
-    "balloon": 2
+    "view": "top",
+    "text": "32",
+    "balloon": 19
    },
    {
     "characteristic_id": "C003",
     "view": "front",
-    "text": "Overall size Z 32.00",
-    "balloon": 3
-   },
-   {
-    "characteristic_id": "C004",
-    "view": "front",
-    "text": "Body size X 28.00 (between body faces)",
-    "balloon": 4
-   },
-   {
-    "characteristic_id": "C005",
-    "view": "front",
-    "text": "Body size Y 22.00 (between body faces)",
-    "balloon": 5
+    "text": "32",
+    "balloon": 8
    },
    {
     "characteristic_id": "C006",
     "view": "right",
-    "text": "F001 hole dia 16.00",
-    "balloon": 6
+    "text": "\u00d816 H8 (+0.027/0) THRU   \u2502 A \u2502",
+    "balloon": 27
    },
    {
     "characteristic_id": "C007",
     "view": "right",
-    "text": "F001 through hole position Y 16.00 from the Y min face",
-    "balloon": 7
+    "text": "\u00d816 H8 (+0.027/0) THRU   \u2502 A \u2502",
+    "balloon": 28
+   },
+   {
+    "characteristic_id": null,
+    "view": "right",
+    "text": "16",
+    "balloon": null
    },
    {
     "characteristic_id": "C008",
     "view": "right",
-    "text": "F001 through hole position Z 18.50 from the Z min face",
-    "balloon": 8
+    "text": "18.5",
+    "balloon": 25
    },
    {
     "characteristic_id": "C009",
     "view": "top",
-    "text": "F002..F006 4X hole dia 3.20",
-    "balloon": 9
-   },
-   {
-    "characteristic_id": "C010",
-    "view": "top",
-    "text": "F002 through hole position X 35.84 from the X min face",
-    "balloon": 10
-   },
-   {
-    "characteristic_id": "C011",
-    "view": "top",
-    "text": "F002 through hole position Y 10.34 from the Y min face",
-    "balloon": 11
-   },
-   {
-    "characteristic_id": "C012",
-    "view": "top",
-    "text": "F003 through hole position X 48.22 from the X min face",
-    "balloon": 12
-   },
-   {
-    "characteristic_id": "C013",
-    "view": "top",
-    "text": "F003 through hole position Y 9.28 from the Y min face",
-    "balloon": 13
-   },
-   {
-    "characteristic_id": "C014",
-    "view": "top",
-    "text": "F004 through hole position X 34.78 from the X min face",
-    "balloon": 14
-   },
-   {
-    "characteristic_id": "C015",
-    "view": "top",
-    "text": "F004 through hole position Y 22.72 from the Y min face",
-    "balloon": 15
-   },
-   {
-    "characteristic_id": "C016",
-    "view": "top",
-    "text": "F006 through hole position X 47.16 from the X min face",
-    "balloon": 16
-   },
-   {
-    "characteristic_id": "C017",
-    "view": "top",
-    "text": "F006 through hole position Y 21.66 from the Y min face",
-    "balloon": 17
-   },
-   {
-    "characteristic_id": "C018",
-    "view": "top",
-    "text": "F005 hole dia 8.00",
-    "balloon": 18
-   },
-   {
-    "characteristic_id": "C019",
-    "view": "top",
-    "text": "F005 through hole position X 41.50 from the X min face",
-    "balloon": 19
-   },
-   {
-    "characteristic_id": "C020",
-    "view": "top",
-    "text": "F005 through hole position Y 16.00 from the Y min face",
-    "balloon": 20
-   },
-   {
-    "characteristic_id": "C021",
-    "view": "front",
-    "text": "F007..F008 2X hole dia 2.50",
-    "balloon": 21
-   },
-   {
-    "characteristic_id": "C022",
-    "view": "front",
-    "text": "F007..F008 2X through hole pitch X 14",
+    "text": "2X \u00d83.2 THRU ON \u00d816 \u00b10.05 PCD",
     "balloon": 22
-   },
-   {
-    "characteristic_id": "C023",
-    "view": "front",
-    "text": "F007..F008 2X through hole first of field position X 7.00 from the X min face",
-    "balloon": 23
-   },
-   {
-    "characteristic_id": "C024",
-    "view": "front",
-    "text": "F007..F008 2X through hole first of field position Z 6.00 from the Z min face",
-    "balloon": 24
-   },
-   {
-    "characteristic_id": "C025",
-    "view": "front",
-    "text": "F009..F010 2X hole dia 3.40",
-    "balloon": 25
-   },
-   {
-    "characteristic_id": "C026",
-    "view": "front",
-    "text": "F009..F010 2X counterbore dia",
-    "balloon": 26
-   },
-   {
-    "characteristic_id": "C027",
-    "view": "front",
-    "text": "F009..F010 2X counterbore depth",
-    "balloon": 27
-   },
-   {
-    "characteristic_id": "C028",
-    "view": "front",
-    "text": "F009..F010 2X counterbore pitch X 14",
-    "balloon": 28
-   },
-   {
-    "characteristic_id": "C029",
-    "view": "front",
-    "text": "F009..F010 2X counterbore first of field position X 7.00 from the X min face",
-    "balloon": 29
-   },
-   {
-    "characteristic_id": "C030",
-    "view": "front",
-    "text": "F009..F010 2X counterbore first of field position Z 6.00 from the Z min face",
-    "balloon": 30
    },
    {
     "characteristic_id": "C031",
     "view": "top",
-    "text": "F011 step height",
-    "balloon": 31
+    "text": "2X \u00d83.2 THRU ON \u00d816 \u00b10.05 PCD",
+    "balloon": 23
    },
    {
     "characteristic_id": "C032",
     "view": "top",
-    "text": "F011 step width",
+    "text": "2X \u00d83.2 THRU ON \u00d819 \u00b10.05 PCD",
+    "balloon": 21
+   },
+   {
+    "characteristic_id": "C012",
+    "view": "top",
+    "text": "\u00d88 THRU",
+    "balloon": 24
+   },
+   {
+    "characteristic_id": "C026",
+    "view": "front",
+    "text": "26.5",
+    "balloon": 3
+   },
+   {
+    "characteristic_id": "C025",
+    "view": "front",
+    "text": "28",
+    "balloon": 4
+   },
+   {
+    "characteristic_id": "C013",
+    "view": "top",
+    "text": "41.5",
+    "balloon": 17
+   },
+   {
+    "characteristic_id": null,
+    "view": "top",
+    "text": "(43.4)",
+    "balloon": null
+   },
+   {
+    "characteristic_id": "C014",
+    "view": "top",
+    "text": "16",
+    "balloon": 20
+   },
+   {
+    "characteristic_id": "C015",
+    "view": "front",
+    "text": "2X M3X0.5-6H THRU",
+    "balloon": 11
+   },
+   {
+    "characteristic_id": "C019",
+    "view": "front",
+    "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a73.2",
+    "balloon": 12
+   },
+   {
+    "characteristic_id": "C020",
+    "view": "front",
+    "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a73.2",
+    "balloon": 13
+   },
+   {
+    "characteristic_id": "C021",
+    "view": "front",
+    "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a73.2",
+    "balloon": 15
+   },
+   {
+    "characteristic_id": "C024",
+    "view": "front",
+    "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a73.2",
+    "balloon": 14
+   },
+   {
+    "characteristic_id": "C017",
+    "view": "front",
+    "text": "7",
+    "balloon": 1
+   },
+   {
+    "characteristic_id": "C023",
+    "view": "front",
+    "text": "7",
+    "balloon": 2
+   },
+   {
+    "characteristic_id": null,
+    "view": "front",
+    "text": "21",
+    "balloon": null
+   },
+   {
+    "characteristic_id": "C018",
+    "view": "front",
+    "text": "6",
+    "balloon": 9
+   },
+   {
+    "characteristic_id": "C027",
+    "view": "notes",
+    "text": "ALL CHAMFERS SHOWN 0.5 X 45\u00b0 UNLESS OTHERWISE SPECIFIED",
+    "balloon": 29
+   },
+   {
+    "characteristic_id": "C028",
+    "view": "notes",
+    "text": "2X FILLET R1.5",
+    "balloon": 30
+   },
+   {
+    "characteristic_id": "C029",
+    "view": "notes",
+    "text": "2X FILLET R2",
+    "balloon": 31
+   },
+   {
+    "characteristic_id": "C030",
+    "view": "notes",
+    "text": "2X FILLET R4",
     "balloon": 32
    },
    {
-    "characteristic_id": "C033",
+    "characteristic_id": "C004",
     "view": "front",
-    "text": "6X chamfers untoleranced, per general note (0.5)",
-    "balloon": 33
+    "text": "28",
+    "balloon": 7
+   },
+   {
+    "characteristic_id": "C005",
+    "view": "top",
+    "text": "22",
+    "balloon": 18
+   },
+   {
+    "characteristic_id": "C016",
+    "view": "front",
+    "text": "14",
+    "balloon": 5
+   },
+   {
+    "characteristic_id": "C022",
+    "view": "front",
+    "text": "\u00d814",
+    "balloon": 6
    },
    {
     "characteristic_id": "C034",
     "view": "right",
-    "text": "2X fillets / radii untoleranced, per general note (1.5)",
+    "text": "1.5 +0.1/0",
+    "balloon": 26
+   },
+   {
+    "characteristic_id": "C033",
+    "view": "front",
+    "text": "\u2502 \u23e5 \u2502 0.05 \u2502   \u2502 B \u2502",
+    "balloon": 10
+   },
+   {
+    "characteristic_id": "C010",
+    "view": "notes",
+    "text": "2X THROUGH HOLE ON PCD 16 FIRST HOLE AT 45 \u00b10.5\u00b0 DEG FROM THE X AXIS, 2X 180 DEG APART",
+    "balloon": 33
+   },
+   {
+    "characteristic_id": "C011",
+    "view": "notes",
+    "text": "2X THROUGH HOLE ON PCD 19 FIRST HOLE AT 135 \u00b10.5\u00b0 DEG FROM THE X AXIS, 2X 180 DEG APART",
     "balloon": 34
    },
    {
     "characteristic_id": "C035",
-    "view": "right",
-    "text": "2X fillets / radii untoleranced, per general note (2)",
+    "view": "notes",
+    "text": "MOTOR SEAT PARALLELISM 0.1 TO DATUM A (TUBE AXIS)",
     "balloon": 35
-   },
-   {
-    "characteristic_id": "C036",
-    "view": "top",
-    "text": "2X fillets / radii untoleranced, per general note (4)",
-    "balloon": 36
    }
   ],
   "svg_path": "out/quad_motor_mount/drawing.svg",
   "pdf_path": "out/quad_motor_mount/drawing.pdf",
   "dxf_path": "out/quad_motor_mount/drawing.dxf",
   "checks": {
-   "all_characteristics_dimensioned": true,
-   "title_block_complete": true,
-   "views_fit_sheet": true
+   "all_characteristics_dimensioned": false,
+   "no_overlaps": false,
+   "fits_sheet": true,
+   "views_present": true,
+   "outputs_valid": true,
+   "geometry_matches_features": false
   },
   "confidence": {
-   "score": 0.9,
-   "ready": true,
-   "reasons": [],
-   "estimates": {}
+   "score": 0.19,
+   "ready": false,
+   "reasons": [
+    "C007 and C006 measure the same value with different tolerances",
+    "C035 'Motor seat parallelism 0.1 to datum A (tube axis)': a parallel tolerance needs a datum reference; shown as a note",
+    "F001: hole \u00d816 not found in the right view geometry",
+    "F009: hole is hidden in the front view; dimensioned to hidden lines",
+    "F010: hole is hidden in the front view; dimensioned to hidden lines",
+    "C010 'F002..F006 2X through hole on PCD 16 first hole at 45 deg from the X axis, 2X 180 deg apart' (45 deg) matches no dimension on the drawing; shown as a note",
+    "C011 'F003..F004 2X through hole on PCD 19 first hole at 135 deg from the X axis, 2X 180 deg apart' (135 deg) matches no dimension on the drawing; shown as a note",
+    "D13: '(43.4)' has more than 2 decimals; not a design value (construction point or bounding box)",
+    "text '135\u00b0' is crossed by a line (cl:top)",
+    "text '135\u00b0' is crossed by the top view",
+    "text '22' is crossed by a line (cl:top)",
+    "text '45\u00b0' is crossed by a line (ang:top)",
+    "text '135\u00b0' of an angular dimension finds no spot clear of the top view"
+   ],
+   "estimates": {
+    "scale": 2.0,
+    "iso_scale": 1.0
+   }
   }
  },
  "status": "drafted",
  "approved_by": null,
  "approved_at": null,
- "edits": []
+ "approval_sha256": null,
+ "edits": [],
+ "drawing_checker": {
+  "ok": false,
+  "critical": 0,
+  "major": 11,
+  "minor": 2
+ }
 }

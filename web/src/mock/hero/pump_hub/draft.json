@@ -1288,7 +1288,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall length 58"
    },
    {
     "id": "C002",
@@ -1322,7 +1323,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall dia 120"
    },
    {
     "id": "C003",
@@ -1358,7 +1360,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Shaft bore dia",
-    "pattern": null
+    "pattern": null,
+    "label": "Hole dia 25 [Shaft bore dia H7]"
    },
    {
     "id": "C004",
@@ -1394,7 +1397,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Thread M8x1.25-6H, set screw over key",
-    "pattern": null
+    "pattern": null,
+    "label": "Thread M8x1.25-6H"
    },
    {
     "id": "C005",
@@ -1440,7 +1444,8 @@
      }
     ],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole true position dia 0.5 | A | B"
    },
    {
     "id": "C006",
@@ -1477,7 +1482,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Thread M10x1.5-6H, 2X jacking holes",
-    "pattern": null
+    "pattern": null,
+    "label": "2X thread M10x1.5-6H"
    },
    {
     "id": "C007",
@@ -1532,7 +1538,8 @@
      }
     ],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X through hole true position dia 0.5 | A | B"
    },
    {
     "id": "C008",
@@ -1573,7 +1580,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "6X hole dia 11"
    },
    {
     "id": "C009",
@@ -1609,7 +1617,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Keyway width",
-    "pattern": null
+    "pattern": null,
+    "label": "Keyway width [Keyway width JS9]"
    },
    {
     "id": "C010",
@@ -1645,7 +1654,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Keyway depth over bore 28.3"
    },
    {
     "id": "C011",
@@ -1693,7 +1703,8 @@
      }
     ],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Slot true position 0.3 | A | B"
    },
    {
     "id": "C012",
@@ -1729,7 +1740,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "O-ring groove width",
-    "pattern": null
+    "pattern": null,
+    "label": "Groove width [O-ring groove width] 3.6"
    },
    {
     "id": "C013",
@@ -1765,7 +1777,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "O-ring groove depth",
-    "pattern": null
+    "pattern": null,
+    "label": "Groove depth [O-ring groove depth] 2"
    },
    {
     "id": "C014",
@@ -1801,7 +1814,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Groove outer dia 73.2"
    },
    {
     "id": "C015",
@@ -1837,7 +1851,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Groove inner dia 66"
    },
    {
     "id": "C016",
@@ -1873,7 +1888,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Spigot dia",
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 60 [Spigot dia h7]"
    },
    {
     "id": "C017",
@@ -1909,7 +1925,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 4"
    },
    {
     "id": "C018",
@@ -1945,7 +1962,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 70"
    },
    {
     "id": "C019",
@@ -1981,7 +1999,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 40"
    },
    {
     "id": "C020",
@@ -2017,7 +2036,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 120"
    },
    {
     "id": "C021",
@@ -2053,7 +2073,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 14"
    },
    {
     "id": "C022",
@@ -2095,7 +2116,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "7X chamfers untoleranced, per general note (1)"
    },
    {
     "id": "C023",
@@ -2136,7 +2158,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Bolt circle PCD",
-    "pattern": null
+    "pattern": null,
+    "label": "6X through hole PCD 95 [Bolt circle PCD]"
    },
    {
     "id": "C024",
@@ -2173,7 +2196,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Flange face runout to bore",
-    "pattern": null
+    "pattern": null,
+    "label": "Runout 0.02 | A (flange face to bore)"
    }
   ],
   "datums": [
@@ -2294,7 +2318,7 @@
    {
     "characteristic_id": null,
     "view": "front",
-    "text": "44",
+    "text": "40",
     "balloon": null
    },
    {
@@ -2312,25 +2336,25 @@
    {
     "characteristic_id": "C014",
     "view": "front",
-    "text": "FACE GROOVE ID \u00d866 OD (\u00d873.2) SEE DETAIL B",
+    "text": "FACE GROOVE ID \u00d866 OD (\u00d873.2) SEE DETAIL C",
     "balloon": 12
    },
    {
     "characteristic_id": "C015",
     "view": "front",
-    "text": "FACE GROOVE ID \u00d866 OD (\u00d873.2) SEE DETAIL B",
+    "text": "FACE GROOVE ID \u00d866 OD (\u00d873.2) SEE DETAIL C",
     "balloon": 11
    },
    {
     "characteristic_id": "C006",
     "view": "right",
-    "text": "2X M10X1.5-6H THRU ON \u00d895 PCD \u2502 \u2316 \u2502 \u00d80.5 \u2502 A \u2502 B \u2502",
+    "text": "2X M10X1.5-6H THRU ON \u2502 \u00d895 \u2502 PCD \u2502 \u2316 \u2502 \u00d80.5 \u2502 A \u2502 B \u2502",
     "balloon": 17
    },
    {
     "characteristic_id": "C007",
     "view": "right",
-    "text": "2X M10X1.5-6H THRU ON \u00d895 PCD \u2502 \u2316 \u2502 \u00d80.5 \u2502 A \u2502 B \u2502",
+    "text": "2X M10X1.5-6H THRU ON \u2502 \u00d895 \u2502 PCD \u2502 \u2316 \u2502 \u00d80.5 \u2502 A \u2502 B \u2502",
     "balloon": 18
    },
    {
@@ -2406,9 +2430,11 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 1.0,
-   "ready": true,
-   "reasons": [],
+   "score": 0.88,
+   "ready": false,
+   "reasons": [
+    "C011 positions F011, which C010 also locates with +/- limits; the plan must make the location basic or drop the position row"
+   ],
    "estimates": {
     "scale": 1.0,
     "iso_scale": 1.0
@@ -2418,6 +2444,7 @@
  "status": "drafted",
  "approved_by": null,
  "approved_at": null,
+ "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
   "ok": true,

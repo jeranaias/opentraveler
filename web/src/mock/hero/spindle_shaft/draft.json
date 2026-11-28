@@ -854,9 +854,9 @@
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
     "description": "Mill op 1, vise, V-block on the turned diameter: +X side",
-    "setup_min": 73.42,
-    "run_min_per_part": 1.715,
-    "machine_min_per_part": 3.014,
+    "setup_min": 73.22,
+    "run_min_per_part": 1.765,
+    "machine_min_per_part": 3.509,
     "feature_ids": [
      "F002",
      "F003"
@@ -874,35 +874,33 @@
      "C034"
     ],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "F003 step: the model gives no full length/width/height, so its cut time is understated: check the cycle time for F003"
-     ],
+     "score": 0.656,
+     "ready": true,
+     "reasons": [],
      "estimates": {
-      "physics_run": 1.9191,
+      "physics_run": 2.2341,
       "history_rows_run": 506.0,
-      "physics_cal_run": 2.7653,
-      "model_run": 3.0144,
-      "p10_run": 2.7225,
-      "p90_run": 3.3376,
-      "nearest_run": 2.6344,
-      "nearest_dist_run": 0.8479,
+      "physics_cal_run": 3.2193,
+      "model_run": 3.5092,
+      "p10_run": 3.1695,
+      "p90_run": 3.8854,
+      "nearest_run": 3.0665,
+      "nearest_dist_run": 0.8503,
       "wc_ratio_run": 1.441,
       "physics_setup": 59.5,
       "history_rows_setup": 506.0,
       "physics_cal_setup": 77.0994,
-      "model_setup": 73.4193,
-      "p10_setup": 62.3633,
-      "p90_setup": 86.4354,
-      "nearest_setup": 71.3635,
-      "nearest_dist_setup": 0.8479,
+      "model_setup": 73.2177,
+      "p10_setup": 62.192,
+      "p90_setup": 86.198,
+      "nearest_setup": 71.368,
+      "nearest_dist_setup": 0.8503,
       "wc_ratio_setup": 1.2958,
       "physics_positioning": 0.06,
       "physics_slot_rough": 0.3116,
       "physics_slot_finish": 0.1875,
-      "physics_step_rough": 0.0,
-      "physics_step_finish": 0.0,
+      "physics_flat_rough": 0.0832,
+      "physics_flat_finish": 0.2318,
       "physics_tool_change": 0.36
      }
     }
@@ -1117,7 +1115,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall length 312"
    },
    {
     "id": "C002",
@@ -1151,7 +1150,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall dia 45"
    },
    {
     "id": "C003",
@@ -1187,7 +1187,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Hole dia 12"
    },
    {
     "id": "C004",
@@ -1223,7 +1224,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Keyway width",
-    "pattern": null
+    "pattern": null,
+    "label": "Keyway width [Keyway width JS9]"
    },
    {
     "id": "C005",
@@ -1259,7 +1261,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Keyway depth (t1)",
-    "pattern": null
+    "pattern": null,
+    "label": "Keyway depth [Keyway depth (t1)]"
    },
    {
     "id": "C006",
@@ -1295,7 +1298,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Keyway length 32"
    },
    {
     "id": "C007",
@@ -1341,7 +1345,8 @@
      }
     ],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Slot true position 0.8 | A | B | C"
    },
    {
     "id": "C008",
@@ -1377,7 +1382,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Across flats 41"
    },
    {
     "id": "C009",
@@ -1413,7 +1419,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Flat length 20"
    },
    {
     "id": "C010",
@@ -1449,7 +1456,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Flat position 80 from datum C"
    },
    {
     "id": "C011",
@@ -1485,7 +1493,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Thread M30x1.5-6g",
-    "pattern": null
+    "pattern": null,
+    "label": "Thread M30x1.5-6g"
    },
    {
     "id": "C012",
@@ -1521,7 +1530,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 20"
    },
    {
     "id": "C013",
@@ -1557,7 +1567,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 27.2"
    },
    {
     "id": "C014",
@@ -1593,7 +1604,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 4"
    },
    {
     "id": "C015",
@@ -1631,7 +1643,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Drive end dia",
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 25 [Drive end dia h6]"
    },
    {
     "id": "C016",
@@ -1667,7 +1680,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 47.5"
    },
    {
     "id": "C017",
@@ -1705,7 +1719,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Front bearing journal dia",
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 30 [Front bearing journal dia j5]"
    },
    {
     "id": "C018",
@@ -1741,7 +1756,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 38"
    },
    {
     "id": "C019",
@@ -1779,7 +1795,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Rear bearing journal dia",
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 30 [Rear bearing journal dia j5]"
    },
    {
     "id": "C020",
@@ -1815,7 +1832,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 22.5"
    },
    {
     "id": "C021",
@@ -1851,7 +1869,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 29.2"
    },
    {
     "id": "C022",
@@ -1887,7 +1906,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 2"
    },
    {
     "id": "C023",
@@ -1923,7 +1943,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 29.2"
    },
    {
     "id": "C024",
@@ -1959,7 +1980,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 2"
    },
    {
     "id": "C025",
@@ -1995,7 +2017,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 38"
    },
    {
     "id": "C026",
@@ -2031,7 +2054,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 8"
    },
    {
     "id": "C027",
@@ -2067,7 +2091,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 38"
    },
    {
     "id": "C028",
@@ -2103,7 +2128,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 8"
    },
    {
     "id": "C029",
@@ -2139,7 +2165,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Dia 45"
    },
    {
     "id": "C030",
@@ -2175,7 +2202,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Length 160"
    },
    {
     "id": "C031",
@@ -2215,7 +2243,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "5X chamfers untoleranced, per general note (1)"
    },
    {
     "id": "C032",
@@ -2251,7 +2280,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "1X chamfer untoleranced, per general note (1.5)"
    },
    {
     "id": "C033",
@@ -2287,7 +2317,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "1X chamfer untoleranced, per general note (2.5)"
    },
    {
     "id": "C034",
@@ -2324,7 +2355,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Journal runout to common axis",
-    "pattern": null
+    "pattern": null,
+    "label": "Total runout 0.003 (journal to common axis)"
    }
   ],
   "datums": [
@@ -2647,9 +2679,11 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 1.0,
-   "ready": true,
-   "reasons": [],
+   "score": 0.88,
+   "ready": false,
+   "reasons": [
+    "C007 positions F002, which C005 also locates with +/- limits; the plan must make the location basic or drop the position row"
+   ],
    "estimates": {
     "scale": 1.0,
     "iso_scale": 0.5
@@ -2659,6 +2693,7 @@
  "status": "drafted",
  "approved_by": null,
  "approved_at": null,
+ "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
   "ok": true,

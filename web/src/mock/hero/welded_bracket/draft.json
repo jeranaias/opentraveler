@@ -643,11 +643,9 @@
      "C017"
     ],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "possible weldment / multi-body: route needs engineer (weld called out on the part or its notes; gusset plate(s) F006, F007 in the model: weld joints are the gusset legs; take weld sizes from the weld symbols; fillet weld bead(s) F008, F009, F010, F011, F012, F013, F014, F015, F016 in the model): confirm the route (cut, fit up, weld, then machine) and the weld sizes"
-     ],
+     "score": 0.723,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 1.2735,
       "history_rows_run": 111.0,
@@ -716,7 +714,6 @@
      "score": 0.15,
      "ready": false,
      "reasons": [
-      "possible weldment / multi-body: route needs engineer (weld called out on the part or its notes; gusset plate(s) F006, F007 in the model: weld joints are the gusset legs; take weld sizes from the weld symbols; fillet weld bead(s) F008, F009, F010, F011, F012, F013, F014, F015, F016 in the model): confirm the route (cut, fit up, weld, then machine) and the weld sizes",
       "no history for this work center (run)",
       "no history for this work center (setup)"
      ],
@@ -745,7 +742,6 @@
      "score": 0.0,
      "ready": false,
      "reasons": [
-      "possible weldment / multi-body: route needs engineer (weld called out on the part or its notes; gusset plate(s) F006, F007 in the model: weld joints are the gusset legs; take weld sizes from the weld symbols; fillet weld bead(s) F008, F009, F010, F011, F012, F013, F014, F015, F016 in the model): confirm the route (cut, fit up, weld, then machine) and the weld sizes",
       "purchasing: choose the supplier for heat treat and confirm price and lead time"
      ],
      "estimates": {}
@@ -774,11 +770,9 @@
      "C033"
     ],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "possible weldment / multi-body: route needs engineer (weld called out on the part or its notes; gusset plate(s) F006, F007 in the model: weld joints are the gusset legs; take weld sizes from the weld symbols; fillet weld bead(s) F008, F009, F010, F011, F012, F013, F014, F015, F016 in the model): confirm the route (cut, fit up, weld, then machine) and the weld sizes"
-     ],
+     "score": 0.5,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 1.4008,
       "history_rows_run": 506.0,
@@ -816,11 +810,9 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "possible weldment / multi-body: route needs engineer (weld called out on the part or its notes; gusset plate(s) F006, F007 in the model: weld joints are the gusset legs; take weld sizes from the weld symbols; fillet weld bead(s) F008, F009, F010, F011, F012, F013, F014, F015, F016 in the model): confirm the route (cut, fit up, weld, then machine) and the weld sizes"
-     ],
+     "score": 0.723,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 1.1939,
       "history_rows_run": 400.0,
@@ -855,11 +847,9 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "possible weldment / multi-body: route needs engineer (weld called out on the part or its notes; gusset plate(s) F006, F007 in the model: weld joints are the gusset legs; take weld sizes from the weld symbols; fillet weld bead(s) F008, F009, F010, F011, F012, F013, F014, F015, F016 in the model): confirm the route (cut, fit up, weld, then machine) and the weld sizes"
-     ],
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 1.6697,
       "history_rows_run": 400.0,
@@ -897,7 +887,6 @@
      "score": 0.0,
      "ready": false,
      "reasons": [
-      "possible weldment / multi-body: route needs engineer (weld called out on the part or its notes; gusset plate(s) F006, F007 in the model: weld joints are the gusset legs; take weld sizes from the weld symbols; fillet weld bead(s) F008, F009, F010, F011, F012, F013, F014, F015, F016 in the model): confirm the route (cut, fit up, weld, then machine) and the weld sizes",
       "purchasing: choose the supplier for paint / primer and confirm price and lead time"
      ],
      "estimates": {}
@@ -914,11 +903,9 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "possible weldment / multi-body: route needs engineer (weld called out on the part or its notes; gusset plate(s) F006, F007 in the model: weld joints are the gusset legs; take weld sizes from the weld symbols; fillet weld bead(s) F008, F009, F010, F011, F012, F013, F014, F015, F016 in the model): confirm the route (cut, fit up, weld, then machine) and the weld sizes"
-     ],
+     "score": 0.6,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 3.8,
       "history_rows_run": 593.0,
@@ -954,11 +941,9 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "possible weldment / multi-body: route needs engineer (weld called out on the part or its notes; gusset plate(s) F006, F007 in the model: weld joints are the gusset legs; take weld sizes from the weld symbols; fillet weld bead(s) F008, F009, F010, F011, F012, F013, F014, F015, F016 in the model): confirm the route (cut, fit up, weld, then machine) and the weld sizes"
-     ],
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 0.7657,
       "history_rows_run": 400.0,
@@ -983,10 +968,10 @@
     }
    }
   ],
-  "questions": [
-   "The part may not be one machined body from one stock (weld called out on the part or its notes; gusset plate(s) F006, F007 in the model: weld joints are the gusset legs; take weld sizes from the weld symbols; fillet weld bead(s) F008, F009, F010, F011, F012, F013, F014, F015, F016 in the model): confirm the route."
+  "questions": [],
+  "confirmations": [
+   "Weldment: the route is drafted from the recognised plates, gussets and weld beads (cut, fit up and weld, then machine). Confirm the weld procedure (WPS), the welder qualification and the weld sizes on the print."
   ],
-  "confirmations": [],
   "notes": [],
   "alternatives": []
  },
@@ -1026,7 +1011,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size X 140"
    },
    {
     "id": "C002",
@@ -1060,7 +1046,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size Y 80"
    },
    {
     "id": "C003",
@@ -1094,7 +1081,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size Z 130"
    },
    {
     "id": "C004",
@@ -1128,7 +1116,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Body size X 10 (between body faces)"
    },
    {
     "id": "C005",
@@ -1162,7 +1151,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Body size Z 10 (between body faces)"
    },
    {
     "id": "C006",
@@ -1198,7 +1188,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Pin bore dia (after welding)",
-    "pattern": null
+    "pattern": null,
+    "label": "Hole dia 20 [Pin bore dia (after welding) H8]"
    },
    {
     "id": "C007",
@@ -1234,12 +1225,13 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 40 from the front face"
    },
    {
     "id": "C008",
     "feature_id": "F001",
-    "description": "F001 through hole position Z 90.00 from the Z min face [Pin bore height above base]",
+    "description": "F001 through hole position Z 90.00 from datum B [Pin bore height above base]",
     "nominal": 90.0,
     "plus": 0.2,
     "minus": 0.2,
@@ -1270,7 +1262,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Pin bore height above base",
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 90 from datum B [Pin bore height above base]"
    },
    {
     "id": "C009",
@@ -1307,7 +1300,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X hole dia 11"
    },
    {
     "id": "C010",
@@ -1344,12 +1338,13 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X through hole pitch 26 (front to back)"
    },
    {
     "id": "C011",
     "feature_id": "F002",
-    "description": "F002..F003 2X through hole first of field position X 35.00 from the X min face",
+    "description": "F002..F003 2X through hole first of field position X 35.00 from datum C",
     "nominal": 35.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -1381,7 +1376,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X through hole pattern, first hole position 35 from datum C"
    },
    {
     "id": "C012",
@@ -1418,7 +1414,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X through hole pattern, first hole position 27 from the front face"
    },
    {
     "id": "C013",
@@ -1455,7 +1452,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X slot width 11"
    },
    {
     "id": "C014",
@@ -1492,7 +1490,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X slot length 20"
    },
    {
     "id": "C015",
@@ -1529,12 +1528,13 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X slot pitch 44 (front to back)"
    },
    {
     "id": "C016",
     "feature_id": "F004",
-    "description": "F004..F005 2X slot first of field position X 118.00 from the X min face",
+    "description": "F004..F005 2X slot first of field position X 118.00 from datum C",
     "nominal": 118.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -1566,7 +1566,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X slot pattern, first hole position 118 from datum C"
    },
    {
     "id": "C017",
@@ -1603,7 +1604,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "2X slot pattern, first hole position 18 from the front face"
    },
    {
     "id": "C018",
@@ -1639,7 +1641,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Gusset thickness 8"
    },
    {
     "id": "C019",
@@ -1675,7 +1678,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Gusset leg X 80"
    },
    {
     "id": "C020",
@@ -1711,7 +1715,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Gusset leg Z 66"
    },
    {
     "id": "C021",
@@ -1747,7 +1752,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Gusset thickness 8"
    },
    {
     "id": "C022",
@@ -1783,7 +1789,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Gusset leg X 80"
    },
    {
     "id": "C023",
@@ -1819,7 +1826,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Gusset leg Z 66"
    },
    {
     "id": "C024",
@@ -1855,7 +1863,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Fillet weld leg, gussets",
-    "pattern": null
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 58 long, X -50 face to Y -26 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
     "id": "C025",
@@ -1891,7 +1900,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Fillet weld leg, gussets",
-    "pattern": null
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 72 long, Y -26 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
     "id": "C026",
@@ -1927,7 +1937,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Fillet weld leg, gussets",
-    "pattern": null
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 72 long, Y -34 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
     "id": "C027",
@@ -1963,7 +1974,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Fillet weld leg, upright to base",
-    "pattern": null
+    "pattern": null,
+    "label": "Fillet weld z6 (a4.2) x 80 long, X -50 face to Z 10 face [Fillet weld leg, upright to base z6 (a4.2)]"
    },
    {
     "id": "C028",
@@ -1999,7 +2011,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Fillet weld leg, gussets",
-    "pattern": null
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 58 long, X -50 face to Y -34 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
     "id": "C029",
@@ -2035,7 +2048,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Fillet weld leg, gussets",
-    "pattern": null
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 58 long, X -50 face to Y 26 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
     "id": "C030",
@@ -2071,7 +2085,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Fillet weld leg, gussets",
-    "pattern": null
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 58 long, X -50 face to Y 34 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
     "id": "C031",
@@ -2107,7 +2122,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Fillet weld leg, gussets",
-    "pattern": null
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 72 long, Y 26 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
     "id": "C032",
@@ -2143,7 +2159,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Fillet weld leg, gussets",
-    "pattern": null
+    "pattern": null,
+    "label": "Fillet weld z5 (a3.5) x 72 long, Y 34 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
    },
    {
     "id": "C033",
@@ -2179,7 +2196,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Upright perpendicularity to base",
-    "pattern": null
+    "pattern": null,
+    "label": "Perpendicularity 0.3 (upright to base)"
    }
   ],
   "datums": [
@@ -2261,96 +2279,84 @@
     "characteristic_id": "C001",
     "view": "top",
     "text": "140",
-    "balloon": 3
+    "balloon": 10
    },
    {
     "characteristic_id": "C003",
     "view": "front",
     "text": "130",
-    "balloon": 1
+    "balloon": 7
    },
    {
     "characteristic_id": "C006",
     "view": "right",
     "text": "\u00d820 H8 (+0.033/0) THRU",
-    "balloon": 18
+    "balloon": 29
    },
    {
     "characteristic_id": "C007",
     "view": "right",
     "text": "40",
-    "balloon": 16
+    "balloon": 25
    },
    {
     "characteristic_id": "C008",
     "view": "right",
     "text": "90 \u00b10.2",
-    "balloon": 17
+    "balloon": 28
    },
    {
     "characteristic_id": "C009",
     "view": "top",
     "text": "2X \u00d811 THRU",
-    "balloon": 15
-   },
-   {
-    "characteristic_id": "C004",
-    "view": "top",
-    "text": "2X 20 X 11 SLOT \u21a710 R5.5",
-    "balloon": 13
-   },
-   {
-    "characteristic_id": "C005",
-    "view": "top",
-    "text": "2X 20 X 11 SLOT \u21a710 R5.5",
-    "balloon": 14
+    "balloon": 22
    },
    {
     "characteristic_id": "C013",
     "view": "top",
-    "text": "2X 20 X 11 SLOT \u21a710 R5.5",
-    "balloon": 12
+    "text": "2X 20 X 11 SLOT THRU R5.5",
+    "balloon": 21
    },
    {
     "characteristic_id": "C014",
     "view": "top",
-    "text": "2X 20 X 11 SLOT \u21a710 R5.5",
-    "balloon": 11
+    "text": "2X 20 X 11 SLOT THRU R5.5",
+    "balloon": 20
    },
    {
     "characteristic_id": "C011",
     "view": "top",
     "text": "35",
-    "balloon": 4
+    "balloon": 11
    },
    {
     "characteristic_id": "C016",
     "view": "top",
     "text": "118",
-    "balloon": 5
+    "balloon": 12
    },
    {
     "characteristic_id": "C017",
     "view": "top",
     "text": "18",
-    "balloon": 10
+    "balloon": 16
    },
    {
     "characteristic_id": "C012",
     "view": "top",
     "text": "27",
-    "balloon": 9
+    "balloon": 14
    },
    {
     "characteristic_id": null,
     "view": "top",
-    "text": "53",
+    "text": "(53)",
     "balloon": null
    },
    {
     "characteristic_id": null,
     "view": "top",
-    "text": "62",
+    "text": "(62)",
     "balloon": null
    },
    {
@@ -2363,19 +2369,121 @@
     "characteristic_id": "C002",
     "view": "top",
     "text": "80",
-    "balloon": 6
+    "balloon": 13
+   },
+   {
+    "characteristic_id": "C018",
+    "view": "right",
+    "text": "2X 8",
+    "balloon": 26
+   },
+   {
+    "characteristic_id": "C021",
+    "view": "right",
+    "text": "2X 8",
+    "balloon": 27
    },
    {
     "characteristic_id": "C019",
-    "view": "top",
-    "text": "80",
-    "balloon": 7
+    "view": "front",
+    "text": "2X 80",
+    "balloon": 2
    },
    {
     "characteristic_id": "C022",
+    "view": "front",
+    "text": "2X 80",
+    "balloon": 3
+   },
+   {
+    "characteristic_id": "C020",
+    "view": "front",
+    "text": "2X 66",
+    "balloon": 4
+   },
+   {
+    "characteristic_id": "C023",
+    "view": "front",
+    "text": "2X 66",
+    "balloon": 5
+   },
+   {
+    "characteristic_id": "C004",
+    "view": "front",
+    "text": "10",
+    "balloon": 1
+   },
+   {
+    "characteristic_id": "C005",
+    "view": "front",
+    "text": "10",
+    "balloon": 6
+   },
+   {
+    "characteristic_id": "C010",
     "view": "top",
-    "text": "80",
-    "balloon": 8
+    "text": "26",
+    "balloon": 15
+   },
+   {
+    "characteristic_id": "C015",
+    "view": "top",
+    "text": "44",
+    "balloon": 17
+   },
+   {
+    "characteristic_id": "C024",
+    "view": "top",
+    "text": "5 +1/0 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 23
+   },
+   {
+    "characteristic_id": "C028",
+    "view": "top",
+    "text": "5 +1/0 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 24
+   },
+   {
+    "characteristic_id": "C025",
+    "view": "right",
+    "text": "5 +1/0 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 30
+   },
+   {
+    "characteristic_id": "C026",
+    "view": "right",
+    "text": "5 +1/0 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 31
+   },
+   {
+    "characteristic_id": "C027",
+    "view": "front",
+    "text": "6 +1/0 \u25e3 80 FILLET WELD SYMBOL, ARROW SIDE",
+    "balloon": 9
+   },
+   {
+    "characteristic_id": "C029",
+    "view": "top",
+    "text": "5 +1/0 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 18
+   },
+   {
+    "characteristic_id": "C030",
+    "view": "top",
+    "text": "5 +1/0 \u25e3 58 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 19
+   },
+   {
+    "characteristic_id": "C031",
+    "view": "right",
+    "text": "5 +1/0 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 32
+   },
+   {
+    "characteristic_id": "C032",
+    "view": "right",
+    "text": "5 +1/0 \u25e3 72 FILLET WELD SYMBOL, BOTH SIDES",
+    "balloon": 33
    },
    {
     "characteristic_id": null,
@@ -2387,104 +2495,14 @@
     "characteristic_id": "C033",
     "view": "front",
     "text": "\u2502 \u27c2 \u2502 0.3 \u2502 A \u2502",
-    "balloon": 2
-   },
-   {
-    "characteristic_id": "C010",
-    "view": "notes",
-    "text": "F002..F003 2X THROUGH HOLE PITCH Y 26",
-    "balloon": 19
-   },
-   {
-    "characteristic_id": "C015",
-    "view": "notes",
-    "text": "F004..F005 2X SLOT PITCH Y 44",
-    "balloon": 20
-   },
-   {
-    "characteristic_id": "C018",
-    "view": "notes",
-    "text": "2X GUSSET THICKNESS 8",
-    "balloon": 21
-   },
-   {
-    "characteristic_id": "C021",
-    "view": "notes",
-    "text": "2X GUSSET THICKNESS 8",
-    "balloon": 22
-   },
-   {
-    "characteristic_id": "C020",
-    "view": "notes",
-    "text": "2X GUSSET LEG Z 66",
-    "balloon": 23
-   },
-   {
-    "characteristic_id": "C023",
-    "view": "notes",
-    "text": "2X GUSSET LEG Z 66",
-    "balloon": 24
-   },
-   {
-    "characteristic_id": "C024",
-    "view": "notes",
-    "text": "FILLET WELD Z5 +1/0 (A3.5) X 58 LONG, X -50 FACE TO Y -26 FACE [FILLET WELD LEG, GUSSETS Z5 (A3.5)]",
-    "balloon": 25
-   },
-   {
-    "characteristic_id": "C025",
-    "view": "notes",
-    "text": "FILLET WELD Z5 +1/0 (A3.5) X 72 LONG, Y -26 FACE TO Z 10 FACE [FILLET WELD LEG, GUSSETS Z5 (A3.5)]",
-    "balloon": 26
-   },
-   {
-    "characteristic_id": "C026",
-    "view": "notes",
-    "text": "FILLET WELD Z5 +1/0 (A3.5) X 72 LONG, Y -34 FACE TO Z 10 FACE [FILLET WELD LEG, GUSSETS Z5 (A3.5)]",
-    "balloon": 27
-   },
-   {
-    "characteristic_id": "C027",
-    "view": "notes",
-    "text": "FILLET WELD Z6 +1/0 (A4.2) X 80 LONG, X -50 FACE TO Z 10 FACE [FILLET WELD LEG, UPRIGHT TO BASE Z6 (A4.2)]",
-    "balloon": 28
-   },
-   {
-    "characteristic_id": "C028",
-    "view": "notes",
-    "text": "FILLET WELD Z5 +1/0 (A3.5) X 58 LONG, X -50 FACE TO Y -34 FACE [FILLET WELD LEG, GUSSETS Z5 (A3.5)]",
-    "balloon": 29
-   },
-   {
-    "characteristic_id": "C029",
-    "view": "notes",
-    "text": "FILLET WELD Z5 +1/0 (A3.5) X 58 LONG, X -50 FACE TO Y 26 FACE [FILLET WELD LEG, GUSSETS Z5 (A3.5)]",
-    "balloon": 30
-   },
-   {
-    "characteristic_id": "C030",
-    "view": "notes",
-    "text": "FILLET WELD Z5 +1/0 (A3.5) X 58 LONG, X -50 FACE TO Y 34 FACE [FILLET WELD LEG, GUSSETS Z5 (A3.5)]",
-    "balloon": 31
-   },
-   {
-    "characteristic_id": "C031",
-    "view": "notes",
-    "text": "FILLET WELD Z5 +1/0 (A3.5) X 72 LONG, Y 26 FACE TO Z 10 FACE [FILLET WELD LEG, GUSSETS Z5 (A3.5)]",
-    "balloon": 32
-   },
-   {
-    "characteristic_id": "C032",
-    "view": "notes",
-    "text": "FILLET WELD Z5 +1/0 (A3.5) X 72 LONG, Y 34 FACE TO Z 10 FACE [FILLET WELD LEG, GUSSETS Z5 (A3.5)]",
-    "balloon": 33
+    "balloon": 8
    }
   ],
   "svg_path": "out/welded_bracket/drawing.svg",
   "pdf_path": "out/welded_bracket/drawing.pdf",
   "dxf_path": "out/welded_bracket/drawing.dxf",
   "checks": {
-   "all_characteristics_dimensioned": false,
+   "all_characteristics_dimensioned": true,
    "no_overlaps": true,
    "fits_sheet": true,
    "views_present": true,
@@ -2492,25 +2510,9 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 0.45,
-   "ready": false,
-   "reasons": [
-    "C010 'F002..F003 2X through hole pitch Y 26' (26 mm) matches no dimension on the drawing; shown as a note",
-    "C015 'F004..F005 2X slot pitch Y 44' (44 mm) matches no dimension on the drawing; shown as a note",
-    "C018 'F006 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
-    "C020 'F006 gusset leg Z 66' (66 mm) matches no dimension on the drawing; shown as a note",
-    "C021 'F007 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
-    "C023 'F007 gusset leg Z 66' (66 mm) matches no dimension on the drawing; shown as a note",
-    "C024 'F008 fillet weld z5 (a3.5) x 58 long, X -50 face to Y -26 face [Fillet weld leg, gussets z5 (a3.5)]' (5 mm) matches no dimension on the drawing; shown as a note",
-    "C025 'F009 fillet weld z5 (a3.5) x 72 long, Y -26 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]' (5 mm) matches no dimension on the drawing; shown as a note",
-    "C026 'F010 fillet weld z5 (a3.5) x 72 long, Y -34 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]' (5 mm) matches no dimension on the drawing; shown as a note",
-    "C027 'F011 fillet weld z6 (a4.2) x 80 long, X -50 face to Z 10 face [Fillet weld leg, upright to base z6 (a4.2)]' (6 mm) matches no dimension on the drawing; shown as a note",
-    "C028 'F012 fillet weld z5 (a3.5) x 58 long, X -50 face to Y -34 face [Fillet weld leg, gussets z5 (a3.5)]' (5 mm) matches no dimension on the drawing; shown as a note",
-    "C029 'F013 fillet weld z5 (a3.5) x 58 long, X -50 face to Y 26 face [Fillet weld leg, gussets z5 (a3.5)]' (5 mm) matches no dimension on the drawing; shown as a note",
-    "C030 'F014 fillet weld z5 (a3.5) x 58 long, X -50 face to Y 34 face [Fillet weld leg, gussets z5 (a3.5)]' (5 mm) matches no dimension on the drawing; shown as a note",
-    "C031 'F015 fillet weld z5 (a3.5) x 72 long, Y 26 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]' (5 mm) matches no dimension on the drawing; shown as a note",
-    "C032 'F016 fillet weld z5 (a3.5) x 72 long, Y 34 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]' (5 mm) matches no dimension on the drawing; shown as a note"
-   ],
+   "score": 1.0,
+   "ready": true,
+   "reasons": [],
    "estimates": {
     "scale": 1.0,
     "iso_scale": 0.5
@@ -2520,11 +2522,12 @@
  "status": "drafted",
  "approved_by": null,
  "approved_at": null,
+ "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
-  "ok": false,
-  "critical": 4,
-  "major": 3,
+  "ok": true,
+  "critical": 0,
+  "major": 0,
   "minor": 1
  }
 }

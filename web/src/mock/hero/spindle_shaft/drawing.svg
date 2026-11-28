@@ -496,13 +496,13 @@
 <line x1="54.750" y1="180.250" x2="51.922" y2="177.422" stroke-width="0.25"/>
 <line x1="51.922" y1="177.422" x2="47.922" y2="177.422" stroke-width="0.25"/>
 <polygon points="54.750,180.250 52.982,177.775 52.275,178.482" stroke-width="0.25" fill="#111111"/>
-<line x1="206.000" y1="172.000" x2="208.828" y2="169.172" stroke-width="0.25"/>
-<line x1="208.828" y1="169.172" x2="212.828" y2="169.172" stroke-width="0.25"/>
-<polygon points="207.600,172.000 204.400,172.000 206.000,169.400" stroke-width="0.25" fill="#111111"/>
-<line x1="215.491" y1="171.797" x2="223.289" y2="171.797" stroke-width="0.25"/>
-<line x1="215.491" y1="166.547" x2="223.289" y2="166.547" stroke-width="0.25"/>
-<line x1="215.491" y1="171.797" x2="215.491" y2="166.547" stroke-width="0.25"/>
-<line x1="223.289" y1="171.797" x2="223.289" y2="166.547" stroke-width="0.25"/>
+<line x1="42.902" y1="174.625" x2="50.700" y2="174.625" stroke-width="0.25"/>
+<line x1="42.902" y1="169.375" x2="50.700" y2="169.375" stroke-width="0.25"/>
+<line x1="42.902" y1="174.625" x2="42.902" y2="169.375" stroke-width="0.25"/>
+<line x1="50.700" y1="174.625" x2="50.700" y2="169.375" stroke-width="0.25"/>
+<line x1="54.000" y1="179.500" x2="54.000" y2="170.000" stroke-width="0.25"/>
+<polygon points="54.000,170.400 54.000,173.600 51.400,172.000" stroke-width="0.25" fill="#111111"/>
+<line x1="51.400" y1="172.000" x2="50.700" y2="172.000" stroke-width="0.25"/>
 </g>
 <g class="balloon" data-balloon="1" data-characteristic-id="C010"><circle cx="94.000" cy="147.450" r="3.800" fill="#ffffff" stroke="#111111" stroke-width="0.35"/>
 <text x="93.027" y="148.500" font-size="3.50" fill="#111111" font-family="Helvetica, Arial, Liberation Sans, sans-serif">1</text>
@@ -585,8 +585,8 @@
 <g class="balloon" data-balloon="23" data-characteristic-id="C032"><circle cx="27.684" cy="177.422" r="3.800" fill="#ffffff" stroke="#111111" stroke-width="0.35"/>
 <text x="25.738" y="178.472" font-size="3.50" fill="#111111" font-family="Helvetica, Arial, Liberation Sans, sans-serif">23</text>
 </g>
-<g class="balloon" data-balloon="34" data-characteristic-id="C031"><circle cx="498.941" cy="351.825" r="3.800" fill="#ffffff" stroke="#111111" stroke-width="0.35"/>
-<text x="496.995" y="352.875" font-size="3.50" fill="#111111" font-family="Helvetica, Arial, Liberation Sans, sans-serif">34</text>
+<g class="balloon" data-balloon="34" data-characteristic-id="C031"><circle cx="145.141" cy="72.875" r="3.800" fill="#ffffff" stroke="#111111" stroke-width="0.35"/>
+<text x="143.195" y="73.925" font-size="3.50" fill="#111111" font-family="Helvetica, Arial, Liberation Sans, sans-serif">34</text>
 </g>
 <g fill="#111111" stroke="none" font-family="Helvetica, Arial, Liberation Sans, sans-serif">
 <text x="370.000" y="367.940" font-size="1.80" xml:space="preserve">TITLE</text>
@@ -683,14 +683,15 @@
 <text x="26.829" y="218.550" font-size="3.50" xml:space="preserve">M30X1.5-6g</text>
 <text x="214.500" y="224.112" font-size="3.50" xml:space="preserve">Ø45</text>
 <text x="32.484" y="178.472" font-size="3.50" xml:space="preserve">1.5 X 45°</text>
-<text x="218.126" y="170.222" font-size="3.50" xml:space="preserve">C</text>
-<text x="369.800" y="303.875" font-size="3.50" font-weight="bold" xml:space="preserve">NOTES:</text>
-<text x="369.800" y="310.000" font-size="3.50" xml:space="preserve">1. DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018.</text>
-<text x="369.800" y="316.125" font-size="3.50" xml:space="preserve">2. UNLESS OTHERWISE SPECIFIED, TOLERANCES:</text>
-<text x="369.800" y="322.250" font-size="3.50" xml:space="preserve">     LINEAR 0-6 ±0.1, 6-30 ±0.15, 30-120 ±0.25, 120-400 ±0.4,</text>
-<text x="369.800" y="328.375" font-size="3.50" xml:space="preserve">     400-1000 ±0.7, 1000-2000 ±1.1, &gt;2000 ±1.8.</text>
-<text x="369.800" y="334.500" font-size="3.50" xml:space="preserve">     RADII AND CHAMFERS 0-3 ±0.2, 3-6 ±0.5, &gt;6 ±1. FORMED ANGLES ±1°.</text>
-<text x="369.800" y="340.625" font-size="3.50" xml:space="preserve">3. REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED.</text>
-<text x="369.800" y="346.750" font-size="3.50" xml:space="preserve">4. THREAD UNDERCUT PER DIN 76; GRINDING RELIEFS PER DIN 509 FORM F.</text>
-<text x="369.800" y="352.875" font-size="3.50" xml:space="preserve">5. ALL CHAMFERS SHOWN 1 X 45° UNLESS OTHERWISE SPECIFIED</text>
+<text x="45.538" y="173.050" font-size="3.50" xml:space="preserve">C</text>
+<text x="16.000" y="18.800" font-size="3.50" font-weight="bold" xml:space="preserve">NOTES:</text>
+<text x="16.000" y="24.925" font-size="3.50" xml:space="preserve">1. DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018.</text>
+<text x="16.000" y="31.050" font-size="3.50" xml:space="preserve">2. UNLESS OTHERWISE SPECIFIED, TOLERANCES:</text>
+<text x="16.000" y="37.175" font-size="3.50" xml:space="preserve">     LINEAR 0-6 ±0.1, 6-30 ±0.15, 30-120 ±0.25, 120-400 ±0.4,</text>
+<text x="16.000" y="43.300" font-size="3.50" xml:space="preserve">     400-1000 ±0.7, 1000-2000 ±1.1, &gt;2000 ±1.8.</text>
+<text x="16.000" y="49.425" font-size="3.50" xml:space="preserve">     RADII AND CHAMFERS 0-3 ±0.2, 3-6 ±0.5, &gt;6 ±1.</text>
+<text x="16.000" y="55.550" font-size="3.50" xml:space="preserve">     ANGLES, SHORTER LEG 0-10 ±1°, 10-50 ±0.5°, 50-120 ±0.3°, 120-400 ±0.2°, &gt;400 ±0.1°. FORMED ANGLES ±1°.</text>
+<text x="16.000" y="61.675" font-size="3.50" xml:space="preserve">3. REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED.</text>
+<text x="16.000" y="67.800" font-size="3.50" xml:space="preserve">4. THREAD UNDERCUT PER DIN 76; GRINDING RELIEFS PER DIN 509 FORM F.</text>
+<text x="16.000" y="73.925" font-size="3.50" xml:space="preserve">5. ALL CHAMFERS SHOWN 1 X 45° UNLESS OTHERWISE SPECIFIED</text>
 </g></svg>

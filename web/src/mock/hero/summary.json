@@ -8,13 +8,11 @@
   "flagged_chars": 2,
   "ready_chars": 29,
   "drawing_ready": false,
-  "drawing_checks_failed": [
-   "all_characteristics_dimensioned"
-  ],
+  "drawing_checks_failed": [],
   "drawing_checker": {
    "ok": false,
    "critical": 0,
-   "major": 4,
+   "major": 2,
    "minor": 2
   },
   "questions": 1,
@@ -27,10 +25,10 @@
   "scale": null,
   "glb_kb": 329,
   "s": {
-   "geometry": 2.61,
-   "routing+plan": 80.37,
-   "drawing": 22.26,
-   "total": 473.5
+   "geometry": 1.64,
+   "routing+plan": 0.04,
+   "drawing": 17.08,
+   "total": 22.9
   }
  },
  "gearbox_housing": {
@@ -42,12 +40,14 @@
   "flagged_chars": 3,
   "ready_chars": 62,
   "drawing_ready": false,
-  "drawing_checks_failed": [],
+  "drawing_checks_failed": [
+   "no_overlaps"
+  ],
   "drawing_checker": {
    "ok": false,
-   "critical": 2,
-   "major": 1,
-   "minor": 4
+   "critical": 0,
+   "major": 2,
+   "minor": 3
   },
   "questions": 0,
   "views": [
@@ -60,20 +60,20 @@
   "scale": null,
   "glb_kb": 277,
   "s": {
-   "geometry": 1.48,
-   "routing+plan": 13.02,
-   "drawing": 23.93,
-   "total": 42.1
+   "geometry": 1.17,
+   "routing+plan": 0.05,
+   "drawing": 36.24,
+   "total": 40.8
   }
  },
  "quad_motor_mount": {
-  "faces": 40,
-  "features": 21,
+  "faces": 44,
+  "features": 27,
   "ops": 10,
   "chars": 35,
   "flagged_ops": 2,
-  "flagged_chars": 9,
-  "ready_chars": 26,
+  "flagged_chars": 3,
+  "ready_chars": 32,
   "drawing_ready": false,
   "drawing_checks_failed": [
    "all_characteristics_dimensioned",
@@ -94,12 +94,12 @@
    "iso"
   ],
   "scale": null,
-  "glb_kb": 106,
+  "glb_kb": 107,
   "s": {
-   "geometry": 1.08,
-   "routing+plan": 16.98,
-   "drawing": 30.69,
-   "total": 50.4
+   "geometry": 0.92,
+   "routing+plan": 0.04,
+   "drawing": 40.87,
+   "total": 43.3
   }
  },
  "spindle_shaft": {
@@ -107,10 +107,10 @@
   "features": 22,
   "ops": 9,
   "chars": 34,
-  "flagged_ops": 3,
+  "flagged_ops": 2,
   "flagged_chars": 4,
   "ready_chars": 30,
-  "drawing_ready": true,
+  "drawing_ready": false,
   "drawing_checks_failed": [],
   "drawing_checker": {
    "ok": true,
@@ -127,10 +127,10 @@
   "scale": null,
   "glb_kb": 103,
   "s": {
-   "geometry": 0.98,
-   "routing+plan": 19.34,
-   "drawing": 46.19,
-   "total": 71.5
+   "geometry": 0.87,
+   "routing+plan": 0.04,
+   "drawing": 39.73,
+   "total": 45.2
   }
  },
  "sheet_enclosure": {
@@ -144,14 +144,14 @@
   "drawing_ready": false,
   "drawing_checks_failed": [
    "all_characteristics_dimensioned",
-   "geometry_matches_features",
-   "no_overlaps"
+   "fits_sheet",
+   "geometry_matches_features"
   ],
   "drawing_checker": {
    "ok": false,
-   "critical": 2,
-   "major": 12,
-   "minor": 1
+   "critical": 0,
+   "major": 3,
+   "minor": 2
   },
   "questions": 0,
   "views": [
@@ -163,28 +163,26 @@
   "scale": null,
   "glb_kb": 532,
   "s": {
-   "geometry": 1.96,
-   "routing+plan": 19.51,
-   "drawing": 81.68,
-   "total": 111.0
+   "geometry": 1.67,
+   "routing+plan": 0.04,
+   "drawing": 73.15,
+   "total": 82.0
   }
  },
  "heatsink_block": {
   "faces": 97,
   "features": 48,
   "ops": 8,
-  "chars": 33,
+  "chars": 32,
   "flagged_ops": 2,
   "flagged_chars": 3,
-  "ready_chars": 30,
+  "ready_chars": 29,
   "drawing_ready": false,
-  "drawing_checks_failed": [
-   "all_characteristics_dimensioned"
-  ],
+  "drawing_checks_failed": [],
   "drawing_checker": {
-   "ok": false,
-   "critical": 2,
-   "major": 11,
+   "ok": true,
+   "critical": 0,
+   "major": 0,
    "minor": 2
   },
   "questions": 0,
@@ -198,10 +196,10 @@
   "scale": null,
   "glb_kb": 158,
   "s": {
-   "geometry": 1.37,
-   "routing+plan": 14.18,
-   "drawing": 18.08,
-   "total": 37.2
+   "geometry": 1.28,
+   "routing+plan": 0.04,
+   "drawing": 12.94,
+   "total": 18.2
   }
  },
  "pump_hub": {
@@ -212,7 +210,7 @@
   "flagged_ops": 3,
   "flagged_chars": 3,
   "ready_chars": 21,
-  "drawing_ready": true,
+  "drawing_ready": false,
   "drawing_checks_failed": [],
   "drawing_checker": {
    "ok": true,
@@ -230,9 +228,9 @@
   "glb_kb": 127,
   "s": {
    "geometry": 0.94,
-   "routing+plan": 13.1,
-   "drawing": 15.25,
-   "total": 30.5
+   "routing+plan": 0.05,
+   "drawing": 17.65,
+   "total": 20.0
   }
  },
  "welded_bracket": {
@@ -240,20 +238,18 @@
   "features": 19,
   "ops": 9,
   "chars": 33,
-  "flagged_ops": 9,
+  "flagged_ops": 3,
   "flagged_chars": 1,
   "ready_chars": 32,
-  "drawing_ready": false,
-  "drawing_checks_failed": [
-   "all_characteristics_dimensioned"
-  ],
+  "drawing_ready": true,
+  "drawing_checks_failed": [],
   "drawing_checker": {
-   "ok": false,
-   "critical": 4,
-   "major": 3,
+   "ok": true,
+   "critical": 0,
+   "major": 0,
    "minor": 1
   },
-  "questions": 1,
+  "questions": 0,
   "views": [
    "front",
    "top",
@@ -263,10 +259,10 @@
   "scale": null,
   "glb_kb": 67,
   "s": {
-   "geometry": 1.2,
-   "routing+plan": 11.21,
-   "drawing": 5.5,
-   "total": 19.0
+   "geometry": 1.01,
+   "routing+plan": 0.07,
+   "drawing": 11.86,
+   "total": 14.0
   }
  }
 }

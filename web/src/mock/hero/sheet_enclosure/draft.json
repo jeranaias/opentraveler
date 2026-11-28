@@ -2666,7 +2666,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size X 200"
    },
    {
     "id": "C002",
@@ -2700,7 +2701,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size Y 120"
    },
    {
     "id": "C003",
@@ -2734,7 +2736,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Wall height",
-    "pattern": null
+    "pattern": null,
+    "label": "Overall size Z 50 [Wall height]"
    },
    {
     "id": "C004",
@@ -2768,7 +2771,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Sheet thickness 1.5"
    },
    {
     "id": "C005",
@@ -2811,7 +2815,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "PEM CLS-M3 hole dia",
-    "pattern": null
+    "pattern": null,
+    "label": "8X hole dia 4.22 [PEM CLS-M3 hole dia per PEM bulletin]"
    },
    {
     "id": "C006",
@@ -2847,7 +2852,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 20 from the left end face"
    },
    {
     "id": "C007",
@@ -2883,7 +2889,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 7 from the front face"
    },
    {
     "id": "C008",
@@ -2919,7 +2926,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 73 from the left end face"
    },
    {
     "id": "C009",
@@ -2955,7 +2963,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 7 from the front face"
    },
    {
     "id": "C010",
@@ -2991,7 +3000,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 127 from the left end face"
    },
    {
     "id": "C011",
@@ -3027,7 +3037,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 7 from the front face"
    },
    {
     "id": "C012",
@@ -3063,7 +3074,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 180 from the left end face"
    },
    {
     "id": "C013",
@@ -3099,7 +3111,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 7 from the front face"
    },
    {
     "id": "C014",
@@ -3135,7 +3148,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 20 from the left end face"
    },
    {
     "id": "C015",
@@ -3171,7 +3185,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 113 from the front face"
    },
    {
     "id": "C016",
@@ -3207,7 +3222,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 73 from the left end face"
    },
    {
     "id": "C017",
@@ -3243,7 +3259,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 113 from the front face"
    },
    {
     "id": "C018",
@@ -3279,7 +3296,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 127 from the left end face"
    },
    {
     "id": "C019",
@@ -3315,7 +3333,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 113 from the front face"
    },
    {
     "id": "C020",
@@ -3351,7 +3370,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 180 from the left end face"
    },
    {
     "id": "C021",
@@ -3387,7 +3407,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Through hole position 113 from the front face"
    },
    {
     "id": "C022",
@@ -3426,7 +3447,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "PEM SO-M3 hole dia",
-    "pattern": null
+    "pattern": null,
+    "label": "4X hole dia 5.4 [PEM SO-M3 hole dia per PEM bulletin]"
    },
    {
     "id": "C023",
@@ -3465,7 +3487,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Standoff pattern",
-    "pattern": null
+    "pattern": null,
+    "label": "4X through hole pitch 92 (left to right) [Standoff pattern]"
    },
    {
     "id": "C024",
@@ -3504,7 +3527,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X through hole pitch 72 (front to back)"
    },
    {
     "id": "C025",
@@ -3543,7 +3567,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X through hole pattern, first hole position 14 from the left end face"
    },
    {
     "id": "C026",
@@ -3582,7 +3607,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X through hole pattern, first hole position 24 from the front face"
    },
    {
     "id": "C027",
@@ -3621,7 +3647,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X hole dia 3.4"
    },
    {
     "id": "C028",
@@ -3660,7 +3687,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X through hole pitch 32 (left to right)"
    },
    {
     "id": "C029",
@@ -3699,13 +3727,14 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X through hole pitch 32 (front to back)"
    },
    {
     "id": "C030",
     "feature_id": "F007",
-    "description": "F007..F048 4X through hole first of field position X 134.00 from the X min face",
-    "nominal": 134.0,
+    "description": "F007..F048 4X through hole square centre position X 150.00 from the X min face",
+    "nominal": 150.0,
     "plus": 0.4,
     "minus": 0.4,
     "unit": "mm",
@@ -3738,13 +3767,14 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X through hole square centre position 150 from the left end face"
    },
    {
     "id": "C031",
     "feature_id": "F007",
-    "description": "F007..F048 4X through hole first of field position Y 44.00 from the Y min face",
-    "nominal": 44.0,
+    "description": "F007..F048 4X through hole square centre position Y 60.00 from the Y min face",
+    "nominal": 60.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -3777,7 +3807,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "4X through hole square centre position 60 from the front face"
    },
    {
     "id": "C032",
@@ -3849,7 +3880,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "37X hole dia 4"
    },
    {
     "id": "C033",
@@ -3921,7 +3953,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "37X through hole hex pitch 5.5"
    },
    {
     "id": "C034",
@@ -3993,7 +4026,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "37X through hole pattern centre position 150 from the left end face"
    },
    {
     "id": "C035",
@@ -4065,7 +4099,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "37X through hole pattern centre position 60 from the front face"
    },
    {
     "id": "C036",
@@ -4101,7 +4136,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Rectangular cutout width 13.5"
    },
    {
     "id": "C037",
@@ -4137,7 +4173,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Rectangular cutout length 16"
    },
    {
     "id": "C038",
@@ -4173,7 +4210,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Rectangular cutout position 184 from the left end face"
    },
    {
     "id": "C039",
@@ -4209,7 +4247,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Rectangular cutout position 22 from the bottom face"
    },
    {
     "id": "C040",
@@ -4256,7 +4295,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "12X slot width 3"
    },
    {
     "id": "C041",
@@ -4303,7 +4343,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "12X slot length 20"
    },
    {
     "id": "C042",
@@ -4350,7 +4391,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "12X slot pitch 12 (left to right)"
    },
    {
     "id": "C043",
@@ -4397,7 +4439,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "12X slot pattern, first hole position 34 from the left end face"
    },
    {
     "id": "C044",
@@ -4444,7 +4487,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "12X slot pattern, first hole position 25 from the bottom face"
    },
    {
     "id": "C045",
@@ -4491,7 +4535,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "12X slot width 3"
    },
    {
     "id": "C046",
@@ -4538,7 +4583,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "12X slot length 20"
    },
    {
     "id": "C047",
@@ -4585,7 +4631,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "12X slot pitch 12 (left to right)"
    },
    {
     "id": "C048",
@@ -4632,7 +4679,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "12X slot pattern, first hole position 34 from the left end face"
    },
    {
     "id": "C049",
@@ -4679,7 +4727,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "12X slot pattern, first hole position 25 from the bottom face"
    },
    {
     "id": "C050",
@@ -4715,7 +4764,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Bend angle",
-    "pattern": null
+    "pattern": null,
+    "label": "Bend angle 90 deg [Bend angle]"
    },
    {
     "id": "C051",
@@ -4751,7 +4801,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Bend angle 90 deg"
    },
    {
     "id": "C052",
@@ -4787,7 +4838,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Bend angle 90 deg"
    },
    {
     "id": "C053",
@@ -4823,7 +4875,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": null,
-    "pattern": null
+    "pattern": null,
+    "label": "Bend angle 90 deg"
    },
    {
     "id": "C054",
@@ -4859,7 +4912,8 @@
     "datum_refs": [],
     "basic": [],
     "requirement": "Inside width between walls",
-    "pattern": null
+    "pattern": null,
+    "label": "Inside width between walls 117"
    }
   ],
   "datums": [],
@@ -4898,7 +4952,7 @@
     "characteristic_id": "C004",
     "view": "notes",
     "text": "MATERIAL THICKNESS 1.5",
-    "balloon": 46
+    "balloon": 52
    },
    {
     "characteristic_id": "C050",
@@ -4928,67 +4982,55 @@
     "characteristic_id": "C027",
     "view": "top",
     "text": "4X \u00d83.4 THRU ON 32 X 32 SQUARE",
-    "balloon": 29
-   },
-   {
-    "characteristic_id": "C028",
-    "view": "top",
-    "text": "4X \u00d83.4 THRU ON 32 X 32 SQUARE",
-    "balloon": 30
-   },
-   {
-    "characteristic_id": "C029",
-    "view": "top",
-    "text": "4X \u00d83.4 THRU ON 32 X 32 SQUARE",
-    "balloon": 31
+    "balloon": 35
    },
    {
     "characteristic_id": "C032",
     "view": "top",
     "text": "37X \u00d84 THRU STAGGERED 60\u00b0 ON 5.5 PITCH",
-    "balloon": 32
+    "balloon": 36
    },
    {
     "characteristic_id": "C033",
     "view": "top",
     "text": "37X \u00d84 THRU STAGGERED 60\u00b0 ON 5.5 PITCH",
-    "balloon": 33
+    "balloon": 37
    },
    {
     "characteristic_id": "C005",
     "view": "top",
     "text": "8X \u00d84.22 +0.08/0 THRU",
-    "balloon": 28
+    "balloon": 34
    },
    {
     "characteristic_id": "C022",
     "view": "top",
     "text": "4X \u00d85.4 +0.08/0 THRU",
-    "balloon": 27
+    "balloon": 33
    },
    {
     "characteristic_id": "C007",
     "view": "top",
     "text": "7",
-    "balloon": 10
+    "balloon": 12
    },
    {
     "characteristic_id": "C009",
     "view": "top",
     "text": "7",
-    "balloon": 11
+    "balloon": 13
    },
    {
     "characteristic_id": "C011",
     "view": "top",
     "text": "7",
-    "balloon": 12
+    "balloon": 14
    },
    {
     "characteristic_id": "C013",
     "view": "top",
     "text": "7",
-    "balloon": 13
+    "balloon": 15
    },
    {
     "characteristic_id": "C026",
@@ -5003,40 +5045,40 @@
     "balloon": null
    },
    {
-    "characteristic_id": null,
+    "characteristic_id": "C031",
     "view": "top",
     "text": "60",
-    "balloon": null
+    "balloon": 27
    },
    {
     "characteristic_id": null,
     "view": "top",
-    "text": "96",
+    "text": "(96)",
     "balloon": null
    },
    {
     "characteristic_id": "C015",
     "view": "top",
     "text": "113",
-    "balloon": 16
+    "balloon": 18
    },
    {
     "characteristic_id": "C017",
     "view": "top",
     "text": "113",
-    "balloon": 17
+    "balloon": 19
    },
    {
     "characteristic_id": "C019",
     "view": "top",
     "text": "113",
-    "balloon": 18
+    "balloon": 20
    },
    {
     "characteristic_id": "C021",
     "view": "top",
     "text": "113",
-    "balloon": 19
+    "balloon": 21
    },
    {
     "characteristic_id": null,
@@ -5054,43 +5096,43 @@
     "characteristic_id": "C006",
     "view": "top",
     "text": "20",
-    "balloon": 14
+    "balloon": 16
    },
    {
     "characteristic_id": "C014",
     "view": "top",
     "text": "20",
-    "balloon": 15
+    "balloon": 17
    },
    {
     "characteristic_id": "C008",
     "view": "top",
     "text": "73",
-    "balloon": 20
+    "balloon": 22
    },
    {
     "characteristic_id": "C016",
     "view": "top",
     "text": "73",
-    "balloon": 21
+    "balloon": 23
    },
    {
     "characteristic_id": null,
     "view": "top",
-    "text": "106",
+    "text": "(106)",
     "balloon": null
    },
    {
     "characteristic_id": "C010",
     "view": "top",
     "text": "127",
-    "balloon": 22
+    "balloon": 24
    },
    {
     "characteristic_id": "C018",
     "view": "top",
     "text": "127",
-    "balloon": 23
+    "balloon": 25
    },
    {
     "characteristic_id": null,
@@ -5099,22 +5141,22 @@
     "balloon": null
    },
    {
-    "characteristic_id": null,
+    "characteristic_id": "C030",
     "view": "top",
     "text": "150",
-    "balloon": null
+    "balloon": 28
    },
    {
     "characteristic_id": "C012",
     "view": "top",
     "text": "180",
-    "balloon": 24
+    "balloon": 30
    },
    {
     "characteristic_id": "C020",
     "view": "top",
     "text": "180",
-    "balloon": 25
+    "balloon": 31
    },
    {
     "characteristic_id": null,
@@ -5125,55 +5167,55 @@
    {
     "characteristic_id": "C036",
     "view": "right",
-    "text": "16 X 13.5 POCKET \u21a71.5 R1",
-    "balloon": 45
+    "text": "16 X 13.5 POCKET THRU R1",
+    "balloon": 51
    },
    {
     "characteristic_id": "C037",
     "view": "right",
-    "text": "16 X 13.5 POCKET \u21a71.5 R1",
-    "balloon": 44
+    "text": "16 X 13.5 POCKET THRU R1",
+    "balloon": 50
    },
    {
     "characteristic_id": "C040",
     "view": "right",
-    "text": "24X 20 X 3 SLOT \u21a71.5 R1.5",
-    "balloon": 42
+    "text": "24X 20 X 3 SLOT THRU R1.5",
+    "balloon": 48
    },
    {
     "characteristic_id": "C041",
     "view": "right",
-    "text": "24X 20 X 3 SLOT \u21a71.5 R1.5",
-    "balloon": 40
+    "text": "24X 20 X 3 SLOT THRU R1.5",
+    "balloon": 46
    },
    {
     "characteristic_id": "C045",
     "view": "right",
-    "text": "24X 20 X 3 SLOT \u21a71.5 R1.5",
-    "balloon": 43
+    "text": "24X 20 X 3 SLOT THRU R1.5",
+    "balloon": 49
    },
    {
     "characteristic_id": "C046",
     "view": "right",
-    "text": "24X 20 X 3 SLOT \u21a71.5 R1.5",
-    "balloon": 41
+    "text": "24X 20 X 3 SLOT THRU R1.5",
+    "balloon": 47
    },
    {
     "characteristic_id": "C043",
     "view": "right",
     "text": "34",
-    "balloon": 34
+    "balloon": 38
    },
    {
     "characteristic_id": "C048",
     "view": "right",
     "text": "34",
-    "balloon": 35
+    "balloon": 39
    },
    {
     "characteristic_id": null,
     "view": "right",
-    "text": "46",
+    "text": "(46)",
     "balloon": null
    },
    {
@@ -5240,7 +5282,7 @@
     "characteristic_id": "C038",
     "view": "right",
     "text": "184",
-    "balloon": 36
+    "balloon": 42
    },
    {
     "characteristic_id": null,
@@ -5252,25 +5294,61 @@
     "characteristic_id": "C039",
     "view": "right",
     "text": "22",
-    "balloon": 37
+    "balloon": 43
    },
    {
     "characteristic_id": "C044",
     "view": "right",
     "text": "25",
-    "balloon": 38
+    "balloon": 44
    },
    {
     "characteristic_id": "C049",
     "view": "right",
     "text": "25",
-    "balloon": 39
+    "balloon": 45
    },
    {
     "characteristic_id": "C001",
     "view": "top",
     "text": "200",
+    "balloon": 32
+   },
+   {
+    "characteristic_id": "C023",
+    "view": "top",
+    "text": "92 \u00b10.1",
+    "balloon": 10
+   },
+   {
+    "characteristic_id": "C024",
+    "view": "top",
+    "text": "72",
+    "balloon": 11
+   },
+   {
+    "characteristic_id": "C028",
+    "view": "top",
+    "text": "32",
     "balloon": 26
+   },
+   {
+    "characteristic_id": "C029",
+    "view": "top",
+    "text": "32",
+    "balloon": 29
+   },
+   {
+    "characteristic_id": "C042",
+    "view": "right",
+    "text": "12",
+    "balloon": 40
+   },
+   {
+    "characteristic_id": "C047",
+    "view": "right",
+    "text": "12",
+    "balloon": 41
    },
    {
     "characteristic_id": "C054",
@@ -5279,51 +5357,15 @@
     "balloon": 1
    },
    {
-    "characteristic_id": "C023",
-    "view": "notes",
-    "text": "F005..F049 4X THROUGH HOLE PITCH X 92 \u00b10.1 [STANDOFF PATTERN]",
-    "balloon": 47
-   },
-   {
-    "characteristic_id": "C024",
-    "view": "notes",
-    "text": "F005..F049 4X THROUGH HOLE PITCH Y 72",
-    "balloon": 48
-   },
-   {
-    "characteristic_id": "C030",
-    "view": "notes",
-    "text": "F007..F048 4X THROUGH HOLE FIRST OF FIELD POSITION X 134.00 FROM THE X MIN FACE",
-    "balloon": 49
-   },
-   {
-    "characteristic_id": "C031",
-    "view": "notes",
-    "text": "F007..F048 4X THROUGH HOLE FIRST OF FIELD POSITION Y 44.00 FROM THE Y MIN FACE",
-    "balloon": 50
-   },
-   {
     "characteristic_id": "C034",
     "view": "notes",
-    "text": "F008..F047 37X THROUGH HOLE FIELD CENTRE POSITION X 150.00 FROM THE X MIN FACE",
-    "balloon": 51
+    "text": "37X THROUGH HOLE FIELD CENTRE POSITION X 150.00 FROM THE X MIN FACE",
+    "balloon": 53
    },
    {
     "characteristic_id": "C035",
     "view": "notes",
-    "text": "F008..F047 37X THROUGH HOLE FIELD CENTRE POSITION Y 60.00 FROM THE Y MIN FACE",
-    "balloon": 52
-   },
-   {
-    "characteristic_id": "C042",
-    "view": "notes",
-    "text": "F055..F066 12X SLOT PITCH X 12",
-    "balloon": 53
-   },
-   {
-    "characteristic_id": "C047",
-    "view": "notes",
-    "text": "F067..F078 12X SLOT PITCH X 12",
+    "text": "37X THROUGH HOLE FIELD CENTRE POSITION Y 60.00 FROM THE Y MIN FACE",
     "balloon": 54
    }
   ],
@@ -5332,27 +5374,21 @@
   "dxf_path": "out/sheet_enclosure/drawing.dxf",
   "checks": {
    "all_characteristics_dimensioned": false,
-   "no_overlaps": false,
-   "fits_sheet": true,
+   "no_overlaps": true,
+   "fits_sheet": false,
    "views_present": true,
    "outputs_valid": true,
    "geometry_matches_features": false
   },
   "confidence": {
-   "score": 0.23,
+   "score": 0.35,
    "ready": false,
    "reasons": [
     "F001: \u00d84.22 is the M5 tap drill size; the part data does not say whether it is tapped. Engineer to confirm (name the thread in the part's tolerances, e.g. 'M10x1.5-6H holes').",
-    "C023 'F005..F049 4X through hole pitch X 92 [Standoff pattern]' (92 mm) matches no dimension on the drawing; shown as a note",
-    "C024 'F005..F049 4X through hole pitch Y 72' (72 mm) matches no dimension on the drawing; shown as a note",
-    "C030 'F007..F048 4X through hole first of field position X 134.00 from the X min face' (134 mm) matches no dimension on the drawing; shown as a note",
-    "C031 'F007..F048 4X through hole first of field position Y 44.00 from the Y min face' (44 mm) matches no dimension on the drawing; shown as a note",
     "C034 'F008..F047 37X through hole field centre position X 150.00 from the X min face' (150 mm) matches no dimension on the drawing; shown as a note",
     "C035 'F008..F047 37X through hole field centre position Y 60.00 from the Y min face' (60 mm) matches no dimension on the drawing; shown as a note",
-    "C042 'F055..F066 12X slot pitch X 12' (12 mm) matches no dimension on the drawing; shown as a note",
-    "C047 'F067..F078 12X slot pitch X 12' (12 mm) matches no dimension on the drawing; shown as a note",
     "O12: '(45.7)' has more than 2 decimals; not a design value (construction point or bounding box)",
-    "balloons for C032, C033 overlap other content"
+    "views do not fit the sheet height (need 376 mm, have 370)"
    ],
    "estimates": {
     "scale": 1.0,
@@ -5363,11 +5399,12 @@
  "status": "drafted",
  "approved_by": null,
  "approved_at": null,
+ "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
   "ok": false,
-  "critical": 2,
-  "major": 12,
-  "minor": 1
+  "critical": 0,
+  "major": 3,
+  "minor": 2
  }
 }
