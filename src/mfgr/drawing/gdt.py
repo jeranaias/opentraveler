@@ -402,7 +402,7 @@ class Gdt:
             a.lines.append([Fcf(0.0, unit="gdt", sym=sym, tol=tol, datums=" │ ".join(c.datum_refs),
                                 dia=c.zone == "diameter", chars=[c])])
             self.placed.append(c)
-            self.referenced |= set(c.datum_refs)
+            self.referenced |= {x for r in c.datum_refs for x in r.split("-")}  # A-B: a common datum
             for o in self.b.anns:  # its untoleranced location dimensions are basic
                 if o.kind in ("linear", "ordinate") and not o.char_ids and not o.ref and any(
                         fids & set(v.feature_ids) for v in o.values()):

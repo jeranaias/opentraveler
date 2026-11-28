@@ -614,6 +614,29 @@ def _same_datum(a: Datum, b: Datum) -> bool:
     return math.sqrt(max(0.0, _dot(d, d) - along * along)) < 0.01
 
 
+def _common_pair(a: Datum | None, b: Datum | None) -> bool:
+    """Two print datums named together on coaxial features ("Datums A and B = front and
+    rear journals"): one common datum axis A-B, never a primary A and a secondary B."""
+    return (a is not None and b is not None and a.kind == b.kind == "axis" and a.source == b.source == "engineer"
+            and a.note == b.note and a.feature_id != b.feature_id and _same_datum(a, b))
+
+
+def _common_refs(refs: list[str], datums: list[Datum]) -> list[str]:
+    """A frame's datum letters with each coaxial pair named together merged into one
+    common datum: [A, B, C] on two journals -> [A-B, C] (ASME Y14.5 common datum)."""
+    by = {d.letter: d for d in datums}
+    out: list[str] = []
+    i = 0
+    while i < len(refs):
+        if i + 1 < len(refs) and _common_pair(by.get(refs[i]), by.get(refs[i + 1])):
+            out.append(f"{refs[i]}-{refs[i + 1]}")
+            i += 2
+        else:
+            out.append(refs[i])
+            i += 1
+    return out
+
+
 def _merge_datums(eng: list[Datum], reserved: set[str], draft: list[Datum], reasons: list[str]) -> list[Datum]:
     """The print's datums keep their letters; a draft datum that repeats one is dropped,
     the others take the next free letters (never a letter the print uses); a draft datum
@@ -1789,7 +1812,7 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
                                   estimates={"band": round(band, 4)}),
             feature_ids=fids, source=source,  # type: ignore[arg-type]
             count=dr.count,
-            kind=dr.char_type, zone=dr.zone, datum_refs=list(dr.datum_refs),  # type: ignore[arg-type]
+            kind=dr.char_type, zone=dr.zone, datum_refs=_common_refs(list(dr.datum_refs), drf.datums),  # type: ignore[arg-type]
             basic=list(dr.basic), requirement=dr.requirement, pattern=dr.pattern,
         ))
 
