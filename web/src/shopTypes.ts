@@ -70,6 +70,8 @@ export interface ShopConfig {
   work_centers: WorkCenter[];
   materials: Material[];
   rules: string[];
+  /** labor and machine rates are fully burdened (plant overhead included): no separate overhead rate */
+  rates_include_overhead?: boolean;
   processes: Process[];
   finishes: Finish[];
   drafting: DraftingProfile | null;
