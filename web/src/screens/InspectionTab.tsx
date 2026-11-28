@@ -170,7 +170,13 @@ export function InspectionTab(props: {
       <div className="tabfoot">
         <span>{chars.length} characteristics</span>
         <span>{chars.filter((c) => c.critical).length} critical</span>
-        <span>{draft.geometry.has_pmi ? "Tolerances from PMI where present" : "No PMI in model; tolerances from defaults unless edited"}</span>
+        <span>{draft.geometry.has_pmi ? "Tolerances from PMI where present" : "No PMI in model; tolerances from the print or the general tolerance block"}</span>
+        {(draft.inspection.confirmations ?? []).length > 0 && (
+          <span title={(draft.inspection.confirmations ?? []).join("
+")}>
+            {(draft.inspection.confirmations ?? []).length} draft confirmation{(draft.inspection.confirmations ?? []).length > 1 ? "s" : ""} at approval
+          </span>
+        )}
       </div>
     </>
   );

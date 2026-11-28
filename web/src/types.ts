@@ -7,7 +7,7 @@ export type FeatureKind =
   | "through_hole" | "blind_hole" | "threaded_hole" | "counterbore" | "pocket" | "slot"
   | "step" | "planar_face" | "outer_profile" | "turned_diameter" | "chamfer" | "fillet" | "bend" | "gusset" | "weld";
 
-export interface Tolerance { plus: number; minus: number; source: "pmi" | "drawing" | "default" | "engineer" }
+export interface Tolerance { plus: number; minus: number; source: "pmi" | "drawing" | "default" | "engineer" | "general" }
 
 export interface Feature {
   id: string;
@@ -74,6 +74,9 @@ export interface Routing {
   revision: string;
   operations: Operation[];
   questions: string[];
+  /** draft-level decisions confirmed once (no shop history behind the times) */
+  confirmations?: string[];
+  notes?: string[];
 }
 
 export interface SamplingRule { kind: "all" | "first_last" | "every_n" | "aql"; n?: number | null; aql?: number | null }
@@ -93,7 +96,15 @@ export interface Characteristic {
   confidence: Confidence;
 }
 
-export interface InspectionPlan { part_number: string; revision: string; characteristics: Characteristic[] }
+export interface InspectionPlan {
+  part_number: string;
+  revision: string;
+  characteristics: Characteristic[];
+  /** draft-level decisions confirmed once (general tolerance block, +/- locations, sampling) */
+  confirmations?: string[];
+  /** draft-level facts, no decision (no PMI in the model) */
+  notes?: string[];
+}
 
 export interface DrawingDimension { characteristic_id: string | null; view: string; text: string; balloon?: number | null }
 
@@ -136,7 +147,7 @@ export interface Draft {
 /** One entry of GET /drafts/{id}/flags. */
 export interface Flag {
   ref: string;
-  kind: "question" | "operation" | "characteristic" | "drawing";
+  kind: "question" | "confirmation" | "operation" | "characteristic" | "drawing";
   label: string;
   reasons: string[];
   score?: number;

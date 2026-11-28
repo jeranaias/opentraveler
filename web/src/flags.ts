@@ -15,12 +15,19 @@ export function flaggedLines(d: Draft): LineRef[] {
   return out;
 }
 
+/** Draft-level decisions the approver confirms once: routing first, then inspection.
+ * Refs are `confirm:<index>`. Mirrors draft_confirmations in service.py. */
+export function draftConfirmations(d: Draft): string[] {
+  return [...(d.routing.confirmations ?? []), ...(d.inspection.confirmations ?? [])];
+}
+
 export function countFlags(d: Draft) {
   const ops = d.routing.operations.filter((o) => !o.confidence.ready).length;
   const chars = d.inspection.characteristics.filter((c) => !c.confidence.ready).length;
   const drawing = d.drawing.confidence.ready ? 0 : 1;
   const questions = d.routing.questions.length;
-  return { ops, chars, drawing, questions, total: ops + chars + drawing };
+  const confirmations = draftConfirmations(d).length;
+  return { ops, chars, drawing, questions, confirmations, total: ops + chars + drawing + confirmations };
 }
 
 export type AnswerField = "material" | "quantity" | "finish" | "description" | "revision";
@@ -57,7 +64,7 @@ export function mergesFor(d: Draft, ref: string): Merge[] {
 export function needsConfirm(d: Draft, ref: string): boolean {
   const f = d.flags?.find((x) => x.ref === ref);
   if (f) return f.confirm_each;
-  if (ref === "drawing") return true;
+  if (ref === "drawing" || ref.startsWith("confirm:")) return true;
   if (ref.startsWith("char:")) {
     const c = d.inspection.characteristics.find((x) => `char:${x.id}` === ref);
     return !!c?.critical || !!(c as unknown as { print_required?: boolean })?.print_required;
@@ -69,11 +76,12 @@ export function needsConfirm(d: Draft, ref: string): boolean {
   return false;
 }
 
-/** Flag refs the API accepts at approval: op:<seq>, char:<id>, drawing. Lines with an
- * open merge are left out: the engineer keeps one value first. */
+/** Flag refs the API accepts at approval: confirm:<i>, op:<seq>, char:<id>, drawing.
+ * Lines with an open merge are left out: the engineer keeps one value first. */
 export function acceptableRefs(d: Draft): string[] {
   const merged = new Set(pendingMerges(d).map((m) => m.ref));
-  const refs = flaggedLines(d).map(lineKey).filter((r) => !merged.has(r));
+  const refs = draftConfirmations(d).map((_, i) => `confirm:${i}`);
+  refs.push(...flaggedLines(d).map(lineKey).filter((r) => !merged.has(r)));
   if (!d.drawing.confidence.ready) refs.push("drawing");
   return refs;
 }
@@ -81,6 +89,7 @@ export function acceptableRefs(d: Draft): string[] {
 /** A short label for a ref, for dialogs and lists. */
 export function refLabel(d: Draft, ref: string): string {
   if (ref === "drawing") return "Drawing";
+  if (ref.startsWith("confirm:")) return draftConfirmations(d)[Number(ref.slice(8))] ?? ref;
   if (ref.startsWith("op:")) {
     const o = d.routing.operations.find((x) => `op:${x.seq}` === ref);
     return o ? `Op ${o.seq} ${o.description}` : ref;

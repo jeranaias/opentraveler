@@ -132,7 +132,7 @@ export function ApproveDialog(props: {
       )}
       {each.length > 0 && (
         <section className="acc">
-          <div className="acc-h">Confirm each <span className="faint">critical lines and the drawing: own check, own reason</span></div>
+          <div className="acc-h">Confirm each <span className="faint">draft confirmations, critical lines and the drawing: own check, own reason</span></div>
           {each.map((ref) => (
             <div key={ref} className={`acc-row each${checked.has(ref) && reasonOk(own[ref]) ? " done" : ""}`}>
               <label className="acc-l">
