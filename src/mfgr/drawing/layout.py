@@ -874,6 +874,10 @@ class Layout:
                     block = (tx0, top - TS - (n - 1) * LINE_H, tx0 + w + bw, top)
                     if weld:  # the size and length sit under the reference line (over it too, both sides)
                         block = (tx0, el[1] - 0.8 - TS, tx0 + w + bw, el[1] + (0.8 + TS if weld["both"] else 0.6))
+                        if weld.get("tol"):  # the tail and its limits beyond the far end
+                            tw = 3.4 + text_width(weld["tol"], TS)
+                            block = (block[0] - (0 if right else tw), min(block[1], el[1] - 1.8), block[2] +
+                                     (tw if right else 0), max(block[3], el[1] + 1.8))
                     if nb:  # balloons are taller than the text line they sit on
                         block = (block[0], min(block[1], el[1] - BALLOON_R - 0.5), block[2],
                                  max(block[3], el[1] + BALLOON_R + 0.5))
@@ -1158,6 +1162,17 @@ class Layout:
                 self.text(t)
                 pl.texts.append(t)
                 first = first or t
+        if wd.get("tol"):
+            # the tail: a fork at the far end of the reference line, the leg limits beside it
+            xf = max(el[0], x_end + bw + 1.0) if right else min(el[0], tx0 - 1.0)
+            self.line(xf, yl, x_end if right else x_start, yl, own)  # the reference line reaches its tail
+            s = 1.0 if right else -1.0
+            self.line(xf, yl, xf + s * 1.8, yl + 1.8, own)
+            self.line(xf, yl, xf + s * 1.8, yl - 1.8, own)
+            tt = Text(xf + s * 2.4, rows[0][1], wd["tol"], TS, layer=DIMS, anchor="start" if right else "end",
+                      owner=own)
+            self.text(tt)
+            pl.texts.append(tt)
         if nb:
             yc = rows[0][1]
             box = (x_start, yc - TS / 2, x_end, yc + TS / 2)

@@ -80,9 +80,14 @@ def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
                 used.add(mate)
                 group.append(mate)
         size, length = it["size"], it["len"]
-        a = Ann(b.nid("W"), "callout", it["v"].name, [[f"{num(size)}      {num(length)}"]], target=it["pt"],
+        c0 = it["c"]
+        sz = num(size)
+        if c0.plus or c0.minus:  # the leg's limits read with the leg size itself
+            sz += f" +{num(c0.plus)}/" + (f"-{num(c0.minus)}" if c0.minus else "0")
+        # the text line is the symbol's width: size, the triangle's room, length
+        a = Ann(b.nid("W"), "callout", it["v"].name, [[f"{sz}      {num(length)}"]], target=it["pt"],
                 target_r=0.0)
-        a.weld = {"size": num(size), "length": num(length), "both": partner is not None}
+        a.weld = {"size": sz, "length": num(length), "both": partner is not None, "tol": ""}
         a.extra_targets = arrows
         a.extra_chars = [items[j]["c"] for j in group]
         b.add(a)
