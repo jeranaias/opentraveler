@@ -47,6 +47,21 @@ export interface PartInput {
   quantity?: number | null;
   finish?: string | null;
   step_path: string;
+  /** print tolerances; characteristics that match one take its limits */
+  requirements?: Requirement[];
+  /** print notes, datums as "Datum A = ..." */
+  notes?: string[];
+}
+
+export interface Requirement {
+  feature: string;
+  nominal: number;
+  plus: number;
+  minus: number;
+  unit?: "mm" | "deg";
+  critical?: boolean;
+  note?: string | null;
+  source?: "engineer" | "drawing" | "pmi";
 }
 
 export interface Confidence {

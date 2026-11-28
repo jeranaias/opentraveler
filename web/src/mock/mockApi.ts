@@ -302,6 +302,7 @@ export const mockApi: Api = {
     d.part = {
       ...d.part, part_number: f.part_number, revision: f.revision || "A", description: f.description,
       material: f.material || null, quantity: f.quantity ? Number(f.quantity) : null, step_path: `uploads/${f.file.name}`,
+      finish: f.finish || null, requirements: (f.requirements ?? []).map((r) => ({ ...r, source: "engineer" as const })), notes: f.notes ?? [],
     };
     d.geometry.source_file = f.file.name;
     for (const x of [d.routing, d.inspection, d.drawing]) { x.part_number = f.part_number; x.revision = d.part.revision; }

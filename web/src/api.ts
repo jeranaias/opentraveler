@@ -28,6 +28,21 @@ export interface UploadFields {
   description: string;
   material: string;
   quantity: string;
+  finish?: string;
+  /** print requirements, the meta.json "tolerances" row shape */
+  requirements?: PrintRequirement[];
+  /** print notes, one per entry; datums as "Datum A = ..." */
+  notes?: string[];
+}
+
+export interface PrintRequirement {
+  feature: string;
+  nominal: number;
+  plus: number;
+  minus: number;
+  unit?: "mm" | "deg";
+  critical?: boolean;
+  note?: string | null;
 }
 
 export interface Api {
@@ -204,6 +219,9 @@ const http: Api = {
     fd.append("description", f.description);
     if (f.material) fd.append("material", f.material);
     if (f.quantity) fd.append("quantity", f.quantity);
+    if (f.finish) fd.append("finish", f.finish);
+    if (f.requirements?.length) fd.append("requirements", JSON.stringify(f.requirements));
+    if (f.notes?.length) fd.append("notes", JSON.stringify(f.notes));
     fd.append("user", currentUser);
     const body = (await req("/parts", { method: "POST", body: fd })) as Record<string, unknown> | null;
     const id = body?.draft_id ?? body?.id ?? null;
