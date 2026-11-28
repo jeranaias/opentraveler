@@ -33,7 +33,7 @@ from pathlib import Path
 from mfgr.model import Material, ShopConfig, WorkCenter
 
 KINDS = ("saw", "mill_3ax", "mill_5ax", "lathe", "laser", "brake", "weld", "deburr", "finish", "inspect",
-         "cmm", "pack", "outside")
+         "cmm", "pack", "outside", "press")
 MM_PER_IN = 25.4
 PHYSICS_KEYS = ("spindle_kw", "tool_change_min", "load_unload_min", "fixture_min", "tool_load_min",
                 "prove_out_min", "rapid_mm_min", "mrr_factor", "overhead_rate_per_hr")

@@ -71,13 +71,14 @@ class WorkCenterData:
     mrr_factor: float = 1.0  # machine rigidity factor on the material MRR
     max_sheet_mm: dict[str, float] = field(default_factory=dict)  # laser: max thickness per material group
     overhead_rate_per_hr: float = 25.0  # plant overhead (Carbon workCenter.overheadRate)
+    sub_spindle: bool = False  # lathe: a sub-spindle turns the second end without a flip
 
 
 @dataclass(frozen=True)
 class CuttingData:
     """Cutting data per material (carbide tooling, flood coolant)."""
 
-    group: str  # "aluminum", "steel", "stainless", "plastic"
+    group: str  # "aluminum", "steel", "stainless", "brass", "titanium", "plastic"
     kc11: float  # Kienzle specific cutting force at h = 1 mm, N/mm^2
     mc: float  # Kienzle exponent
     vc_mill: float  # m/min
@@ -158,7 +159,8 @@ _WC: list[tuple[WorkCenter, WorkCenterData]] = [
                    default_setup_min=10.0),
         WorkCenterData(rapid_mm_min=100000.0, load_unload_min=0.5, fixture_min=0.0, tool_load_min=0.0,
                        prove_out_min=2.0,
-                       max_sheet_mm={"steel": 20.0, "stainless": 12.0, "aluminum": 10.0}),
+                       max_sheet_mm={"steel": 20.0, "stainless": 12.0, "aluminum": 10.0, "brass": 6.0,
+                                     "titanium": 10.0}),
     ),
     (
         WorkCenter(id="BRAKE-01", name="Press brake 135 t x 3100", process_id="PRC-BEND", process_name="Press brake forming",
@@ -230,6 +232,63 @@ _WC: list[tuple[WorkCenter, WorkCenterData]] = [
                    labor_rate_per_hr=0.0, machine_rate_per_hr=0.0, default_setup_min=0.0),
         WorkCenterData(load_unload_min=0.0, fixture_min=0.0, tool_load_min=0.0, prove_out_min=0.0),
     ),
+    (
+        WorkCenter(id="OSP-IH", name="Outside: induction harden", process_id="PRC-OSP-IH", process_name="Induction harden (outside)",
+                   kind="outside", max_envelope_mm=(1500.0, 400.0, 400.0),
+                   labor_rate_per_hr=0.0, machine_rate_per_hr=0.0, default_setup_min=0.0),
+        WorkCenterData(load_unload_min=0.0, fixture_min=0.0, tool_load_min=0.0, prove_out_min=0.0),
+    ),
+    (
+        WorkCenter(id="OSP-GRIND", name="Outside: cylindrical grind", process_id="PRC-OSP-GRIND", process_name="Cylindrical grind (outside)",
+                   kind="outside", max_envelope_mm=(1000.0, 300.0, 300.0),
+                   labor_rate_per_hr=0.0, machine_rate_per_hr=0.0, default_setup_min=0.0),
+        WorkCenterData(load_unload_min=0.0, fixture_min=0.0, tool_load_min=0.0, prove_out_min=0.0),
+    ),
+    (
+        WorkCenter(id="OSP-CHEM", name="Outside: chem film (chromate conversion)", process_id="PRC-OSP-CHEM", process_name="Chem film / chromate conversion (outside)",
+                   kind="outside", max_envelope_mm=(2400.0, 1200.0, 1200.0),
+                   labor_rate_per_hr=0.0, machine_rate_per_hr=0.0, default_setup_min=0.0),
+        WorkCenterData(load_unload_min=0.0, fixture_min=0.0, tool_load_min=0.0, prove_out_min=0.0),
+    ),
+    (
+        WorkCenter(id="OSP-PASS", name="Outside: passivate", process_id="PRC-OSP-PASS", process_name="Passivate (outside)",
+                   kind="outside", max_envelope_mm=(2400.0, 1200.0, 1200.0),
+                   labor_rate_per_hr=0.0, machine_rate_per_hr=0.0, default_setup_min=0.0),
+        WorkCenterData(load_unload_min=0.0, fixture_min=0.0, tool_load_min=0.0, prove_out_min=0.0),
+    ),
+    (
+        WorkCenter(id="OSP-ZINC", name="Outside: zinc plate", process_id="PRC-OSP-ZINC", process_name="Zinc plate (outside)",
+                   kind="outside", max_envelope_mm=(2400.0, 1200.0, 1200.0),
+                   labor_rate_per_hr=0.0, machine_rate_per_hr=0.0, default_setup_min=0.0),
+        WorkCenterData(load_unload_min=0.0, fixture_min=0.0, tool_load_min=0.0, prove_out_min=0.0),
+    ),
+    (
+        WorkCenter(id="OSP-BOX", name="Outside: black oxide", process_id="PRC-OSP-BOX", process_name="Black oxide (outside)",
+                   kind="outside", max_envelope_mm=(2400.0, 1200.0, 1200.0),
+                   labor_rate_per_hr=0.0, machine_rate_per_hr=0.0, default_setup_min=0.0),
+        WorkCenterData(load_unload_min=0.0, fixture_min=0.0, tool_load_min=0.0, prove_out_min=0.0),
+    ),
+    (
+        WorkCenter(id="OSP-PCOAT", name="Outside: powder coat", process_id="PRC-OSP-PCOAT", process_name="Powder coat (outside)",
+                   kind="outside", max_envelope_mm=(3000.0, 1500.0, 2000.0),
+                   labor_rate_per_hr=0.0, machine_rate_per_hr=0.0, default_setup_min=0.0),
+        WorkCenterData(load_unload_min=0.0, fixture_min=0.0, tool_load_min=0.0, prove_out_min=0.0),
+    ),
+    (
+        WorkCenter(id="OSP-PAINT", name="Outside: paint / primer", process_id="PRC-OSP-PAINT", process_name="Paint / primer (outside)",
+                   kind="outside", max_envelope_mm=(3000.0, 1500.0, 2000.0),
+                   labor_rate_per_hr=0.0, machine_rate_per_hr=0.0, default_setup_min=0.0),
+        WorkCenterData(load_unload_min=0.0, fixture_min=0.0, tool_load_min=0.0, prove_out_min=0.0),
+    ),
+    (
+        WorkCenter(id="PRESS-01", name="Hardware insertion press (self-clinching fasteners)", process_id="PRC-PRESS",
+                   process_name="Install press-in hardware", kind="press", max_envelope_mm=(1200.0, 600.0, 460.0),
+                   labor_rate_per_hr=labor_rate("press_setter"),
+                   machine_rate_per_hr=machine_rate_per_hr(30_000, years=10, tooling_per_yr=1_500, power_kw=2,
+                                                           floor_ft2=60),
+                   default_setup_min=10.0),
+        WorkCenterData(load_unload_min=0.4, fixture_min=0.0, tool_load_min=3.0, prove_out_min=2.0),
+    ),
 ]
 
 WORK_CENTER_DATA: dict[str, WorkCenterData] = {wc.id: d for wc, d in _WC}
@@ -242,74 +301,251 @@ _MATERIALS: list[tuple[Material, CuttingData]] = [
     (
         Material(code="AL6061-T6", name="Aluminum 6061-T6", density_g_cm3=2.70, machinability=1.00,
                  mrr_cm3_per_min_baseline=60.0),
-        CuttingData(group="aluminum", kc11=700.0, mc=0.25, vc_mill=400.0, vc_drill=120.0, f_drill_per_mm_dia=0.020,
-                    vc_turn=350.0, f_turn_rough=0.30, f_turn_finish=0.12, vc_tap=20.0,
-                    finish_rate_mm2_min=9000.0, saw_rate_cm2_min=90.0, laser_k=24000.0, anodizable=True,
-                    aliases=("6061", "6061-T6", "6061-T651", "AL6061", "AL 6061", "ALUMINUM 6061")),
+        CuttingData(group="aluminum", kc11=700.0, mc=0.25, vc_mill=400.0, vc_drill=120.0,
+                    f_drill_per_mm_dia=0.020, vc_turn=350.0, f_turn_rough=0.30, f_turn_finish=0.12,
+                    vc_tap=20.0, finish_rate_mm2_min=9000.0, saw_rate_cm2_min=90.0, laser_k=24000.0,
+                    anodizable=True, heat_treatable=False,
+                    aliases=("6061", "6061-T6", "6061-T651", "AL6061", "AL 6061", "ALUMINUM 6061", "EN AW-6061", "AW-6061", "A96061", "3.3211", "AlMg1SiCu",)),
     ),
     (
         Material(code="AL7075-T6", name="Aluminum 7075-T6", density_g_cm3=2.81, machinability=0.90,
                  mrr_cm3_per_min_baseline=55.0),
-        CuttingData(group="aluminum", kc11=800.0, mc=0.25, vc_mill=350.0, vc_drill=100.0, f_drill_per_mm_dia=0.018,
-                    vc_turn=300.0, f_turn_rough=0.28, f_turn_finish=0.10, vc_tap=18.0,
-                    finish_rate_mm2_min=8000.0, saw_rate_cm2_min=80.0, laser_k=22000.0, anodizable=True,
-                    heat_treatable=True,
-                    aliases=("7075", "7075-T6", "7075-T651", "AL7075", "AL 7075", "ALUMINUM 7075")),
+        CuttingData(group="aluminum", kc11=800.0, mc=0.25, vc_mill=350.0, vc_drill=100.0,
+                    f_drill_per_mm_dia=0.018, vc_turn=300.0, f_turn_rough=0.28, f_turn_finish=0.10,
+                    vc_tap=18.0, finish_rate_mm2_min=8000.0, saw_rate_cm2_min=80.0, laser_k=22000.0,
+                    anodizable=True, heat_treatable=True,
+                    aliases=("7075", "7075-T6", "7075-T651", "AL7075", "AL 7075", "ALUMINUM 7075", "EN AW-7075", "AW-7075", "A97075", "3.4365", "AlZn5.5MgCu",)),
     ),
     (
-        Material(code="SS304", name="Stainless steel 304", density_g_cm3=8.00, machinability=0.30,
-                 mrr_cm3_per_min_baseline=10.0),
-        CuttingData(group="stainless", kc11=2100.0, mc=0.21, vc_mill=110.0, vc_drill=40.0, f_drill_per_mm_dia=0.012,
-                    vc_turn=150.0, f_turn_rough=0.22, f_turn_finish=0.08, vc_tap=6.0,
-                    finish_rate_mm2_min=2500.0, saw_rate_cm2_min=15.0, laser_k=22000.0,
-                    aliases=("304", "304L", "SS 304", "AISI 304", "STAINLESS 304")),
+        Material(code="AL5052-H32", name="Aluminum 5052-H32", density_g_cm3=2.68, machinability=0.80,
+                 mrr_cm3_per_min_baseline=50.0),
+        CuttingData(group="aluminum", kc11=650.0, mc=0.25, vc_mill=380.0, vc_drill=110.0,
+                    f_drill_per_mm_dia=0.020, vc_turn=320.0, f_turn_rough=0.28, f_turn_finish=0.12,
+                    vc_tap=18.0, finish_rate_mm2_min=8500.0, saw_rate_cm2_min=85.0, laser_k=23000.0,
+                    anodizable=True, heat_treatable=False,
+                    aliases=("5052", "5052-H32", "5052-H34", "AL5052", "AL 5052", "ALUMINUM 5052", "EN AW-5052", "AW-5052", "A95052", "3.3523", "AlMg2.5",)),
+    ),
+    (
+        Material(code="AL2024-T3", name="Aluminum 2024-T3", density_g_cm3=2.78, machinability=0.90,
+                 mrr_cm3_per_min_baseline=55.0),
+        CuttingData(group="aluminum", kc11=780.0, mc=0.25, vc_mill=360.0, vc_drill=110.0,
+                    f_drill_per_mm_dia=0.018, vc_turn=320.0, f_turn_rough=0.28, f_turn_finish=0.10,
+                    vc_tap=18.0, finish_rate_mm2_min=8000.0, saw_rate_cm2_min=80.0, laser_k=22000.0,
+                    anodizable=True, heat_treatable=True,
+                    aliases=("2024", "2024-T3", "2024-T351", "AL2024", "AL 2024", "ALUMINUM 2024", "EN AW-2024", "AW-2024", "A92024", "3.1355", "AlCu4Mg1",)),
+    ),
+    (
+        Material(code="AL6063-T5", name="Aluminum 6063-T5", density_g_cm3=2.69, machinability=0.85,
+                 mrr_cm3_per_min_baseline=55.0),
+        CuttingData(group="aluminum", kc11=650.0, mc=0.25, vc_mill=380.0, vc_drill=115.0,
+                    f_drill_per_mm_dia=0.020, vc_turn=330.0, f_turn_rough=0.28, f_turn_finish=0.12,
+                    vc_tap=18.0, finish_rate_mm2_min=8500.0, saw_rate_cm2_min=90.0, laser_k=24000.0,
+                    anodizable=True, heat_treatable=False,
+                    aliases=("6063", "6063-T5", "6063-T52", "6063-T6", "AL6063", "AL 6063", "ALUMINUM 6063", "EN AW-6063", "AW-6063", "A96063", "3.3206", "AlMgSi0.5",)),
+    ),
+    (
+        Material(code="MIC6", name="MIC-6 cast aluminium tooling plate", density_g_cm3=2.80, machinability=0.95,
+                 mrr_cm3_per_min_baseline=55.0),
+        CuttingData(group="aluminum", kc11=700.0, mc=0.25, vc_mill=380.0, vc_drill=115.0,
+                    f_drill_per_mm_dia=0.020, vc_turn=330.0, f_turn_rough=0.28, f_turn_finish=0.12,
+                    vc_tap=18.0, finish_rate_mm2_min=8500.0, saw_rate_cm2_min=85.0, laser_k=22000.0,
+                    anodizable=False, heat_treatable=False,
+                    aliases=("MIC-6", "MIC6", "MIC 6", "CAST TOOLING PLATE", "CAST ALUMINUM TOOLING PLATE",)),
+    ),
+    (
+        Material(code="A356-T6", name="Aluminium casting A356-T6", density_g_cm3=2.68, machinability=0.85,
+                 mrr_cm3_per_min_baseline=50.0),
+        CuttingData(group="aluminum", kc11=650.0, mc=0.25, vc_mill=350.0, vc_drill=110.0,
+                    f_drill_per_mm_dia=0.018, vc_turn=300.0, f_turn_rough=0.25, f_turn_finish=0.10,
+                    vc_tap=16.0, finish_rate_mm2_min=8000.0, saw_rate_cm2_min=80.0, laser_k=None,
+                    anodizable=False, heat_treatable=True,
+                    aliases=("A356", "A356-T6", "A356.0", "A356.0-T6", "AlSi7Mg0.3", "EN AC-42100", "AC-42100", "A13560",)),
     ),
     (
         Material(code="CS1018", name="Carbon steel 1018 cold rolled", density_g_cm3=7.87, machinability=0.45,
                  mrr_cm3_per_min_baseline=20.0),
-        CuttingData(group="steel", kc11=1500.0, mc=0.25, vc_mill=180.0, vc_drill=60.0, f_drill_per_mm_dia=0.015,
-                    vc_turn=220.0, f_turn_rough=0.25, f_turn_finish=0.10, vc_tap=10.0,
-                    finish_rate_mm2_min=4000.0, saw_rate_cm2_min=35.0, laser_k=20000.0, heat_treatable=False,
-                    aliases=("1018", "C1018", "AISI 1018", "MILD STEEL 1018")),
+        CuttingData(group="steel", kc11=1500.0, mc=0.25, vc_mill=180.0, vc_drill=60.0,
+                    f_drill_per_mm_dia=0.015, vc_turn=220.0, f_turn_rough=0.25, f_turn_finish=0.10,
+                    vc_tap=10.0, finish_rate_mm2_min=4000.0, saw_rate_cm2_min=35.0, laser_k=20000.0,
+                    anodizable=False, heat_treatable=False,
+                    aliases=("1018", "C1018", "AISI 1018", "SAE 1018", "MILD STEEL 1018", "G10180", "1018 CRS",)),
+    ),
+    (
+        Material(code="CS1045", name="Carbon steel 1045", density_g_cm3=7.85, machinability=0.35,
+                 mrr_cm3_per_min_baseline=16.0),
+        CuttingData(group="steel", kc11=1700.0, mc=0.25, vc_mill=160.0, vc_drill=55.0,
+                    f_drill_per_mm_dia=0.014, vc_turn=200.0, f_turn_rough=0.25, f_turn_finish=0.10,
+                    vc_tap=9.0, finish_rate_mm2_min=3500.0, saw_rate_cm2_min=30.0, laser_k=20000.0,
+                    anodizable=False, heat_treatable=True,
+                    aliases=("1045", "C1045", "AISI 1045", "SAE 1045", "C45", "C45E", "CK45", "1.0503", "1.1191", "G10450",)),
     ),
     (
         Material(code="AS4140", name="Alloy steel 4140 annealed", density_g_cm3=7.85, machinability=0.35,
                  mrr_cm3_per_min_baseline=15.0),
-        CuttingData(group="steel", kc11=1800.0, mc=0.26, vc_mill=150.0, vc_drill=50.0, f_drill_per_mm_dia=0.013,
-                    vc_turn=180.0, f_turn_rough=0.25, f_turn_finish=0.10, vc_tap=8.0,
-                    finish_rate_mm2_min=3200.0, saw_rate_cm2_min=25.0, laser_k=19000.0, heat_treatable=True,
-                    aliases=("4140", "AISI 4140", "4140 ANNEALED", "4140 HT", "4140PH")),
+        CuttingData(group="steel", kc11=1800.0, mc=0.26, vc_mill=150.0, vc_drill=50.0,
+                    f_drill_per_mm_dia=0.013, vc_turn=180.0, f_turn_rough=0.25, f_turn_finish=0.10,
+                    vc_tap=8.0, finish_rate_mm2_min=3200.0, saw_rate_cm2_min=25.0, laser_k=19000.0,
+                    anodizable=False, heat_treatable=True,
+                    aliases=("4140", "AISI 4140", "SAE 4140", "4140 ANNEALED", "42CrMo4", "42CrMo4 ANNEALED", "1.7225", "G41400", "SCM440",)),
+    ),
+    (
+        Material(code="AS4140-QT", name="Alloy steel 4140 quenched and tempered (28-32 HRC)", density_g_cm3=7.85, machinability=0.25,
+                 mrr_cm3_per_min_baseline=11.0),
+        CuttingData(group="steel", kc11=2100.0, mc=0.26, vc_mill=120.0, vc_drill=40.0,
+                    f_drill_per_mm_dia=0.012, vc_turn=150.0, f_turn_rough=0.22, f_turn_finish=0.10,
+                    vc_tap=6.0, finish_rate_mm2_min=2600.0, saw_rate_cm2_min=18.0, laser_k=19000.0,
+                    anodizable=False, heat_treatable=True,
+                    aliases=("4140 Q&T", "4140 QT", "4140+QT", "4140 HT", "4140PH", "4140 PREHARD", "4140 PRE-HARD", "4140 HTSR", "4140 QUENCHED AND TEMPERED", "AISI 4140 Q&T", "42CrMo4 Q&T", "42CrMo4 QT", "42CrMo4+QT", "42CrMo4 QUENCHED AND TEMPERED", "1.7225 QT", "1.7225+QT",)),
     ),
     (
         Material(code="A36", name="Structural steel A36", density_g_cm3=7.85, machinability=0.40,
                  mrr_cm3_per_min_baseline=18.0),
-        CuttingData(group="steel", kc11=1550.0, mc=0.25, vc_mill=170.0, vc_drill=55.0, f_drill_per_mm_dia=0.015,
-                    vc_turn=200.0, f_turn_rough=0.25, f_turn_finish=0.10, vc_tap=9.0,
-                    finish_rate_mm2_min=3800.0, saw_rate_cm2_min=35.0, laser_k=20000.0,
-                    aliases=("ASTM A36", "A-36", "MILD STEEL", "HRS")),
+        CuttingData(group="steel", kc11=1550.0, mc=0.25, vc_mill=170.0, vc_drill=55.0,
+                    f_drill_per_mm_dia=0.015, vc_turn=200.0, f_turn_rough=0.25, f_turn_finish=0.10,
+                    vc_tap=9.0, finish_rate_mm2_min=3800.0, saw_rate_cm2_min=35.0, laser_k=20000.0,
+                    anodizable=False, heat_treatable=False,
+                    aliases=("ASTM A36", "A-36", "MILD STEEL", "HRS", "K02600", "S235", "S235JR", "1.0038",)),
+    ),
+    (
+        Material(code="S355", name="Structural steel S355 / A572 Gr 50", density_g_cm3=7.85, machinability=0.38,
+                 mrr_cm3_per_min_baseline=17.0),
+        CuttingData(group="steel", kc11=1650.0, mc=0.25, vc_mill=160.0, vc_drill=50.0,
+                    f_drill_per_mm_dia=0.014, vc_turn=190.0, f_turn_rough=0.25, f_turn_finish=0.10,
+                    vc_tap=9.0, finish_rate_mm2_min=3600.0, saw_rate_cm2_min=32.0, laser_k=20000.0,
+                    anodizable=False, heat_treatable=False,
+                    aliases=("S355", "S355JR", "S355J0", "S355J2", "S355J2+N", "1.0045", "1.0577", "A572", "A572-50", "A572 GR 50", "ASTM A572", "ASTM A572 GR 50",)),
+    ),
+    (
+        Material(code="SS303", name="Stainless steel 303", density_g_cm3=8.00, machinability=0.45,
+                 mrr_cm3_per_min_baseline=14.0),
+        CuttingData(group="stainless", kc11=1900.0, mc=0.21, vc_mill=140.0, vc_drill=50.0,
+                    f_drill_per_mm_dia=0.012, vc_turn=180.0, f_turn_rough=0.22, f_turn_finish=0.08,
+                    vc_tap=8.0, finish_rate_mm2_min=3000.0, saw_rate_cm2_min=18.0, laser_k=22000.0,
+                    anodizable=False, heat_treatable=False,
+                    aliases=("303", "SS 303", "AISI 303", "STAINLESS 303", "303 STAINLESS", "1.4305", "S30300", "X8CrNiS18-9",)),
+    ),
+    (
+        Material(code="SS304", name="Stainless steel 304", density_g_cm3=8.00, machinability=0.30,
+                 mrr_cm3_per_min_baseline=10.0),
+        CuttingData(group="stainless", kc11=2100.0, mc=0.21, vc_mill=110.0, vc_drill=40.0,
+                    f_drill_per_mm_dia=0.012, vc_turn=150.0, f_turn_rough=0.22, f_turn_finish=0.08,
+                    vc_tap=6.0, finish_rate_mm2_min=2500.0, saw_rate_cm2_min=15.0, laser_k=22000.0,
+                    anodizable=False, heat_treatable=False,
+                    aliases=("304", "304L", "SS 304", "SS 304L", "AISI 304", "AISI 304L", "STAINLESS 304", "304 STAINLESS", "1.4301", "1.4307", "S30400", "S30403", "X5CrNi18-10", "X2CrNi18-9",)),
+    ),
+    (
+        Material(code="SS316", name="Stainless steel 316 / 316L", density_g_cm3=8.00, machinability=0.28,
+                 mrr_cm3_per_min_baseline=9.0),
+        CuttingData(group="stainless", kc11=2200.0, mc=0.21, vc_mill=100.0, vc_drill=35.0,
+                    f_drill_per_mm_dia=0.011, vc_turn=140.0, f_turn_rough=0.20, f_turn_finish=0.08,
+                    vc_tap=5.0, finish_rate_mm2_min=2300.0, saw_rate_cm2_min=14.0, laser_k=22000.0,
+                    anodizable=False, heat_treatable=False,
+                    aliases=("316", "316L", "SS 316", "SS 316L", "AISI 316", "AISI 316L", "STAINLESS 316", "316 STAINLESS", "316L STAINLESS", "1.4401", "1.4404", "S31600", "S31603", "X5CrNiMo17-12-2", "X2CrNiMo17-12-2",)),
+    ),
+    (
+        Material(code="SS17-4-H900", name="Stainless steel 17-4 PH, H900", density_g_cm3=7.78, machinability=0.20,
+                 mrr_cm3_per_min_baseline=8.0),
+        CuttingData(group="stainless", kc11=2500.0, mc=0.21, vc_mill=80.0, vc_drill=25.0,
+                    f_drill_per_mm_dia=0.010, vc_turn=110.0, f_turn_rough=0.18, f_turn_finish=0.08,
+                    vc_tap=4.0, finish_rate_mm2_min=1800.0, saw_rate_cm2_min=10.0, laser_k=21000.0,
+                    anodizable=False, heat_treatable=True,
+                    aliases=("17-4PH H900", "17-4 PH H900", "17-4 H900", "630 H900", "1.4542 H900", "S17400 H900",)),
+    ),
+    (
+        Material(code="SS17-4-H1150", name="Stainless steel 17-4 PH, H1150", density_g_cm3=7.80, machinability=0.30,
+                 mrr_cm3_per_min_baseline=10.0),
+        CuttingData(group="stainless", kc11=2200.0, mc=0.21, vc_mill=100.0, vc_drill=32.0,
+                    f_drill_per_mm_dia=0.011, vc_turn=135.0, f_turn_rough=0.20, f_turn_finish=0.08,
+                    vc_tap=5.0, finish_rate_mm2_min=2200.0, saw_rate_cm2_min=12.0, laser_k=21000.0,
+                    anodizable=False, heat_treatable=True,
+                    aliases=("17-4PH H1150", "17-4 PH H1150", "17-4 H1150", "630 H1150", "1.4542 H1150", "S17400 H1150",)),
+    ),
+    (
+        Material(code="C360", name="Free-machining brass C360", density_g_cm3=8.50, machinability=1.30,
+                 mrr_cm3_per_min_baseline=70.0),
+        CuttingData(group="brass", kc11=780.0, mc=0.18, vc_mill=300.0, vc_drill=100.0,
+                    f_drill_per_mm_dia=0.020, vc_turn=250.0, f_turn_rough=0.25, f_turn_finish=0.10,
+                    vc_tap=20.0, finish_rate_mm2_min=9000.0, saw_rate_cm2_min=80.0, laser_k=15000.0,
+                    anodizable=False, heat_treatable=False,
+                    aliases=("C360", "C36000", "360 BRASS", "BRASS 360", "BRASS C360", "FREE CUTTING BRASS", "FREE MACHINING BRASS", "CW614N", "CuZn39Pb3", "2.0401",)),
+    ),
+    (
+        Material(code="TI6AL4V", name="Titanium 6Al-4V (grade 5)", density_g_cm3=4.43, machinability=0.18,
+                 mrr_cm3_per_min_baseline=5.0),
+        CuttingData(group="titanium", kc11=1450.0, mc=0.23, vc_mill=50.0, vc_drill=20.0,
+                    f_drill_per_mm_dia=0.010, vc_turn=60.0, f_turn_rough=0.18, f_turn_finish=0.08,
+                    vc_tap=3.0, finish_rate_mm2_min=1200.0, saw_rate_cm2_min=6.0, laser_k=20000.0,
+                    anodizable=False, heat_treatable=True,
+                    aliases=("6Al-4V", "Ti-6Al-4V", "Ti 6Al 4V", "Ti6Al4V", "Ti64", "Ti 6-4", "GRADE 5 TITANIUM", "TITANIUM GRADE 5", "TITANIUM 6AL-4V", "3.7164", "R56400",)),
     ),
     (
         Material(code="POM", name="Acetal homopolymer (Delrin)", density_g_cm3=1.41, machinability=1.30,
                  mrr_cm3_per_min_baseline=80.0),
-        CuttingData(group="plastic", kc11=250.0, mc=0.20, vc_mill=500.0, vc_drill=150.0, f_drill_per_mm_dia=0.025,
-                    vc_turn=400.0, f_turn_rough=0.30, f_turn_finish=0.12, vc_tap=25.0,
-                    finish_rate_mm2_min=10000.0, saw_rate_cm2_min=120.0, laser_k=None,
-                    aliases=("DELRIN", "ACETAL", "POM-H", "POM-C", "DELRIN 150")),
+        CuttingData(group="plastic", kc11=250.0, mc=0.20, vc_mill=500.0, vc_drill=150.0,
+                    f_drill_per_mm_dia=0.025, vc_turn=400.0, f_turn_rough=0.30, f_turn_finish=0.12,
+                    vc_tap=25.0, finish_rate_mm2_min=10000.0, saw_rate_cm2_min=120.0, laser_k=None,
+                    anodizable=False, heat_treatable=False,
+                    aliases=("DELRIN", "ACETAL", "POM-H", "POM-C", "DELRIN 150", "ACETAL HOMOPOLYMER", "ACETAL COPOLYMER",)),
+    ),
+    (
+        Material(code="PEEK", name="PEEK (unfilled)", density_g_cm3=1.32, machinability=1.10,
+                 mrr_cm3_per_min_baseline=60.0),
+        CuttingData(group="plastic", kc11=300.0, mc=0.20, vc_mill=300.0, vc_drill=100.0,
+                    f_drill_per_mm_dia=0.020, vc_turn=250.0, f_turn_rough=0.25, f_turn_finish=0.10,
+                    vc_tap=18.0, finish_rate_mm2_min=8000.0, saw_rate_cm2_min=90.0, laser_k=None,
+                    anodizable=False, heat_treatable=False,
+                    aliases=("PEEK", "PEEK 450G", "POLYETHERETHERKETONE", "VICTREX 450G",)),
+    ),
+    (
+        Material(code="UHMW", name="UHMW polyethylene", density_g_cm3=0.94, machinability=1.30,
+                 mrr_cm3_per_min_baseline=80.0),
+        CuttingData(group="plastic", kc11=180.0, mc=0.20, vc_mill=400.0, vc_drill=150.0,
+                    f_drill_per_mm_dia=0.025, vc_turn=350.0, f_turn_rough=0.30, f_turn_finish=0.12,
+                    vc_tap=25.0, finish_rate_mm2_min=10000.0, saw_rate_cm2_min=120.0, laser_k=None,
+                    anodizable=False, heat_treatable=False,
+                    aliases=("UHMW", "UHMW-PE", "UHMWPE", "PE-UHMW", "PE 1000", "PE1000",)),
     ),
 ]
 
 CUTTING_DATA: dict[str, CuttingData] = {m.code: c for m, c in _MATERIALS}
 
+# Sheet gauge -> thickness (mm). Steel: manufacturers' standard gauge; stainless: the
+# stainless sheet table; aluminium and brass: Brown & Sharpe (AWG).
+SHEET_GAUGE_MM: dict[str, dict[int, float]] = {
+    "steel": {7: 4.554, 8: 4.176, 9: 3.797, 10: 3.416, 11: 3.038, 12: 2.657, 13: 2.278, 14: 1.897, 15: 1.709,
+              16: 1.519, 17: 1.367, 18: 1.214, 19: 1.062, 20: 0.912, 22: 0.759, 24: 0.607, 26: 0.455, 28: 0.378},
+    "stainless": {7: 4.763, 8: 4.191, 10: 3.571, 11: 3.175, 12: 2.778, 14: 1.984, 16: 1.588, 18: 1.270, 20: 0.953,
+                  22: 0.794, 24: 0.635, 26: 0.476, 28: 0.397},
+    "aluminum": {6: 4.115, 8: 3.264, 10: 2.588, 11: 2.305, 12: 2.053, 14: 1.628, 16: 1.291, 18: 1.024, 20: 0.813,
+                 22: 0.643, 24: 0.511, 26: 0.404},
+}
+SHEET_GAUGE_MM["brass"] = SHEET_GAUGE_MM["aluminum"]
+
+
+def sheet_gauge_mm(text: str | None, group: str | None) -> tuple[int, float | None] | None:
+    """A gauge named in the text ("16 ga", "14 gauge", "#18 gage") -> (gauge, mm for the
+    material group). The mm is None when the group has no gauge table; None when no gauge."""
+    import re
+
+    if not text:
+        return None
+    m = re.search(r"(?:#\s*)?\b(\d{1,2})\s*(?:-\s*)?(?:ga|gauge|gage|swg|awg)\b", text, re.I)
+    if not m:
+        return None
+    g = int(m.group(1))
+    return g, SHEET_GAUGE_MM.get(group or "", {}).get(g)
+
+
 
 def demo_shop() -> ShopConfig:
-    """The fake job shop: 15 work centers, 7 materials."""
+    """The fake job shop: 24 work centers (10 of them outside processes), 23 materials."""
     return ShopConfig(
         name="Demo Precision Machining",
         work_centers=[wc.model_copy(deep=True) for wc, _ in _WC],
         materials=[m.model_copy(deep=True) for m, _ in _MATERIALS],
         rules=[
             "stock_prep", "turn_rotational", "mill_setup_per_axis", "five_axis_compound", "five_axis_consolidate", "price_setup_plans",
-            "sheet_laser_brake", "deburr_after_cut", "wash", "outside_finish",
+            "sheet_laser_brake", "deburr_after_cut", "wash", "outside_finish", "hardware_insert",
             "inspect_after_critical", "cmm_tight_tolerance", "final_inspect", "pack",
         ],
     )
@@ -357,7 +593,38 @@ def resolve_material(name: str | None, shop: ShopConfig) -> Material | None:
             texts += list(cd.aliases)
         if key in {_norm(t) for t in texts} or toks in {_tokens(t) for t in texts}:
             hits.append(m)
-    return hits[0] if len(hits) == 1 else None
+    if hits:
+        return hits[0] if len(hits) == 1 else None
+    return _resolve_contained(toks, shop)
+
+
+def _resolve_contained(toks: tuple[str, ...], shop: ShopConfig) -> Material | None:
+    """A longer text that contains a material's name: "42CrMo4 (AISI 4140), Q&T 28-32 HRC,
+    journals induction hardened" or "5052-H32 aluminium sheet 1.5 mm". A material matches
+    when every token of one of its names is in the text. The material whose matched name
+    is the longest wins, and only when every other matching material's names are covered
+    by the winner's (4140 annealed is covered by "42CrMo4 Q&T" + "AISI 4140 Q&T"); "7075
+    replacing 6061" or a bare "17-4" (H900 or H1150?) gives None, not a guess."""
+    from collections import Counter
+
+    have = Counter(toks)
+    found: list[tuple[int, Material, list[tuple[str, ...]]]] = []
+    for m in shop.materials:
+        cd = CUTTING_DATA.get(m.code)
+        names = [m.code, m.name] + list(cd.aliases if cd else ())
+        got = [t for t in {_tokens(n) for n in names} if t and not Counter(t) - have]
+        if got:
+            found.append((max(len(t) for t in got), m, got))
+    if not found:
+        return None
+    found.sort(key=lambda x: -x[0])
+    if len(found) > 1 and found[1][0] == found[0][0]:
+        return None
+    best, cover = found[0][1], {tok for t in found[0][2] for tok in t}
+    for _, _, got in found[1:]:
+        if any(not set(t) <= cover for t in got):
+            return None
+    return best
 
 
 def cutting_data(material: Material) -> CuttingData:
