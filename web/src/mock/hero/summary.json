@@ -46,12 +46,12 @@
   }
  },
  "quad_motor_mount": {
-  "faces": 40,
-  "features": 23,
-  "ops": 12,
-  "chars": 46,
+  "faces": 44,
+  "features": 27,
+  "ops": 10,
+  "chars": 36,
   "flagged_ops": 2,
-  "flagged_chars": 46,
+  "flagged_chars": 36,
   "questions": 0,
   "views": [
    "top",
@@ -60,12 +60,12 @@
    "iso"
   ],
   "scale": 1.5,
-  "glb_kb": 106,
+  "glb_kb": 107,
   "s": {
-   "geometry": 0.81,
-   "routing+plan": 3.5,
+   "geometry": 1.73,
+   "routing+plan": 147.45,
    "drawing": 0.16,
-   "total": 5.8
+   "total": 152.6
   }
  },
  "spindle_shaft": {
