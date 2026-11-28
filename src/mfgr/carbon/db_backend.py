@@ -52,13 +52,16 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import pg8000.native
 
+from mfgr.carbon import floor as floor_mod
 from mfgr.carbon.base import CarbonBackend
+from mfgr.carbon.floor import char_labels, doc_text, feature_description, feature_type, paragraph_doc
 from mfgr.carbon.http_backend import fmt_num, parse_num, sampling_to_carbon, to_minutes
 from mfgr.carbon.mapping import (
     STOCK_FLAG, CarbonMapping, approval_record, document_names, drawing_flags, load_mapping,
     mapping_fingerprint, overhead_rate, overhead_warning, rates_include_overhead, stock_quantity, stock_spec,
     stock_tag,
 )
+from mfgr.carbon.queue import CARBON_TIME_DP
 from mfgr.model import Characteristic, Draft, Operation, PartInput, ShopConfig, WorkCenter
 
 # Our work-center kind -> Carbon operationType.
@@ -563,6 +566,10 @@ class DbBackend(CarbonBackend):
             raise CarbonReleaseError("operation seq numbers must be unique")
         flags: list[str] = []
         wanted: list[dict] = []
+        view = floor_mod.floor_view(self._draft, self._shop, self.mapping) if self._draft is not None else None
+        tool_ids: dict[str, str | None] = {}
+        if view is not None:
+            tool_ids = {r: self._tool_item_id(r) for o in view.ops.values() for r in o.tools.values() if r}
         for op in sorted(ops, key=lambda o: o.seq):
             if op.seq <= 0:
                 raise CarbonReleaseError(f"op {op.seq}: seq must be positive")
@@ -589,9 +596,9 @@ class DbBackend(CarbonBackend):
                 "processId": wc_map[pkey],
                 "workCenterId": wc_map[op.work_center_id],
                 "description": op.description,
-                "setupTime": Decimal(str(op.setup_min)), "setupUnit": SETUP_UNIT,
-                "laborTime": Decimal(str(op.run_min_per_part)), "laborUnit": RUN_UNIT,
-                "machineTime": Decimal(str(op.machine_min_per_part)), "machineUnit": RUN_UNIT,
+                "setupTime": Decimal(str(round(op.setup_min, CARBON_TIME_DP))), "setupUnit": SETUP_UNIT,
+                "laborTime": Decimal(str(round(op.run_min_per_part, CARBON_TIME_DP))), "laborUnit": RUN_UNIT,
+                "machineTime": Decimal(str(round(op.machine_min_per_part, CARBON_TIME_DP))), "machineUnit": RUN_UNIT,
                 **osp,
                 "customFields": {MFGR_KEY: {
                     "seq": op.seq,
@@ -599,6 +606,9 @@ class DbBackend(CarbonBackend):
                     "processId": op.process_id,
                     "featureIds": list(op.feature_ids),
                     "inspectionCharacteristicIds": list(op.inspection_characteristic_ids),
+                    **({"floor": floor_mod.tool_record(view.ops[op.seq], {
+                        k: tool_ids.get(r) for k, r in view.ops[op.seq].tools.items() if r})}
+                       if view is not None and op.seq in view.ops else {}),
                 }},
             })
 
@@ -665,8 +675,147 @@ class DbBackend(CarbonBackend):
             self._replace_stock_line(make_method_id, flags)
             if self._draft is not None:
                 flags += drawing_flags(self._draft)
+            if view is not None:
+                flags += view.flags + floor_mod.missing_tool_flag(view, {
+                    k: r for o in view.ops.values() for k, r in o.tools.items() if r and not tool_ids.get(r)})
+                prev = {int(round(float(r["order"]))): ((r["customFields"] or {}).get(MFGR_KEY) or {}).get("floor") or {}
+                        for r in existing}
+                self._write_floor(mm["itemId"], dict(zip([int(w["order"]) for w in wanted], ids)), view, tool_ids,
+                                  prev)
             self._record_approval(make_method_id, flags)
         return ids
+
+    # ---------- shop floor: setup sheet, tools, steps ----------
+
+    def _tool_item_id(self, readable: str) -> str | None:
+        """The item id of the one active Tool item named ``readable`` (with its revision, else
+        without), or None: the same match the HTTP backend makes on items/getTools, which lists
+        the items Carbon's ``tools`` view has (a ``tool`` row keyed by the readable id)."""
+        for col in ("readableIdWithRevision", "readableId"):
+            rows = self._q(
+                f'SELECT i."id", i."active" FROM "item" i WHERE i."{col}" = %s '
+                'AND i."companyId" = %s AND i."type" = \'Tool\' '
+                'AND EXISTS (SELECT 1 FROM "tool" t WHERE t."id" = i."readableId" AND t."companyId" = i."companyId") '
+                'ORDER BY i."id" LIMIT 2',
+                (readable, self.company_id),
+            )
+            if rows:
+                return rows[0]["id"] if len(rows) == 1 and rows[0]["active"] else None
+        return None
+
+    def _floor_rows(self, op_ids: list[str]) -> dict[str, dict]:
+        """op id -> {work_instruction, tools, steps (with slides)}, as stored."""
+        out: dict[str, dict] = {i: {"tools": [], "steps": []} for i in op_ids}
+        if not op_ids:
+            return out
+        for r in self._q('SELECT "id", "workInstruction"::text AS wi FROM "methodOperation" '
+                         'WHERE "id" = ANY(%s::text[]) AND "companyId" = %s', (op_ids, self.company_id)):
+            out[r["id"]]["work_instruction"] = json.loads(r["wi"]) if r["wi"] else None
+        for r in self._q('SELECT "id", "operationId", "toolId", "quantity" FROM "methodOperationTool" '
+                         'WHERE "operationId" = ANY(%s::text[]) AND "companyId" = %s ORDER BY "id"',
+                         (op_ids, self.company_id)):
+            out[r["operationId"]]["tools"].append(r)
+        steps = self._q('SELECT "id", "operationId", "name", "type", "minValue", "maxValue", "sortOrder", '
+                        '"description"::text AS description FROM "methodOperationStep" '
+                        'WHERE "operationId" = ANY(%s::text[]) AND "companyId" = %s ORDER BY "sortOrder", "id"',
+                        (op_ids, self.company_id))
+        by_step: dict[str, list] = {}
+        if steps:
+            for r in self._q('SELECT "id", "stepId", "imagePath", "caption" FROM "methodOperationStepSlide" '
+                             'WHERE "stepId" = ANY(%s::text[]) AND "companyId" = %s ORDER BY "sortOrder", "id"',
+                             ([x["id"] for x in steps], self.company_id)):
+                by_step.setdefault(r["stepId"], []).append(r)
+        for st in steps:
+            st["description"] = json.loads(st["description"]) if st["description"] else None
+            st["slides"] = by_step.get(st["id"], [])
+            out[st["operationId"]]["steps"].append(st)
+        return out
+
+    def _write_floor(self, item_id: str, op_ids: dict[int, str], view, tool_ids: dict[str, str | None],
+                     prev: dict[int, dict]) -> None:
+        """Setup sheet, tool lines and steps with the setup picture, in the operations'
+        transaction. Only differences are written; rows that are not ours are left alone."""
+        have = self._floor_rows(list(op_ids.values()))
+        for seq, vo in sorted(view.ops.items()):
+            op_id = op_ids.get(seq)
+            if op_id is None:
+                continue
+            h = have[op_id]
+            if doc_text(h.get("work_instruction")) != vo.text:
+                self._q('UPDATE "methodOperation" SET "workInstruction" = %s::json, "updatedBy" = %s, '
+                        '"updatedAt" = now() WHERE "id" = %s AND "companyId" = %s',
+                        (json.dumps(floor_mod.to_tiptap(vo.blocks)), self.user_id, op_id, self.company_id))
+            # tools
+            want: list[str] = []
+            for r in vo.tools.values():
+                tid = tool_ids.get(r) if r else None
+                if tid and tid not in want:
+                    want.append(tid)
+            before = {v[1] for v in ((prev.get(seq) or {}).get("tools") or {}).values()
+                      if isinstance(v, list) and len(v) > 1}
+            kept: set[str] = set()
+            for t in h["tools"]:
+                if t["toolId"] in want and t["toolId"] not in kept:
+                    kept.add(t["toolId"])
+                    if int(t["quantity"]) != 1:
+                        self._q('UPDATE "methodOperationTool" SET "quantity" = 1, "updatedBy" = %s, "updatedAt" = now() '
+                                'WHERE "id" = %s AND "companyId" = %s', (self.user_id, t["id"], self.company_id))
+                elif t["toolId"] in want or t["toolId"] in before:
+                    self._q('DELETE FROM "methodOperationTool" WHERE "id" = %s AND "companyId" = %s',
+                            (t["id"], self.company_id))
+            for tid in want:
+                if tid not in kept:
+                    self._q('INSERT INTO "methodOperationTool" ("operationId", "toolId", "quantity", "companyId", '
+                            '"createdBy") VALUES (%s, %s, 1, %s, %s)', (op_id, tid, self.company_id, self.user_id))
+            # steps
+            names = {st.name for st in vo.steps}
+            ours = names | set((prev.get(seq) or {}).get("steps") or [])
+            by_name: dict[str, dict] = {}
+            for st in sorted(h["steps"], key=lambda x: str(x["id"])):
+                if st["name"] in names and st["name"] not in by_name:
+                    by_name[st["name"]] = st
+                elif st["name"] in ours:
+                    self._q('DELETE FROM "methodOperationStep" WHERE "id" = %s AND "companyId" = %s',
+                            (st["id"], self.company_id))
+            for st in vo.steps:
+                cur = by_name.get(st.name)
+                vals = (st.type, None if st.min is None else Decimal(str(st.min)),
+                        None if st.max is None else Decimal(str(st.max)), float(st.sort),
+                        json.dumps(paragraph_doc(st.description)))
+                slides: list[dict] = []
+                if cur is None:
+                    sid = self._one(
+                        'INSERT INTO "methodOperationStep" ("operationId", "name", "type", "minValue", "maxValue", '
+                        '"sortOrder", "description", "companyId", "createdBy") '
+                        'VALUES (%s, %s, %s, %s, %s, %s, %s::json, %s, %s) RETURNING "id"',
+                        (op_id, st.name, *vals, self.company_id, self.user_id))["id"]
+                else:
+                    sid = cur["id"]
+                    same = (cur["type"] == st.type and floor_mod._close(_jsonable(cur["minValue"]), st.min)
+                            and floor_mod._close(_jsonable(cur["maxValue"]), st.max)
+                            and float(cur["sortOrder"]) == float(st.sort)
+                            and doc_text(cur["description"]) == " ".join(st.description.split()))
+                    if not same:
+                        self._q('UPDATE "methodOperationStep" SET "type" = %s, "minValue" = %s, "maxValue" = %s, '
+                                '"sortOrder" = %s, "description" = %s::json, "updatedBy" = %s, "updatedAt" = now() '
+                                'WHERE "id" = %s AND "companyId" = %s', (*vals, self.user_id, sid, self.company_id))
+                    slides = cur["slides"]
+                keep = None
+                for sl in slides:
+                    if st.image and keep is None and str(sl["imagePath"] or "").split("/")[-1] == st.image:
+                        keep = sl
+                    else:
+                        self._q('DELETE FROM "methodOperationStepSlide" WHERE "id" = %s AND "companyId" = %s',
+                                (sl["id"], self.company_id))
+                if st.image and keep is None:
+                    self._q('INSERT INTO "methodOperationStepSlide" ("stepId", "imagePath", "caption", "sortOrder", '
+                            '"size", "companyId", "createdBy") VALUES (%s, %s, %s, 1, \'large\', %s, %s)',
+                            (sid, self._item_prefix(item_id) + st.image, st.caption or "", self.company_id,
+                             self.user_id))
+                elif st.image and (keep["caption"] or "") != (st.caption or ""):
+                    self._q('UPDATE "methodOperationStepSlide" SET "caption" = %s, "updatedBy" = %s, "updatedAt" = now() '
+                            'WHERE "id" = %s AND "companyId" = %s',
+                            (st.caption or "", self.user_id, keep["id"], self.company_id))
 
     # ---------- stock line and approval record ----------
 
@@ -786,6 +935,7 @@ class DbBackend(CarbonBackend):
         import httpx
 
         files = document_names(draft)
+        files.update(floor_mod.floor_files(draft, self._shop, self.mapping))
         if not files:
             self.warnings.append("documents: no drawing or STEP file on this machine to attach")
             return {}
@@ -802,7 +952,9 @@ class DbBackend(CarbonBackend):
                 etag = str((stored.get(name) or {}).get("eTag") or "").strip('"')
                 if etag == hashlib.md5(data).hexdigest():  # noqa: S324 - S3-style ETag compare
                     continue
-                ctype = {"pdf": "application/pdf", "dxf": "image/vnd.dxf", "step": "model/step"}[name.rsplit(".", 1)[1]]
+                ctype = {"pdf": "application/pdf", "dxf": "image/vnd.dxf", "step": "model/step", "png": "image/png",
+                         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                         }[name.rsplit(".", 1)[1]]
                 r = http.post(f"{self.storage_url}/object/{self._bucket()}/{self._item_prefix(item_id)}{name}",
                               content=data, headers={**headers, "Content-Type": ctype})
                 if r.status_code >= 300:
@@ -857,19 +1009,22 @@ class DbBackend(CarbonBackend):
         ids = [c.id for c in chars]
         if len(set(ids)) != len(ids):
             raise CarbonReleaseError("characteristic ids must be unique")
+        labels = char_labels(self._draft) if self._draft is not None else {}
+        if len({labels.get(i, i) for i in ids}) != len(ids):
+            raise CarbonReleaseError("characteristic labels (balloon numbers) must be unique")
         out = []
         for c in chars:
             if c.plus < 0 or c.minus < 0:
                 raise CarbonReleaseError(f"{c.id}: tolerances are magnitudes and must be >= 0")
             s = sampling_to_carbon(c.sampling)
             out.append({
-                "label": c.id,
-                "description": c.description,
+                "label": labels.get(c.id, c.id),
+                "description": feature_description(c),
                 "nominalValue": fmt_num(c.nominal),
                 "tolerancePlus": fmt_num(c.plus),
                 "toleranceMinus": fmt_num(c.minus),
                 "unit": c.unit,
-                "type": "Measurement",
+                "type": feature_type(c),
                 "gaugeTypeId": self._gauge_type(c.gauge),
                 **{k: (Decimal(str(v)) if isinstance(v, float) else v) for k, v in s.items()},
             })
@@ -1117,8 +1272,20 @@ class DbBackend(CarbonBackend):
                         "lead_time_days": _jsonable(r["operationLeadTime"]),
                         "minimum_cost": _jsonable(r["operationMinimumCost"]),
                         "unit_cost": _jsonable(r["operationUnitCost"]),
+                        "floor": {"record": ours.get("floor")},
                     })
                     out["operation_ids"].append(r["id"])
+                fl = self._floor_rows(out["operation_ids"])
+                for o, oid in zip(out["operations"], out["operation_ids"]):
+                    h = fl[oid]
+                    o["floor"].update({
+                        "work_instruction": h.get("work_instruction"),
+                        "tools": [{"tool_id": t["toolId"], "quantity": float(t["quantity"])} for t in h["tools"]],
+                        "steps": [{"name": st["name"], "type": st["type"], "min": _jsonable(st["minValue"]),
+                                   "max": _jsonable(st["maxValue"]), "description": st["description"],
+                                   "slides": [{"image_path": sl["imagePath"], "caption": sl["caption"]}
+                                              for sl in st["slides"]]} for st in h["steps"]],
+                    })
             active = [g for g in self._plan_group(item, lock=False) if g["status"] == "Active"]
             if active:
                 plan = max(active, key=lambda g: g["version"])
@@ -1135,6 +1302,7 @@ class DbBackend(CarbonBackend):
                         "plus": parse_num(f["tolerancePlus"]),
                         "minus": parse_num(f["toleranceMinus"]),
                         "unit": f["unit"],
+                        "type": f["type"],
                         "gauge_type_id": f["gaugeTypeId"],
                         "gauge": f["gauge"],
                         "sampling": s,

@@ -5,8 +5,9 @@ What counts as ours (by tag or by the test naming, never by guess):
     (tests/test_carbon_db_release.py's test shop; the real shop's VMC-01, SAW-01, ... are
     tagged with their own ids and are kept);
   * items whose readable id starts with ``TB-`` (test parts ``TB-<RUN>-...`` and the test
-    stock item ``TB-AL6061-PLATE``), with their make methods, operations, stock lines,
-    inspection plans and item files;
+    stock item ``TB-AL6061-PLATE``, test tool items ``TB-<RUN>-T-*``), with their make
+    methods, operations (and their tools, steps and slides), stock lines, inspection plans,
+    item files and tool rows;
   * the supplier ``TB Anodizer`` the tests use for outside processing.
 OT-1001 and every other record is left alone. The script refuses to delete if any record
 outside this set still uses one of the test work centers or processes.
@@ -138,6 +139,9 @@ def delete(b, p: dict) -> dict:
         # their operations and stock lines; the stock item goes once no stock line uses it.
         if ids:
             b._q('DELETE FROM "inspectionDocument" WHERE "partId" = ANY(%s) AND "companyId" = %s', (ids, b.company_id))
+        tools = sorted({i["readableId"] for i in p["items"] if i["type"] == "Tool"})
+        if tools:  # a Tool item's "tool" row is keyed by its readable id (no foreign key to cascade)
+            b._q('DELETE FROM "tool" WHERE "id" = ANY(%s) AND "companyId" = %s', (tools, b.company_id))
         if parts:
             b._q('DELETE FROM "item" WHERE "id" = ANY(%s) AND "companyId" = %s', (parts, b.company_id))
             readable = sorted({i["readableId"] for i in p["items"] if i["type"] != "Material"})

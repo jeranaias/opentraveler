@@ -1,4 +1,29 @@
 {
-  "materials": {"AL6061-T6": "AL6061-T6-PLATE"},
+  "materials": {
+    "AL6061-T6": "AL6061-T6-PLATE"
+  },
+  "tools": {
+    "T-SPOT": "T-SPOT",
+    "T-FACE50": "T-FACE50",
+    "T-CHAM": "T-CHAM",
+    "T-BALL6": "T-BALL6",
+    "T-ROUGH12": "T-ROUGH12",
+    "T-FIN10": "T-FIN10",
+    "T-DR3.3": "T-DR3.3",
+    "T-DR4.2": "T-DR4.2",
+    "T-DR5": "T-DR5",
+    "T-DR6.8": "T-DR6.8",
+    "T-DR8.5": "T-DR8.5",
+    "T-DR10.2": "T-DR10.2",
+    "T-TAPM4": "T-TAPM4",
+    "T-TAPM5": "T-TAPM5",
+    "T-TAPM6": "T-TAPM6",
+    "T-TAPM8": "T-TAPM8",
+    "T-TAPM10": "T-TAPM10",
+    "T-TAPM12": "T-TAPM12",
+    "T-EM6": "T-EM6",
+    "T-EM10": "T-EM10",
+    "T-EM12": "T-EM12"
+  },
   "create_missing": false
 }

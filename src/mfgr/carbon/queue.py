@@ -427,10 +427,14 @@ def diff_readback(draft: Draft, readback: dict, wc_map: dict[str, str]) -> list[
             if not _close(want_r, have_r):
                 out.append(f"op {seq}: {field} {have!r} != {want_r!r}")
 
+    from mfgr.carbon.floor import char_labels, feature_description, feature_type
+
     got_chars = {c["id"]: c for c in readback.get("characteristics", [])}
     if len(got_chars) != len(readback.get("characteristics", [])):
         out.append("duplicate characteristic labels in Carbon")
-    want_chars = {c.id: c for c in draft.inspection.characteristics}
+    # Carbon labels a characteristic with the drawing's balloon number (the id without one)
+    labels = char_labels(draft)
+    want_chars = {labels.get(c.id, c.id): c for c in draft.inspection.characteristics}
     if want_chars and not readback.get("inspection_plan_id"):
         out.append("no active inspection plan")
     for cid in sorted(set(got_chars) - set(want_chars)):
@@ -440,8 +444,10 @@ def diff_readback(draft: Draft, readback: dict, wc_map: dict[str, str]) -> list[
         if g is None:
             out.append(f"characteristic {cid}: missing in Carbon")
             continue
-        if (g.get("description") or "") != c.description:
-            out.append(f"characteristic {cid}: description {g.get('description')!r} != {c.description!r}")
+        if (g.get("description") or "") != feature_description(c):
+            out.append(f"characteristic {cid}: description {g.get('description')!r} != {feature_description(c)!r}")
+        if "type" in g and g.get("type") != feature_type(c):
+            out.append(f"characteristic {cid}: type {g.get('type')!r} != {feature_type(c)!r}")
         if g.get("unit") != c.unit:
             out.append(f"characteristic {cid}: unit {g.get('unit')!r} != {c.unit!r}")
         for field, want in (("nominal", c.nominal), ("plus", c.plus), ("minus", c.minus)):
@@ -531,6 +537,10 @@ def _execute(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worke
     problems = approval_problems(draft)
     if problems:  # every backend: no write without a real approval
         raise QueueError("draft has no valid approval: " + "; ".join(problems))
+    from mfgr.carbon.mapping import CarbonMapping, with_shop
+
+    if isinstance(getattr(backend, "mapping", None), CarbonMapping):  # Carbon ids set on the Shop page
+        backend.mapping = with_shop(backend.mapping, shop)
     done = {s["name"]: s for s in queue.steps(release_id)}
     out: dict[str, Any] = {name: s["output"] for name, s in done.items()}
     hook = getattr(backend, "set_release_context", None)
