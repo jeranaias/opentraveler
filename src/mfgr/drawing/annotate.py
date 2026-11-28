@@ -1582,7 +1582,7 @@ KIND_WORDS = {
 }
 # words of a characteristic that is not the body's own size: never an overall dimension
 NOT_BODY = ("gusset", "rib", "lug", "fin", "weld", "boss", "pitch")
-AXIS_RE = re.compile(r"\b(?:position|size|leg|width|length|height|thickness|depth) ([XYZ])\b")
+AXIS_RE = re.compile(r"\b(?:position|size|leg|width|length|height|thickness|depth|pitch) ([XYZ])\b")
 
 
 def is_weld(c) -> bool:
@@ -1630,8 +1630,10 @@ def bind(anns: list[Ann], chars: list, features=None) -> tuple[list, list[str]]:
                 return False
             if am and v.waxis and v.waxis != am.group(1):
                 return False  # an X position is not a Y position of the same value
-            if pitch != (v.role == "pitch"):
-                return False  # a pitch is the pattern's pitch, and the pattern's pitch is only a pitch
+            if v.role == "pitch" and not pitch:
+                return False  # the pattern's pitch is only ever a pitch
+            if pitch and not c.feature_id and v.role != "pitch":
+                return False  # an unattached pitch (the fins') is the pattern's own value, never an offset
             if not c.feature_id:
                 # a width is not a radius, a height is not a diameter
                 if (v.prefix.startswith("R") or v.kind == "edge") and not any(
@@ -1684,7 +1686,10 @@ def bind(anns: list[Ann], chars: list, features=None) -> tuple[list, list[str]]:
         a, v = hit
         if v.chars and (abs(v.chars[0].plus - c.plus) > 1e-9 or abs(v.chars[0].minus - c.minus) > 1e-9):
             reasons.append(f"{c.id} and {v.chars[0].id} measure the same value with different tolerances")
-        v.chars.append(c)
+        if v.chars and c.requirement and not v.chars[0].requirement:
+            v.chars.insert(0, c)  # the print's row sets the limits shown; a drafted row never overrides it
+        else:
+            v.chars.append(c)
     return unbound, reasons
 
 
