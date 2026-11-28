@@ -130,7 +130,7 @@ def _matters(name: str, gap: float, lot: int, lot_labor: float | None) -> bool:
 
 def assess(tag: str, est: dict[str, Estimate] | None, blockers: list[str],
            process: str | None = None, lot: int = 1,
-           lot_labor: float | None = None) -> tuple[Confidence, float, float]:
+           lot_labor: float | None = None, terms=None) -> tuple[Confidence, float, float]:
     """Confidence for one op, plus the chosen setup and run multipliers on physics.
     `lot` and `lot_labor` (the part's whole lot labor, minutes) size the gaps: a spread
     too small to matter stays in the estimates, not in the reasons."""
@@ -138,8 +138,22 @@ def assess(tag: str, est: dict[str, Estimate] | None, blockers: list[str],
     estimates: dict[str, float] = {}
     s_mult = r_mult = 1.0
     if tag == "outside":
-        reasons.append(f"purchasing: choose the supplier for {process or 'this outside process'} and confirm "
-                       "price and lead time")
+        # `terms`: the shop finish behind the op (mfgr.model.Finish). Its supplier and
+        # lead time answer the purchasing question; only a gap in them is asked
+        if terms is not None and terms.supplier and terms.lead_days is not None:
+            estimates["lead_days"] = float(terms.lead_days)
+            if terms.unit_cost is not None:
+                estimates["unit_cost"] = float(terms.unit_cost)
+            return Confidence(score=0.8 if not reasons else 0.1, ready=not reasons, reasons=reasons,
+                              estimates=estimates), 1.0, 1.0
+        if terms is not None and (terms.supplier or terms.lead_days is not None):
+            gap = " and ".join(w for w, ok in (("supplier", terms.supplier), ("lead time", terms.lead_days is not None))
+                               if not ok)
+            reasons.append(f"purchasing: the shop's {terms.name} finish has no {gap}: set it on the Shop page "
+                           "(finishes)")
+        else:
+            reasons.append(f"purchasing: choose the supplier for {process or 'this outside process'} and confirm "
+                           "price and lead time")
         return Confidence(score=0.0, ready=False, reasons=reasons, estimates=estimates), 1.0, 1.0
     if est is None:
         # times from physics / standard data only: one draft-level confirmation
@@ -221,7 +235,7 @@ def draft_routing(part: PartInput, geo: PartGeometry, shop: ShopConfig, history:
         if est is None and op.tag != "outside":
             n_physics += 1
         conf, s_mult, r_mult = assess(op.tag, est, blockers, op.wc.process_name.replace(" (outside)", "").lower(),
-                                      lot, lot_labor)
+                                      lot, lot_labor, op.ctx.get("terms"))
         conf.estimates.update({f"physics_{k}": round(v, 4) for k, v in t.breakdown.items()
                                if f"physics_{k}" not in conf.estimates})
         desc = op.description

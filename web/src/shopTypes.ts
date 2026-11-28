@@ -75,10 +75,10 @@ export interface ShopConfig {
   processes: Process[];
   finishes: Finish[];
   drafting: DraftingProfile | null;
-  /** labor/machine rates are fully burdened: no separate overhead */
-  rates_include_overhead?: boolean;
   /** shop-level auto-resolve rules (mfgr.api.decisions) */
   review_rules?: ReviewRule[];
+  /** the shop's fixture defaults for flips on a machined profile and 3+2 setups */
+  workholding?: WorkholdingRule[];
 }
 
 /** "Always accept this kind": one kind of review decision accepted on every draft. */
@@ -90,6 +90,13 @@ export interface ReviewRule {
   created_by: string;
   created_at: string;
   reason?: string | null;
+}
+
+export interface WorkholdingRule {
+  setup: "flip" | "five_axis";
+  fixture: string;
+  work_center_id: string | null;
+  max_part_mm: number | null;
 }
 
 export type Section = "work_centers" | "materials" | "processes" | "finishes" | "drafting" | "general";

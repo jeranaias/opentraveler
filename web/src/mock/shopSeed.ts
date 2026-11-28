@@ -1622,7 +1622,8 @@ export const SHOP_SEED: ShopConfig = {
    "REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED."
   ]
  },
- "review_rules": []
+ "review_rules": [],
+ "workholding": []
 };
 
 export const SHOP_META: ShopMeta = {
