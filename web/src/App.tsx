@@ -3,6 +3,7 @@ import { MOCK, api, setUser } from "./api";
 import type { Me } from "./types";
 import { PartsList } from "./screens/PartsList";
 import { DraftReview } from "./screens/DraftReview";
+import { ShopPage } from "./screens/ShopPage";
 
 function useHash(): string {
   const [h, setH] = useState(location.hash);
@@ -46,6 +47,7 @@ export function App() {
   const hash = useHash();
   const m = /^#\/drafts\/([^/?]+)/.exec(hash);
   const draftId = m ? decodeURIComponent(m[1]) : null;
+  const shop = /^#\/shop(\/|\?|$)/.test(hash);
   const [reviewer, setReviewer] = useState(loadReviewer);
   setUser(reviewer); // sent as X-User and `user` on every API call
   // who the API sees: behind the sign-in proxy the name and roles come from the proxy
@@ -82,8 +84,9 @@ export function App() {
           OpenTraveler
         </a>
         <nav className="crumbs">
-          <a href="#/" className={draftId ? "" : "cur"}>Parts</a>
+          <a href="#/" className={draftId || shop ? "" : "cur"}>Parts</a>
           {draftId && <><span className="sep">/</span><span className="cur num">{draftId}</span></>}
+          <a href="#/shop" className={`navlink${shop ? " cur" : ""}`}>Shop</a>
         </nav>
         <div className="spacer" />
         {MOCK && <span className="mode" title="Sample data, no backend">Sample data</span>}
@@ -117,6 +120,7 @@ export function App() {
       <div className="main">
         {draftId
           ? <DraftReview key={draftId} id={draftId} reviewer={local ? reviewer.trim() || "engineer" : me?.user ?? ""} me={me} toast={show} />
+          : shop ? <ShopPage hash={hash} toast={show} />
           : <PartsList toast={show} />}
       </div>
       {toast && <div className={`toast${toast.err ? " err" : ""}`} role="status">{toast.msg}</div>}

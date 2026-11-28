@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 
 from mfgr.model import Feature, FeatureKind, Material, PartGeometry, PartInput, ShopConfig, Vec3, WorkCenter
+from mfgr.shopconf.match import shop_finish
 
 from .shop import cutting_data, sheet_gauge_mm, wc_data
 
@@ -838,6 +839,13 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
     if press is not None and not fin["hardware_first"]:
         ops.append(press)
     for tok in fin["unknown"]:
+        sf = shop_finish(shop, tok)  # a finish the shop's Finishes table routes (mfgr.shopconf)
+        swc = next((w for w in shop.work_centers if sf and w.id == sf.work_center_id and fits(w, pdims)), None)
+        if sf is not None and swc is not None:
+            out_ = swc.kind == "outside"
+            ops.append(PlannedOp("outside" if out_ else "wash", swc,
+                                 f"{'Outside processing: ' if out_ else ''}{sf.name} ({tok})"))
+            continue
         # a question for the engineer, not a flag on every line: the route is otherwise sound
         questions.append(f"Finish '{tok}' is not a process this shop routes: add it as an outside operation "
                          "or correct the finish.")

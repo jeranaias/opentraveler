@@ -30,7 +30,7 @@ from typing import Any
 from mfgr.carbon.base import CarbonBackend
 from mfgr.carbon import mapping as carbon_mapping
 from mfgr.carbon.mapping import (DRAWING_FLAG, STOCK_FLAG, CarbonMapping, approval_record,
-                                 mapping_fingerprint, stock_spec, stock_tag)
+                                 mapping_fingerprint, stock_spec, stock_tag, with_shop)
 from mfgr.carbon.queue import CARBON_TIME_DP, diff_readback
 from mfgr.model import Draft, DraftStatus, ReleaseResult, ShopConfig, approval_problems
 
@@ -185,6 +185,8 @@ def release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None
     mapping = getattr(backend, "mapping", None)
     if not isinstance(mapping, CarbonMapping):
         mapping = None
+    else:  # Carbon ids and outside terms set on the Shop page
+        mapping = backend.mapping = with_shop(mapping, shop)
     try:
         if hook is not None:
             hook(draft_id=draft.id, shop=shop, inspection_plan_id=None, draft=draft)

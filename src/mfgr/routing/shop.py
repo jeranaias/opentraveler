@@ -587,7 +587,7 @@ def resolve_material(name: str | None, shop: ShopConfig) -> Material | None:
     key, toks = _norm(name), _tokens(name)
     hits: list[Material] = []
     for m in shop.materials:
-        texts = [m.code, m.name]
+        texts = [m.code, m.name, *m.aliases]
         cd = CUTTING_DATA.get(m.code)
         if cd:
             texts += list(cd.aliases)
@@ -611,7 +611,7 @@ def _resolve_contained(toks: tuple[str, ...], shop: ShopConfig) -> Material | No
     found: list[tuple[int, Material, list[tuple[str, ...]]]] = []
     for m in shop.materials:
         cd = CUTTING_DATA.get(m.code)
-        names = [m.code, m.name] + list(cd.aliases if cd else ())
+        names = [m.code, m.name, *m.aliases] + list(cd.aliases if cd else ())  # shop-file aliases too
         got = [t for t in {_tokens(n) for n in names} if t and not Counter(t) - have]
         if got:
             found.append((max(len(t) for t in got), m, got))
@@ -630,7 +630,7 @@ def _resolve_contained(toks: tuple[str, ...], shop: ShopConfig) -> Material | No
 def cutting_data(material: Material) -> CuttingData:
     """Cutting data for a shop material. Materials outside the demo table get a
     conservative steel-like default scaled by machinability."""
-    cd = CUTTING_DATA.get(material.code)
+    cd = CUTTING_DATA.get(material.cutting_class or material.code)  # the shop file may borrow a class
     if cd is not None:
         return cd
     m = max(material.machinability, 0.1)

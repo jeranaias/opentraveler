@@ -1,10 +1,13 @@
 import { useState } from "react";
 import type { Draft } from "../types";
 import { ANSWER_FIELDS, questionField, type AnswerField } from "../flags";
+import { ShopFixLink } from "../components/ShopFixLink";
+import { questionFix, shopFindings } from "../shopTypes";
 
 type OnAnswer = (field: AnswerField, value: string | number) => Promise<unknown>;
 
-function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean }) {
+function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean; draft: Draft }) {
+  const fix = questionFix(props.draft, props.q);
   const [field, setField] = useState<AnswerField>(() => questionField(props.q));
   const [v, setV] = useState("");
   const [busy, setBusy] = useState(false);
@@ -13,6 +16,7 @@ function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean }) {
   return (
     <div className="q">
       <p>{props.q}</p>
+      {fix && <p style={{ margin: "0 0 8px" }}><ShopFixLink fix={fix} draftId={props.draft.id} partLabel={props.draft.part.part_number} /></p>}
       <form onSubmit={async (e) => {
         e.preventDefault();
         if (!valid) return;
@@ -43,7 +47,15 @@ export function QuestionsTab(props: { draft: Draft; onAnswer: OnAnswer; locked: 
     <div className="tabbody">
       <div className="qlist">
         {qs.length === 0 && <div className="muted">No open questions.</div>}
-        {qs.map((q) => <Question key={q} q={q} locked={props.locked} onAnswer={props.onAnswer} />)}
+        {shopFindings(draft).length > 0 && (
+          <div className="shop-findings">
+            <div className="dh">Shop gaps for this part</div>
+            <ul>{shopFindings(draft).map((f) => (
+              <li key={f.fix.href}>{f.message}<br /><ShopFixLink fix={f.fix} draftId={draft.id} partLabel={draft.part.part_number} compact /></li>
+            ))}</ul>
+          </div>
+        )}
+        {qs.map((q) => <Question key={q} q={q} draft={draft} locked={props.locked} onAnswer={props.onAnswer} />)}
       </div>
       <dl className="facts">
         <dt>Part</dt><dd>{p.part_number} rev {p.revision}</dd>

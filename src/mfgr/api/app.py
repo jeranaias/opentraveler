@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from mfgr.api import auth
+from mfgr.api import shop as shop_api
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
 from mfgr.api.service import Conflict, Invalid, Service, flags, pending_merges
 from mfgr.api.store import FrozenDraft, NotFound, Store, now
@@ -109,6 +110,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         d = svc.store.get_draft(draft_id)
         out = d.model_dump(mode="json")
         out["flags"] = flags(d)
+        shop_api.annotate_view(svc, out, d)  # shop_fix on flags, shop_findings (Shop page links)
         out["lineage"] = svc.store.draft_meta(draft_id)
         out["approval"] = svc.store.get_approval(draft_id)
         out["merges"] = pending_merges(d)
@@ -326,7 +328,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                  ".pdf": "application/pdf", ".qif": "application/xml", ".csv": "text/csv"}
         return FileResponse(p, media_type=media.get(p.suffix, "application/octet-stream"), filename=p.name)
 
-    for router in (open_r, r):
+    for router in (open_r, r, shop_api.router(svc)):
         app.include_router(router)
         app.include_router(router, prefix="/api", include_in_schema=False)
 
