@@ -76,7 +76,7 @@ def test_checker_gate_needs_release_without_drawing(unchecked, tmp_path):
     job = client.post(f"/drafts/{did}/release", json={}, headers=U).json()["job_id"]
     res = client.get(f"/jobs/{job}", headers=U).json()
     assert res["state"] == "done", res
-    assert DRAWING_WITHHELD in res["result"]["warnings"]
+    assert any(w.startswith("drawing:") for w in res["result"]["warnings"])
 
 
 def test_checker_that_cannot_run_is_not_a_pass(tmp_path):

@@ -220,6 +220,8 @@ class ShopApi:
                                 {"before": m["before"], "redrafted": m["redrafted"]}, m["engineer"], at=at,
                                 reason="re-draft after a shop change moved a reviewed value")
             svc.store.save_draft(new)
+        svc._after_draft(new.id)
+        after = flags(svc.store.get_draft(new.id))
         gone = sorted({f["label"] for f in before} - {f["label"] for f in after})
         return {"draft_id": new.id, "flags_before": len(before), "flags_after": len(after), "cleared": gone}
 

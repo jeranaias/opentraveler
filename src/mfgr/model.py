@@ -233,6 +233,22 @@ class DraftingProfile(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+class ReviewRule(BaseModel):
+    """A shop-level review rule: one kind of decision accepted as drafted on every draft
+    (mfgr.api.decisions). Never covers failed checks, missing print data, the drawing gate or
+    approval; who set it and when travel with it."""
+    id: str
+    name: str
+    # general_tolerance: the draft's general tolerance block confirmation
+    # no_history: time estimates with no similar past part / no history at the work center
+    # estimate_gap: time estimates whose sources disagree by at most max_gap_pct
+    cause: Literal["general_tolerance", "no_history", "estimate_gap"]
+    max_gap_pct: float | None = None
+    created_by: str
+    created_at: str
+    reason: str | None = None
+
+
 class ShopConfig(BaseModel):
     name: str
     work_centers: list[WorkCenter]
@@ -245,6 +261,7 @@ class ShopConfig(BaseModel):
     processes: list[Process] = Field(default_factory=list)
     finishes: list[Finish] = Field(default_factory=list)
     drafting: DraftingProfile | None = None
+    review_rules: list[ReviewRule] = Field(default_factory=list)
 
 
 # ---------- drafts ----------

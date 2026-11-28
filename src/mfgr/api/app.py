@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from mfgr.api import auth, ops
+from mfgr.api import decisions as decisions_api
 from mfgr.api import shop as shop_api
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
 from mfgr.api.service import (Conflict, Invalid, Service, flags, missing_operations, open_decisions,
@@ -457,7 +458,11 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                  ".pdf": "application/pdf", ".qif": "application/xml", ".csv": "text/csv"}
         return FileResponse(p, media_type=media.get(p.suffix, "application/octet-stream"), filename=p.name)
 
-    for router in (open_r, r, shop_api.router(svc), ops.ops_router(svc)):
+    dec = decisions_api.Decisions(svc)
+    if dec.apply not in svc.after_draft:
+        svc.after_draft.append(dec.apply)
+    # decisions first: its /shop/review-rules must win over the shop router's /shop/{section}
+    for router in (open_r, r, decisions_api.router(svc), shop_api.router(svc), ops.ops_router(svc)):
         app.include_router(router)
         app.include_router(router, prefix="/api", include_in_schema=False)
 

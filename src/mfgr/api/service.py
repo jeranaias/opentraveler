@@ -115,6 +115,18 @@ def draft_confirmations(d: Draft) -> list[str]:
     return list(getattr(d.routing, "confirmations", []) or []) + list(getattr(d.inspection, "confirmations", []) or [])
 
 
+def confirmed_confirmations(d: Draft) -> dict[str, dict]:
+    """Draft confirmations already confirmed before approval (by a person, or by a shop review
+    rule), by their text: {text: {by, at, reason, rule?}}. Stored in the draft's edits."""
+    return {e["text"]: e for e in d.edits if e.get("kind") == "confirmation" and e.get("text")}
+
+
+def open_confirmations(d: Draft) -> list[tuple[int, str]]:
+    """(index, text) of the draft confirmations still to confirm; the index is the ``confirm:<i>`` ref."""
+    done = confirmed_confirmations(d)
+    return [(i, c) for i, c in enumerate(draft_confirmations(d)) if c not in done]
+
+
 def lint_drawing(d: Draft) -> dict:
     """The checker gate on the drawing sheet: zero critical, zero major, at most two minor
     findings from mfgr.drawing_lint. ``ok`` is None when the sheet could not be checked."""
@@ -240,7 +252,7 @@ def open_decisions(d: Draft, gate: dict | None = None, status: str | None = None
         questions.append({"index": i, "text": q, "clears": clears, "touches": touches})
         absorbed.update(clears)
     rest = [ref for ref, _ in lines if ref not in absorbed]
-    confirmations = len(draft_confirmations(d))
+    confirmations = len(open_confirmations(d))
     # the drawing is one decision while the draft is open and its checks fail or the checker gate is
     # unmet (``gate`` as Service.drawing_gate reports it); the web counts it the same way
     drawing = 0
@@ -270,6 +282,16 @@ class Service:
     drawing_checker: Callable[[Draft], dict] = lint_drawing
     _lock: threading.RLock = field(default_factory=threading.RLock)
     _gate_cache: dict = field(default_factory=dict)
+    #: called with a draft id after the pipeline (re-)drafts it: the shop's review rules
+    #: (mfgr.api.decisions) apply here, so a new or re-drafted draft gets them too
+    after_draft: list = field(default_factory=list)
+
+    def _after_draft(self, draft_id: str) -> None:
+        for fn in self.after_draft:
+            try:
+                fn(draft_id)
+            except Exception:  # noqa: BLE001 - a rule failing never fails the draft
+                pass
 
     def __post_init__(self):
         self.data_dir = Path(self.data_dir)
@@ -337,6 +359,7 @@ class Service:
             self.store.audit(draft.id, who, "drafted", None, None,
                              {"part": part.model_dump(mode="json"), "flags": len(flags(draft))})
             self.store.set_submission(sub_id, "done")
+        self._after_draft(draft.id)
 
     # ---------- edits ----------
 
@@ -558,7 +581,10 @@ class Service:
                                      {"before": m["before"], "redrafted": m["redrafted"]}, m["engineer"], at=at,
                                      reason="re-draft after answering a question changed a reviewed value")
             self.store.save_draft(d)
-            return d
+        if changed:
+            self._after_draft(d.id)
+            d = self.store.get_draft(d.id)
+        return d
 
     def _pipeline_values(self, d: Draft) -> dict:
         """What the pipeline last produced for this draft (before any engineer edit), keyed
@@ -749,6 +775,12 @@ class Service:
             d = d.model_copy(update={"status": DraftStatus.approved, "approved_by": user, "approved_at": at})
             sha = content_hash(d)
             d = d.model_copy(update={"approval_sha256": sha})  # the signature travels with the draft
+            # confirmations confirmed before approval (bulk or a review rule) are signed with it
+            for i, c in enumerate(draft_confirmations(d)):
+                pre = confirmed_confirmations(d).get(c)
+                if pre:
+                    accepted.append({"ref": f"confirm:{i}", "reason": pre.get("reason") or "", "confirmed": True,
+                                     "by": pre.get("by"), "at": pre.get("at"), **({"rule": pre["rule"]} if pre.get("rule") else {})})
             self.store.record_approval(d.id, user, at, sha, accepted)
             self.store.record_approval_terms(d.id, drawing_files_hash(d), withheld)
             self.store.audit(d.id, user, "approve", "status", "in_review", "approved", at=at,
@@ -791,12 +823,10 @@ class Service:
             d = d.model_copy(update={"approval_sha256": appr["content_sha256"]})  # approved before the field
         terms = self.store.get_approval_terms(d.id)
         without_drawing = bool(terms and terms["without_drawing"])
+        # approved as "release without drawing": the release holds the PDF/DXF back itself
+        # (mfgr.carbon.mapping.drawing_review, the same checker gate) and carries the STEP only;
+        # the draft goes as signed, so its content hash still matches the approval
         sent = d
-        if without_drawing:
-            # approved as "release without drawing": the sheet has not passed the checker gate, so
-            # the release carries the STEP only and no drawing file
-            sent = d.model_copy(update={"drawing": d.drawing.model_copy(
-                update={"svg_path": "", "pdf_path": "", "dxf_path": ""})})
         self.store.set_job(job_id, "running")
         try:
             backend = self.backend_factory(self.carbon)
@@ -809,7 +839,7 @@ class Service:
                 result = fn(sent, backend)
             if not isinstance(result, ReleaseResult):
                 result = ReleaseResult.model_validate(result)
-            if without_drawing:
+            if without_drawing and not any(w.startswith("drawing") for w in result.warnings):
                 result.warnings.append(DRAWING_WITHHELD)
         except Exception as e:  # noqa: BLE001 - reported in the job
             result = ReleaseResult(draft_id=d.id, ok=False, error=f"{type(e).__name__}: {e}")
@@ -958,7 +988,7 @@ def flags(d: Draft) -> list[dict]:
         out.append({"ref": f"question:{q_i}", "kind": "question", "label": q, "reasons": [q],
                     "acceptable": False, "confirm_each": False})
     # one confirmation for many lines (general tolerances, +/- locations, no shop history)
-    for c_i, c in enumerate(draft_confirmations(d)):
+    for c_i, c in open_confirmations(d):
         out.append({"ref": f"confirm:{c_i}", "kind": "confirmation", "label": c, "reasons": [c],
                     "acceptable": True, "confirm_each": True})
 
