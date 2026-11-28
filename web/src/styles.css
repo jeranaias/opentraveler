@@ -638,4 +638,38 @@ td.why { font-size: 12px; color: var(--text-2); }
   .form { grid-template-columns: 1fr; }
 }
 
+/* flag policy: decisions (warn), draft confirmations (accent, once), draft notes (quiet) */
+.pg-dec, .pg-dec b { color: var(--warn); }
+.pg-conf, .pg-conf b { color: var(--accent); }
+.draft-decisions { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 0; }
+.dd-card { border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); background: var(--accent-bg); border-radius: var(--r); padding: 8px 10px; }
+.dd-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; font-weight: 650; color: var(--accent); margin-bottom: 4px; }
+.dd-h .faint { font-weight: 400; }
+.dd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dd-list li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
+.dd-list li + li { border-top: 1px solid color-mix(in srgb, var(--accent) 18%, transparent); padding-top: 6px; }
+.dd-what { font-weight: 550; color: var(--text); }
+.dd-decide, .decide { font-size: 12px; color: var(--text-2); grid-column: 1; }
+.dd-show { grid-column: 2; grid-row: 1 / span 2; }
+.dd-k { display: inline-block; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 650; margin-right: 6px; color: var(--text-3); }
+.dd-list li.done .dd-what { color: var(--text-2); }
+.dd-notes { list-style: none; margin: 0; padding: 0 2px; display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--text-3); }
+.dd-notes li::before { content: "i"; display: inline-grid; place-items: center; width: 13px; height: 13px; margin-right: 5px; border-radius: 50%; border: 1px solid var(--line); font-size: 9px; font-style: italic; font-weight: 700; vertical-align: 1px; }
+.flagbox .decide { margin-top: 6px; color: var(--text); }
+.filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px 4px; font-size: 12px; }
+.seg button:disabled { opacity: 0.45; cursor: default; }
+.src-tag { font-size: 10.5px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line); color: var(--text-3); line-height: 16px; }
+.src-tag.general { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.src-tag.engineer, .src-tag.drawing, .src-tag.pmi { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
+.drawing-flag { margin: 8px 12px 0; }
+.drawing-flag summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; cursor: pointer; font-size: 12px; }
+.drawing-flag summary .dh { margin: 0; }
+.drawing-flag summary .decide { margin: 0; flex: 1 1 260px; }
+.drawing-flag .reasons { margin-top: 6px; font-size: 12px; max-height: 140px; overflow: auto; }
+@media (max-width: 640px) {
+  .dd-list li { grid-template-columns: 1fr; }
+  .dd-show { grid-column: 1; grid-row: auto; justify-self: start; }
+  .progress .pg-bar { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

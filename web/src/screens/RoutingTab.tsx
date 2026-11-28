@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { mergesFor } from "../flags";
+import { lineDecision } from "../decide";
 import { MergePanel } from "../components/Review";
 import type { Draft, Operation, OperationPatch } from "../types";
 import { Breakdown, ConfidenceChip, Estimates, RangeBar, ScoreRing, estimateSet, physicsBreakdown } from "../components/Chips";
@@ -122,6 +123,7 @@ export function RoutingTab(props: {
                 <div className="grow flagbox">
                   <div className="dh">Flagged because</div>
                   <ul className="reasons">{o.confidence.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
+                  <div className="decide"><span className="dd-k">Decide</span>{lineDecision(o.confidence.reasons)}</div>
                 </div>
               )}
               <div className="grow">

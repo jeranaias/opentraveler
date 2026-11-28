@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { AcceptItem, Draft, JobState, Me } from "../types";
+import { confirmationDecision, lineDecision } from "../decide";
 import { acceptableRefs, independenceBlock, needsConfirm, pendingMerges, reasonOk, recentReason, refLabel, rememberReason } from "../flags";
 import { ReasonField } from "../components/Review";
 import { Dialog } from "../components/Dialog";
@@ -54,7 +55,8 @@ export function ApproveDialog(props: {
   const questions = draft.routing.questions;
   const merges = pendingMerges(draft);
   const refs = acceptableRefs(draft);
-  const each = refs.filter((r) => needsConfirm(draft, r));
+  const confirms = refs.filter((r) => r.startsWith("confirm:"));
+  const each = refs.filter((r) => !r.startsWith("confirm:") && needsConfirm(draft, r));
   const bulk = refs.filter((r) => !needsConfirm(draft, r));
   const user = props.me?.mode === "local" || !props.me ? props.reviewer : props.me.user ?? "";
   const approver = !props.me || props.me.roles.includes("approver");
@@ -69,10 +71,11 @@ export function ApproveDialog(props: {
   const [err, setErr] = useState<string | null>(null);
 
   const sharedOk = reasonOk(shared);
-  const missingEach = each.filter((r) => !checked.has(r) || !reasonOk(own[r]));
+  const missingEach = [...confirms, ...each].filter((r) => !checked.has(r) || !reasonOk(own[r]));
   const missingBulk = bulk.filter((r) => !reasonOk(own[r]) && !sharedOk);
   const ready = !blocked && missingEach.length === 0 && missingBulk.length === 0;
-  const n = refs.length;
+  const n = refs.length - confirms.length;
+  const c = confirms.length;
 
   const submit = async () => {
     if (!ready || busy) return;
@@ -80,7 +83,7 @@ export function ApproveDialog(props: {
     setErr(null);
     const items: AcceptItem[] = refs.map((ref) => {
       const r = reasonOk(own[ref]) ? own[ref].trim() : undefined;
-      return each.includes(ref) ? { ref, reason: r, confirm: true } : r ? { ref, reason: r } : { ref };
+      return each.includes(ref) || confirms.includes(ref) ? { ref, reason: r, confirm: true } : r ? { ref, reason: r } : { ref };
     });
     if (sharedOk) rememberReason(shared);
     try { setErr(await props.onApprove(items, sharedOk ? shared.trim() : "")); } finally { setBusy(false); }
@@ -92,16 +95,16 @@ export function ApproveDialog(props: {
     <Dialog
       title={n ? `Approve with ${n} flagged line${n > 1 ? "s" : ""}` : "Approve draft"}
       onClose={props.onClose}
-      wide={n > 0}
+      wide={n + c > 0}
       footer={<>
-        {!blocked && n > 0 && !ready && (
+        {!blocked && n + c > 0 && !ready && (
           <span className="faint foot-note">
             {[missingEach.length ? `${missingEach.length} to confirm` : "", missingBulk.length ? `${missingBulk.length} need a reason` : ""].filter(Boolean).join(" · ")}
           </span>
         )}
         <button className="btn" onClick={props.onClose}>Cancel</button>
         <button className="btn primary" disabled={busy || !ready} onClick={() => void submit()}>
-          {n ? `Accept ${n} line${n > 1 ? "s" : ""} and approve` : "Approve"}
+          {n ? `Accept ${n} line${n > 1 ? "s" : ""} and approve` : c ? "Confirm and approve" : "Approve"}
         </button>
       </>}
     >
@@ -130,15 +133,33 @@ export function ApproveDialog(props: {
           <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{[...new Set(merges.map((m) => m.ref))].map((r) => <li key={r}>{refLabel(draft, r)}</li>)}</ul>
         </div>
       )}
+      {confirms.length > 0 && (
+        <section className="acc">
+          <div className="acc-h">Draft confirmations <span className="faint">each covers many lines: own check, own reason</span></div>
+          {confirms.map((ref) => (
+            <div key={ref} className={`acc-row each${checked.has(ref) && reasonOk(own[ref]) ? " done" : ""}`}>
+              <label className="acc-l">
+                <input type="checkbox" checked={checked.has(ref)} onChange={() => setChecked((s) => toggle(s, ref))} />
+                <span><b>{refLabel(draft, ref)}</b>
+                  <span className="acc-why">Decide: {confirmationDecision(refLabel(draft, ref))}</span>
+                </span>
+              </label>
+              <ReasonField compact value={own[ref] ?? ""} placeholder="Reason for this confirmation"
+                onChange={(v) => { setOwn((o) => ({ ...o, [ref]: v })); if (reasonOk(v)) setChecked((s) => new Set(s).add(ref)); }} />
+            </div>
+          ))}
+        </section>
+      )}
       {each.length > 0 && (
         <section className="acc">
-          <div className="acc-h">Confirm each <span className="faint">draft confirmations, critical lines and the drawing: own check, own reason</span></div>
+          <div className="acc-h">Confirm each <span className="faint">critical lines and the drawing: own check, own reason</span></div>
           {each.map((ref) => (
             <div key={ref} className={`acc-row each${checked.has(ref) && reasonOk(own[ref]) ? " done" : ""}`}>
               <label className="acc-l">
                 <input type="checkbox" checked={checked.has(ref)} onChange={() => setChecked((s) => toggle(s, ref))} />
                 <span><b>{refLabel(draft, ref)}</b>
                   {reasonsFor(draft, ref).length > 0 && <span className="acc-why">{reasonsFor(draft, ref).join("; ")}</span>}
+                  <span className="acc-why">Decide: {lineDecision(reasonsFor(draft, ref))}</span>
                 </span>
               </label>
               <ReasonField compact value={own[ref] ?? ""} placeholder="Reason for this line"

@@ -109,6 +109,8 @@ export interface Characteristic {
   operation_seq?: number | null;
   critical: boolean;
   confidence: Confidence;
+  /** where the tolerance came from; "general" = the shop's general tolerance block */
+  source?: Tolerance["source"] | null;
 }
 
 export interface InspectionPlan {

@@ -3,6 +3,7 @@ import { MOCK, api, fileName } from "../api";
 import type { Draft } from "../types";
 import { ConfidenceChip } from "../components/Chips";
 import { fmtTol } from "../format";
+import { lineDecision } from "../decide";
 import { reducedMotion } from "../components/theme";
 
 /** Parse the drawing SVG, strip anything executable, and tag balloons. */
@@ -245,6 +246,16 @@ export function DrawingTab(props: {
 
   return (
     <>
+      {!d.confidence.ready && d.confidence.reasons.length > 0 && (
+        <details className="flagbox drawing-flag">
+          <summary>
+            <span className="dh">Drawing flagged</span>
+            <span>{d.confidence.reasons.length} reason{d.confidence.reasons.length > 1 ? "s" : ""}</span>
+            <span className="decide"><span className="dd-k">Decide</span>{lineDecision(d.confidence.reasons)}</span>
+          </summary>
+          <ul className="reasons">{d.confidence.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
+        </details>
+      )}
       <div className="tabbody drawing-split">
         <div
           ref={wrap}

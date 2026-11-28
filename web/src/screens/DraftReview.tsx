@@ -8,12 +8,14 @@ import { KIND_LABEL, kindColor, machiningSetups, setupColor } from "../setups";
 import { StatusChip } from "../components/Chips";
 import { dialogOpen } from "../components/Dialog";
 import { RoutingTab } from "./RoutingTab";
-import { InspectionTab } from "./InspectionTab";
+import { InspectionTab, type CharFilter } from "./InspectionTab";
 import { DrawingTab } from "./DrawingTab";
 import { QuestionsTab } from "./QuestionsTab";
 import { HistoryTab } from "./HistoryTab";
 import { ApproveDialog, ReleaseDialog, ShortcutsDialog } from "./ReviewDialogs";
 import { fmtTime } from "../format";
+import { reviewSummary } from "../decide";
+import { DraftDecisions } from "../components/DraftDecisions";
 
 type Tab = "routing" | "inspection" | "drawing" | "questions" | "history";
 const TABS: { id: Tab; label: string }[] = [
@@ -62,16 +64,22 @@ function FlagCounter(props: { n: number; accepted?: boolean }) {
   );
 }
 
-/** Ready lines out of all review lines (operations, characteristics, drawing). */
+/** Ready lines out of all review lines, then what is left: decisions (flagged lines, the
+ * drawing, open questions) and draft-level confirmations. */
 function ReviewProgress(props: { draft: Draft }) {
-  const d = props.draft;
-  const lines = [...d.routing.operations.map((o) => o.confidence), ...d.inspection.characteristics.map((c) => c.confidence), d.drawing.confidence];
-  const ready = lines.filter((c) => c.ready).length;
-  const pct = (ready / lines.length) * 100;
+  const s = reviewSummary(props.draft);
+  const pct = (s.ready / s.lines) * 100;
+  const conf = s.general + s.other;
   return (
-    <span className="progress" title={`${ready} of ${lines.length} lines ready or confirmed`}>
+    <span className="progress" title={`${s.ready} of ${s.lines} lines ready or confirmed`} aria-label={s.text}>
       <span className="pg-bar"><span style={{ width: `${pct}%` }} /></span>
-      <span className="pg-t"><b className="num">{ready}</b><span className="faint">/{lines.length}</span> lines ready</span>
+      <span className="pg-t">
+        <b className="num">{s.ready}</b> ready
+        {s.decisions > 0 && <> · <span className="pg-dec"><b className="num">{s.decisions}</b> need{s.decisions === 1 ? "s" : ""} a decision</span></>}
+        {s.general > 0 && <> · <span className="pg-conf"><b className="num">{s.general}</b> general-tolerance confirmation{s.general > 1 ? "s" : ""}</span></>}
+        {s.other > 0 && <> · <span className="pg-conf"><b className="num">{s.other}</b> draft confirmation{s.other > 1 ? "s" : ""}</span></>}
+        {!s.decisions && !conf && <span className="faint"> · nothing to decide</span>}
+      </span>
     </span>
   );
 }
@@ -142,6 +150,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   const sel = parseKey(selected);
   const faces = useMemo(() => (draft ? facesFor(draft, sel) : []), [draft, selected]); // eslint-disable-line react-hooks/exhaustive-deps
   const [hovered, setHovered] = useState<string | null>(null);
+  const [charFilter, setCharFilter] = useState<CharFilter>("all");
   const hoverFaces = useMemo(() => (draft ? facesFor(draft, parseKey(hovered)) : []), [draft, hovered]);
   const [hoverFeature, setHoverFeature] = useState<string | null>(null);
   const [setupMode, setSetupMode] = useState(false);
@@ -329,7 +338,9 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   if (!draft || !flags) return <ReviewSkeleton />;
 
   const p = draft.part;
-  const blockers = flags.total + flags.questions;
+  // real flags block Approve; draft confirmations are confirmed in the approve dialog itself
+  const flaggedReal = flags.ops + flags.chars + flags.drawing;
+  const blockers = flaggedReal + flags.questions;
   const approver = !props.me || props.me.roles.includes("approver");
   const independent = independenceBlock(draft, props.me && props.me.mode !== "local" ? props.me.user : props.reviewer);
   const firstMerge = merges[0] ? parseKey(merges[0].ref) : null;
@@ -434,8 +445,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         {draft.approved_by && <span className="muted approved-by">Approved by {draft.approved_by} · {fmtTime(draft.approved_at)}</span>}
         <div className="spacer" />
         <ReviewProgress draft={draft} />
-        <FlagCounter n={flags.total} accepted={!!draft.approved_by} />
-        {flags.questions > 0 && <span className="flagcount has" title="Open questions">{flags.questions} question{flags.questions > 1 ? "s" : ""}</span>}
+        {draft.approved_by && flaggedReal > 0 && <FlagCounter n={flaggedReal} accepted />}
         {firstMerge && (
           <button className="flagcount has merge" title="A re-draft changed values you edited: keep yours or take the re-draft"
             onClick={() => goto(firstMerge)}>
@@ -445,7 +455,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         <button className="btn ghost" title="Keyboard shortcuts (?)" onClick={() => setDialog("keys")}><kbd>?</kbd></button>
         {(draft.status === "drafted" || draft.status === "in_review") && (
           <>
-            {flags.total > 0 && (
+            {flaggedReal > 0 && (
               <span className="tip" data-tip={!approver ? "Approval needs the approver role" : undefined}>
                 <button className="btn warn" disabled={!approver} onClick={() => setDialog("approve")}>Accept flagged…</button>
               </span>
@@ -521,8 +531,9 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
               );
             })}
           </div>
+          <DraftDecisions draft={draft} onShowGeneral={() => { setTab("inspection"); setCharFilter("general"); }} />
           {tab === "routing" && <RoutingTab {...tabProps} onPatch={patchOp} onHoverFeature={setHoverFeature} />}
-          {tab === "inspection" && <InspectionTab {...tabProps} onPatch={patchChar} />}
+          {tab === "inspection" && <InspectionTab {...tabProps} onPatch={patchChar} filter={charFilter} onFilter={setCharFilter} />}
           {tab === "drawing" && (
             <DrawingTab draft={draft} selectedCharId={sel?.kind === "char" ? sel.id : null}
               hoverCharIds={hoverChars}

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { lineDecision } from "../decide";
 import { mergesFor } from "../flags";
 import { MergePanel } from "../components/Review";
 import type { Characteristic, CharacteristicPatch, Draft } from "../types";
@@ -8,6 +9,13 @@ import { fmt, fmtSampling, fmtTol } from "../format";
 import { KIND_LABEL, kindColor } from "../setups";
 
 export const charKey = (c: Characteristic) => `char:${c.id}`;
+
+/** Which characteristics the table shows. */
+export type CharFilter = "all" | "decide" | "general";
+
+const SOURCE_LABEL: Record<string, string> = {
+  pmi: "PMI", drawing: "print", engineer: "engineer", general: "general tol.", default: "default",
+};
 
 /** Tolerance zone: band from −minus to +plus around the nominal tick; tighter zones read warmer. */
 function TolZone(props: { plus: number; minus: number }) {
@@ -44,9 +52,15 @@ export function InspectionTab(props: {
   hoveredKey: string | null;
   onHover: (key: string | null) => void;
   locked: boolean;
+  filter?: CharFilter;
+  onFilter?: (f: CharFilter) => void;
 }) {
   const { draft, expanded, onToggleExpand, locked } = props;
-  const chars = draft.inspection.characteristics;
+  const all = draft.inspection.characteristics;
+  const decide = all.filter((c) => !c.confidence.ready || mergesFor(draft, charKey(c)).length > 0);
+  const general = all.filter((c) => c.source === "general");
+  const filter = props.filter ?? "all";
+  const chars = filter === "decide" ? decide : filter === "general" ? general : all;
   const balloons = useMemo(() => {
     const m = new Map<string, number>();
     for (const d of draft.drawing.dimensions) if (d.characteristic_id && d.balloon != null) m.set(d.characteristic_id, d.balloon);
@@ -78,6 +92,11 @@ export function InspectionTab(props: {
               <span className="num faint">{c.id}</span>
               {f && <span className="kind" style={{ ["--c" as string]: kindColor(f.kind) }}><i />{f.id} {KIND_LABEL[f.kind]}</span>}
               {!f && <span className="faint">whole part</span>}
+              {c.source && c.source !== "default" && (
+                <span className={`src-tag ${c.source}`} title={c.source === "general" ? "Tolerance from the general tolerance block: covered by one draft confirmation" : `Tolerance from ${SOURCE_LABEL[c.source]}`}>
+                  {SOURCE_LABEL[c.source]}
+                </span>
+              )}
             </div>
           </div>
         );
@@ -121,9 +140,23 @@ export function InspectionTab(props: {
     },
   ], [balloons, gaugeOptions, opOptions, expanded, onToggleExpand, locked, features]);
 
+  const showSeg = !!props.onFilter && (decide.length > 0 || general.length > 0);
+
   return (
     <>
       <div className="tabbody">
+        {showSeg && (
+          <div className="filterbar">
+            <div className="seg small" role="group" aria-label="Show characteristics">
+              <button className={filter === "all" ? "on" : ""} onClick={() => props.onFilter!("all")}>All <span className="n">{all.length}</span></button>
+              <button className={filter === "decide" ? "on" : ""} disabled={!decide.length} onClick={() => props.onFilter!("decide")}>Need a decision <span className="n">{decide.length}</span></button>
+              {general.length > 0 && (
+                <button className={filter === "general" ? "on" : ""} onClick={() => props.onFilter!("general")}>General tolerance <span className="n">{general.length}</span></button>
+              )}
+            </div>
+            {filter === "general" && <span className="faint">General tolerance block applies to {general.length} line{general.length > 1 ? "s" : ""}: one confirmation at approval covers them.</span>}
+          </div>
+        )}
         <ReviewTable
           rows={chars}
           rowKey={charKey}
@@ -141,7 +174,7 @@ export function InspectionTab(props: {
           expanded={expanded}
           hoveredKey={props.hoveredKey}
           onHover={props.onHover}
-          empty="No characteristics."
+          empty={filter === "decide" ? "Nothing to decide here." : filter === "general" ? "No lines on the general tolerance block." : "No characteristics."}
           detail={(c) => (
             <div className="detail-grid">
               <MergePanel merges={mergesFor(draft, charKey(c))} locked={locked}
@@ -150,6 +183,7 @@ export function InspectionTab(props: {
                 <div className="grow flagbox">
                   <div className="dh">Flagged because</div>
                   <ul className="reasons">{c.confidence.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
+                  <div className="decide"><span className="dd-k">Decide</span>{lineDecision(c.confidence.reasons)}</div>
                 </div>
               )}
               <div><div className="dh">Id</div><div className="num">{c.id}</div></div>
@@ -168,14 +202,9 @@ export function InspectionTab(props: {
         />
       </div>
       <div className="tabfoot">
-        <span>{chars.length} characteristics</span>
-        <span>{chars.filter((c) => c.critical).length} critical</span>
+        <span><b className="num">{all.length}</b> characteristics</span>
+        <span><b className="num">{all.filter((c) => c.critical).length}</b> critical</span>
         <span>{draft.geometry.has_pmi ? "Tolerances from PMI where present" : "No PMI in model; tolerances from the print or the general tolerance block"}</span>
-        {(draft.inspection.confirmations ?? []).length > 0 && (
-          <span title={(draft.inspection.confirmations ?? []).join("\n")}>
-            {(draft.inspection.confirmations ?? []).length} draft confirmation{(draft.inspection.confirmations ?? []).length > 1 ? "s" : ""} at approval
-          </span>
-        )}
       </div>
     </>
   );
