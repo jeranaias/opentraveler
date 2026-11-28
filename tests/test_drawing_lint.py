@@ -787,6 +787,13 @@ def test_basic_location_must_be_boxed(tmp_path):
                   0.0, 0.5, 0.0, ["F001"], "default")]
     ords = _basic(_basic(Sheet().plate(), 310, 60, "68"), 310, 120, "12")
     assert "TOL-10" not in rules(run(ords, tmp_path, plan={"characteristics": pitch}))
+    # a position row on draft datums printed as a review note (no frame) puts no BASIC on the sheet
+    draft = [{"letter": "A", "source": "draft"}, {"letter": "B", "source": "draft"}]
+    note = {"dimensions": [{"characteristic_id": "C009", "view": "notes",
+                            "text": "6X HOLE POSITION: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"}]}
+    assert "TOL-10" not in rules(run(plain, tmp_path, plan={"characteristics": rows, "datums": draft}, drawing=note))
+    framed = {"dimensions": [{"characteristic_id": "C009", "view": "top", "text": "6X Ø11 THRU │ ⌖ │ Ø0.5 │ A │ B │"}]}
+    assert "TOL-10" in rules(run(plain, tmp_path, plan={"characteristics": rows, "datums": draft}, drawing=framed))
 
 
 def test_location_both_basic_and_toleranced_is_major(tmp_path):

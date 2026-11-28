@@ -1573,6 +1573,17 @@ def _basic_values(desc: str) -> list[float]:
     return out
 
 
+def _draft_unframed(ctx: Ctx, cid: str, c: dict) -> bool:
+    """A position row on draft datums that the sheet prints as a review note (no frame): its
+    BASIC values are not on the sheet, so they need no box and make no second control."""
+    draft = {d.get("letter") for d in (ctx.plan_datums or [])
+             if d.get("source") == "draft" or d.get("ready") is False}
+    letters = set(re.findall(r"\|\s*([A-Z])(?=\s|\||$)", c.get("description") or ""))
+    if not (letters & draft) or ctx.drawing is None:
+        return False
+    return not any("│" in t for t in _dim_texts(ctx).get(cid, []))
+
+
 def _boxed_numbers(ctx: Ctx) -> list[float]:
     vals = []
     for t in ctx.sheet.texts:
@@ -1594,6 +1605,8 @@ def rule_tol10_basic_boxed(ctx: Ctx) -> list[Violation]:
     diffs = {round(abs(a - b), 3) for a in boxed for b in boxed}
     out = []
     for cid, c in rows.items():
+        if _draft_unframed(ctx, cid, c):
+            continue
         for v in dict.fromkeys(_basic_values(c.get("description") or "")):
             if any(abs(v - b) < 5e-3 for b in boxed) or round(v, 3) in diffs:
                 continue
@@ -1609,7 +1622,7 @@ def rule_tol11_basic_and_tolerance(ctx: Ctx) -> list[Violation]:
     out = []
     for cid, c in rows.items():
         vals = _basic_values(c.get("description") or "")
-        if not vals:
+        if not vals or _draft_unframed(ctx, cid, c):
             continue
         for oid, o in rows.items():
             if oid == cid or _is_gdt_row(o):
