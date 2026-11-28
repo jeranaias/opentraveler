@@ -791,22 +791,23 @@ class Service:
             d = d.model_copy(update={"approval_sha256": appr["content_sha256"]})  # approved before the field
         terms = self.store.get_approval_terms(d.id)
         without_drawing = bool(terms and terms["without_drawing"])
+        # approved as "release without drawing": the sheet has not passed the checker gate, so the
+        # release carries the STEP only. The signed draft goes as it is (its hash must match the
+        # approval); the drawing review is made to fail for this release, so no PDF/DXF is attached.
+        from mfgr.carbon.mapping import drawing_withheld
+
         sent = d
-        if without_drawing:
-            # approved as "release without drawing": the sheet has not passed the checker gate, so
-            # the release carries the STEP only and no drawing file
-            sent = d.model_copy(update={"drawing": d.drawing.model_copy(
-                update={"svg_path": "", "pdf_path": "", "dxf_path": ""})})
         self.store.set_job(job_id, "running")
         try:
             backend = self.backend_factory(self.carbon)
             fn = self.release_impl or release_fn()
-            if fn is basic_release:
-                result = basic_release(sent, backend, self._shop_or_none())
-            elif "shop" in inspect.signature(fn).parameters:
-                result = fn(sent, backend, shop=self._shop_or_none())
-            else:
-                result = fn(sent, backend)
+            with drawing_withheld(without_drawing):
+                if fn is basic_release:
+                    result = basic_release(sent, backend, self._shop_or_none())
+                elif "shop" in inspect.signature(fn).parameters:
+                    result = fn(sent, backend, shop=self._shop_or_none())
+                else:
+                    result = fn(sent, backend)
             if not isinstance(result, ReleaseResult):
                 result = ReleaseResult.model_validate(result)
             if without_drawing:

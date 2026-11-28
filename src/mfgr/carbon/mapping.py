@@ -37,6 +37,8 @@ diff use the same numbers.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import math
@@ -255,6 +257,20 @@ def approval_record(draft: Draft) -> dict:
 
 DRAWING_FLAG = "drawing:"  # the flag a release carries when the drawing is not attached
 
+# set while a draft approved as "release without drawing" is released: the drawing review then
+# fails, so no PDF/DXF goes to Carbon, without touching the signed draft (its hash must still match)
+_DRAWING_WITHHELD: contextvars.ContextVar[bool] = contextvars.ContextVar("drawing_withheld", default=False)
+
+
+@contextlib.contextmanager
+def drawing_withheld(on: bool = True):
+    """Within this block the drawing review fails: the approver released the part without the drawing."""
+    token = _DRAWING_WITHHELD.set(bool(on))
+    try:
+        yield
+    finally:
+        _DRAWING_WITHHELD.reset(token)
+
 _REVIEWS: dict[tuple, tuple[bool, str]] = {}
 
 
@@ -262,7 +278,9 @@ def drawing_review(draft: Draft) -> tuple[bool, str]:
     """(passed, why) for the drawing sheet. It passes only when the generator's own checks
     passed (``drawing.confidence.ready``) and the drawing checker (``mfgr.drawing_lint``)
     finds 0 critical, 0 major and at most 2 minor problems on the SVG. No SVG on this
-    machine, or no checker, is not a pass."""
+    machine, or no checker, is not a pass. Inside :func:`drawing_withheld` it never passes."""
+    if _DRAWING_WITHHELD.get():
+        return False, "approved as release without drawing: the sheet has not passed the checker gate"
     d = draft.drawing
     if not d.confidence.ready:
         why = "; ".join(d.confidence.reasons[:2]) or "not marked ready"

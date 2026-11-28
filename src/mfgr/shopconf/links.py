@@ -121,7 +121,8 @@ def fix_for(text: str, shop: ShopConfig | None, wc_id: str | None = None) -> dic
                    "keywords": [], "work_center_id": wid}
             return fix("finishes", "add", f"Add the outside terms for {wid}", prefill=pre)
         return None
-    if re.search(r"no history for this work center|history rows at this work center|no shop history supplied", t):
+    # per line (older drafts) or the draft-level "No shop history: ..." confirmation (flag policy)
+    if re.search(r"no history for this work center|history rows at this work center|no shop history", t, re.I):
         label = f"Import time history for {wc_id}" if wc_id else "Import the shop's time history"
         return fix("time_history", "import", label, row=wc_id)
     if "standard data is off by" in t and wc_id:

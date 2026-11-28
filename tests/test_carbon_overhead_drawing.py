@@ -96,3 +96,23 @@ def test_unreadable_sheet_fails_review(tmp_path):
     d = d.model_copy(update={"drawing": d.drawing.model_copy(update={"svg_path": str(svg)})})
     ok, why = m.drawing_review(d)
     assert not ok and "drawing checker" in why
+
+
+def test_release_without_drawing_withholds_the_sheet_and_keeps_the_signature(tmp_path, monkeypatch):
+    from mfgr.model import approval_hash, approval_problems
+
+    (tmp_path / "d.pdf").write_bytes(b"%PDF")
+    (tmp_path / "p.step").write_bytes(b"ISO-10303-21;")
+    d = draft("TP-7004")
+    d = d.model_copy(update={"drawing": d.drawing.model_copy(update={"pdf_path": str(tmp_path / "d.pdf")}),
+                             "part": d.part.model_copy(update={"step_path": str(tmp_path / "p.step")})})
+    d = d.model_copy(update={"approved_by": "J. Engineer", "approved_at": "2026-11-28T12:00:00Z"})
+    d = d.model_copy(update={"approval_sha256": approval_hash(d)})
+    monkeypatch.setattr(m, "_REVIEWS", {})
+    with m.drawing_withheld():
+        ok, why = m.drawing_review(d)
+        assert not ok and "release without drawing" in why
+        assert list(m.document_names(d)) == ["TP-7004_revA_model.step"]
+        assert m.drawing_flags(d)[0].startswith(m.DRAWING_FLAG)
+        assert approval_problems(d) == []  # the signed draft is released as it is
+    assert "release without drawing" not in m.drawing_review(d)[1]  # only for that release
