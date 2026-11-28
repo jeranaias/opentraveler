@@ -50,6 +50,8 @@ def run_chain(part: PartInput, step: str, out: str, meta: dict | None = None):
                    for d in plan.datums],
     }
     Path(out, "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    # the full plan (row sources, datum refs) for the drawing linter's --plan
+    Path(out, "plan.json").write_text(plan.model_dump_json(indent=1), encoding="utf-8")
     return geo, plan, dwg
 
 

@@ -43,7 +43,9 @@ def chain(part, step: str, out: Path, meta: dict | None = None):
     geo = analyze(step, str(out))
     routing = draft_routing(part, geo, demo_shop())
     kw = {}
-    if "engineer_tolerances" in inspect.signature(draft_plan).parameters:
+    # a part built from its meta carries the requirements itself; passing the tolerances
+    # again would add each row twice
+    if not getattr(part, "requirements", None) and "engineer_tolerances" in inspect.signature(draft_plan).parameters:
         kw["engineer_tolerances"] = meta.get("tolerances")
     plan = draft_plan(part, geo, routing, **kw)
     kw = {"notes": meta.get("notes")} if "notes" in inspect.signature(draft_drawing).parameters else {}
@@ -75,7 +77,7 @@ def main() -> int:
     sys.path.insert(0, str(ROOT / "tests"))
     sys.path.insert(0, str(HERO))
     from mfgr.drawing_lint import lint, verdict
-    from mfgr.model import PartInput
+    from mfgr.pipeline import part_from_meta
 
     names = HERO_PARTS + TEST_PARTS
     if a.only:
@@ -93,9 +95,9 @@ def main() -> int:
                 meta = json.loads((HERO / f"{name}.meta.json").read_text(encoding="utf-8"))
                 step = str(out / f"{name}.step")
                 export_step(shape, step)
-                part = PartInput(part_number=meta["part_number"], revision=meta.get("revision", "A"),
-                                 description=meta.get("description", ""), material=meta.get("material"),
-                                 quantity=meta.get("quantity"), finish=meta.get("finish"), step_path=step)
+                # the print's requirements and notes (its datum reference frame) reach the
+                # plan exactly as the pipeline reads a part meta
+                part = part_from_meta(meta, step)
             else:
                 import test_drawing_parts as tdp
 

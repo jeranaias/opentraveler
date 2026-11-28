@@ -701,6 +701,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         m = re.match(r"^\s*datums?\s+([A-Z](?:\s*(?:,|and)\s*[A-Z])*)\s*=", n, re.I)
         if m:
             taken |= set(re.findall(r"[A-Z]", m.group(1)))
+    taken |= {d.letter for d in plan.datums if d.letter}
     first = next(ch for ch in "ABCDEFGHJKLMNPRSTUVWXYZ" if ch not in taken)
     removed = plan_removed_sections(shape, geo, views, orient, first, taken)
     for fid, sv, cut in removed:
@@ -763,7 +764,9 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
             reasons.append(f"section view failed: {e}")
 
     if getattr(b, "groove_geom", None) is not None:
-        _add_detail(views, names, b, part_notes, sp)
+        # every datum letter, the plan's and the part's own notes' (before the datum notes
+        # became symbols): a detail never reuses one
+        _add_detail(views, names, b, list(notes or []) + [f"Datum {d.letter} =" for d in plan.datums], sp)
 
     # over-dimensioning: a full chain plus the overall -> drop one unbound chain link,
     # or show the overall as reference.
@@ -975,6 +978,9 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         if pl is None:
             continue
         text = a.text()
+        w = getattr(a, "weld", None)
+        if w:  # the symbol's triangle is drawn, not text: the record names what the sheet shows
+            text = f"{w['size']} ◣ {w['length']} FILLET WELD SYMBOL" + (", BOTH SIDES" if w["both"] else ", ARROW SIDE")
         vname = a.view or "notes"
         ids = a.char_ids
         if ids:
