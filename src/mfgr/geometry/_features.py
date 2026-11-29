@@ -681,6 +681,20 @@ def find_depressions(ctx: Ctx) -> None:
                 a2 = max(float(np.dot(p, u)) for p in wp) - min(float(np.dot(p, u)) for p in wp)
                 b2 = max(float(np.dot(p, v)) for p in wp) - min(float(np.dot(p, v)) for p in wp)
                 params["length"], params["width"] = _r(max(a2, b2)), _r(min(a2, b2))
+        if kind == FeatureKind.step:
+            # the floor fillet's tangent line is no surface: a step runs to the wall its
+            # floor blends into (the face a gauge sits on), and says which way each size runs
+            v = unit(np.cross(F.normal, u))
+            pts = [p for k in F.outer_edges for p in ctx.edges[k].samples] or list(F.vertices)
+            pts += [p for b in blends for p in ctx.recs[b].vertices]
+            if pts:
+                a2 = max(float(np.dot(p, u)) for p in pts) - min(float(np.dot(p, u)) for p in pts)
+                b2 = max(float(np.dot(p, v)) for p in pts) - min(float(np.dot(p, v)) for p in pts)
+                if blends:
+                    params["length"], params["width"] = _r(max(a2, b2)), _r(min(a2, b2))
+                wdir = v if b2 <= a2 else u
+                if _axis_aligned(wdir):
+                    params["width_axis"] = float(int(np.argmax(np.abs(wdir))))
         if kind == FeatureKind.pocket and cyls and "radius" not in params:
             params["radius"] = _r(min(c.radius for c in cyls))
         if kind == FeatureKind.pocket:
@@ -1014,7 +1028,27 @@ def find_planar_extremes(ctx: Ctx, axis: np.ndarray) -> None:
             continue
         t = float(np.dot(F.point, unit(axis)))
         if abs(t - lo) < LIN_TOL or abs(t - hi) < LIN_TOL:
-            ctx.add(RawFeature(FeatureKind.planar_face, [F.idx], {"area": _r(F.area)}, F.normal.copy(), F.centroid.copy()))
+            params = {"area": _r(F.area)}
+            rim = _rim_thickness(ctx, F, hi - lo)
+            if rim is not None:
+                params["rim_thickness"] = _r(rim)
+            ctx.add(RawFeature(FeatureKind.planar_face, [F.idx], params, F.normal.copy(), F.centroid.copy()))
+
+
+def _rim_thickness(ctx: Ctx, F: FaceRec, height: float) -> float | None:
+    """The material under an end face at its rim (a flange's thickness below its face):
+    straight in from a point just inside the face's outermost corner to the first plane
+    face square to it. None when that is not a plane or not thin against the part."""
+    if not F.vertices:
+        return None
+    c = np.array(F.centroid, dtype=float)
+    n = unit(F.normal)
+    far = max((np.array(p, dtype=float) for p in F.vertices), key=lambda p: float(np.linalg.norm((p - c) - np.dot(p - c, n) * n)))
+    d = (c - far) - np.dot(c - far, n) * n
+    if float(np.linalg.norm(d)) < 2.0:
+        return None
+    t = ray_backing_plane(ctx.shape, far + unit(d) * 1.0, -n)
+    return t if t is not None and LIN_TOL < t < 0.5 * height else None
 
 
 # ---------------------------------------------------------------- rotational
