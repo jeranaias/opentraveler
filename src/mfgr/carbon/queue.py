@@ -547,7 +547,8 @@ def _execute(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worke
 
     def context() -> None:
         if hook is not None:
-            hook(draft_id=draft.id, shop=shop, inspection_plan_id=out.get("replace_inspection_plan"), draft=draft)
+            hook(draft_id=draft.id, shop=shop, inspection_plan_id=out.get("replace_inspection_plan"), draft=draft,
+                 item_id=out.get("upsert_part"))
 
     unchanged = done.get("check_current", {}).get("output", {}) or {}
     unchanged = bool(unchanged.get("unchanged")) if isinstance(unchanged, dict) else False

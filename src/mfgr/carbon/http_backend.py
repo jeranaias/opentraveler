@@ -719,9 +719,14 @@ class HttpBackend(CarbonBackend):
         self.close()
 
     def set_release_context(self, *, draft_id: str | None = None, shop: ShopConfig | None = None,
-                            inspection_plan_id: str | None = None, draft: Any = None, **_: Any) -> None:
-        """Extra facts the base interface does not carry (used by ``release_via_queue``)."""
+                            inspection_plan_id: str | None = None, draft: Any = None,
+                            item_id: str | None = None, **_: Any) -> None:
+        """Extra facts the base interface does not carry (used by ``release_via_queue``).
+        ``item_id``: the part's item, which a resumed release has from its recorded steps
+        (the setup pictures' slides name its item files)."""
         self._draft_id = draft_id
+        if item_id:
+            self._floor_item_id = item_id
         if shop is not None:
             self._shop = shop
             self._wc_kind = {wc.id: wc.kind for wc in shop.work_centers}
@@ -1070,6 +1075,7 @@ class HttpBackend(CarbonBackend):
 
         A Draft owned by a change notice (``changeOrderId`` set) is never used.
         """
+        self._floor_item_id = item_id  # the item whose files the operations' slides name
 
         def lookup() -> str | None:
             drafts = [m for m in self._methods(item_id)

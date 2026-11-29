@@ -399,6 +399,39 @@ def test_a_step_removed_in_carbon_is_a_difference(hub, api_release):
         co.op_steps[sid] = row
 
 
+def test_resumed_release_finds_the_item_for_the_setup_pictures(hub, srv, tmp_path):
+    """A release stopped after its documents are attached is resumed from the queue on a fresh
+    backend, which skips attach_documents: the setup slides still name the item's files."""
+    from mfgr.carbon.queue import ReleaseQueue, release_via_queue
+    from testbench.carbon_mock.harness import fast_backend
+
+    d, shop = hub
+    d = renamed(d, "TB-FLOOR-HUB3")
+    fl._VIEWS.clear()
+    q = ReleaseQueue(str(tmp_path / "q.sqlite"))
+    with fast_backend(srv, mapping=CarbonMapping(create_missing=True)) as be:
+        def stop(*_a, **_k):
+            raise RuntimeError("worker stopped")
+
+        be.read_back = stop  # check_current, the step after attach_documents, dies
+        with pytest.raises(Exception):
+            release_via_queue(q, be, d, shop)
+    st = q.latest_for_draft(d.id)
+    assert st is not None and "attach_documents" in {s["name"] for s in q.steps(st.release_id)}
+    if st.state == "failed":
+        q.retry(st.release_id)
+    with fast_backend(srv, mapping=CarbonMapping(create_missing=True)) as be2:
+        r = release_via_queue(q, be2, release_id=st.release_id)
+        assert r.ok, (r.error, r.readback_diff)
+        view = fl.floor_view(d, shop, be2.mapping)
+        rb = be2.read_back(r.carbon_item_id)
+    images = [s for o in rb["operations"] for s in o["floor"]["steps"] if s["slides"]]
+    want = [s for o in view.ops.values() for s in o.steps if s.image]
+    assert want and len(images) == len(want)
+    assert all(s["slides"][0]["image_path"].startswith(f"{srv.company}/parts/{r.carbon_item_id}/") for s in images)
+    fl._VIEWS.clear()
+
+
 def test_new_version_keeps_and_updates_the_floor(hub, srv, tmp_path):
     """A changed draft makes a new make-method version (Carbon copies the tools and steps):
     the release edits the copy to match and removes only the steps it wrote."""
