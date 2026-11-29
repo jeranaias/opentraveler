@@ -6,7 +6,7 @@ first few layouts that meet them (largest scale first) are rendered and linted;
 the lowest lint score wins, ties going to the larger scale, then to the
 requested sheet size.
 
-Behind MFGR_DRAWING_V2=choose until every hero sheet scores no worse with it.
+On by default (DEFAULT_V2); MFGR_DRAWING_V2 without "choose" keeps the v1 sheet.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ TOP_N = 4  # candidates linted
 MAX_RENDERS = 14  # renders spent looking for them
 
 
-DEFAULT_V2: frozenset[str] = frozenset({"datums"})  # flags on when MFGR_DRAWING_V2 is unset
+DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose"})  # flags on when MFGR_DRAWING_V2 is unset
 
 
 def v2(flag: str) -> bool:
