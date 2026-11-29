@@ -19,16 +19,20 @@ TOP_N = 4  # candidates linted
 MAX_RENDERS = 14  # renders spent looking for them
 
 
-DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose"})  # flags on when MFGR_DRAWING_V2 is unset
+DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose"})  # sheet-lane parts on by default
 
 
 def v2(flag: str) -> bool:
-    """True when MFGR_DRAWING_V2 (comma separated) names this flag; when it is unset,
-    when DEFAULT_V2 does. MFGR_DRAWING_V2=none turns every flag off."""
-    env = os.environ.get("MFGR_DRAWING_V2")
-    if env is None:
-        return flag in DEFAULT_V2
-    return flag in {f.strip() for f in env.split(",") if f.strip()}
+    """The sheet-lane switches, read the way flags.v2 reads MFGR_DRAWING_V2 (one variable,
+    one meaning): a listed part is on, "-name" turns one off, "v1" turns every default off,
+    "all" turns every part on; otherwise DEFAULT_V2 decides."""
+    toks = {p.strip().lower() for p in os.environ.get("MFGR_DRAWING_V2", "").split(",") if p.strip()}
+    flag = flag.lower()
+    if f"-{flag}" in toks:
+        return False
+    if flag in toks or "all" in toks:
+        return True
+    return flag in DEFAULT_V2 and "v1" not in toks
 
 
 def half_scale(s: float, scales: list[float]) -> float:

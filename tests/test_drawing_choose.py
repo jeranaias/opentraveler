@@ -21,10 +21,17 @@ def test_half_scale_is_a_standard_scale():
 
 
 def test_flag_parsing(monkeypatch):
-    monkeypatch.setenv("MFGR_DRAWING_V2", "datums, choose")
-    assert v2("choose") and v2("datums") and not v2("order")
-    monkeypatch.setenv("MFGR_DRAWING_V2", "none")
+    monkeypatch.setenv("MFGR_DRAWING_V2", "order")
+    assert v2("order") and v2("choose") == ("choose" in DEFAULT_V2)
+    # another lane's part in the list leaves the sheet-lane defaults alone (flags.v2 semantics)
+    monkeypatch.setenv("MFGR_DRAWING_V2", "weldsec")
+    assert v2("datums") == ("datums" in DEFAULT_V2) and not v2("order")
+    monkeypatch.setenv("MFGR_DRAWING_V2", "-choose")
+    assert not v2("choose")
+    monkeypatch.setenv("MFGR_DRAWING_V2", "v1")
     assert not v2("choose") and not v2("datums")
+    monkeypatch.setenv("MFGR_DRAWING_V2", "v1,all")
+    assert v2("order")
     monkeypatch.delenv("MFGR_DRAWING_V2")
     assert v2("choose") == ("choose" in DEFAULT_V2) and not v2("order")
 
