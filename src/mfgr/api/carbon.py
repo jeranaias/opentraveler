@@ -180,6 +180,9 @@ def basic_release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None 
             from mfgr.pipeline import load_shop
 
             shop = load_shop()
+        ctx = getattr(backend, "set_release_context", None)
+        if callable(ctx):  # labels (balloon numbers) and the floor view come from the draft
+            ctx(draft_id=draft.id, draft=draft, shop=shop)
         wc_map = backend.ensure_shop(shop); calls += 1
         item_id = backend.upsert_part(draft.part); calls += 1
         mm_id = backend.draft_make_method(item_id); calls += 1
