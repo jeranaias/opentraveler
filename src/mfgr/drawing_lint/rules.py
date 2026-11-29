@@ -1978,6 +1978,25 @@ def rule_ins10_one_dimension_two_features(ctx: Ctx) -> list[Violation]:
     return out
 
 
+# Y14.5 characteristic symbols. The sheet font stack (Helvetica, Arial, Liberation Sans) has
+# none of them, so a renderer substitutes a box or another font's guess; the generator must
+# draw them as strokes, as it already does for position, flatness, runout, depth and c'bore.
+GDT_GLYPHS = "⌓⌒⏥⌖◎⌯↗⌰⊥∠∥○⌭▱⌀"
+
+
+def rule_tol16_symbol_as_font_text(ctx: Ctx) -> list[Violation]:
+    """TOL-16: a geometric characteristic symbol set as font text renders as a box (or as
+    whatever a fallback font draws) on the shop's viewer and in the PDF - the frame then
+    names no characteristic. Draw the symbol as strokes."""
+    hits = [t for t in ctx.texts("sheet", "notes") if any(ch in GDT_GLYPHS for ch in t.s)]
+    if not hits:
+        return []
+    syms = "".join(dict.fromkeys(ch for t in hits for ch in t.s if ch in GDT_GLYPHS))
+    return [Violation("TOL-16", Severity.major,
+                      f"{len(hits)} text(s) set the characteristic symbol(s) {syms} in the sheet font, which has no "
+                      "such glyph (the PDF shows a box): draw the symbol as strokes", _c(hits[0].box))]
+
+
 ALL_RULES = [
     rule_tol01, rule_tol03_general, rule_tol04_datums, rule_tol06_finish,
     rule_cmp03_hidden, rule_cmp04_decimals, rule_cmp07_operation, rule_tol08_gdt_notes, rule_con08_callouts,
@@ -1994,5 +2013,5 @@ ALL_RULES = [
     rule_tol11_basic_and_tolerance,
     rule_tol12_draft_datums, rule_tol13_common_datum_split, rule_ins08_dimension_by_note, rule_tol14_basic_angle,
     rule_tol15_cited_datums_identified, rule_lay11_pictorial_scale, rule_ins09_unbound_dimension,
-    rule_ins10_one_dimension_two_features,
+    rule_ins10_one_dimension_two_features, rule_tol16_symbol_as_font_text,
 ]

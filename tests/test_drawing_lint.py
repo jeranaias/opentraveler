@@ -284,6 +284,16 @@ def test_holes_of_a_hex_field_are_not_a_bolt_circle(tmp_path):
     assert any(v.rule == "CON-07" and v.severity.value == "major" for v in run(sh, tmp_path))
 
 
+def test_characteristic_symbol_set_as_font_text_is_major(tmp_path):
+    # robot (drawing/sheet-lane 6964848): the profile frames set '⌓' as text; the PDF shows a filled box
+    sh = _frame(Sheet().plate(), 310, 60, ["0.5", "A", "B", "D"])
+    sh.text(312.0, 63.7, "⌓")
+    hits = [v for v in run(sh, tmp_path) if v.rule == "TOL-16"]
+    assert len(hits) == 1 and hits[0].severity.value == "major" and "⌓" in hits[0].message
+    stroked = _frame(Sheet().plate(), 310, 60, ["0.5", "A", "B", "D"])  # symbol drawn as strokes
+    assert "TOL-16" not in rules(run(stroked, tmp_path))
+
+
 def test_bolt_circle_at_half_scale(tmp_path):
     # drawn at 1:2 the same circles stand for a Ø190 bolt circle with Ø22 holes
     bad = run(_flange("6X Ø11 THRU EQ SP ON Ø95 PCD", scale="1:2"), tmp_path)
