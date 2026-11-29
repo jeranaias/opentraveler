@@ -113,8 +113,7 @@ def svg_text(sheet: Sheet) -> str:
                 pts = " ".join(f"{x:.3f},{Y(y):.3f}" for x, y in piece[1])
                 out.append(f'<polyline points="{pts}" fill="none" stroke="{INK}" stroke-width="{0.09 * t.size:.3f}"/>')
     out.append("</g></svg>")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(out))
+    return "\n".join(out)
 
 
 # ---------------- PDF ----------------
