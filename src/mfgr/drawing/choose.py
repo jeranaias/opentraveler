@@ -22,7 +22,7 @@ MAX_RENDERS = 14  # renders spent looking for them
 VIEW_SHARE_FLOOR = 0.12
 
 
-DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose", "order"})  # sheet-lane parts on by default
+DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose", "order", "lift"})  # sheet-lane parts on by default
 
 
 def v2(flag: str) -> bool:
