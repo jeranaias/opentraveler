@@ -299,7 +299,7 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     if hit and v2("lift") and getattr(r, "section", None) and not has_rear             and all(e is env["right"] for e in hit):
         # only the end view meets the title block, and it is a labelled section (Y14.3 lets
         # it stand off its projection line): lift that column, not the whole group
-        lift_y = tbk[3] + br["bottom"] + 2.0
+        lift_y = tbk[3] + br["bottom"] + 9.0  # and room for its SECTION label below the band
         pos2, env2 = place(x0, y0, lift_y)
         if not hits_tb(env2) and not ("top" in env2 and rects_overlap(env2["right"], env2["top"])):
             pos, env, hit = pos2, env2, []
