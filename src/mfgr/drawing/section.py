@@ -335,7 +335,7 @@ _AX = {"x": 0, "y": 1, "z": 2}
 
 def weld_members(fs, x, y, z, depth: float) -> list[tuple[str, list[tuple[float, float]]]]:
     """Regions of a weldment's cut face that belong to one member, in view coordinates:
-    ("weld", bead triangle) for each fillet bead crossing the plane, ("gusset", triangle)
+    ("weld", bead triangle) for each fillet bead crossing the plane, ("gusset", box)
     for each gusset plate the plane cuts, and ("base", half-plane as a large polygon) for
     the plate most beads stand on. The rest of the cut is the plates the beads join to it
     (the lugs). A fused model has no faces between its members, so they are rebuilt from
@@ -384,12 +384,15 @@ def weld_members(fs, x, y, z, depth: float) -> list[tuple[str, list[tuple[float,
             heel = np.array(loc, dtype=float)
             for a in axes:
                 heel[_AX[a]] = float(P[f"heel_{a}"])
-            pts = [heel]
-            for a in axes:
-                q = heel.copy()
-                q[_AX[a]] = float(P[f"leg_{a}_end"])
-                pts.append(q)
-            out.append(("gusset", [v2d(p) for p in pts]))
+            # the box from the heel to both leg ends, not the triangle: a gusset with a
+            # clipped toe (a flat at the leg end) would leave a sliver beyond the slant hatched
+            # as the plate beside it and the slant drawn twice. Inside the cut that box holds
+            # only the gusset (the beads are matched first).
+            a0, a1 = axes
+            e0, e1, corner = heel.copy(), heel.copy(), heel.copy()
+            e0[_AX[a0]] = corner[_AX[a0]] = float(P[f"leg_{a0}_end"])
+            e1[_AX[a1]] = corner[_AX[a1]] = float(P[f"leg_{a1}_end"])
+            out.append(("gusset", [v2d(p) for p in (heel, e0, corner, e1)]))
     if votes:
         (a, t, side), _ = max(votes.items(), key=lambda kv: kv[1])
         e = np.zeros(3)
