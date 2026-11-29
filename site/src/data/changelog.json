@@ -1,7 +1,32 @@
 [
-  { "rev": "A", "description": "Canonical data model, module contracts, Carbon backend interface", "date": "2026-11-27" },
-  { "rev": "B", "description": "Eight example parts with metadata and renders; README; licensing notices", "date": "2026-11-27" },
-  { "rev": "C", "description": "Project site (preview)", "date": "2026-11-27" },
-  { "rev": "D", "description": "Public launch: site, README, quickstart, live tracker; pump hub and spindle sheets pass the drawing checker", "date": "2026-11-28" },
-  { "rev": "E", "description": "Heatsink sheet passes (round 21). Spindle sheet withdrawn (round 22): one balloon covered both collars, so the right collar was never inspected; new lint rules INS-09 and INS-10 catch it", "date": "2026-11-28" }
+  {
+    "rev": "A",
+    "description": "Canonical data model, module contracts, Carbon backend interface",
+    "date": "2026-11-27"
+  },
+  {
+    "rev": "B",
+    "description": "Eight example parts with metadata and renders; README; licensing notices",
+    "date": "2026-11-27"
+  },
+  {
+    "rev": "C",
+    "description": "Project site (preview)",
+    "date": "2026-11-27"
+  },
+  {
+    "rev": "D",
+    "description": "Public launch: site, README, quickstart, live tracker; pump hub and spindle sheets pass the drawing checker",
+    "date": "2026-11-28"
+  },
+  {
+    "rev": "E",
+    "description": "Heatsink sheet passes (round 21). Spindle sheet withdrawn (round 22): one balloon covered both collars, so the right collar was never inspected; new lint rules INS-09 and INS-10 catch it",
+    "date": "2026-11-28"
+  },
+  {
+    "rev": "F",
+    "description": "Pump hub sheet withdrawn (round 23): its overall length was inspected on a reference dimension while the chain of lengths also set it; new lint rule INS-11 catches it. Drawing generator rework under way: all 8 sheets rendered and linted in CI on every change",
+    "date": "2026-11-29"
+  }
 ]
