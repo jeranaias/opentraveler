@@ -482,6 +482,9 @@ class Gdt:
                         self.reasons.append(f"{c.id} positions {', '.join(sorted(fids))}, which "
                                             f"{', '.join(o.char_ids)} also locates with +/- limits; the plan must "
                                             "make the location basic or drop the position row")
+                    elif any(not v.chars and v.unit == "mm" and v.nominal is not None
+                             and abs(v.nominal * 100 - round(v.nominal * 100)) > 1e-6 for v in o.values()):
+                        continue  # a computed coordinate prints rounded, for reference: never basic (exact)
                     else:
                         o.basic = True  # its untoleranced location dimensions are basic
                         for v in o.values():
