@@ -1022,3 +1022,5 @@ def test_one_plain_dimension_for_two_features_is_critical(tmp_path):
     wd = [{"characteristic_id": r["id"], "text": sym, "view": "front", "balloon": 8 + k} for k, r in enumerate(weld)]
     assert not go(weld[:2], wd[:2])
     assert go(weld, wd)
+    one_side = [dict(d, text="5 +1/0 ◣ 38 FILLET WELD SYMBOL, ARROW SIDE") for d in wd[:2]]
+    assert go(weld[:2], one_side)  # two joints on a one-sided symbol with no 2X
