@@ -2477,12 +2477,13 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.0,
-     "ready": false,
-     "reasons": [
-      "purchasing: choose the supplier for chem film / chromate conversion and confirm price and lead time"
-     ],
-     "estimates": {}
+     "score": 0.8,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "lead_days": 5.0,
+      "unit_cost": 4.0
+     }
     }
    },
    {

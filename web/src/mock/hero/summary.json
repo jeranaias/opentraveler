@@ -25,10 +25,10 @@
   "scale": null,
   "glb_kb": 329,
   "s": {
-   "geometry": 1.47,
+   "geometry": 1.82,
    "routing+plan": 0.04,
-   "drawing": 17.1,
-   "total": 22.8
+   "drawing": 18.56,
+   "total": 24.5
   }
  },
  "gearbox_housing": {
@@ -36,7 +36,7 @@
   "features": 61,
   "ops": 9,
   "chars": 65,
-  "flagged_ops": 2,
+  "flagged_ops": 0,
   "flagged_chars": 3,
   "ready_chars": 62,
   "drawing_ready": false,
@@ -61,10 +61,10 @@
   "scale": null,
   "glb_kb": 339,
   "s": {
-   "geometry": 1.62,
+   "geometry": 1.38,
    "routing+plan": 0.05,
-   "drawing": 32.41,
-   "total": 37.5
+   "drawing": 33.2,
+   "total": 38.0
   }
  },
  "quad_motor_mount": {
@@ -72,7 +72,7 @@
   "features": 27,
   "ops": 10,
   "chars": 35,
-  "flagged_ops": 2,
+  "flagged_ops": 0,
   "flagged_chars": 3,
   "ready_chars": 32,
   "drawing_ready": false,
@@ -97,10 +97,10 @@
   "scale": null,
   "glb_kb": 107,
   "s": {
-   "geometry": 0.92,
-   "routing+plan": 0.06,
-   "drawing": 37.04,
-   "total": 39.5
+   "geometry": 0.86,
+   "routing+plan": 0.05,
+   "drawing": 36.79,
+   "total": 39.3
   }
  },
  "spindle_shaft": {
@@ -108,7 +108,7 @@
   "features": 23,
   "ops": 9,
   "chars": 35,
-  "flagged_ops": 2,
+  "flagged_ops": 1,
   "flagged_chars": 4,
   "ready_chars": 31,
   "drawing_ready": false,
@@ -128,10 +128,10 @@
   "scale": null,
   "glb_kb": 107,
   "s": {
-   "geometry": 0.83,
+   "geometry": 1.06,
    "routing+plan": 0.05,
-   "drawing": 40.37,
-   "total": 45.3
+   "drawing": 39.99,
+   "total": 45.8
   }
  },
  "sheet_enclosure": {
@@ -139,7 +139,7 @@
   "features": 83,
   "ops": 8,
   "chars": 54,
-  "flagged_ops": 4,
+  "flagged_ops": 3,
   "flagged_chars": 1,
   "ready_chars": 53,
   "drawing_ready": false,
@@ -164,10 +164,10 @@
   "scale": null,
   "glb_kb": 532,
   "s": {
-   "geometry": 1.81,
+   "geometry": 1.65,
    "routing+plan": 0.04,
-   "drawing": 74.16,
-   "total": 84.5
+   "drawing": 74.02,
+   "total": 83.1
   }
  },
  "heatsink_block": {
@@ -175,7 +175,7 @@
   "features": 46,
   "ops": 8,
   "chars": 35,
-  "flagged_ops": 3,
+  "flagged_ops": 1,
   "flagged_chars": 2,
   "ready_chars": 33,
   "drawing_ready": false,
@@ -199,10 +199,10 @@
   "scale": null,
   "glb_kb": 165,
   "s": {
-   "geometry": 1.55,
-   "routing+plan": 0.2,
-   "drawing": 14.54,
-   "total": 20.3
+   "geometry": 1.4,
+   "routing+plan": 0.03,
+   "drawing": 11.93,
+   "total": 17.2
   }
  },
  "pump_hub": {
@@ -210,7 +210,7 @@
   "features": 24,
   "ops": 12,
   "chars": 24,
-  "flagged_ops": 3,
+  "flagged_ops": 2,
   "flagged_chars": 3,
   "ready_chars": 21,
   "drawing_ready": false,
@@ -230,9 +230,9 @@
   "scale": null,
   "glb_kb": 127,
   "s": {
-   "geometry": 0.97,
-   "routing+plan": 0.06,
-   "drawing": 18.38,
+   "geometry": 0.91,
+   "routing+plan": 0.05,
+   "drawing": 18.7,
    "total": 20.8
   }
  },
@@ -241,7 +241,7 @@
   "features": 23,
   "ops": 9,
   "chars": 36,
-  "flagged_ops": 3,
+  "flagged_ops": 1,
   "flagged_chars": 1,
   "ready_chars": 35,
   "drawing_ready": false,
@@ -264,10 +264,10 @@
   "scale": null,
   "glb_kb": 81,
   "s": {
-   "geometry": 1.2,
-   "routing+plan": 0.04,
-   "drawing": 25.18,
-   "total": 28.8
+   "geometry": 1.05,
+   "routing+plan": 0.03,
+   "drawing": 23.1,
+   "total": 25.7
   }
  }
 }

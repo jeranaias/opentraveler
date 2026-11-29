@@ -1912,11 +1912,9 @@
      "C065"
     ],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "op 2 holds the part on its machined profile (no parallel flats): soft jaws or a pin fixture through the bores assumed; confirm workholding"
-     ],
+     "score": 0.522,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 18.4278,
       "history_rows_run": 506.0,
@@ -2033,12 +2031,13 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.0,
-     "ready": false,
-     "reasons": [
-      "purchasing: choose the supplier for paint / primer and confirm price and lead time"
-     ],
-     "estimates": {}
+     "score": 0.8,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "lead_days": 7.0,
+      "unit_cost": 11.0
+     }
     }
    },
    {
@@ -2137,7 +2136,7 @@
    {
     "label": "5-axis: side features in one clamping",
     "operations": [
-     "5AX-01: 5-axis op 1, fixture plate: +Z side and +X in one clamping (3+2 indexing)",
+     "5AX-01: 5-axis op 1, dovetail fixture plate: +Z side and +X in one clamping (3+2 indexing)",
      "VMC-01: Mill op 2 (flip), soft jaws: -Z side, face to thickness, back features"
     ],
     "setups": 2,

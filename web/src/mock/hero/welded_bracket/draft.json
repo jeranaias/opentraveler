@@ -850,12 +850,13 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.0,
-     "ready": false,
-     "reasons": [
-      "purchasing: choose the supplier for heat treat and confirm price and lead time"
-     ],
-     "estimates": {}
+     "score": 0.8,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "lead_days": 7.0,
+      "unit_cost": 12.0
+     }
     }
    },
    {
@@ -996,12 +997,13 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.0,
-     "ready": false,
-     "reasons": [
-      "purchasing: choose the supplier for paint / primer and confirm price and lead time"
-     ],
-     "estimates": {}
+     "score": 0.8,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "lead_days": 7.0,
+      "unit_cost": 11.0
+     }
     }
    },
    {

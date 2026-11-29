@@ -1022,12 +1022,13 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.0,
-     "ready": false,
-     "reasons": [
-      "purchasing: choose the supplier for cylindrical grind and confirm price and lead time"
-     ],
-     "estimates": {}
+     "score": 0.8,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "lead_days": 10.0,
+      "unit_cost": 35.0
+     }
     }
    },
    {

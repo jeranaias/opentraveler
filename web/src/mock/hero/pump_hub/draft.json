@@ -1175,12 +1175,13 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.0,
-     "ready": false,
-     "reasons": [
-      "purchasing: choose the supplier for passivate and confirm price and lead time"
-     ],
-     "estimates": {}
+     "score": 0.8,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "lead_days": 4.0,
+      "unit_cost": 3.5
+     }
     }
    },
    {
@@ -1284,7 +1285,7 @@
     "operations": [
      "LATHE-01: Turn op 1 (first end): OD, face, center",
      "LATHE-01: Turn op 2 (flip, second end): OD, face, center",
-     "5AX-01: 5-axis op 1, fixture plate: +Z side and +Y, -Y, -Z in one clamping (3+2 indexing)"
+     "5AX-01: 5-axis op 1, dovetail fixture plate: +Z side and +Y, -Y, -Z in one clamping (3+2 indexing)"
     ],
     "setups": 3,
     "machine_min_per_part": 66.38,

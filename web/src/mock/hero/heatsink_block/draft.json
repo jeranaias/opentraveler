@@ -1447,11 +1447,9 @@
      "C035"
     ],
     "confidence": {
-     "score": 0.3,
-     "ready": false,
-     "reasons": [
-      "op 2 holds the part on its machined profile (no parallel flats): soft jaws or a pin fixture through the bores assumed; confirm workholding"
-     ],
+     "score": 0.582,
+     "ready": true,
+     "reasons": [],
      "estimates": {
       "physics_run": 3.0044,
       "history_rows_run": 506.0,
@@ -1567,12 +1565,13 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.0,
-     "ready": false,
-     "reasons": [
-      "purchasing: choose the supplier for anodize and confirm price and lead time"
-     ],
-     "estimates": {}
+     "score": 0.8,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "lead_days": 5.0,
+      "unit_cost": 6.5
+     }
     }
    },
    {

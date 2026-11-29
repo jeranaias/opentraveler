@@ -1501,8 +1501,7 @@
      "score": 0.3,
      "ready": false,
      "reasons": [
-      "lot quantity unknown; setup/fixture plan and history match depend on it",
-      "op 2 holds the part on its machined profile (no parallel flats): soft jaws or a pin fixture through the bores assumed; confirm workholding"
+      "lot quantity unknown; setup/fixture plan and history match depend on it"
      ],
      "estimates": {
       "physics_run": 2.7977,
@@ -1620,13 +1619,15 @@
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.0,
+     "score": 0.1,
      "ready": false,
      "reasons": [
-      "lot quantity unknown; setup/fixture plan and history match depend on it",
-      "purchasing: choose the supplier for anodize and confirm price and lead time"
+      "lot quantity unknown; setup/fixture plan and history match depend on it"
      ],
-     "estimates": {}
+     "estimates": {
+      "lead_days": 5.0,
+      "unit_cost": 6.5
+     }
     }
    },
    {
