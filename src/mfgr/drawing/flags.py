@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 
 # parts that made no sheet's lint score worse and are on by default
-DEFAULT_ON = frozenset({"ordtext"})
+DEFAULT_ON = frozenset({"ordtext", "weldcount", "weldsec", "angleleader"})
 
 
 def v2(part: str) -> bool:
