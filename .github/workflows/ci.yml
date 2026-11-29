@@ -37,7 +37,7 @@ jobs:
           echo "$(wc -l < all-tests.txt) tests collected, $(wc -l < shard.txt) in shard ${{ matrix.shard }}"
       - run: uv run pytest -q -p no:cacheprovider -m "not soak" --junitxml=junit-${{ matrix.shard }}.xml @shard.txt
       # per-test times; refresh .test_durations from them with scripts/ci_shards.py update
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-durations-${{ matrix.shard }}
@@ -67,9 +67,9 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "No Carbon client, API or Carbon HTTP test change: soak skipped" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.need.outputs.run == 'true'
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v10.4.0
         if: steps.need.outputs.run == 'true'
       - run: uv sync --frozen --python 3.12
         if: steps.need.outputs.run == 'true'
