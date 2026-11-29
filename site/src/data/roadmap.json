@@ -1,5 +1,5 @@
 {
-  "tracker": "https://github.com/jeranaias/opentraveler/milestones",
+  "tracker": "https://github.com/jeranaias/opentraveler#roadmap",
   "issues": "https://github.com/jeranaias/opentraveler/issues",
   "contributing": "https://github.com/jeranaias/opentraveler/blob/main/CONTRIBUTING.md",
   "good_first": "https://github.com/jeranaias/opentraveler/labels/good%20first%20issue",
@@ -14,7 +14,7 @@
     {
       "state": "today",
       "what": "All eight sample drawing sheets pass the drawing checker: gearbox OT-1002 and quad motor mount OT-1003 (round 30), heatsink OT-1006, welded clevis OT-1008 and chassis OT-1005 (round 29), robot bracket OT-1001 (round 26), spindle OT-1004 and pump hub OT-1007 (round 25). The spindle and pump hub were withdrawn in rounds 22 and 23 after the checker found errors it had missed, and pass again after the drawing generator rework. The heatsink (round 21) was withdrawn in round 28 after the checker found two inspection rows with different limits on one printed dimension, and passes again in round 29 with one pitch row",
-      "short": "3 drawing sheets pass the checker: robot bracket, spindle, pump hub",
+      "short": "All 8 drawing sheets pass the checker",
       "when": "now",
       "link": "drawings/"
     },

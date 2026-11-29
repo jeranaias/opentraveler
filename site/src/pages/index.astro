@@ -46,6 +46,8 @@ const featureKinds = Object.entries(part?.geometry?.features_by_kind ?? {}) as [
 const featureRows = story.features.length ? story.features : geoFeatures.filter((f) => f.kind !== 'fillet' && f.kind !== 'planar_face').slice(0, 9);
 const fmt = (v: number | null | undefined, d = 1) => (v === null || v === undefined ? '' : v.toFixed(d));
 const D: any = P.drawings;
+const sum2 = (xs: any[], k: string) => xs.reduce((a: number, o: any) => a + Number((o[k] ?? 0).toFixed(k === 'run_min' ? 2 : 1)), 0);
+const millMin = story.operations.filter((o: any) => /^(VMC|HMC|MILL|LATHE|TURN|5AX)/i.test(o.work_center ?? '')).reduce((a: number, o: any) => a + (o.run_min ?? 0), 0);
 const timesReady = !story.placeholder && story.operations.every((o: any) => o.setup_min != null && o.run_min != null);
 const release: any = (story as any).release;
 // real release of this part to the self-hosted Carbon test instance, when recorded
@@ -63,12 +65,12 @@ const showcase = [
       <div class="intro-text">
         <p class="label">Manufacturing engineering, drafted from CAD</p>
         <h1>STEP in. Routing, inspection plan and drawing out. Reviewed, then released to Carbon ERP.</h1>
-        <p class="lede">A line is marked ready only when it has passed every check. Anything uncertain is flagged with a reason the engineer can act on.</p>
+        <p class="lede">A line is marked ready only when it passes our checks, and anything uncertain is flagged with a reason the engineer can act on. The checks still miss things: on 1000 generated test parts they let 951 wrong values through as ready (<a href={`${base}results/`}>results</a>).</p>
         <div class="cta">
           <a class="btn primary" href={`${base}docs/quickstart/`}>Quickstart</a>
           <a class="btn" href={`${base}demo/`}>Demo</a>
           <a class="btn" href="https://github.com/jeranaias/opentraveler">Source</a>
-          <a class="btn" href="https://github.com/jeranaias/opentraveler/milestones">Tracker</a>
+          <a class="btn" href="https://github.com/jeranaias/opentraveler#roadmap">Roadmap</a>
         </div>
         <BuildInPublic compact />
         <dl class="stats" id="stats">
@@ -152,9 +154,10 @@ const showcase = [
                     </tr>
                   ))}
                 </tbody>
-                {S.totals && <tfoot><tr><td></td><td colspan="2">{story.operations.length} operations{S.setups != null ? `, ${S.setups} setups` : ''}{S.totals.ops_flagged ? `, ${S.totals.ops_flagged} flagged` : ''}</td><td class="num">{fmt(S.totals.setup_min)}</td><td class="num">{fmt(S.totals.run_min, 2)}</td></tr></tfoot>}
+                {S.totals && <tfoot><tr><td></td><td colspan="2">{story.operations.length} operations{S.setups != null ? `, ${S.setups} setups` : ''}{S.totals.ops_flagged ? `, ${S.totals.ops_flagged} flagged` : ''}</td><td class="num">{fmt(sum2(story.operations, 'setup_min'))}</td><td class="num">{fmt(sum2(story.operations, 'run_min'), 2)}</td></tr></tfoot>}
               </table>
               {S.source && <p class="note">Draft from <code>mfgr.pipeline</code> at {S.source_commit ?? 'main'} ({S.date}), {S.shop ? `rates from the built-in demo shop (${S.shop})` : 'rates from the built-in demo shop'}{S.history_rows ? `, ${S.history_rows} history rows` : ', no shop history'}, lot of {S.quantity}. Times are estimates until a shop's own history calibrates them.</p>}
+              {!S.history_rows && millMin > 0 && <p class="note">Machining run times read low without shop history: {millMin.toFixed(1)} min of mill time here, where a shop would expect several times that. The time model is open work (<a href="https://github.com/jeranaias/opentraveler/issues/103">#103</a>).</p>}
               {S.totals?.ops_flagged > 0 && <p class="note">Flagged for the engineer: {[...new Set(story.operations.filter((o: any) => o.ready === false && o.reason).map((o: any) => o.reason))].slice(0, 3).join('; ')}.</p>}
               </>
             ) : (

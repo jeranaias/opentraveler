@@ -13,7 +13,7 @@ const href = (it: any) => (it.issue ? `${gh}${it.issue}` : it.link ? `${base}${i
 <div class:list={['bip', { compact }]} id={id}>
   <div class="bip-head">
     <p class="label">Build in public · status and dates</p>
-    <a class="mono trk" href={R.tracker}>Live tracker: milestones &rarr;</a>
+    <a class="mono trk" href={R.tracker}>Roadmap and open issues &rarr;</a>
   </div>
   <ul class="bip-list">
     {R.items.map((it: any) => (
@@ -27,7 +27,7 @@ const href = (it: any) => (it.issue ? `${gh}${it.issue}` : it.link ? `${base}${i
   <div class="try">
     <p class="label">Try it now, or wait?</p>
     <p><b>Tinkerers and contributors: try it now.</b> <code>docker compose up --build</code> (<a href={`${base}docs/quickstart/`}>Quickstart</a>), then upload an example STEP file or your own. The review UI, routing, inspection plan, release to the mock Carbon and the exports work today.</p>
-    <p><b>Evaluating it for a shop:</b> run the pilot playbook on five parts you have already made, against your own routings, prints and job actuals. No real shop has used it yet; drawing sheets are published one at a time as each passes the checker.</p>
+    <p><b>Evaluating it for a shop:</b> run the pilot playbook on five parts you have already made, against your own routings, prints and job actuals. No real shop has used it yet, and the testbench still finds wrong values marked ready (<a href={`${base}results/`}>results</a>).</p>
     <p class="links mono"><a href={R.contributing}>How to contribute</a> · <a href={R.good_first}>Good first issues</a> · <a href={R.issues}>Issues</a> · <a href={R.discussions}>Discussions</a></p>
   </div>
 </div>

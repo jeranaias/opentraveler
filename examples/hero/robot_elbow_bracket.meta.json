@@ -3,7 +3,7 @@
   "revision": "A",
   "description": "Robot arm elbow link bracket, 6204 bearing seat, reducer pilot",
   "material": "6061-T6 aluminium",
-  "stock": "plate 190 x 80 x 30",
+  "stock": "bar 224 x 75 x 30",
   "quantity": 25,
   "finish": "Clear anodize, MIL-A-8625 Type II Class 1",
   "tolerances": [
