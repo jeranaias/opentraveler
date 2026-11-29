@@ -17,6 +17,9 @@ from typing import Any, Callable
 
 TOP_N = 4  # candidates linted
 MAX_RENDERS = 14  # renders spent looking for them
+# the principal views' share of the drawing area, by the linter's view_share (LAY-12 fires
+# below 10%): a margin above it, so a chosen sheet never sits on the rule's edge
+VIEW_SHARE_FLOOR = 0.12
 
 
 DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose", "order"})  # sheet-lane parts on by default
@@ -64,6 +67,9 @@ def hard_failures(at: Any, fits: list[str], s: float, scales: list[float]) -> li
     iso = getattr(at, "iso_scale", None)
     if iso is not None and iso < half_scale(s, scales) - 1e-9:
         out.append(f"pictorial at {iso:g} is below half the sheet scale {s:g}")
+    share = getattr(at, "view_share", None)
+    if share is not None and share < VIEW_SHARE_FLOOR:
+        out.append(f"views span {100 * share:.1f}% of the drawing area, under {100 * VIEW_SHARE_FLOOR:.0f}%")
     return out
 
 
@@ -78,12 +84,15 @@ def choose(sizes: list[str], scales: list[float], prefits: Callable[[str, float]
     tried: list[Cand] = []
     ok: list[Cand] = []
     renders = 0
+    too_small: set[str] = set()
     for s in sorted(scales, reverse=True):
         for size in sizes:
             if len(ok) >= top_n or renders >= max_renders:
                 break
+            if size in too_small:
+                continue  # a smaller scale only shrinks the views further
             if not prefits(size, s):
-                tried.append(Cand(size, s, 0.0, False, hard=["views and bands exceed the frame, or the views are too small to read"]))
+                tried.append(Cand(size, s, 0.0, False, hard=["views and their annotation bands exceed the frame"]))
                 continue
             # the default pictorial; at the top of its space when the notes are short of room;
             # full size when the sheet scale allows it (the linter judges an empty sheet)
@@ -98,6 +107,9 @@ def choose(sizes: list[str], scales: list[float], prefits: Callable[[str, float]
                 tried.append(c)
                 if not c.hard:
                     ok.append(c)
+                elif any(h.startswith("views span") for h in c.hard):
+                    too_small.add(size)
+                    break
                 if (iso_max, iso_top) == (0.5, False):
                     if any("notes" in p or "isometric" in p for p in c.attempt.problems):
                         variants.append((0.5, True))
