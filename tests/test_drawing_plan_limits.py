@@ -299,6 +299,10 @@ def test_heatsink_locations_from_the_body_datum_face(tmp_path):
     rows = [c for c in plan.characteristics if set(c.feature_ids or [c.feature_id]) & lug
             and "position X" in c.description]
     assert lug and all("datum C" in c.description and c.nominal == 6.0 for c in rows), [c.description for c in rows]
+    # the lug holes are 6 beyond the face (on its outward side): the row says so
+    assert all("6.00 outside datum C" in c.description and "outside datum C" in (c.label or "") for c in rows), \
+        [(c.description, c.label) for c in rows]
+    assert "from datum C" in pocket.description  # inside the body: from the face, as before
 
 
 def test_enclosure_square_pattern_is_located_at_its_centre(tmp_path):

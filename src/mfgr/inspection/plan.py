@@ -1161,15 +1161,18 @@ def _in_lug(f: Feature, geo: PartGeometry, i: int) -> bool:
     return False
 
 
-def _datum_plane(drf: _DRF | None, i: int, x: float) -> tuple[float, str] | None:
-    """(signed distance along axis i, letter) from a datum plane of the frame normal to
-    axis i; None when there is none or the point lies on it."""
+def _datum_plane(drf: _DRF | None, i: int, x: float) -> tuple[float, str, bool] | None:
+    """(signed distance along axis i, letter, outside) from a datum plane of the frame
+    normal to axis i; ``outside``: the point lies beyond the face, on the side its
+    outward normal points to (a hole in a lug standing out of it). None when there is
+    none or the point lies on it."""
     for d in (drf.datums if drf is not None else []):
         if d.kind != "plane" or d.direction is None or d.origin is None:
             continue
-        if abs(abs(_xyz(d.direction)[i]) - 1.0) <= 1e-6:
+        n = _xyz(d.direction)[i]
+        if abs(abs(n) - 1.0) <= 1e-6:
             dist = x - _xyz(d.origin)[i]
-            return (dist, d.letter) if abs(dist) > 0.01 else None
+            return (dist, d.letter, dist * n > 0) if abs(dist) > 0.01 else None
     return None
 
 
@@ -1228,8 +1231,8 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
             return
         dp = _datum_plane(drf, i, p[i])
         if dp is not None:  # another datum face across this direction (a seat, a flange face)
-            dist, letter = dp
-            word = ("below" if dist < 0 else "above") if i == 2 else "from"
+            dist, letter, outside = dp
+            word = ("below" if dist < 0 else "above") if i == 2 else "outside" if outside else "from"
             v = _snap(abs(dist))
             out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} {word} datum {letter}", round(v, 4),
                               feature_ids=ids, match_kind="location", reasons=[reason]))
@@ -2110,7 +2113,7 @@ def engineer_label(c: Characteristic, datums: list[Datum], geo: PartGeometry) ->
         return f"position {v:g} from {where}"
 
     d = re.sub(r"\bposition ([XYZ]) (-?[\d.]+) from the \1 min face", lambda m: from_face(m).strip(), d)
-    d = re.sub(r"\bposition [XYZ] (-?[\d.]+) (from|below|above) datum ([A-Z])\b",
+    d = re.sub(r"\bposition [XYZ] (-?[\d.]+) (from|below|above|outside) datum ([A-Z])\b",
                lambda m: f"position {float(m.group(1)):g} {m.group(2)} datum {m.group(3)}", d)
     d = re.sub(r"\bposition [XYZ] (-?[\d.]+) from the (left end face|front face|bottom face)",
                lambda m: f"position {float(m.group(1)):g} from the {m.group(2)}", d)
