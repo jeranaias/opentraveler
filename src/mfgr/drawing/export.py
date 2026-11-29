@@ -4,21 +4,20 @@ from __future__ import annotations
 
 import html
 
+from .sheet import (BORDER, CENTER, DIMS, FONT, FONT_BOLD, HIDDEN, STYLES, SYMBOLS, TEXT, VISIBLE, Circle, Line,
+                    Poly, Sheet, Text, symbol_strokes)
+
 
 def _fit(s: str, size: float, bold: bool = False) -> str:
     """The run's width as laid out (Helvetica metrics): a browser that substitutes a wider
     font squeezes the run to it instead of running into the balloon or line beside it."""
     from reportlab.pdfbase.pdfmetrics import stringWidth
 
-    from .sheet import FONT as _F, FONT_BOLD as _FB
-
     if not s.strip():
         return ""
-    w = stringWidth(s, _FB if bold else _F, size)
+    w = stringWidth(s, FONT_BOLD if bold else FONT, size)
     return f' textLength="{w:.3f}" lengthAdjust="spacingAndGlyphs"'
 
-from .sheet import (BORDER, CENTER, DIMS, FONT, FONT_BOLD, HIDDEN, STYLES, SYMBOLS, TEXT, VISIBLE, Circle, Line,
-                    Poly, Sheet, Text, symbol_strokes)
 
 INK = "#111111"
 
