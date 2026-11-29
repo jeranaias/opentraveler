@@ -20,7 +20,7 @@ No real shop has used it. The example parts are our own models, the time calibra
 ## Next
 
 - OT-1001 re-released into the self-hosted test Carbon with a named approver and the full floor pack ([#4](https://github.com/jeranaias/opentraveler/issues/4)).
-- Remaining drawing sheets: robot bracket, heatsink, quad motor mount, gearbox, chassis and welded clevis ([#6](https://github.com/jeranaias/opentraveler/issues/6), [#7](https://github.com/jeranaias/opentraveler/issues/7)). No per-sheet dates: each is published when it passes the checker.
+- Remaining drawing sheets: robot bracket, spindle shaft (withdrawn in round 22, being fixed), quad motor mount, gearbox, chassis and welded clevis ([#6](https://github.com/jeranaias/opentraveler/issues/6), [#7](https://github.com/jeranaias/opentraveler/issues/7)). No per-sheet dates: each is published when it passes the checker.
 - Testbench rerun with published results on the [results page](/opentraveler/results/), week of 30 Nov ([#8](https://github.com/jeranaias/opentraveler/issues/8)). The earlier figures were withdrawn.
 
 ## Later
