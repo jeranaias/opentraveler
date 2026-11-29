@@ -878,7 +878,12 @@ def _choose_layout(part: PartInput, sheet_size: str, views: dict[str, View], b: 
 
     def prefits(size, s):
         fr, _ = frames(size)
-        return (wl + wf + wr) * s <= (fr[2] - fr[0]) - gw + 6 and (hb + hf + ht) * s <= (fr[3] - fr[1]) - gh + 6
+        fw, fh = fr[2] - fr[0], fr[3] - fr[1]
+        if (wl + wf + wr) * s > fw - gw + 6 or (hb + hf + ht) * s > fh - gh + 6:
+            return False
+        # and readable: a part shrunk to a speck spreads its dimensions over the sheet
+        # and games the sheet-use rule (the v1 floor)
+        return max((wl + wf + wr) * s / fw, (hb + hf + ht) * s / fh) >= 0.18
 
     def render(size, s, iso_max, iso_top):
         fr, tbr = frames(size)
