@@ -969,10 +969,13 @@ class Builder:
                     skip = self._lug_axes_of(view, ft)
                     if ft.kind == FeatureKind.step:
                         # a step open to a body edge is located by its own width from that
-                        # edge: its centre is no design point to dimension to
+                        # edge: its centre is no design point to dimension to. A floor fillet
+                        # pulls the centroid off the floor's middle by up to its radius (round
+                        # 28: the quad step's centroid 0.9 off, dimensioned as a '(43.4)')
                         hw = (P(ft.params, "width") or 0) / 2
+                        pull = P(ft.params, "floor_radius", "radius") or 0.0
                         for k, c in enumerate((cx, cy)):
-                            if hw > 0 and min(abs(c - b[k]), abs(c - b[k + 2])) < hw + 0.05:
+                            if hw > 0 and min(abs(c - b[k]), abs(c - b[k + 2])) < hw + pull + 0.05:
                                 skip = tuple(skip) + ("xy"[k],)
                     pos_pts.append((cx, cy, pts[-1][2], (ft.id,), skip))
                 if g0.kind in HOLE_KINDS or g0.kind == FeatureKind.slot:
