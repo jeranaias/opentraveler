@@ -466,6 +466,10 @@ def _dot(a, b) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
+def _cross(a, b) -> tuple[float, float, float]:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
 def _v3(t) -> Vec3:
     return Vec3(x=round(t[0], 4), y=round(t[1], 4), z=round(t[2], 4))
 
@@ -555,6 +559,23 @@ def _engineer_datums(geo: PartGeometry, part: PartInput, reasons: list[str]) -> 
             found = [f for f, _ in sorted(pos, key=lambda x: x[1][0])]
             if len(found) > len(ls):
                 found = [found[0], found[-1]] if len(ls) == 2 else found[:len(ls)]
+        elif re.search(r"\bkey ?(?:way|seat|slot)\b", wl):
+            # a keyway clocks the frame: its centre plane (through the bore axis, square to
+            # the key's width) stops rotation about the axis datum
+            kw = [f for f in geo.features if f.kind == K.slot and _p(f, "keyway") and f.location is not None
+                  and _unit_vec(f.axis) is not None]
+            ax = tuple(1.0 if k == _turn_axis(geo) else 0.0 for k in range(3))
+            n = _unit_vec(_cross(_unit_vec(kw[0].axis), ax)) if len(kw) == 1 else None
+            if n is None:
+                reasons.append(f"print datum {' '.join(ls)} ('{what}') not found on the model; set it on the drawing")
+                continue
+            if max(n, key=abs) < 0:
+                n = (-n[0], -n[1], -n[2])
+            out.append(Datum(letter=ls[0], kind="plane", feature_id=kw[0].id, origin=kw[0].location,
+                             direction=_v3(n), source="engineer", clocking=True,
+                             note=f"print: {what}"
+                             + ("" if re.search(r"\bcent(?:re|er)\b", wl) else " (centre plane)")))
+            continue
         elif "bore" in wl or "hole" in wl:
             dm = re.search(r"(\d+(?:\.\d+)?)", wl)
             d = float(dm.group(1)) if dm else None
@@ -922,6 +943,13 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
         plane = [i for i in range(3) if i != ai]
         pts = [tuple(_xyz(f.location)[i] for i in plane) for f in fs]
         grid, circ = _pattern_fit(pts)  # type: ignore[arg-type]
+        clk = _clock_ref(drf, refs, ai)
+        if clk is not None and grid is None and circ is None:
+            # holes round the axis datum (a jacking pair): a PCD on that axis, clocked by the plane
+            c0 = tuple(_xyz(clk[0].origin)[i] for i in plane)
+            rs = [math.dist(q, c0) for q in pts]
+            if min(rs) > 1.0 and max(rs) - min(rs) < 0.01:
+                circ = (c0, sum(rs) / len(rs))
         hexf = _hex(pts) if grid is None and circ is None and len(fs) >= 7 else None  # type: ignore[arg-type]
         if grid is None and circ is None and hexf is None and len(fs) >= 6:
             split = _split_on_bores(fs, geo, ai)
@@ -950,13 +978,24 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
             tail += f" on hex pitch {p:g} BASIC, rows along {ax_n[plane[along]]}, within dia {field:g}"
         elif circ is not None:
             (cx, cy), r = circ
-            angs = sorted(round(math.degrees(math.atan2(p[1] - cy, p[0] - cx)), 6) % 360.0 for p in pts)
+            uv = (clk[1], clk[2]) if clk is not None else None
+
+            def ang(p) -> float:
+                if uv is None:
+                    return math.degrees(math.atan2(p[1] - cy, p[0] - cx))
+                w = [0.0, 0.0, 0.0]  # from the line through the axis square to the clocking plane
+                w[plane[0]], w[plane[1]] = p[0] - cx, p[1] - cy
+                return math.degrees(math.atan2(_dot(w, uv[1]), _dot(w, uv[0])))
+            angs = sorted(round(ang(p), 6) % 360.0 for p in pts)
             steps = [b - a for a, b in zip(angs, angs[1:])] + [angs[0] + 360.0 - angs[-1]]
             even = max(steps) - min(steps) < 0.05
             pattern = {"pcd": round(2 * r, 2), "start_angle_deg": round(angs[0], 2),
                        "pitch_angle_deg": round(360.0 / len(fs), 2) if even else None}
             spacing = f", {len(fs)}X {pattern['pitch_angle_deg']:g} deg BASIC" if even else ", angles BASIC"
             tail += f" on PCD {pattern['pcd']:g} BASIC{spacing}"
+            if clk is not None:
+                tail += (f", first at {pattern['start_angle_deg']:g} deg BASIC from the centre line square to "
+                         f"datum {clk[3]}")
             c2 = (cx, cy)
         if pattern is not None:
             loc = list(_xyz(f0.location))
@@ -1040,6 +1079,26 @@ def _one_location_one_row(drafts: list[_Draft], geo: PartGeometry, drf: _DRF | N
             elif d.match_kind in ("distance", "pcd") and abs((d.nominal or 0) - r.nominal) <= SAME_MM:
                 drop.add(id(d))
     return [d for d in drafts if id(d) not in drop]
+
+
+def _clock_ref(drf: _DRF, refs: list[str], ai: int):
+    """(axis datum, u, v, clocking letter) when the cited frame has an axis datum along
+    model axis ``ai`` and a clocking plane through it (a keyway): angles round the axis
+    are measured from ``u`` (the clocking plane's normal) toward ``v``. None otherwise."""
+    by = {d.letter: d for d in drf.datums}
+    axis = clk = None
+    for L in refs:
+        d = by.get(L)
+        n = _unit_vec(d.direction) if d is not None and d.direction is not None else None
+        if n is None:
+            continue
+        if axis is None and d.kind == "axis" and d.origin is not None and abs(abs(n[ai]) - 1.0) < 1e-6:
+            axis = (d, n)
+        elif axis is not None and clk is None and d.kind == "plane" and d.clocking and abs(_dot(n, axis[1])) < 1e-6:
+            clk = (L, n)
+    if axis is None or clk is None:
+        return None
+    return axis[0], clk[1], _cross(axis[1], clk[1]), clk[0]
 
 
 def _drf_final(drf: _DRF) -> bool:
