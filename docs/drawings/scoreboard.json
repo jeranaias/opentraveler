@@ -1,16 +1,16 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "drawing matrix run 46271279924 on drawing/welded-lugs (#63: welded 200 -> 0, lug rows dimensioned in section A-A)",
+ "source": "drawing matrix run 46271279924 on drawing/welded-lugs (#63: welded 200 -> 0, lug rows dimensioned in section A-A); gearbox_housing from #54 run 46276852689 (M6 split + round 27: 1301 -> 1)",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
    "counts": {
-    "critical": 1,
-    "major": 3,
+    "critical": 0,
+    "major": 0,
     "minor": 1
    },
-   "score": 1301,
-   "pass": false
+   "score": 1,
+   "pass": true
   },
   "heatsink_block": {
    "part": "OT-1006",
