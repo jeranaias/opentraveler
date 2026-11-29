@@ -1112,27 +1112,28 @@ class Builder:
             nu = (p1[0] - p0[0], p1[1] - p0[1])
             vert_h = abs(nu[1]) > abs(nu[0])
             # the floor seen edge-on: a visible line through the centroid, across the normal
-            t = (1.0, 0.0) if vert_h else (0.0, 1.0)
-            k = 0 if vert_h else 1
-            span = None
+            ends = None
             for x1, y1, x2, y2 in v.lines_v:
                 if vert_h and abs(y1 - y2) < 1e-6 and abs(y1 - p0[1]) < 0.05 and min(x1, x2) - 0.05 <= p0[0] <= max(x1, x2) + 0.05:
-                    span = abs(x2 - x1)
+                    ends = sorted((x1, x2))
                 elif not vert_h and abs(x1 - x2) < 1e-6 and abs(x1 - p0[0]) < 0.05 and min(y1, y2) - 0.05 <= p0[1] <= max(y1, y2) + 0.05:
-                    span = abs(y2 - y1)
-                if span is not None and abs(span - W) < 0.1:
+                    ends = sorted((y1, y2))
+                if ends is not None and abs(ends[1] - ends[0] - W) < 0.1:
                     break
-                span = None
-            if span is None:
+                ends = None
+            if ends is None:
                 continue
             b = v.bbox
             mid = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]
-            a = (p0[0] - t[0] * W / 2, p0[1] - t[1] * W / 2)
-            e = (p0[0] + t[0] * W / 2, p0[1] + t[1] * W / 2)
+            # from the floor line's own ends: the centroid is off its middle when a fillet or
+            # a hole pulls it (round 28: the quad's 26.5 stood 0.9 mm off both edges)
+            a = (ends[0], p0[1]) if vert_h else (p0[0], ends[0])
+            e = (ends[1], p0[1]) if vert_h else (p0[0], ends[1])
             wa, lo_w, hi_w = ft.params.get("width_axis"), ft.params.get("wall_lo"), ft.params.get("wall_hi")
             if abs(float(n[2])) < 0.5 and wa is not None and lo_w is not None and hi_w is not None:
                 # a side-wall step: its width runs to the wall its floor blends into (the
                 # plan row's value), not to the root fillet's tangent line
+                k = 0 if vert_h else 1
                 q0, q1 = np.array(c, dtype=float), np.array(c, dtype=float)
                 q0[int(wa)], q1[int(wa)] = lo_w, hi_w
                 pa, pe = v.project(q0), v.project(q1)
