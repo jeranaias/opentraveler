@@ -535,6 +535,11 @@ class Layout:
                     break
             if choice:
                 break
+        led = None
+        if choice is None and v2("angleleader"):
+            led = self._angle_value_on_leader(v, c0, cx, cy, a0, a1, r, s, bw, rings_s, later)
+            if led is not None:
+                choice = (r, led[0])
         if choice is None:
             tm = math.radians((a0 + a1) / 2)
             ra = r * v.scale
@@ -577,6 +582,11 @@ class Layout:
             self.sheet.add(Line(e0[0], e0[1], e1[0], e1[1], layer=DIMS, style="thin", owner=own))
             self.segs.append(((e0[0], e0[1], e1[0], e1[1]), own))
         self.text(t)
+        if led is not None:
+            # the value stands clear of the view on a leader that ends on the arc
+            (x1, y1), (x2, y2) = led[1], led[2]
+            self.line(x1, y1, x2, y2, own)
+            self.leaders.append((x1, y1, x2, y2))
         if basic:
             # a basic angle in its frame (the clocking of a positioned bolt circle)
             x0, y0, x1, y1 = t.bbox()
@@ -588,6 +598,43 @@ class Layout:
             pl.texts.append(t)
             out = 1 if t.x >= c0[0] else -1  # the balloon outboard of the text, away from the centre
             self.balloons_for(ann, t.bbox(), prefer=[(out, 0), (0, 1 if t.y >= c0[1] else -1)])
+
+    def _angle_value_on_leader(self, v: View, c0, cx, cy, a0, a1, r, s, bw, rings_s, later):
+        """When an angle's value fits nowhere beside its arc (a long toleranced value round a
+        small bolt circle, among holes and leaders), the value goes out past the view, in the
+        nearest clear spot on a ray through the middle of the arc, with room for its balloon,
+        and a leader from the end of the value to the arc. Returns (text, leader start,
+        leader end) or None."""
+        tw = text_width(s, TS)
+        tm0 = (a0 + a1) / 2
+        for dang in (0, 15, -15, 30, -30, 45, -45, 60, -60):
+            ph = math.radians(tm0 + dang)
+            u = (math.cos(ph), math.sin(ph))
+            # the arc point the leader ends on: within the arc's sweep, nearest the ray
+            ta = math.radians(min(max(tm0 + dang, a0 + 0.15 * (a1 - a0)), a1 - 0.15 * (a1 - a0)))
+            end = v.s(cx + r * math.cos(ta), cy + r * math.sin(ta))
+            for D in [6.0 + 3.0 * k for k in range(14)]:
+                px, py = c0[0] + u[0] * D, c0[1] + u[1] * D
+                right = u[0] >= 0
+                t = Text(px, py, s, TS, layer=DIMS, anchor="start" if right else "end", owner="ang:" + v.name)
+                box = t.bbox()
+                if not self._text_clear_of_view(v, box, rings_s) or not self.free(box, pad=0.8):
+                    continue
+                if any(seg_hits_rect(*sg, rect_inflate(box, 0.5)) for sg in later):
+                    continue
+                if bw:
+                    room = (box[2] + 1.0, box[1] - 1.0, box[2] + 1.0 + bw - tw, box[3] + 1.0) if right else                         (box[0] - 1.0 - bw + tw, box[1] - 1.0, box[0] - 1.0, box[3] + 1.0)
+                    if not self.free(room, pad=0.3):
+                        continue
+                start = (box[0] - 0.8, py) if right else (box[2] + 0.8, py)
+                # the leader is inclined (never along the text line) and crosses no other value
+                if abs(start[1] - end[1]) < 0.2 * abs(start[0] - end[0]) + 0.5:
+                    continue
+                if any(seg_hits_rect(start[0], start[1], end[0], end[1], q) for q, o in self.rects
+                       if not o.startswith("view:") and o != "keepout"):
+                    continue
+                return t, start, end
+        return None
 
     def thread_line(self, v: View, p, q) -> None:
         """Thin continuous thread line (minor diameter of an external thread, major of
