@@ -772,6 +772,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
 
     b = Builder(geo, views, orient)
     b.plan_chars = list(plan.characteristics)
+    b.plan_datums = list(plan.datums or [])
     sp = plan_section(shape, geo, views, orient, names)
     if sp is not None and sp[2] in names:
         b.section_view = sp[0]  # its hidden internal edges will be visible cut edges

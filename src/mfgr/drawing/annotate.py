@@ -816,6 +816,27 @@ class Builder:
                     y0 = float(blo[j] * d[j])
                 self.lug_axes.setdefault(view.name, set()).add("xy"[k])
                 self.datum_faces.append((view.name, "xy"[k], float(blo[j] * d[j])))
+        # the plan locates features from its datum planes ('position Y 12 from datum B'):
+        # a plane datum seen edge-on across an axis is that axis's ordinate zero, when every
+        # feature of the view lies on one side of it
+        locs = [view.project(_vec(f.location)) for f in fs if f.location is not None]
+        for dm in getattr(self, "plan_datums", []) or []:
+            if getattr(dm, "kind", None) != "plane" or dm.origin is None or dm.direction is None:
+                continue
+            nd = view.project_dir(_vec(dm.direction))
+            at = view.project(_vec(dm.origin))
+            for k in (0, 1):
+                if abs(abs(nd[k]) - 1.0) > 1e-3 or not locs:
+                    continue
+                s = [q[k] - at[k] for q in locs]
+                if not (all(z >= -1e-6 for z in s) or all(z <= 1e-6 for z in s)):
+                    continue
+                if not (b[k] - 1e-3 <= at[k] <= b[k + 2] + 1e-3):
+                    continue
+                if k == 0:
+                    x0 = float(at[0])
+                else:
+                    y0 = float(at[1])
         # patterns (bolt circles, rows) are one group each; then identical features
         groups: list[list[Feature]] = []
         group_pat: dict[int, object] = {}
