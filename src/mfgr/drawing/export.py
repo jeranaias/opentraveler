@@ -37,6 +37,11 @@ def _text_pieces(t: Text):
 # ---------------- SVG ----------------
 
 def write_svg(sheet: Sheet, path: str) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(svg_text(sheet))
+
+
+def svg_text(sheet: Sheet) -> str:
     H = sheet.height
 
     def Y(y):

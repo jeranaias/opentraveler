@@ -1,0 +1,103 @@
+"""Sheet, scale and pictorial chosen by the drawing linter.
+
+Hard constraints first: a standard scale, the views plus their annotation bands
+inside the frame, and the pictorial at no less than half the sheet scale. The
+first few layouts that meet them (largest scale first) are rendered and linted;
+the lowest lint score wins, ties going to the larger scale, then to the
+requested sheet size.
+
+Behind MFGR_DRAWING_V2=choose until every hero sheet scores no worse with it.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+TOP_N = 4  # candidates linted
+MAX_RENDERS = 14  # renders spent looking for them
+
+
+def v2(flag: str) -> bool:
+    """True when MFGR_DRAWING_V2 (comma separated) names this flag."""
+    return flag in {f.strip() for f in os.environ.get("MFGR_DRAWING_V2", "").split(",") if f.strip()}
+
+
+def half_scale(s: float, scales: list[float]) -> float:
+    """The largest standard scale at or below half of s (5:1 -> 2:1, 1:1 -> 1:2)."""
+    return max([c for c in scales if c <= s / 2 + 1e-9], default=s / 2)
+
+
+@dataclass
+class Cand:
+    size: str
+    scale: float
+    iso_max: float
+    iso_top: bool
+    attempt: Any = None
+    hard: list[str] = field(default_factory=list)
+    found: list | None = None
+    score: int | None = None
+
+    def log(self) -> dict:
+        return {"sheet": self.size, "scale": self.scale, "iso": getattr(self.attempt, "iso_scale", None),
+                "iso_max": self.iso_max, "iso_top": self.iso_top, "hard": self.hard[:10],
+                "problems": list(getattr(self.attempt, "problems", []))[:10], "lint_score": self.score,
+                "lint": [f"{v.severity.value} {v.rule} {v.message}" for v in (self.found or [])][:20]}
+
+
+def hard_failures(at: Any, fits: list[str], s: float, scales: list[float]) -> list[str]:
+    out = list(fits)
+    out += [p for p in at.problems if "fit" in p or "no room" in p]
+    iso = getattr(at, "iso_scale", None)
+    if iso is not None and iso < half_scale(s, scales) - 1e-9:
+        out.append(f"pictorial at {iso:g} is below half the sheet scale {s:g}")
+    return out
+
+
+def choose(sizes: list[str], scales: list[float], prefits: Callable[[str, float], bool],
+           render: Callable[[str, float, float, bool], Any], fits: Callable[[Any, str], list[str]],
+           lint: Callable[[Any, str], list], top_n: int = TOP_N,
+           max_renders: int = MAX_RENDERS) -> tuple[Cand | None, list[dict]]:
+    """Return the winning candidate (None when no layout meets the hard constraints)
+    and a log of every candidate tried."""
+    from mfgr.drawing_lint import score
+
+    tried: list[Cand] = []
+    ok: list[Cand] = []
+    renders = 0
+    for s in sorted(scales, reverse=True):
+        for size in sizes:
+            if len(ok) >= top_n or renders >= max_renders:
+                break
+            if not prefits(size, s):
+                continue
+            # the default pictorial; at the top of its space when the notes are short of room;
+            # full size when the sheet scale allows it (the linter judges an empty sheet)
+            variants = [(0.5, False)]
+            for iso_max, iso_top in variants:
+                if len(ok) >= top_n or renders >= max_renders:
+                    break
+                c = Cand(size, s, iso_max, iso_top)
+                c.attempt = render(size, s, iso_max, iso_top)
+                renders += 1
+                c.hard = hard_failures(c.attempt, fits(c.attempt, size), s, scales)
+                tried.append(c)
+                if not c.hard:
+                    ok.append(c)
+                if (iso_max, iso_top) == (0.5, False):
+                    if any("notes" in p or "isometric" in p for p in c.attempt.problems):
+                        variants.append((0.5, True))
+                    # below 1:1 the default already draws the pictorial at the sheet scale
+                    if s >= 1.0 and not c.hard:
+                        variants.append((1.0, False))
+        if len(ok) >= top_n or renders >= max_renders:
+            break
+    for c in ok:
+        c.found = lint(c.attempt, c.size)
+        c.score = score(c.found)
+    if not ok:
+        return None, [c.log() for c in tried]
+    best = min(ok, key=lambda c: (c.score, -c.scale, c.size != sizes[0], c.iso_top, -c.iso_max))
+    return best, [c.log() for c in tried]

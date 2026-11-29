@@ -1,0 +1,67 @@
+"""choose.py: hard constraints first, then the lowest lint score among the top candidates."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from mfgr.drawing.choose import choose, half_scale, v2
+from mfgr.drawing_lint import Severity, Violation
+
+SCALES = [10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1]
+
+
+def _at(iso, problems=()):
+    return SimpleNamespace(iso_scale=iso, problems=list(problems), fits=[])
+
+
+def test_half_scale_is_a_standard_scale():
+    assert half_scale(1.0, SCALES) == 0.5
+    assert half_scale(5.0, SCALES) == 2.0
+    assert half_scale(0.5, SCALES) == 0.2
+
+
+def test_flag_parsing(monkeypatch):
+    monkeypatch.setenv("MFGR_DRAWING_V2", "datums, choose")
+    assert v2("choose") and v2("datums") and not v2("order")
+    monkeypatch.delenv("MFGR_DRAWING_V2")
+    assert not v2("choose")
+
+
+def test_lowest_score_wins_ties_to_larger_scale():
+    major = [Violation("LAY-06", Severity.major, "x")]
+    minor = [Violation("LAY-04", Severity.minor, "x")]
+    renders = []
+
+    def render(size, s, iso_max, iso_top):
+        renders.append((size, s, iso_max, iso_top))
+        return _at(s * iso_max if s >= 1 else s)
+
+    def lint(at, size):
+        return {2.0: major, 1.0: minor, 0.5: minor}.get(at.scale, [])
+
+    def render_tagged(size, s, im, top):
+        at = render(size, s, im, top)
+        at.scale = s
+        return at
+
+    best, log = choose(["A3"], SCALES, lambda size, s: s <= 2.0, render_tagged, lambda at, size: [], lint)
+    # 2:1 (two pictorial variants) and 1:1 (two) fill the top four; 1:1 beats 2:1 on score
+    assert len([e for e in log if not e["hard"]]) == 4
+    assert best.scale == 1.0 and best.score == 1
+    assert all(r[1] >= 1.0 for r in renders)
+
+
+def test_pictorial_below_half_scale_is_not_a_candidate():
+    def render(size, s, iso_max, iso_top):
+        return _at(s / 5 if s == 1.0 else s / 2)
+
+    best, log = choose(["A3"], SCALES, lambda size, s: s <= 1.0, render, lambda at, size: [], lambda at, size: [],
+                       top_n=1)
+    assert best.scale == 0.5
+    assert any("below half" in h for e in log for h in e["hard"])
+
+
+def test_no_feasible_layout_returns_none():
+    best, log = choose(["A3"], SCALES, lambda size, s: s <= 1.0, lambda *a: _at(0.5),
+                       lambda at, size: ["views do not fit"], lambda at, size: [])
+    assert best is None and log
