@@ -293,6 +293,8 @@ def open_decisions(d: Draft, gate: dict | None = None, status: str | None = None
     if (gate is not None and open_review and not gate.get("attached")
             and (gate.get("checks_failed") or (gate.get("checker") or {}).get("ok") is not True)):
         drawing = 1
+        # a drawing that is also flagged as a line is still one decision, not two
+        rest = [ref for ref in rest if ref != "drawing"]
     return {"questions": questions, "lines": rest, "confirmations": confirmations, "drawing": drawing,
             "flagged": len(lines), "count": len(questions) + len(rest) + confirmations + drawing}
 

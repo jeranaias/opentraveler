@@ -110,7 +110,7 @@ export interface WorkholdingRule {
 }
 
 export type Section = "work_centers" | "materials" | "processes" | "finishes" | "tools" | "drafting" | "general";
-export type PageSection = "work_centers" | "materials" | "finishes" | "tools" | "drafting" | "time_history" | "history";
+export type PageSection = "work_centers" | "materials" | "finishes" | "tools" | "drafting" | "time_history" | "review_rules" | "history";
 
 export interface Problem { section: string; row: string | null; field: string | null; message: string }
 
@@ -230,5 +230,6 @@ export const SECTION_LABEL: Record<PageSection | "processes", string> = {
   tools: "Tools",
   drafting: "Drafting profile",
   time_history: "Time history",
+  review_rules: "Review rules",
   history: "Change history",
 };

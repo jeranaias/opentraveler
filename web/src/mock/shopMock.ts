@@ -1,6 +1,7 @@
 // In-memory Shop API for VITE_MOCK=1: the seeded shop, section saves with the main
 // server checks (unique ids, plausible numbers, references that exist), a change history
-// and an empty time history. Re-drafting is a no-op here (the sample drafts are fixed).
+// and an empty time history. Re-drafting settles the outside-processing flags the shop's
+// finishes now answer (supplier and lead time set); the rest of the sample drafts is fixed.
 
 import { ApiError, getUser } from "../api";
 import type { ShopApi } from "../shopApi";
@@ -8,6 +9,7 @@ import type {
   Problem, SaveResult, Section, SectionDiff, ShopAuditRow, ShopConfig, ShopView, TimeHistory,
 } from "../shopTypes";
 import { SHOP_META, SHOP_SEED } from "./shopSeed";
+import { mockAffected, mockShopRedraft } from "./mockApi";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -156,7 +158,7 @@ export const shopMock: ShopApi = {
     for (const [s, d] of Object.entries(out.diff))
       audit.push({ seq: audit.length + 1, at, actor: getUser(), action: "shop_edit", field: s, old: { version: old },
         new: { version: version(), diff: d }, reason: reason ?? null });
-    return { ...out, version: version(), changed: true, shop: clone(shop) };
+    return { ...out, version: version(), changed: true, shop: clone(shop), affected: out.diff.finishes ? mockAffected(shop) : [] };
   },
   async history(section) { await wait(80); return clone(audit.filter((r) => !section || r.field === section)); },
   async exportCsv(sheet) {
@@ -179,6 +181,6 @@ export const shopMock: ShopApi = {
       work_centers: shop.work_centers.map((w) => ({ work_center_id: w.id, name: w.name, kind: w.kind, actual: 0, engineer_edit: 0, rows: 0, calibrated: false })) };
   },
   async importHistory() { await wait(200); throw new ApiError(501, "501: history import needs the server (sample data mode)"); },
-  async affected() { await wait(80); return []; },
-  async redraft(draftId) { await wait(400); return { draft_id: draftId, flags_before: 0, flags_after: 0, cleared: [] }; },
+  async affected() { await wait(80); return mockAffected(shop); },
+  async redraft(draftId) { await wait(400); return { draft_id: draftId, ...mockShopRedraft(draftId, shop) }; },
 };

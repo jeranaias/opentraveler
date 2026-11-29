@@ -1,0 +1,302 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../api";
+import { shopApi } from "../shopApi";
+import type { Draft, Me } from "../types";
+import type { ReviewRule, ShopConfig } from "../shopTypes";
+import { buildQueue, gapCeiling, groupCount, queueCount, type QGroup, type QItem } from "../queue";
+import { reasonOk, recentReason, rememberReason } from "../flags";
+import { rememberReturn } from "../components/ShopFixLink";
+import "./decisions.css";
+
+/** Tell the header count to refresh. */
+export const decisionsChanged = () => window.dispatchEvent(new Event("mfgr:decisions"));
+
+const pl = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const OPEN = new Set(["drafted", "in_review"]);
+const RULE_HELP: Record<ReviewRule["cause"], string> = {
+  general_tolerance: "Confirms the general tolerance block on every open and new draft.",
+  no_history: "Confirms time estimates that only lack shop history, on every open and new draft.",
+  estimate_gap: "Confirms time estimates whose two sources differ by at most this much.",
+};
+
+async function loadAll(): Promise<{ drafts: Draft[]; shop: ShopConfig | null; me: Me | null }> {
+  const a = await api();
+  const [rows, shop, me] = await Promise.all([
+    a.listDrafts(),
+    shopApi().then((s) => s.get()).then((v) => v.shop).catch(() => null),
+    a.me().catch(() => null),
+  ]);
+  const open = rows.filter((r) => !r.pending && OPEN.has(r.status));
+  const drafts = (await Promise.all(open.map((r) => a.getDraft(r.id).catch(() => null)))).filter((d): d is Draft => !!d);
+  drafts.sort((x, y) => x.part.part_number.localeCompare(y.part.part_number));
+  return { drafts, shop, me };
+}
+
+export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void }) {
+  const { toast } = props;
+  const [data, setData] = useState<{ drafts: Draft[]; shop: ShopConfig | null; me: Me | null } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [focus, setFocus] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Record<string, string>>({});
+  const [ruleFor, setRuleFor] = useState<string | null>(null);
+  const anchor = useRef<Record<string, number>>({});
+
+  const load = useCallback(async () => {
+    try { setData(await loadAll()); setErr(null); }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const groups = useMemo(() => (data ? buildQueue(data.drafts, data.shop) : []), [data]);
+  const items = useMemo(() => new Map(groups.flatMap((g) => g.items.map((i) => [i.key, { g, i }] as const))), [groups]);
+  // selections and focus that no longer exist after a reload drop out
+  useEffect(() => {
+    setSel((s) => { const n = new Set([...s].filter((k) => items.has(k))); return n.size === s.size ? s : n; });
+    setFocus((f) => (f && !items.has(f) ? null : f));
+  }, [items]);
+
+  const approver = !data?.me || data.me.roles.includes("approver");
+  const parts = data?.drafts.length ?? 0;
+  const total = queueCount(groups);
+
+  const toggleGroup = (k: string) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const reasonOf = (g: QGroup) => reasons[g.key] ?? "";
+
+  const pick = (g: QGroup, idx: number, shift: boolean) => {
+    const it = g.items[idx];
+    if (!it.bulk) return;
+    // read the anchor now: the state updater runs after it moves
+    const from = shift && anchor.current[g.key] != null ? anchor.current[g.key] : idx;
+    const [a, b] = from < idx ? [from, idx] : [idx, from];
+    setSel((s) => {
+      const n = new Set(s);
+      const on = !n.has(it.key);
+      for (let k = a; k <= b; k++) if (g.items[k].bulk) { if (on) n.add(g.items[k].key); else n.delete(g.items[k].key); }
+      return n;
+    });
+    anchor.current[g.key] = idx;
+  };
+
+  const confirm = useCallback(async (g: QGroup, list: QItem[]) => {
+    const reason = (reasons[g.key] ?? "").trim();
+    if (!reasonOk(reason)) {
+      toast("Type one reason first (at least 3 characters); it is recorded on every line", true);
+      setOpen((s) => new Set(s).add(g.key));
+      setTimeout(() => document.getElementById(`reason-${g.key}`)?.focus(), 30);
+      return;
+    }
+    const todo = list.filter((i) => i.bulk);
+    if (!todo.length) return;
+    setBusy(g.key);
+    try {
+      const r = await (await api()).bulkConfirm(todo.map((i) => ({ draft_id: i.draft.id, ref: i.card.ref })), reason);
+      rememberReason(reason);
+      const bad: Record<string, string> = {};
+      for (const x of r.results) if (!x.ok) bad[`${x.draft_id}|${x.ref}`] = x.error ?? "refused";
+      setFailed((f) => ({ ...f, ...bad }));
+      const nParts = new Set(r.results.filter((x) => x.ok).map((x) => x.draft_id)).size;
+      toast(`Confirmed ${pl(r.confirmed, "line")} on ${pl(nParts, "part")}${Object.keys(bad).length ? `; ${Object.keys(bad).length} refused` : ""} · reason recorded on each`,
+        Object.keys(bad).length > 0);
+      setSel((s) => new Set([...s].filter((k) => !todo.some((i) => i.key === k))));
+      await load();
+      decisionsChanged();
+    } catch (e) { toast(e instanceof Error ? e.message : String(e), true); }
+    finally { setBusy(null); }
+  }, [reasons, toast, load]);
+
+  const addRule = async (g: QGroup, pct: number | null, reason: string) => {
+    if (!g.rule) return;
+    setBusy(`rule:${g.key}`);
+    try {
+      const r = await (await api()).addReviewRule(g.rule, pct, reason.trim() || null);
+      const lines = r.applied.reduce((a, x) => a + x.refs.length, 0);
+      toast(`Rule added: ${r.rule.name} · confirmed ${pl(lines, "line")} on ${pl(r.applied.length, "part")}`);
+      setRuleFor(null);
+      await load();
+      decisionsChanged();
+    } catch (e) { toast(e instanceof Error ? e.message : String(e), true); }
+    finally { setBusy(null); }
+  };
+
+  // keys: n / Shift+N next / previous decision, space select, a confirm, Enter open the part
+  const flat = useMemo(() => groups.flatMap((g) => g.items.map((i) => ({ g, i }))), [groups]);
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || !flat.length) return;
+      const at = flat.findIndex((x) => x.i.key === focus);
+      if (e.key === "n" || e.key === "N") {
+        e.preventDefault();
+        const back = e.shiftKey;
+        const nx = at < 0 ? (back ? flat.length - 1 : 0) : (at + (back ? -1 : 1) + flat.length) % flat.length;
+        const { g, i } = flat[nx];
+        setOpen((s) => (s.has(g.key) ? s : new Set(s).add(g.key)));
+        setFocus(i.key);
+        setTimeout(() => document.querySelector(`[data-qkey="${CSS.escape(i.key)}"]`)?.scrollIntoView({ block: "nearest" }), 20);
+        return;
+      }
+      if (at < 0) return;
+      const { g, i } = flat[at];
+      if (e.key === " ") { e.preventDefault(); pick(g, g.items.indexOf(i), e.shiftKey); }
+      else if (e.key === "a") {
+        e.preventDefault();
+        if (!i.bulk) { toast(`${i.part}: ${i.oneByOne ?? "decide on the part"}`, true); return; }
+        void confirm(g, [i]);
+      } else if (e.key === "Enter") { e.preventDefault(); location.hash = `#/drafts/${encodeURIComponent(i.draft.id)}`; }
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  });
+
+  return (
+    <div className="page decisions-page">
+      <div className="page-head">
+        <div className="ph-title">
+          <h1>Decisions</h1>
+          <div className="muted">
+            {data ? <>{pl(total, "open decision")} on {pl(parts, "open part")}, grouped by cause. </> : null}
+            Confirm a group with one reason, or fix it once in Shop.
+          </div>
+        </div>
+        <div className="spacer" />
+        <div className="q-keys muted" aria-label="Keyboard">
+          <span><kbd>n</kbd> next</span><span><kbd>⇧</kbd><kbd>n</kbd> back</span><span><kbd>space</kbd> select</span>
+          <span><kbd>a</kbd> confirm</span><span><kbd>↵</kbd> open part</span>
+        </div>
+      </div>
+
+      {err && <div className="card q-err"><b>Could not load the decisions</b><div>{err}</div><button className="btn small" onClick={() => void load()}>Retry</button></div>}
+      {!data && !err && <div className="card shop-sk"><div className="sk-line" style={{ width: "40%" }} /><div className="sk-line" style={{ width: "70%" }} /><div className="sk-line" style={{ width: "55%" }} /></div>}
+      {data && !groups.length && <div className="card q-empty">Nothing to decide. Every open part is ready for approval.</div>}
+
+      <div className="q-groups">
+        {groups.map((g) => {
+          const isOpen = open.has(g.key);
+          const bulkItems = g.items.filter((i) => i.bulk);
+          const picked = g.items.filter((i) => sel.has(i.key));
+          const target = picked.length ? picked : bulkItems;
+          const reason = reasonOf(g);
+          const shopFirst = !!g.shop;
+          const allPicked = bulkItems.length > 0 && bulkItems.every((i) => sel.has(i.key));
+          const confirmLabel = picked.length ? `Confirm ${picked.length} selected` : bulkItems.length === g.items.length ? "Confirm all as drafted" : `Confirm ${bulkItems.length} as drafted`;
+          return (
+            <section key={g.key} className={`card q-group${isOpen ? " open" : ""}${shopFirst ? " shop-first" : ""}`} aria-label={g.title}>
+              <div className="q-head">
+                <button className="q-toggle" aria-expanded={isOpen} onClick={() => toggleGroup(g.key)}>
+                  <svg className="caret" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                  <span className="q-title">{g.title}</span>
+                  <span className="chip neutral">{groupCount(g)}</span>
+                </button>
+                <div className="spacer" />
+                <div className="q-actions">
+                  {g.shop && (
+                    <a className="btn small primary" href={g.shop.href} onClick={() => rememberReturn("#/decisions", "Decisions")}>
+                      {g.shop.label.startsWith("Set in Shop") ? g.shop.label : `Set in Shop: ${g.shop.label}`} <span aria-hidden="true">→</span>
+                    </a>
+                  )}
+                  {g.rule && approver && (
+                    <button className="btn small" aria-pressed={ruleFor === g.key} onClick={() => { setRuleFor(ruleFor === g.key ? null : g.key); setOpen((s) => new Set(s).add(g.key)); }}>
+                      Always accept this kind
+                    </button>
+                  )}
+                  {bulkItems.length > 0 && (
+                    <button className={`btn small${shopFirst ? "" : " primary"}`} disabled={busy === g.key}
+                      onClick={() => { if (!isOpen || !reasonOk(reason)) { setOpen((s) => new Set(s).add(g.key)); } void confirm(g, target); }}>
+                      {busy === g.key ? "Confirming…" : confirmLabel}
+                    </button>
+                  )}
+                  {!bulkItems.length && <span className="muted q-onpart">Decide on each part</span>}
+                </div>
+              </div>
+              <div className="q-why muted">{g.why}</div>
+
+              {isOpen && (
+                <div className="q-body">
+                  {ruleFor === g.key && g.rule && (
+                    <RuleForm group={g} busy={busy === `rule:${g.key}`} onCancel={() => setRuleFor(null)} onAdd={(pct, r) => void addRule(g, pct, r)} />
+                  )}
+                  {bulkItems.length > 0 && (
+                    <div className="q-reason">
+                      <label htmlFor={`reason-${g.key}`}>Reason, recorded on every line</label>
+                      <input id={`reason-${g.key}`} value={reason} placeholder={g.suggest || "What you checked"}
+                        onChange={(e) => setReasons((r) => ({ ...r, [g.key]: e.target.value }))}
+                        onKeyDown={(e) => { if (e.key === "Enter") void confirm(g, target); if (e.key === "Escape") (e.target as HTMLInputElement).blur(); }} />
+                      {g.suggest && reason !== g.suggest && <button className="btn small ghost" onClick={() => setReasons((r) => ({ ...r, [g.key]: g.suggest }))}>{g.suggest}</button>}
+                      {recentReason() && recentReason() !== g.suggest && reason !== recentReason() && (
+                        <button className="btn small ghost" onClick={() => setReasons((r) => ({ ...r, [g.key]: recentReason() }))}>{recentReason()}</button>
+                      )}
+                    </div>
+                  )}
+                  <div className="q-lines" role="list">
+                    {bulkItems.length > 1 && (
+                      <label className="q-all">
+                        <input type="checkbox" checked={allPicked} ref={(el) => { if (el) el.indeterminate = !allPicked && picked.length > 0; }}
+                          onChange={() => setSel((s) => { const n = new Set(s); for (const i of bulkItems) { if (allPicked) n.delete(i.key); else n.add(i.key); } return n; })} />
+                        <span>Select all {bulkItems.length}</span>
+                        <span className="faint">shift-click selects a range</span>
+                      </label>
+                    )}
+                    {g.items.map((it, idx) => (
+                      <div key={it.key} role="listitem" data-qkey={it.key}
+                        className={`q-line${focus === it.key ? " focus" : ""}${sel.has(it.key) ? " picked" : ""}${it.bulk ? "" : " solo"}`}
+                        onClick={() => setFocus(it.key)}>
+                        <input type="checkbox" disabled={!it.bulk} checked={sel.has(it.key)} aria-label={`Select ${it.part} ${it.card.subject}`}
+                          onClick={(e) => { e.stopPropagation(); pick(g, idx, e.shiftKey); setFocus(it.key); }} onChange={() => {}} />
+                        <a className="num q-part" href={`#/drafts/${encodeURIComponent(it.draft.id)}`} onClick={(e) => e.stopPropagation()}>{it.part}</a>
+                        <span className="q-subject">{it.card.subject}</span>
+                        <span className="q-text">{it.card.title}</span>
+                        {it.gap != null && <span className="chip neutral">gap {it.gap}%</span>}
+                        {it.oneByOne && <span className="chip warn q-solo" title="Not confirmed in bulk">{it.oneByOne}</span>}
+                        {failed[it.key] && <span className="chip err" title={failed[it.key]}>refused: {failed[it.key]}</span>}
+                      </div>
+                    ))}
+                  </div>
+                  {g.shopAlso && (
+                    <div className="q-also muted">Or set it at the source: <a href={g.shopAlso.href} onClick={() => rememberReturn("#/decisions", "Decisions")}>{g.shopAlso.label} →</a></div>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function RuleForm(props: { group: QGroup; busy: boolean; onCancel: () => void; onAdd: (pct: number | null, reason: string) => void }) {
+  const g = props.group;
+  const ceil = gapCeiling(g);
+  const [pct, setPct] = useState(String(ceil ?? 15));
+  const [reason, setReason] = useState("");
+  const gap = g.rule === "estimate_gap";
+  const n = Number(pct);
+  const pctOk = !gap || (n > 0 && n <= 100);
+  const covered = gap ? g.items.filter((i) => i.gap != null && i.gap <= n).length : g.items.filter((i) => i.bulk).length;
+  return (
+    <div className="q-rule">
+      <div className="q-rule-head"><b>Always accept this kind</b><span className="muted">{RULE_HELP[g.rule!]}</span></div>
+      <div className="q-rule-row">
+        {gap && (
+          <label className="q-pct">Gaps up to
+            <input type="number" min={1} max={100} step={1} value={pct} onChange={(e) => setPct(e.target.value)} aria-invalid={!pctOk} />%
+          </label>
+        )}
+        <input className="q-rule-reason" value={reason} placeholder="Why (optional), kept with the rule" onChange={(e) => setReason(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && pctOk) props.onAdd(gap ? n : null, reason); if (e.key === "Escape") props.onCancel(); }} />
+        <button className="btn small primary" disabled={!pctOk || props.busy} onClick={() => props.onAdd(gap ? n : null, reason)}>
+          {props.busy ? "Adding…" : "Add rule"}
+        </button>
+        <button className="btn small ghost" onClick={props.onCancel}>Cancel</button>
+      </div>
+      <div className="faint q-rule-note">
+        Covers {pl(covered, "line")} here when nothing else is open on the line. Never covers critical or print lines, failed checks, the drawing or approval. Delete it under Shop › Review rules.
+      </div>
+    </div>
+  );
+}

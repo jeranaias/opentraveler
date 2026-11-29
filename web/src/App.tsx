@@ -6,6 +6,7 @@ import { DraftReview } from "./screens/DraftReview";
 import { ShopPage } from "./screens/ShopPage";
 import { ReleasesPage } from "./screens/ReleasesPage";
 import { SettingsPage } from "./screens/SettingsPage";
+import { DecisionsPage } from "./screens/DecisionsPage";
 import { nameProblem, setActing } from "./names";
 
 function useHash(): string {
@@ -51,6 +52,7 @@ export function App() {
   const m = /^#\/drafts\/([^/?]+)/.exec(hash);
   const draftId = m ? decodeURIComponent(m[1]) : null;
   const page = draftId ? "draft" : /^#\/releases/.test(hash) ? "releases" : /^#\/settings/.test(hash) ? "settings"
+    : /^#\/decisions/.test(hash) ? "decisions"
     : /^#\/shop(\/|\?|$)/.test(hash) ? "shop" : "parts";
   const [reviewer, setReviewer] = useState(loadReviewer);
   setUser(reviewer); // sent as X-User and `user` on every API call
@@ -64,6 +66,22 @@ export function App() {
   const local = !me || me.mode === "local";
   setActing(local, reviewer);
   const badName = local ? nameProblem(reviewer) : null;
+  // header count: open decisions on every open part
+  const [openCount, setOpenCount] = useState<number | null>(null);
+  useEffect(() => {
+    let off = false;
+    const run = async () => {
+      try {
+        const rows = await (await api()).listDrafts();
+        const n = rows.filter((r) => !r.pending && (r.status === "drafted" || r.status === "in_review"))
+          .reduce((a, r) => a + (r.decisions ?? 0), 0);
+        if (!off) setOpenCount(n);
+      } catch { /* the list is shown on its own page */ }
+    };
+    void run();
+    window.addEventListener("mfgr:decisions", run);
+    return () => { off = true; window.removeEventListener("mfgr:decisions", run); };
+  }, [hash]);
   const [toast, setToast] = useState<{ msg: string; err: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
@@ -91,6 +109,9 @@ export function App() {
         </a>
         <nav className="appnav" aria-label="Sections">
           <a href="#/" className={page === "parts" || page === "draft" ? "cur" : ""}>Parts</a>
+          <a href="#/decisions" className={page === "decisions" ? "cur" : ""} title="Open decisions on every open part">
+            Decisions{openCount ? <span className="nav-count num">{openCount}</span> : null}
+          </a>
           <a href="#/releases" className={page === "releases" ? "cur" : ""}>Releases</a>
           <a href="#/shop" className={page === "shop" ? "cur" : ""}>Shop</a>
           <a href="#/settings" className={page === "settings" ? "cur" : ""}>Settings</a>
@@ -129,6 +150,7 @@ export function App() {
         {draftId
           ? <DraftReview key={draftId} id={draftId} reviewer={local ? reviewer.trim() || "engineer" : me?.user ?? ""} me={me} toast={show} />
           : page === "shop" ? <ShopPage hash={hash} toast={show} />
+            : page === "decisions" ? <DecisionsPage toast={show} />
             : page === "releases" ? <ReleasesPage />
               : page === "settings" ? <SettingsPage tab={/^#\/settings\/people/.test(hash) ? "people" : "connections"} />
                 : <PartsList toast={show} />}

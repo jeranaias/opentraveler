@@ -16,6 +16,7 @@ import { acceptableRefs, draftConfirmations, needsConfirm, pendingMerges, questi
 import { drawingBlock, drawingGate, hasOperationFor, manualOpQuestion, missingOperations, openDecisions } from "../decide";
 import { DRAFTED_AT, HERO, draftId, heroDraft, heroFiles, heroFolders, heroRedraft } from "./sample";
 import { guardApproverName } from "../names";
+import type { Affected, ReviewRule, ShopConfig } from "../shopTypes";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -51,7 +52,9 @@ function view(d: Draft): Draft {
   const drawing = open && !gate.attached && (gate.checks_failed.length > 0 || gate.checker.ok !== true) ? 1 : 0;
   return {
     ...v, independent_approval: INDEPENDENT, authors: INDEPENDENT ? authors(d.id) : [],
-    drawing_gate: gate, decisions: { ...dec, drawing, count: dec.count + drawing },
+    // a drawing flagged as a line and failing the gate is one decision (open_decisions in service.py)
+    drawing_gate: gate, decisions: { ...dec, drawing, lines: drawing ? dec.lines.filter((r) => r !== "drawing") : dec.lines,
+      count: dec.count + drawing - (drawing && dec.lines.includes("drawing") ? 1 : 0) },
     missing_operations: missingOperations(v),
     approval_void: v.approved_by ? null : voids.get(d.id) ?? null,
     release_without_drawing: !!v.approved_by && !!withheld.get(d.id),
@@ -267,6 +270,139 @@ function nameDatums(d: Draft, datums: Record<string, string>, user: string): Dra
   return d;
 }
 
+// ---------- review rules (src/mfgr/api/decisions.py) ----------
+
+const rules: ReviewRule[] = [];
+const RULE_LABEL: Record<ReviewRule["cause"], string> = {
+  general_tolerance: "General tolerance block confirmations",
+  no_history: "Time estimates with no shop history",
+  estimate_gap: "Time estimate gaps up to {pct}%",
+};
+const fmtPct = (p: number) => String(Math.round(p * 1000) / 1000);
+
+function reasonCause(text: string): [ReviewRule["cause"] | null, number | null] {
+  if (/general toleranc/i.test(text)) return ["general_tolerance", null];
+  if (/no similar past part at this work center|no history for this work center/i.test(text)) return ["no_history", null];
+  const m = /disagree by (\d+(?:\.\d+)?)\s*%/i.exec(text);
+  return m ? ["estimate_gap", Number(m[1])] : [null, null];
+}
+
+function ruleCovering(text: string): ReviewRule | null {
+  const [cause, pct] = reasonCause(text);
+  return rules.find((r) => r.cause === cause && (cause !== "estimate_gap" || (pct != null && r.max_gap_pct != null && pct <= r.max_gap_pct))) ?? null;
+}
+
+export const ruleNote = (r: ReviewRule) => `auto-confirmed by rule ${r.name} (set by ${r.created_by} ${r.created_at.slice(0, 10)})`;
+const isOpen = (d: Draft) => d.status === "drafted" || d.status === "in_review";
+
+/** Same as Decisions.apply: confirm what the rules cover on one open draft; the refs confirmed. */
+function applyRules(d: Draft): string[] {
+  if (!rules.length || !isOpen(d)) return [];
+  const merged = new Set(pendingMerges(d).map((m) => m.ref));
+  const pre = new Set((d.edits as Record<string, unknown>[]).filter((e) => e.kind === "confirmation").map((e) => e.text));
+  const at = now(), done: string[] = [];
+  draftConfirmations(d).forEach((c, i) => {
+    const r = pre.has(c) ? null : ruleCovering(c);
+    if (r?.cause !== "general_tolerance") return;
+    d.edits.push({ kind: "confirmation", text: c, by: "system", at, reason: ruleNote(r), rule: r.id });
+    log(d.id, "system", "confirm", `confirmations[${i}]`, null, c, at, ruleNote(r));
+    done.push(`confirm:${i}`);
+  });
+  const lines: [string, string, { confidence: Confidence }][] = [
+    ...d.routing.operations.map((o): [string, string, { confidence: Confidence }] => [`op:${o.seq}`, `routing.operations[${o.seq}]`, o]),
+    ...d.inspection.characteristics.map((c): [string, string, { confidence: Confidence }] => [`char:${c.id}`, `inspection.characteristics[${c.id}]`, c]),
+  ];
+  for (const [ref, path, ln] of lines) {
+    if (ln.confidence.ready || merged.has(ref) || needsConfirm(d, ref)) continue;
+    const covering = ln.confidence.reasons.map(ruleCovering);
+    if (!covering.length || covering.some((r) => !r)) continue;
+    const note = [...new Set(covering.map((r) => ruleNote(r!)))].join("; ");
+    const conf = { ...ln.confidence, ready: true, reasons: [note] };
+    log(d.id, "system", "confirm", `${path}.confidence`, ln.confidence, conf, at, note);
+    ln.confidence = conf;
+    done.push(ref);
+  }
+  if (done.length && d.status === "drafted") d.status = "in_review";
+  return done;
+}
+
+function applyAll() {
+  const out: { draft_id: string; refs: string[] }[] = [];
+  for (const d of drafts.values()) { const refs = applyRules(d); if (refs.length) out.push({ draft_id: d.id, refs }); }
+  return out;
+}
+
+/** Same as Decisions._confirm_one: one line confirmed as drafted with the shared reason. */
+function confirmOne(id: string, ref: string, reason: string): { already?: boolean } {
+  const d = drafts.get(id);
+  if (!d) throw err(404, `not found: ${id}`);
+  if (!isOpen(d)) throw err(409, `draft is ${d.status}; only drafted or in-review drafts take a bulk confirm`);
+  if (ref.startsWith("confirm:")) {
+    const i = Number(ref.slice(8));
+    const text = draftConfirmations(d)[i];
+    if (text === undefined) throw err(404, `confirmation ${i}`);
+    if ((d.edits as Record<string, unknown>[]).some((e) => e.kind === "confirmation" && e.text === text)) return { already: true };
+    editable(d, who());
+    const at = now();
+    d.edits.push({ kind: "confirmation", text, by: who(), at, reason });
+    log(d.id, who(), "confirm", `confirmations[${i}]`, null, text, at, reason);
+    return {};
+  }
+  if (ref === "drawing" || ref.startsWith("question:")) throw err(409, "questions and the drawing are never confirmed in bulk");
+  if (pendingMerges(d).some((m) => m.ref === ref)) throw err(409, "this line has an open re-draft merge: keep a value on the line itself");
+  if (needsConfirm(d, ref)) throw err(409, "critical and print lines are confirmed one at a time, with their own reason");
+  const line = ref.startsWith("op:") ? d.routing.operations.find((o) => `op:${o.seq}` === ref)
+    : d.inspection.characteristics.find((c) => `char:${c.id}` === ref);
+  if (!line) throw err(404, ref);
+  if (line.confidence.ready) return { already: true };
+  editable(d, who());
+  const path = ref.startsWith("op:") ? `routing.operations[${ref.slice(3)}]` : `inspection.characteristics[${ref.slice(5)}]`;
+  applyEdit(d, line as unknown as Record<string, unknown>, path, ref, { reason }, who());
+  return {};
+}
+
+// ---------- shop changes (src/mfgr/api/shop.py affected / redraft) ----------
+
+const BUY_RE = /purchasing: choose the supplier for (.+?) and confirm/i;
+
+function outsideFixes(d: Draft, shop: ShopConfig) {
+  const out: { op: Draft["routing"]["operations"][number]; finish: ShopConfig["finishes"][number] }[] = [];
+  for (const o of d.routing.operations) {
+    if (o.confidence.ready || !o.confidence.reasons.some((r) => BUY_RE.test(r))) continue;
+    const f = shop.finishes.find((x) => x.work_center_id === o.work_center_id);
+    if (f && f.supplier && f.lead_days != null) out.push({ op: o, finish: f });
+  }
+  return out;
+}
+
+/** Open drafts whose outside-processing flags the shop now answers (supplier and lead time set). */
+export function mockAffected(shop: ShopConfig): Affected[] {
+  return [...drafts.values()].filter(isOpen).flatMap((d) => {
+    const hits = outsideFixes(d, shop);
+    return hits.length ? [{ draft_id: d.id, part_number: d.part.part_number, revision: d.part.revision, status: d.status,
+      fixes: [...new Set(hits.map((h) => `Set supplier, lead time and cost for ${h.finish.name}`))] }] : [];
+  });
+}
+
+/** The re-draft with the current shop: outside operations take the shop's supplier and lead time. */
+export function mockShopRedraft(id: string, shop: ShopConfig): { flags_before: number; flags_after: number; cleared: string[] } {
+  const d = get(id);
+  if (!isOpen(d)) throw err(409, `only a drafted or in-review draft is re-drafted for a shop change (this one is ${d.status})`);
+  const count = () => d.routing.operations.filter((o) => !o.confidence.ready).length + d.inspection.characteristics.filter((c) => !c.confidence.ready).length;
+  const before = count();
+  const cleared: string[] = [];
+  const at = now();
+  for (const { op, finish } of outsideFixes(d, shop)) {
+    const rest = op.confidence.reasons.filter((r) => !BUY_RE.test(r));
+    const note = `outside terms from the shop: ${finish.supplier}, ${finish.lead_days} days lead time`;
+    op.confidence = rest.length ? { ...op.confidence, reasons: rest } : { ...op.confidence, ready: true, reasons: [note] };
+    cleared.push(`op:${op.seq}`);
+  }
+  log(d.id, who(), "redraft", "routing,inspection,drawing", null, { shop: "finishes", cleared }, at, "shop change");
+  applyRules(d);
+  return { flags_before: before, flags_after: count(), cleared };
+}
+
 function summary(d: Draft) {
   const s = summarize(view(d) as unknown as Record<string, unknown>);
   s.updated_at = updated.get(d.id) ?? s.updated_at;
@@ -311,6 +447,7 @@ export const mockApi: Api = {
     d.edits = [];
     drafts.set(d.id, d);
     log(d.id, who(), "drafted", null, null, f.file.name);
+    applyRules(d);
     return { id: d.id };
   },
 
@@ -370,6 +507,48 @@ export const mockApi: Api = {
 
   attachedDrawingUrl(id) {
     return ownDrawings.get(id) ?? null;
+  },
+
+  async bulkConfirm(items, reason) {
+    await wait(260);
+    need("reviewer", "a bulk confirm");
+    if (!reasonOk(reason)) throw err(422, "a bulk confirm needs one reason (at least 3 characters), recorded on every line");
+    if (!items.length) throw err(422, "send {items: [{draft_id, ref}], reason}");
+    const results = items.map((it) => {
+      try { return { draft_id: it.draft_id, ref: it.ref, ok: true, ...confirmOne(it.draft_id, it.ref, reason.trim()) }; }
+      catch (e) { return { draft_id: it.draft_id, ref: it.ref, ok: false, error: e instanceof Error ? e.message.replace(/^\d+: /, "") : String(e) }; }
+    });
+    return { results, confirmed: results.filter((r) => r.ok).length };
+  },
+
+  async reviewRules() {
+    await wait(80);
+    return clone(rules);
+  },
+
+  async addReviewRule(cause, maxGapPct, reason) {
+    await wait(220);
+    need("approver", "a review rule");
+    if (!(cause in RULE_LABEL)) throw err(422, "a review rule covers general tolerance, no history or estimate gaps; failed checks, missing print data, the drawing gate and approval are never covered");
+    let pct: number | null = null;
+    if (cause === "estimate_gap") {
+      pct = Number(maxGapPct);
+      if (maxGapPct == null || Number.isNaN(pct)) throw err(422, "an estimate-gap rule needs max_gap_pct, a number of percent");
+      if (!(pct > 0 && pct <= 100)) throw err(422, "max_gap_pct is a percent between 0 and 100");
+    }
+    if (rules.some((r) => r.cause === cause && (r.max_gap_pct ?? null) === pct)) throw err(409, "the shop already has this rule");
+    const rule: ReviewRule = { id: `rr_${Math.random().toString(16).slice(2, 10)}`, name: RULE_LABEL[cause].replace("{pct}", fmtPct(pct ?? 0)),
+      cause, max_gap_pct: pct, created_by: who(), created_at: now(), reason: reasonOk(reason) ? reason!.trim() : null };
+    rules.push(rule);
+    return { rule: clone(rule), applied: applyAll() };
+  },
+
+  async deleteReviewRule(id) {
+    await wait(160);
+    need("approver", "a review rule");
+    const i = rules.findIndex((r) => r.id === id);
+    if (i < 0) throw err(404, `not found: review rule ${id}`);
+    rules.splice(i, 1);
   },
 
   async answer(id, answers) {

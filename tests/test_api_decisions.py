@@ -65,5 +65,13 @@ def test_a_failed_drawing_is_one_decision_on_an_open_draft(env):
         dec = open_decisions(d, bad)
         assert dec["drawing"] == 1 and dec["count"] == base + 1
     assert open_decisions(d, {"checks_failed": ["no_overlaps"], "checker": {}}, "approved")["drawing"] == 0
+    # a sheet flagged on its own confidence and failing the gate is still one decision
+    d.drawing.confidence.ready = False
+    d.drawing.confidence.reasons = ["label crossed by a line"]
+    flagged = open_decisions(d)
+    assert "drawing" in flagged["lines"]
+    dec = open_decisions(d, {"checks_failed": ["no_overlaps"], "checker": {}})
+    assert dec["drawing"] == 1 and "drawing" not in dec["lines"] and dec["count"] == flagged["count"]
+    d = svc.store.get_draft(d.id)
     # the API's view and parts list count it the same way
     assert c.get(f"/drafts/{d.id}", headers=U).json()["decisions"]["count"] == open_decisions(d, svc.drawing_gate(d))["count"]
