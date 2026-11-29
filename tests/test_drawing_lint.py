@@ -879,3 +879,45 @@ def test_frame_on_a_draft_datum_is_major(tmp_path):
     found = run(Sheet().plate(), tmp_path, plan={"characteristics": rows, "datums": confirmed},
                 drawing={"dimensions": dims})
     assert "TOL-12" not in rules(found)
+
+
+def test_datum_cited_by_a_ballooned_row_must_be_identified(tmp_path):
+    # heatsink round 19: C027 'position Y 4 from datum B' ballooned on an ordinate, no datum B on the sheet
+    rows = [_row("C027", "F010..F022 13X slot first of field position Y 4.00 from datum B", 4.0, 0.1, 0.1,
+                 ["F010"], "general")]
+    dims = [{"characteristic_id": "C027", "text": "4", "view": "top", "balloon": 9}]
+    found = run(Sheet().plate(), tmp_path, plan={"characteristics": rows}, drawing={"dimensions": dims})
+    hits = [v for v in found if v.rule == "TOL-15"]
+    assert len(hits) == 1 and hits[0].severity.value == "major" and "B (balloon 9)" in hits[0].message
+    marked = Sheet().plate()
+    marked.arrow((100, 37.4), (0, -1), length=2.6, width=3.2).line(100, 37.4, 100, 32, "thin")
+    marked.rect(96.2, 26, 103.8, 32, "thin").text(98.3, 30.5, "B")
+    found = run(marked, tmp_path, plan={"characteristics": rows}, drawing={"dimensions": dims})
+    assert "TOL-15" not in rules(found)
+    unballooned = [dict(dims[0], balloon=None)]
+    found = run(Sheet().plate(), tmp_path, plan={"characteristics": rows}, drawing={"dimensions": unballooned})
+    assert "TOL-15" not in rules(found)
+
+
+def _iso_box(sh: Sheet, cx: float, cy: float, a: float) -> Sheet:
+    """An isometric block: top rhombus, three verticals and the two lower edges."""
+    c30, s30 = a * math.cos(math.radians(30)), a * math.sin(math.radians(30))
+    top = [(cx, cy - a), (cx + c30, cy - a + s30), (cx, cy - a + 2 * s30), (cx - c30, cy - a + s30)]
+    for k in range(4):
+        sh.line(*top[k], *top[(k + 1) % 4])
+    for x, y in top[1:]:
+        sh.line(x, y, x, y + 1.2 * a)
+    sh.line(top[3][0], top[3][1] + 1.2 * a, top[2][0], top[2][1] + 1.2 * a)
+    sh.line(top[2][0], top[2][1] + 1.2 * a, top[1][0], top[1][1] + 1.2 * a)
+    return sh
+
+
+@pytest.mark.parametrize("label,small", [("SCALE 1:5", True), ("SCALE 1:2", False)])
+def test_thumbnail_pictorial_in_free_space_is_minor(tmp_path, label, small):
+    # heatsink round 19: a 1:5 isometric alone in the empty upper right of a 1:2 sheet
+    sh = _iso_box(Sheet(scale="1:2").plate(40, 40, 200, 160), 330, 90, 10 if small else 25)
+    sh.text(310, 108 if small else 128, f"ISOMETRIC VIEW  {label}")
+    sm = read_svg(sh.svg())
+    assert any(v.pictorial for v in sm.views)
+    found = run(sh, tmp_path)
+    assert ("LAY-11" in rules(found, "minor")) is small

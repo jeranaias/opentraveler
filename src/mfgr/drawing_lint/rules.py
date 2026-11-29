@@ -1781,6 +1781,99 @@ def rule_ins08_dimension_by_note(ctx: Ctx) -> list[Violation]:
     return out
 
 
+def _datum_symbols(ctx: Ctx) -> set[str]:
+    """Letters identified on the sheet by a datum feature symbol (a boxed lone capital)."""
+    return {t.s for t in ctx.sheet.texts if t.region == "sheet" and re.fullmatch(r"[A-Z]", t.s)
+            and _boxed(t, ctx.sheet.segs)}
+
+
+def _balloon_key(s: str) -> tuple:
+    return (0, int(s)) if s.isdecimal() else (1, s)
+
+
+def rule_tol15_cited_datums_identified(ctx: Ctx) -> list[Violation]:
+    """TOL-15: a ballooned characteristic the plan measures from a datum ('position Y 4 from
+    datum B', '| A | B', datum_refs) needs that datum identified on the sheet by a datum
+    feature symbol. Otherwise the balloon sends the inspector to a reference the print never
+    defines - an ordinate '0' is not a datum."""
+    rows = _rows(ctx)
+    if not rows or ctx.drawing is None:
+        return []
+    need: dict[str, set[str]] = defaultdict(set)
+    for d in ctx.drawing.get("dimensions") or []:
+        cid, b = d.get("characteristic_id"), d.get("balloon", "?")
+        c = rows.get(cid) if cid else None
+        if c is None or b is None:
+            continue
+        desc = c.get("description") or ""
+        letters: set[str] = set()
+        for m in re.finditer(r"\bdatums?\s+([A-Z])\b(?:\s*-\s*([A-Z])\b)?", desc, re.I):
+            letters.update(x.upper() for x in m.groups() if x)
+        letters.update(re.findall(r"\|\s*([A-Z])(?=\s|\||$)", desc))
+        for r in c.get("datum_refs") or []:
+            letters.update(re.findall(r"[A-Z]", r if isinstance(r, str) else str((r or {}).get("letter") or "")))
+        for L in letters:
+            need[L].add(str(b))
+    missing = sorted(L for L in need if L not in _datum_symbols(ctx))
+    if not missing:
+        return []
+    which = "; ".join(f"{L} (balloon {', '.join(sorted(need[L], key=_balloon_key))})" for L in missing)
+    return [Violation("TOL-15", Severity.major,
+                      f"the plan measures ballooned characteristics from datum(s) {which}, but no datum feature "
+                      "symbol identifies them on the sheet: identify the datum features, or have the plan give the "
+                      "origin as a feature the print shows")]
+
+
+def rule_lay11_pictorial_scale(ctx: Ctx) -> list[Violation]:
+    """LAY-11: a pictorial drawn below half the sheet scale, while the free space around it
+    would take it at the sheet scale, is a thumbnail rather than a view."""
+    sm = ctx.sheet
+    if sm.scale is None or sm.frame is None:
+        return []
+    fr, tb = sm.frame, sm.title
+    out = []
+    for v in sm.views:
+        if not v.pictorial:
+            continue
+        lab, ps = None, None
+        for t in sm.texts:
+            m = re.search(r"SCALE\s+(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)", t.s.upper())
+            if not m or t.region == "title":
+                continue
+            cx, cy = _c(t.box)
+            if v.box[0] - 10 <= cx <= v.box[2] + 10 and v.box[3] - 1 <= cy <= v.box[3] + 25:
+                lab, ps = t, float(m.group(1)) / float(m.group(2))
+                break
+        if lab is None or ps >= 0.5 * sm.scale - 1e-9:
+            continue
+        k = sm.scale / ps
+        own = {id(s) for s in v.segs} | {id(c) for c in v.circles}
+        obst: list[Rect] = [s.bbox() for s in sm.segs if s.cls != "border" and id(s) not in own]
+        obst += [c.bbox() for c in sm.circles if id(c) not in own]
+        obst += [t.box for t in sm.texts if t.region != "title" and t is not lab] + [b.box for b in sm.balloons]
+        obst = [o for o in obst if not (tb and rect_contains(tb, *_c(o)))]
+        w, h = v.w * k + 6.0, v.h * k + 16.0  # clearance, plus room for the label
+        cx0, cy0 = _c(v.box)
+        fits = False
+        for dx in range(-60, 61, 10):
+            for dy in range(-60, 61, 10):
+                r = (cx0 + dx - w / 2, cy0 + dy - h / 2, cx0 + dx + w / 2, cy0 + dy + h / 2)
+                if r[0] < fr[0] + 2 or r[1] < fr[1] + 2 or r[2] > fr[2] - 2 or r[3] > fr[3] - 2:
+                    continue
+                if (tb and rect_overlap(r, tb)) or any(rect_overlap(r, o) for o in obst):
+                    continue
+                fits = True
+                break
+            if fits:
+                break
+        if fits:
+            out.append(Violation("LAY-11", Severity.minor,
+                                 f"pictorial at {lab.s.upper().split('SCALE')[-1].strip()} is under half the sheet "
+                                 f"scale {sm.scale_text}, and the free space around it would take it at "
+                                 f"{sm.scale_text}: enlarge it", _c(v.box)))
+    return out
+
+
 ALL_RULES = [
     rule_tol01, rule_tol03_general, rule_tol04_datums, rule_tol06_finish,
     rule_cmp03_hidden, rule_cmp04_decimals, rule_cmp07_operation, rule_tol08_gdt_notes, rule_con08_callouts,
@@ -1796,4 +1889,5 @@ ALL_RULES = [
     rule_tol10_basic_boxed,
     rule_tol11_basic_and_tolerance,
     rule_tol12_draft_datums, rule_tol13_common_datum_split, rule_ins08_dimension_by_note, rule_tol14_basic_angle,
+    rule_tol15_cited_datums_identified, rule_lay11_pictorial_scale,
 ]
