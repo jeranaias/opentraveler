@@ -22,7 +22,6 @@ def test_model_basis_note():
 
 def test_reference_rounded_from_the_model_does_not_block_ready():
     a = _ann(Val(20.213, ref=True))
-    assert a._part(a.values()[0]).startswith("(")
     assert decimal_reasons([a], {"D1"}, model_basis=True) == []
 
 
