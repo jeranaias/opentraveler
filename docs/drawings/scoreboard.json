@@ -1,0 +1,86 @@
+{
+ "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
+ "source": "drawing matrix run on d86fcef (drawing/integ1), the generator before drawing v2",
+ "sheets": {
+  "gearbox_housing": {
+   "part": "OT-1002",
+   "counts": {
+    "critical": 0,
+    "major": 2,
+    "minor": 4
+   },
+   "score": 204,
+   "pass": false
+  },
+  "heatsink_block": {
+   "part": "OT-1006",
+   "counts": {
+    "critical": 0,
+    "major": 0,
+    "minor": 2
+   },
+   "score": 2,
+   "pass": true
+  },
+  "pump_hub": {
+   "part": "OT-1007",
+   "counts": {
+    "critical": 0,
+    "major": 0,
+    "minor": 1
+   },
+   "score": 1,
+   "pass": true
+  },
+  "quad_motor_mount": {
+   "part": "OT-1003",
+   "counts": {
+    "critical": 0,
+    "major": 4,
+    "minor": 2
+   },
+   "score": 402,
+   "pass": false
+  },
+  "robot_elbow_bracket": {
+   "part": "OT-1001",
+   "counts": {
+    "critical": 0,
+    "major": 0,
+    "minor": 2
+   },
+   "score": 2,
+   "pass": true
+  },
+  "sheet_enclosure": {
+   "part": "OT-1005",
+   "counts": {
+    "critical": 0,
+    "major": 3,
+    "minor": 4
+   },
+   "score": 304,
+   "pass": false
+  },
+  "spindle_shaft": {
+   "part": "OT-1004",
+   "counts": {
+    "critical": 0,
+    "major": 0,
+    "minor": 1
+   },
+   "score": 1,
+   "pass": true
+  },
+  "welded_bracket": {
+   "part": "OT-1008",
+   "counts": {
+    "critical": 4,
+    "major": 3,
+    "minor": 1
+   },
+   "score": 4301,
+   "pass": false
+  }
+ }
+}
