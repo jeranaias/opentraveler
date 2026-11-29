@@ -13,21 +13,21 @@
     },
     {
       "state": "today",
-      "what": "Four sample drawing sheets pass the drawing checker: robot bracket OT-1001 (round 26), heatsink OT-1006 (round 21), spindle OT-1004 and pump hub OT-1007 (round 25). The spindle and pump hub were withdrawn in rounds 22 and 23 after the checker found errors it had missed, and pass again after the drawing generator rework",
-      "short": "4 drawing sheets pass the checker: robot bracket, heatsink, spindle, pump hub",
+      "what": "Three sample drawing sheets pass the drawing checker: robot bracket OT-1001 (round 26), spindle OT-1004 and pump hub OT-1007 (round 25). The spindle and pump hub were withdrawn in rounds 22 and 23 after the checker found errors it had missed, and pass again after the drawing generator rework. The heatsink OT-1006 (round 21) was withdrawn in round 28 after the checker found two inspection rows with different limits on one printed dimension",
+      "short": "3 drawing sheets pass the checker: robot bracket, spindle, pump hub",
       "when": "now",
       "link": "drawings/"
     },
     {
       "state": "today",
-      "what": "OT-1001 re-released into the self-hosted test Carbon on 29 Nov with a named approver and the full floor pack; read-back diff empty. Released before its drawing passed the checker, so the drawing is not attached",
-      "short": "OT-1001 re-released to the test Carbon (drawing not attached)",
+      "what": "OT-1001 re-released into the self-hosted test Carbon on 29 Nov with a named approver, the full floor pack and its checker-passed drawing (PDF and DXF) attached; read-back diff empty",
+      "short": "OT-1001 released to the test Carbon with its checked drawing",
       "when": "29 Nov 2026",
       "issue": "issues/4"
     },
     {
       "state": "progress",
-      "what": "Remaining drawing sheets: quad motor mount OT-1003, gearbox OT-1002, chassis OT-1005, welded clevis OT-1008. Each is published when it passes the checker",
+      "what": "Remaining drawing sheets: heatsink OT-1006 (withdrawn in round 28, being fixed), quad motor mount OT-1003, gearbox OT-1002, chassis OT-1005, welded clevis OT-1008. Each is published when it passes the checker",
       "short": "Remaining drawing sheets, published as each passes",
       "when": "as each passes",
       "issue": "issues/6"

@@ -38,5 +38,10 @@
     "rev": "H",
     "description": "Robot bracket sheet passes (round 26): ordinates from datum D, pocket locations basic under profile frames. Enclosure and welded clevis fail round 26 on undimensioned features; new plan rows and invariants under way",
     "date": "2026-11-29"
+  },
+  {
+    "rev": "J",
+    "description": "Heatsink sheet withdrawn (round 28): two inspection rows with different limits (6 ±0.1 and 6 ±0.05) were ballooned on one printed pitch, so the inspection record carried limits not on the print; new lint rule INS-13 catches it. Quad fails round 28 on two majors. Readiness: reference dimensions no longer block a sheet that is defined per the CAD model",
+    "date": "2026-11-29"
   }
 ]

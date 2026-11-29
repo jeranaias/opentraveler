@@ -356,6 +356,23 @@ def test_thread_that_lost_its_designation_is_critical(tmp_path):
     assert "CMP-07" not in rules(run(Sheet().plate(), tmp_path, drawing=good))
 
 
+def test_balloon_limits_must_match_the_print(tmp_path):
+    # heatsink (published): C025 slot pitch 6 ±0.1 and C035 fin pitch 6 ±0.05 on one '6 ±0.05 PITCH'
+    call = "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN (2) THK"
+    rows = [_row("C025", "13X slot pitch Y 6", 6.0, 0.1, 0.1), _row("C035", "Fin pitch 6", 6.0, 0.05, 0.05),
+            _row("C009", "keyway depth over bore 28.3", 28.3, 0.2, 0.0), _row("C003", "bore H7", 25.0, 0.021, 0.0),
+            _row("C004", "keyway depth t1", 4.0, 0.2, 0.0), _row("C015", "M6 thread", 6.0, 0.0, 0.0)]
+    dims = [{"characteristic_id": "C025", "text": call, "view": "top", "balloon": 16},
+            {"characteristic_id": "C035", "text": call, "view": "top", "balloon": 17},
+            {"characteristic_id": "C009", "text": "28.3 +0.2/0", "view": "right", "balloon": 11},
+            {"characteristic_id": "C003", "text": "Ø25 H7 (+0.021/0) THRU │ A │", "view": "right", "balloon": 18},
+            {"characteristic_id": "C004", "text": "21 0/-0.2", "view": "front", "balloon": 32},
+            {"characteristic_id": "C015", "text": "4X M6X1-6H ↧11 (Ø5) ↧14", "view": "bottom", "balloon": 27}]
+    hits = [v for v in run(Sheet().plate(), tmp_path, plan={"characteristics": rows}, drawing={"dimensions": dims})
+            if v.rule == "INS-13"]
+    assert len(hits) == 1 and "balloon 16" in hits[0].message and hits[0].severity.value == "major"
+
+
 def test_frame_with_four_datums_is_major(tmp_path):
     # gearbox (integ1 ce45ba9): 12X Ø9 at ⌖ Ø0.8 | A | B | C | D | - A, B, C already fix the part
     bad = {"dimensions": [{"text": "12X Ø9 THRU │ ⌖ │ Ø0.8 │ A │ B │ C │ D │", "view": "top", "balloon": 11}]}
