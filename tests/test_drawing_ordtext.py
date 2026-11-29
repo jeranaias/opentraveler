@@ -1,5 +1,5 @@
 """Ordinate values read from the bottom of the sheet (ASME unidirectional text,
-checklist CON-09) when MFGR_DRAWING_V2 includes "ordtext"."""
+checklist CON-09). On by default; MFGR_DRAWING_V2="-ordtext" (or "v1") turns it off.""""
 
 from __future__ import annotations
 
@@ -47,12 +47,13 @@ def _texts(lay: Layout) -> list[Text]:
     return [p for p in lay.sheet.prims if isinstance(p, Text) and p.kind == "dim"]
 
 
-def test_v1_sets_x_ordinates_rotated(monkeypatch):
-    lay, _ = _lay(monkeypatch, "")
+@pytest.mark.parametrize("flag", ["-ordtext", "v1", "bind,-ordtext"])
+def test_turned_off_sets_x_ordinates_rotated(monkeypatch, flag):
+    lay, _ = _lay(monkeypatch, flag)
     assert all(t.rot == 90 for t in _texts(lay))
 
 
-@pytest.mark.parametrize("flag", ["ordtext", "bind,ordtext", "all"])
+@pytest.mark.parametrize("flag", ["", "ordtext", "bind,ordtext", "all"])  # on by default
 def test_ordtext_sets_every_value_horizontal(monkeypatch, flag):
     lay, anns = _lay(monkeypatch, flag)
     ts = _texts(lay)
