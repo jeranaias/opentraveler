@@ -413,11 +413,13 @@ class Layout:
             for rf in rfs:
                 if r * rf < inner + 1.0 or any(a - 0.5 < r * rf < b + 0.5 for a, b in rings_narrow):
                     continue  # the arc would run along a counterbore step
+                if far and conc and r * rf > max(conc) + 12.0:
+                    continue  # never a long arc sweeping across the rest of the part
                 ra = r * rf * v.scale
                 mine = own_lines(r * rf)
-                for tf in (0.5, 0.4, 0.6, 0.3, 0.7):
+                for tf in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8):
                     tm = math.radians(a0 + (a1 - a0) * tf)
-                    for off in (3.0, -3.5, 4.5, -5.0):
+                    for off in (3.0, -3.5, 4.5, -5.0, 2.2, -2.6):
                         px, py = c0[0] + (ra + off) * math.cos(tm), c0[1] + (ra + off) * math.sin(tm)
                         t = Text(px, py - TS / 2, s, TS, layer=DIMS, anchor="middle", owner=own)
                         tb = rect_inflate(t.bbox(), 0.5)
