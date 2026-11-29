@@ -111,6 +111,14 @@ def test_enclosure_lips_and_inside_width(tmp_path: Path):
     lips = [c for c in plan.characteristics if c.measure and c.measure.what == "flange"]
     assert len(lips) == 2 and all(c.nominal == pytest.approx(16.0) and c.feature_ids for c in lips), \
         [(c.description, c.nominal) for c in lips]
+    # each lip says which way it runs and where, so the drawing dimensions it (not a note)
+    from mfgr.geometry import analyze
+    feats = {f.id: f for f in analyze(str(tmp_path / "sheet_enclosure.step"), str(tmp_path / "re")).features}
+    for c in lips:
+        assert c.measure.direction in ("x", "y", "z"), c.measure
+        p = feats[c.feature_ids[0]].params
+        assert int(p["flange_axis"]) == "xyz".index(c.measure.direction)
+        assert p["flange_hi"] - p["flange_lo"] == pytest.approx(16.0), p
     assert not any(c.description.startswith("Overall size Y") for c in plan.characteristics)
     assert any(c.nominal == 117.0 and "Inside width" in c.description for c in plan.characteristics)
 

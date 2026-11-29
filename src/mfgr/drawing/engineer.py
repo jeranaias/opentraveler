@@ -38,7 +38,8 @@ def _span_of(b: Builder, c) -> tuple[int, float, float, np.ndarray] | None:
     """What a row with no annotation measures, as two positions along one model axis and
     a point to stand the dimension at, read from its Measure and its features: a plate's
     thickness (its two faces), the gap between two plates, a plate's position from a
-    datum plane, a flange's thickness under its datum face (at the rim). None otherwise."""
+    datum plane, a sheet lip's flange length (outside of the bend to the free edge), a flange's
+    thickness under its datum face (at the rim). None otherwise."""
     m = getattr(c, "measure", None)
     if m is None or m.direction not in ("x", "y", "z"):
         return None
@@ -64,6 +65,12 @@ def _span_of(b: Builder, c) -> tuple[int, float, float, np.ndarray] | None:
         p = fs[0].params
         face = min((float(p["face_lo"]), float(p["face_hi"])), key=lambda x: abs(x - o))
         return k, o, face, at
+    if kinds == {"bend"} and m.quantity == "size" and m.what == "flange":
+        # an nX row dimensions one instance (the first); every instance must run along the same axis
+        if any("flange_lo" not in f.params or int(f.params.get("flange_axis", -1)) != k for f in fs):
+            return None
+        p = fs[0].params
+        return k, float(p["flange_lo"]), float(p["flange_hi"]), _v3(fs[0].location)
     if kinds == {"planar_face"} and m.quantity == "size" and m.what == "thickness" and m.from_ref:
         f = fs[0]
         t = f.params.get("rim_thickness")

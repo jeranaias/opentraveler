@@ -1148,7 +1148,7 @@ def is_sheet(info: SheetInfo | None, ctx: Ctx) -> bool:
     return info.thickness <= 3.0 and info.paired_fraction >= 0.85
 
 
-def _free_flange(ctx: Ctx, o: int, outers: set[int]) -> float | None:
+def _free_flange(ctx: Ctx, o: int, outers: set[int]):
     """The outside length of a bend's free leg (a return lip or a flange that ends in a
     free edge, no other bend on it): from the outside of the other leg (the outer mold
     line) to the free edge, = the flat's run across the bend + the outside bend radius.
@@ -1162,7 +1162,23 @@ def _free_flange(ctx: Ctx, o: int, outers: set[int]) -> float | None:
         return None
     P = free[0]
     d = unit(np.cross(np.array(O.axis.d), P.normal))
-    return _extent_along(P, d) + O.radius
+    return _extent_along(P, d) + O.radius, P, d
+
+
+def _flange_span(ctx: Ctx, o: int, fl: float, P: FaceRec, d: np.ndarray) -> dict[str, float]:
+    """Where the free flange runs along its model axis: from the outer mold line of the
+    other leg to the free edge (flange_lo / flange_hi), for the drawing to dimension it."""
+    if not _axis_aligned(d):
+        return {}
+    k = int(np.argmax(np.abs(d)))
+    c = float(ctx.recs[o].axis.at(0.0)[k]) if ctx.recs[o].axis is not None else None
+    vs = [float(v[k]) for v in P.vertices]
+    if c is None or not vs:
+        return {}
+    far = max(vs, key=lambda x: abs(x - c))  # the free edge, away from the bend
+    near = far - fl if far > c else far + fl
+    lo, hi = sorted((near, far))
+    return {"flange_axis": float(k), "flange_lo": _r(lo), "flange_hi": _r(hi)}
 
 
 def find_bends(ctx: Ctx, info: SheetInfo) -> None:
@@ -1177,9 +1193,11 @@ def find_bends(ctx: Ctx, info: SheetInfo) -> None:
             "angle": _r(math.degrees(I.u_span)),
             "length": _r(t1 - t0),
         }
-        fl = _free_flange(ctx, o, outers)
-        if fl is not None:
+        hit = _free_flange(ctx, o, outers)
+        if hit is not None:
+            fl, P, d = hit
             params["flange"] = _r(fl)
+            params.update(_flange_span(ctx, o, fl, P, d))
         ctx.add(RawFeature(FeatureKind.bend, [i, o], params, I.axis.dv, I.axis.at(0.5 * (t0 + t1))))
 
 

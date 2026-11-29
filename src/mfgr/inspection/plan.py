@@ -261,7 +261,9 @@ def _size_drafts(f: Feature, geo: PartGeometry) -> list[_Draft]:
         fl = _p(f, "flange")
         if fl:  # a free leg (a return lip): its length is what the flat pattern is cut to
             d.append(_Draft(f, "outside_size", f"flange length {fl:g} (outside of the bend to the free edge)", fl,
-                            measure={"quantity": "size", "what": "flange"}))
+                            measure={"quantity": "size", "what": "flange",
+                                     **({"direction": "xyz"[int(f.params["flange_axis"])]}
+                                        if "flange_axis" in f.params else {})}))
     elif k == K.plate:
         t = _p(f, "thickness")
         ai = _axis_index(f)
