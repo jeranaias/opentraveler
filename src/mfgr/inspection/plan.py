@@ -1885,6 +1885,10 @@ def _overhang(f: Feature, geo: PartGeometry) -> bool:
     prof = next((g for g in geo.features if g.kind == K.outer_profile), None)
     if wa is None or lo is None or hi is None or prof is None:
         return False
+    if f.axis is None or f.axis.z > -0.5:
+        # under a plate: the step is reached from below. Steps cut from above (the fins of
+        # the published heatsink, whose widths are their own rows) are not overhangs
+        return False
     n = "xyz"[int(wa)]
     blo, bhi = _xyz(geo.bbox.min)[int(wa)], _xyz(geo.bbox.max)[int(wa)]
     a, b = prof.params.get(f"flat_min{n}"), prof.params.get(f"flat_max{n}")
