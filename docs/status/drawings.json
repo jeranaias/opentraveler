@@ -1,10 +1,10 @@
 {
   "hold": false,
-  "status": "2 of 8 sheets pass the drawing checker; the rest are in progress",
-  "note": "Set by hand from the checker reviews. Only sheets that passed full-size checker review (linter and visual pass) are listed under passed; the site publishes those and shows every other sheet as in progress. The pump hub and spindle shaft are the round-17 renders (docs/reviews/round-17.md), kept in docs/samples/checked/.",
-  "round": 17,
+  "status": "3 of 8 sheets pass the drawing checker; the rest are in progress",
+  "note": "Set by hand from the checker reviews. Only sheets that passed full-size checker review (linter and visual pass) are listed under passed; the site publishes those and shows every other sheet as in progress. The pump hub and spindle shaft are the round-17 renders (docs/reviews/round-17.md) and the heatsink the round-21 render (docs/reviews/round-21.md), kept in docs/samples/checked/.",
+  "round": 21,
   "date": "2026-11-28",
-  "source": "docs/reviews/round-17.md",
+  "source": "docs/reviews/round-21.md",
   "checklist": "docs/drawing-checklist.md",
   "rule": "0 critical, 0 major and at most 2 minor findings per sheet",
   "checked": 8,
@@ -12,12 +12,23 @@
     {
       "sheet": "pump_hub",
       "part_number": "OT-1007",
-      "svg": "docs/samples/checked/drawing_hero_pump_hub.svg"
+      "svg": "docs/samples/checked/drawing_hero_pump_hub.svg",
+      "round": 17,
+      "source": "docs/reviews/round-17.md"
     },
     {
       "sheet": "spindle_shaft",
       "part_number": "OT-1004",
-      "svg": "docs/samples/checked/drawing_hero_spindle_shaft.svg"
+      "svg": "docs/samples/checked/drawing_hero_spindle_shaft.svg",
+      "round": 17,
+      "source": "docs/reviews/round-17.md"
+    },
+    {
+      "sheet": "heatsink_block",
+      "part_number": "OT-1006",
+      "svg": "docs/samples/checked/drawing_hero_heatsink_block.svg",
+      "round": 21,
+      "source": "docs/reviews/round-21.md"
     }
   ],
   "sheets": [
@@ -54,8 +65,8 @@
     {
       "sheet": "heatsink_block",
       "part_number": "OT-1006",
-      "verdict": "in_progress",
-      "status": "in progress, published when it passes the checker"
+      "verdict": "pass",
+      "status": "passed checker review, round 21"
     },
     {
       "sheet": "pump_hub",

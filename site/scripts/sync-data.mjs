@@ -81,7 +81,7 @@ if (existsSync(heroDir)) {
     const pass = drawingStatus?.hold ? null : drawingStatus?.passed?.find((d) => d.sheet === id || d.part_number === meta.part_number);
     if (pass?.svg && existsSync(join(repo, pass.svg))) { copy(join(repo, pass.svg), join(pub, 'drawings', `${id}.svg`)); item.drawing = `drawings/${id}.svg`; }
     const chk = drawingStatus?.sheets?.find((d) => d.sheet === id || d.part_number === meta.part_number);
-    item.drawingCheck = drawingStatus ? { round: drawingStatus.round, date: drawingStatus.date ?? null, checked: !!chk, passed: !!item.drawing, status: chk?.status ?? null } : null;
+    item.drawingCheck = drawingStatus ? { round: pass?.round ?? drawingStatus.round, source: pass?.source ?? drawingStatus.source ?? null, date: drawingStatus.date ?? null, checked: !!chk, passed: !!item.drawing, status: chk?.status ?? null } : null;
     parts.push(item);
   }
 }

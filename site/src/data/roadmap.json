@@ -13,8 +13,8 @@
     },
     {
       "state": "today",
-      "what": "Two sample drawing sheets pass the drawing checker: pump hub OT-1007 and spindle OT-1004 (round 17)",
-      "short": "2 drawing sheets pass the checker: pump hub, spindle",
+      "what": "Three sample drawing sheets pass the drawing checker: pump hub OT-1007, spindle OT-1004 and heatsink OT-1006",
+      "short": "3 drawing sheets pass the checker: pump hub, spindle, heatsink",
       "when": "now",
       "link": "drawings/"
     },
@@ -27,7 +27,7 @@
     },
     {
       "state": "progress",
-      "what": "Remaining drawing sheets: robot bracket OT-1001, heatsink OT-1006, quad motor mount OT-1003, gearbox OT-1002, chassis OT-1005, welded clevis OT-1008. Each is published when it passes the checker",
+      "what": "Remaining drawing sheets: robot bracket OT-1001, quad motor mount OT-1003, gearbox OT-1002, chassis OT-1005, welded clevis OT-1008. Each is published when it passes the checker",
       "short": "Remaining drawing sheets, published as each passes",
       "when": "as each passes",
       "issue": "issues/6"

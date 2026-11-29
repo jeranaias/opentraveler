@@ -40,7 +40,7 @@ const pending = parts.filter((p) => !p.drawing);
       <div class="wrap">
         <p class="label">{p.part_number} rev {p.revision} · {p.description}</p>
         <Zoom label={`Drawing sheet for ${p.part_number}`}><DrawingSheet part={p} /></Zoom>
-        <p class="note"><a href={`${base}${p.drawing}`}>Open SVG</a> · passed checker round {D?.round}{D?.date ? ` (${D.date})` : ''}: <a href={`https://github.com/jeranaias/opentraveler/blob/main/${D?.source ?? 'docs/reviews/'}`}>review notes</a>. Rendered from the drawing work under review, which lands on main with the remaining sheets.</p>
+        <p class="note"><a href={`${base}${p.drawing}`}>Open SVG</a> · passed checker round {p.drawingCheck?.round ?? D?.round}: <a href={`https://github.com/jeranaias/opentraveler/blob/main/${p.drawingCheck?.source ?? D?.source ?? 'docs/reviews/'}`}>review notes</a>.</p>
       </div>
     </section>
   ))}
