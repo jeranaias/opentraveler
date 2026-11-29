@@ -133,7 +133,7 @@
  "dimensions": [
   {
    "characteristic": "C001",
-   "balloon": 6,
+   "balloon": 3,
    "view": "top",
    "text": "218"
   },
@@ -259,7 +259,7 @@
   },
   {
    "characteristic": "C022",
-   "balloon": 5,
+   "balloon": 6,
    "view": "top",
    "text": "150 ±0.02"
   },
@@ -301,13 +301,13 @@
   },
   {
    "characteristic": "C029",
-   "balloon": 3,
+   "balloon": 4,
    "view": "top",
-   "text": "36"
+   "text": "36 ±0.25"
   },
   {
    "characteristic": "C030",
-   "balloon": 4,
+   "balloon": 5,
    "view": "top",
    "text": "36"
   },
@@ -321,7 +321,13 @@
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "(144.4)"
+   "text": "(108.4)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "(150)"
   },
   {
    "characteristic": null,
@@ -333,13 +339,13 @@
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "(186)"
+   "text": "(23.8)"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "(23.8)"
+   "text": "(46.6)"
   },
   {
    "characteristic": null,
@@ -351,12 +357,6 @@
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "(82.6)"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "top",
    "text": "0"
   },
   {
@@ -369,19 +369,19 @@
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "113.5"
+   "text": "58.25"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "132.75"
+   "text": "77.5"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "94.25"
+   "text": "96.75"
   },
   {
    "characteristic": null,
