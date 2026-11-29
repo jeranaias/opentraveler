@@ -51,6 +51,14 @@ class Val:
     remain: float | None = None  # shown as remain - nominal (a keyseat depth as t1 from the far side)
     role: str = ""  # pitch | pcd | pattern | angle: what a pattern value locates (binding by meaning)
     basic: bool = False  # a basic location inside a callout line: drawn in its own frame
+    # what the value measures, as the plan's Measure says it (drawing v2 binds on these,
+    # never on the number): quantity size|location|pitch|thread, what diameter|length|...,
+    # from_ref the datum letter or face ('-x') a location runs from
+    quantity: str = ""
+    what: str = ""
+    from_ref: str = ""
+    unplanned: bool = False  # no plan row measures it: shown as a reference '(x)' unless basic
+    shares: str = ""  # the row another callout carries for this one too (a row split over callouts)
 
     def render(self) -> str:
         t = self._text()
@@ -154,6 +162,15 @@ class Ann:
     def values(self) -> list[Val]:
         return [p for ln in self.lines for p in ln if isinstance(p, Val)]
 
+    def _part(self, p) -> str:
+        if not isinstance(p, Val):
+            return p
+        t = p.render()
+        if (p.unplanned and not p.chars and not p.basic and not self.basic and not self.ref
+                and not t.startswith("(")):
+            return f"({t})"  # a value no plan row inspects: reference, never a silent requirement
+        return t
+
     def text_lines(self) -> list[str]:
         if self.basic:
             # basic (boxed) and reference (parenthesised) never together: a frame controls it
@@ -162,12 +179,12 @@ class Ann:
                 v.ref = False
         out = []
         for ln in self.lines:
-            s = "".join(p.render() if isinstance(p, Val) else p for p in ln)
+            s = "".join(self._part(p) for p in ln)
             out.append(s)
         if self.ref and out:
             for v in self.values():
                 v.ref = True
-            out = ["".join(p.render() if isinstance(p, Val) else p for p in ln) for ln in self.lines]
+            out = ["".join(self._part(p) for p in ln) for ln in self.lines]
             out[0] = f"({out[0]})"
         return out
 
@@ -543,7 +560,8 @@ class Builder:
             done_r.add(key)
             left_ok = all(s[0] <= r + 1e-6 for s in sections if s[2] <= x0 + 1e-6)
             right_ok = all(s[0] <= r + 1e-6 for s in sections if s[1] >= x1 - 1e-6)
-            val = Val(round(d, 4), feature_ids=fids, prefix=DIA, generic=(r == max(s[0] for s in sections)))
+            val = Val(round(d, 4), feature_ids=fids, prefix=DIA, generic=(r == max(s[0] for s in sections)),
+                      quantity="size", what="diameter")
             # at most two stacked diameters per side: more rows push the view off a
             # long shaft's sheet; the rest are called out on their outline
             # a diameter is dimensioned on its own section: beyond the part's end only
@@ -602,9 +620,11 @@ class Builder:
 
         if len(merged) > 2:
             for a, c in zip(merged, merged[1:]):
-                self.add(Ann(self.nid("D"), "linear", "front", [[Val(round(c - a, 4), feature_ids=link_fids(a, c))]],
+                self.add(Ann(self.nid("D"), "linear", "front", [[Val(round(c - a, 4), feature_ids=link_fids(a, c),
+                                                                      quantity="size", what="length")]],
                              p1=(a, ya - r_at(a)), p2=(c, ya - r_at(c)), rank=1, omittable=True))
-        ov = self.add(Ann(self.nid("D"), "linear", "front", [[Val(round(b[2] - b[0], 4), generic=True)]],
+        ov = self.add(Ann(self.nid("D"), "linear", "front", [[Val(round(b[2] - b[0], 4), generic=True, quantity="size",
+                                                                   what="overall")]],
                           orient="h", side="bottom", p1=(b[0], ya - r_at(b[0])), p2=(b[2], ya - r_at(b[2])), rank=2))
 
         # end view gets a centre mark
@@ -772,20 +792,20 @@ class Builder:
             major = P(p, "thread_nominal", "thread_diameter", "major_diameter", "nominal_diameter") or d
             pitch = P(p, "pitch", "thread_pitch")
             tdepth = P(p, "thread_depth") or (None if thru else depth)
-            ln = [pre, "M", Val(major or 0, feature_ids=fid, no_tol=True)]
+            ln = [pre, "M", Val(major or 0, feature_ids=fid, no_tol=True, quantity="thread")]
             if pitch:
-                ln += ["x", Val(pitch, feature_ids=fid, no_tol=True)]
+                ln += ["x", Val(pitch, feature_ids=fid, no_tol=True, quantity="thread", what="pitch")]
             if tdepth and not thru:
-                ln += [f" {DEPTH}", Val(tdepth, feature_ids=fid)]
+                ln += [f" {DEPTH}", Val(tdepth, feature_ids=fid, quantity="size", what="thread_depth")]
             else:
                 ln += [" THRU"]
             lines.append(ln)
             return lines
-        first = [pre, Val(d or 0, feature_ids=fid, prefix=DIA)]
+        first = [pre, Val(d or 0, feature_ids=fid, prefix=DIA, quantity="size", what="diameter")]
         if thru:
             first.append(" THRU")
         else:
-            first += [f" {DEPTH}", Val(depth, feature_ids=fid)]
+            first += [f" {DEPTH}", Val(depth, feature_ids=fid, quantity="size", what="depth")]
         lines.append(first)
         tap = P(p, "tap_drill_for_M")
         dep = P(p, "depth", "length")
@@ -794,12 +814,13 @@ class Builder:
         th = self.threads.get(ft.id)
         if th:
             # tapped: the thread is the callout, the tap drill only for a blind hole
-            tl = [pre, Val(d or 0, feature_ids=fid, prefix=DIA)]  # renders as the thread designation
+            tl = [pre, Val(d or 0, feature_ids=fid, prefix=DIA, quantity="thread")]  # renders as the thread designation
             tdp = self.thread_depth.get(ft.id)
             tl += [" THRU"] if thru else ([f" {DEPTH}{num(tdp)}"] if tdp else [])
             lines[-1] = tl
             if not thru:
-                lines.append([Val(d or 0, feature_ids=fid, prefix=DIA), f" {DEPTH}", Val(depth, feature_ids=fid)])
+                lines.append([Val(d or 0, feature_ids=fid, prefix=DIA, quantity="size", what="tap_drill"), f" {DEPTH}",
+                              Val(depth, feature_ids=fid, quantity="size", what="depth")])
         elif tap and ft.id not in self.tap_flagged and not any(
                 c.feature_id == ft.id and c.confidence.estimates.get("source_engineer") and (c.plus + c.minus) <= 0.1
                 for c in self.plan_chars):
@@ -812,9 +833,9 @@ class Builder:
             cdep = P(p, "cbore_depth", "cb_depth", "counterbore_depth")
             ln = [CBORE, " "]
             if cd is not None:
-                ln.append(Val(cd, feature_ids=fid, prefix=DIA))
+                ln.append(Val(cd, feature_ids=fid, prefix=DIA, quantity="size", what="cbore_diameter"))
             if cdep is not None:
-                ln += [f" {DEPTH}", Val(cdep, feature_ids=fid)]
+                ln += [f" {DEPTH}", Val(cdep, feature_ids=fid, quantity="size", what="cbore_depth")]
             lines.append(ln)
         return lines
 
@@ -1004,6 +1025,7 @@ class Builder:
         # ('position Y 12 from datum B'): a plane datum seen edge-on across an axis is that
         # axis's ordinate zero when every located feature lies on one side of it
         zero = [x0, y0]
+        zref = ["", ""]
         for k, ax in enumerate("xy"):
             qs = [q for q in pos_pts if ax not in (q[4] if len(q) > 4 else ())]
             for dm in getattr(self, "plan_datums", []) or []:
@@ -1018,10 +1040,11 @@ class Builder:
                     continue
                 if all(z >= -1e-6 for z in s) or all(z <= 1e-6 for z in s):
                     zero[k] = float(at)
+                    zref[k] = dm.letter
                     break
         x0, y0 = zero
-        self._positions(view, [q for q in pos_pts if "x" not in (q[4] if len(q) > 4 else ())], "x", x0)
-        self._positions(view, [q for q in pos_pts if "y" not in (q[4] if len(q) > 4 else ())], "y", y0)
+        self._positions(view, [q for q in pos_pts if "x" not in (q[4] if len(q) > 4 else ())], "x", x0, zref[0])
+        self._positions(view, [q for q in pos_pts if "y" not in (q[4] if len(q) > 4 else ())], "y", y0, zref[1])
 
     def _step_dims(self, ft: Feature) -> bool:
         """A step is two dimensions, not a word: its height (floor to the face above)
@@ -1064,17 +1087,17 @@ class Builder:
             if vert_h:
                 wside = "bottom" if nu[1] > 0 else "top"  # on the open side, clear of the material above
                 hside = "left" if p0[0] < mid[0] else "right"
-                self.add(Ann(self.nid("D"), "linear", name, [[Val(W, feature_ids=fid)]], orient="h", side=wside,
+                self.add(Ann(self.nid("D"), "linear", name, [[Val(W, feature_ids=fid, quantity="size", what="width")]], orient="h", side=wside,
                              p1=a, p2=e, rank=1))
-                self.add(Ann(self.nid("D"), "linear", name, [[Val(H, feature_ids=fid)]], orient="v", side=hside,
+                self.add(Ann(self.nid("D"), "linear", name, [[Val(H, feature_ids=fid, quantity="size", what="height")]], orient="v", side=hside,
                              p1=(a[0] if hside == "left" else e[0], p0[1]),
                              p2=(a[0] if hside == "left" else e[0], p1[1]), rank=1))
             else:
                 wside = "left" if nu[0] > 0 else "right"
                 hside = "bottom" if p0[1] < mid[1] else "top"
-                self.add(Ann(self.nid("D"), "linear", name, [[Val(W, feature_ids=fid)]], orient="v", side=wside,
+                self.add(Ann(self.nid("D"), "linear", name, [[Val(W, feature_ids=fid, quantity="size", what="width")]], orient="v", side=wside,
                              p1=a, p2=e, rank=1))
-                self.add(Ann(self.nid("D"), "linear", name, [[Val(H, feature_ids=fid)]], orient="h", side=hside,
+                self.add(Ann(self.nid("D"), "linear", name, [[Val(H, feature_ids=fid, quantity="size", what="height")]], orient="h", side=hside,
                              p1=(p0[0], a[1] if hside == "bottom" else e[1]),
                              p2=(p1[0], a[1] if hside == "bottom" else e[1]), rank=1))
             return True
@@ -1101,14 +1124,15 @@ class Builder:
                     self._centre_pt(pos_pts, float(np.mean([p[0] for p in xs])),
                                     float(np.mean([p[1] for p in xs])), ids)
             return [[("STAGGERED 60° " if pat.hexagonal else "SQUARE GRID ") + "ON ",
-                     Val(pat.pitch, feature_ids=ids, role="pitch"), " PITCH"]]
+                     Val(pat.pitch, feature_ids=ids, role="pitch", quantity="pitch", what="pitch"), " PITCH"]]
         if pat.kind == "linear":
-            out = [["ON ", Val(pat.pitch, feature_ids=ids, role="pitch"), " PITCH"]]
+            out = [["ON ", Val(pat.pitch, feature_ids=ids, role="pitch", quantity="pitch", what="pitch"), " PITCH"]]
             g0 = g[0]
             w, dep = P(g0.params, "width"), P(g0.params, "depth")
             if g0.kind == FeatureKind.slot and w and dep and dep >= 2 * w and pat.pitch > w:
                 # deep slots on a pitch leave fins: the fin is what the part is for
-                out.append([f"{len(g) + 1}X FIN ", Val(round(pat.pitch - w, 4), kind="explicit", role="fin"), " THK"])
+                out.append([f"{len(g) + 1}X FIN ", Val(round(pat.pitch - w, 4), kind="explicit", role="fin", quantity="size",
+                                                       what="fin"), " THK"])
             return out
         cx, cy = view.project(pat.center)
         r = pat.diameter / 2
@@ -1123,12 +1147,13 @@ class Builder:
                 self.centermarks.append((view.name, cx, cy, 0.0))
                 if self.o.family != "rotational":
                     self._centre_pt(pos_pts, cx, cy, ids)  # the pattern centre locates its members
-                return [["ON ", Val(round(side, 1), feature_ids=ids, role="pattern"), " X ",
-                         Val(round(side, 1), feature_ids=ids, role="pattern"), " SQUARE"]]
+                return [["ON ", Val(round(side, 1), feature_ids=ids, role="pattern", quantity="pitch", what="pattern"), " X ",
+                         Val(round(side, 1), feature_ids=ids, role="pattern", quantity="pitch", what="pattern"), " SQUARE"]]
         self.pcd_circles.append((view.name, cx, cy, r))
         self.centermarks.append((view.name, cx, cy, 0.0))
         out = [[("EQ SP ON " if pat.count >= 3 and pat.equal else "ON "), Val(pat.diameter, feature_ids=ids,
-                                                                              prefix=DIA, role="pcd"), " PCD"]]
+                                                                              prefix=DIA, role="pcd",
+                                                                              quantity="pitch", what="pcd"), " PCD"]]
         # angular reference when no member sits on a centreline of the view
         angs = []
         for ft in g:
@@ -1224,9 +1249,11 @@ class Builder:
         self.groove_geom = g
         fid = (ft.id,)
         out = -1.0 if fl > fx else 1.0  # away from the material, outside the face
-        self.add(Ann(self.nid("D"), "linear", "detail", [[Val(P(ft.params, "width"), feature_ids=fid)]],
+        self.add(Ann(self.nid("D"), "linear", "detail", [[Val(P(ft.params, "width"), feature_ids=fid, quantity="size",
+                                                                         what="width")]],
                      orient="v", side="left" if out < 0 else "right", p1=(fx, yi), p2=(fx, yo), rank=1))
-        self.add(Ann(self.nid("D"), "linear", "detail", [[Val(P(ft.params, "depth"), feature_ids=fid)]],
+        self.add(Ann(self.nid("D"), "linear", "detail", [[Val(P(ft.params, "depth"), feature_ids=fid, quantity="size",
+                                                                         what="depth")]],
                      orient="h", side="top", p1=(fx, yo + 0.6), p2=(fl, yo), rank=1))
         return True
 
@@ -1345,16 +1372,19 @@ class Builder:
         if ft.id in self.removed:
             # the size across the flats where it is seen: in the removed section
             self._across_in_section(ft, self.removed[ft.id], af, sd, 0.0, keyseat=False)
-            lines = [["2X FLAT ", Val(L, feature_ids=fid), " LONG"]]
+            lines = [["2X FLAT ", Val(L, feature_ids=fid, quantity="size", what="length"), " LONG"]]
         else:
-            lines = [["2X FLAT ", Val(af, feature_ids=fid), " A/F"], [Val(L, feature_ids=fid), " LONG"]]
+            lines = [["2X FLAT ", Val(af, feature_ids=fid, quantity="size", what="across_flats"), " A/F"],
+                     [Val(L, feature_ids=fid, quantity="size", what="length"), " LONG"]]
         self.add(Ann(self.nid("L"), "callout", "front", lines, target=pt, target_r=0.0, edge_snap=False))
         start = round(float(loc[i]) - L / 2 - lo, 4)
         b = f.bbox
         x_from = b[0] if A[i] > 0 else b[2]
         near = x0p if A[i] > 0 else x1p
         ya = (b[1] + b[3]) / 2
-        self.add(Ann(self.nid("D"), "linear", "front", [[Val(start, feature_ids=fid)]], orient="h", side="top",
+        self.add(Ann(self.nid("D"), "linear", "front", [[Val(start, feature_ids=fid, quantity="location", what="offset",
+                                                                     from_ref="-" + "xyz"[i])]],
+                     orient="h", side="top",
                      p1=(x_from, _extreme_point(f, x_from, "top", "x")[1]), p2=(near[0], ya + half), rank=1))
 
     def _radial_hole(self, ft: Feature) -> None:
@@ -1374,7 +1404,9 @@ class Builder:
         x_from = b[0] if A[i] > 0 else b[2]
         side = "top" if py > (b[1] + b[3]) / 2 else "bottom"
         y_edge = b[3] if side == "top" else b[1]
-        self.add(Ann(self.nid("D"), "linear", "front", [[Val(dist, feature_ids=(ft.id,))]], orient="h", side=side,
+        self.add(Ann(self.nid("D"), "linear", "front", [[Val(dist, feature_ids=(ft.id,), quantity="location", what="offset",
+                                                                   from_ref="-" + "xyz"[i])]],
+                     orient="h", side=side,
                      p1=(x_from, y_edge), p2=(px, py), rank=1))
 
     def _side_centerline(self, ft: Feature) -> None:
@@ -1481,7 +1513,8 @@ class Builder:
         bb = self.geo.bbox
         return np.array([(bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2])
 
-    def _positions(self, view: View, pts, axis: str, datum: float) -> None:
+    def _positions(self, view: View, pts, axis: str, datum: float, ref: str = "") -> None:
+        """`ref`: the datum letter the zero is, or the world face ('-x') it lies on."""
         idx = 0 if axis == "x" else 1
         uniq: dict[float, list] = {}
         on_axis = None
@@ -1515,7 +1548,8 @@ class Builder:
             else:
                 q = min(qs, key=lambda z: z[0])
             jw = int(np.argmax(np.abs(view.xdir if axis == "x" else view.ydir)))
-            val = Val(key, feature_ids=fids, waxis="XYZ"[jw])
+            val = Val(key, feature_ids=fids, waxis="XYZ"[jw], quantity="location", what="offset",
+                      from_ref=ref or "-" + "xyz"[jw])
             if ordinate:
                 self.add(Ann(self.nid("O"), "ordinate", view.name, [[val]], axis=axis, side=side, datum=datum,
                              p1=(q[0], q[1]), r1=q[2], rank=0))
