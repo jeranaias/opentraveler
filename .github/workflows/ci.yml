@@ -8,12 +8,39 @@ on:
 permissions:
   contents: read
 
+# GitHub-hosted runners only; never a self-hosted runner on a public repo
 jobs:
   test:
-    runs-on: ubuntu-latest   # GitHub-hosted only; never a self-hosted runner on a public repo
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --python 3.12
+      - run: uv sync --frozen --python 3.12
       - run: uv run pytest -q
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --python 3.12 --only-group dev
+      - run: uv run --no-sync ruff check src tests scripts examples web/scripts
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build:mock
