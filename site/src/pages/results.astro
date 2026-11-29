@@ -39,8 +39,11 @@ const pct = (v: any) => (v === null || v === undefined ? 'n/a' : `${(v * 100).to
             <tbody>{d.escapes.map((e: any) => <tr><td class="num">{e.count}</td><td>{e.category}</td><td>{e.family}</td></tr>)}</tbody>
           </table>
         )}
-        <p>First-pass yield is {pct(fpy)} strict ({d.fpy_note ?? 'passed with no flag at all'}) and {pct(d.fpy_expected)} expected ({d.fpy_expected_note ?? 'passed, every flag one the part was built to raise'}).{d.flag_rate !== null && <> Flags were raised on {pct(d.flag_rate)} of lines.</>}</p>
-        {d.release && <p>Releases: {d.release.ok}/{d.release.attempted} clean, {d.release.duplicates_clean} with duplicate webhooks handled once, {d.release.killed_mid_release} killed mid-release and resumed.{d.release_note && <> {d.release_note}</>}</p>}
+        <p>First-pass yield is {pct(fpy)} strict and {pct(d.fpy_expected)} expected.{d.flag_rate !== null && <> Flags were raised on {pct(d.flag_rate)} of lines.</>}</p>
+        {d.fpy_note && <p>{d.fpy_note}</p>}
+        {d.fpy_expected_note && <p>{d.fpy_expected_note}</p>}
+        {d.release && <p>Releases: {d.release.ok}/{d.release.attempted} clean, {d.release.duplicates_clean} with duplicate webhooks handled once, {d.release.killed_mid_release} killed mid-release and resumed.</p>}
+        {d.release_note && <p>{d.release_note}</p>}
         {d.accuracy && <p>Feature recall {pct(d.accuracy.feature_recall)}, precision {pct(d.accuracy.feature_precision)}; operation sequence matched the known routing on {pct(d.accuracy.sequence_match_rate)} of parts.</p>}
         <p><a href="https://github.com/jeranaias/opentraveler/blob/main/docs/status/testbench.json">Raw results: docs/status/testbench.json</a></p>
       </div>

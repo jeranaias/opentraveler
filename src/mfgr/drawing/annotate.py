@@ -357,6 +357,23 @@ def _extreme_point(view: View, x: float, side: str, along: str) -> tuple[float, 
 
 # ---------- generation ----------
 
+def _wall_span(v: View, p, u, r: float) -> tuple[float, float] | None:
+    """Along the axis through p (direction u, view units), the extent of the straight lines
+    the view draws parallel to it at distance r either side: a hole's walls seen side-on."""
+    ts = []
+    for pl in list(v.visible) + list(v.hidden):
+        for a, b in zip(pl, pl[1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            L = math.hypot(dx, dy)
+            if L < 1e-6 or abs(dx * u[1] - dy * u[0]) > 1e-3 * L:
+                continue
+            off = abs((a[0] - p[0]) * u[1] - (a[1] - p[1]) * u[0])
+            if abs(off - r) > 0.02:
+                continue
+            ts += [(a[0] - p[0]) * u[0] + (a[1] - p[1]) * u[1], (b[0] - p[0]) * u[0] + (b[1] - p[1]) * u[1]]
+    return (min(ts), max(ts)) if ts else None
+
+
 class Builder:
     def __init__(self, geo: PartGeometry, views: dict[str, View], orient: Orientation):
         self.geo = geo
@@ -1459,6 +1476,12 @@ class Builder:
                         if within(c0) and within(c1):
                             t0, t1 = c0, c1
                             break
+                # the view box is not the material (an L bracket's flange widens it): where the
+                # hole's own walls are drawn, the axis runs between their ends
+                d = P(ft.params, "diameter", "dia", "drill_diameter", "thread_diameter", "major_diameter")
+                span = _wall_span(v, p, u, d / 2) if d else None
+                if span is not None and abs((span[1] - span[0]) - dep) <= max(0.5, 0.05 * dep):
+                    t0, t1 = span
             self.centerlines.append((name, (p[0] + u[0] * t0, p[1] + u[1] * t0), (p[0] + u[0] * t1, p[1] + u[1] * t1)))
 
     def _internal_thread_lines(self, ft: Feature, v: View, p, u) -> None:

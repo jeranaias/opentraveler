@@ -7,7 +7,7 @@
  "failed": 888,
  "incomplete": 0,
  "escaped_errors": 951,
- "escaped_errors_note": "An escaped error is a line marked ready that disagrees with the part's known answer. Each inspection row is checked against the one true quantity it names (a feature size, a location from its stated datum or face, a pitch, a bolt-circle diameter). The remaining escapes are real; see escapes_by_category.",
+ "escaped_errors_note": "An escaped error is a line marked ready that disagrees with the part's known answer. Each inspection row is checked against the one true quantity it names (a feature size, a location from its stated datum or face, a pitch, a bolt-circle diameter). The remaining escapes are real and are listed below by category.",
  "escapes_by_category": [
   {
    "count": 383,
@@ -45,7 +45,7 @@
  "first_pass_yield": 0.0,
  "first_pass_yield_note": "Strict: passed with no flag at all.",
  "first_pass_yield_expected": 0.0,
- "first_pass_yield_expected_note": "Passed, and every flag is a question the generated part was built to ask (a material the shop does not stock, a finish it cannot route); any other flag disqualifies. None of the 112 passing parts qualifies: each carries at least one flag the part was not built to raise, most often 'Finish not specified' on parts that have no finish, a model value that is not a round design value, or anodize asked for on steel, stainless or POM (a generator bug: the generator pairs anodize with materials that cannot be anodized).",
+ "first_pass_yield_expected_note": "Expected: passed, and every flag is one the generated part was built to raise, such as a material the shop does not stock or a finish it cannot route. None of the 112 passing parts qualifies. Each carries at least one flag the part was not built to raise, most often 'Finish not specified' on parts with no finish, a model value that is not a round design value, or anodize asked for on steel, stainless or POM. The last is a bug in the part generator, which pairs anodize with materials that cannot be anodized (#41).",
  "release": {
   "attempted": 1000,
   "ok": 1000,
