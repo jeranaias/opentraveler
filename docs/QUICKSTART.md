@@ -52,6 +52,36 @@ http://localhost:8765/mcp (see [mcp.md](mcp.md)).
 
 ## Run it (local, for development)
 
+To run the review UI with built-in sample data, without connecting to the
+API or Carbon ERP, use mock mode:
+
+```sh
+cd web
+npm install
+npm run dev:mock
+```
+
+Mock mode (`VITE_MOCK=1`) uses the built-in sample data in the review UI.
+It is intended for front-end development and review. It does not connect to
+the backend API or release data to Carbon ERP.
+
+On Windows, the `VITE_MOCK=1` syntax shown in the package script uses
+POSIX-style environment variable assignment. If you need to set the
+variable manually in PowerShell, use:
+
+```powershell
+$env:VITE_MOCK="1"
+npm run dev
+```
+
+In Command Prompt (CMD), use:
+
+```cmd
+set VITE_MOCK=1 && npm run dev
+```
+
+To run the API locally:
+
 ```sh
 uv sync
 uv run uvicorn mfgr.api.app:app --reload --port 8000
