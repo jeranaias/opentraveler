@@ -34,7 +34,8 @@ FONT_BOLD = "Helvetica-Bold"
 
 # Characters drawn as vector glyphs (not in the base-14 PDF fonts).
 SYMBOLS = {"⌴": "counterbore", "↧": "depth", "⌵": "countersink", "│": "frame", "⏥": "flatness",
-           "⟂": "perpendicularity", "↗": "runout", "⌰": "total_runout", "∥": "parallelism", "⌖": "position", "√": "surface"}
+           "⟂": "perpendicularity", "↗": "runout", "⌰": "total_runout", "∥": "parallelism", "⌖": "position", "√": "surface",
+           "⌓": "profile_surface", "⌒": "profile_line"}
 SYMBOL_ADVANCE = 0.95  # in units of font size
 
 
@@ -189,6 +190,11 @@ def symbol_strokes(kind: str, size: float) -> list[list[tuple[float, float]]]:
         c, r = (0.475 * s, 0.36 * s), 0.25 * s
         circ = [(c[0] + r * _m.cos(2 * _m.pi * i / 16), c[1] + r * _m.sin(2 * _m.pi * i / 16)) for i in range(17)]
         return [circ, [(c[0] - 0.4 * s, c[1]), (c[0] + 0.4 * s, c[1])], [(c[0], c[1] - 0.4 * s), (c[0], c[1] + 0.4 * s)]]
+    if kind in ("profile_surface", "profile_line"):  # a half circle; closed by its chord for a surface
+        import math as _m
+        c, r = (0.475 * s, 0.08 * s), 0.36 * s
+        arc = [(c[0] + r * _m.cos(_m.pi * i / 16), c[1] + r * _m.sin(_m.pi * i / 16)) for i in range(17)]
+        return [arc + [arc[0]]] if kind == "profile_surface" else [arc]
     if kind == "depth":
         c = w / 2
         return [[(m, h), (w - m, h)], [(c, h), (c, 0.0)],
