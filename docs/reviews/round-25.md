@@ -99,3 +99,31 @@ plan row is left without a balloon.
 
 The enclosure is also lint-clean on this run (0/0/1). I'll review it in full once it is lint-clean on
 integ1 CI.
+
+## Re-review at PR #31 head cbe2fc7 (Drawings run 46250811691)
+
+MAP's round-25 plan changes are in this head, and so is checker 7a2ae5a, so CI lints with INS-11 and INS-12.
+
+| Sheet | Linter (CI) | Visual | Verdict |
+|---|---|---|---|
+| pump_hub (OT-1007) | 0/0/1 | 0/0/2 | PASS, pending the integ1 run |
+| spindle_shaft (OT-1004) | 0/0/1 | 0/0/1 | PASS, pending the integ1 run |
+| robot_elbow_bracket (OT-1001) | 0/0/1 | 0/1/1 | FAIL |
+
+- **Pump:**
+  - The groove OD row is gone. Balloon 7 binds only the groove ID, Ø66.
+  - Ø120 is one row (balloon 5).
+  - All 21 balloons match their own rows and printed values, and every row has a balloon.
+  - The axial chain is still 4 + 14 + 58 with the hub length left open.
+  - Minors: LAY-04, and the keyway frame citing B.
+- **Spindle:**
+  - Ø45 is one row (balloon 12).
+  - The rear journal's ⌰ 0.003 A-B frame has its own row (C034, balloon 19).
+  - The journal callouts moved above the shaft. I traced every leader at full size, and each one reaches
+    its own feature.
+  - All 34 balloons match their rows, and the chain still closes once.
+  - Minor: LAY-04.
+- **Robot:**
+  - The pocket frames now read | A | D | B |, matching C007 and note 6.
+  - The X ordinate zero is still on the boss tip, so the boxed 94.25, 113.5 and 132.75 still contradict
+    "BASIC DIMENSIONS FROM DATUMS A AND D". That fix is routed to SHEET.
