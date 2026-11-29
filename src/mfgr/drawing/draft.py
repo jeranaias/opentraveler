@@ -1106,11 +1106,17 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     # the usable sheet wins at the largest scale; a crowded or empty sheet only when no
     # sheet size gives a sheet in that band.
     chosen = None
+    choose_est: dict[str, float] = {}
     if v2("choose"):
         chosen, log = _choose_layout(part, sheet_size, views, b, notes, note_anns, balloon_no, names, plan)
         if chosen is not None:
             best, best_size, best_score = chosen.attempt, chosen.size, 0
             attempts = log
+        # each candidate's lint score in the record (-1: failed a hard constraint), so a CI
+        # run shows why the winner won
+        for e in log:
+            k = f"choose:{e['sheet']}:{e['scale']:g}:iso{e['iso_max']:g}{':top' if e['iso_top'] else ''}"
+            choose_est[k] = float(e["lint_score"]) if e["lint_score"] is not None else -1.0
     if chosen is None:
         clean: list = []  # (attempt, size, fill)
         for size in [sheet_size] + (["C"] if sheet_size == "A3" else []):
@@ -1294,4 +1300,5 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
                    views=required if views_ok else [n for n in required if views[n].visible],
                    dimensions=dims, svg_path=svg, pdf_path=pdf, dxf_path=dxf, checks=checks,
                    confidence=Confidence(score=round(score, 3), ready=ready, reasons=reasons,
-                                         estimates={"scale": best.scale, "iso_scale": best.iso_scale}))
+                                         estimates={"scale": best.scale, "iso_scale": best.iso_scale,
+                                                    **choose_est}))
