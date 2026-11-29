@@ -22,7 +22,7 @@ import numpy as np
 
 from mfgr.model import FeatureKind
 
-from .annotate import DIA, Ann, Builder, Val, _vec, fit_of
+from .annotate import DIA, Ann, Builder, Val, _extreme_point, _vec, fit_of
 from .choose import v2
 from .fmt import num
 
@@ -534,6 +534,14 @@ class Gdt:
         vals = o.values()
         if len(vals) != 1:
             return
+        if v2("origin") and not vals[0].chars and o.rank == 0 and vals[0].quantity == "location":
+            org = self._origin_of(v, k, c, datums)
+            if org is not None and abs(o.p2[k] - org[1]) < 1e-3 and abs(o.p1[k] - org[1]) > 1e-3:
+                # the feature sits on the datum axis its frame locates it from (a bolt circle
+                # around datum bore B): its basic location is zero, implied by the frame; a
+                # basic from the part's edge would bypass the datum
+                self.__dict__.setdefault("zero_basics", []).append(o)  # removed after the loop
+                return
         for d in datums:
             if d.kind != "plane" or d.origin is None or d.direction is None:
                 continue
@@ -603,14 +611,15 @@ class Gdt:
         - a positioned value centred on its own datum axis (a bolt circle around a datum
           bore) is located by that axis: it needs no ordinate, and one on another datum
           than the zero is dropped;
-        - the move needs a plan row locating that datum feature from the old zero face
-          ('X 36 from the left end face'): the row becomes a linear dimension from that
-          face to the datum, toleranced and ballooned, so the face stays located by a row;
-          without one the set is left as drawn;
-        - only X sets move: a Y set's values stand in line with their extension lines, where
-          the face row's line and the overall's would run through the values;
+        - the value at the new zero becomes the zero; if a plan row locates that datum
+          feature from the old zero face ('X 36 from the left end face'), the row becomes
+          a linear dimension from that face to the datum, toleranced and ballooned;
         - an overall size folded into the set goes back to a linear dimension;
+        - the old zero face, located by no row, stays as a reference ordinate;
         - a set holding any other row measured from the old face is left as drawn."""
+        for o in self.__dict__.get("zero_basics") or []:
+            if o in self.b.anns:
+                self.b.anns.remove(o)
         rows = self.__dict__.get("ord_rows") or []
         sets: dict = {}
         for o, c, datums in rows:
@@ -650,12 +659,6 @@ class Gdt:
                 continue
             here = next((o for o in same if o.values() and abs(o.p1[k] - at) < 1e-3
                          and getattr(o, "overall_linear", None) is None), None)
-            if here is None or not any(val.chars for val in here.values()) or k != 0:
-                # the move needs the plan's row tying the datum feature to the old face (the
-                # face is then located from the datum by a toleranced row, not a reference),
-                # and an X set: a Y set's values stand in line with their extension lines,
-                # where the face row's line and the overall's would run through the values
-                continue
             overall = [o for o in same if getattr(o, "overall_linear", None) is not None]
             others = [o for o in same if o is not zero and o is not here and o not in overall]
             if any(val.chars for o in others for val in o.values()):
@@ -667,16 +670,27 @@ class Gdt:
             for o in overall:
                 self.b.anns.remove(o)
                 self.b.add(o.overall_linear)
+            jw = int(np.argmax(np.abs(v.xdir if axis == "x" else v.ydir)))
             face = zero.p1
-            self.b.anns.remove(here)
-            zero.p1, zero.r1, zero.datum = here.p1, here.r1, at
-            # the row locating the datum feature from the old face: a linear dimension, its
-            # tolerance stated (the basics around it run from the feature it locates)
-            for val in here.values():
-                val.kind = "explicit"
-                val.ref = False
-            self.b.add(Ann(self.b.nid("D"), "linear", vname, here.lines, orient="h", side=here.side,
-                           p1=face, p2=here.p1, r2=here.r1, rank=0))
+            if here is not None:
+                self.b.anns.remove(here)
+                zero.p1, zero.r1 = here.p1, here.r1
+            else:
+                zero.p1, zero.r1 = _extreme_point(v, at, zero.side, axis), 0.0
+            zero.datum = at
+            if here is not None and any(val.chars for val in here.values()):
+                # the row locating the datum feature from the old face: a linear dimension,
+                # its tolerance stated (the basics around it run from the feature it locates)
+                for val in here.values():
+                    val.kind = "explicit"
+                    val.ref = False
+                self.b.add(Ann(self.b.nid("D"), "linear", vname, here.lines, orient="h" if k == 0 else "v",
+                               side=here.side, p1=face, p2=here.p1, r2=here.r1, rank=0))
+            else:
+                self.b.add(Ann(self.b.nid("O"), "ordinate", vname,
+                               [[Val(round(abs(face[k] - at), 4), waxis="XYZ"[jw], quantity="location",
+                                     what="offset", from_ref=letter, unplanned=True)]],
+                               axis=axis, side=zero.side, datum=at, p1=face, rank=0))
             for o in others:
                 o.datum = at
                 for val in o.values():

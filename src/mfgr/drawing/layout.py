@@ -877,6 +877,22 @@ class Layout:
             place = [p + shift for p in place]
             for k in range(1, len(place)):
                 place[k] = max(place[k], place[k - 1] + sp)
+        from .choose import v2 as sheet_v2
+
+        if not horiz and linears and sheet_v2("origin"):
+            # the linear dimensions beyond the band run their extension lines straight through
+            # it: a value set in line with its own line would sit on theirs (a face located
+            # from the datum by a linear, the zero at that datum). Values step off those lines.
+            ext = sorted({round(v.s(*q)[1], 3) for a in linears if a.orient == "v" for q in (a.p1, a.p2)})
+            clr = 0.6 * TS + 0.8
+            for _ in range(4):
+                for k in range(len(place)):
+                    hit = next((e for e in ext if abs(place[k] - e) < clr), None)
+                    if hit is not None:
+                        up, dn = hit + clr, hit - clr
+                        place[k] = up if abs(up - place[k]) <= abs(dn - place[k]) else dn
+                for k in range(1, len(place)):
+                    place[k] = max(place[k], place[k - 1] + sp)
         j1, j2, j3 = 3.0, 7.0, 9.0
         maxw = 0.0
         for it, p in zip(items, place):
