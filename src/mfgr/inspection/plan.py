@@ -226,7 +226,8 @@ def _size_drafts(f: Feature, geo: PartGeometry) -> list[_Draft]:
                                      **({"direction": wn.lower()} if wn else {})}))
         else:
             d.append(_Draft(f, "height", "step height", h, primary=True))
-            d.append(_Draft(f, "height", "step width", w))
+            if not _overhang(f, geo):
+                d.append(_Draft(f, "height", "step width", w))
     elif k == K.turned_diameter:
         dia, L = _p(f, "diameter"), _p(f, "length")
         L = _shoulder_length(f, geo, L)
@@ -1875,6 +1876,40 @@ def _bolt_circles(fs: list[Feature], geo: PartGeometry):
     return _split_on_bores(fs, geo, ai)
 
 
+def _overhang(f: Feature, geo: PartGeometry) -> bool:
+    """A step under a plate that runs from a body face out to the part's envelope end (the
+    motor plate beyond the clamp block): its width is the overall less the body size,
+    both already rows, and its floor's own edge is only a fillet's tangent line, which no
+    gauge can find. Its width gets no row of its own."""
+    wa, lo, hi = f.params.get("width_axis"), f.params.get("wall_lo"), f.params.get("wall_hi")
+    prof = next((g for g in geo.features if g.kind == K.outer_profile), None)
+    if wa is None or lo is None or hi is None or prof is None:
+        return False
+    n = "xyz"[int(wa)]
+    blo, bhi = _xyz(geo.bbox.min)[int(wa)], _xyz(geo.bbox.max)[int(wa)]
+    a, b = prof.params.get(f"flat_min{n}"), prof.params.get(f"flat_max{n}")
+    at_body = any(x is not None and (abs(lo - x) < SAME_MM or abs(hi - x) < SAME_MM) for x in (a, b))
+    at_end = abs(lo - blo) < SAME_MM or abs(hi - bhi) < SAME_MM
+    body = a is not None and b is not None and (abs(a - blo) > SAME_MM or abs(b - bhi) > SAME_MM)
+    return at_body and at_end and body
+
+
+def _hub_rings(fs: list[Feature], geo: PartGeometry) -> list[list[Feature]] | None:
+    """The circles of same-size holes round one bore (_rings_on_hub) when they fit no
+    single pattern, as feature groups; None otherwise."""
+    f0 = fs[0]
+    ai = _axis_index(f0)
+    if len(fs) < 4 or f0.kind not in HOLE_KINDS or ai is None or any(f.location is None for f in fs):
+        return None
+    plane = [i for i in range(3) if i != ai]
+    pts = [tuple(_xyz(f.location)[i] for i in plane) for f in fs]
+    grid, circ = _pattern_fit(pts)  # type: ignore[arg-type]
+    if grid is not None or circ is not None:
+        return None
+    hit = _rings_on_hub(fs, geo, ai)
+    return [g for _pcd, _a, _n, g in hit[1]] if hit else None
+
+
 def _unit_drafts(fs: list[Feature], geo: PartGeometry, csk: set[str], drf: _DRF, around: str | None = None) -> list[_Draft]:
     f0 = fs[0]
     n = len(fs)
@@ -1893,8 +1928,23 @@ def _unit_drafts(fs: list[Feature], geo: PartGeometry, csk: set[str], drf: _DRF,
                 d.group = head
                 grouped.append(d)
         return grouped
-    sizes = _countersink_drafts(f0) if f0.id in csk else _size_drafts(f0, geo)
     out: list[_Draft] = []
+    rings = _hub_rings(fs, geo) if f0.id not in csk else None
+    if rings:
+        # a motor pattern (2X on PCD 16, 2X on PCD 19 round one bore): each circle's
+        # callout states its own hole size, so each circle has its own size rows; the
+        # circles are still placed together (PCD and angle rows of the whole pattern)
+        for g in rings:
+            gh = f"{g[0].id}{'..' + g[-1].id if len(g) > 1 else ''}"
+            for d in _size_drafts(f0, geo):
+                d.description = f"{gh} {len(g)}X {d.description}"
+                d.feature_ids = [f.id for f in g]
+                d.count = len(g)
+                d.group = head
+                out.append(d)
+        sizes = []
+    else:
+        sizes = _countersink_drafts(f0) if f0.id in csk else _size_drafts(f0, geo)
     for d in sizes:
         d.description = f"{head} {prefix}{d.description}"
         d.feature_ids = ids
