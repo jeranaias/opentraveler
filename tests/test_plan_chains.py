@@ -206,6 +206,21 @@ def test_gearbox_body_width_once_and_end_wall(tmp_path: Path):
     assert wall[0].measure.what == "thickness" and wall[0].measure.direction == "x"
 
 
+def test_gearbox_outline_located_from_b(tmp_path: Path):
+    """With the ordinates zeroed on datum B, the flange outline's X position was only the
+    reference (82.5). A row locates the outline from B along X (general tolerance, note 2:
+    30-120 is +/-0.25); Y already has its row from the front face (100), so no second one."""
+    plan = _plan("gearbox_housing", tmp_path)
+    rows = [c for c in plan.characteristics if "outline position" in c.description]
+    assert len(rows) == 1, [c.description for c in rows]
+    r = rows[0]
+    assert r.nominal == pytest.approx(82.5) and r.plus == r.minus == pytest.approx(0.25)
+    m = r.measure
+    assert (m.quantity, m.from_ref, m.direction) == ("location", "B", "x")
+    outline = [f for f in r.feature_ids]
+    assert len(outline) == 1 and r.feature_id == outline[0]
+
+
 def test_heatsink_one_pitch_row(tmp_path: Path):
     """Round 28: the print's 'Fin pitch 6 +/-0.05' is the slot pattern's own pitch row (the
     slots between the fins are cut on it), not a second row on the same printed value."""

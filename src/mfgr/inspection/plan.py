@@ -2193,6 +2193,44 @@ def _flange_rows(geo: PartGeometry, drf: _DRF, part: PartInput) -> list[_Draft]:
     return out
 
 
+def _outline_from_bore(drafts: list[_Draft], geo: PartGeometry, drf: _DRF) -> list[_Draft]:
+    """A casting located from its bores (datum B a bore square to datum A): with the
+    ordinates zeroed on B, nothing ties the outline to the bores along an in-plane axis
+    unless a row does. One row per such axis: from B's axis to the outline face at the
+    envelope's low end (the left / front edge the sheet zeroes its outline on), general
+    tolerance. An axis a row already locates from an outline face is left alone."""
+    if geo.is_rotational or geo.is_sheet_metal:
+        return []
+    prof = next((f for f in geo.features if f.kind == K.outer_profile), None)
+    a = next((d for d in drf.datums if d.letter == "A" and d.kind == "plane" and d.direction is not None), None)
+    b = next((d for d in drf.datums if d.letter == "B" and d.kind == "axis" and d.origin is not None
+              and d.direction is not None), None)
+    feats = {f.id: f for f in geo.features}
+    if prof is None or a is None or b is None or b.feature_id not in feats or feats[b.feature_id].kind not in HOLE_KINDS:
+        return []
+    na, nb = _unit_vec(a.direction), _unit_vec(b.direction)
+    if na is None or nb is None or abs(abs(_dot(na, nb)) - 1.0) > 1e-6:
+        return []
+    ai = max(range(3), key=lambda k: abs(na[k]))
+    if abs(na[ai]) < 1 - 1e-6:
+        return []
+    located = {d.measure.get("direction") for d in drafts
+               if d.measure.get("quantity") == "location" and d.measure.get("from_face")}
+    out: list[_Draft] = []
+    lo = _xyz(geo.bbox.min)
+    for k, n in enumerate("xyz"):
+        if k == ai or n in located:
+            continue
+        v = _snap(_xyz(b.origin)[k] - lo[k])
+        if v <= SAME_MM:
+            continue
+        out.append(_Draft(prof, "position", f"{prof.id} outline position {n.upper()} {v:.2f} from datum B "
+                          f"(to the {_MIN_FACE[n.upper()]})", round(v, 4), feature_ids=[prof.id],
+                          match_kind="location",
+                          measure={"quantity": "location", "what": "offset", "from_ref": "B", "direction": n}))
+    return out
+
+
 def _weld_joints(drafts: list[_Draft]) -> list[_Draft]:
     """One row per weld joint: two like beads mirrored across one member (either side of a
     gusset or an upright plate, on the face it stands on) are that joint welded both sides,
@@ -2534,6 +2572,7 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
     drafts = _weld_joints(drafts)
     drafts += _plate_rows(geo, drf)
     drafts += _flange_rows(geo, drf, part)
+    drafts += _outline_from_bore(drafts, geo, drf)
     drafts = _body_width_once(drafts, geo)
     drafts = _close_chains(drafts, geo, drf, part)
     drafts = _sheet_chain(drafts, geo)
