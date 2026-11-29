@@ -361,6 +361,27 @@ def test_missing_centre_marks_and_overrun(tmp_path):
     assert any("more than" in v.message for v in over) and any("stop less" in v.message for v in over)
 
 
+def test_an_axis_through_another_holes_centre_is_not_its_centre_mark(tmp_path):
+    # the gearbox (FIX lane PR #39): a hidden cross bore's axis (x 219.5-234.5, overrunning its
+    # hidden lines at 222 and 232 by 2.5) passes through a dowel hole's centre at 232.3
+    sh = Sheet().plate(100, 60, 234.5, 190)
+    sh.line(222, 119.3, 222, 133.3, "hidden").line(232, 119.3, 232, 133.3, "hidden")
+    sh.line(222, 119.3, 232, 119.3, "hidden").line(222, 133.3, 232, 133.3, "hidden")
+    sh.circle(232.3, 126.3, 2.25).line(227.5, 126.3, 237.0, 126.3, "center").line(232.3, 121.5, 232.3, 131.1, "center")
+    sh.line(219.5, 126.3, 234.5, 126.3, "center")
+    assert "CON-04" not in rules(run(sh, tmp_path))
+
+
+def test_lopsided_or_short_centre_mark_still_fires(tmp_path):
+    # a midpoint-only test would drop these as 'not centred on the hole' and pass them silently
+    for x1, x2 in ((197.0, 209.0),    # stops 1 mm inside the hole on the left
+                   (195.8, 210.0)):   # 0.2 past on the left, 6 on the right
+        sh = Sheet().plate()
+        sh.circle(200, 100, 4).line(x1, 100, x2, 100, "center").line(200, 94, 200, 106, "center")
+        found = run(sh, tmp_path)
+        assert any(v.rule == "CON-04" and "stop less" in v.message for v in found), (x1, x2)
+
+
 def test_turned_part_needs_axis_centreline_and_section(tmp_path):
     sh = Sheet().plate(40, 100, 340, 140)
     sh.line(41, 112, 339, 112, "hidden").line(41, 128, 339, 128, "hidden")  # Ø16 bore by hidden lines
