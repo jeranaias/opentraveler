@@ -629,14 +629,18 @@ class Gdt:
             if not any(k.visible and abs(k.r - r) < 0.02 and math.hypot(k.cx - cx, k.cy - cy) < 0.05
                        for k in v.circles):
                 continue
-            # on the seat circle where the view's other circles leave the most room
+            # on the seat circle, off the quadrant points the size callout's leader takes
+            # (it would read as that callout's), where the view's other circles leave room
             best = None
-            for ang in (270.0, 180.0, 0.0, 90.0, 225.0, 315.0, 135.0, 45.0):
+            for ang in (300.0, 240.0, 30.0, 150.0, 330.0, 210.0, 60.0, 120.0):
                 t = math.radians(ang)
                 px, py = cx + r * math.cos(t), cy + r * math.sin(t)
                 clear = min((abs(math.hypot(k.cx - px, k.cy - py) - k.r) for k in v.circles
                              if abs(k.r - r) > 0.02 or math.hypot(k.cx - cx, k.cy - cy) > 0.05), default=1e9)
-                if best is None or clear > best[0] + 0.5:
+                if clear >= 2.0:
+                    best = (clear, px, py, t)
+                    break
+                if best is None or clear > best[0]:
                     best = (clear, px, py, t)
             _, px, py, t = best
             tip = Ann(self.b.nid("G"), "callout", vname, [[box]], target=(px, py), target_r=0.0,
