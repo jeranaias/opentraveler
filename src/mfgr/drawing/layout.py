@@ -977,12 +977,19 @@ class Layout:
             txt = a.text_lines()[0]
             w = text_width(txt, TS) + (1.4 if a.basic else 0.0)
             half = max(w, self._group_w(a)) / 2
-            items.append(dict(a=a, sx=sx, sy=sy, x=sx, txt=txt, w=w, half=half, col_h=self._column_h(a)))
+            items.append(dict(a=a, sx=sx, sy=sy, x=sx, txt=txt, w=w, half=half, col_h=self._column_h(a),
+                              th=text_width(txt, TS) / 2))
         items.sort(key=lambda i: i["x"])
         xs = [i["x"] for i in items]
         hs = [i["half"] for i in items]
         n = len(items)
         CLEAR = 1.2  # between two values, or a value and a passing extension line
+        # two values on one tier closer than a word space read as one label ('0 12.5'):
+        # their text, frames aside, stays a wide space apart
+        WORD = 0.8 * TS
+
+        def sep(i: int, j: int) -> float:
+            return max(hs[i] + hs[j] + CLEAR, items[i]["th"] + items[j]["th"] + WORD)
         walls = sorted({round(v.s(*q)[0], 3) for b in linears for q in (b.p1, b.p2)})
         lb, ub = [-math.inf] * n, [math.inf] * n
         for k, x in enumerate(xs):
@@ -1003,13 +1010,13 @@ class Layout:
         def cost(pl):
             return max(abs(p - x) for p, x in zip(pl, xs))
 
-        near1 = [0.0] + [hs[k - 1] + hs[k] + CLEAR for k in range(1, n)]
+        near1 = [0.0] + [sep(k - 1, k) for k in range(1, n)]
         place = self._spread(xs, near1, None, lb, ub)
         tiers = [0] * n
         d1 = cost(place)
         if n > 1 and d1 > 5.0:
             near2 = [0.0] + [(hs[k - 1] if k % 2 else hs[k]) + CLEAR for k in range(1, n)]
-            far2 = [0.0, 0.0] + [hs[k - 2] + hs[k] + CLEAR for k in range(2, n)]
+            far2 = [0.0, 0.0] + [sep(k - 2, k) for k in range(2, n)]
             two = self._spread(xs, near2, far2, lb, ub)
             if cost(two) < d1 - 1.0:
                 place, tiers = two, [k % 2 for k in range(n)]
