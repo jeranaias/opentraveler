@@ -150,3 +150,14 @@ def test_i7_through_stock_and_i10():
     plan2 = N(characteristics=[row("C1", 8.0, "thickness", ["F3"])], datums=[])
     i10 = [f for f in check_ir([], plan2, [], geo=geo) if f.startswith("I10")]
     assert len(i10) == 2 and "F1" in i10[0] and "F2" in i10[1], i10
+
+
+def test_heatsink_one_pitch_row(tmp_path: Path):
+    """Round 28: the print's 'Fin pitch 6 +/-0.05' is the slot pattern's own pitch row (the
+    slots between the fins are cut on it), not a second row on the same printed value."""
+    plan = _plan("heatsink_block", tmp_path)
+    six = [c for c in plan.characteristics if c.measure and c.measure.quantity == "pitch"
+           and abs(c.nominal - 6.0) < 1e-6]
+    assert len(six) == 1, [c.description for c in six]
+    assert six[0].plus == six[0].minus == pytest.approx(0.05) and six[0].requirement == "Fin pitch"
+    assert len(six[0].feature_ids) == 13
