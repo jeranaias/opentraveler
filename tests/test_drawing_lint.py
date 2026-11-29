@@ -361,6 +361,17 @@ def test_missing_centre_marks_and_overrun(tmp_path):
     assert any("more than" in v.message for v in over) and any("stop less" in v.message for v in over)
 
 
+def test_an_axis_through_another_holes_centre_is_not_its_centre_mark(tmp_path):
+    # the gearbox: a hidden cross bore's axis (x 219.5-234.5, overrunning its hidden lines
+    # at 222 and 232 by 2.5) passes through a dowel hole's centre at 232.3 on the same line
+    sh = Sheet().plate(100, 60, 234.5, 190)
+    sh.line(222, 119.3, 222, 133.3, "hidden").line(232, 119.3, 232, 133.3, "hidden")
+    sh.line(222, 119.3, 232, 119.3, "hidden").line(222, 133.3, 232, 133.3, "hidden")
+    sh.circle(232.3, 126.3, 2.25).line(227.5, 126.3, 237.0, 126.3, "center").line(232.3, 121.5, 232.3, 131.1, "center")
+    sh.line(219.5, 126.3, 234.5, 126.3, "center")
+    assert "CON-04" not in rules(run(sh, tmp_path))
+
+
 def test_turned_part_needs_axis_centreline_and_section(tmp_path):
     sh = Sheet().plate(40, 100, 340, 140)
     sh.line(41, 112, 339, 112, "hidden").line(41, 128, 339, 128, "hidden")  # Ø16 bore by hidden lines

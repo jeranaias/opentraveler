@@ -800,7 +800,11 @@ def rule_con04_overrun(ctx: Ctx) -> list[Violation]:
         L = s.length
         ux, uy = (s.x2 - s.x1) / L, (s.y2 - s.y1) / L
         # centre mark of a circle: measure overrun past that circle
-        own = [c for c in geo_circ if point_seg_dist(c.cx, c.cy, s) < 0.15 and L <= 2 * c.r + 4 * cfg.overrun_max]
+        # (a centre mark is centred on its circle: a feature's axis that only passes through
+        # another hole's centre, as a hidden bore's axis through a dowel hole, is not one)
+        mx, my = (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2
+        own = [c for c in geo_circ if point_seg_dist(c.cx, c.cy, s) < 0.15 and L <= 2 * c.r + 4 * cfg.overrun_max
+               and math.hypot(mx - c.cx, my - c.cy) <= max(0.5, 0.2 * L)]
         if own:
             c = max(own, key=lambda c: c.r)
             for ex, ey in ((s.x1, s.y1), (s.x2, s.y2)):
