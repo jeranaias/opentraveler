@@ -310,6 +310,13 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
         y0 += tb[3] + 5.0 - min(e[1] for e in hit)
         pos, env = place(x0, y0)
     top_y = max(e[3] for e in env.values())
+    over = top_y - (frame[3] - 2.0)
+    if not hit and 0.0 < over <= 2.0:
+        # short by up to 2 mm: the group starts that much nearer the bottom border (3 mm
+        # down to no less than 1), not a smaller scale (quad at A3 2:1 missed by 0.9 mm)
+        y0 -= over
+        pos, env = place(x0, y0, lift_y)
+        top_y = max(e[3] for e in env.values())
     right_x = max(e[2] for e in env.values())
     if top_y > frame[3] - 2.0:
         at.problems.append(f"views do not fit the sheet height (need {top_y - y0:.0f} mm, "
