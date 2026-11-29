@@ -1,6 +1,6 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "drawing matrix run 46272804200 on docs/withdraw-heatsink (INS-13: heatsink 0/1/1 after withdrawal)",
+ "source": "integ1 scoreboard (#63 welded run 46271279924); heatsink_block from run 46272804200 (INS-13: 0/1/1 after withdrawal)",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
@@ -76,11 +76,11 @@
    "part": "OT-1008",
    "counts": {
     "critical": 0,
-    "major": 2,
+    "major": 0,
     "minor": 0
    },
-   "score": 200,
-   "pass": false
+   "score": 0,
+   "pass": true
   }
  }
 }

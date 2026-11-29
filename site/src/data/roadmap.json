@@ -20,8 +20,8 @@
     },
     {
       "state": "today",
-      "what": "OT-1001 re-released into the self-hosted test Carbon on 29 Nov with a named approver and the full floor pack; read-back diff empty. Released before its drawing passed the checker, so the drawing is not attached",
-      "short": "OT-1001 re-released to the test Carbon (drawing not attached)",
+      "what": "OT-1001 re-released into the self-hosted test Carbon on 29 Nov with a named approver, the full floor pack and its checker-passed drawing (PDF and DXF) attached; read-back diff empty",
+      "short": "OT-1001 released to the test Carbon with its checked drawing",
       "when": "29 Nov 2026",
       "issue": "issues/4"
     },

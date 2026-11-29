@@ -15,6 +15,7 @@ from .flags import v2
 from .fmt import num
 
 TS = 3.5  # dimension text size (mm)
+CROSS_COST = 40.0  # relaxed callout search: one leader crossing a dimension or extension line, in mm of leader
 ARROW = 3.0
 EXT_GAP = 1.5
 EXT_OVER = 2.0
@@ -1354,7 +1355,9 @@ class Layout:
                                 break
                             for L, _ in self.segs:
                                 if seg_cross(s, L):
-                                    cost += 12.0
+                                    # a crossing costs more than a longer leader round the
+                                    # dimension stack (LAY-04): ~13 mm of leader per line
+                                    cost += CROSS_COST
                                     if cost >= lim:
                                         break
                         if cost < lim:
