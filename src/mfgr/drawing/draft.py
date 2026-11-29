@@ -406,7 +406,11 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
         vname, cx, cy, a0, a1, rr = ad[:6]
         if vname in names:
             rings = [r2 for vn2, x2, y2, r2 in b.pcd_circles if vn2 == vname and math.hypot(x2 - cx, y2 - cy) < 0.02]
-            lay.angle_dim(views[vname], cx, cy, a0, a1, rr, rings, ann=getattr(b, "angle_anns", {}).get(k))
+            ann = getattr(b, "angle_anns", {}).get(k)
+            # the angle that clocks a positioned bolt circle is basic, like its PCD (Y14.5)
+            ids = set(ad[6]) if len(ad) > 6 else set()
+            basic = bool(ids & getattr(b, "positioned", set())) and not (ann is not None and ann.char_ids)
+            lay.angle_dim(views[vname], cx, cy, a0, a1, rr, rings, ann=ann, basic=basic)
     for vname, cx, cy, rr in b.pcd_circles:
         if vname in names:
             lay.pcd_circle(views[vname], cx, cy, rr)

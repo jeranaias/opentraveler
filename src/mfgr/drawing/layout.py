@@ -362,7 +362,8 @@ class Layout:
                 return False
         return True
 
-    def angle_dim(self, v: View, cx: float, cy: float, a0: float, a1: float, r: float, rings=(), ann=None) -> None:
+    def angle_dim(self, v: View, cx: float, cy: float, a0: float, a1: float, r: float, rings=(), ann=None,
+                  basic: bool = False) -> None:
         """Angular dimension: an arc about (cx, cy) from a0 to a1 degrees with arrows at
         both ends, a thin radial line out to the arc, and the angle above the arc. The arc
         radius and the text spot are chosen so the value is crossed by no line of the view
@@ -448,6 +449,12 @@ class Layout:
         self.sheet.add(Line(q0[0], q0[1], q1[0], q1[1], layer=DIMS, style="thin", owner=own))
         self.segs.append(((q0[0], q0[1], q1[0], q1[1]), own))
         self.text(t)
+        if basic:
+            # a basic angle in its frame (the clocking of a positioned bolt circle)
+            x0, y0, x1, y1 = t.bbox()
+            x0, y0, x1, y1 = x0 - 0.7, y0 - 0.7, x1 + 0.7, y1 + 0.7
+            for q in ((x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)):
+                self.sheet.add(Line(*q, layer=DIMS, style="thin", owner=own))
         if ann is not None and ann.char_ids:
             pl = self.placed.setdefault(ann.id, Placed(ann))
             pl.texts.append(t)

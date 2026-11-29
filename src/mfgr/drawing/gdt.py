@@ -95,7 +95,9 @@ def _review_text(c, callout: str | None = None) -> str:
     waits on the engineer, with no zone or datum letters an inspector could take for a
     requirement."""
     if callout:
-        name = re.sub(r"\s*\([^()]*\)", "", callout).strip()  # the callout without its limits
+        # the callout without its limits ("(+0.027/0)"); a reference size "(20.2)" stays,
+        # or the note would name no pocket ("2X X POCKET")
+        name = re.sub(r"\s*\((?=[^()]*[+±/])[^()]*\)", "", callout).strip()
         return f"{name}: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
     d = c.description
     i = d.lower().find(" true position")
@@ -469,6 +471,7 @@ class Gdt:
                                 dia=c.zone == "diameter", chars=[c])])
             self.placed.append(c)
             self.referenced |= {x for r in c.datum_refs for x in r.split("-")}  # A-B: a common datum
+            self.b.positioned = getattr(self.b, "positioned", set()) | set(fids)
             for o in self.b.anns:
                 if not any(fids & set(v.feature_ids) for v in o.values()):
                     continue
