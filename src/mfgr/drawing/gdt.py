@@ -616,7 +616,7 @@ class Gdt:
         # a datum the plan locates from ('position Y 12 from datum B') is on the print too:
         # the inspector needs the face the dimension starts at
         cited = {m.upper() for c in self.all_chars
-                 for m in re.findall(r"\b(?:from|below|above) datum ([A-Z])\b", c.description, re.I)}
+                 for m in re.findall(r"\b(?:from|below|above|outside|inside) datum ([A-Z])\b", c.description, re.I)}
         for d in self.datums:
             if d.letter in shown:
                 continue

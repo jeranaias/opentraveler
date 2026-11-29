@@ -311,6 +311,18 @@ def _extreme_point(view: View, x: float, side: str, along: str) -> tuple[float, 
     other = 1 - idx
     cand = [p for p in pts if abs(p[idx] - x) < 1e-3]
     if not cand:
+        # no vertex there: where an outline edge crosses that coordinate (a datum plane
+        # inside the outline seen from the side it does not face)
+        for pl in view.visible:
+            for a, c in zip(pl, pl[1:]):
+                lo, hi = sorted((a[idx], c[idx]))
+                if lo - 1e-6 <= x <= hi + 1e-6 and hi - lo > 1e-9:
+                    t = (x - a[idx]) / (c[idx] - a[idx])
+                    q = [0.0, 0.0]
+                    q[idx] = x
+                    q[other] = a[other] + t * (c[other] - a[other])
+                    cand.append((q[0], q[1]))
+    if not cand:
         b = view.bbox
         y = {"top": b[3], "bottom": b[1], "right": b[2], "left": b[0]}[side]
         return (x, y) if along == "x" else (y, x)
@@ -1652,7 +1664,7 @@ def _kind_group(kind) -> str | None:
     return k if k in KIND_WORDS else None
 
 
-def bind(anns: list[Ann], chars: list, features=None) -> tuple[list, list[str]]:
+def bind(anns: list[Ann], chars: list, features=None, datums=None, views=None) -> tuple[list, list[str]]:
     """Attach each characteristic to the displayed value it measures. A balloon goes only
     on a value whose feature and meaning match its characteristic: a value of the same
     size elsewhere (a lug offset for a fin pitch, a slot for a plate thickness, the
@@ -1681,13 +1693,30 @@ def bind(anns: list[Ann], chars: list, features=None) -> tuple[list, list[str]]:
         pitch = "pitch" in dl and "thread" not in dl
         # a location ('position Y 4 from datum B') is a location dimension, never a size in a
         # callout that happens to read the same number (a 4 wide slot)
-        locn = bool(re.search(r"\bposition [xyz] [\d.]+ (?:from|below|above)\b", dl))
+        locn = bool(re.search(r"\bposition [xyz] [\d.]+ (?:from|below|above|outside|inside)\b", dl))
         loc_vals = {id(v) for a in anns if a.kind in ("linear", "ordinate") for v in a.values()}
+        # a location from a datum plane binds to an ordinate only when that chain's zero is
+        # the plane (a chain from a lug tip reads the same number for a centred lug hole)
+        dmm = re.search(r"\bdatum ([a-z])\b", dl) if locn else None
+        dplane = next((d for d in (datums or []) if dmm and d.letter == dmm.group(1).upper()
+                       and d.kind == "plane" and d.origin is not None and d.direction is not None), None)
+        wrong_zero = set()
+        if dplane is not None and views:
+            for a in anns:
+                if a.kind != "ordinate" or a.view not in views or a.datum is None:
+                    continue
+                vw = views[a.view]
+                k = 0 if a.axis == "x" else 1
+                nd = vw.project_dir(_vec(dplane.direction))
+                if abs(abs(nd[k]) - 1.0) > 1e-3 or abs(vw.project(_vec(dplane.origin))[k] - a.datum) > 0.01:
+                    wrong_zero |= {id(v) for v in a.values()}
 
         def ok(v: Val) -> bool:
             if v.unit != unit or abs(v.nominal - c.nominal) > 0.005:
                 return False
             if locn and id(v) not in loc_vals:
+                return False
+            if id(v) in wrong_zero:
                 return False
             if am and v.waxis and v.waxis != am.group(1):
                 return False  # an X position is not a Y position of the same value

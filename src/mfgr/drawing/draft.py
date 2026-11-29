@@ -844,7 +844,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         names.append(sv.name)
         views["front"].extra_cuts = getattr(views["front"], "extra_cuts", []) + [cut]
 
-    unbound, bind_reasons = bind(b.anns, plan.characteristics, geo.features)
+    unbound, bind_reasons = bind(b.anns, plan.characteristics, geo.features, datums=plan.datums, views=views)
     reasons += bind_reasons
     # a hole held to an engineer's tight limits (a PEM press-in hole) is not a tap
     # drill even when its size matches one

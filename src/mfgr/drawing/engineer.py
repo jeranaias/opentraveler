@@ -105,7 +105,7 @@ def _crowd(b: Builder, vname: str, side: str) -> int:
 # bottom face); older plans said "the X min face"
 _FROM_MIN = re.compile(r"\bposition ([XYZ]) (\d+(?:\.\d+)?) from the (?:\1 min face|left end face|front face"
                        r"|bottom face)", re.I)
-_FROM_DATUM = re.compile(r"\bposition ([XYZ]) (\d+(?:\.\d+)?) (?:from|below|above) datum ([A-Z])\b", re.I)
+_FROM_DATUM = re.compile(r"\bposition ([XYZ]) (\d+(?:\.\d+)?) (?:from|below|above|outside|inside) datum ([A-Z])\b", re.I)
 
 
 def _v3(p) -> np.ndarray:
@@ -126,7 +126,7 @@ def _from_min_face(b: Builder, c, names: list[str]) -> Ann | None:
             if dm is None:
                 return None
             fset = set(c.feature_ids or ())
-            if any(o.kind in ("ordinate", "linear") and abs(v.nominal - c.nominal) < TOL and set(v.feature_ids) & fset
+            if any(o.kind in ("ordinate", "linear") and abs(v.nominal - c.nominal) < TOL and set(v.feature_ids) & fset and c in v.chars
                    for o in b.anns for v in o.values()):
                 return None  # an ordinate from that datum already carries it
     if not m or not c.feature_ids:
@@ -165,6 +165,14 @@ def _from_min_face(b: Builder, c, names: list[str]) -> Ann | None:
                          0.0, p[2])
             a.values()[0].chars.append(c)
             a.values()[0].feature_ids = tuple(c.feature_ids)
+            if dm is not None:
+                # an unballooned ordinate from another origin that lands on this hole
+                # (a chain from the lug tip) would locate it twice: it becomes a reference
+                axis = "x" if k == 0 else "y"
+                for o in b.anns:
+                    if (o.kind == "ordinate" and o.view == vname and o.axis == axis and not o.char_ids
+                            and abs(o.datum - edge) > TOL and abs(o.p1[k] - p[k]) < 1e-3):
+                        o.ref = True
             return a
     return None
 

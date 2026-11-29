@@ -539,6 +539,15 @@ class Layout:
             items.append(dict(a=a, s1=s1, s2=s2, lo=lo, hi=hi, txt=txt, w=w, inside=inside, t_mid=t_mid, horiz=horiz,
                               ilo=ilo, ihi=ihi, inner=inner, outer=outer, rank=a.rank))
         items.sort(key=lambda it: (it["rank"] >= 2, it["rank"], it["hi"] - it["lo"]))
+        # a short dim whose high end is a neighbour's low end (a chain): its text goes on
+        # the low side so both stand in one row
+        for it in items:
+            if it["inside"]:
+                continue
+            if any(o is not it and abs(o["lo"] - it["hi"]) < 0.5 and o["rank"] == it["rank"] for o in items)                     and not any(o is not it and abs(o["hi"] - it["lo"]) < 0.5 for o in items):
+                L = it["w"] if horiz else TS
+                it["t_mid"] = it["lo"] - ARROW - 1.5 - L / 2
+                it["ilo"], it["ihi"], it["chain_hi"] = it["t_mid"] - L / 2, it["hi"], True
         rows: list[list[dict]] = []
         first_outer_row = None
         for it in items:
@@ -554,6 +563,17 @@ class Layout:
                 if all(_row_clear(it, o) for o in rows[r]):
                     rows[r].append(it)
                     break
+                if not it["inside"]:
+                    # text outside a short dim: try it on the low side so the dim can
+                    # chain with a neighbour on the high side
+                    alt = dict(it, t_mid=it["lo"] - ARROW - 1.5 - (it["w"] if horiz else TS) / 2)
+                    alt["ilo"] = alt["t_mid"] - (it["w"] if horiz else TS) / 2
+                    alt["ihi"] = it["hi"]  # chained: the arrow at hi sits on the shared extension line
+                    alt["chain_hi"] = True
+                    if all(_row_clear(alt, o) for o in rows[r]):
+                        it.update(alt)
+                        rows[r].append(it)
+                        break
                 r += 1
         # row offsets
         off = 0.0
@@ -605,6 +625,10 @@ class Layout:
             self.line(*P(t_hi, pos), *P(hi, pos), own)
             self.sheet.add(arrowhead(P(lo, pos), P(-1, 0) if horiz else (0, -1), own))
             self.sheet.add(arrowhead(P(hi, pos), P(1, 0) if horiz else (0, 1), own))
+        elif t_mid < lo:  # text on the low side
+            self.line(*P(t_hi, pos), *P(hi if it.get("chain_hi") else hi + ARROW + 1.5, pos), own)
+            self.sheet.add(arrowhead(P(lo, pos), (1, 0) if horiz else (0, 1), own))
+            self.sheet.add(arrowhead(P(hi, pos), (-1, 0) if horiz else (0, -1), own))
         else:
             self.line(*P(lo - ARROW - 1.5, pos), *P(lo, pos), own)
             self.line(*P(lo, pos), *P(t_lo, pos), own)
