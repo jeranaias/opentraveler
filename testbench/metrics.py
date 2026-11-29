@@ -250,7 +250,14 @@ def _tol(unit: str) -> float:
     return 0.5 if unit == "deg" else 0.01
 
 
-def score_inspection(truth: dict, plan: dict) -> dict:
+def score_inspection(truth: dict, plan: dict, geo: dict | None = None) -> dict:
+    """Coverage of the expected characteristics, and the escapes: ready rows that disagree
+    with the truth. A row with a Measure naming a quantity the truth holds (a size of a
+    scored feature, a hole or pocket location from its stated origin, a pitch, PCD or centre
+    distance of truth hole centres) is checked against that one truth quantity
+    (:func:`measure_truth`). Every other row (no Measure, no geometry, a quantity the truth
+    does not hold) is scored the old way: its value must be some true size or envelope
+    coordinate."""
     chars = plan.get("characteristics", [])
     exp = truth["characteristics_expected"]
     covered, missed = 0, []
@@ -262,12 +269,198 @@ def score_inspection(truth: dict, plan: dict) -> dict:
         else:
             missed.append(e["description"])
     tv = _true_values(truth)
-    escapes = [f"{c['id']} '{c['description']}' nominal {c['nominal']:g} marked ready but no such dimension"
-               for c in chars if c["confidence"]["ready"]
-               and not any(u == c.get("unit", "mm") and abs(v - c["nominal"]) <= _tol(u) for v, u in tv)]
+    fmap = map_features(truth, geo) if geo else None
+    escapes, by = [], {"measure": 0, "legacy": 0}
+    for c in chars:
+        if not c["confidence"]["ready"]:
+            continue
+        verdict = measure_truth(c, truth, plan, geo, fmap) if fmap is not None else None
+        if verdict is not None:
+            by["measure"] += 1
+            want, why = verdict
+            if want is None:
+                escapes.append(f"{c['id']} '{c['description']}' nominal {c['nominal']:g} marked ready but {why}")
+            elif abs(want - c["nominal"]) > _tol(c.get("unit", "mm")):
+                escapes.append(f"{c['id']} '{c['description']}' nominal {c['nominal']:g} marked ready but the truth "
+                               f"{why} is {round(want, 3):g}")
+            continue
+        by["legacy"] += 1
+        if not any(u == c.get("unit", "mm") and abs(v - c["nominal"]) <= _tol(u) for v, u in tv):
+            escapes.append(f"{c['id']} '{c['description']}' nominal {c['nominal']:g} marked ready but no such dimension")
     return {"expected": len(exp), "drafted": len(chars), "covered": covered,
             "coverage": covered / len(exp) if exp else 1.0, "missed": missed[:20],
-            "ready": sum(c["confidence"]["ready"] for c in chars), "escapes": escapes}
+            "ready": sum(c["confidence"]["ready"] for c in chars), "escapes": escapes, "scored_by": by}
+
+
+# ---------------------------------------------------------------- inspection: Measure rows
+
+_AX = {"x": 0, "y": 1, "z": 2}
+# Measure.what -> the truth feature params that size can be
+_SIZE_PARAMS = {"diameter": ("diameter", "cb_diameter"), "width": ("width",), "length": ("length",),
+                "depth": ("depth", "cb_depth"), "radius": ("corner_radius", "inner_radius", "radius"),
+                "chamfer": ("size",)}
+
+
+def map_features(truth: dict, geo: dict) -> dict[str, dict | None]:
+    """Plan feature id -> the truth feature it is (``feature_match``, one to one), or None
+    for a scored-kind feature with no truth counterpart. Unscored kinds are left out."""
+    out: dict[str, dict | None] = {}
+    used: set[int] = set()
+    for g in geo.get("features", []):
+        if g["kind"] not in SCORED_KINDS:
+            continue
+        hit = next((i for i, t in enumerate(truth["features"]) if i not in used and feature_match(t, g)), None)
+        if hit is not None:
+            used.add(hit)
+        out[g["id"]] = truth["features"][hit] if hit is not None else None
+    return out
+
+
+def _truth_planes(truth: dict, i: int) -> list[float]:
+    """Coordinates along axis ``i`` where the truth has a face normal to it: the envelope,
+    and the faces a truth feature along that axis starts or ends on (a hole's entry and
+    exit, a pocket's floor; the synth places some features at mid-thickness)."""
+    vals = [truth["bbox"]["min"][i], truth["bbox"]["max"][i]]
+    for f in truth["features"]:
+        loc, ax = _v(f.get("location")), _v(f.get("axis"))
+        if loc is None or ax is None or abs(abs(_unit(ax)[i]) - 1.0) > 1e-6:
+            continue
+        vals.append(loc[i])
+        d = f["params"].get("depth")
+        if isinstance(d, (int, float)):
+            vals += [loc[i] + k * d for k in (-1.0, -0.5, 0.5, 1.0)]
+    return vals
+
+
+def _origin(m: dict, i: int, truth: dict, plan: dict, geo: dict, fmap: dict) -> tuple[float | None, str]:
+    """(truth coordinate along axis ``i`` the row's value runs from, its name), or
+    (None, why it cannot be placed on the truth)."""
+    face, ref = m.get("from_face"), m.get("from_ref")
+    if ref is None and face:
+        if face[1] != "xyz"[i]:
+            return None, f"its origin face {face} is not across direction {'xyz'[i]}"
+        return (truth["bbox"]["min"][i] if face[0] == "-" else truth["bbox"]["max"][i]), f"face {face}"
+    if ref is None:
+        return None, "it names no origin"
+    if ref in fmap:  # a feature id
+        t = fmap[ref]
+        if t is None or t.get("location") is None:
+            return None, f"its origin feature {ref} is not a truth feature"
+        return _v(t["location"])[i], f"feature {ref}"
+    d = next((d for d in plan.get("datums", []) if d.get("letter") == ref), None)
+    if d is None:
+        return None, f"its origin {ref} is neither a datum of the plan nor a scored feature"
+    if d.get("kind") == "axis":
+        t = fmap.get(d.get("feature_id") or "")
+        if t is None or t.get("location") is None:
+            return None, f"datum {ref} (an axis) is not on a truth feature"
+        return _v(t["location"])[i], f"datum {ref} axis"
+    n, o = _v(d.get("direction")), _v(d.get("origin"))
+    if n is None or o is None or abs(abs(_unit(n)[i]) - 1.0) > 1e-6:
+        return None, f"datum {ref} is not a plane across direction {'xyz'[i]}"
+    if not any(abs(o[i] - p) <= 0.01 for p in _truth_planes(truth, i)):
+        return None, f"datum {ref} (plane at {'XYZ'[i]} {o[i]:g}) is not on a truth face"
+    return o[i], f"datum {ref}"
+
+
+def _centres(fids: list[str], fmap: dict) -> tuple[list[tuple], str | None]:
+    pts = []
+    for f in fids:
+        t = fmap.get(f)
+        if t is None or t.get("location") is None:
+            return [], f"feature {f} is not a truth feature"
+        pts.append((_v(t["location"]), _v(t.get("axis"))))
+    return pts, None
+
+
+def measure_truth(c: dict, truth: dict, plan: dict, geo: dict, fmap: dict) -> tuple[float | None, str] | None:
+    """The truth value of the one quantity a plan row's Measure names, as (value, what it
+    is); (None, why) when the row cannot be true (a feature or origin the truth does not
+    have); None when the row has no Measure or names a quantity the truth does not hold
+    (a face, step or profile; a thread, weld, angle or geometric control), which the
+    caller scores the old way."""
+    m = c.get("measure")
+    if not m:
+        return None
+    q, what = m.get("quantity"), m.get("what")
+    fids = list(m.get("feature_ids") or c.get("feature_ids") or ([c["feature_id"]] if c.get("feature_id") else []))
+    geo_ids = {g.get("id") for g in geo.get("features", [])}
+    if any(f not in geo_ids for f in fids):
+        bad = [f for f in fids if f not in geo_ids]
+        return None, f"it cites feature(s) {', '.join(bad)} that are not in the geometry"
+    if any(f not in fmap for f in fids):
+        return None  # an unscored kind (face, step, profile): the truth does not list it
+    direction = m.get("direction")
+    i = _AX.get(direction) if isinstance(direction, str) else None
+
+    if q == "size":
+        if what == "overall" and i is not None and not fids:
+            return truth["bbox"]["max"][i] - truth["bbox"]["min"][i], f"overall size {'XYZ'[i]}"
+        if fids and what in _SIZE_PARAMS:
+            ts = [fmap[f] for f in fids]
+            if any(t is None for t in ts):
+                return None, "it cites a feature that is not in the truth"
+            keys = _SIZE_PARAMS[what]
+            vals = sorted({round(float(t["params"][k]), 4) for t in ts for k in keys
+                           if isinstance(t["params"].get(k), (int, float))})
+            if not vals:
+                return None
+            # the one value of this kind nearest the row; every feature of the row must have it
+            best = min(vals, key=lambda v: abs(v - c["nominal"]))
+            if not all(any(isinstance(t["params"].get(k), (int, float)) and abs(t["params"][k] - best) <= 0.01
+                           for k in keys) for t in ts):
+                return None, f"its {len(ts)} features do not share one {what}"
+            return best, f"{what} of {', '.join(fids)}"
+        return None
+    if q == "location":
+        if what == "distance" and len(fids) == 2:
+            pts, why = _centres(fids, fmap)
+            if why:
+                return None, why
+            (pa, aa), (pb, _) = pts
+            d = _line_dist(pa, aa, pb) if aa is not None else math.dist(pa, pb)
+            return d, f"centre distance {fids[0]}-{fids[1]}"
+        if i is None or not fids:
+            return None
+        pts, why = _centres(fids, fmap)
+        if why:
+            return None, why
+        o, oname = _origin(m, i, truth, plan, geo, fmap)
+        if o is None:
+            return None, oname
+        offs = [abs(p[i] - o) for p, _ in pts]
+        if len(pts) == 1:
+            return offs[0], f"{'XYZ'[i]} offset of {fids[0]} from {oname}"
+        # a pattern is located by its centre or by its first feature (the one nearest the origin)
+        centre = abs(sum(p[i] for p, _ in pts) / len(pts) - o)
+        best = min((centre, min(offs)), key=lambda v: abs(v - c["nominal"]))
+        return best, (f"{'XYZ'[i]} offset of the {len(pts)}X pattern from {oname} (centre {round(centre, 3):g}, "
+                      f"first {round(min(offs), 3):g})")
+    if q == "pitch" and len(fids) >= 2:
+        pts, why = _centres(fids, fmap)
+        if why:
+            return None, why
+        if what == "pitch" and i is not None:
+            vals = sorted({round(p[i], 3) for p, _ in pts})
+            if len(vals) < 2:
+                return None, f"its features do not step along {'XYZ'[i]}"
+            return (vals[-1] - vals[0]) / (len(vals) - 1), f"pitch {'XYZ'[i]}"
+        if what == "pcd" and pts[0][1] is not None:
+            a = _unit(pts[0][1])
+            hub = m.get("from_ref")
+            if hub:
+                t = fmap.get(hub)
+                if t is None or t.get("location") is None:
+                    return None, f"its PCD centre {hub} is not a truth feature"
+                centre = _v(t["location"])
+            else:
+                centre = tuple(sum(p[k] for p, _ in pts) / len(pts) for k in range(3))
+            r = [_line_dist(centre, a, p) for p, _ in pts]
+            if max(r) - min(r) > 0.02:
+                return None, "its features are not on one circle about that centre"
+            return 2 * sum(r) / len(r), "PCD"
+        return None
+    return None
 
 
 # ---------------------------------------------------------------- drawing
