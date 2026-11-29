@@ -364,8 +364,14 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
         # bottom/left/rear views are there to show features face-on: no hidden lines
         # a section shows what the plane cuts and what lies beyond it: no hidden lines (Y14.3)
         # nor does the end view of a turned part: its hidden circles only repeat the profile
+        # an unannotated end view whose hidden edges outnumber its outline, beside a full
+        # section that already shows the interior, is clearer without them (Y14.2 hidden
+        # lines only where they add to the reading)
+        clutter = (name == "right" and any(views[n].hatch for n in names if n != name)
+                   and len(views[name].hidden) > len(views[name].visible)
+                   and not any(a.view == name for a in b.anns))
         lay.draw_view(views[name], hidden=name in ("front", "top", "right") and not views[name].hatch
-                      and not (b.o.family == "rotational" and name == "right"))
+                      and not (b.o.family == "rotational" and name == "right") and not clutter)
         if views[name].hatch:
             lay.hatch(views[name])
     lay.draw_view(iso, hidden=False)

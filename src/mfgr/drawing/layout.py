@@ -394,8 +394,19 @@ class Layout:
         # (a small bolt circle), where the text must also miss other dimensions and leave
         # room for its balloon
         bw = text_width(s, TS) + 2 * BALLOON_R + 2.0 if ann is not None and ann.char_ids else 0.0
+        # narrow rings of the view about this centre (a counterbore step round a bore): the
+        # value never sits in one, where it reads as part of the feature
+        conc = sorted({round(k.r, 3) for k in v.circles if k.visible and math.hypot(k.cx - cx, k.cy - cy) < 0.05})
+        rings_narrow = [(a, b) for a, b in zip(conc, conc[1:]) if b - a < 6.0]
+
+        def in_ring(t) -> bool:
+            x0, y0, x1, y1 = t.bbox()
+            rt = math.hypot((x0 + x1) / 2 - c0[0], (y0 + y1) / 2 - c0[1]) / v.scale
+            return any(a - 1.0 < rt < b + 1.0 for a, b in rings_narrow)
         for far, rfs in ((False, (1.0, 0.85, 1.15, 0.7, 0.55)), (True, (1.5, 2.0, 2.6, 3.3, 4.0))):
             for rf in rfs:
+                if any(a - 0.5 < r * rf < b + 0.5 for a, b in rings_narrow):
+                    continue  # the arc would run along a counterbore step
                 ra = r * rf * v.scale
                 mine = own_lines(r * rf)
                 for tf in (0.5, 0.4, 0.6, 0.3, 0.7):
@@ -405,6 +416,8 @@ class Layout:
                         t = Text(px, py - TS / 2, s, TS, layer=DIMS, anchor="middle", owner=own)
                         tb = rect_inflate(t.bbox(), 0.5)
                         if any(seg_hits_rect(*sg, tb) for sg in mine):
+                            continue
+                        if rings_narrow and in_ring(t):
                             continue
                         if far and not self.free(tb, pad=0.4):
                             continue
