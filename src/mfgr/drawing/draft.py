@@ -255,8 +255,10 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     hb = views["bottom"].size[1] if has_bottom else 0.0
     wl = views["left"].size[0] if has_left else 0.0
 
-    def place(x0, y0):
-        """Third-angle arrangement with the group's lower-left envelope corner at (x0, y0)."""
+    def place(x0, y0, lift_y=None):
+        """Third-angle arrangement with the group's lower-left envelope corner at (x0, y0).
+        lift_y: the end view (a labelled section) stands at this height instead of level
+        with the front view, its column clear of the title block."""
         xl = x0 + bl["left"]
         yb = y0 + bb["bottom"]
         xf = x0 + max(bf["left"], bt["left"], bb["left"])
@@ -268,11 +270,12 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
         xr = xf + wf * s + bf["right"] + br["left"] + VIEW_GAP
         yt = yf + hf * s + bf["top"] + bt["bottom"] + VIEW_GAP
         xq = xr + wr * s + br["right"] + bq["left"] + VIEW_GAP
-        pos = {"front": (xf, yf), "right": (xr, yf), "top": (xf, yt), "bottom": (xf, yb), "left": (xl, yf),
+        yr = yf if lift_y is None else max(yf, lift_y)
+        pos = {"front": (xf, yf), "right": (xr, yr), "top": (xf, yt), "bottom": (xf, yb), "left": (xl, yf),
                "rear": (xq, yf)}
         env = {
             "front": (xf - bf["left"], yf - bf["bottom"], xf + wf * s + bf["right"], yf + hf * s + bf["top"]),
-            "right": (xr - br["left"], yf - br["bottom"], xr + wr * s + br["right"], yf + hf * s + br["top"]),
+            "right": (xr - br["left"], yr - br["bottom"], xr + wr * s + br["right"], yr + hf * s + br["top"]),
         }
         if has_top:
             env["top"] = (xf - bt["left"], yt - bt["bottom"], xf + wf * s + bt["right"], yt + ht * s + bt["top"])
@@ -292,6 +295,16 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     x0, y0 = frame[0] + 4.0, frame[1] + 3.0
     pos, env = place(x0, y0)
     hit = hits_tb(env)
+    lift_y = None
+    if hit and v2("lift") and getattr(r, "section", None) and not has_rear             and all(e is env["right"] for e in hit):
+        # only the end view meets the title block, and it is a labelled section (Y14.3 lets
+        # it stand off its projection line): lift that column, not the whole group
+        lift_y = tbk[3] + br["bottom"] + 2.0
+        pos2, env2 = place(x0, y0, lift_y)
+        if not hits_tb(env2) and not ("top" in env2 and rects_overlap(env2["right"], env2["top"])):
+            pos, env, hit = pos2, env2, []
+        else:
+            lift_y = None
     if hit:
         y0 += tb[3] + 5.0 - min(e[1] for e in hit)
         pos, env = place(x0, y0)
@@ -306,14 +319,14 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     vslack = frame[3] - 3.0 - top_y
     if vslack > 0:
         y0 += vslack * 0.5
-        pos, env = place(x0, y0)
+        pos, env = place(x0, y0, lift_y)
     hslack = frame[2] - 3.0 - max(e[2] for e in env.values())
     if hslack > 0:
         dx = min(hslack * 0.3, 40.0)
-        pos2, env2 = place(x0 + dx, y0)
+        pos2, env2 = place(x0 + dx, y0, lift_y)
         if not hits_tb(env2):
             x0 += dx
-    pos, env = place(x0, y0)
+    pos, env = place(x0, y0, lift_y)
     for name in names:
         if name not in pos:
             continue
