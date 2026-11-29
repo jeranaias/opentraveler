@@ -105,7 +105,7 @@ def _crowd(b: Builder, vname: str, side: str) -> int:
 # bottom face); older plans said "the X min face"
 _FROM_MIN = re.compile(r"\bposition ([XYZ]) (\d+(?:\.\d+)?) from the (?:\1 min face|left end face|front face"
                        r"|bottom face)", re.I)
-_FROM_DATUM = re.compile(r"position ([XYZ]) (\d+(?:\.\d+)?) (?:from|below|above) datum ([A-Z])", re.I)
+_FROM_DATUM = re.compile(r"\bposition ([XYZ]) (\d+(?:\.\d+)?) (?:from|below|above) datum ([A-Z])\b", re.I)
 
 
 def _v3(p) -> np.ndarray:
