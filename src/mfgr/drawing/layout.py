@@ -700,11 +700,14 @@ class Layout:
         self.balloons_for(a, t.bbox(), prefer=[out, (1, 0), (-1, 0), (-out[0], -out[1])])
 
     # ---------- ordinates ----------
-    def ordinate_side(self, v: View, side: str, anns: list[Ann]) -> float:
+    def ordinate_side(self, v: View, side: str, anns: list[Ann], linears: list[Ann] = ()) -> float:
+        """Ordinates on one side of a view. linears: the linear dimensions that
+        will be drawn beyond them on the same side (their extension lines cross
+        the ordinate band); used by the unidirectional layout."""
         if not anns:
             return 0.0
         if side in ("top", "bottom") and v2("ordtext"):
-            return self._x_ordinates_unidirectional(v, side, anns)
+            return self._x_ordinates_unidirectional(v, side, anns, linears)
         rect = v.sheet_rect()
         horiz = side in ("top", "bottom")  # x-ordinates (values along x)
         sign = 1 if side in ("top", "right") else -1
@@ -768,30 +771,60 @@ class Layout:
         return j3 + 1.0 + maxw + (col_h if horiz else bw_max)
 
     @staticmethod
-    def _spread(xs: list[float], near: list[float], far: list[float] | None = None) -> list[float]:
+    def _spread(xs: list[float], near: list[float], far: list[float] | None = None,
+                lb: list[float] | None = None, ub: list[float] | None = None) -> list[float]:
         """Positions as close to xs as the spacing allows, keeping their order:
-        p[k] >= p[k-1] + near[k] and, when given, p[k] >= p[k-2] + far[k]."""
+        p[k] >= p[k-1] + near[k], p[k] >= p[k-2] + far[k] when far is given, and
+        lb[k] <= p[k] <= ub[k] when bounds are given. Spacing wins over a bound
+        that cannot be met as well."""
+        n = len(xs)
+        far = far or [0.0] * n
+        lb = lb or [-math.inf] * n
+        ub = ub or [math.inf] * n
         place = list(xs)
+        if not any(math.isfinite(b) for b in lb + ub):
+            for _ in range(3):  # no bounds: spread, then centre the group on its targets
+                for k in range(1, n):
+                    place[k] = max(place[k], place[k - 1] + near[k], place[k - 2] + far[k] if k >= 2 else -math.inf)
+                shift = sum(x - p for x, p in zip(xs, place)) / n
+                place = [p + shift for p in place]
+            for k in range(1, n):
+                place[k] = max(place[k], place[k - 1] + near[k], place[k - 2] + far[k] if k >= 2 else -math.inf)
+            return place
 
-        def push():
-            for k in range(1, len(place)):
-                place[k] = max(place[k], place[k - 1] + near[k])
-                if far is not None and k >= 2:
-                    place[k] = max(place[k], place[k - 2] + far[k])
+        def forward():
+            for k in range(n):
+                q = max(place[k], lb[k])
+                if k >= 1:
+                    q = max(q, place[k - 1] + near[k])
+                if k >= 2:
+                    q = max(q, place[k - 2] + far[k])
+                place[k] = q
 
-        for _ in range(3):
-            push()
-            shift = sum(x - p for x, p in zip(xs, place)) / len(place)
-            place = [p + shift for p in place]
-            push()
+        def backward():
+            for k in range(n - 1, -1, -1):
+                q = min(place[k], ub[k])
+                if k + 1 < n:
+                    q = min(q, place[k + 1] - near[k + 1])
+                if k + 2 < n:
+                    q = min(q, place[k + 2] - far[k + 2])
+                place[k] = q
+
+        for _ in range(30):
+            forward()
+            backward()
+        forward()
         return place
 
-    def _x_ordinates_unidirectional(self, v: View, side: str, anns: list[Ann]) -> float:
+    def _x_ordinates_unidirectional(self, v: View, side: str, anns: list[Ann], linears=()) -> float:
         """X ordinates above or below a view with their values set horizontal
         (ASME unidirectional text). Each value is centred on the end of its
         extension line. When the values are too wide to sit side by side near
         their features, alternate values move out to a second tier, and that
-        tier's extension lines pass between the first tier's values."""
+        tier's extension lines pass between the first tier's values. The
+        extension lines of the linear dimensions drawn beyond the ordinates on
+        the same side (linears) run through the ordinate band, so no value or
+        balloon is put across one."""
         rect = v.sheet_rect()
         sign = 1 if side == "top" else -1
         edge = rect[3] if side == "top" else rect[1]
@@ -807,16 +840,35 @@ class Layout:
         hs = [i["half"] for i in items]
         n = len(items)
         CLEAR = 1.2  # between two values, or a value and a passing extension line
+        walls = sorted({round(v.s(*q)[0], 3) for b in linears for q in (b.p1, b.p2)})
+        lb, ub = [-math.inf] * n, [math.inf] * n
+        for k, x in enumerate(xs):
+            for wx in walls:
+                if abs(wx - x) < 0.05:
+                    # a linear dimension shares this extension line: the value steps to
+                    # the side with more room, so the line does not run through it
+                    room_r = (xs[k + 1] - x) if k + 1 < n else math.inf
+                    room_l = (x - xs[k - 1]) if k else math.inf
+                    right = room_r >= room_l
+                else:
+                    right = wx < x
+                if right:
+                    lb[k] = max(lb[k], wx + hs[k] + CLEAR)
+                else:
+                    ub[k] = min(ub[k], wx - hs[k] - CLEAR)
+
+        def cost(pl):
+            return max(abs(p - x) for p, x in zip(pl, xs))
+
         near1 = [0.0] + [hs[k - 1] + hs[k] + CLEAR for k in range(1, n)]
-        one = self._spread(xs, near1)
-        d1 = max(abs(p - x) for p, x in zip(one, xs))
+        place = self._spread(xs, near1, None, lb, ub)
         tiers = [0] * n
-        place = one
+        d1 = cost(place)
         if n > 1 and d1 > 5.0:
             near2 = [0.0] + [(hs[k - 1] if k % 2 else hs[k]) + CLEAR for k in range(1, n)]
             far2 = [0.0, 0.0] + [hs[k - 2] + hs[k] + CLEAR for k in range(2, n)]
-            two = self._spread(xs, near2, far2)
-            if max(abs(p - x) for p, x in zip(two, xs)) < d1 - 1.0:
+            two = self._spread(xs, near2, far2, lb, ub)
+            if cost(two) < d1 - 1.0:
                 place, tiers = two, [k % 2 for k in range(n)]
         disp = max(abs(p - x) for p, x in zip(place, xs))
         ja = 3.0

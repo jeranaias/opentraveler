@@ -83,3 +83,19 @@ def test_ordtext_keeps_each_value_on_its_own_line_end(monkeypatch):
         top = max(ends, key=lambda s: max(s[1], s[3]))
         assert abs(top[0] - t.x) < 1e-6  # centred on the end of its extension line
         assert t.bbox()[1] > max(top[1], top[3])  # and beyond it
+
+
+def test_ordtext_value_steps_off_a_shared_linear_extension_line(monkeypatch):
+    # a linear 72 from x=24 to x=96 drawn beyond the ordinates: its extension lines run
+    # through the ordinate band, so neither the 24 nor the (96) may sit across them
+    monkeypatch.setenv("MFGR_DRAWING_V2", "ordtext")
+    anns = [Ann(f"O{k}", "ordinate", "top", [[Val(x)]], side="top", p1=(x, 60.0), axis="x", ref=x == 96.0)
+            for k, x in enumerate([0.0, 10.0, 24.0, 45.7, 60.0, 96.0, 110.0])]
+    lin = Ann("E1", "linear", "top", [[Val(72.0)]], side="top", p1=(24.0, 60.0), p2=(96.0, 60.0))
+    lay = Layout(Sheet(420.0, 297.0), (10.0, 10.0, 410.0, 287.0), [], {})
+    v = _view(1.0)
+    lay.ordinate_side(v, "top", anns, [lin])
+    walls = [v.s(24.0, 0)[0], v.s(96.0, 0)[0]]
+    for t in _texts(lay):
+        x0, _, x1, _ = t.bbox()
+        assert not any(x0 - 0.5 < w < x1 + 0.5 for w in walls), t.s
