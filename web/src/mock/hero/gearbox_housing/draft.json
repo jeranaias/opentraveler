@@ -103,7 +103,8 @@
   "notes": [
    "Datum A = split flange face",
    "Machine bores in one setup after the flange face"
-  ]
+  ],
+  "drawing_pdf": null
  },
  "geometry": {
   "source_file": "gearbox_housing.step",
@@ -2366,7 +2367,7 @@
    {
     "id": "C007",
     "feature_id": "F001",
-    "description": "F001 through hole position X 82.50 from the X min face",
+    "description": "F001 through hole position X 82.50 from the left end face",
     "nominal": 82.5,
     "plus": 0.25,
     "minus": 0.25,
@@ -2403,7 +2404,7 @@
    {
     "id": "C008",
     "feature_id": "F001",
-    "description": "F001 through hole position Y 100.00 from the Y min face",
+    "description": "F001 through hole position Y 100.00 from the front face",
     "nominal": 100.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -2477,7 +2478,7 @@
    {
     "id": "C010",
     "feature_id": "F002",
-    "description": "F002 through hole position Y 100.00 from the Y min face",
+    "description": "F002 through hole position Y 100.00 from the front face",
     "nominal": 100.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -2514,8 +2515,8 @@
    {
     "id": "C011",
     "feature_id": "F002",
-    "description": "F002 through hole position Z 42.00 from the Z min face",
-    "nominal": 42.0,
+    "description": "F002 through hole position Z 38.00 below datum A",
+    "nominal": 38.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -2546,7 +2547,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 42 from the bottom face"
+    "label": "Through hole position 38 below datum A"
    },
    {
     "id": "C012",
@@ -2588,7 +2589,7 @@
    {
     "id": "C013",
     "feature_id": "F003",
-    "description": "F003 through hole position Y 100.00 from the Y min face",
+    "description": "F003 through hole position Y 100.00 from the front face",
     "nominal": 100.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -2673,7 +2674,7 @@
    {
     "id": "C015",
     "feature_id": "F004",
-    "description": "F004 through hole position X 12.50 from the X min face",
+    "description": "F004 through hole position X 12.50 from the left end face",
     "nominal": 12.5,
     "plus": 0.15,
     "minus": 0.15,
@@ -2710,7 +2711,7 @@
    {
     "id": "C016",
     "feature_id": "F004",
-    "description": "F004 through hole position Y 12.50 from the Y min face",
+    "description": "F004 through hole position Y 12.50 from the front face",
     "nominal": 12.5,
     "plus": 0.15,
     "minus": 0.15,
@@ -2747,7 +2748,7 @@
    {
     "id": "C017",
     "feature_id": "F005",
-    "description": "F005 through hole position X 79.00 from the X min face",
+    "description": "F005 through hole position X 79.00 from the left end face",
     "nominal": 79.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -2784,7 +2785,7 @@
    {
     "id": "C018",
     "feature_id": "F005",
-    "description": "F005 through hole position Y 12.50 from the Y min face",
+    "description": "F005 through hole position Y 12.50 from the front face",
     "nominal": 12.5,
     "plus": 0.15,
     "minus": 0.15,
@@ -2821,7 +2822,7 @@
    {
     "id": "C019",
     "feature_id": "F006",
-    "description": "F006 through hole position X 145.00 from the X min face",
+    "description": "F006 through hole position X 145.00 from the left end face",
     "nominal": 145.0,
     "plus": 0.4,
     "minus": 0.4,
@@ -2858,7 +2859,7 @@
    {
     "id": "C020",
     "feature_id": "F006",
-    "description": "F006 through hole position Y 12.50 from the Y min face",
+    "description": "F006 through hole position Y 12.50 from the front face",
     "nominal": 12.5,
     "plus": 0.15,
     "minus": 0.15,
@@ -2895,7 +2896,7 @@
    {
     "id": "C021",
     "feature_id": "F007",
-    "description": "F007 through hole position X 211.00 from the X min face",
+    "description": "F007 through hole position X 211.00 from the left end face",
     "nominal": 211.0,
     "plus": 0.4,
     "minus": 0.4,
@@ -2932,7 +2933,7 @@
    {
     "id": "C022",
     "feature_id": "F007",
-    "description": "F007 through hole position Y 12.50 from the Y min face",
+    "description": "F007 through hole position Y 12.50 from the front face",
     "nominal": 12.5,
     "plus": 0.15,
     "minus": 0.15,
@@ -2969,7 +2970,7 @@
    {
     "id": "C023",
     "feature_id": "F008",
-    "description": "F008 through hole position X 277.50 from the X min face",
+    "description": "F008 through hole position X 277.50 from the left end face",
     "nominal": 277.5,
     "plus": 0.4,
     "minus": 0.4,
@@ -3006,7 +3007,7 @@
    {
     "id": "C024",
     "feature_id": "F008",
-    "description": "F008 through hole position Y 12.50 from the Y min face",
+    "description": "F008 through hole position Y 12.50 from the front face",
     "nominal": 12.5,
     "plus": 0.15,
     "minus": 0.15,
@@ -3043,7 +3044,7 @@
    {
     "id": "C025",
     "feature_id": "F010",
-    "description": "F010 through hole position X 12.50 from the X min face",
+    "description": "F010 through hole position X 12.50 from the left end face",
     "nominal": 12.5,
     "plus": 0.15,
     "minus": 0.15,
@@ -3080,7 +3081,7 @@
    {
     "id": "C026",
     "feature_id": "F010",
-    "description": "F010 through hole position Y 100.00 from the Y min face",
+    "description": "F010 through hole position Y 100.00 from the front face",
     "nominal": 100.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -3117,7 +3118,7 @@
    {
     "id": "C027",
     "feature_id": "F012",
-    "description": "F012 through hole position X 12.50 from the X min face",
+    "description": "F012 through hole position X 12.50 from the left end face",
     "nominal": 12.5,
     "plus": 0.15,
     "minus": 0.15,
@@ -3154,7 +3155,7 @@
    {
     "id": "C028",
     "feature_id": "F012",
-    "description": "F012 through hole position Y 187.50 from the Y min face",
+    "description": "F012 through hole position Y 187.50 from the front face",
     "nominal": 187.5,
     "plus": 0.4,
     "minus": 0.4,
@@ -3191,7 +3192,7 @@
    {
     "id": "C029",
     "feature_id": "F013",
-    "description": "F013 through hole position X 79.00 from the X min face",
+    "description": "F013 through hole position X 79.00 from the left end face",
     "nominal": 79.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -3228,7 +3229,7 @@
    {
     "id": "C030",
     "feature_id": "F013",
-    "description": "F013 through hole position Y 187.50 from the Y min face",
+    "description": "F013 through hole position Y 187.50 from the front face",
     "nominal": 187.5,
     "plus": 0.4,
     "minus": 0.4,
@@ -3265,7 +3266,7 @@
    {
     "id": "C031",
     "feature_id": "F014",
-    "description": "F014 through hole position X 277.50 from the X min face",
+    "description": "F014 through hole position X 277.50 from the left end face",
     "nominal": 277.5,
     "plus": 0.4,
     "minus": 0.4,
@@ -3302,7 +3303,7 @@
    {
     "id": "C032",
     "feature_id": "F014",
-    "description": "F014 through hole position Y 100.00 from the Y min face",
+    "description": "F014 through hole position Y 100.00 from the front face",
     "nominal": 100.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -3339,7 +3340,7 @@
    {
     "id": "C033",
     "feature_id": "F015",
-    "description": "F015 through hole position X 145.00 from the X min face",
+    "description": "F015 through hole position X 145.00 from the left end face",
     "nominal": 145.0,
     "plus": 0.4,
     "minus": 0.4,
@@ -3376,7 +3377,7 @@
    {
     "id": "C034",
     "feature_id": "F015",
-    "description": "F015 through hole position Y 187.50 from the Y min face",
+    "description": "F015 through hole position Y 187.50 from the front face",
     "nominal": 187.5,
     "plus": 0.4,
     "minus": 0.4,
@@ -3413,7 +3414,7 @@
    {
     "id": "C035",
     "feature_id": "F016",
-    "description": "F016 through hole position X 211.00 from the X min face",
+    "description": "F016 through hole position X 211.00 from the left end face",
     "nominal": 211.0,
     "plus": 0.4,
     "minus": 0.4,
@@ -3450,7 +3451,7 @@
    {
     "id": "C036",
     "feature_id": "F016",
-    "description": "F016 through hole position Y 187.50 from the Y min face",
+    "description": "F016 through hole position Y 187.50 from the front face",
     "nominal": 187.5,
     "plus": 0.4,
     "minus": 0.4,
@@ -3487,7 +3488,7 @@
    {
     "id": "C037",
     "feature_id": "F017",
-    "description": "F017 through hole position X 277.50 from the X min face",
+    "description": "F017 through hole position X 277.50 from the left end face",
     "nominal": 277.5,
     "plus": 0.4,
     "minus": 0.4,
@@ -3524,7 +3525,7 @@
    {
     "id": "C038",
     "feature_id": "F017",
-    "description": "F017 through hole position Y 187.50 from the Y min face",
+    "description": "F017 through hole position Y 187.50 from the front face",
     "nominal": 187.5,
     "plus": 0.4,
     "minus": 0.4,
@@ -3601,7 +3602,7 @@
    {
     "id": "C040",
     "feature_id": "F009",
-    "description": "F009 through hole position X 277.50 from the X min face",
+    "description": "F009 through hole position X 277.50 from the left end face",
     "nominal": 277.5,
     "plus": 0.4,
     "minus": 0.4,
@@ -3638,7 +3639,7 @@
    {
     "id": "C041",
     "feature_id": "F009",
-    "description": "F009 through hole position Y 55.00 from the Y min face",
+    "description": "F009 through hole position Y 55.00 from the front face",
     "nominal": 55.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -3675,7 +3676,7 @@
    {
     "id": "C042",
     "feature_id": "F011",
-    "description": "F011 through hole position X 12.50 from the X min face",
+    "description": "F011 through hole position X 12.50 from the left end face",
     "nominal": 12.5,
     "plus": 0.15,
     "minus": 0.15,
@@ -3712,7 +3713,7 @@
    {
     "id": "C043",
     "feature_id": "F011",
-    "description": "F011 through hole position Y 145.00 from the Y min face",
+    "description": "F011 through hole position Y 145.00 from the front face",
     "nominal": 145.0,
     "plus": 0.4,
     "minus": 0.4,
@@ -4154,7 +4155,7 @@
    {
     "id": "C054",
     "feature_id": "F032",
-    "description": "F032 pocket position X 145.00 from the X min face",
+    "description": "F032 pocket position X 145.00 from the left end face",
     "nominal": 145.0,
     "plus": 0.4,
     "minus": 0.4,
@@ -4191,7 +4192,7 @@
    {
     "id": "C055",
     "feature_id": "F032",
-    "description": "F032 pocket position Y 100.00 from the Y min face",
+    "description": "F032 pocket position Y 100.00 from the front face",
     "nominal": 100.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -4968,25 +4969,25 @@
     "characteristic_id": "C048",
     "view": "right",
     "text": "4X M5X0.8-6H \u21a78 \u00d84.2 \u21a710 EQ SP ON \u00d838 PCD",
-    "balloon": 53
+    "balloon": 52
    },
    {
     "characteristic_id": "C049",
     "view": "right",
     "text": "4X M5X0.8-6H \u21a78 \u00d84.2 \u21a710 EQ SP ON \u00d838 PCD",
-    "balloon": 54
+    "balloon": 53
    },
    {
     "characteristic_id": "C050",
     "view": "right",
     "text": "4X M5X0.8-6H \u21a78 \u00d84.2 \u21a710 EQ SP ON \u00d838 PCD",
-    "balloon": 55
+    "balloon": 54
    },
    {
     "characteristic_id": "C009",
     "view": "right",
     "text": "\u00d828 H8 (+0.033/0) THRU \u2502 \u27c2 \u2502 0.02 \u2502 A \u2502",
-    "balloon": 56
+    "balloon": 55
    },
    {
     "characteristic_id": "C059",
@@ -5007,46 +5008,46 @@
     "balloon": 50
    },
    {
-    "characteristic_id": "C011",
+    "characteristic_id": null,
     "view": "right",
     "text": "42",
-    "balloon": 52
+    "balloon": null
    },
    {
     "characteristic_id": "C044",
     "view": "bottom",
     "text": "4X M6X1-6H \u21a711 \u00d85 \u21a714 EQ SP ON \u00d866 PCD",
-    "balloon": 57
+    "balloon": 56
    },
    {
     "characteristic_id": "C045",
     "view": "bottom",
     "text": "4X M6X1-6H \u21a711 \u00d85 \u21a714 EQ SP ON \u00d866 PCD",
-    "balloon": 58
+    "balloon": 57
    },
    {
     "characteristic_id": "C046",
     "view": "bottom",
     "text": "4X M6X1-6H \u21a711 \u00d85 \u21a714 EQ SP ON \u00d866 PCD",
-    "balloon": 59
+    "balloon": 58
    },
    {
     "characteristic_id": "C047",
     "view": "bottom",
     "text": "6X \u00d85 \u21a711 \u00d85 \u21a714 EQ SP ON \u00d886 PCD",
-    "balloon": 60
+    "balloon": 59
    },
    {
     "characteristic_id": "C056",
     "view": "bottom",
     "text": "240 X 150 RECESS \u21a78",
-    "balloon": 62
+    "balloon": 61
    },
    {
     "characteristic_id": "C057",
     "view": "bottom",
     "text": "240 X 150 RECESS \u21a78",
-    "balloon": 61
+    "balloon": 60
    },
    {
     "characteristic_id": null,
@@ -5082,19 +5083,19 @@
     "characteristic_id": "C060",
     "view": "notes",
     "text": "15X FILLET R3",
-    "balloon": 63
+    "balloon": 62
    },
    {
     "characteristic_id": "C061",
     "view": "notes",
     "text": "4X FILLET R14",
-    "balloon": 64
+    "balloon": 63
    },
    {
     "characteristic_id": "C062",
     "view": "notes",
     "text": "4X FILLET R16",
-    "balloon": 65
+    "balloon": 64
    },
    {
     "characteristic_id": "C001",
@@ -5131,13 +5132,19 @@
     "view": "front",
     "text": "\u2502 \u23e5 \u2502 0.03 \u2502   \u2502 A \u2502",
     "balloon": 5
+   },
+   {
+    "characteristic_id": "C011",
+    "view": "notes",
+    "text": "THROUGH HOLE POSITION Z 38.00 BELOW DATUM A",
+    "balloon": 65
    }
   ],
   "svg_path": "out/gearbox_housing/drawing.svg",
   "pdf_path": "out/gearbox_housing/drawing.pdf",
   "dxf_path": "out/gearbox_housing/drawing.dxf",
   "checks": {
-   "all_characteristics_dimensioned": true,
+   "all_characteristics_dimensioned": false,
    "no_overlaps": false,
    "fits_sheet": true,
    "views_present": true,
@@ -5145,9 +5152,10 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 0.67,
+   "score": 0.5,
    "ready": false,
    "reasons": [
+    "C011 'F002 through hole position Z 38.00 below datum A' (38 mm) matches no dimension on the drawing; shown as a note",
     "O33: '(140.7)' has more than 2 decimals; not a design value (construction point or bounding box)",
     "text '45\u00b0' is crossed by a line (cl:right)",
     "text '45\u00b0' is crossed by the right view",
@@ -5167,7 +5175,7 @@
  "drawing_checker": {
   "ok": false,
   "critical": 0,
-  "major": 2,
+  "major": 3,
   "minor": 4
  }
 }

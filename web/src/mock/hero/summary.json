@@ -25,10 +25,10 @@
   "scale": null,
   "glb_kb": 329,
   "s": {
-   "geometry": 1.77,
+   "geometry": 1.47,
    "routing+plan": 0.04,
-   "drawing": 18.48,
-   "total": 25.0
+   "drawing": 17.1,
+   "total": 22.8
   }
  },
  "gearbox_housing": {
@@ -41,12 +41,13 @@
   "ready_chars": 62,
   "drawing_ready": false,
   "drawing_checks_failed": [
+   "all_characteristics_dimensioned",
    "no_overlaps"
   ],
   "drawing_checker": {
    "ok": false,
    "critical": 0,
-   "major": 2,
+   "major": 3,
    "minor": 4
   },
   "questions": 0,
@@ -60,10 +61,10 @@
   "scale": null,
   "glb_kb": 339,
   "s": {
-   "geometry": 1.37,
+   "geometry": 1.62,
    "routing+plan": 0.05,
-   "drawing": 39.26,
-   "total": 44.4
+   "drawing": 32.41,
+   "total": 37.5
   }
  },
  "quad_motor_mount": {
@@ -83,7 +84,7 @@
   "drawing_checker": {
    "ok": false,
    "critical": 0,
-   "major": 11,
+   "major": 14,
    "minor": 2
   },
   "questions": 0,
@@ -96,10 +97,10 @@
   "scale": null,
   "glb_kb": 107,
   "s": {
-   "geometry": 1.01,
+   "geometry": 0.92,
    "routing+plan": 0.06,
-   "drawing": 44.08,
-   "total": 46.9
+   "drawing": 37.04,
+   "total": 39.5
   }
  },
  "spindle_shaft": {
@@ -127,10 +128,10 @@
   "scale": null,
   "glb_kb": 107,
   "s": {
-   "geometry": 1.11,
+   "geometry": 0.83,
    "routing+plan": 0.05,
-   "drawing": 43.73,
-   "total": 49.8
+   "drawing": 40.37,
+   "total": 45.3
   }
  },
  "sheet_enclosure": {
@@ -163,10 +164,10 @@
   "scale": null,
   "glb_kb": 532,
   "s": {
-   "geometry": 1.7,
+   "geometry": 1.81,
    "routing+plan": 0.04,
-   "drawing": 73.97,
-   "total": 82.9
+   "drawing": 74.16,
+   "total": 84.5
   }
  },
  "heatsink_block": {
@@ -178,11 +179,13 @@
   "flagged_chars": 2,
   "ready_chars": 33,
   "drawing_ready": false,
-  "drawing_checks_failed": [],
+  "drawing_checks_failed": [
+   "all_characteristics_dimensioned"
+  ],
   "drawing_checker": {
-   "ok": true,
+   "ok": false,
    "critical": 0,
-   "major": 0,
+   "major": 6,
    "minor": 2
   },
   "questions": 0,
@@ -196,10 +199,10 @@
   "scale": null,
   "glb_kb": 165,
   "s": {
-   "geometry": 1.38,
-   "routing+plan": 0.04,
-   "drawing": 8.12,
-   "total": 13.6
+   "geometry": 1.55,
+   "routing+plan": 0.2,
+   "drawing": 14.54,
+   "total": 20.3
   }
  },
  "pump_hub": {
@@ -227,20 +230,20 @@
   "scale": null,
   "glb_kb": 127,
   "s": {
-   "geometry": 0.95,
-   "routing+plan": 0.05,
-   "drawing": 18.22,
-   "total": 20.7
+   "geometry": 0.97,
+   "routing+plan": 0.06,
+   "drawing": 18.38,
+   "total": 20.8
   }
  },
  "welded_bracket": {
   "faces": 62,
   "features": 23,
   "ops": 9,
-  "chars": 38,
+  "chars": 36,
   "flagged_ops": 3,
   "flagged_chars": 1,
-  "ready_chars": 37,
+  "ready_chars": 35,
   "drawing_ready": false,
   "drawing_checks_failed": [
    "all_characteristics_dimensioned"
@@ -248,7 +251,7 @@
   "drawing_checker": {
    "ok": false,
    "critical": 0,
-   "major": 5,
+   "major": 7,
    "minor": 1
   },
   "questions": 0,
@@ -261,10 +264,10 @@
   "scale": null,
   "glb_kb": 81,
   "s": {
-   "geometry": 1.14,
+   "geometry": 1.2,
    "routing+plan": 0.04,
-   "drawing": 23.92,
-   "total": 26.8
+   "drawing": 25.18,
+   "total": 28.8
   }
  }
 }

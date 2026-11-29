@@ -3070,7 +3070,7 @@
 <text x="246.185" y="234.700" font-size="3.50" xml:space="preserve">     FROM BEND LINES.</text>
 <text x="246.185" y="240.825" font-size="3.50" xml:space="preserve">7. MATERIAL THICKNESS 1.5</text>
 <text x="246.185" y="249.225" font-size="3.50" xml:space="preserve">8. 37X THROUGH HOLE FIELD CENTRE</text>
-<text x="246.185" y="255.350" font-size="3.50" xml:space="preserve">     POSITION X 150.00 FROM THE X MIN FACE</text>
+<text x="246.185" y="255.350" font-size="3.50" xml:space="preserve">     POSITION X 150.00 FROM THE LEFT END FACE</text>
 <text x="246.185" y="263.750" font-size="3.50" xml:space="preserve">9. 37X THROUGH HOLE FIELD CENTRE</text>
-<text x="246.185" y="269.875" font-size="3.50" xml:space="preserve">     POSITION Y 60.00 FROM THE Y MIN FACE</text>
+<text x="246.185" y="269.875" font-size="3.50" xml:space="preserve">     POSITION Y 60.00 FROM THE FRONT FACE</text>
 </g></svg>

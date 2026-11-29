@@ -73,7 +73,8 @@
   "notes": [
    "Fin roots R2 from a 4 mm ball nose",
    "Keep the device face free of tool marks deeper than Ra 0.8"
-  ]
+  ],
+  "drawing_pdf": null
  },
  "geometry": {
   "source_file": "heatsink_block.step",
@@ -1957,7 +1958,7 @@
    {
     "id": "C009",
     "feature_id": "F001",
-    "description": "F001..F004 4X through hole first of field position X 6.00 from the X min face",
+    "description": "F001..F004 4X through hole first of field position X 6.00 from datum C",
     "nominal": 6.0,
     "plus": 0.1,
     "minus": 0.1,
@@ -1992,13 +1993,13 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "4X through hole pattern, first hole position 6 from the left end face"
+    "label": "4X through hole pattern, first hole position 6 from datum C"
    },
    {
     "id": "C010",
     "feature_id": "F001",
-    "description": "F001..F004 4X through hole first of field position Y 16.00 from the Y min face",
-    "nominal": 16.0,
+    "description": "F001..F004 4X through hole first of field position Y 12.00 from datum B",
+    "nominal": 12.0,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -2032,7 +2033,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "4X through hole pattern, first hole position 16 from the front face"
+    "label": "4X through hole pattern, first hole position 12 from datum B"
    },
    {
     "id": "C011",
@@ -2197,8 +2198,8 @@
    {
     "id": "C015",
     "feature_id": "F005",
-    "description": "F005..F008 4X blind hole first of field position X 25.00 from the X min face",
-    "nominal": 25.0,
+    "description": "F005..F008 4X blind hole first of field position X 13.00 from datum C",
+    "nominal": 13.0,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -2232,13 +2233,13 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "4X blind hole pattern, first hole position 25 from the left end face"
+    "label": "4X blind hole pattern, first hole position 13 from datum C"
    },
    {
     "id": "C016",
     "feature_id": "F005",
-    "description": "F005..F008 4X blind hole first of field position Y 24.00 from the Y min face",
-    "nominal": 24.0,
+    "description": "F005..F008 4X blind hole first of field position Y 20.00 from datum B",
+    "nominal": 20.0,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -2272,7 +2273,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "4X blind hole pattern, first hole position 24 from the front face"
+    "label": "4X blind hole pattern, first hole position 20 from datum B"
    },
    {
     "id": "C017",
@@ -2388,8 +2389,8 @@
    {
     "id": "C020",
     "feature_id": "F009",
-    "description": "F009 pocket position X 52.00 from the X min face",
-    "nominal": 52.0,
+    "description": "F009 pocket position X 40.00 from datum C",
+    "nominal": 40.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -2420,13 +2421,13 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Pocket position 52 from the left end face"
+    "label": "Pocket position 40 from datum C"
    },
    {
     "id": "C021",
     "feature_id": "F009",
-    "description": "F009 pocket position Y 44.00 from the Y min face",
-    "nominal": 44.0,
+    "description": "F009 pocket position Y 40.00 from datum B",
+    "nominal": 40.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -2457,7 +2458,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Pocket position 44 from the front face"
+    "label": "Pocket position 40 from datum B"
    },
    {
     "id": "C022",
@@ -2658,8 +2659,8 @@
    {
     "id": "C026",
     "feature_id": "F010",
-    "description": "F010..F022 13X slot first of field position X 52.00 from the X min face",
-    "nominal": 52.0,
+    "description": "F010..F022 13X slot first of field position X 40.00 from datum C",
+    "nominal": 40.0,
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
@@ -2702,15 +2703,15 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "13X slot pattern, first hole position 52 from the left end face"
+    "label": "13X slot pattern, first hole position 40 from datum C"
    },
    {
     "id": "C027",
     "feature_id": "F010",
-    "description": "F010..F022 13X slot first of field position Y 8.00 from the Y min face",
-    "nominal": 8.0,
-    "plus": 0.15,
-    "minus": 0.15,
+    "description": "F010..F022 13X slot first of field position Y 4.00 from datum B",
+    "nominal": 4.0,
+    "plus": 0.1,
+    "minus": 0.1,
     "unit": "mm",
     "gauge": "caliper",
     "sampling": {
@@ -2725,7 +2726,7 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.3
+      "band": 0.2
      }
     },
     "feature_ids": [
@@ -2751,7 +2752,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "13X slot pattern, first hole position 8 from the front face"
+    "label": "13X slot pattern, first hole position 4 from datum B"
    },
    {
     "id": "C028",
@@ -3140,73 +3141,79 @@
     "characteristic_id": "C022",
     "view": "top",
     "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 THK",
-    "balloon": 14
+    "balloon": 11
    },
    {
     "characteristic_id": "C023",
     "view": "top",
     "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 THK",
-    "balloon": 13
+    "balloon": 10
    },
    {
     "characteristic_id": "C024",
     "view": "top",
     "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 THK",
-    "balloon": 15
+    "balloon": 13
    },
    {
     "characteristic_id": "C025",
     "view": "top",
     "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 THK",
-    "balloon": 16
+    "balloon": 14
+   },
+   {
+    "characteristic_id": "C027",
+    "view": "top",
+    "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 THK",
+    "balloon": 12
    },
    {
     "characteristic_id": "C035",
     "view": "top",
     "text": "13X 80 X 4 SLOT \u21a732 R2 ON 6 \u00b10.05 PITCH 14X FIN 2 THK",
-    "balloon": 17
+    "balloon": 15
    },
    {
     "characteristic_id": "C006",
     "view": "top",
     "text": "4X \u00d83.4 THRU",
-    "balloon": 18
+    "balloon": 16
    },
    {
     "characteristic_id": "C029",
     "view": "right",
     "text": "2",
-    "balloon": 21
+    "balloon": 19
    },
    {
     "characteristic_id": "C028",
     "view": "right",
     "text": "32",
-    "balloon": 22
+    "balloon": 20
    },
    {
     "characteristic_id": "C031",
     "view": "right",
     "text": "2",
-    "balloon": 19
+    "balloon": 17
    },
    {
     "characteristic_id": "C030",
     "view": "right",
     "text": "31.5",
-    "balloon": 20
+    "balloon": 18
    },
    {
     "characteristic_id": "C009",
     "view": "top",
     "text": "6",
-    "balloon": 6
+    "balloon": 5
    },
    {
-    "characteristic_id": "C026",
+    "characteristic_id": null,
     "view": "top",
     "text": "52",
-    "balloon": 5
+    "balloon": null
    },
    {
     "characteristic_id": null,
@@ -3227,16 +3234,16 @@
     "balloon": null
    },
    {
-    "characteristic_id": "C027",
+    "characteristic_id": null,
     "view": "top",
     "text": "8",
-    "balloon": 11
+    "balloon": null
    },
    {
-    "characteristic_id": "C010",
+    "characteristic_id": null,
     "view": "top",
     "text": "16",
-    "balloon": 8
+    "balloon": null
    },
    {
     "characteristic_id": null,
@@ -3260,43 +3267,43 @@
     "characteristic_id": "C011",
     "view": "bottom",
     "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76",
-    "balloon": 30
+    "balloon": 24
    },
    {
     "characteristic_id": "C012",
     "view": "bottom",
     "text": "4X M3X0.5-6H \u21a74.5 \u00d82.5 \u21a76",
-    "balloon": 31
+    "balloon": 25
    },
    {
     "characteristic_id": "C017",
     "view": "bottom",
     "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
-    "balloon": 33
+    "balloon": 27
    },
    {
     "characteristic_id": "C018",
     "view": "bottom",
     "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
-    "balloon": 32
+    "balloon": 26
    },
    {
     "characteristic_id": "C019",
     "view": "bottom",
     "text": "42 X 30 POCKET \u21a70.5 +0.05/0 R3",
-    "balloon": 34
+    "balloon": 28
    },
    {
-    "characteristic_id": "C015",
+    "characteristic_id": null,
     "view": "bottom",
     "text": "25",
-    "balloon": 29
+    "balloon": null
    },
    {
-    "characteristic_id": "C020",
+    "characteristic_id": null,
     "view": "bottom",
     "text": "52",
-    "balloon": 27
+    "balloon": null
    },
    {
     "characteristic_id": null,
@@ -3311,16 +3318,16 @@
     "balloon": null
    },
    {
-    "characteristic_id": "C016",
+    "characteristic_id": null,
     "view": "bottom",
     "text": "24",
-    "balloon": 24
+    "balloon": null
    },
    {
-    "characteristic_id": "C021",
+    "characteristic_id": null,
     "view": "bottom",
     "text": "44",
-    "balloon": 28
+    "balloon": null
    },
    {
     "characteristic_id": null,
@@ -3338,19 +3345,19 @@
     "characteristic_id": "C032",
     "view": "right",
     "text": "2X 0.5 X 45\u00b0",
-    "balloon": 23
+    "balloon": 21
    },
    {
     "characteristic_id": "C033",
     "view": "notes",
     "text": "4X FILLET R6",
-    "balloon": 35
+    "balloon": 29
    },
    {
     "characteristic_id": "C001",
     "view": "top",
     "text": "104",
-    "balloon": 7
+    "balloon": 6
    },
    {
     "characteristic_id": "C002",
@@ -3368,31 +3375,31 @@
     "characteristic_id": "C005",
     "view": "top",
     "text": "80",
-    "balloon": 12
+    "balloon": 9
    },
    {
     "characteristic_id": "C007",
     "view": "top",
     "text": "92",
-    "balloon": 9
+    "balloon": 7
    },
    {
     "characteristic_id": "C008",
     "view": "top",
     "text": "56",
-    "balloon": 10
+    "balloon": 8
    },
    {
     "characteristic_id": "C013",
     "view": "bottom",
     "text": "54 \u00b10.1",
-    "balloon": 25
+    "balloon": 22
    },
    {
     "characteristic_id": "C014",
     "view": "bottom",
     "text": "40",
-    "balloon": 26
+    "balloon": 23
    },
    {
     "characteristic_id": "C034",
@@ -3405,13 +3412,49 @@
     "view": "front",
     "text": "\u221a Ra 0.8",
     "balloon": null
+   },
+   {
+    "characteristic_id": "C010",
+    "view": "notes",
+    "text": "4X THROUGH HOLE FIRST OF FIELD POSITION Y 12.00 FROM DATUM B",
+    "balloon": 30
+   },
+   {
+    "characteristic_id": "C015",
+    "view": "notes",
+    "text": "4X BLIND HOLE FIRST OF FIELD POSITION X 13.00 FROM DATUM C",
+    "balloon": 31
+   },
+   {
+    "characteristic_id": "C016",
+    "view": "notes",
+    "text": "4X BLIND HOLE FIRST OF FIELD POSITION Y 20.00 FROM DATUM B",
+    "balloon": 32
+   },
+   {
+    "characteristic_id": "C020",
+    "view": "notes",
+    "text": "POCKET POSITION X 40.00 FROM DATUM C",
+    "balloon": 33
+   },
+   {
+    "characteristic_id": "C021",
+    "view": "notes",
+    "text": "POCKET POSITION Y 40.00 FROM DATUM B",
+    "balloon": 34
+   },
+   {
+    "characteristic_id": "C026",
+    "view": "notes",
+    "text": "13X SLOT FIRST OF FIELD POSITION X 40.00 FROM DATUM C",
+    "balloon": 35
    }
   ],
   "svg_path": "out/heatsink_block/drawing.svg",
   "pdf_path": "out/heatsink_block/drawing.pdf",
   "dxf_path": "out/heatsink_block/drawing.dxf",
   "checks": {
-   "all_characteristics_dimensioned": true,
+   "all_characteristics_dimensioned": false,
    "no_overlaps": true,
    "fits_sheet": true,
    "views_present": true,
@@ -3419,10 +3462,16 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 0.88,
+   "score": 0.61,
    "ready": false,
    "reasons": [
-    "C035 and C025 measure the same value with different tolerances"
+    "C035 and C025 measure the same value with different tolerances",
+    "C010 'F001..F004 4X through hole first of field position Y 12.00 from datum B' (12 mm) matches no dimension on the drawing; shown as a note",
+    "C015 'F005..F008 4X blind hole first of field position X 13.00 from datum C' (13 mm) matches no dimension on the drawing; shown as a note",
+    "C016 'F005..F008 4X blind hole first of field position Y 20.00 from datum B' (20 mm) matches no dimension on the drawing; shown as a note",
+    "C020 'F009 pocket position X 40.00 from datum C' (40 mm) matches no dimension on the drawing; shown as a note",
+    "C021 'F009 pocket position Y 40.00 from datum B' (40 mm) matches no dimension on the drawing; shown as a note",
+    "C026 'F010..F022 13X slot first of field position X 40.00 from datum C' (40 mm) matches no dimension on the drawing; shown as a note"
    ],
    "estimates": {
     "scale": 1.0,
@@ -3436,9 +3485,9 @@
  "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
-  "ok": true,
+  "ok": false,
   "critical": 0,
-  "major": 0,
+  "major": 6,
   "minor": 2
  }
 }

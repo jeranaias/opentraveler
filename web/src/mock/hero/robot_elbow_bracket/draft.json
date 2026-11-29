@@ -83,7 +83,8 @@
   "notes": [
    "Break all sharp edges 0.2 max",
    "Pocket corner radius R6, 10 mm end mill"
-  ]
+  ],
+  "drawing_pdf": null
  },
  "geometry": {
   "source_file": "robot_elbow_bracket.step",
@@ -1864,7 +1865,7 @@
    {
     "id": "C005",
     "feature_id": "F001",
-    "description": "F001 through hole position Y 36.00 from the Y min face",
+    "description": "F001 through hole position Y 36.00 from the front face",
     "nominal": 36.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -2132,7 +2133,7 @@
    {
     "id": "C012",
     "feature_id": "F006",
-    "description": "F006 counterbore position X 36.00 from the X min face",
+    "description": "F006 counterbore position X 36.00 from the left end face",
     "nominal": 36.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -2169,7 +2170,7 @@
    {
     "id": "C013",
     "feature_id": "F006",
-    "description": "F006 counterbore position Y 36.00 from the Y min face",
+    "description": "F006 counterbore position Y 36.00 from the front face",
     "nominal": 36.0,
     "plus": 0.25,
     "minus": 0.25,

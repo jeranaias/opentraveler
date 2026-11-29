@@ -75,7 +75,8 @@
    "Datum B = motor seat face",
    "Motor seat parallel to tube axis within 0.1",
    "Break all other sharp edges 0.2 max"
-  ]
+  ],
+  "drawing_pdf": null
  },
  "geometry": {
   "source_file": "quad_motor_mount.step",
@@ -1521,8 +1522,8 @@
    {
     "id": "C007",
     "feature_id": "F001",
-    "description": "F001 through hole position Y 16.00 from the Y min face",
-    "nominal": 16.0,
+    "description": "F001 through hole position Y 11.00 from datum D",
+    "nominal": 11.0,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -1553,13 +1554,13 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 16 from the front face"
+    "label": "Through hole position 11 from datum D"
    },
    {
     "id": "C008",
     "feature_id": "F001",
-    "description": "F001 through hole position Z 18.50 from the Z min face",
-    "nominal": 18.5,
+    "description": "F001 through hole position Z 13.50 below datum B",
+    "nominal": 13.5,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -1590,7 +1591,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 18.5 from the bottom face"
+    "label": "Through hole position 13.5 below datum B"
    },
    {
     "id": "C009",
@@ -1785,8 +1786,8 @@
    {
     "id": "C014",
     "feature_id": "F005",
-    "description": "F005 through hole position Y 16.00 from the Y min face",
-    "nominal": 16.0,
+    "description": "F005 through hole position Y 11.00 from datum D",
+    "nominal": 11.0,
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
@@ -1817,7 +1818,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Through hole position 16 from the front face"
+    "label": "Through hole position 11 from datum D"
    },
    {
     "id": "C015",
@@ -1936,10 +1937,10 @@
    {
     "id": "C018",
     "feature_id": "F008",
-    "description": "F007..F008 2X through hole first of field position Z 6.00 from the Z min face",
-    "nominal": 6.0,
-    "plus": 0.1,
-    "minus": 0.1,
+    "description": "F007..F008 2X through hole first of field position Z 26.00 below datum B",
+    "nominal": 26.0,
+    "plus": 0.15,
+    "minus": 0.15,
     "unit": "mm",
     "gauge": "caliper",
     "sampling": {
@@ -1954,7 +1955,7 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.2
+      "band": 0.3
      }
     },
     "feature_ids": [
@@ -1969,7 +1970,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "2X through hole pattern, first hole position 6 from the bottom face"
+    "label": "2X through hole pattern, first hole position 26 below datum B"
    },
    {
     "id": "C019",
@@ -2164,10 +2165,10 @@
    {
     "id": "C024",
     "feature_id": "F010",
-    "description": "F009..F010 2X counterbore first of field position Z 6.00 from the Z min face",
-    "nominal": 6.0,
-    "plus": 0.1,
-    "minus": 0.1,
+    "description": "F009..F010 2X counterbore first of field position Z 26.00 below datum B",
+    "nominal": 26.0,
+    "plus": 0.15,
+    "minus": 0.15,
     "unit": "mm",
     "gauge": "caliper",
     "sampling": {
@@ -2182,7 +2183,7 @@
      "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.2
+      "band": 0.3
      }
     },
     "feature_ids": [
@@ -2197,7 +2198,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "2X counterbore pattern, first hole position 6 from the bottom face"
+    "label": "2X counterbore pattern, first hole position 26 below datum B"
    },
    {
     "id": "C025",
@@ -2716,13 +2717,13 @@
     "characteristic_id": "C001",
     "view": "top",
     "text": "57.5",
-    "balloon": 16
+    "balloon": 14
    },
    {
     "characteristic_id": "C002",
     "view": "top",
     "text": "32",
-    "balloon": 19
+    "balloon": 17
    },
    {
     "characteristic_id": "C003",
@@ -2734,13 +2735,7 @@
     "characteristic_id": "C006",
     "view": "right",
     "text": "\u00d816 H8 (+0.027/0) THRU   \u2502 A \u2502",
-    "balloon": 27
-   },
-   {
-    "characteristic_id": "C007",
-    "view": "right",
-    "text": "\u00d816 H8 (+0.027/0) THRU   \u2502 A \u2502",
-    "balloon": 28
+    "balloon": 23
    },
    {
     "characteristic_id": null,
@@ -2749,34 +2744,34 @@
     "balloon": null
    },
    {
-    "characteristic_id": "C008",
+    "characteristic_id": null,
     "view": "right",
     "text": "18.5",
-    "balloon": 25
+    "balloon": null
    },
    {
     "characteristic_id": "C009",
     "view": "top",
     "text": "2X \u00d83.2 THRU ON \u00d816 \u00b10.05 PCD",
-    "balloon": 22
+    "balloon": 19
    },
    {
     "characteristic_id": "C031",
     "view": "top",
     "text": "2X \u00d83.2 THRU ON \u00d816 \u00b10.05 PCD",
-    "balloon": 23
+    "balloon": 20
    },
    {
     "characteristic_id": "C032",
     "view": "top",
     "text": "2X \u00d83.2 THRU ON \u00d819 \u00b10.05 PCD",
-    "balloon": 21
+    "balloon": 18
    },
    {
     "characteristic_id": "C012",
     "view": "top",
     "text": "\u00d88 THRU",
-    "balloon": 24
+    "balloon": 21
    },
    {
     "characteristic_id": "C026",
@@ -2794,7 +2789,7 @@
     "characteristic_id": "C013",
     "view": "top",
     "text": "41.5",
-    "balloon": 17
+    "balloon": 15
    },
    {
     "characteristic_id": null,
@@ -2803,40 +2798,34 @@
     "balloon": null
    },
    {
-    "characteristic_id": "C014",
+    "characteristic_id": null,
     "view": "top",
     "text": "16",
-    "balloon": 20
+    "balloon": null
    },
    {
     "characteristic_id": "C015",
     "view": "front",
     "text": "2X M3X0.5-6H THRU",
-    "balloon": 11
+    "balloon": 10
    },
    {
     "characteristic_id": "C019",
     "view": "front",
     "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a73.2",
-    "balloon": 12
+    "balloon": 11
    },
    {
     "characteristic_id": "C020",
     "view": "front",
     "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a73.2",
-    "balloon": 13
+    "balloon": 12
    },
    {
     "characteristic_id": "C021",
     "view": "front",
     "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a73.2",
-    "balloon": 15
-   },
-   {
-    "characteristic_id": "C024",
-    "view": "front",
-    "text": "2X \u00d83.4 THRU \u2334 \u00d86 \u21a73.2",
-    "balloon": 14
+    "balloon": 13
    },
    {
     "characteristic_id": "C017",
@@ -2857,34 +2846,34 @@
     "balloon": null
    },
    {
-    "characteristic_id": "C018",
+    "characteristic_id": null,
     "view": "front",
     "text": "6",
-    "balloon": 9
+    "balloon": null
    },
    {
     "characteristic_id": "C027",
     "view": "notes",
     "text": "ALL CHAMFERS SHOWN 0.5 X 45\u00b0 UNLESS OTHERWISE SPECIFIED",
-    "balloon": 29
+    "balloon": 24
    },
    {
     "characteristic_id": "C028",
     "view": "notes",
     "text": "2X FILLET R1.5",
-    "balloon": 30
+    "balloon": 25
    },
    {
     "characteristic_id": "C029",
     "view": "notes",
     "text": "2X FILLET R2",
-    "balloon": 31
+    "balloon": 26
    },
    {
     "characteristic_id": "C030",
     "view": "notes",
     "text": "2X FILLET R4",
-    "balloon": 32
+    "balloon": 27
    },
    {
     "characteristic_id": "C004",
@@ -2896,7 +2885,7 @@
     "characteristic_id": "C005",
     "view": "top",
     "text": "22",
-    "balloon": 18
+    "balloon": 16
    },
    {
     "characteristic_id": "C016",
@@ -2914,24 +2903,54 @@
     "characteristic_id": "C034",
     "view": "right",
     "text": "1.5 +0.1/0",
-    "balloon": 26
+    "balloon": 22
    },
    {
     "characteristic_id": "C033",
     "view": "front",
     "text": "\u2502 \u23e5 \u2502 0.05 \u2502   \u2502 B \u2502",
-    "balloon": 10
+    "balloon": 9
+   },
+   {
+    "characteristic_id": "C007",
+    "view": "notes",
+    "text": "2X THROUGH HOLE POSITION Y 11.00 FROM DATUM D",
+    "balloon": 28
+   },
+   {
+    "characteristic_id": "C014",
+    "view": "notes",
+    "text": "2X THROUGH HOLE POSITION Y 11.00 FROM DATUM D",
+    "balloon": 29
+   },
+   {
+    "characteristic_id": "C008",
+    "view": "notes",
+    "text": "THROUGH HOLE POSITION Z 13.50 BELOW DATUM B",
+    "balloon": 30
    },
    {
     "characteristic_id": "C010",
     "view": "notes",
     "text": "2X THROUGH HOLE ON PCD 16 FIRST HOLE AT 45 \u00b10.5\u00b0 DEG FROM THE X AXIS, 2X 180 DEG APART",
-    "balloon": 33
+    "balloon": 31
    },
    {
     "characteristic_id": "C011",
     "view": "notes",
     "text": "2X THROUGH HOLE ON PCD 19 FIRST HOLE AT 135 \u00b10.5\u00b0 DEG FROM THE X AXIS, 2X 180 DEG APART",
+    "balloon": 32
+   },
+   {
+    "characteristic_id": "C018",
+    "view": "notes",
+    "text": "2X THROUGH HOLE FIRST OF FIELD POSITION Z 26.00 BELOW DATUM B",
+    "balloon": 33
+   },
+   {
+    "characteristic_id": "C024",
+    "view": "notes",
+    "text": "2X COUNTERBORE FIRST OF FIELD POSITION Z 26.00 BELOW DATUM B",
     "balloon": 34
    },
    {
@@ -2953,16 +2972,20 @@
    "geometry_matches_features": false
   },
   "confidence": {
-   "score": 0.19,
+   "score": 0.11,
    "ready": false,
    "reasons": [
-    "C007 and C006 measure the same value with different tolerances",
     "C035 'Motor seat parallelism 0.1 to datum A (tube axis)': a parallel tolerance needs a datum reference; shown as a note",
     "F001: hole \u00d816 not found in the right view geometry",
     "F009: hole is hidden in the front view; dimensioned to hidden lines",
     "F010: hole is hidden in the front view; dimensioned to hidden lines",
+    "C007 'F001 through hole position Y 11.00 from datum D' (11 mm) matches no dimension on the drawing; shown as a note",
+    "C008 'F001 through hole position Z 13.50 below datum B' (13.5 mm) matches no dimension on the drawing; shown as a note",
     "C010 'F002..F006 2X through hole on PCD 16 first hole at 45 deg from the X axis, 2X 180 deg apart' (45 deg) matches no dimension on the drawing; shown as a note",
     "C011 'F003..F004 2X through hole on PCD 19 first hole at 135 deg from the X axis, 2X 180 deg apart' (135 deg) matches no dimension on the drawing; shown as a note",
+    "C014 'F005 through hole position Y 11.00 from datum D' (11 mm) matches no dimension on the drawing; shown as a note",
+    "C018 'F007..F008 2X through hole first of field position Z 26.00 below datum B' (26 mm) matches no dimension on the drawing; shown as a note",
+    "C024 'F009..F010 2X counterbore first of field position Z 26.00 below datum B' (26 mm) matches no dimension on the drawing; shown as a note",
     "D13: '(43.4)' has more than 2 decimals; not a design value (construction point or bounding box)",
     "text '135\u00b0' is crossed by a line (cl:top)",
     "text '135\u00b0' is crossed by the top view",
@@ -2984,7 +3007,7 @@
  "drawing_checker": {
   "ok": false,
   "critical": 0,
-  "major": 11,
+  "major": 14,
   "minor": 2
  }
 }

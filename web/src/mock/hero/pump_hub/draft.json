@@ -104,7 +104,8 @@
    "Datum A = 25 H7 bore",
    "Datum B = flange face, spigot side",
    "Groove surface finish Ra 0.8 for static face seal"
-  ]
+  ],
+  "drawing_pdf": null
  },
  "geometry": {
   "source_file": "pump_hub.step",

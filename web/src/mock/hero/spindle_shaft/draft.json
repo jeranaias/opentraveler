@@ -84,7 +84,8 @@
    "Datums A and B = front and rear journals",
    "Datum C = front end face",
    "Thread undercut per DIN 76; grinding reliefs per DIN 509 form F"
-  ]
+  ],
+  "drawing_pdf": null
  },
  "geometry": {
   "source_file": "spindle_shaft.step",
@@ -1456,7 +1457,7 @@
    {
     "id": "C010",
     "feature_id": "F003",
-    "description": "F003 flat position Z 75.00 from the Z min face",
+    "description": "F003 flat position Z 75.00 from the left end face",
     "nominal": 75.0,
     "plus": 0.25,
     "minus": 0.25,
@@ -1488,7 +1489,7 @@
     "basic": [],
     "requirement": null,
     "pattern": null,
-    "label": "Flat position 75 from datum C"
+    "label": "Flat position 75 from the left end face"
    },
    {
     "id": "C011",
