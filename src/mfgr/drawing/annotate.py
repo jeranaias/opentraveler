@@ -1679,9 +1679,15 @@ def bind(anns: list[Ann], chars: list, features=None) -> tuple[list, list[str]]:
             continue
         am = AXIS_RE.search(c.description)
         pitch = "pitch" in dl and "thread" not in dl
+        # a location ('position Y 4 from datum B') is a location dimension, never a size in a
+        # callout that happens to read the same number (a 4 wide slot)
+        locn = bool(re.search(r"\bposition [xyz] [\d.]+ (?:from|below|above)\b", dl))
+        loc_vals = {id(v) for a in anns if a.kind in ("linear", "ordinate") for v in a.values()}
 
         def ok(v: Val) -> bool:
             if v.unit != unit or abs(v.nominal - c.nominal) > 0.005:
+                return False
+            if locn and id(v) not in loc_vals:
                 return False
             if am and v.waxis and v.waxis != am.group(1):
                 return False  # an X position is not a Y position of the same value
