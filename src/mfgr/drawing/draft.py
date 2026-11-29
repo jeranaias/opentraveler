@@ -330,6 +330,10 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     iso_s, reg = None, None
     # the pictorial is a reference: half the sheet scale leaves the space to the notes
     # (full scale only on a sheet that would otherwise be mostly empty)
+    # a sheet already reduced (1:2 and below) draws its pictorial at the sheet scale: halved
+    # again it is a thumbnail. Largest scale that finds a region first.
+    if s < 1.0 and iso_max == 0.5:
+        iso_max = 1.0
     for cand in [c for c in SCALES if c <= s * iso_max + 1e-9]:
         for rg in regions:
             # clear of removed sections and details already placed

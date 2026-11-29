@@ -613,10 +613,15 @@ class Gdt:
         """A datum feature symbol for every DRF letter a placed frame refers to and the
         sheet does not show yet; one that cannot be placed is said, never dropped."""
         shown = {p.letter for a in self.b.anns for ln in a.lines for p in ln if isinstance(p, DatumBox)}
+        # a datum the plan locates from ('position Y 12 from datum B') is on the print too:
+        # the inspector needs the face the dimension starts at
+        cited = {m.upper() for c in self.all_chars
+                 for m in re.findall(r"\b(?:from|below|above) datum ([A-Z])\b", c.description, re.I)}
         for d in self.datums:
             if d.letter in shown:
                 continue
-            if d.letter not in self.referenced and not (d.source != "draft" and d.letter in self.from_print):
+            if d.letter not in self.referenced and d.letter not in cited and \
+                    not (d.source != "draft" and d.letter in self.from_print):
                 continue
             box = DatumBox(0.0, unit="gdt", letter=d.letter)
             done = False

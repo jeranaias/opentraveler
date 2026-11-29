@@ -419,7 +419,7 @@ class Layout:
                 mine = own_lines(r * rf)
                 for tf in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8):
                     tm = math.radians(a0 + (a1 - a0) * tf)
-                    for off in (3.0, -3.5, 4.5, -5.0, 2.2, -2.6):
+                    for off in (3.0, -3.5, 4.5, -5.0):
                         px, py = c0[0] + (ra + off) * math.cos(tm), c0[1] + (ra + off) * math.sin(tm)
                         t = Text(px, py - TS / 2, s, TS, layer=DIMS, anchor="middle", owner=own)
                         tb = rect_inflate(t.bbox(), 0.5)
