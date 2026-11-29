@@ -129,6 +129,7 @@ sheet scores worse with it on. Every part is a default today:
 | `datums` | `choose.DEFAULT_V2` | Datum symbols only from `plan.datums` |
 | `order` | `choose.DEFAULT_V2` | Placement order: rows reserve balloon slots, angles after rows, balloons last |
 | `lift` | `choose.DEFAULT_V2` | A labelled section end view that meets the title block lifts on its own |
+| `origin` | `choose.DEFAULT_V2` | An X ordinate set's zero sits on the datum feature its basic rows cite, when a plan row locates that datum from the old face |
 | `ordtext` | `flags.DEFAULT_ON` | Unidirectional ordinate text, two tiers when crowded |
 | `weldcount` | `flags.DEFAULT_ON` | A weld symbol shared by several joints carries `nX` in its tail |
 | `weldsec` | `flags.DEFAULT_ON` | Weldment section through the largest bore, each member hatched its own way |
@@ -327,7 +328,7 @@ These further items came out of the last review rounds:
 | # | Item | Entry files | Accepted when | Diff. |
 |---|---|---|---|---|
 | 17 | **Far-side or auxiliary view.** The views built are front, top and right. A feature seen only as hidden lines (the enclosure cutout, today called out with FAR SIDE) or on an inclined face (today a note saying an auxiliary view is wanted) gets a built rear, left or auxiliary view. | `drawing/draft.py` (view set), `drawing/views.py` (`frame_for`, `project_view`), `drawing/annotate.py` (`_far_side`), `drawing/choose.py` | The enclosure cutout is dimensioned in a view where it is visible; no hero sheet worse | H |
-| 18 | **Gearbox ordinates from the datum reference frame.** The hole ordinates are basic but run from the left face, not from datums B and C. | `drawing/gdt.py` (`_from_datum`, ordinates) | Basic ordinates originate at the datums the frame cites; gearbox no worse | M |
+| 18 | **Gearbox ordinates from the datum reference frame.** The hole ordinates are basic but run from the left face, not from datums B and C. `origin` moves an ordinate set's zero onto a cited datum only when a plan row locates that datum from the old face, which the gearbox plan does not have. | `drawing/gdt.py` (`_from_datum`, the `origin` move) | Basic ordinates originate at the datums the frame cites; gearbox no worse | M |
 | 19 | **Quad view share (LAY-12).** The principal views span 5% of the drawing area. | `drawing/choose.py` | Quad LAY-12 gone; no other sheet worse | M |
 | 20 | **Invariants I10 and I7 through stock size**, from the plan side | `drawing/invariants.py`, `inspection/plan.py` | One passing and one failing test each | M |
 
