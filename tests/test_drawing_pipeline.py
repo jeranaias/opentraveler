@@ -50,12 +50,8 @@ def assert_golden(name: str, plan, dwg) -> None:
     new = sorted({key(x) for x in got["dimensions"]} - {key(x) for x in want["dimensions"]})
     rows = [f"{c['id']}: {c['description']}" for c in want["characteristics"] if c not in got["characteristics"]]
     rows += [f"now {c['id']}: {c['description']}" for c in got["characteristics"] if c not in want["characteristics"]]
-    msg = (f"{name} is published as checked (docs/status/drawings.json) but its sheet now says something else.
-"
-           f"rows changed: {rows[:10]}
-dimensions gone: {gone[:10]}
-dimensions new: {new[:10]}
-"
+    msg = (f"{name} is published as checked (docs/status/drawings.json) but its sheet now says something else.\n"
+           f"rows changed: {rows[:10]}\ndimensions gone: {gone[:10]}\ndimensions new: {new[:10]}\n"
            "If the change is intended and the checker has re-reviewed the sheet, refresh "
            f"tests/golden/drawing/{name}.json from the drawing matrix (scripts/scoreboard.py golden).")
     assert got == want, msg
