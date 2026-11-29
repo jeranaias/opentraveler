@@ -13,6 +13,7 @@ every line that contains "│" (layout.Layout.frame_text).
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 
@@ -22,6 +23,8 @@ from mfgr.model import FeatureKind
 
 from .annotate import DIA, Ann, Builder, Val, _vec, fit_of
 from .fmt import num
+
+log = logging.getLogger(__name__)
 
 SYM = {"total runout": "⌰", "runout": "↗", "flatness": "⏥", "perpendicular": "⟂", "parallel": "∥",
        "position": "⌖", "profile": "⌓"}
@@ -240,8 +243,10 @@ class Gdt:
             b0, b1 = sorted((lo[j] * f.xdir[j], hi[j] * f.xdir[j]))
             body = [(max(a, b0), min(c, b1)) for a, c in merged if min(c, b1) - max(a, b0) > 1.0]
             merged = body or merged
-        except Exception:
-            pass
+        except (ImportError, ValueError, IndexError, TypeError, AttributeError) as exc:
+            # the point goes on the face's longest run instead of the body's part of it
+            log.warning("face point in the front view: body extent not found (%s: %s); the whole face is used",
+                        type(exc).__name__, exc)
         merged.sort(key=lambda iv: -(iv[1] - iv[0]))
         a, c = merged[min(rank, len(merged) - 1)]
         return (a + frac * (c - a), y)

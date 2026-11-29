@@ -224,6 +224,11 @@ def analyze_in_process(step_path: str, out_dir: str, write_glb: bool = True) -> 
     warnings: list[str] = []
     if loaded.pmi_error:
         warnings.append(f"PMI could not be read ({loaded.pmi_error}); tolerances are defaults")
+    if loaded.pmi_issues:
+        n = len(loaded.pmi_issues)
+        more = f"; and {n - 3} more" if n > 3 else ""
+        warnings.append(f"PMI partly read: {n} value{'s' if n > 1 else ''} could not be read "
+                        f"({'; '.join(loaded.pmi_issues[:3])}{more}); check those tolerances against the print")
     lo, hi = bbox(shape)
     if mesh_only_share(shape) > 0.5:
         return _mesh_only(step_path, out_dir, shape, lo, hi, n_solids, warnings, write_glb)

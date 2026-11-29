@@ -31,6 +31,7 @@ dict ``ensure_shop`` returned).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import socket
 import sqlite3
@@ -45,6 +46,8 @@ from pydantic import BaseModel
 
 from mfgr.carbon.base import CarbonBackend
 from mfgr.model import Draft, ReleaseResult, ShopConfig, approval_problems
+
+log = logging.getLogger(__name__)
 
 STEPS: tuple[str, ...] = (
     "ensure_shop",
@@ -178,8 +181,8 @@ class ReleaseQueue:
         if c is not None:
             try:
                 c.close()
-            except sqlite3.Error:
-                pass
+            except sqlite3.Error as exc:  # a broken connection: dropped either way
+                log.warning("release queue %s: connection close failed: %s", getattr(self, "path", "?"), exc)
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -506,15 +509,15 @@ def _run(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worker_id
         calls = sum(s["calls"] for s in queue.steps(release_id))
         try:
             queue.fail(release_id, worker_id, error)
-        except LeaseLost:
-            pass
+        except LeaseLost:  # another worker holds it now and records its own outcome
+            log.info("release %s: lease lost before recording the failure (%s)", release_id, error)
         return ReleaseResult(draft_id=draft.id, ok=False, calls=calls, error=error)
     except BaseException:
         # killed / interrupted: leave it resumable at once
         try:
             queue.abandon(release_id, worker_id)
-        except Exception:
-            pass
+        except (sqlite3.Error, LeaseLost) as exc:  # the lease runs out and another worker resumes it
+            log.warning("release %s: not marked abandoned on interrupt (%s: %s)", release_id, type(exc).__name__, exc)
         raise
     queue.finish(release_id, worker_id, result)
     return result

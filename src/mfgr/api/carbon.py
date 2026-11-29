@@ -18,6 +18,7 @@ so the demo always runs end to end.
 from __future__ import annotations
 
 import importlib
+import logging
 import os
 import re
 import uuid
@@ -28,6 +29,8 @@ from urllib.parse import urlsplit, urlunsplit
 from mfgr.carbon.base import CarbonBackend
 from mfgr.model import (Characteristic, Draft, Operation, PartInput, ReleaseResult, ShopConfig,
                          approval_problems)
+
+log = logging.getLogger(__name__)
 
 BACKENDS = ("mock", "db", "http")
 
@@ -141,8 +144,8 @@ def make_backend(cfg: CarbonConfig) -> CarbonBackend:
         factory = getattr(pkg, "get_backend", None)
         if callable(factory):
             return factory(cfg.backend, api_url=cfg.api_url, api_key=cfg.api_key, db_url=cfg.db_url)
-    except ImportError:
-        pass
+    except ImportError as exc:
+        log.info("mfgr.carbon not importable (%s): using the built-in backends", exc)
     for mod_name, cls_name in _CANDIDATES[cfg.backend]:
         try:
             cls = getattr(importlib.import_module(mod_name), cls_name, None)

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import os
 import re
 from typing import Any
@@ -29,6 +30,8 @@ from fastapi.responses import Response
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
 from mfgr.api.store import NotFound, now
+
+log = logging.getLogger(__name__)
 
 #: audit action written when a release request is refused before a job exists
 REFUSED_ACTION = "release_refused"
@@ -368,8 +371,8 @@ def _close(backend) -> None:
     if callable(fn):
         try:
             fn()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001 - closing after a read-only test never fails it
+            log.warning("Carbon backend close failed: %s: %s", type(exc).__name__, exc)
 
 
 def run_connection_test(svc) -> dict:

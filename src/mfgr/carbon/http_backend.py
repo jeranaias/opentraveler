@@ -747,7 +747,7 @@ class HttpBackend(CarbonBackend):
             return None
         try:
             return max(0.0, float(raw))
-        except ValueError:
+        except ValueError:  # silent-ok: not delta-seconds; the HTTP-date form is parsed next
             pass
         try:
             return max(0.0, parsedate_to_datetime(raw).timestamp() - time.time())
@@ -824,7 +824,7 @@ class HttpBackend(CarbonBackend):
         category = None
         try:
             body = resp.json()
-        except ValueError:
+        except ValueError:  # silent-ok: a non-JSON body; its text (above) is the message
             pass
         if isinstance(body, dict):
             message = str(body.get("message") or body.get("error") or message)

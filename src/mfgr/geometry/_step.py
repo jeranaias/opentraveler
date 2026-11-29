@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 
@@ -12,6 +13,21 @@ from OCP.TopoDS import TopoDS_Compound
 from OCP.BRep import BRep_Builder
 
 from ._occ import face_list, sub_shapes
+
+log = logging.getLogger(__name__)
+
+try:  # an OCCT exception crossing the binding (Standard_Failure), when OCP exposes it
+    from OCP.Standard import Standard_Failure as _OcctFailure
+
+    if not (isinstance(_OcctFailure, type) and issubclass(_OcctFailure, BaseException)):
+        raise ImportError
+except ImportError:
+    _OcctFailure = RuntimeError
+
+#: what a call into the OCCT bindings raises when one value cannot be read: a missing or
+#: changed binding (AttributeError, TypeError), a value that is no number (ValueError),
+#: or an OCCT exception (Standard_Failure; pybind11 maps an unknown C++ one to RuntimeError)
+OCC_ERRORS: tuple[type[BaseException], ...] = (AttributeError, TypeError, ValueError, RuntimeError, _OcctFailure)
 
 
 def _label_sequence():
@@ -47,6 +63,9 @@ class LoadedStep:
     shape: object
     pmi: list[PmiItem]
     pmi_error: str | None = None
+    #: PMI values that could not be read (the item is kept without them): each one a
+    #: tolerance or datum the drafted plan may get wrong, so the geometry warns
+    pmi_issues: list[str] = field(default_factory=list)
 
 
 def _plain_reader(path: str):
@@ -72,10 +91,11 @@ def _xcaf_read(path: str):
     reader.SetNameMode(True)
     reader.SetColorMode(False)
     reader.SetLayerMode(False)
+    issues: list[str] = []
     try:
         reader.SetGDTMode(True)
-    except Exception:
-        pass
+    except OCC_ERRORS as exc:
+        issues.append(f"GD&T mode could not be set on the STEP reader ({type(exc).__name__}: {exc})")
     if reader.ReadFile(path) != IFSelect_RetDone:
         raise StepLoadError("STEP reader could not parse the file")
     if not reader.Transfer(doc):
@@ -96,7 +116,7 @@ def _xcaf_read(path: str):
         for s in shapes:
             b.Add(comp, s)
         shape = comp
-    return doc, stool, shape
+    return doc, stool, shape, issues
 
 
 def _get_shape(stool, label):
@@ -111,7 +131,7 @@ def _get_shape(stool, label):
 def load_step(path: str, with_pmi: bool = True) -> LoadedStep:
     """Load a STEP file. Falls back to the plain reader if XCAF fails; never raises on PMI."""
     try:
-        doc, stool, shape = _xcaf_read(path)
+        doc, stool, shape, issues = _xcaf_read(path)
     except StepLoadError:
         raise
     except Exception as exc:  # XCAF bindings missing or broken: plain geometry only
@@ -120,10 +140,14 @@ def load_step(path: str, with_pmi: bool = True) -> LoadedStep:
     err = None
     if with_pmi:
         try:
-            pmi = _read_pmi(doc, stool, shape)
+            pmi = _read_pmi(doc, stool, shape, issues)
         except Exception as exc:  # best effort only
             pmi, err = [], f"pmi: {exc}"
-    return LoadedStep(shape=shape, pmi=pmi, pmi_error=err)
+    if not with_pmi:
+        return LoadedStep(shape=shape, pmi=pmi, pmi_error=err)
+    for s in issues:
+        log.warning("%s: PMI partly read: %s", path, s)
+    return LoadedStep(shape=shape, pmi=pmi, pmi_error=err, pmi_issues=issues)
 
 
 def load_shape(path: str):
@@ -154,15 +178,16 @@ def _ref_faces(dtool, stool, label, fmap_index) -> list[int]:
     return ids
 
 
-def _label_name(label) -> str:
+def _label_name(label, issues: list[str] | None = None, what: str = "label") -> str:
     try:
         from OCP.TDataStd import TDataStd_Name
 
         attr = TDataStd_Name()
         if label.FindAttribute(TDataStd_Name.GetID_s(), attr):
             return attr.Get().ToExtString()
-    except Exception:
-        pass
+    except (ImportError, *OCC_ERRORS) as exc:
+        if issues is not None:
+            issues.append(f"{what}: name ({type(exc).__name__}: {exc})")
     return ""
 
 
@@ -194,10 +219,15 @@ def _hstr(h) -> str:
         return ""
 
 
-def _read_pmi(doc, stool, shape) -> list[PmiItem]:
+def _read_pmi(doc, stool, shape, issues: list[str] | None = None) -> list[PmiItem]:
     """Semantic PMI through XCAF (XCAFDoc_DimTolTool): dimensions with their +/- or
     limit tolerances, geometric tolerances with their datum letters, and datums.
-    STEPCAFControl gives values in the document unit (mm) and angles in degrees."""
+    STEPCAFControl gives values in the document unit (mm) and angles in degrees. A value
+    that cannot be read leaves the item without it and is listed in ``issues``."""
+    issues = [] if issues is None else issues
+
+    def miss(what: str, exc: BaseException) -> None:
+        issues.append(f"{what} ({type(exc).__name__}: {exc})")
     TDF_LabelSequence = _label_sequence()
     from OCP.XCAFDoc import XCAFDoc_Datum, XCAFDoc_Dimension, XCAFDoc_DocumentTool, XCAFDoc_GeomTolerance
 
@@ -227,17 +257,18 @@ def _read_pmi(doc, stool, shape) -> list[PmiItem]:
         if attr is None:
             continue
         obj = attr.GetObject()
-        item = PmiItem(kind="dimension", value=None, name=_label_name(lab))
+        where = f"dimension {i}"
+        item = PmiItem(kind="dimension", value=None, name=_label_name(lab, issues, where))
         try:
             item.type_name = _short(_enum_name(obj.GetType()), "XCAFDimTolObjects_DimensionType_")
-        except Exception:
-            pass
+        except OCC_ERRORS as exc:
+            miss(f"{where}: type", exc)
         if "Angular" in item.type_name:
             item.unit = "deg"
         try:
             item.value = float(obj.GetValue())
-        except Exception:
-            pass
+        except OCC_ERRORS as exc:
+            miss(f"{where}: value", exc)
         try:
             if obj.IsDimWithPlusMinusTolerance():
                 item.plus = abs(float(obj.GetUpperTolValue()))
@@ -248,12 +279,12 @@ def _read_pmi(doc, stool, shape) -> list[PmiItem]:
                     item.value = (lo + hi) / 2.0  # limits only: nominal is the mid-limit
                 item.plus = hi - item.value
                 item.minus = item.value - lo
-        except Exception:
-            pass
+        except OCC_ERRORS as exc:
+            miss(f"{where}: tolerance", exc)
         try:
             item.face_ids = _ref_faces(dtool, stool, lab, index_of)
-        except Exception:
-            pass
+        except OCC_ERRORS as exc:
+            miss(f"{where}: faces", exc)
         items.append(item)
 
     gts = TDF_LabelSequence()
@@ -264,20 +295,21 @@ def _read_pmi(doc, stool, shape) -> list[PmiItem]:
         if attr is None:
             continue
         obj = attr.GetObject()
-        item = PmiItem(kind="geom_tolerance", value=None, name=_label_name(lab))
+        where = f"geometric tolerance {i}"
+        item = PmiItem(kind="geom_tolerance", value=None, name=_label_name(lab, issues, where))
         try:
             item.value = float(obj.GetValue())
-        except Exception:
-            pass
+        except OCC_ERRORS as exc:
+            miss(f"{where}: value", exc)
         try:
             item.type_name = _short(_enum_name(obj.GetType()), "XCAFDimTolObjects_GeomToleranceType_")
-        except Exception:
-            pass
+        except OCC_ERRORS as exc:
+            miss(f"{where}: type", exc)
         try:
             if "Diameter" in _enum_name(obj.GetTypeOfValue()):
                 item.zone = "diameter"
-        except Exception:
-            pass
+        except OCC_ERRORS as exc:
+            miss(f"{where}: zone shape", exc)
         try:
             dl = TDF_LabelSequence()
             dtool.GetDatumOfTolerLabels(lab, dl)
@@ -286,12 +318,12 @@ def _read_pmi(doc, stool, shape) -> list[PmiItem]:
                 letter = _hstr(da.GetObject().GetName()) if da is not None else ""
                 if letter and letter not in item.datums:
                     item.datums.append(letter)
-        except Exception:
-            pass
+        except OCC_ERRORS as exc:
+            miss(f"{where}: datums", exc)
         try:
             item.face_ids = _ref_faces(dtool, stool, lab, index_of)
-        except Exception:
-            pass
+        except OCC_ERRORS as exc:
+            miss(f"{where}: faces", exc)
         items.append(item)
 
     dts = TDF_LabelSequence()
@@ -304,8 +336,8 @@ def _read_pmi(doc, stool, shape) -> list[PmiItem]:
         item = PmiItem(kind="datum", value=None, name=_hstr(attr.GetObject().GetName()))
         try:
             item.face_ids = _ref_faces(dtool, stool, lab, index_of)
-        except Exception:
-            pass
+        except OCC_ERRORS as exc:
+            miss(f"datum {item.name or i}: faces", exc)
         if item.name and not any(d.kind == "datum" and d.name == item.name and d.face_ids == item.face_ids
                                  for d in items):
             items.append(item)
