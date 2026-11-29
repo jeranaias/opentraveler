@@ -27,7 +27,7 @@
     },
     {
       "state": "progress",
-      "what": "Remaining drawing sheets: pump hub OT-1007 (withdrawn in round 23, being fixed), robot bracket OT-1001, spindle shaft OT-1004 (withdrawn in round 22, being fixed), quad motor mount OT-1003, gearbox OT-1002, chassis OT-1005, welded clevis OT-1008. Each is published when it passes the checker",
+      "what": "Remaining drawing sheets: robot bracket OT-1001, quad motor mount OT-1003, gearbox OT-1002, chassis OT-1005, welded clevis OT-1008. Each is published when it passes the checker",
       "short": "Remaining drawing sheets, published as each passes",
       "when": "as each passes",
       "issue": "issues/6"

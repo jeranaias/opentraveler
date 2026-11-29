@@ -18,7 +18,7 @@ Read this first if you are evaluating OpenTraveler for a shop.
 | Releases through the HTTP backend against a mock validated request by request against Carbon's OpenAPI spec, with injected 429/5xx faults | **31 / 31** passed | [`status/carbon_http.json`](status/carbon_http.json) |
 | Carbon, API and MCP tests in the DB run (9 test files) | **76 / 76** passed | [`status/carbon_db.json`](status/carbon_db.json) |
 | Example parts drafted by the pipeline | 8 of 8, routing and inspection plan for each | `examples/hero/site_assets.py` |
-| Drawing sheets passing the drawing checker | 1 of 8: heatsink OT-1006 (round 21). Withdrawn after errors the checker had missed: spindle OT-1004 (round 22), pump hub OT-1007 (round 23) | [`reviews/round-23.md`](reviews/round-23.md), [sheets](https://jeranaias.github.io/opentraveler/drawings/) |
+| Drawing sheets passing the drawing checker | 3 of 8: heatsink OT-1006 (round 21); spindle OT-1004 and pump hub OT-1007 (round 25), both withdrawn earlier (rounds 22 and 23) after errors the checker had missed, then fixed in the generator and rechecked | [`reviews/round-25.md`](reviews/round-25.md), [sheets](https://jeranaias.github.io/opentraveler/drawings/) |
 | Testbench, 1000 generated parts with known answers (29 Nov 2026) | **112 / 1000** passed; **951** escaped errors (a ready line that disagrees with the known answer); first-pass yield **0.0%** strict and expected; 1000/1000 releases clean, incl. 997 killed mid-release and resumed. Escapes: 383 plate/wall thickness drafted as a body size, 308 pockets read between welded plates, 153 L-bracket step heights, 103 shaft keyway depth missing, 3 bolt-circle rounding, 1 datum on a gusset | [`status/testbench.json`](status/testbench.json), [results page](https://jeranaias.github.io/opentraveler/results/) |
 
 In the DB run, the release mix is 25 parts, each released new, re-released unchanged, re-released with a routing change and re-released unchanged again. Release writes, reads everything back and compares it with the approved draft; any difference fails the release.
@@ -34,7 +34,7 @@ In the DB run, the release mix is 25 parts, each released new, re-released uncha
 | Geometry: features, stock, setups, per-face GLB | Works on the example parts |
 | Routing with setup and run times | Drafts all 8 example parts. Times are physics and standard-data estimates until a shop's job actuals calibrate them |
 | Inspection plan | Drafts all 8 example parts, with print requirements, datums and feature control frames |
-| 2D drawing (SVG, PDF, DXF) | 1 of 8 sample sheets passes the checker. The rest are published one at a time as each passes; no per-sheet dates |
+| 2D drawing (SVG, PDF, DXF) | 3 of 8 sample sheets pass the checker. The rest are published one at a time as each passes; no per-sheet dates |
 | Review web UI | Works: per-part "To decide" list, Decisions page with grouped bulk confirm and shop-level rules, Shop settings, named approval |
 | Release to Carbon with read-back diff | Routing, inspection plan, setup sheets, tools, in-process check steps, balloon-matched characteristics, traveler and AS9102 attachments. Proven by DB writes to a self-hosted instance; HTTP path against a mock only |
 | API and MCP server | Works |
