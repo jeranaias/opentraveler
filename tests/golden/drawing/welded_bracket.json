@@ -127,7 +127,23 @@
   },
   {
    "id": "C030",
+   "description": "F024 plate thickness 10"
+  },
+  {
+   "id": "C031",
+   "description": "F025 plate thickness 10"
+  },
+  {
+   "id": "C032",
    "description": "Pin bore axis parallelism to base parallelism 0.2 to datum A 0.2"
+  },
+  {
+   "id": "C033",
+   "description": "F025 plate position Y 35.00 from datum B (to its outside face)"
+  },
+  {
+   "id": "C034",
+   "description": "F024..F025 gap between plates 30 (clevis opening)"
   }
  ],
  "dimensions": [
@@ -307,9 +323,33 @@
   },
   {
    "characteristic": "C030",
+   "balloon": 31,
+   "view": "notes",
+   "text": "2X PLATE THICKNESS 10"
+  },
+  {
+   "characteristic": "C031",
+   "balloon": 32,
+   "view": "notes",
+   "text": "2X PLATE THICKNESS 10"
+  },
+  {
+   "characteristic": "C032",
    "balloon": 8,
    "view": "front",
    "text": "2X Ø20 H8 (+0.033/0) THRU │ ∥ │ 0.2 │ A │"
+  },
+  {
+   "characteristic": "C033",
+   "balloon": 33,
+   "view": "notes",
+   "text": "PLATE POSITION Y 35.00 FROM DATUM B (TO ITS OUTSIDE FACE)"
+  },
+  {
+   "characteristic": "C034",
+   "balloon": 34,
+   "view": "notes",
+   "text": "GAP BETWEEN PLATES 30 (CLEVIS OPENING)"
   },
   {
    "characteristic": null,

@@ -645,7 +645,7 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
         gblock.append(f"geometry: {w}")
     doubts = single_body_doubts(part, geo)
     fused = (not geo.is_sheet_metal and fab_bodies(geo) <= 1
-             and any(f.kind in (K.gusset, K.weld) for f in geo.features))
+             and any(f.kind in (K.gusset, K.weld, K.plate) for f in geo.features))
     # a fused weldment model is routed from what it recognises (plates, gussets, weld
     # beads): those doubts are the route, not a block. The fail-safe stands for the rest
     # (most of the stock machined away, faces no feature claims) and for separate member
@@ -812,7 +812,7 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
             used |= {f.id for f in tf}
 
     # ---- milling: the fewest setups a shop would use ----------------------
-    mill_feats = [f for f in feats if f.id not in used and f.kind not in (K.bend, K.gusset, K.weld)
+    mill_feats = [f for f in feats if f.id not in used and f.kind not in (K.bend, K.gusset, K.weld, K.plate)
                   and not (geo.is_sheet_metal and f.kind == K.chamfer)
                   and not (fab_bodies(geo) > 1 and f.kind in (K.planar_face, K.outer_profile, K.chamfer,
                                                               K.fillet))

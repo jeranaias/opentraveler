@@ -244,6 +244,16 @@ def _size_drafts(f: Feature, geo: PartGeometry) -> list[_Draft]:
         ang = _p(f, "angle")
         d.append(_Draft(f, "angle", f"bend angle {ang:g} deg" if ang else "bend angle", ang,
                         unit="deg", primary=True, default_kind="sheet_angle"))
+        fl = _p(f, "flange")
+        if fl:  # a free leg (a return lip): its length is what the flat pattern is cut to
+            d.append(_Draft(f, "outside_size", f"flange length {fl:g} (outside of the bend to the free edge)", fl,
+                            measure={"quantity": "size", "what": "flange"}))
+    elif k == K.plate:
+        t = _p(f, "thickness")
+        ai = _axis_index(f)
+        d.append(_Draft(f, "outside_size", f"plate thickness {t or 0:g}", t, primary=True,
+                        measure={"quantity": "size", "what": "thickness",
+                                 **({"direction": "xyz"[ai]} if ai is not None else {})}))
     elif k == K.planar_face and f.tolerance is not None:
         ai = _axis_index(f)
         if ai is not None and f.location is not None:
@@ -971,7 +981,7 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
     refs = [L for L in drf.letters if L not in own and not (own and L > own[0])]
     if geo.is_rotational and all(_on_axis(geo, f) for f in fs):
         return []
-    if f0.kind in (K.gusset, K.weld):
+    if f0.kind in (K.gusset, K.weld, K.plate):
         return []  # located by the weld fixture, not a machined position
     dist = max(math.dist(_xyz(f.location), drf.origin) for f in fs)
     zone = "diameter" if f0.kind in HOLE_KINDS else None
@@ -1332,7 +1342,7 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
     and where its first member or centre sits), a single feature by each coordinate.
     Coordinates on the turning axis are made by the lathe and not listed."""
     f0 = fs[0]
-    if f0.kind in (K.gusset, K.weld) or (geo.is_rotational and all(_on_axis(geo, f) for f in fs)):
+    if f0.kind in (K.gusset, K.weld, K.plate) or (geo.is_rotational and all(_on_axis(geo, f) for f in fs)):
         return []
     reason = PM_LOCATION  # a draft-level confirmation (one for the draft), not a line flag
     ai = _axis_index(f0)
@@ -2189,6 +2199,79 @@ def _close_chains(drafts: list[_Draft], geo: PartGeometry, drf: _DRF, part: Part
     return [d for d in drafts if d is not drop]
 
 
+def _plate_rows(geo: PartGeometry, drf: _DRF) -> list[_Draft]:
+    """Upright plates of a weldment across the base: the gap between two facing twin
+    plates (a clevis opening, the pin joint's fit) and where the first plate stands from
+    the datum face (or the part's min face) along its normal. With each plate's thickness
+    (its own row) that places every plate once: the second follows from the gap."""
+    out: list[_Draft] = []
+    plates = [f for f in geo.features if f.kind == K.plate and _axis_index(f) is not None]
+    for ai in sorted({_axis_index(f) for f in plates}):
+        row = sorted((f for f in plates if _axis_index(f) == ai), key=lambda f: f.params.get("face_lo", 0.0))
+        if not row:
+            continue
+        n = "XYZ"[ai]
+        # a datum face across the plates (the base edge, datum B): from it to the near face
+        # of the plate nearest it; otherwise the first plate's outside face from the min face
+        plane = next((d for d in (drf.datums if drf is not None else []) if d.kind == "plane"
+                      and d.direction is not None and d.origin is not None
+                      and abs(abs(_xyz(d.direction)[ai]) - 1.0) <= 1e-6), None)
+        ref = None
+        a, x = row[0], float(row[0].params.get("face_lo", 0.0))
+        if plane is not None:
+            o = _xyz(plane.origin)[ai]
+            faces = [(abs(o - float(f.params.get(k, 0.0))), f) for f in row for k in ("face_lo", "face_hi")]
+            dist, a = min(faces, key=lambda t: t[0])
+            if dist > SAME_MM:
+                ref = (dist, plane.letter)
+        if ref is not None:
+            v = _snap(ref[0])
+            out.append(_Draft(a, "position", f"{a.id} plate position {n} {v:.2f} from datum {ref[1]} (to its outside face)",
+                              round(v, 4), feature_ids=[a.id], match_kind="location",
+                              measure={"quantity": "location", "what": "offset", "from_ref": ref[1],
+                                       "direction": "xyz"[ai]}))
+        else:
+            v = _snap(x - _xyz(geo.bbox.min)[ai])
+            out.append(_Draft(a, "position", f"{a.id} plate position {n} {v:.2f} from the {_MIN_FACE[n]} "
+                              "(to its outside face)", round(v, 4), feature_ids=[a.id], match_kind="location",
+                              measure={"quantity": "location", "what": "offset", "from_face": "-" + "xyz"[ai],
+                                       "direction": "xyz"[ai]}))
+        for p, q in zip(row, row[1:]):
+            g = float(q.params.get("face_lo", 0.0)) - float(p.params.get("face_hi", 0.0))
+            if g <= SAME_MM:
+                continue
+            out.append(_Draft(None, "inside_size", f"{p.id}..{q.id} gap between plates {_snap(g):g} (clevis opening)",
+                              _snap(g), feature_ids=[p.id, q.id],
+                              measure={"quantity": "size", "what": "gap", "direction": "xyz"[ai]}))
+    return out
+
+
+def _sheet_chain(drafts: list[_Draft], geo: PartGeometry) -> list[_Draft]:
+    """A bent part's inside width and its overall across the same walls close through the
+    stock: overall = inside + 2 x thickness. Both inspected stack the stock tolerance on
+    the inside requirement. The print requirement (the inside width the contents set)
+    stays the row; the overall gets none and prints as reference. When neither carries a
+    print requirement, the overall's row says to pick one."""
+    t = geo.sheet_thickness_mm
+    if not geo.is_sheet_metal or not t:
+        return drafts
+    out = list(drafts)
+    overall = [d for d in drafts if d.feature is None and d.description.startswith("Overall size") and d.nominal]
+    inside = [d for d in drafts if d.feature is None and d not in overall and d.nominal
+              and d.char_type in ("outside_size", "inside_size") and d.measure.get("what") != "thickness"
+              and not d.description.startswith("Sheet thickness")]
+    for o in overall:
+        hit = [d for d in inside if abs(d.nominal + 2 * t - o.nominal) < 0.01]
+        if not hit:
+            continue
+        if any(d.requirement for d in hit) and not o.requirement:
+            out.remove(o)
+        elif not o.requirement or not any(d.requirement for d in hit):
+            o.reasons.append(f"{hit[0].description} + 2 x {t:g} stock closes on the overall {o.nominal:g}: "
+                             "one of the two widths is the requirement, the other a reference")
+    return out
+
+
 def _one_row_per_surface(drafts: list[_Draft]) -> list[_Draft]:
     """One row per (surface, quantity): the overall diameter of a turned part is the
     largest turned diameter's own size. The feature's row stays (it names the surface);
@@ -2262,7 +2345,9 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
     drafts = _one_location_one_row(drafts, geo, drf)
     drafts += _note_orientations(part, drafts, drf)
     drafts = _weld_joints(drafts)
+    drafts += _plate_rows(geo, drf)
     drafts = _close_chains(drafts, geo, drf, part)
+    drafts = _sheet_chain(drafts, geo)
     drafts = _one_row_per_surface(drafts)
     drafts = _runout_per_journal(drafts, drf)
 
@@ -2588,7 +2673,7 @@ def coverage_gaps(geo: PartGeometry, plan: InspectionPlan, part: PartInput | Non
         for fid in _covers(c):
             by_feat.setdefault(fid, []).append(c)
     dimensional = HOLE_KINDS | {K.pocket, K.slot, K.step, K.turned_diameter, K.chamfer, K.fillet, K.bend,
-                                K.gusset, K.weld}
+                                K.gusset, K.weld, K.plate}
     for f in geo.features:
         cs = by_feat.get(f.id, [])
         if (f.tolerance is not None or f.kind in dimensional) and not cs:

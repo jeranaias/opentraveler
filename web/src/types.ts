@@ -5,7 +5,7 @@ export interface BBox { min: Vec3; max: Vec3 }
 
 export type FeatureKind =
   | "through_hole" | "blind_hole" | "threaded_hole" | "counterbore" | "pocket" | "slot"
-  | "step" | "planar_face" | "outer_profile" | "turned_diameter" | "chamfer" | "fillet" | "bend" | "gusset" | "weld";
+  | "step" | "planar_face" | "outer_profile" | "turned_diameter" | "chamfer" | "fillet" | "bend" | "gusset" | "weld" | "plate";
 
 export interface Tolerance { plus: number; minus: number; source: "pmi" | "drawing" | "default" | "engineer" | "general" }
 

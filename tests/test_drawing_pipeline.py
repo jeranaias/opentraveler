@@ -110,6 +110,7 @@ def test_chain_on_test_parts(tmp_path, maker):
     assert_complete(dwg, plan)
 
 
+@pytest.mark.timeout(450)  # the enclosure's drawing step alone takes ~225 s on CI (drawing run 46264848571)
 @pytest.mark.parametrize("name", HERO_PARTS)
 def test_hero_parts(tmp_path, name):
     if not (HERO / f"{name}.py").exists():

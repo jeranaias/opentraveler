@@ -7,9 +7,11 @@ I3 one printed value for several features only with an nX count (locations excep
 I4 basics are boxed: a basic value carries no tolerance
 I5 frames cite datums the plan has, and inside a frame none is a draft
 I6 at most 2 decimals on any printed value
-I7 no inspected row on a dimension that closes a chain (that link is reference)
+I7 no inspected row on a dimension that closes a chain (that link is reference), also a
+   chain that closes through the stock (inside + 2 x thickness = overall)
 I8 a feature with a true position row has no +/- location rows
 I9 one row per (surface, quantity)
+I10 every bend flange and every weldment member has a size row
 """
 
 from __future__ import annotations
@@ -34,8 +36,9 @@ def _located(c) -> bool:
     return bool(_LOC.search(c.description or ""))
 
 
-def check_ir(anns: list[Ann], plan, dims, placed: set | None = None) -> list[str]:
-    """Findings (strings, 'I<n>: ...') on the final annotations and drawing dimensions."""
+def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -> list[str]:
+    """Findings (strings, 'I<n>: ...') on the final annotations and drawing dimensions
+    (I10 reads the part's features from geo when given)."""
     out: list[str] = []
     rows = {c.id: c for c in plan.characteristics}
     shown = [a for a in anns if placed is None or a.id in placed]
@@ -143,6 +146,22 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None) -> list[str
             out.append(f"I7: the chain {' + '.join(x.text_lines()[0] for x in links)} closes on "
                        f"{tops[0].text_lines()[0]} and every link is inspected: one link must be reference")
 
+    # I7 through the stock: an inspected inside size + 2 x the inspected sheet thickness
+    # is an inspected overall (one of the two widths is reference)
+    def _size(c) -> bool:
+        m = getattr(c, "measure", None)
+        return m is not None and m.quantity == "size" and not _fids(c) and bool(c.plus or c.minus)
+
+    stock = [c for c in rows.values() if _size(c) and c.measure.what == "thickness"]
+    overalls = [c for c in rows.values() if _size(c) and c.measure.what == "overall"]
+    insides = [c for c in rows.values() if _size(c) and c not in stock and c not in overalls]
+    for t in stock:
+        for o in overalls:
+            for c in insides:
+                if abs(c.nominal + 2 * t.nominal - o.nominal) < 0.01:
+                    out.append(f"I7: {c.id} ({c.nominal:g}) + 2 x {t.id} ({t.nominal:g}) closes on {o.id} "
+                               f"({o.nominal:g}) and all are inspected: one width must be reference")
+
     # I8: a feature located by a true position has no +/- location row as well
     positioned: dict[str, str] = {}
     for c in rows.values():
@@ -177,4 +196,16 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None) -> list[str
                      and abs(x.nominal - c.nominal) < 0.005), None)
         if twin:
             out.append(f"I9: {c.id} (overall dia {c.nominal:g}) and {twin} are two rows on one surface")
+
+    # I10: every bend's free flange (a return lip) and every weldment member (plate,
+    # gusset) has a size row on it: otherwise the part can lint clean undimensioned
+    if geo is not None:
+        sized = {f for c in rows.values() if getattr(c, "measure", None) is not None
+                 and c.measure.quantity == "size" for f in _fids(c)}
+        for f in geo.features:
+            kind = getattr(f.kind, "value", f.kind)
+            if kind in ("plate", "gusset") and f.id not in sized:
+                out.append(f"I10: weldment member {f.id} ({kind}) has no size row")
+            elif kind == "bend" and f.params.get("flange") and f.id not in sized:
+                out.append(f"I10: the free flange on bend {f.id} ({f.params['flange']:g}) has no size row")
     return out

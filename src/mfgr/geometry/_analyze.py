@@ -33,6 +33,7 @@ KIND_ORDER = [
     FeatureKind.fillet,
     FeatureKind.outer_profile,
     FeatureKind.planar_face,
+    FeatureKind.plate,  # last: the other features keep their ids
 ]
 
 # stock allowances (mm)
@@ -267,6 +268,7 @@ def analyze_in_process(step_path: str, out_dir: str, write_glb: bool = True) -> 
         fx.find_split_bores(ctx)
         fx.find_welds(ctx)
         fx.find_gussets(ctx)
+        fx.find_plates(ctx)
         fx.find_depressions(ctx)
         gv.find_full_radius_slots(ctx)  # after: an end-milled slot's round ends are not full-radius slots
         fx.find_through_cutouts(ctx)

@@ -48,7 +48,7 @@ KIND_LABEL = {
     "through_hole": "Through hole", "blind_hole": "Blind hole", "threaded_hole": "Threaded hole",
     "counterbore": "Counterbore", "pocket": "Pocket", "slot": "Slot", "step": "Step", "planar_face": "Planar face",
     "outer_profile": "Outer profile", "turned_diameter": "Turned diameter", "chamfer": "Chamfer", "fillet": "Fillet",
-    "bend": "Bend", "gusset": "Gusset", "weld": "Weld",
+    "bend": "Bend", "gusset": "Gusset", "weld": "Weld", "plate": "Plate",
 }
 
 MACHINING_KINDS = {"mill_3ax", "mill_5ax", "lathe"}

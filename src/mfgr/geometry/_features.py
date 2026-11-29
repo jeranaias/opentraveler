@@ -520,6 +520,70 @@ def find_gussets(ctx: Ctx) -> None:
         ctx.add(RawFeature(FeatureKind.gusset, sorted({F.idx, a.idx, b.idx}), params, n, centre))
 
 
+PLATE_MAX_T = 40.0  # mm: thicker than this between two welded faces is a block, not a plate
+
+
+def find_plates(ctx: Ctx) -> None:
+    """Upright plate members of a fused weldment (a lug, an upright): two opposed parallel
+    faces a plate thickness apart that weld beads stand against on both sides (the joint
+    welded both faces). Gusset faces are the gusset's. Reported with the thickness, the
+    two face positions along its normal and its extents, so the plan can size it, the gap
+    to a twin plate (a clevis) and its position across the base. The faces stay free for
+    the other features (the outline and its extremes read them as before)."""
+    if not ctx.weld_faces:
+        return
+    gus = {i for f in ctx.feats if f.kind == FeatureKind.gusset for i in f.face_ids}
+    toes: dict[tuple[int, int], dict[float, list[FaceRec]]] = {}
+    for w in ctx.weld_faces:
+        for j in ctx.nb[w]:
+            N = ctx.recs[j]
+            if N.stype != "plane" or j in gus or j in ctx.weld_faces or not _axis_aligned(N.normal):
+                continue
+            n = unit(N.normal)
+            k = int(np.argmax(np.abs(n)))
+            plane = toes.setdefault((k, 1 if n[k] > 0 else -1), {})
+            key = round(float(N.point[k]), 3)
+            if all(F.idx != j for F in plane.get(key, [])):
+                plane.setdefault(key, []).append(N)
+
+    def box(fs: list[FaceRec], k: int):
+        pts = np.array([v for F in fs for v in F.vertices])
+        return [(float(pts[:, i].min()), float(pts[:, i].max())) for i in range(3) if i != k]
+
+    for k in range(3):
+        neg, pos = toes.get((k, -1), {}), toes.get((k, 1), {})
+        for a in sorted(neg):
+            above = sorted(b for b in pos if LIN_TOL < b - a <= PLATE_MAX_T)
+            fa = [F for F in neg[a] if F.vertices]
+            hit = None
+            for b in above:
+                fb = [F for F in pos[b] if F.vertices]
+                if not fa or not fb:
+                    continue
+                ba, bb = box(fa, k), box(fb, k)
+                if all(min(x[1], y[1]) - max(x[0], y[0]) > 0.5 * min(x[1] - x[0], y[1] - y[0]) for x, y in zip(ba, bb)):
+                    hit = (b, fb)
+                    break
+            if hit is None:
+                continue
+            b, fb = hit
+            t = b - a
+            ext = [(min(x[0], y[0]), max(x[1], y[1])) for x, y in zip(box(fa, k), box(fb, k))]
+            spans = [hi - lo for lo, hi in ext]
+            if min(spans) < 3 * t:
+                continue  # a bar or a block, not a plate
+            others = [i for i in range(3) if i != k]
+            centre = np.zeros(3)
+            centre[k] = (a + b) / 2
+            for i, (lo, hi) in zip(others, ext):
+                centre[i] = (lo + hi) / 2
+            params = {"thickness": _r(t), "face_lo": _r(a), "face_hi": _r(b),
+                      "extent_" + "xyz"[others[0]]: _r(spans[0]), "extent_" + "xyz"[others[1]]: _r(spans[1])}
+            n = np.zeros(3)
+            n[k] = 1.0
+            ctx.feats.append(RawFeature(FeatureKind.plate, sorted({F.idx for F in fa + fb}), params, n, centre))
+
+
 def find_depressions(ctx: Ctx) -> None:
     """Pockets, slots and steps: a planar floor with walls rising from it. (Keyseats
     and flats on turned parts are _grooves.find_shaft_keyseats / find_shaft_flats.)"""
@@ -1046,7 +1110,25 @@ def is_sheet(info: SheetInfo | None, ctx: Ctx) -> bool:
     return info.thickness <= 3.0 and info.paired_fraction >= 0.85
 
 
+def _free_flange(ctx: Ctx, o: int, outers: set[int]) -> float | None:
+    """The outside length of a bend's free leg (a return lip or a flange that ends in a
+    free edge, no other bend on it): from the outside of the other leg (the outer mold
+    line) to the free edge, = the flat's run across the bend + the outside bend radius.
+    None when both legs run on to other bends (the base and the walls)."""
+    O = ctx.recs[o]
+    if O.axis is None:
+        return None
+    legs = [ctx.recs[j] for j in ctx.nb[o] if ctx.recs[j].stype == "plane"]
+    free = [P for P in legs if not (ctx.nb[P.idx] & (outers - {o}))]
+    if len(free) != 1 or len(legs) < 2 or not free[0].vertices:
+        return None
+    P = free[0]
+    d = unit(np.cross(np.array(O.axis.d), P.normal))
+    return _extent_along(P, d) + O.radius
+
+
 def find_bends(ctx: Ctx, info: SheetInfo) -> None:
+    outers = {o for _, o in info.bends}
     for i, o in info.bends:
         I = ctx.recs[i]
         t0 = max(I.t_range[0], ctx.recs[o].t_range[0])
@@ -1057,6 +1139,9 @@ def find_bends(ctx: Ctx, info: SheetInfo) -> None:
             "angle": _r(math.degrees(I.u_span)),
             "length": _r(t1 - t0),
         }
+        fl = _free_flange(ctx, o, outers)
+        if fl is not None:
+            params["flange"] = _r(fl)
         ctx.add(RawFeature(FeatureKind.bend, [i, o], params, I.axis.dv, I.axis.at(0.5 * (t0 + t1))))
 
 
