@@ -217,6 +217,7 @@ def _size_drafts(f: Feature, geo: PartGeometry) -> list[_Draft]:
             # a step in a side wall: its depth runs across (X / Y) and its width up the
             # wall is a height when it runs along Z, as the views show them
             wn = "XYZ"[int(wa)] if wa is not None else None
+            w = _p(f, "width_to_wall") or w  # to the face it blends into, not the fillet's tangent line
             d.append(_Draft(f, "height", f"step depth {'XYZ'[ai]}", h, primary=True,
                             measure={"quantity": "size", "what": "height", "direction": "xyz"[ai]}))
             d.append(_Draft(f, "height", f"step height {wn}" if wn == "Z" else

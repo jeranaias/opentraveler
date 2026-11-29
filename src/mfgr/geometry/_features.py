@@ -682,16 +682,17 @@ def find_depressions(ctx: Ctx) -> None:
                 b2 = max(float(np.dot(p, v)) for p in wp) - min(float(np.dot(p, v)) for p in wp)
                 params["length"], params["width"] = _r(max(a2, b2)), _r(min(a2, b2))
         if kind == FeatureKind.step:
-            # the floor fillet's tangent line is no surface: a step runs to the wall its
-            # floor blends into (the face a gauge sits on), and says which way each size runs
+            # the floor fillet's tangent line is no surface: the step's width out to the wall
+            # its floor blends into (the face a gauge sits on; width_to_wall), and which way
+            # the width runs. width itself stays the floor's (fin and slot rules read it)
             v = unit(np.cross(F.normal, u))
             pts = [p for k in F.outer_edges for p in ctx.edges[k].samples] or list(F.vertices)
             pts += [p for b in blends for p in ctx.recs[b].vertices]
             if pts:
                 a2 = max(float(np.dot(p, u)) for p in pts) - min(float(np.dot(p, u)) for p in pts)
                 b2 = max(float(np.dot(p, v)) for p in pts) - min(float(np.dot(p, v)) for p in pts)
-                if blends:
-                    params["length"], params["width"] = _r(max(a2, b2)), _r(min(a2, b2))
+                if blends and min(a2, b2) - width > LIN_TOL:
+                    params["width_to_wall"] = _r(min(a2, b2))
                 wdir = v if b2 <= a2 else u
                 if _axis_aligned(wdir):
                     params["width_axis"] = float(int(np.argmax(np.abs(wdir))))
