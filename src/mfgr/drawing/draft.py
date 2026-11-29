@@ -420,7 +420,21 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
             # the angle that clocks a positioned bolt circle is basic, like its PCD (Y14.5)
             ids = set(ad[6]) if len(ad) > 6 else set()
             basic = bool(ids & getattr(b, "positioned", set())) and not (ann is not None and ann.char_ids)
-            lay.angle_dim(views[vname], cx, cy, a0, a1, rr, rings, ann=ann, basic=basic)
+            # the ordinates of this view are drawn later: their extension lines run from each
+            # feature out to the view edge, and the angle's value must not sit on one
+            v = views[vname]
+            later = []
+            for o in b.anns:
+                if o.kind != "ordinate" or o.view != vname or o.p1 is None:
+                    continue
+                x, y = o.p1
+                bx0, by0, bx1, by1 = v.bbox
+                end = {"left": (bx0 - 5, y), "right": (bx1 + 5, y), "top": (x, by1 + 5),
+                       "bottom": (x, by0 - 5)}.get(o.side)
+                if end is not None:
+                    p, q = v.s(x, y), v.s(*end)
+                    later.append((p[0], p[1], q[0], q[1]))
+            lay.angle_dim(v, cx, cy, a0, a1, rr, rings, ann=ann, basic=basic, later=later)
     for vname, cx, cy, rr in b.pcd_circles:
         if vname in names:
             lay.pcd_circle(views[vname], cx, cy, rr)

@@ -363,7 +363,7 @@ class Layout:
         return True
 
     def angle_dim(self, v: View, cx: float, cy: float, a0: float, a1: float, r: float, rings=(), ann=None,
-                  basic: bool = False) -> None:
+                  basic: bool = False, later=()) -> None:
         """Angular dimension: an arc about (cx, cy) from a0 to a1 degrees with arrows at
         both ends, a thin radial line out to the arc, and the angle above the arc. The arc
         radius and the text spot are chosen so the value is crossed by no line of the view
@@ -425,6 +425,8 @@ class Layout:
                         tb = rect_inflate(t.bbox(), 0.5)
                         if any(seg_hits_rect(*sg, tb) for sg in mine):
                             continue
+                        if any(seg_hits_rect(*sg, tb) for sg in later):
+                            continue  # an ordinate's extension line drawn after this
                         if (rings_narrow or inner) and in_ring(t):
                             continue
                         if far and not self.free(tb, pad=0.4):
