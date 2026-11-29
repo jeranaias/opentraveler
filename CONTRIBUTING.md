@@ -17,7 +17,11 @@ pipeline, from STEP to Carbon, and says where to start reading.
 - [`help wanted`](https://github.com/jeranaias/opentraveler/labels/help%20wanted): larger
   pieces of work. The drawing v2 items marked **M** and **H** are listed with their entry
   files and acceptance criteria in the same table.
-- Area labels: `drawings`, `carbon`, `docs`, `onshape`, `enhancement`, `bug`.
+- [`accuracy`](https://github.com/jeranaias/opentraveler/labels/accuracy): the testbench's
+  escaped errors (a wrong value marked ready), one issue per category, with how to reproduce
+  them. This is where the tool gets more trustworthy on new parts.
+- Area labels: `accuracy`, `drawings`, `carbon`, `docs`, `onshape`, `enhancement`, `bug`.
+- The [roadmap in the README](README.md#roadmap) maps each area to its issues.
 
 Comment on an issue before you start, so that it can be marked as taken.
 

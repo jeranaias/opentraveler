@@ -24,7 +24,7 @@ It works end to end on our eight example parts. It has not been used in a real s
 - **Try it now** if you want to tinker or contribute: the demo above, or `docker compose up --build` ([Quickstart](#quickstart)).
 - **Evaluating it for a shop?** The [pilot playbook](docs/pilot-playbook.md) runs it on five parts you have already made, against your own routings, prints and job actuals.
 - **Drawings:** all 8 sample sheets pass the drawing checker ([sheets](https://jeranaias.github.io/opentraveler/drawings/)). Next drawing work is open to contributors, from templates per part family to inch mode ([issues](https://github.com/jeranaias/opentraveler/issues?q=is%3Aissue+label%3Adrawings)).
-- **Want to help?** [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/jeranaias/opentraveler/labels/good%20first%20issue).
+- **Want to help?** Pick an area in the [roadmap](#roadmap), then read [CONTRIBUTING.md](CONTRIBUTING.md). Start with the [good first issues](https://github.com/jeranaias/opentraveler/labels/good%20first%20issue).
 
 ## The review UI
 
@@ -144,9 +144,34 @@ C014   Bore dia 47.000 +0.025/-0.000  bore gauge     every part   FLAGGED
 ```
 </details>
 
-## Status and roadmap
+## Roadmap
 
-Module-by-module state, measured results and planned work: [docs/STATUS.md](docs/STATUS.md). Next after v0.1: native Onshape drawings ([plan](docs/onshape-plan.md)), an Onshape connection card in Settings and user and role management.
+Module-by-module state and measured results: [docs/STATUS.md](docs/STATUS.md). Each item below links its issues; every issue names its entry files and what "done" means.
+
+**Done in v0.1**
+
+- STEP to routing, inspection plan and ballooned 2D drawing, with engineer review and named approval.
+- Release to Carbon with full read-back; OT-1001 released to a self-hosted test Carbon with its checked drawing attached.
+- All 8 sample drawing sheets pass the drawing checker; CI redraws, lints and renders every sheet on each pull request.
+- Testbench of 1000 generated parts with known answers, published by category.
+
+**Now: open to contributors**
+
+| Area | What is wanted | Where |
+|---|---|---|
+| Accuracy | Cut the 951 testbench escapes, one issue per category: plate thickness read as body size (383), weld gaps read as pockets (308), step heights (153), keyway depth (103), PCD rounding, datum placement | [`accuracy`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3Aaccuracy) · [#95-#100](https://github.com/jeranaias/opentraveler/issues/95) |
+| Drawings | Templates per part family (turned, prismatic, casting, sheet metal, weldment), far-side and auxiliary views, inch mode on the sheet, dimension-graph closure, global placement, linter gaps | [`drawings`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3Adrawings) · [#73-#90](https://github.com/jeranaias/opentraveler/issues/73) · [architecture](docs/drawing-architecture.md#community-work-items) |
+| Shop data | Material aliases, testbench generator finishes, compose settings | [`good first issue`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3A%22good+first+issue%22) |
+| Carbon | A live HTTP release against a licensed Carbon instance | [#10](https://github.com/jeranaias/opentraveler/issues/10) |
+| Units | Full inch mode in drafts, the review UI and drawings | [#9](https://github.com/jeranaias/opentraveler/issues/9), [#86](https://github.com/jeranaias/opentraveler/issues/86) |
+| Pilot | Run it on five parts your shop has already made and report the numbers | [pilot playbook](docs/pilot-playbook.md) · [part drafts badly](https://github.com/jeranaias/opentraveler/issues/new?template=part_drafts_badly.yml) |
+
+**Next**
+
+- Native Onshape drawings, built from the shop's own template ([#11](https://github.com/jeranaias/opentraveler/issues/11), [plan](docs/onshape-plan.md)); Onshape auth and part read ([#12](https://github.com/jeranaias/opentraveler/issues/12)) and a connection card in Settings ([#13](https://github.com/jeranaias/opentraveler/issues/13)).
+- User and role management beyond the approver list ([#14](https://github.com/jeranaias/opentraveler/issues/14)).
+
+**Not proven yet:** no real shop has used it; times are calibrated on synthetic history; the drawing checker is our own; Carbon release is proven through direct database writes and an HTTP mock, not a live API. See [docs/STATUS.md](docs/STATUS.md).
 
 ## Carbon ERP
 
@@ -167,4 +192,4 @@ Works with Carbon ERP; not affiliated with Carbon Manufacturing Systems. No Carb
 
 ## Contributing
 
-Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md); questions go to [Discussions](https://github.com/jeranaias/opentraveler/discussions). The live tracker is the [milestones page](https://github.com/jeranaias/opentraveler/milestones).
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md); questions go to [Discussions](https://github.com/jeranaias/opentraveler/discussions). Open work by area is in the [roadmap](#roadmap); comment on an issue before starting so it can be assigned.
