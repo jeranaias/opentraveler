@@ -196,9 +196,9 @@ const showcase = [
                 <figure class="carbon-shot">
                   <picture>
                     <source srcset={`${base}media/carbon-ot1001-bill-of-process.webp`} type="image/webp" />
-                    <img src={`${base}media/carbon-ot1001-bill-of-process.jpg`} alt={`${carbon.hero.part_number} bill of process in Carbon's own interface after release`} width="1375" height="718" loading="lazy" decoding="async" />
+                    <img src={`${base}media/carbon-ot1001-bill-of-process.jpg`} alt={`${carbon.hero.part_number} bill of process in Carbon's own interface after release`} width="1440" height="731" loading="lazy" decoding="async" />
                   </picture>
-                  <figcaption class="note">{carbon.hero.part_number}'s bill of process in Carbon's own interface: a real self-hosted Carbon instance, released through the DB test backend ({carbon.date}). That release used an earlier draft ({carbon.hero.operations} operations, {carbon.hero.characteristics} characteristics){S.totals ? `; the current draft above has ${story.operations.length} and ${S.inspection_totals?.total}` : ''}. Re-release of the current draft with a named approver lands in v0.1, Sun 29 Nov.</figcaption>
+                  <figcaption class="note">{carbon.hero.part_number}'s bill of process in Carbon's own interface: a real self-hosted Carbon instance, re-released through the DB test backend on {carbon.hero.released ?? carbon.date} from the current draft ({carbon.hero.operations} operations), approved by a named engineer, read-back diff empty. Released without its drawing, which has not passed the drawing checker yet.</figcaption>
                 </figure>
               </>
             ) : release ? (
