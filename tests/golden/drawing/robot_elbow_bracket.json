@@ -159,19 +159,19 @@
    "characteristic": "C005",
    "balloon": 7,
    "view": "top",
-   "text": "4X M4X0.7-6H ↧8 Ø3.3 ↧10 EQ SP ON │ Ø60 │ PCD │ ⌖ │ Ø0.2 │ A │ D │ B │"
+   "text": "4X M4X0.7-6H ↧8 (Ø3.3) ↧10 EQ SP ON │ Ø60 │ PCD │ ⌖ │ Ø0.2 │ A │ D │ B │"
   },
   {
    "characteristic": "C006",
    "balloon": 8,
    "view": "top",
-   "text": "4X M4X0.7-6H ↧8 Ø3.3 ↧10 EQ SP ON │ Ø60 │ PCD │ ⌖ │ Ø0.2 │ A │ D │ B │"
+   "text": "4X M4X0.7-6H ↧8 (Ø3.3) ↧10 EQ SP ON │ Ø60 │ PCD │ ⌖ │ Ø0.2 │ A │ D │ B │"
   },
   {
    "characteristic": "C007",
    "balloon": 9,
    "view": "top",
-   "text": "4X M4X0.7-6H ↧8 Ø3.3 ↧10 EQ SP ON │ Ø60 │ PCD │ ⌖ │ Ø0.2 │ A │ D │ B │"
+   "text": "4X M4X0.7-6H ↧8 (Ø3.3) ↧10 EQ SP ON │ Ø60 │ PCD │ ⌖ │ Ø0.2 │ A │ D │ B │"
   },
   {
    "characteristic": "C008",
@@ -199,13 +199,13 @@
   },
   {
    "characteristic": "C012",
-   "balloon": 17,
+   "balloon": 16,
    "view": "top",
    "text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5 EQ SP ON Ø44 ±0.1 PCD"
   },
   {
    "characteristic": "C013",
-   "balloon": 16,
+   "balloon": 17,
    "view": "top",
    "text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5 EQ SP ON Ø44 ±0.1 PCD"
   },

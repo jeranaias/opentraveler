@@ -387,7 +387,7 @@
    "characteristic": "C027",
    "balloon": 38,
    "view": "top",
-   "text": "4X Ø3.4 THRU ON 32 X 32 SQUARE"
+   "text": "4X Ø3.4 THRU ON (32) X (32) SQUARE"
   },
   {
    "characteristic": "C028",
@@ -555,7 +555,67 @@
    "characteristic": null,
    "balloon": null,
    "view": "right",
+   "text": "(106)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "right",
+   "text": "(118)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "right",
+   "text": "(130)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "right",
+   "text": "(142)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "right",
+   "text": "(154)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "right",
+   "text": "(166)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "right",
    "text": "(46)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "right",
+   "text": "(58)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "right",
+   "text": "(70)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "right",
+   "text": "(82)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "right",
+   "text": "(94)"
   },
   {
    "characteristic": null,
@@ -566,68 +626,14 @@
   {
    "characteristic": null,
    "balloon": null,
-   "view": "right",
-   "text": "106"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "right",
-   "text": "118"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "right",
-   "text": "130"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "right",
-   "text": "142"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "right",
-   "text": "154"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "right",
-   "text": "166"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "right",
-   "text": "58"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "right",
-   "text": "70"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "right",
-   "text": "82"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "right",
-   "text": "94"
+   "view": "top",
+   "text": "(106)"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "(106)"
+   "text": "(141.75)"
   },
   {
    "characteristic": null,
@@ -652,12 +658,6 @@
    "balloon": null,
    "view": "top",
    "text": "0"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "top",
-   "text": "141.75"
   }
  ]
 }
