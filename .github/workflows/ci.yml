@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# a new push or PR update cancels the stale run on the same ref
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # GitHub-hosted runners only; never a self-hosted runner on a public repo
 jobs:
   test:

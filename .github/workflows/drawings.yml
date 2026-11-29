@@ -21,7 +21,9 @@ on:
       - "tests/golden/drawing/**"
       - "uv.lock"
       - ".github/workflows/drawings.yml"
+  # feature branches run through their pull request only, so a lane push starts one run, not two
   push:
+    branches: [main, drawing/integ1]
     paths:
       - "src/mfgr/drawing/**"
       - "src/mfgr/drawing_lint/**"
@@ -42,8 +44,9 @@ permissions:
   contents: read
   actions: read  # the pixel diff downloads the last successful run's sheets (read only)
 
+# a new push or PR update cancels the stale run on the same ref
 concurrency:
-  group: drawings-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
