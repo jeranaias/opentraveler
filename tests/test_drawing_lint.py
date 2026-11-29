@@ -756,6 +756,15 @@ def test_gusset_leg_riding_on_the_part_width_is_critical(tmp_path):
     assert ("INS-07", "critical", "C018") in got and not any(c == "C002" for _, _, c in got)
 
 
+def test_location_ballooned_on_a_size_callout_is_critical(tmp_path):
+    # heatsink round 17: first-slot location Y 4 rode on '13X 80 X 4 SLOT' (4 is the slot width)
+    rows = [_row("C027", "F010..F022 13X slot first of field position Y 4.00 from datum B", 4.0, 0.15, 0.15,
+                 ["F010"])]
+    callout = "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN 2 THK"
+    assert ("INS-07", "critical", "C027") in _attr(tmp_path, rows, [("C027", callout)], [("12-17", ["C027"])])
+    assert not _attr(tmp_path, rows, [("C027", "4")], [("27", ["C027"])])
+
+
 def test_ballooned_value_must_be_in_the_annotation(tmp_path):
     rows = [_row("C003", "F001 hole dia 25.00 [Shaft bore dia H7]", 25.0, 0.021, 0.0, ["F001"])]
     assert ("INS-07", "critical", "C003") in _attr(tmp_path, rows, [("C003", "Ø30 H7 THRU")], [("3", ["C003"])])
@@ -805,6 +814,17 @@ def test_location_both_basic_and_toleranced_is_major(tmp_path):
     assert "TOL-11" not in rules(run(Sheet().plate(), tmp_path, plan={"characteristics": rows[:1]}))
 
 
+def test_clocking_angle_of_a_positioned_pcd_pattern_must_be_basic(tmp_path):
+    # pump hub round 16: 2X M10 ON [Ø95] PCD with a position frame, clocked by a plain 30°
+    dims = {"dimensions": [{"characteristic_id": "C006", "view": "top",
+                            "text": "2X M10X1.5-6H THRU ON │ Ø95 │ PCD │ ⌖ │ Ø0.5 │ A │ B │"}]}
+    plain = Sheet().plate().text(150, 120, "30°")
+    assert "TOL-14" in rules(run(plain, tmp_path, drawing=dims), "major")
+    boxed = _basic(Sheet().plate(), 150, 120, "30°")
+    assert "TOL-14" not in rules(run(boxed, tmp_path, drawing=dims))
+    assert "TOL-14" not in rules(run(plain, tmp_path, drawing={"dimensions": []}))
+
+
 def test_size_or_location_given_by_note_is_major(tmp_path):
     # welded round 14: notes 6-10 carried pitches and gusset legs in model-axis words
     sh = Sheet().plate()
@@ -812,6 +832,11 @@ def test_size_or_location_given_by_note_is_major(tmp_path):
     sh.text(20, 247, "2. 2X THROUGH HOLE PITCH Y 26").text(20, 253, "3. 2X GUSSET THICKNESS 8")
     found = [v for v in run(sh, tmp_path) if v.rule == "INS-08"]
     assert len(found) == 2 and all(v.severity.value == "major" for v in found)
+    # robot round 16: the review note's callout lost its size
+    lost = Sheet().plate()
+    lost.text(20, 235, "NOTES:", bold=True).text(20, 241, "1. WELD PER ISO 5817 CLASS C.")
+    lost.text(20, 247, "2. 2X X POCKET: OUTLINE TOLERANCE TO THE MODEL AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM")
+    assert "INS-08" in rules(run(lost, tmp_path), "major")
     ok = Sheet().plate()
     ok.text(20, 235, "NOTES:", bold=True).text(20, 241, "1. WELD PER ISO 5817 CLASS C.")
     ok.text(20, 247, "2. MACHINE PIN BORE AFTER WELDING AND STRESS RELIEF.")
