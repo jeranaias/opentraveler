@@ -22,6 +22,7 @@ import numpy as np
 from mfgr.model import FeatureKind
 
 from .annotate import DIA, Ann, Builder, Val, _vec, fit_of
+from .choose import v2
 from .fmt import num
 
 log = logging.getLogger(__name__)
@@ -683,6 +684,9 @@ class Gdt:
                                     "datum feature symbol")
 
     def _datums(self) -> None:
+        if self.datums and v2("datums"):
+            self._note_datums_from_plan()
+            return
         rot = self.b.o.family == "rotational"
         for note in self.notes:
             m = re.match(r"^\s*datums?\s+([A-Z](?:\s*(?:,|and)\s*[A-Z])*)\s*=\s*(.+)$", note, re.I)
@@ -750,6 +754,24 @@ class Gdt:
             elif letters:
                 self.reasons.append(f"datum note '{note}': the datum feature was not found; kept as a note")
         self._ordinate_datums()
+
+    def _note_datums_from_plan(self) -> None:
+        """MFGR_DRAWING_V2=datums: the plan's datum reference frame is the one source of
+        datum letters. A 'Datum A = ...' note the plan covers is spent (its symbol goes on
+        the plan's feature in _plan_datums); one naming a letter the plan has not is kept
+        and said. No letter is invented for an ordinate zero face."""
+        letters_plan = {d.letter for d in self.datums}
+        for note in self.notes:
+            m = re.match(r"^\s*datums?\s+([A-Z](?:\s*(?:,|and)\s*[A-Z])*)\s*=\s*(.+)$", note, re.I)
+            if not m:
+                continue
+            letters = set(re.findall(r"[A-Z]", m.group(1)))
+            if letters and letters <= letters_plan:
+                self.from_print |= letters
+                self.used_notes.append(note)
+            else:
+                miss = ", ".join(sorted(letters - letters_plan))
+                self.reasons.append(f"datum note '{note}': the plan has no datum {miss}; kept as a note")
 
     def _ordinate_datums(self) -> None:
         """Where ordinates run from body faces rather than from the part's extremes (lugs
