@@ -89,6 +89,7 @@
   "notes": [
     "Datum A = 25 H7 bore",
     "Datum B = flange face, spigot side",
+    "Datum C = keyway centre plane (clocks the bolt and jacking holes)",
     "Groove surface finish Ra 0.8 for static face seal"
   ],
   "step": "out/pump_hub.step",

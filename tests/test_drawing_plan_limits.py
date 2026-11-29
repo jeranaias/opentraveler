@@ -224,7 +224,11 @@ def test_meta_datums_complete_the_drf(tmp_path):
     assert not any("chosen by the draft" in r for r in key.confidence.reasons)
     _, geo, plan = _plan_only("pump_hub", tmp_path / "p")
     d = {x.letter: x for x in plan.datums}
-    assert sorted(d) == ["A", "B"] and d["B"].kind == "plane"
+    assert sorted(d) == ["A", "B", "C"] and d["B"].kind == "plane"
+    # C: the keyway's centre plane clocks the frame (rotation about A)
+    key = next(f for f in geo.features if f.id == d["C"].feature_id)
+    assert key.params.get("keyway") and d["C"].kind == "plane" and d["C"].clocking
+    assert abs(d["C"].direction.x) == pytest.approx(1.0)
     assert d["B"].origin.z == pytest.approx(0.0, abs=1e-3) and d["B"].direction.z == pytest.approx(-1.0)
     # B is the flange's large annular face on the spigot side, 4 above the spigot end
     # face (the envelope's low end), never that small end face
@@ -237,9 +241,15 @@ def test_meta_datums_complete_the_drf(tmp_path):
     # (found by its tap drill: it moved to -Y with the keyway, and its basic sits where
     # the model places the hole, not at a fixed radius)
     tap = next(f for f in geo.features if f.params.get("tap_drill_for_M") == 8.0)
-    m8 = next(c for c in plan.characteristics if c.kind == "position" and c.datum_refs == ["A", "B"]
+    m8 = next(c for c in plan.characteristics if c.kind == "position" and c.datum_refs == ["A", "B", "C"]
               and tap.id in (c.feature_ids or [c.feature_id]))
     assert [b.z for b in m8.basic] == [40.0]
+    # the 2X M10 jacking pair: on PCD 95 round A, clocked 30 deg BASIC from the keyway datum C
+    m10 = [f.id for f in geo.features if f.params.get("tap_drill_for_M") == 10.0]
+    (jk,) = [c for c in plan.characteristics if c.kind == "position" and set(m10) <= set(c.feature_ids)]
+    assert jk.datum_refs == ["A", "B", "C"] and jk.confidence.ready, jk.confidence.reasons
+    assert jk.pattern["pcd"] == 95.0 and jk.pattern["start_angle_deg"] == 30.0 and jk.pattern["pitch_angle_deg"] == 180.0
+    assert "30 deg BASIC" in jk.description and [(b.x, b.y) for b in jk.basic] == [(0.0, 0.0)]
 
 
 def test_weld_legs_from_the_meta_make_ready_rows(tmp_path):
