@@ -79,6 +79,7 @@ def choose(sizes: list[str], scales: list[float], prefits: Callable[[str, float]
             if len(ok) >= top_n or renders >= max_renders:
                 break
             if not prefits(size, s):
+                tried.append(Cand(size, s, 0.0, False, hard=["views and their annotation bands exceed the frame"]))
                 continue
             # the default pictorial; at the top of its space when the notes are short of room;
             # full size when the sheet scale allows it (the linter judges an empty sheet)
