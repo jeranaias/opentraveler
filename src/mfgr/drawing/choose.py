@@ -19,7 +19,7 @@ TOP_N = 4  # candidates linted
 MAX_RENDERS = 14  # renders spent looking for them
 
 
-DEFAULT_V2: frozenset[str] = frozenset()  # flags on when MFGR_DRAWING_V2 is unset
+DEFAULT_V2: frozenset[str] = frozenset({"datums"})  # flags on when MFGR_DRAWING_V2 is unset
 
 
 def v2(flag: str) -> bool:
