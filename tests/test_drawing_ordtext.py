@@ -100,3 +100,16 @@ def test_ordtext_value_steps_off_a_shared_linear_extension_line(monkeypatch):
     for t in _texts(lay):
         x0, _, x1, _ = t.bbox()
         assert not any(x0 - 0.5 < w < x1 + 0.5 for w in walls), t.s
+
+
+def test_ordtext_neighbours_stay_a_word_space_apart(monkeypatch):
+    # the gearbox's '0' and boxed '12.5' at 1:2: frames 1.2 mm apart left the two texts
+    # closer than a word space, and they read as one label '0 12.5'
+    monkeypatch.setenv("MFGR_DRAWING_V2", "")
+    anns = [Ann("O0", "ordinate", "top", [[Val(0.0)]], side="top", p1=(0.0, 60.0), axis="x"),
+            Ann("O1", "ordinate", "top", [[Val(12.5)]], side="top", p1=(12.5, 60.0), axis="x", basic=True)]
+    lay = Layout(Sheet(420.0, 297.0), (10.0, 10.0, 410.0, 287.0), [], {})
+    lay.ordinate_side(_view(0.5), "top", anns)
+    a, b = sorted(_texts(lay), key=lambda t: t.x)
+    assert abs(a.y - b.y) < 1e-6  # one tier
+    assert b.bbox()[0] - a.bbox()[2] > 0.6 * 3.5
