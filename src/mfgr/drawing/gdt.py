@@ -14,6 +14,7 @@ every line that contains "│" (layout.Layout.frame_text).
 from __future__ import annotations
 
 import logging
+import math
 import re
 from dataclasses import dataclass
 
@@ -605,6 +606,45 @@ class Gdt:
                 return vn, best[1], best[2]
         return None
 
+    def _seat_datum_tip(self, d, ft, a: Ann, box) -> Ann | None:
+        """A callout giving several diameters of one feature (a through hole and its
+        counterbore seat): a datum symbol hung under it reads as its first line's hole.
+        When the plan's datum names one of those diameters (its note gives the size), the
+        symbol gets its own leader to that diameter's circle instead."""
+        dias = [v for v in a.values() if v.prefix.startswith(DIA) and ft.id in v.feature_ids and v.nominal]
+        if len(dias) < 2:
+            return None
+        m = re.search(r"\b(\d+(?:\.\d+)?)\b", d.note or "")
+        if m is None:
+            return None
+        size = float(m.group(1))
+        if not any(abs(v.nominal - size) < 0.01 for v in dias) or ft.location is None:
+            return None
+        r = size / 2
+        for vname in ("top", "front", "right"):
+            v = self.b.views.get(vname)
+            if v is None:
+                continue
+            cx, cy = v.project(_vec(ft.location))
+            if not any(k.visible and abs(k.r - r) < 0.02 and math.hypot(k.cx - cx, k.cy - cy) < 0.05
+                       for k in v.circles):
+                continue
+            # on the seat circle where the view's other circles leave the most room
+            best = None
+            for ang in (270.0, 180.0, 0.0, 90.0, 225.0, 315.0, 135.0, 45.0):
+                t = math.radians(ang)
+                px, py = cx + r * math.cos(t), cy + r * math.sin(t)
+                clear = min((abs(math.hypot(k.cx - px, k.cy - py) - k.r) for k in v.circles
+                             if abs(k.r - r) > 0.02 or math.hypot(k.cx - cx, k.cy - cy) > 0.05), default=1e9)
+                if best is None or clear > best[0] + 0.5:
+                    best = (clear, px, py, t)
+            _, px, py, t = best
+            tip = Ann(self.b.nid("G"), "callout", vname, [[box]], target=(px, py), target_r=0.0,
+                      edge_dir=(-math.sin(t), math.cos(t)), edge_snap=False)
+            tip.notes.append("datum-tip")
+            return tip
+        return None
+
     def _face_frame(self, hit) -> Ann | None:
         """The frame callout already on the top or bottom face of the front view, when
         the datum plane is that face."""
@@ -634,7 +674,11 @@ class Gdt:
             ft = next((x for x in self.geo.features if x.id == d.feature_id), None)
             if d.kind == "axis" and ft is not None:
                 a = self._feature_callout({ft.id})
-                if a is not None:
+                seat = self._seat_datum_tip(d, ft, a, box) if a is not None else None
+                if seat is not None:
+                    self.b.add(seat)
+                    done = True
+                elif a is not None:
                     a.lines += [[SPACER], [box]]
                     done = True
                 elif ft.kind == FeatureKind.turned_diameter and self.b.o.family == "rotational":
