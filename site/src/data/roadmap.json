@@ -13,7 +13,7 @@
     },
     {
       "state": "today",
-      "what": "Six sample drawing sheets pass the drawing checker: heatsink OT-1006, welded clevis OT-1008 and chassis OT-1005 (round 29), robot bracket OT-1001 (round 26), spindle OT-1004 and pump hub OT-1007 (round 25). The spindle and pump hub were withdrawn in rounds 22 and 23 after the checker found errors it had missed, and pass again after the drawing generator rework. The heatsink (round 21) was withdrawn in round 28 after the checker found two inspection rows with different limits on one printed dimension, and passes again in round 29 with one pitch row",
+      "what": "All eight sample drawing sheets pass the drawing checker: gearbox OT-1002 and quad motor mount OT-1003 (round 30), heatsink OT-1006, welded clevis OT-1008 and chassis OT-1005 (round 29), robot bracket OT-1001 (round 26), spindle OT-1004 and pump hub OT-1007 (round 25). The spindle and pump hub were withdrawn in rounds 22 and 23 after the checker found errors it had missed, and pass again after the drawing generator rework. The heatsink (round 21) was withdrawn in round 28 after the checker found two inspection rows with different limits on one printed dimension, and passes again in round 29 with one pitch row",
       "short": "3 drawing sheets pass the checker: robot bracket, spindle, pump hub",
       "when": "now",
       "link": "drawings/"
@@ -26,11 +26,11 @@
       "issue": "issues/4"
     },
     {
-      "state": "progress",
-      "what": "Remaining drawing sheets: quad motor mount OT-1003, gearbox OT-1002. Each is published when it passes the checker",
-      "short": "Remaining drawing sheets, published as each passes",
-      "when": "as each passes",
-      "issue": "issues/6"
+      "state": "planned",
+      "what": "Drawing generator community work: templates per part family, far-side and auxiliary views, inch mode on the sheet, dimension-graph closure. Each issue names its entry files and acceptance",
+      "short": "Drawing generator community work (issues #73-#90)",
+      "when": "open to contributors",
+      "issue": "issues?q=is%3Aissue+label%3Adrawings"
     },
     {
       "state": "today",

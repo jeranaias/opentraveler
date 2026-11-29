@@ -43,75 +43,75 @@
   },
   {
    "id": "C009",
-   "description": "F002..F006 4X hole dia 3.20"
+   "description": "F002..F006 2X hole dia 3.20"
   },
   {
    "id": "C010",
-   "description": "F002..F006 2X through hole on PCD 16 first hole at 45 deg from the X axis, 2X 180 deg apart"
+   "description": "F003..F004 2X hole dia 3.20"
   },
   {
    "id": "C011",
-   "description": "F003..F004 2X through hole on PCD 19 first hole at 135 deg from the X axis, 2X 180 deg apart"
+   "description": "F002..F006 2X through hole on PCD 16 first hole at 45 deg from the X axis, 2X 180 deg apart"
   },
   {
    "id": "C012",
-   "description": "F005 hole dia 8.00"
+   "description": "F003..F004 2X through hole on PCD 19 first hole at 135 deg from the X axis, 2X 180 deg apart"
   },
   {
    "id": "C013",
-   "description": "F005 through hole position X 41.50 from datum C"
+   "description": "F005 hole dia 8.00"
   },
   {
    "id": "C014",
-   "description": "F005 through hole position Y 11.00 from datum D"
+   "description": "F005 through hole position X 41.50 from datum C"
   },
   {
    "id": "C015",
-   "description": "F007..F008 2X thread M3x0.5-6H"
+   "description": "F005 through hole position Y 11.00 from datum D"
   },
   {
    "id": "C016",
-   "description": "F007..F008 2X through hole pitch X 14"
+   "description": "F007..F008 2X thread M3x0.5-6H"
   },
   {
    "id": "C017",
-   "description": "F007..F008 2X through hole first of field position X 7.00 from datum C"
+   "description": "F007..F008 2X through hole pitch X 14"
   },
   {
    "id": "C018",
-   "description": "F007..F008 2X through hole first of field position Z 26.00 below datum B"
+   "description": "F007..F008 2X through hole first of field position X 7.00 from datum C"
   },
   {
    "id": "C019",
-   "description": "F009..F010 2X hole dia 3.40"
+   "description": "F007..F008 2X through hole first of field position Z 26.00 below datum B"
   },
   {
    "id": "C020",
-   "description": "F009..F010 2X counterbore dia"
+   "description": "F009..F010 2X hole dia 3.40"
   },
   {
    "id": "C021",
-   "description": "F009..F010 2X counterbore depth"
+   "description": "F009..F010 2X counterbore dia"
   },
   {
    "id": "C022",
-   "description": "F009..F010 2X counterbore pitch X 14"
+   "description": "F009..F010 2X counterbore depth"
   },
   {
    "id": "C023",
-   "description": "F009..F010 2X counterbore first of field position X 7.00 from datum C"
+   "description": "F009..F010 2X counterbore pitch X 14"
   },
   {
    "id": "C024",
-   "description": "F009..F010 2X counterbore first of field position Z 26.00 below datum B"
+   "description": "F009..F010 2X counterbore first of field position X 7.00 from datum C"
   },
   {
    "id": "C025",
-   "description": "F011 step height"
+   "description": "F009..F010 2X counterbore first of field position Z 26.00 below datum B"
   },
   {
    "id": "C026",
-   "description": "F011 step width"
+   "description": "F011 step height"
   },
   {
    "id": "C027",
@@ -153,25 +153,25 @@
  "dimensions": [
   {
    "characteristic": "C001",
-   "balloon": 17,
+   "balloon": 16,
    "view": "top",
    "text": "57.5"
   },
   {
    "characteristic": "C002",
-   "balloon": 20,
+   "balloon": 19,
    "view": "top",
    "text": "32"
   },
   {
    "characteristic": "C003",
-   "balloon": 8,
+   "balloon": 7,
    "view": "front",
    "text": "32"
   },
   {
    "characteristic": "C004",
-   "balloon": 7,
+   "balloon": 6,
    "view": "front",
    "text": "28"
   },
@@ -207,105 +207,105 @@
   },
   {
    "characteristic": "C010",
+   "balloon": 20,
+   "view": "top",
+   "text": "2X Ø3.2 THRU ON Ø19 ±0.05 PCD"
+  },
+  {
+   "characteristic": "C011",
    "balloon": 25,
    "view": "top",
    "text": "45° ±0.5°"
   },
   {
-   "characteristic": "C011",
+   "characteristic": "C012",
    "balloon": 26,
    "view": "top",
    "text": "135° ±0.5°"
   },
   {
-   "characteristic": "C012",
+   "characteristic": "C013",
    "balloon": 24,
    "view": "top",
    "text": "Ø8 THRU"
   },
   {
-   "characteristic": "C013",
-   "balloon": 18,
+   "characteristic": "C014",
+   "balloon": 17,
    "view": "top",
    "text": "41.5"
   },
   {
-   "characteristic": "C014",
-   "balloon": 19,
+   "characteristic": "C015",
+   "balloon": 18,
    "view": "top",
    "text": "11"
   },
   {
-   "characteristic": "C015",
-   "balloon": 13,
+   "characteristic": "C016",
+   "balloon": 12,
    "view": "front",
    "text": "2X M3X0.5-6H THRU"
   },
   {
-   "characteristic": "C016",
-   "balloon": 5,
+   "characteristic": "C017",
+   "balloon": 4,
    "view": "front",
    "text": "14"
   },
   {
-   "characteristic": "C017",
-   "balloon": 9,
+   "characteristic": "C018",
+   "balloon": 8,
    "view": "front",
    "text": "7"
   },
   {
-   "characteristic": "C018",
+   "characteristic": "C019",
    "balloon": 1,
    "view": "front",
    "text": "26"
   },
   {
-   "characteristic": "C019",
-   "balloon": 14,
-   "view": "front",
-   "text": "2X Ø3.4 THRU ⌴ Ø6 ↧3.2"
-  },
-  {
    "characteristic": "C020",
-   "balloon": 15,
+   "balloon": 13,
    "view": "front",
    "text": "2X Ø3.4 THRU ⌴ Ø6 ↧3.2"
   },
   {
    "characteristic": "C021",
-   "balloon": 16,
+   "balloon": 14,
    "view": "front",
    "text": "2X Ø3.4 THRU ⌴ Ø6 ↧3.2"
   },
   {
    "characteristic": "C022",
-   "balloon": 6,
+   "balloon": 15,
+   "view": "front",
+   "text": "2X Ø3.4 THRU ⌴ Ø6 ↧3.2"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 5,
    "view": "front",
    "text": "14"
   },
   {
-   "characteristic": "C023",
-   "balloon": 10,
+   "characteristic": "C024",
+   "balloon": 9,
    "view": "front",
    "text": "7"
   },
   {
-   "characteristic": "C024",
+   "characteristic": "C025",
    "balloon": 2,
    "view": "front",
    "text": "26"
   },
   {
-   "characteristic": "C025",
-   "balloon": 4,
-   "view": "front",
-   "text": "28"
-  },
-  {
    "characteristic": "C026",
    "balloon": 3,
    "view": "front",
-   "text": "26.5"
+   "text": "28"
   },
   {
    "characteristic": "C027",
@@ -345,7 +345,7 @@
   },
   {
    "characteristic": "C033",
-   "balloon": 12,
+   "balloon": 11,
    "view": "front",
    "text": "│ ⏥ │ 0.05 │   │ B │"
   },
@@ -357,7 +357,7 @@
   },
   {
    "characteristic": "C035",
-   "balloon": 11,
+   "balloon": 10,
    "view": "front",
    "text": "│ ∥ │ 0.1 │ A │"
   },
@@ -366,6 +366,12 @@
    "balloon": null,
    "view": "front",
    "text": "(21)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "front",
+   "text": "(26.5)"
   },
   {
    "characteristic": null,
