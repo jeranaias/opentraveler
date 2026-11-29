@@ -15,14 +15,26 @@ concurrency:
 
 # GitHub-hosted runners only; never a self-hosted runner on a public repo
 jobs:
+  # the suite is split three ways (collected test ids dealt round-robin) so each shard stays well
+  # inside its timeout; the drawing chain alone made one job run past 30 minutes
   test:
+    name: test (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen --python 3.12
-      - run: uv run pytest -q
+      - name: Pick this shard's tests
+        run: |
+          uv run pytest --collect-only -q -p no:cacheprovider | grep '::' > all-tests.txt
+          awk -v n=3 -v k=${{ matrix.shard }} '(NR - 1) % n == k - 1' all-tests.txt > shard.txt
+          echo "$(wc -l < all-tests.txt) tests collected, $(wc -l < shard.txt) in shard ${{ matrix.shard }}"
+      - run: uv run pytest -q -p no:cacheprovider @shard.txt
 
   lint:
     runs-on: ubuntu-latest
