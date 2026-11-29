@@ -1,6 +1,6 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "drawing matrix run 46242086744 on 040e406 (drawing/sheet-lane): choose and plan-only datums on by default, checker rules TOL-16, INS-11, INS-10 both-sides welds",
+ "source": "drawing matrix run 46246565359 on bdc613e (drawing/sheet-lane): choose floor by view_share; checker LAY-12 adds a major on quad",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
@@ -36,10 +36,10 @@
    "part": "OT-1003",
    "counts": {
     "critical": 0,
-    "major": 3,
+    "major": 4,
     "minor": 2
    },
-   "score": 302,
+   "score": 402,
    "pass": false
   },
   "robot_elbow_bracket": {
