@@ -15,199 +15,199 @@
   },
   {
    "id": "C002",
-   "description": "Overall size Y 120.00"
-  },
-  {
-   "id": "C003",
    "description": "Overall size Z 50.00 [Wall height]"
   },
   {
-   "id": "C004",
+   "id": "C003",
    "description": "Sheet thickness 1.5"
   },
   {
-   "id": "C005",
+   "id": "C004",
    "description": "F001..F053 8X hole dia 4.22 [PEM CLS-M3 hole dia per PEM bulletin]"
   },
   {
-   "id": "C006",
+   "id": "C005",
    "description": "F001 through hole position X 20.00 from the left end face"
   },
   {
-   "id": "C007",
+   "id": "C006",
    "description": "F001 through hole position Y 10.00 from the front face"
   },
   {
-   "id": "C008",
+   "id": "C007",
    "description": "F002 through hole position X 73.00 from the left end face"
   },
   {
-   "id": "C009",
+   "id": "C008",
    "description": "F002 through hole position Y 10.00 from the front face"
   },
   {
-   "id": "C010",
+   "id": "C009",
    "description": "F003 through hole position X 127.00 from the left end face"
   },
   {
-   "id": "C011",
+   "id": "C010",
    "description": "F003 through hole position Y 10.00 from the front face"
   },
   {
-   "id": "C012",
+   "id": "C011",
    "description": "F004 through hole position X 180.00 from the left end face"
   },
   {
-   "id": "C013",
+   "id": "C012",
    "description": "F004 through hole position Y 10.00 from the front face"
   },
   {
-   "id": "C014",
+   "id": "C013",
    "description": "F050 through hole position X 20.00 from the left end face"
   },
   {
-   "id": "C015",
+   "id": "C014",
    "description": "F050 through hole position Y 110.00 from the front face"
   },
   {
-   "id": "C016",
+   "id": "C015",
    "description": "F051 through hole position X 73.00 from the left end face"
   },
   {
-   "id": "C017",
+   "id": "C016",
    "description": "F051 through hole position Y 110.00 from the front face"
   },
   {
-   "id": "C018",
+   "id": "C017",
    "description": "F052 through hole position X 127.00 from the left end face"
   },
   {
-   "id": "C019",
+   "id": "C018",
    "description": "F052 through hole position Y 110.00 from the front face"
   },
   {
-   "id": "C020",
+   "id": "C019",
    "description": "F053 through hole position X 180.00 from the left end face"
   },
   {
-   "id": "C021",
+   "id": "C020",
    "description": "F053 through hole position Y 110.00 from the front face"
   },
   {
-   "id": "C022",
+   "id": "C021",
    "description": "F005..F049 4X hole dia 5.40 [PEM SO-M3 hole dia per PEM bulletin]"
   },
   {
-   "id": "C023",
+   "id": "C022",
    "description": "F005..F049 4X through hole pitch X 92 [Standoff pattern]"
   },
   {
-   "id": "C024",
+   "id": "C023",
    "description": "F005..F049 4X through hole pitch Y 72"
   },
   {
-   "id": "C025",
+   "id": "C024",
    "description": "F005..F049 4X through hole first of field position X 14.00 from the left end face"
   },
   {
-   "id": "C026",
+   "id": "C025",
    "description": "F005..F049 4X through hole first of field position Y 24.00 from the front face"
   },
   {
-   "id": "C027",
+   "id": "C026",
    "description": "F007..F048 4X hole dia 3.40"
   },
   {
-   "id": "C028",
+   "id": "C027",
    "description": "F007..F048 4X through hole pitch X 32"
   },
   {
-   "id": "C029",
+   "id": "C028",
    "description": "F007..F048 4X through hole pitch Y 32"
   },
   {
-   "id": "C030",
+   "id": "C029",
    "description": "F007..F048 4X through hole square centre position X 150.00 from the left end face"
   },
   {
-   "id": "C031",
+   "id": "C030",
    "description": "F007..F048 4X through hole square centre position Y 60.00 from the front face"
   },
   {
-   "id": "C032",
+   "id": "C031",
    "description": "F008..F047 37X hole dia 4.00"
   },
   {
-   "id": "C033",
+   "id": "C032",
    "description": "F008..F047 37X through hole hex pitch 5.5"
   },
   {
-   "id": "C034",
+   "id": "C033",
    "description": "F008..F047 37X through hole field centre position X 150.00 from the left end face"
   },
   {
-   "id": "C035",
+   "id": "C034",
    "description": "F008..F047 37X through hole field centre position Y 60.00 from the front face"
   },
   {
-   "id": "C036",
+   "id": "C035",
    "description": "F054 rectangular cutout width"
   },
   {
-   "id": "C037",
+   "id": "C036",
    "description": "F054 rectangular cutout length"
   },
   {
-   "id": "C038",
+   "id": "C037",
    "description": "F054 rectangular cutout position X 184.00 from the left end face"
   },
   {
-   "id": "C039",
+   "id": "C038",
    "description": "F054 rectangular cutout position Z 22.00 from the bottom face"
   },
   {
-   "id": "C040",
+   "id": "C039",
    "description": "F055..F066 12X slot width"
   },
   {
-   "id": "C041",
+   "id": "C040",
    "description": "F055..F066 12X slot length"
   },
   {
-   "id": "C042",
+   "id": "C041",
    "description": "F055..F066 12X slot pitch X 12"
   },
   {
-   "id": "C043",
+   "id": "C042",
    "description": "F055..F066 12X slot first of field position X 34.00 from the left end face"
   },
   {
-   "id": "C044",
+   "id": "C043",
    "description": "F055..F066 12X slot first of field position Z 25.00 from the bottom face"
   },
   {
-   "id": "C045",
+   "id": "C044",
    "description": "F067..F078 12X slot width"
   },
   {
-   "id": "C046",
+   "id": "C045",
    "description": "F067..F078 12X slot length"
   },
   {
-   "id": "C047",
+   "id": "C046",
    "description": "F067..F078 12X slot pitch X 12"
   },
   {
-   "id": "C048",
+   "id": "C047",
    "description": "F067..F078 12X slot first of field position X 34.00 from the left end face"
   },
   {
-   "id": "C049",
+   "id": "C048",
    "description": "F067..F078 12X slot first of field position Z 25.00 from the bottom face"
   },
   {
-   "id": "C050",
+   "id": "C049",
    "description": "F079 bend angle 90 deg [Bend angle]"
+  },
+  {
+   "id": "C050",
+   "description": "F079 flange length 16 (outside of the bend to the free edge)"
   },
   {
    "id": "C051",
@@ -223,195 +223,199 @@
   },
   {
    "id": "C054",
+   "description": "F082 flange length 16 (outside of the bend to the free edge)"
+  },
+  {
+   "id": "C055",
    "description": "Inside width between walls 117"
   }
  ],
  "dimensions": [
   {
    "characteristic": "C001",
-   "balloon": 35,
+   "balloon": 34,
    "view": "top",
    "text": "200"
   },
   {
    "characteristic": "C002",
-   "balloon": 2,
-   "view": "front",
-   "text": "120"
-  },
-  {
-   "characteristic": "C003",
-   "balloon": 4,
+   "balloon": 3,
    "view": "front",
    "text": "50 ±0.3"
   },
   {
-   "characteristic": "C004",
-   "balloon": 3,
+   "characteristic": "C003",
+   "balloon": 2,
    "view": "front",
    "text": "1.5"
   },
   {
-   "characteristic": "C005",
-   "balloon": 37,
+   "characteristic": "C004",
+   "balloon": 36,
    "view": "top",
    "text": "8X Ø4.22 +0.08/0 THRU"
   },
   {
-   "characteristic": "C006",
-   "balloon": 17,
+   "characteristic": "C005",
+   "balloon": 16,
    "view": "top",
    "text": "20"
   },
   {
+   "characteristic": "C006",
+   "balloon": 12,
+   "view": "top",
+   "text": "10"
+  },
+  {
    "characteristic": "C007",
+   "balloon": 22,
+   "view": "top",
+   "text": "73"
+  },
+  {
+   "characteristic": "C008",
    "balloon": 13,
    "view": "top",
    "text": "10"
   },
   {
-   "characteristic": "C008",
-   "balloon": 23,
+   "characteristic": "C009",
+   "balloon": 24,
    "view": "top",
-   "text": "73"
+   "text": "127"
   },
   {
-   "characteristic": "C009",
+   "characteristic": "C010",
    "balloon": 14,
    "view": "top",
    "text": "10"
   },
   {
-   "characteristic": "C010",
-   "balloon": 25,
+   "characteristic": "C011",
+   "balloon": 32,
    "view": "top",
-   "text": "127"
+   "text": "180"
   },
   {
-   "characteristic": "C011",
+   "characteristic": "C012",
    "balloon": 15,
    "view": "top",
    "text": "10"
   },
   {
-   "characteristic": "C012",
-   "balloon": 33,
-   "view": "top",
-   "text": "180"
-  },
-  {
    "characteristic": "C013",
-   "balloon": 16,
+   "balloon": 17,
    "view": "top",
-   "text": "10"
+   "text": "20"
   },
   {
    "characteristic": "C014",
    "balloon": 18,
    "view": "top",
-   "text": "20"
+   "text": "110"
   },
   {
    "characteristic": "C015",
+   "balloon": 23,
+   "view": "top",
+   "text": "73"
+  },
+  {
+   "characteristic": "C016",
    "balloon": 19,
    "view": "top",
    "text": "110"
   },
   {
-   "characteristic": "C016",
-   "balloon": 24,
+   "characteristic": "C017",
+   "balloon": 25,
    "view": "top",
-   "text": "73"
+   "text": "127"
   },
   {
-   "characteristic": "C017",
+   "characteristic": "C018",
    "balloon": 20,
    "view": "top",
    "text": "110"
   },
   {
-   "characteristic": "C018",
-   "balloon": 26,
+   "characteristic": "C019",
+   "balloon": 33,
    "view": "top",
-   "text": "127"
+   "text": "180"
   },
   {
-   "characteristic": "C019",
+   "characteristic": "C020",
    "balloon": 21,
    "view": "top",
    "text": "110"
   },
   {
-   "characteristic": "C020",
-   "balloon": 34,
-   "view": "top",
-   "text": "180"
-  },
-  {
    "characteristic": "C021",
-   "balloon": 22,
+   "balloon": 35,
    "view": "top",
-   "text": "110"
+   "text": "4X Ø5.4 +0.08/0 THRU"
   },
   {
    "characteristic": "C022",
-   "balloon": 36,
+   "balloon": 10,
    "view": "top",
-   "text": "4X Ø5.4 +0.08/0 THRU"
+   "text": "92 ±0.1"
   },
   {
    "characteristic": "C023",
    "balloon": 11,
    "view": "top",
-   "text": "92 ±0.1"
-  },
-  {
-   "characteristic": "C024",
-   "balloon": 12,
-   "view": "top",
    "text": "72"
   },
   {
-   "characteristic": "C025",
-   "balloon": 10,
+   "characteristic": "C024",
+   "balloon": 9,
    "view": "top",
    "text": "14"
   },
   {
-   "characteristic": "C026",
-   "balloon": 9,
+   "characteristic": "C025",
+   "balloon": 8,
    "view": "top",
    "text": "24"
   },
   {
-   "characteristic": "C027",
-   "balloon": 38,
+   "characteristic": "C026",
+   "balloon": 37,
    "view": "top",
    "text": "4X Ø3.4 THRU ON (32) X (32) SQUARE"
   },
   {
+   "characteristic": "C027",
+   "balloon": 26,
+   "view": "top",
+   "text": "32"
+  },
+  {
    "characteristic": "C028",
-   "balloon": 27,
+   "balloon": 31,
    "view": "top",
    "text": "32"
   },
   {
    "characteristic": "C029",
-   "balloon": 32,
-   "view": "top",
-   "text": "32"
-  },
-  {
-   "characteristic": "C030",
-   "balloon": 30,
+   "balloon": 29,
    "view": "top",
    "text": "150"
   },
   {
-   "characteristic": "C031",
-   "balloon": 28,
+   "characteristic": "C030",
+   "balloon": 27,
    "view": "top",
    "text": "60"
+  },
+  {
+   "characteristic": "C031",
+   "balloon": 38,
+   "view": "top",
+   "text": "37X Ø4 THRU STAGGERED 60° ON 5.5 PITCH"
   },
   {
    "characteristic": "C032",
@@ -421,135 +425,147 @@
   },
   {
    "characteristic": "C033",
-   "balloon": 40,
-   "view": "top",
-   "text": "37X Ø4 THRU STAGGERED 60° ON 5.5 PITCH"
-  },
-  {
-   "characteristic": "C034",
-   "balloon": 31,
+   "balloon": 30,
    "view": "top",
    "text": "150"
   },
   {
-   "characteristic": "C035",
-   "balloon": 29,
+   "characteristic": "C034",
+   "balloon": 28,
    "view": "top",
    "text": "60"
   },
   {
-   "characteristic": "C036",
-   "balloon": 54,
+   "characteristic": "C035",
+   "balloon": 53,
    "view": "right",
-   "text": "16 X 13.5 POCKET THRU R1"
+   "text": "16 X 13.5 CUTOUT THRU R1 CORNERS FAR SIDE"
+  },
+  {
+   "characteristic": "C036",
+   "balloon": 52,
+   "view": "right",
+   "text": "16 X 13.5 CUTOUT THRU R1 CORNERS FAR SIDE"
   },
   {
    "characteristic": "C037",
-   "balloon": 53,
+   "balloon": 44,
    "view": "right",
-   "text": "16 X 13.5 POCKET THRU R1"
+   "text": "184"
   },
   {
    "characteristic": "C038",
    "balloon": 45,
    "view": "right",
-   "text": "184"
-  },
-  {
-   "characteristic": "C039",
-   "balloon": 46,
-   "view": "right",
    "text": "22"
   },
   {
-   "characteristic": "C040",
-   "balloon": 51,
-   "view": "right",
-   "text": "24X 20 X 3 SLOT THRU R1.5"
-  },
-  {
-   "characteristic": "C041",
-   "balloon": 49,
-   "view": "right",
-   "text": "24X 20 X 3 SLOT THRU R1.5"
-  },
-  {
-   "characteristic": "C042",
-   "balloon": 43,
-   "view": "right",
-   "text": "12"
-  },
-  {
-   "characteristic": "C043",
-   "balloon": 41,
-   "view": "right",
-   "text": "34"
-  },
-  {
-   "characteristic": "C044",
-   "balloon": 47,
-   "view": "right",
-   "text": "25"
-  },
-  {
-   "characteristic": "C045",
-   "balloon": 52,
-   "view": "right",
-   "text": "24X 20 X 3 SLOT THRU R1.5"
-  },
-  {
-   "characteristic": "C046",
+   "characteristic": "C039",
    "balloon": 50,
    "view": "right",
    "text": "24X 20 X 3 SLOT THRU R1.5"
   },
   {
-   "characteristic": "C047",
-   "balloon": 44,
+   "characteristic": "C040",
+   "balloon": 48,
+   "view": "right",
+   "text": "24X 20 X 3 SLOT THRU R1.5"
+  },
+  {
+   "characteristic": "C041",
+   "balloon": 42,
    "view": "right",
    "text": "12"
   },
   {
-   "characteristic": "C048",
-   "balloon": 42,
+   "characteristic": "C042",
+   "balloon": 40,
    "view": "right",
    "text": "34"
   },
   {
-   "characteristic": "C049",
-   "balloon": 48,
+   "characteristic": "C043",
+   "balloon": 46,
    "view": "right",
    "text": "25"
   },
   {
+   "characteristic": "C044",
+   "balloon": 51,
+   "view": "right",
+   "text": "24X 20 X 3 SLOT THRU R1.5"
+  },
+  {
+   "characteristic": "C045",
+   "balloon": 49,
+   "view": "right",
+   "text": "24X 20 X 3 SLOT THRU R1.5"
+  },
+  {
+   "characteristic": "C046",
+   "balloon": 43,
+   "view": "right",
+   "text": "12"
+  },
+  {
+   "characteristic": "C047",
+   "balloon": 41,
+   "view": "right",
+   "text": "34"
+  },
+  {
+   "characteristic": "C048",
+   "balloon": 47,
+   "view": "right",
+   "text": "25"
+  },
+  {
+   "characteristic": "C049",
+   "balloon": 4,
+   "view": "front",
+   "text": "4X 90° BEND R1.5"
+  },
+  {
    "characteristic": "C050",
+   "balloon": 54,
+   "view": "notes",
+   "text": "2X FLANGE LENGTH 16 (OUTSIDE OF THE BEND TO THE FREE EDGE)"
+  },
+  {
+   "characteristic": "C051",
    "balloon": 5,
    "view": "front",
    "text": "4X 90° BEND R1.5"
   },
   {
-   "characteristic": "C051",
+   "characteristic": "C052",
    "balloon": 6,
    "view": "front",
    "text": "4X 90° BEND R1.5"
   },
   {
-   "characteristic": "C052",
+   "characteristic": "C053",
    "balloon": 7,
    "view": "front",
    "text": "4X 90° BEND R1.5"
   },
   {
-   "characteristic": "C053",
-   "balloon": 8,
-   "view": "front",
-   "text": "4X 90° BEND R1.5"
+   "characteristic": "C054",
+   "balloon": 55,
+   "view": "notes",
+   "text": "2X FLANGE LENGTH 16 (OUTSIDE OF THE BEND TO THE FREE EDGE)"
   },
   {
-   "characteristic": "C054",
+   "characteristic": "C055",
    "balloon": 1,
    "view": "front",
    "text": "117 ±0.3"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "front",
+   "text": "(120)"
   },
   {
    "characteristic": null,
