@@ -356,6 +356,26 @@ class BasicLocation(BaseModel):
     z: float
 
 
+class Measure(BaseModel):
+    """What a plan row measures, as data (the drawing places one dimension per Measure
+    and never reads the description). Filled by the inspection plan for every row."""
+
+    quantity: Literal["size", "location", "pitch", "angle", "thread", "form", "orientation", "position", "runout",
+                      "surface", "weld", "count"]
+    # size / pitch / location: diameter | width | length | depth | thickness | height | radius | chamfer |
+    # across_flats | overall | pcd | pitch | distance | offset; a geometric control: its name (flatness, ...)
+    what: str | None = None
+    feature_ids: list[str] = Field(default_factory=list)  # every feature covered (all n of a pattern)
+    from_ref: str | None = None  # datum letter ("C") or feature id ("F006") the value runs from
+    # when from_ref is None: the part's envelope face it runs from ("from the left end face" = "-x")
+    from_face: Literal["-x", "+x", "-y", "+y", "-z", "+z"] | None = None
+    # model axes; "axial" = along the feature's own axis (a depth); None for a diameter
+    direction: Literal["x", "y", "z", "axial", "radial"] | tuple[float, float, float] | None = None
+    scope: Literal["individual", "pattern"] = "individual"
+    n: int | None = None  # pattern size when scope == "pattern"
+    datums: list[str] = Field(default_factory=list)  # the frame as cited (common datums "A-B"), = datum_refs
+
+
 class Characteristic(BaseModel):
     id: str  # "C001" — same id on drawing balloon, plan row, Carbon characteristic
     feature_id: str | None = None
@@ -384,6 +404,7 @@ class Characteristic(BaseModel):
     # always the value; a geometric tolerance reads "Flatness 0.05", never +/-. The
     # description keeps the drafting detail the drawing matches on.
     label: str | None = None
+    measure: Measure | None = None  # what the row measures, structured (absent in older plans)
 
 
 class Datum(BaseModel):

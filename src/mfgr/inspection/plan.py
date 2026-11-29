@@ -26,7 +26,7 @@ import math
 import re
 from dataclasses import dataclass, field
 
-from mfgr.model import (BasicLocation, Characteristic, Confidence, Datum, Feature, FeatureKind, InspectionPlan,
+from mfgr.model import (BasicLocation, Characteristic, Confidence, Datum, Feature, FeatureKind, InspectionPlan, Measure,
                         PartGeometry, PartInput, Requirement, Routing, SamplingRule, Tolerance, Vec3)
 
 from . import gauges, tolerances
@@ -66,6 +66,9 @@ class _Draft:
     match_kind: str | None = None  # what a print requirement may claim it as: location, distance, pcd
     count: int | None = None  # pattern size (one characteristic, n features)
     pattern: dict | None = None  # bolt circle: pcd, start_angle_deg, pitch_angle_deg (basic)
+    # what the row measures, as its creator knows it (Measure fields: quantity, what,
+    # from_ref, from_face, direction); the rest is derived in _measure
+    measure: dict = field(default_factory=dict)
 
     def fids(self) -> list[str]:
         if self.feature_ids:
@@ -243,7 +246,9 @@ def _size_drafts(f: Feature, geo: PartGeometry) -> list[_Draft]:
         if ai is not None and f.location is not None:
             loc = _xyz(f.location)[ai]
             lo = _xyz(geo.bbox.min)[ai]
-            d.append(_Draft(f, "height", f"face height {'XYZ'[ai]}", round(loc - lo, 4), primary=True))
+            d.append(_Draft(f, "height", f"face height {'XYZ'[ai]}", round(loc - lo, 4), primary=True,
+                            measure={"quantity": "location", "what": "height", "from_face": "-" + "xyz"[ai],
+                                     "direction": "xyz"[ai]}))
         else:
             d.append(_Draft(f, "profile", "face profile", 0.0, primary=True))
     elif k == K.outer_profile and f.tolerance is not None:
@@ -1297,7 +1302,9 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
         if ref is not None:  # from the datum face the drawing's ordinates start at
             v = _snap(ref[0])
             out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} from datum {ref[1]}", round(v, 4),
-                              feature_ids=ids, match_kind="location", reasons=[reason]))
+                              feature_ids=ids, match_kind="location", reasons=[reason],
+                              measure={"quantity": "location", "what": "offset", "from_ref": ref[1],
+                                       "direction": "xyz"[i]}))
             return
         dp = _datum_plane(drf, i, p[i])
         if dp is not None:  # another datum face across this direction (a seat, a flange face)
@@ -1305,11 +1312,15 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
             word = ("below" if dist < 0 else "above") if i == 2 else "outside" if outside else "from"
             v = _snap(abs(dist))
             out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} {word} datum {letter}", round(v, 4),
-                              feature_ids=ids, match_kind="location", reasons=[reason]))
+                              feature_ids=ids, match_kind="location", reasons=[reason],
+                              measure={"quantity": "location", "what": "offset", "from_ref": letter,
+                                       "direction": "xyz"[i]}))
             return
         v = _snap(p[i] - lo[i])
         out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} from the {_MIN_FACE[ax[i]]}", round(v, 4),
-                          feature_ids=ids, match_kind="location", reasons=[reason]))
+                          feature_ids=ids, match_kind="location", reasons=[reason],
+                          measure={"quantity": "location", "what": "offset", "from_face": "-" + "xyz"[i],
+                                   "direction": "xyz"[i]}))
 
     ids = [f.id for f in fs]
     if len(fs) >= 2:
@@ -1332,7 +1343,9 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
                         and math.dist((cx, cy), tuple(_xyz(b.location)[i] for i in plane)) <= SAME_MM), None)
             out.append(_Draft(f0, "position", f"{name} bolt circle PCD {pcd:g}"
                               + (f" on the {hub.id} axis" if hub is not None else ""), pcd, feature_ids=ids,
-                              match_kind="pcd", reasons=[reason]))
+                              match_kind="pcd", reasons=[reason],
+                              measure={"quantity": "pitch", "what": "pcd",
+                                       "from_ref": hub.id if hub is not None else None}))
             if hub is not None:
                 return out  # centred on a bore: the bore's own location places it
             centre[plane[0]], centre[plane[1]] = cx, cy
@@ -1345,7 +1358,8 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
                 if len(vals) > 1:
                     p = round(_snap((vals[-1] - vals[0]) / (len(vals) - 1)), NOMINAL_DP)
                     out.append(_Draft(f0, "position", f"{name} pitch {ax[i]} {p:g}", p, feature_ids=ids,
-                                      match_kind="distance", reasons=[reason]))
+                                      match_kind="distance", reasons=[reason],
+                                      measure={"quantity": "pitch", "what": "pitch", "direction": "xyz"[i]}))
             if len(cols) == 2 and len(rows) == 2 and abs((cols[1] - cols[0]) - (rows[1] - rows[0])) < 0.01:
                 # four holes on a square: the drawing draws and locates the square's
                 # centre (ON 32 X 32 SQUARE), so the pattern is located there
@@ -1360,7 +1374,8 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
         if hexf is not None:
             c2, p, along, rad = hexf
             out.append(_Draft(f0, "position", f"{name} hex pitch {p:g}", round(p, 4), feature_ids=ids,
-                              match_kind="distance", reasons=[reason]))
+                              match_kind="distance", reasons=[reason],
+                              measure={"quantity": "pitch", "what": "hex_pitch"}))
             centre[plane[0]], centre[plane[1]] = c2
             for i in plane:
                 loc_row(f0, centre, i, f"{name} field centre", ids)
@@ -1374,10 +1389,13 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
                 gids = [f.id for f in g]
                 gname = f"{g[0].id}..{g[-1].id} {n}X {_label(f0)}"
                 out.append(_Draft(g[0], "position", f"{gname} on PCD {pcd:g} around {hub.id}", pcd,
-                                  feature_ids=gids, match_kind="pcd", reasons=[reason]))
+                                  feature_ids=gids, match_kind="pcd", reasons=[reason],
+                                  measure={"quantity": "pitch", "what": "pcd", "from_ref": hub.id}))
                 out.append(_Draft(g[0], "angle", f"{gname} on PCD {pcd:g} first hole at {start:g} deg from the "
                                   f"{ax[plane[0]]} axis, {n}X {360.0 / n:g} deg apart", start, unit="deg",
-                                  default_kind="angle", feature_ids=gids, match_kind="angle", reasons=[reason]))
+                                  default_kind="angle", feature_ids=gids, match_kind="angle", reasons=[reason],
+                                  measure={"quantity": "angle", "what": "clocking", "from_ref": hub.id,
+                                           "direction": "xyz"[plane[0]]}))
             return out
     # coaxial like features (a clevis's pin bores through both lugs) share one location:
     # one row per direction for the set, never a copy per lug
@@ -1414,7 +1432,8 @@ def _candidates(geo: PartGeometry, units: list[list[Feature]]) -> list[_Draft]:
             if circ is not None:
                 dia = 2 * circ[1]
                 out.append(_Draft(f0, "position", f"{f0.id}..{fs[-1].id} {len(fs)}X {_label(f0)} PCD {dia:.2f}",
-                                  round(dia, 4), feature_ids=[f.id for f in fs], optional="pcd"))
+                                  round(dia, 4), feature_ids=[f.id for f in fs], optional="pcd",
+                                  measure={"quantity": "pitch", "what": "pcd"}))
         if f0.kind == K.pocket and not (f0.params.get("through") or 0) > 0 and ai is not None:
             D = _p(f0, "depth")
             if D:
@@ -1436,7 +1455,8 @@ def _candidates(geo: PartGeometry, units: list[list[Feature]]) -> list[_Draft]:
                     else:
                         t = geo.bbox.size[ai] - D
                     out.append(_Draft(f, "height", f"{f.id} pocket floor thickness {t:.2f}", round(t, 4),
-                                      feature_ids=[f.id], optional="thickness", reasons=[flag] if flag else []))
+                                      feature_ids=[f.id], optional="thickness", reasons=[flag] if flag else [],
+                                      measure={"quantity": "size", "what": "thickness", "direction": "axial"}))
     bores = [f for f in geo.features if f.kind in HOLE_KINDS and f.location is not None and f.axis is not None]
     bores = sorted(bores, key=lambda f: (-(_p(f, "diameter") or 0), _fnum(f)))[:40]
     for i, a in enumerate(bores):
@@ -1447,8 +1467,13 @@ def _candidates(geo: PartGeometry, units: list[list[Feature]]) -> list[_Draft]:
             d = _line_dist(a, b)
             if d is None or d < 1.0:
                 continue
+            sep = [q - p for p, q in zip(_xyz(a.location), _xyz(b.location))]
+            ax = next(("xyz"[k] for k in range(3) if abs(abs(sep[k]) - math.sqrt(_dot(sep, sep))) < 1e-6), None)
             out.append(_Draft(a, "position", f"{a.id}-{b.id} centre distance {d:.2f}", round(d, 4),
-                              feature_ids=[a.id, b.id], optional="distance"))
+                              feature_ids=[a.id, b.id], optional="distance",
+                              measure={"quantity": "location", "what": "distance", "from_ref": a.id,
+                                       "direction": ax or tuple(round(x, 6) for x in (_unit_vec(tuple(sep))
+                                                                                   or (0.0, 0.0, 0.0)))}))
     return out
 
 
@@ -1769,7 +1794,9 @@ def _unit_drafts(fs: list[Feature], geo: PartGeometry, csk: set[str], drf: _DRF)
         lo = _xyz(geo.bbox.min)[i]
         start = _snap(_xyz(f0.location)[i] - (_p(f0, "length") or 0) / 2 - lo)
         out.append(_Draft(f0, "position", f"{head} flat position {'XYZ'[i]} {start:.2f} from the left end face",
-                          round(start, 4), feature_ids=ids, match_kind="location"))
+                          round(start, 4), feature_ids=ids, match_kind="location",
+                          measure={"quantity": "location", "what": "offset", "from_face": "-" + "xyz"[i],
+                                   "direction": "xyz"[i]}))
     return out
 
 
@@ -1902,12 +1929,15 @@ def _overall(geo: PartGeometry) -> list[_Draft]:
     if geo.is_rotational:
         i = _turning_axis(geo)
         dia = max(s[k] for k in range(3) if k != i)
-        return [_Draft(None, "outside_size", f"Overall length {s[i]:.2f}", s[i]),
-                _Draft(None, "outside_diameter", f"Overall dia {dia:.2f}", dia)]
-    out = [_Draft(None, "outside_size", f"Overall size {n} {v:.2f}", v) for n, v in zip("XYZ", s)]
+        return [_Draft(None, "outside_size", f"Overall length {s[i]:.2f}", s[i],
+                       measure={"quantity": "size", "what": "overall", "direction": "xyz"[i]}),
+                _Draft(None, "outside_diameter", f"Overall dia {dia:.2f}", dia,
+                       measure={"quantity": "size", "what": "diameter", "direction": "radial"})]
+    out = [_Draft(None, "outside_size", f"Overall size {n} {v:.2f}", v,
+                  measure={"quantity": "size", "what": "overall", "direction": n.lower()}) for n, v in zip("XYZ", s)]
     if geo.is_sheet_metal and geo.sheet_thickness_mm:
         out.append(_Draft(None, "outside_size", f"Sheet thickness {geo.sheet_thickness_mm:g}",
-                          geo.sheet_thickness_mm))
+                          geo.sheet_thickness_mm, measure={"quantity": "size", "what": "thickness"}))
     # a body with lugs standing out: the body between its own flat sides is a size of its own
     prof = next((f for f in geo.features if f.kind == K.outer_profile), None)
     if prof is not None:
@@ -1918,7 +1948,7 @@ def _overall(geo: PartGeometry) -> list[_Draft]:
                 continue
             if abs(a - lo[k]) > SAME_MM or abs(b - hi[k]) > SAME_MM:
                 out.append(_Draft(None, "outside_size", f"Body size {n.upper()} {b - a:.2f} (between body faces)",
-                                  b - a))
+                                  b - a, measure={"quantity": "size", "what": "overall", "direction": n}))
     return out
 
 
@@ -2108,6 +2138,7 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
             count=dr.count,
             kind=dr.char_type, zone=dr.zone, datum_refs=_common_refs(list(dr.datum_refs), drf.datums),  # type: ignore[arg-type]
             basic=list(dr.basic), requirement=dr.requirement, pattern=dr.pattern,
+            measure=_measure(dr, fids, _common_refs(list(dr.datum_refs), drf.datums)),
         ))
 
     _flag_datum_rows(chars, drf.datums)
@@ -2136,6 +2167,65 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
         notes.append("No PMI in the model: sizes come from the model and the print requirements")
     return InspectionPlan(part_number=part.part_number, revision=part.revision, characteristics=chars,
                           datums=drf.datums, confirmations=confirmations, notes=notes)
+
+
+# the geometric control a row's words name -> (Measure quantity, its name)
+_CONTROL_WORDS = (
+    (("total runout",), ("runout", "total_runout")), (("runout",), ("runout", "runout")),
+    (("flatness", "flat "), ("form", "flatness")), (("straightness",), ("form", "straightness")),
+    (("circularity", "roundness"), ("form", "circularity")), (("cylindricity",), ("form", "cylindricity")),
+    (("perpendicularity", "perpendicular", "squareness"), ("orientation", "perpendicularity")),
+    (("parallelism", "parallel"), ("orientation", "parallelism")), (("angularity",), ("orientation", "angularity")),
+    (("true position", "position"), ("position", "position")),
+    (("concentricity", "coaxiality"), ("position", "coaxiality")),
+    (("symmetry",), ("position", "symmetry")), (("surface finish", " ra "), ("surface", "roughness")),
+    (("profile",), ("form", "profile")),
+)
+_SIZE_WORDS = (("across flats", "across_flats"), ("thickness", "thickness"), ("width", "width"),
+               ("length", "length"), ("height", "height"), ("depth", "depth"), ("leg", "length"),
+               ("overall", "overall"), ("dia", "diameter"))
+
+
+def _measure(dr: _Draft, fids: list[str], refs: list[str]) -> Measure:
+    """The row as data, from the facts it was drafted from: its kind, features, frame
+    and the hints its creator set (a location's datum or face and direction)."""
+    h = dict(dr.measure)
+    desc = f" {dr.description.lower()} "
+    ct = dr.char_type
+    if "quantity" not in h:
+        if ct == "thread":
+            h["quantity"] = "thread"
+        elif ct == "weld":
+            h["quantity"] = "weld"
+        elif ct == "angle":
+            h["quantity"] = "angle"
+        elif ct in ("position", "profile"):
+            q = next((qw for words, qw in _CONTROL_WORDS if any(w in desc for w in words)), None)
+            if ct == "position" and not refs and (dr.match_kind or dr.optional) in ("pcd",):
+                q = ("pitch", "pcd")
+            elif ct == "position" and not refs and (dr.match_kind or dr.optional) == "distance":
+                q = ("location", "distance")
+            elif ct == "position" and not refs and q == ("position", "position"):
+                q = ("location", "offset")
+            q = q or (("position", "position") if ct == "position" else ("form", "profile"))
+            h["quantity"] = q[0]
+            h.setdefault("what", q[1])
+        else:
+            h["quantity"] = "size"
+    if h["quantity"] == "size" and "what" not in h:
+        if ct in ("hole_diameter", "outside_diameter"):
+            h["what"] = "diameter"
+        elif ct in ("chamfer", "radius"):
+            h["what"] = ct
+        elif ct == "depth":
+            h["what"] = "depth"
+        else:
+            h["what"] = next((w for k, w in _SIZE_WORDS if k in desc), None)
+    if h.get("what") == "depth" and "direction" not in h:
+        h["direction"] = "axial"
+    n = dr.count or (len(fids) if len(fids) > 1 and h.get("what") != "distance" else None)
+    return Measure(feature_ids=list(fids), datums=list(refs), scope="pattern" if n and n > 1 else "individual",
+                   n=n if n and n > 1 else None, **h)
 
 
 def _flag_datum_rows(chars: list[Characteristic], datums: list[Datum]) -> None:
