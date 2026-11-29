@@ -1,16 +1,16 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "",
+ "source": "drawing matrix run 46256153701 on 90f3ee8 (drawing/fix4 on integ1 f39d774): CON-04 drops a hole's claim on a centre line only when the line is another feature's axis",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
    "counts": {
     "critical": 0,
     "major": 0,
-    "minor": 3
+    "minor": 1
    },
-   "score": 3,
-   "pass": false
+   "score": 1,
+   "pass": true
   },
   "heatsink_block": {
    "part": "OT-1006",
