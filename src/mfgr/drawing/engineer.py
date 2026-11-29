@@ -349,6 +349,7 @@ def lip_dims(b: Builder, chars: list, names: list[str]) -> list:
         val.chars.extend(cs)
         b.add(Ann(b.nid("E"), "linear", vname, [[val]], orient=orient, side=side, p1=p1, p2=p2, rank=1))
         placed += cs
+    return placed
 
 
 def plate_dims(b: Builder, chars: list, names: list[str]) -> list:
