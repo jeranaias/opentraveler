@@ -127,3 +127,17 @@ MAP's round-25 plan changes are in this head, and so is checker 7a2ae5a, so CI l
   - The pocket frames now read | A | D | B |, matching C007 and note 6.
   - The X ordinate zero is still on the boss tip, so the boxed 94.25, 113.5 and 132.75 still contradict
     "BASIC DIMENSIONS FROM DATUMS A AND D". That fix is routed to SHEET.
+
+## Confirmed on drawing/integ1 after the #31 merge (f39d774, Drawings run 46255792429)
+
+The pump hub and spindle SVGs and drawing.json are byte-identical to the cbe2fc7 renders reviewed above, and CI
+scores both 0/0/1 (LAY-04).
+
+| Sheet | Run | Verdict |
+|---|---|---|
+| pump_hub (OT-1007) | 46255792429 | **PASS** 0/0/2 |
+| spindle_shaft (OT-1004) | 46255792429 | **PASS** 0/0/1 |
+
+The robot waits on the ordinate-origin PR. The probe run 46253551922 checks visually at 0/0/1, and the final
+verdict will come from the integ1 run once that PR lands. The wording of C029 ("left end face" should read
+"boss tip") goes to MAP as a minor.
