@@ -1,10 +1,10 @@
 {
   "hold": false,
   "status": "2 of 8 sheets pass the drawing checker; the rest are in progress",
-  "note": "Set by hand from docs/reviews/round-12.md. Only sheets that passed full-size checker review (linter and visual pass) are listed under passed; the site publishes those and shows every other sheet as in progress with its ETA. The passed SVGs are the round-12 renders, kept in docs/samples/checked/.",
-  "round": 12,
+  "note": "Set by hand from the checker reviews. Only sheets that passed full-size checker review (linter and visual pass) are listed under passed; the site publishes those and shows every other sheet as in progress with its ETA. The spindle shaft is the round-15 render (docs/reviews/round-15.md) and the pump hub the round-12 render (docs/reviews/round-12.md), both kept in docs/samples/checked/.",
+  "round": 15,
   "date": "2026-11-28",
-  "source": "docs/reviews/round-12.md",
+  "source": "docs/reviews/round-15.md",
   "checklist": "docs/drawing-checklist.md",
   "rule": "0 critical, 0 major and at most 2 minor findings per sheet",
   "checked": 8,
@@ -43,7 +43,7 @@
       "sheet": "spindle_shaft",
       "part_number": "OT-1004",
       "verdict": "pass",
-      "status": "passed checker review, round 12"
+      "status": "passed checker review, round 15"
     },
     {
       "sheet": "sheet_enclosure",
