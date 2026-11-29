@@ -16,9 +16,10 @@ from mfgr.model import Confidence, Drawing, DrawingDimension, InspectionPlan, Pa
 from .annotate import (HOLE_KINDS, Ann, Builder, Val, _vec, bind, choose_orientation, hole_visible,
                        is_note_characteristic, is_weld, view_for_axis)
 from .annotate import P
+from .choose import choose, v2
 from .engineer import engineer_dims
 from .weld import weld_symbols
-from .export import read_dxf_texts, write_dxf, write_pdf, write_svg
+from .export import read_dxf_texts, svg_text, write_dxf, write_pdf, write_svg
 from .fmt import general_block_lines, num, tol_suffix
 from .layout import BALLOON_R, Layout, notes_height
 from .sheet import SYMBOLS, Circle, Sheet, Text, prim_bbox, rect_inflate, rects_overlap, seg_hits_rect, segments, text_width
@@ -803,6 +804,65 @@ def _radius_said(note: str, b: Builder) -> bool:
     return False
 
 
+def _dimension_records(anns: list[Ann], lay: Layout, balloon_no: dict[str, int]) -> list[DrawingDimension]:
+    """The drawing record's dimensions: one per characteristic a placed annotation carries."""
+    dims: list[DrawingDimension] = []
+    for a in anns:
+        pl = lay.placed.get(a.id)
+        if pl is None:
+            continue
+        text = a.text()
+        w = getattr(a, "weld", None)
+        if w:  # the symbol's triangle is drawn, not text: the record names what the sheet shows
+            n = f"{w['count']}X " if w.get("count", 1) > 1 else ""
+            text = f"{n}{w['size']} ◣ {w['length']} FILLET WELD SYMBOL" + (", BOTH SIDES" if w["both"] else ", ARROW SIDE")
+        vname = a.view or "notes"
+        ids = a.char_ids
+        if ids:
+            for cid in ids:
+                dims.append(DrawingDimension(characteristic_id=cid, view=vname, text=text, balloon=balloon_no[cid]))
+        else:
+            dims.append(DrawingDimension(characteristic_id=None, view=vname, text=text, balloon=None))
+    return dims
+
+
+def _choose_layout(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder,
+                   notes: list[tuple[str, Ann | None]], note_anns: list[Ann], balloon_no: dict[str, int],
+                   names: list[str], plan: InspectionPlan):
+    """MFGR_DRAWING_V2=choose: the sheet, scale and pictorial with the lowest lint score
+    among the first layouts that meet the hard constraints (see choose.py)."""
+    from mfgr.drawing_lint import lint_text
+
+    wf, hf = views["front"].size
+    ht = views["top"].size[1] if "top" in names else 0.0
+    wr = views["right"].size[0]
+    hb = views["bottom"].size[1] if "bottom" in names else 0.0
+    wl = (views["left"].size[0] if "left" in names else 0.0) + (wf if "rear" in names else 0.0)
+    gw, gh = 40 + (20 if wl else 0), 40 + (20 if hb else 0)  # the annotation bands between and around views
+
+    def frames(size):
+        W, H = SHEETS[size]
+        return frame_rect(Sheet(W, H)), title_rect(Sheet(W, H))
+
+    def prefits(size, s):
+        fr, _ = frames(size)
+        return (wl + wf + wr) * s <= (fr[2] - fr[0]) - gw + 6 and (hb + hf + ht) * s <= (fr[3] - fr[1]) - gh + 6
+
+    def render(size, s, iso_max, iso_top):
+        fr, tbr = frames(size)
+        at = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=iso_max, iso_top=iso_top)
+        at.overlaps, at.fits = _check_overlaps(at.sheet, fr, tbr), _check_fits(at.sheet, fr)
+        return at
+
+    def lint(at, size):
+        dims = _dimension_records(b.anns + note_anns, at.layout, balloon_no)
+        return lint_text(svg_text(at.sheet), plan=plan, meta=part,
+                         drawing={"dimensions": [d.model_dump(mode="json") for d in dims]})
+
+    sizes = [sheet_size] + (["C"] if sheet_size == "A3" else [])
+    return choose(sizes, SCALES, prefits, render, lambda at, size: at.fits, lint)
+
+
 def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: InspectionPlan, out_dir: str,
                   sheet_size: str = "A3", notes: list[str] | None = None) -> Drawing:
     """`notes`: the part's own notes (datums, finish requirements), printed after the
@@ -1028,84 +1088,92 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     # The sheet is picked after the scale: a clean layout whose drawing covers 40-75% of
     # the usable sheet wins at the largest scale; a crowded or empty sheet only when no
     # sheet size gives a sheet in that band.
-    clean: list = []  # (attempt, size, fill)
-    for size in [sheet_size] + (["C"] if sheet_size == "A3" else []):
-        if size != sheet_size and best is not None and best_score == 0 and best.scale >= 1.0                 and clean and FILL_MIN <= clean[0][2] <= FILL_MAX:
-            break
-        W, H = SHEETS[size]
-        fr = frame_rect(Sheet(W, H))
-        tbr = title_rect(Sheet(W, H))
-        wf, hf = views["front"].size
-        _, ht = views["top"].size
-        wr, _ = views["right"].size
-        ht = ht if "top" in names else 0.0
-        hb = views["bottom"].size[1] if "bottom" in names else 0.0
-        wl = views["left"].size[0] if "left" in names else 0.0
-        wl += wf if "rear" in names else 0.0
-        gw = 40 + (20 if wl else 0)
-        gh = 40 + (20 if hb else 0)
-        tried = 0
-        for s in SCALES:
-            # a rough pre-check (the render itself checks the fit): a few mm short of the
-            # nominal gaps is still worth a try
-            if (wl + wf + wr) * s > (fr[2] - fr[0]) - gw + 6 or (hb + hf + ht) * s > (fr[3] - fr[1]) - gh + 6:
-                continue
-            # never shrink the part to a speck to dodge one clash: views must stay readable
-            if tried and max((wl + wf + wr) * s / (fr[2] - fr[0]), (hb + hf + ht) * s / (fr[3] - fr[1])) < 0.18:
+    chosen = None
+    if v2("choose"):
+        chosen, log = _choose_layout(part, sheet_size, views, b, notes, note_anns, balloon_no, names, plan)
+        if chosen is not None:
+            best, best_size, best_score = chosen.attempt, chosen.size, 0
+            attempts = log
+    if chosen is None:
+        clean: list = []  # (attempt, size, fill)
+        for size in [sheet_size] + (["C"] if sheet_size == "A3" else []):
+            if size != sheet_size and best is not None and best_score == 0 and best.scale >= 1.0 \
+                    and clean and FILL_MIN <= clean[0][2] <= FILL_MAX:
                 break
-            tried += 1
-            at = _render(part, size, views, b, notes, balloon_no, s, names)
-            ov = _check_overlaps(at.sheet, fr, tbr)
-            fits = _check_fits(at.sheet, fr)
-            score = len(ov) + len(fits) + len(at.problems)
-            at.overlaps, at.fits = ov, fits
-            if score and any("notes" in p or "isometric" in p for p in at.problems):
-                # a crowded sheet: the pictorial at the top of its space, else a smaller one
-                # (it is only a reference), may free the room
-                for im, top in ((0.5, True), (0.2, False), (0.1, False)):
-                    at3 = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=im, iso_top=top)
-                    ov3, fits3 = _check_overlaps(at3.sheet, fr, tbr), _check_fits(at3.sheet, fr)
-                    sc3 = len(ov3) + len(fits3) + len(at3.problems)
-                    if sc3 < score:
-                        at, ov, fits, score = at3, ov3, fits3, sc3
-                        at.overlaps, at.fits = ov, fits
-                    if score == 0:
-                        break
-            fill = sheet_fill(at.sheet, fr, tbr) if score == 0 else None
-            attempts.append({"sheet": size, "scale": s, "problems": at.problems, "overlaps": ov[:10],
-                             "fits": fits[:10], "fill": fill,
-                             "strained": list(getattr(at, "strained", []))})
-            # near the floor too: a long notes block counts toward this fill, not the checker's
-            if score == 0 and fill < FILL_MIN + 0.12:
-                at2 = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=1.0)
-                ov2, fits2 = _check_overlaps(at2.sheet, fr, tbr), _check_fits(at2.sheet, fr)
-                if not (ov2 or fits2 or at2.problems):
-                    f2 = sheet_fill(at2.sheet, fr, tbr)
-                    if f2 > fill:
-                        at, fill = at2, f2
-                        at.overlaps, at.fits = ov2, fits2
-                        attempts.append({"sheet": size, "scale": s, "iso": at.iso_scale, "problems": [],
-                                         "overlaps": [], "fits": [], "fill": fill,
-                                         "strained": list(getattr(at, "strained", []))})
-            if score == 0:
-                clean.append((at, size, fill))
-            better = best is None or score < best_score or (score == best_score and s > best.scale)
-            if size != sheet_size and best is not None and score == best_score:
-                better = s > best.scale  # the bigger sheet only for a bigger, readable scale
-            if better:
-                best, best_score, best_size = at, score, size
-            if score == 0:
-                break
-    if clean:
-        def rank(c):
-            at_, size_, fill_ = c
-            inband = FILL_MIN <= fill_ <= FILL_MAX
-            off = 0.0 if inband else min(abs(fill_ - FILL_MIN), abs(fill_ - FILL_MAX))
-            # out of the band: within 5% of it the larger scale wins (full size where the
-            # sheet allows it)
-            return (not inband, round(off / 0.05) if not inband else 0, -at_.scale, size_ != sheet_size)
-        best, best_size, _ = min(clean, key=rank)
-        best_score = 0
+            W, H = SHEETS[size]
+            fr = frame_rect(Sheet(W, H))
+            tbr = title_rect(Sheet(W, H))
+            wf, hf = views["front"].size
+            _, ht = views["top"].size
+            wr, _ = views["right"].size
+            ht = ht if "top" in names else 0.0
+            hb = views["bottom"].size[1] if "bottom" in names else 0.0
+            wl = views["left"].size[0] if "left" in names else 0.0
+            wl += wf if "rear" in names else 0.0
+            gw = 40 + (20 if wl else 0)
+            gh = 40 + (20 if hb else 0)
+            tried = 0
+            for s in SCALES:
+                # a rough pre-check (the render itself checks the fit): a few mm short of the
+                # nominal gaps is still worth a try
+                if (wl + wf + wr) * s > (fr[2] - fr[0]) - gw + 6 or (hb + hf + ht) * s > (fr[3] - fr[1]) - gh + 6:
+                    continue
+                # never shrink the part to a speck to dodge one clash: views must stay readable
+                if tried and max((wl + wf + wr) * s / (fr[2] - fr[0]), (hb + hf + ht) * s / (fr[3] - fr[1])) < 0.18:
+                    break
+                tried += 1
+                at = _render(part, size, views, b, notes, balloon_no, s, names)
+                ov = _check_overlaps(at.sheet, fr, tbr)
+                fits = _check_fits(at.sheet, fr)
+                score = len(ov) + len(fits) + len(at.problems)
+                at.overlaps, at.fits = ov, fits
+                if score and any("notes" in p or "isometric" in p for p in at.problems):
+                    # a crowded sheet: the pictorial at the top of its space, else a smaller one
+                    # (it is only a reference), may free the room
+                    for im, top in ((0.5, True), (0.2, False), (0.1, False)):
+                        at3 = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=im, iso_top=top)
+                        ov3, fits3 = _check_overlaps(at3.sheet, fr, tbr), _check_fits(at3.sheet, fr)
+                        sc3 = len(ov3) + len(fits3) + len(at3.problems)
+                        if sc3 < score:
+                            at, ov, fits, score = at3, ov3, fits3, sc3
+                            at.overlaps, at.fits = ov, fits
+                        if score == 0:
+                            break
+                fill = sheet_fill(at.sheet, fr, tbr) if score == 0 else None
+                attempts.append({"sheet": size, "scale": s, "problems": at.problems, "overlaps": ov[:10],
+                                 "fits": fits[:10], "fill": fill,
+                                 "strained": list(getattr(at, "strained", []))})
+                # near the floor too: a long notes block counts toward this fill, not the checker's
+                if score == 0 and fill < FILL_MIN + 0.12:
+                    at2 = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=1.0)
+                    ov2, fits2 = _check_overlaps(at2.sheet, fr, tbr), _check_fits(at2.sheet, fr)
+                    if not (ov2 or fits2 or at2.problems):
+                        f2 = sheet_fill(at2.sheet, fr, tbr)
+                        if f2 > fill:
+                            at, fill = at2, f2
+                            at.overlaps, at.fits = ov2, fits2
+                            attempts.append({"sheet": size, "scale": s, "iso": at.iso_scale, "problems": [],
+                                             "overlaps": [], "fits": [], "fill": fill,
+                                             "strained": list(getattr(at, "strained", []))})
+                if score == 0:
+                    clean.append((at, size, fill))
+                better = best is None or score < best_score or (score == best_score and s > best.scale)
+                if size != sheet_size and best is not None and score == best_score:
+                    better = s > best.scale  # the bigger sheet only for a bigger, readable scale
+                if better:
+                    best, best_score, best_size = at, score, size
+                if score == 0:
+                    break
+        if clean:
+            def rank(c):
+                at_, size_, fill_ = c
+                inband = FILL_MIN <= fill_ <= FILL_MAX
+                off = 0.0 if inband else min(abs(fill_ - FILL_MIN), abs(fill_ - FILL_MAX))
+                # out of the band: within 5% of it the larger scale wins (full size where the
+                # sheet allows it)
+                return (not inband, round(off / 0.05) if not inband else 0, -at_.scale, size_ != sheet_size)
+            best, best_size, _ = min(clean, key=rank)
+            best_score = 0
     sheet_size = best_size
     W, H = SHEETS[sheet_size]
     fr = frame_rect(Sheet(W, H))
@@ -1128,25 +1196,8 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     write_dxf(sheet, dxf)
 
     # dimensions list
-    dims: list[DrawingDimension] = []
-    placed_ids = set()
-    for a in b.anns + note_anns:
-        pl = lay.placed.get(a.id)
-        if pl is None:
-            continue
-        text = a.text()
-        w = getattr(a, "weld", None)
-        if w:  # the symbol's triangle is drawn, not text: the record names what the sheet shows
-            n = f"{w['count']}X " if w.get("count", 1) > 1 else ""
-            text = f"{n}{w['size']} ◣ {w['length']} FILLET WELD SYMBOL" + (", BOTH SIDES" if w["both"] else ", ARROW SIDE")
-        vname = a.view or "notes"
-        ids = a.char_ids
-        if ids:
-            for cid in ids:
-                dims.append(DrawingDimension(characteristic_id=cid, view=vname, text=text, balloon=balloon_no[cid]))
-                placed_ids.add(cid)
-        else:
-            dims.append(DrawingDimension(characteristic_id=None, view=vname, text=text, balloon=None))
+    dims = _dimension_records(b.anns + note_anns, lay, balloon_no)
+    placed_ids = {d.characteristic_id for d in dims if d.characteristic_id}
 
     missing = [c.id for c in plan.characteristics if c.id not in placed_ids]
     if missing:
