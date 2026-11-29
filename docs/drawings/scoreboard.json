@@ -1,6 +1,6 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "integ1 scoreboard (#63 welded run 46271279924; heatsink_block run 46272804200); gearbox_housing from #54 run 46276852689 (M6 split + round 27: 1301 -> 1)",
+ "source": "integ1 scoreboard (#63 welded run 46271279924; heatsink_block run 46281236147, #68); gearbox_housing from #54 run 46276852689 (M6 split + round 27: 1301 -> 1)",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
@@ -16,11 +16,11 @@
    "part": "OT-1006",
    "counts": {
     "critical": 0,
-    "major": 1,
+    "major": 0,
     "minor": 1
    },
-   "score": 101,
-   "pass": false
+   "score": 1,
+   "pass": true
   },
   "pump_hub": {
    "part": "OT-1007",

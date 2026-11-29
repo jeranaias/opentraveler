@@ -1564,6 +1564,9 @@ _FAMILY = (
     (("weld", "fillet", "throat"), {"weld"}),
     (("above", "below", "offset", "location", "located"), {"location"}),
     (("pcd", "bolt circle", "pitch circle"), {"pcd"}),
+    # a pattern's pitch ("Fin pitch": the slots between the fins are cut on it): the
+    # pattern's own pitch row carries it, never a second row on the same value
+    (("pitch",), {"distance"}),
     (("distance", "centre", "center", "spacing", "pattern"), {"distance"}),
     (("thickness", "floor", "wall"), {"thickness", "outside_size", "height"}),
     (("depth",), {"depth"}),

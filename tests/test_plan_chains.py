@@ -182,3 +182,14 @@ def test_gearbox_flange_and_end_wall_step(tmp_path: Path):
     assert any(x.endswith("step depth X") for x in d) and any(x.endswith("step height Z") for x in d), d
     h = next(c for c in plan.characteristics if c.description.endswith("step height Z"))
     assert h.nominal == pytest.approx(60.0)
+
+
+def test_heatsink_one_pitch_row(tmp_path: Path):
+    """Round 28: the print's 'Fin pitch 6 +/-0.05' is the slot pattern's own pitch row (the
+    slots between the fins are cut on it), not a second row on the same printed value."""
+    plan = _plan("heatsink_block", tmp_path)
+    six = [c for c in plan.characteristics if c.measure and c.measure.quantity == "pitch"
+           and abs(c.nominal - 6.0) < 1e-6]
+    assert len(six) == 1, [c.description for c in six]
+    assert six[0].plus == six[0].minus == pytest.approx(0.05) and six[0].requirement == "Fin pitch"
+    assert len(six[0].feature_ids) == 13
