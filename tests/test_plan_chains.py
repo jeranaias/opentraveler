@@ -101,3 +101,52 @@ def test_round_end_is_a_boss_tip(name, tip, tmp_path: Path):
         assert not any("end face" in d or "front face" in d for d in locs), locs
     else:
         assert not tips, tips
+
+
+def test_enclosure_lips_and_inside_width(tmp_path: Path):
+    """Each return lip has a flange length row (the flat pattern is cut to it), and the
+    inside width (the print requirement) is the width row: the overall 120 = 117 + 2 x 1.5
+    gets no row and prints as reference."""
+    plan = _plan("sheet_enclosure", tmp_path)
+    lips = [c for c in plan.characteristics if c.measure and c.measure.what == "flange"]
+    assert len(lips) == 2 and all(c.nominal == pytest.approx(16.0) and c.feature_ids for c in lips), \
+        [(c.description, c.nominal) for c in lips]
+    assert not any(c.description.startswith("Overall size Y") for c in plan.characteristics)
+    assert any(c.nominal == 117.0 and "Inside width" in c.description for c in plan.characteristics)
+
+
+def test_welded_lugs_sized_gapped_and_placed(tmp_path: Path):
+    """The clevis lugs: each plate's thickness, the pin gap between them and where the
+    first stands from datum B, every row on the lug plates' features."""
+    plan = _plan("welded_bracket", tmp_path)
+    thick = [c for c in plan.characteristics if " plate thickness " in f" {c.description} "]
+    assert len(thick) == 2 and all(c.nominal == pytest.approx(10.0) for c in thick), [c.description for c in thick]
+    lugs = {c.feature_id for c in thick}
+    gap = [c for c in plan.characteristics if c.measure and c.measure.what == "gap"]
+    assert len(gap) == 1 and gap[0].nominal == pytest.approx(30.0) and set(gap[0].feature_ids) == lugs
+    pos = [c for c in plan.characteristics if "plate position" in c.description]
+    assert len(pos) == 1 and pos[0].measure.from_ref == "B" and pos[0].nominal == pytest.approx(35.0), \
+        [c.description for c in pos]
+
+
+def test_i7_through_stock_and_i10():
+    from types import SimpleNamespace as N
+
+    from mfgr.drawing.invariants import check_ir
+    from mfgr.model import Characteristic, Measure
+
+    def row(cid, nom, what, fids=()):
+        return Characteristic.model_validate({
+            "id": cid, "description": f"{what} {nom}", "nominal": nom, "plus": 0.2, "minus": 0.2, "gauge": "caliper",
+            "sampling": {"kind": "all"}, "confidence": {"score": 0.9, "ready": True, "reasons": []},
+            "feature_ids": list(fids), "measure": Measure(quantity="size", what=what, feature_ids=list(fids))})
+
+    plan = N(characteristics=[row("C1", 120.0, "overall"), row("C2", 1.5, "thickness"), row("C3", 117.0, "width")],
+             datums=[])
+    found = check_ir([], plan, [])
+    assert any(f.startswith("I7: C3 (117) + 2 x C2 (1.5) closes on C1 (120)") for f in found), found
+    geo = N(features=[N(id="F1", kind="plate", params={}), N(id="F2", kind="bend", params={"flange": 16.0}),
+                      N(id="F3", kind="gusset", params={})])
+    plan2 = N(characteristics=[row("C1", 8.0, "thickness", ["F3"])], datums=[])
+    i10 = [f for f in check_ir([], plan2, [], geo=geo) if f.startswith("I10")]
+    assert len(i10) == 2 and "F1" in i10[0] and "F2" in i10[1], i10

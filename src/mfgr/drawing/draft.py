@@ -1341,7 +1341,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     if v2("bind"):  # drawing v2: the sheet's invariants against the plan, as not-ready reasons
         from .invariants import check_ir
 
-        reasons += check_ir(b.anns + note_anns, plan, dims, placed=set(lay.placed))
+        reasons += check_ir(b.anns + note_anns, plan, dims, placed=set(lay.placed), geo=geo)
     no_overlaps = not best.overlaps and not any("overlap" in p or "no clear space" in p for p in best.problems)
     fits_sheet = not best.fits and not any("fit" in p or "no room" in p for p in best.problems)
     reasons += best.overlaps[:20] + best.fits[:20] + best.problems
