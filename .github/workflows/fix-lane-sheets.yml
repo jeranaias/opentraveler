@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: fix-lane-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   sheet:
     runs-on: ubuntu-latest
