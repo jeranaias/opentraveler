@@ -346,7 +346,7 @@ def main() -> int:
     from mfgr.model import Confidence, Draft, DraftStatus, Drawing
     from mfgr.pipeline import part_from_meta
     from mfgr.routing import draft_routing
-    from mfgr.routing.shop import demo_shop
+    from mfgr.shopconf.store import seed_shop
     from _common import save
     from render import render
 
@@ -355,8 +355,11 @@ def main() -> int:
     steps = out / "_step"
     steps.mkdir(exist_ok=True)
     only = sys.argv[2].split(",") if len(sys.argv) > 2 else PARTS
-    shop = demo_shop()
-    # synthetic shop history for the demo shop, so times carry calibrated
+    # the shop the mock's Shop page shows (web/src/mock/shopSeed.ts is generated from the same
+    # seed by web/scripts/shop_seed.py): the configured sample shop, with its outside-finish
+    # suppliers, lead times and costs and its fixture rules, so the drafts don't ask for them
+    shop = seed_shop(sample=True)
+    # synthetic shop history for that shop, so times carry calibrated
     # estimates (history model, nearest past part, P10-P90) next to physics
     from mfgr.routing import Calibrator
     from mfgr.routing.synthetic import synthetic_history
