@@ -14,135 +14,135 @@
   },
   {
    "id": "C002",
-   "description": "Overall dia 45.00"
-  },
-  {
-   "id": "C003",
    "description": "F001 hole dia 12.00"
   },
   {
-   "id": "C004",
+   "id": "C003",
    "description": "F002 keyway width [Keyway width JS9]"
   },
   {
-   "id": "C005",
+   "id": "C004",
    "description": "F002 keyway depth [Keyway depth (t1)]"
   },
   {
-   "id": "C006",
+   "id": "C005",
    "description": "F002 keyway length"
   },
   {
-   "id": "C007",
+   "id": "C006",
    "description": "F002 slot true position 0.8 | A | B | C"
   },
   {
-   "id": "C008",
+   "id": "C007",
    "description": "F003 across flats 36"
   },
   {
-   "id": "C009",
+   "id": "C008",
    "description": "F003 flat length 30"
   },
   {
-   "id": "C010",
+   "id": "C009",
    "description": "F003 flat position Z 75.00 from the left end face"
   },
   {
-   "id": "C011",
+   "id": "C010",
    "description": "F004 thread M30x1.5-6g"
   },
   {
-   "id": "C012",
+   "id": "C011",
    "description": "F004 length 20"
   },
   {
-   "id": "C013",
+   "id": "C012",
    "description": "F005 dia 27.20"
   },
   {
-   "id": "C014",
+   "id": "C013",
    "description": "F005 length 4"
   },
   {
-   "id": "C015",
+   "id": "C014",
    "description": "F006 dia 25.00 [Drive end dia h6]"
   },
   {
-   "id": "C016",
+   "id": "C015",
    "description": "F006 length 47.5"
   },
   {
-   "id": "C017",
+   "id": "C016",
    "description": "F007 dia 30.00 [Front bearing journal dia j5]"
   },
   {
-   "id": "C018",
+   "id": "C017",
    "description": "F007 length 38"
   },
   {
-   "id": "C019",
+   "id": "C018",
    "description": "F008 dia 30.00 [Rear bearing journal dia j5]"
   },
   {
-   "id": "C020",
+   "id": "C019",
    "description": "F008 length 22.5"
   },
   {
-   "id": "C021",
+   "id": "C020",
    "description": "F009 dia 29.20"
   },
   {
-   "id": "C022",
+   "id": "C021",
    "description": "F009 length 2"
   },
   {
-   "id": "C023",
+   "id": "C022",
    "description": "F010 dia 29.20"
   },
   {
-   "id": "C024",
+   "id": "C023",
    "description": "F010 length 2"
   },
   {
-   "id": "C025",
+   "id": "C024",
    "description": "F011 dia 38.00"
   },
   {
-   "id": "C026",
+   "id": "C025",
    "description": "F011 length 8"
   },
   {
-   "id": "C027",
+   "id": "C026",
    "description": "F012 dia 38.00"
   },
   {
-   "id": "C028",
+   "id": "C027",
    "description": "F012 length 8"
   },
   {
-   "id": "C029",
+   "id": "C028",
    "description": "F013 dia 45.00"
   },
   {
-   "id": "C030",
+   "id": "C029",
    "description": "5X chamfers untoleranced, per general note (1)"
   },
   {
-   "id": "C031",
+   "id": "C030",
    "description": "1X chamfer untoleranced, per general note (0.5)"
   },
   {
-   "id": "C032",
+   "id": "C031",
    "description": "1X chamfer untoleranced, per general note (1.5)"
   },
   {
-   "id": "C033",
+   "id": "C032",
    "description": "1X chamfer untoleranced, per general note (2.5)"
   },
   {
+   "id": "C033",
+   "description": "Journal runout to common axis total runout 0.003 A-B 0.003 on the front journal F007"
+  },
+  {
    "id": "C034",
-   "description": "Journal runout to common axis total runout 0.003 A-B 0.003"
+   "description": "Journal runout to common axis total runout 0.003 A-B 0.003 on the rear journal F008"
   }
  ],
  "dimensions": [
@@ -154,201 +154,201 @@
   },
   {
    "characteristic": "C002",
-   "balloon": 12,
-   "view": "front",
-   "text": "Ø45"
-  },
-  {
-   "characteristic": "C003",
    "balloon": 31,
    "view": "right",
    "text": "Ø12 THRU"
   },
   {
-   "characteristic": "C004",
+   "characteristic": "C003",
    "balloon": 28,
    "view": "front",
    "text": "KEYSEAT 8 JS9 (±0.018) WIDE X 32 LONG │ ⌖ │ 0.8 │ A-B │ C │"
   },
   {
-   "characteristic": "C005",
+   "characteristic": "C004",
    "balloon": 32,
    "view": "secD",
    "text": "21 0/-0.2"
   },
   {
-   "characteristic": "C006",
+   "characteristic": "C005",
    "balloon": 29,
    "view": "front",
    "text": "KEYSEAT 8 JS9 (±0.018) WIDE X 32 LONG │ ⌖ │ 0.8 │ A-B │ C │"
   },
   {
-   "characteristic": "C007",
+   "characteristic": "C006",
    "balloon": 30,
    "view": "front",
    "text": "KEYSEAT 8 JS9 (±0.018) WIDE X 32 LONG │ ⌖ │ 0.8 │ A-B │ C │"
   },
   {
-   "characteristic": "C008",
+   "characteristic": "C007",
    "balloon": 33,
    "view": "secE",
    "text": "36"
   },
   {
-   "characteristic": "C009",
+   "characteristic": "C008",
    "balloon": 26,
    "view": "front",
    "text": "2X FLAT 30 LONG"
   },
   {
-   "characteristic": "C010",
+   "characteristic": "C009",
    "balloon": 1,
    "view": "front",
    "text": "75"
   },
   {
-   "characteristic": "C011",
-   "balloon": 16,
+   "characteristic": "C010",
+   "balloon": 15,
    "view": "front",
    "text": "M30X1.5-6g"
   },
   {
-   "characteristic": "C012",
+   "characteristic": "C011",
    "balloon": 10,
    "view": "front",
    "text": "20"
   },
   {
-   "characteristic": "C013",
+   "characteristic": "C012",
    "balloon": 25,
    "view": "front",
    "text": "Ø27.2 THREAD UNDERCUT DIN 76"
   },
   {
-   "characteristic": "C014",
+   "characteristic": "C013",
    "balloon": 4,
    "view": "front",
    "text": "4"
   },
   {
-   "characteristic": "C015",
+   "characteristic": "C014",
    "balloon": 27,
    "view": "front",
    "text": "Ø25 h6 (0/-0.013)"
   },
   {
-   "characteristic": "C016",
+   "characteristic": "C015",
    "balloon": 2,
    "view": "front",
    "text": "47.5"
   },
   {
-   "characteristic": "C017",
-   "balloon": 17,
+   "characteristic": "C016",
+   "balloon": 16,
    "view": "front",
    "text": "Ø30 j5 (+0.005/-0.004) │ ⌰ │ 0.003 │ A-B │   │ A │"
   },
   {
-   "characteristic": "C018",
+   "characteristic": "C017",
    "balloon": 3,
    "view": "front",
    "text": "38"
   },
   {
-   "characteristic": "C019",
-   "balloon": 19,
+   "characteristic": "C018",
+   "balloon": 18,
    "view": "front",
    "text": "Ø30 j5 (+0.005/-0.004) │ ⌰ │ 0.003 │ A-B │   │ B │"
   },
   {
-   "characteristic": "C020",
+   "characteristic": "C019",
    "balloon": 6,
    "view": "front",
    "text": "22.5"
   },
   {
-   "characteristic": "C021",
+   "characteristic": "C020",
    "balloon": 21,
    "view": "front",
    "text": "Ø29.2"
   },
   {
-   "characteristic": "C022",
+   "characteristic": "C021",
    "balloon": 5,
    "view": "front",
    "text": "2"
   },
   {
-   "characteristic": "C023",
+   "characteristic": "C022",
    "balloon": 22,
    "view": "front",
    "text": "Ø29.2"
   },
   {
-   "characteristic": "C024",
+   "characteristic": "C023",
    "balloon": 9,
    "view": "front",
    "text": "2"
   },
   {
-   "characteristic": "C025",
-   "balloon": 14,
+   "characteristic": "C024",
+   "balloon": 13,
    "view": "front",
    "text": "Ø38"
   },
   {
-   "characteristic": "C026",
+   "characteristic": "C025",
    "balloon": 7,
    "view": "front",
    "text": "8"
   },
   {
-   "characteristic": "C027",
-   "balloon": 15,
+   "characteristic": "C026",
+   "balloon": 14,
    "view": "front",
    "text": "Ø38"
   },
   {
-   "characteristic": "C028",
+   "characteristic": "C027",
    "balloon": 8,
    "view": "front",
    "text": "8"
   },
   {
-   "characteristic": "C029",
-   "balloon": 13,
+   "characteristic": "C028",
+   "balloon": 12,
    "view": "front",
    "text": "Ø45"
   },
   {
-   "characteristic": "C030",
+   "characteristic": "C029",
    "balloon": 34,
    "view": "notes",
    "text": "ALL CHAMFERS SHOWN 1 X 45° UNLESS OTHERWISE SPECIFIED"
   },
   {
-   "characteristic": "C031",
+   "characteristic": "C030",
    "balloon": 20,
    "view": "front",
    "text": "0.5 X 45°"
   },
   {
-   "characteristic": "C032",
+   "characteristic": "C031",
    "balloon": 23,
    "view": "front",
    "text": "1.5 X 45°"
   },
   {
-   "characteristic": "C033",
+   "characteristic": "C032",
    "balloon": 24,
    "view": "front",
    "text": "2.5 X 45°"
   },
   {
-   "characteristic": "C034",
-   "balloon": 18,
+   "characteristic": "C033",
+   "balloon": 17,
    "view": "front",
    "text": "Ø30 j5 (+0.005/-0.004) │ ⌰ │ 0.003 │ A-B │   │ A │"
+  },
+  {
+   "characteristic": "C034",
+   "balloon": 19,
+   "view": "front",
+   "text": "Ø30 j5 (+0.005/-0.004) │ ⌰ │ 0.003 │ A-B │   │ B │"
   },
   {
    "characteristic": null,

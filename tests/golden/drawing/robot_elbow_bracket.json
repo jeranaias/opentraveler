@@ -67,7 +67,7 @@
   },
   {
    "id": "C015",
-   "description": "F013..F014 2X pocket outline profile 0.5 | A | B | D (to the model)"
+   "description": "F013..F014 2X pocket outline profile 0.5 | A | D | B (to the model)"
   },
   {
    "id": "C016",
@@ -75,7 +75,7 @@
   },
   {
    "id": "C017",
-   "description": "F015..F017 3X pocket outline profile 0.5 | A | B | D (to the model)"
+   "description": "F015..F017 3X pocket outline profile 0.5 | A | D | B (to the model)"
   },
   {
    "id": "C018",
@@ -213,25 +213,25 @@
    "characteristic": "C014",
    "balloon": 23,
    "view": "top",
-   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ D │ B │"
   },
   {
    "characteristic": "C015",
    "balloon": 26,
    "view": "top",
-   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ D │ B │"
   },
   {
    "characteristic": "C016",
    "balloon": 10,
    "view": "top",
-   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ D │ B │"
   },
   {
    "characteristic": "C017",
    "balloon": 14,
    "view": "top",
-   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ D │ B │"
   },
   {
    "characteristic": "C018",
@@ -273,31 +273,31 @@
    "characteristic": "C024",
    "balloon": 24,
    "view": "top",
-   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ D │ B │"
   },
   {
    "characteristic": "C025",
    "balloon": 25,
    "view": "top",
-   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ D │ B │"
   },
   {
    "characteristic": "C026",
    "balloon": 11,
    "view": "top",
-   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ D │ B │"
   },
   {
    "characteristic": "C027",
    "balloon": 12,
    "view": "top",
-   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ D │ B │"
   },
   {
    "characteristic": "C028",
    "balloon": 13,
    "view": "top",
-   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ D │ B │"
   },
   {
    "characteristic": "C029",
