@@ -1,6 +1,6 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "",
+ "source": "drawing matrix run on f6a58f1 (drawing/fix): ordtext on by default",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
