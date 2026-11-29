@@ -120,7 +120,11 @@ def audit(plan, dwg) -> tuple[str, int]:
                     # frame, or its ID and OD, is several rows on purpose: noted, not flagged.
                     # As the linter's INS-10: a shared ordinate may locate several collinear features.
                     located = any(LOCATION.search(rows[c].description) for c in mates if c in rows)
-                    if len(feats) > 1 and not COUNT_TEXT.match(ds[0].text) and not located:
+                    # an AWS both-sides weld symbol states the arrow-side and other-side weld (INS-10 too)
+                    both_sides = len(mates) == 2 and re.search(r"\bBOTH SIDES\b", ds[0].text, re.I)
+                    if both_sides:
+                        note = "both-sides weld symbol carries its two welds"
+                    elif len(feats) > 1 and not COUNT_TEXT.match(ds[0].text) and not located:
                         flag.append(f"one printed '{ds[0].text}' stands for {len(feats)} features with no nX")
                     elif len(feats) > 1 and located:
                         note = f"shared ordinate locates {len(feats)} features"
