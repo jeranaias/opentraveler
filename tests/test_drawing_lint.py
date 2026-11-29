@@ -1004,7 +1004,7 @@ def test_one_plain_dimension_for_two_features_is_critical(tmp_path):
             {"characteristic_id": "C028", "text": "8", "view": "front", "balloon": 9}]
 
     def go(rws, ds):
-        sh = Sheet().plate().balloon("8-9", [r["id"] for r in rws], 320, 120)
+        sh = Sheet().plate().balloon(f"8-{7 + len(rws)}", [r["id"] for r in rws], 320, 120)
         return [v for v in run(sh, tmp_path, plan={"characteristics": rws}, drawing={"dimensions": ds})
                 if v.rule == "INS-10"]
 
@@ -1016,3 +1016,9 @@ def test_one_plain_dimension_for_two_features_is_critical(tmp_path):
     assert not go(pos, [{"characteristic_id": "C005", "text": "36", "view": "top", "balloon": 8},
                         {"characteristic_id": "C013", "text": "36", "view": "top", "balloon": 9}])
     assert not go(rows, [dict(d, text="2X 8") for d in dims])
+    # welded: a both-sides fillet symbol states two welds; four welds on it are still two too many
+    weld = [_row(f"C0{k}", f"F0{k} fillet weld throat 5", 5.0, 1.0, 0.0, [f"F0{k}"]) for k in (34, 35, 36, 37)]
+    sym = "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
+    wd = [{"characteristic_id": r["id"], "text": sym, "view": "front", "balloon": 8 + k} for k, r in enumerate(weld)]
+    assert not go(weld[:2], wd[:2])
+    assert go(weld, wd)

@@ -1970,6 +1970,8 @@ def rule_ins10_one_dimension_two_features(ctx: Ctx) -> list[Violation]:
         fs = [_fids(c) for c in cs]
         if not all(fs) or any(fs[i] & fs[j] for i in range(len(fs)) for j in range(i + 1, len(fs))):
             continue
+        if len(cs) == 2 and re.search(r"\bBOTH SIDES\b", t, re.I):
+            continue  # an AWS both-sides weld symbol states the arrow-side and other-side weld
         ids = ", ".join(f"{c['id']} ({', '.join(sorted(f))})" for c, f in zip(cs, fs))
         out.append(Violation("INS-10", Severity.critical,
                              f"balloon {b.label} puts {ids} - different features - on one '{t}' dimension: each "
