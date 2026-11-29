@@ -232,8 +232,8 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
         out = {"left": 0.0, "right": 0.0, "top": 0.0, "bottom": 0.0}
         for side in out:
             ords = _group(b.anns, vname, "ordinate", side)
-            e = scratch.ordinate_side(v, side, ords) if ords else 0.0
             lin = _group(b.anns, vname, "linear", side)
+            e = scratch.ordinate_side(v, side, ords, lin) if ords else 0.0
             e2 = scratch.linear_side(v, side, lin, start=(e + 6.0) if e else 10.0) if lin else 0.0
             out[side] = max(e, e2) + (2.0 if max(e, e2) else 0.0)
         return out
@@ -459,8 +459,8 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
         v = views[vname]
         for side in ("left", "right", "top", "bottom"):
             ords = _group(b.anns, vname, "ordinate", side)
-            e = lay.ordinate_side(v, side, ords) if ords else 0.0
             lin = _group(b.anns, vname, "linear", side)
+            e = lay.ordinate_side(v, side, ords, lin) if ords else 0.0
             if lin:
                 lay.linear_side(v, side, lin, start=(e + 6.0) if e else 10.0)
     for vname in names:
