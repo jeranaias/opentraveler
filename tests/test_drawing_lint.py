@@ -304,6 +304,35 @@ def test_toleranced_row_ballooned_on_a_reference_dimension_is_major(tmp_path):
     dims[0]["text"] = "312"
     found = run(Sheet().plate(), tmp_path, plan={"characteristics": rows}, drawing={"dimensions": dims})
     assert "INS-11" not in rules(found)
+    # pump hub (feat/map-bind bc37988): groove OD 73.2 ±0.25 ballooned on the callout's '(Ø73.2)'
+    rows = [_row("C014", "F012 groove outer dia", 73.2, 0.25, 0.25), _row("C015", "F012 groove inner dia", 66.0, 0.25, 0.25),
+            _row("C016", "F013 dia 60", 60.0, 0.0, 0.03)]
+    call = "FACE GROOVE ID Ø66 OD (Ø73.2) SEE DETAIL D"
+    dims = [{"characteristic_id": "C014", "text": call, "view": "front", "balloon": 9},
+            {"characteristic_id": "C015", "text": call, "view": "front", "balloon": 8},
+            {"characteristic_id": "C016", "text": "Ø60 h7 (0/-0.03)", "view": "front", "balloon": 10}]
+    hits = [v for v in run(Sheet().plate(), tmp_path, plan={"characteristics": rows}, drawing={"dimensions": dims})
+            if v.rule == "INS-11"]
+    assert len(hits) == 1 and "balloon 9" in hits[0].message
+
+
+def test_frame_whose_balloon_binds_only_the_size_is_major(tmp_path):
+    # spindle (feat/map-bind bc37988): the rear journal's total-runout frame rides on 'Ø30 j5',
+    # whose balloon 19 binds only the size row
+    rows = [_row("C017", "F007 dia 30 j5", 30.0, 0.005, 0.004), _row("C019", "F008 dia 30 j5", 30.0, 0.005, 0.004),
+            _row("C034", "Journal total runout 0.003 A-B", 0.0, 0.003, 0.0)]
+    front = "Ø30 j5 (+0.005/-0.004) │ ⌰ │ 0.003 │ A-B │   │ A │"
+    rear = "Ø30 j5 (+0.005/-0.004) │ ⌰ │ 0.003 │ A-B │   │ B │"
+    dims = [{"characteristic_id": "C017", "text": front, "view": "front", "balloon": 17},
+            {"characteristic_id": "C034", "text": front, "view": "front", "balloon": 18},
+            {"characteristic_id": "C019", "text": rear, "view": "front", "balloon": 19}]
+    hits = [v for v in run(Sheet().plate(), tmp_path, plan={"characteristics": rows}, drawing={"dimensions": dims})
+            if v.rule == "INS-12"]
+    assert len(hits) == 1 and hits[0].severity.value == "major" and "balloon(s) 19" in hits[0].message
+    rows.append(_row("C035", "Rear journal total runout 0.003 A-B", 0.0, 0.003, 0.0))
+    dims.append({"characteristic_id": "C035", "text": rear, "view": "front", "balloon": 20})
+    found = run(Sheet().plate(), tmp_path, plan={"characteristics": rows}, drawing={"dimensions": dims})
+    assert "INS-12" not in rules(found)
 
 
 def test_bolt_circle_at_half_scale(tmp_path):

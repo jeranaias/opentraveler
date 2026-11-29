@@ -2038,7 +2038,13 @@ def rule_ins11_balloon_on_reference(ctx: Ctx) -> list[Violation]:
         if c is None or d.get("balloon") is None:
             continue
         if not re.fullmatch(r"\(\s*[Ø⌀R]?\s*\d+(?:\.\d+)?\s*°?\s*\)", t):
-            continue
+            # inside a callout: 'FACE GROOVE ID Ø66 OD (Ø73.2)' with the row's value only in the
+            # parenthesised reference, never printed as a requirement elsewhere in the callout
+            nom = re.escape(_fmt(float(c.get("nominal") or 0)))
+            if not re.search(rf"\(\s*[Ø⌀R]?\s*{nom}\s*°?\s*\)", t):
+                continue
+            if re.search(rf"(?<![\d.]){nom}(?![\d.])", re.sub(r"\([^)]*\)", " ", t)):
+                continue
         if not (float(c.get("plus") or 0) or float(c.get("minus") or 0)):
             continue
         out.append(Violation("INS-11", Severity.major,
@@ -2046,6 +2052,35 @@ def rule_ins11_balloon_on_reference(ctx: Ctx) -> list[Violation]:
                              f"+{_fmt(float(c.get('plus') or 0))}/-{_fmt(float(c.get('minus') or 0))}) on the "
                              f"reference dimension '{t}': make it a requirement (and one chain link reference) "
                              "or drop the row"))
+    return out
+
+
+def rule_ins12_frame_without_balloon(ctx: Ctx) -> list[Violation]:
+    """INS-12: every feature control frame is a characteristic (AS9102: one balloon each).
+    A frame hung on a size dimension whose balloon binds only the size row - the rear
+    journal's '⌰ 0.003 A-B' under 'Ø30 j5' - prints a requirement nobody records. Bind a
+    geometric row (zero nominal, zone as the tolerance) to every printed frame."""
+    rows = _rows(ctx)
+    if not rows or ctx.drawing is None:
+        return []
+    groups: dict[tuple, list] = {}
+    for d in ctx.drawing.get("dimensions") or []:
+        t = str(d.get("text") or "")
+        if not re.search(rf"│\s*[{GDT_GLYPHS}]\s*│", t):
+            continue
+        groups.setdefault((t, d.get("view")), []).append(d)
+    out = []
+    for (t, _view), ds in groups.items():
+        bound = [rows.get(d.get("characteristic_id") or "") for d in ds if d.get("balloon") is not None]
+        bound = [c for c in bound if c is not None]
+        if not bound or any(not float(c.get("nominal") or 0) and not float(c.get("minus") or 0)
+                            and float(c.get("plus") or 0) for c in bound):
+            continue
+        sym = re.search(rf"│\s*([{GDT_GLYPHS}])\s*│", t).group(1)
+        out.append(Violation("INS-12", Severity.major,
+                             f"the {sym} frame on balloon(s) {', '.join(str(d['balloon']) for d in ds if d.get('balloon') is not None)} "
+                             f"('{t.split('│')[0].strip()}') has no characteristic of its own: the size row is ballooned "
+                             "but the geometric control is not; bind a row to the frame"))
     return out
 
 
@@ -2086,4 +2121,5 @@ ALL_RULES = [
     rule_tol15_cited_datums_identified, rule_lay11_pictorial_scale, rule_ins09_unbound_dimension,
     rule_ins10_one_dimension_two_features, rule_tol16_symbol_as_font_text, rule_ins11_balloon_on_reference,
     rule_lay12_part_legible,
+    rule_ins12_frame_without_balloon,
 ]
