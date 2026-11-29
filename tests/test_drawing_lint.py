@@ -334,6 +334,18 @@ def test_toleranced_row_ballooned_on_a_reference_dimension_is_major(tmp_path):
     assert len(hits) == 1 and "balloon 9" in hits[0].message
 
 
+def test_fill_ceiling_is_eighty_percent(tmp_path):
+    # quad at A3 2:1 measured 77% and reads clear at full size (round 27): the ceiling is 80%
+    from mfgr.drawing_lint.rules import Config
+    assert Config().fill_max == 0.80
+    msgs = [v.message for v in run(Sheet().plate(12, 12, 405, 220), tmp_path) if v.rule == "LAY-07"]
+    assert any("above 80%" in m for m in msgs), msgs
+    mid = Sheet().plate(15, 15, 380, 195)
+    fill = [v for v in run(mid, tmp_path, config=Config(fill_max=0.70)) if v.rule == "LAY-07"]
+    assert fill and "above 70%" in fill[0].message  # between 70 and 80: crowded only under a lower ceiling
+    assert "LAY-07" not in rules(run(mid, tmp_path))
+
+
 def test_thread_that_lost_its_designation_is_critical(tmp_path):
     # gearbox (integ1 ce45ba9): the 6X M6 around the output bore printed as '6X Ø5 ↧11 (Ø5) ↧14'
     bad = {"dimensions": [{"text": "6X Ø5 ↧11 (Ø5) ↧14 EQ SP ON │ Ø86 │ PCD", "view": "bottom", "balloon": 30}]}

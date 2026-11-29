@@ -50,7 +50,7 @@ class Config:
     min_cap_height: float = 2.5
     min_title_label: float = 1.8
     fill_min: float = 0.40
-    fill_max: float = 0.75
+    fill_max: float = 0.80  # the cluster-box union overstates use; quad A3 2:1 reads clear at 77% (round 27)
     view_share_min: float = 0.10  # LAY-12: principal views' box, share of the drawing area
     overrun_min: float = 1.5
     overrun_max: float = 6.0
