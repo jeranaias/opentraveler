@@ -52,7 +52,7 @@
   },
   {
    "id": "C011",
-   "description": "F004..F017 12X through hole true position dia 0.8 | A | B | C | D"
+   "description": "F004..F017 12X through hole true position dia 0.8 | A | B | C"
   },
   {
    "id": "C012",
@@ -60,15 +60,15 @@
   },
   {
    "id": "C013",
-   "description": "F009..F011 2X through hole true position dia 0.8 | A | B | C | D"
+   "description": "F009..F011 2X through hole true position dia 0.8 | A | B | C"
   },
   {
    "id": "C014",
-   "description": "F018..F031 10X thread M6x1-6H depth 11"
+   "description": "F018..F021 4X thread M6x1-6H depth 11"
   },
   {
    "id": "C015",
-   "description": "F018..F031 10X hole depth"
+   "description": "F018..F021 4X hole depth"
   },
   {
    "id": "C016",
@@ -76,291 +76,321 @@
   },
   {
    "id": "C017",
-   "description": "F026..F031 6X blind hole around F003 true position dia 0.2 | A | C | B on PCD 86 BASIC, 6X 60 deg BASIC, first at 30 deg BASIC from the line datum C to datum B (RFS, thread pitch diameter) (pattern centre on datum C)"
+   "description": "F026..F031 6X thread M6x1-6H depth 11"
   },
   {
    "id": "C018",
-   "description": "F022..F025 4X thread M5x0.8-6H depth 8"
+   "description": "F026..F031 6X hole depth"
   },
   {
    "id": "C019",
-   "description": "F022..F025 4X hole depth"
+   "description": "F026..F031 6X blind hole around F003 true position dia 0.2 | A | C | B on PCD 86 BASIC, 6X 60 deg BASIC, first at 30 deg BASIC from the line datum C to datum B (RFS, thread pitch diameter) (pattern centre on datum C)"
   },
   {
    "id": "C020",
-   "description": "F022..F025 4X blind hole true position dia 0.2 | A | D on PCD 38 BASIC, 4X 90 deg BASIC, first at 45 deg BASIC from the centre line square to datum A (RFS, thread pitch diameter) (pattern centre on datum D)"
+   "description": "F022..F025 4X thread M5x0.8-6H depth 8"
   },
   {
    "id": "C021",
-   "description": "F032 pocket width"
+   "description": "F022..F025 4X hole depth"
   },
   {
    "id": "C022",
-   "description": "F032 pocket length"
+   "description": "F022..F025 4X blind hole true position dia 0.2 | A | D on PCD 38 BASIC, 4X 90 deg BASIC, first at 45 deg BASIC from the centre line square to datum A (RFS, thread pitch diameter) (pattern centre on datum D)"
   },
   {
    "id": "C023",
-   "description": "F032 pocket depth"
+   "description": "F032 pocket width"
   },
   {
    "id": "C024",
-   "description": "F032 pocket true position 0.5 | A | B | C | D"
+   "description": "F032 pocket length"
   },
   {
    "id": "C025",
-   "description": "F033 step height"
+   "description": "F032 pocket depth"
   },
   {
    "id": "C026",
-   "description": "F033 step width"
+   "description": "F032 pocket true position 0.5 | A | B | C"
   },
   {
    "id": "C027",
-   "description": "F034 step height"
+   "description": "F033 step height"
   },
   {
    "id": "C028",
-   "description": "F034 step width"
+   "description": "F033 step width"
   },
   {
    "id": "C029",
-   "description": "15X fillets / radii untoleranced, per general note (3)"
+   "description": "F034 step depth X"
   },
   {
    "id": "C030",
-   "description": "4X fillets / radii untoleranced, per general note (14)"
+   "description": "F034 step height Z"
   },
   {
    "id": "C031",
-   "description": "4X fillets / radii untoleranced, per general note (16)"
+   "description": "15X fillets / radii untoleranced, per general note (3)"
   },
   {
    "id": "C032",
-   "description": "F003-F001 centre distance 115.00 [Input-to-output bore centre distance]"
+   "description": "4X fillets / radii untoleranced, per general note (14)"
   },
   {
    "id": "C033",
-   "description": "Split flange flatness flatness 0.03 0.03"
+   "description": "4X fillets / radii untoleranced, per general note (16)"
   },
   {
    "id": "C034",
-   "description": "Bore axis perpendicularity to flange perpendicularity 0.02 to datum A 0.02"
+   "description": "F003-F001 centre distance 115.00 [Input-to-output bore centre distance]"
   },
   {
    "id": "C035",
+   "description": "Split flange flatness flatness 0.03 0.03"
+  },
+  {
+   "id": "C036",
+   "description": "Bore axis perpendicularity to flange perpendicularity 0.02 to datum A 0.02"
+  },
+  {
+   "id": "C037",
    "description": "F003 through hole position Y 100.00 from the front face"
+  },
+  {
+   "id": "C038",
+   "description": "F059 flange thickness 12 from datum A"
   }
  ],
  "dimensions": [
   {
    "characteristic": "C001",
-   "balloon": 7,
+   "balloon": 8,
    "view": "top",
    "text": "290"
   },
   {
    "characteristic": "C002",
-   "balloon": 6,
+   "balloon": 7,
    "view": "top",
    "text": "200"
   },
   {
    "characteristic": "C003",
-   "balloon": 4,
+   "balloon": 5,
    "view": "front",
    "text": "80"
   },
   {
    "characteristic": "C004",
-   "balloon": 1,
+   "balloon": 2,
    "view": "front",
    "text": "8"
   },
   {
    "characteristic": "C005",
-   "balloon": 21,
+   "balloon": 22,
    "view": "right",
    "text": "150"
   },
   {
    "characteristic": "C006",
-   "balloon": 12,
-   "view": "top",
-   "text": "Ø52 H7 (+0.03/0) THRU │ ⟂ │ 0.02 │ A │   │ B │"
-  },
-  {
-   "characteristic": "C007",
-   "balloon": 25,
-   "view": "right",
-   "text": "Ø28 H8 (+0.033/0) THRU │ ⟂ │ 0.02 │ A │ │ ⌖ │ Ø0.8 │ A │ B │ C │   │ D │"
-  },
-  {
-   "characteristic": "C008",
-   "balloon": 26,
-   "view": "right",
-   "text": "Ø28 H8 (+0.033/0) THRU │ ⟂ │ 0.02 │ A │ │ ⌖ │ Ø0.8 │ A │ B │ C │   │ D │"
-  },
-  {
-   "characteristic": "C009",
-   "balloon": 18,
-   "view": "top",
-   "text": "Ø72 H7 (+0.03/0) THRU │ ⟂ │ 0.02 │ A │   │ C │"
-  },
-  {
-   "characteristic": "C010",
-   "balloon": 10,
-   "view": "top",
-   "text": "12X Ø9 THRU │ ⌖ │ Ø0.8 │ A │ B │ C │ D │"
-  },
-  {
-   "characteristic": "C011",
-   "balloon": 11,
-   "view": "top",
-   "text": "12X Ø9 THRU │ ⌖ │ Ø0.8 │ A │ B │ C │ D │"
-  },
-  {
-   "characteristic": "C012",
-   "balloon": 19,
-   "view": "top",
-   "text": "2X Ø8 +0.015/0 THRU │ ⌖ │ Ø0.8 │ A │ B │ C │ D │"
-  },
-  {
-   "characteristic": "C013",
-   "balloon": 20,
-   "view": "top",
-   "text": "2X Ø8 +0.015/0 THRU │ ⌖ │ Ø0.8 │ A │ B │ C │ D │"
-  },
-  {
-   "characteristic": "C014",
-   "balloon": 27,
-   "view": "bottom",
-   "text": "4X M6X1-6H ↧11 (Ø5) ↧14 EQ SP ON │ Ø66 │ PCD │ ⌖ │ Ø0.2 │ A │ B │ C │"
-  },
-  {
-   "characteristic": "C015",
-   "balloon": 28,
-   "view": "bottom",
-   "text": "4X M6X1-6H ↧11 (Ø5) ↧14 EQ SP ON │ Ø66 │ PCD │ ⌖ │ Ø0.2 │ A │ B │ C │"
-  },
-  {
-   "characteristic": "C016",
-   "balloon": 29,
-   "view": "bottom",
-   "text": "4X M6X1-6H ↧11 (Ø5) ↧14 EQ SP ON │ Ø66 │ PCD │ ⌖ │ Ø0.2 │ A │ B │ C │"
-  },
-  {
-   "characteristic": "C017",
-   "balloon": 30,
-   "view": "bottom",
-   "text": "6X Ø5 ↧11 (Ø5) ↧14 EQ SP ON │ Ø86 │ PCD │ ⌖ │ Ø0.2 │ A │ C │ B │"
-  },
-  {
-   "characteristic": "C018",
-   "balloon": 22,
-   "view": "right",
-   "text": "4X M5X0.8-6H ↧8 (Ø4.2) ↧10 EQ SP ON │ Ø38 │ PCD │ ⌖ │ Ø0.2 │ A │ D │"
-  },
-  {
-   "characteristic": "C019",
-   "balloon": 23,
-   "view": "right",
-   "text": "4X M5X0.8-6H ↧8 (Ø4.2) ↧10 EQ SP ON │ Ø38 │ PCD │ ⌖ │ Ø0.2 │ A │ D │"
-  },
-  {
-   "characteristic": "C020",
-   "balloon": 24,
-   "view": "right",
-   "text": "4X M5X0.8-6H ↧8 (Ø4.2) ↧10 EQ SP ON │ Ø38 │ PCD │ ⌖ │ Ø0.2 │ A │ D │"
-  },
-  {
-   "characteristic": "C021",
-   "balloon": 15,
-   "view": "top",
-   "text": "224 X 134 POCKET ↧62 R8 │ ⌖ │ 0.5 │ A │ B │ C │ D │"
-  },
-  {
-   "characteristic": "C022",
-   "balloon": 14,
-   "view": "top",
-   "text": "224 X 134 POCKET ↧62 R8 │ ⌖ │ 0.5 │ A │ B │ C │ D │"
-  },
-  {
-   "characteristic": "C023",
-   "balloon": 16,
-   "view": "top",
-   "text": "224 X 134 POCKET ↧62 R8 │ ⌖ │ 0.5 │ A │ B │ C │ D │"
-  },
-  {
-   "characteristic": "C024",
-   "balloon": 17,
-   "view": "top",
-   "text": "224 X 134 POCKET ↧62 R8 │ ⌖ │ 0.5 │ A │ B │ C │ D │"
-  },
-  {
-   "characteristic": "C025",
-   "balloon": 32,
-   "view": "bottom",
-   "text": "(240) X 150 RECESS ↧8"
-  },
-  {
-   "characteristic": "C026",
-   "balloon": 31,
-   "view": "bottom",
-   "text": "(240) X 150 RECESS ↧8"
-  },
-  {
-   "characteristic": "C027",
-   "balloon": 3,
-   "view": "front",
-   "text": "12"
-  },
-  {
-   "characteristic": "C028",
-   "balloon": 2,
-   "view": "front",
-   "text": "57"
-  },
-  {
-   "characteristic": "C029",
-   "balloon": 33,
-   "view": "notes",
-   "text": "15X FILLET R3"
-  },
-  {
-   "characteristic": "C030",
-   "balloon": 34,
-   "view": "notes",
-   "text": "4X FILLET R14"
-  },
-  {
-   "characteristic": "C031",
-   "balloon": 35,
-   "view": "notes",
-   "text": "4X FILLET R16"
-  },
-  {
-   "characteristic": "C032",
-   "balloon": 9,
-   "view": "top",
-   "text": "115 ±0.025"
-  },
-  {
-   "characteristic": "C033",
-   "balloon": 5,
-   "view": "front",
-   "text": "│ ⏥ │ 0.03 │   │ A │"
-  },
-  {
-   "characteristic": "C034",
    "balloon": 13,
    "view": "top",
    "text": "Ø52 H7 (+0.03/0) THRU │ ⟂ │ 0.02 │ A │   │ B │"
   },
   {
+   "characteristic": "C007",
+   "balloon": 26,
+   "view": "right",
+   "text": "Ø28 H8 (+0.033/0) THRU │ ⟂ │ 0.02 │ A │ │ ⌖ │ Ø0.8 │ A │ B │ C │   │ D │"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 27,
+   "view": "right",
+   "text": "Ø28 H8 (+0.033/0) THRU │ ⟂ │ 0.02 │ A │ │ ⌖ │ Ø0.8 │ A │ B │ C │   │ D │"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 19,
+   "view": "top",
+   "text": "Ø72 H7 (+0.03/0) THRU │ ⟂ │ 0.02 │ A │   │ C │"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 11,
+   "view": "top",
+   "text": "12X Ø9 THRU │ ⌖ │ Ø0.8 │ A │ B │ C │"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 12,
+   "view": "top",
+   "text": "12X Ø9 THRU │ ⌖ │ Ø0.8 │ A │ B │ C │"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 20,
+   "view": "top",
+   "text": "2X Ø8 +0.015/0 THRU │ ⌖ │ Ø0.8 │ A │ B │ C │"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 21,
+   "view": "top",
+   "text": "2X Ø8 +0.015/0 THRU │ ⌖ │ Ø0.8 │ A │ B │ C │"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 28,
+   "view": "bottom",
+   "text": "4X M6X1-6H ↧11 (Ø5) ↧14 EQ SP ON │ Ø66 │ PCD │ ⌖ │ Ø0.2 │ A │ B │ C │"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 29,
+   "view": "bottom",
+   "text": "4X M6X1-6H ↧11 (Ø5) ↧14 EQ SP ON │ Ø66 │ PCD │ ⌖ │ Ø0.2 │ A │ B │ C │"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 30,
+   "view": "bottom",
+   "text": "4X M6X1-6H ↧11 (Ø5) ↧14 EQ SP ON │ Ø66 │ PCD │ ⌖ │ Ø0.2 │ A │ B │ C │"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 31,
+   "view": "bottom",
+   "text": "6X M6X1-6H ↧11 (Ø5) ↧14 EQ SP ON │ Ø86 │ PCD │ ⌖ │ Ø0.2 │ A │ C │ B │"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 32,
+   "view": "bottom",
+   "text": "6X M6X1-6H ↧11 (Ø5) ↧14 EQ SP ON │ Ø86 │ PCD │ ⌖ │ Ø0.2 │ A │ C │ B │"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 33,
+   "view": "bottom",
+   "text": "6X M6X1-6H ↧11 (Ø5) ↧14 EQ SP ON │ Ø86 │ PCD │ ⌖ │ Ø0.2 │ A │ C │ B │"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 23,
+   "view": "right",
+   "text": "4X M5X0.8-6H ↧8 (Ø4.2) ↧10 EQ SP ON │ Ø38 │ PCD │ ⌖ │ Ø0.2 │ A │ D │"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 24,
+   "view": "right",
+   "text": "4X M5X0.8-6H ↧8 (Ø4.2) ↧10 EQ SP ON │ Ø38 │ PCD │ ⌖ │ Ø0.2 │ A │ D │"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 25,
+   "view": "right",
+   "text": "4X M5X0.8-6H ↧8 (Ø4.2) ↧10 EQ SP ON │ Ø38 │ PCD │ ⌖ │ Ø0.2 │ A │ D │"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 16,
+   "view": "top",
+   "text": "224 X 134 POCKET ↧62 R8 │ ⌖ │ 0.5 │ A │ B │ C │"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 15,
+   "view": "top",
+   "text": "224 X 134 POCKET ↧62 R8 │ ⌖ │ 0.5 │ A │ B │ C │"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 17,
+   "view": "top",
+   "text": "224 X 134 POCKET ↧62 R8 │ ⌖ │ 0.5 │ A │ B │ C │"
+  },
+  {
+   "characteristic": "C026",
+   "balloon": 18,
+   "view": "top",
+   "text": "224 X 134 POCKET ↧62 R8 │ ⌖ │ 0.5 │ A │ B │ C │"
+  },
+  {
+   "characteristic": "C027",
+   "balloon": 35,
+   "view": "bottom",
+   "text": "(240) X 150 RECESS ↧8"
+  },
+  {
+   "characteristic": "C028",
+   "balloon": 34,
+   "view": "bottom",
+   "text": "(240) X 150 RECESS ↧8"
+  },
+  {
+   "characteristic": "C029",
+   "balloon": 4,
+   "view": "front",
+   "text": "12"
+  },
+  {
+   "characteristic": "C030",
+   "balloon": 3,
+   "view": "front",
+   "text": "60"
+  },
+  {
+   "characteristic": "C031",
+   "balloon": 36,
+   "view": "notes",
+   "text": "15X FILLET R3"
+  },
+  {
+   "characteristic": "C032",
+   "balloon": 37,
+   "view": "notes",
+   "text": "4X FILLET R14"
+  },
+  {
+   "characteristic": "C033",
+   "balloon": 38,
+   "view": "notes",
+   "text": "4X FILLET R16"
+  },
+  {
+   "characteristic": "C034",
+   "balloon": 10,
+   "view": "top",
+   "text": "115 ±0.025"
+  },
+  {
    "characteristic": "C035",
-   "balloon": 8,
+   "balloon": 6,
+   "view": "front",
+   "text": "│ ⏥ │ 0.03 │   │ A │"
+  },
+  {
+   "characteristic": "C036",
+   "balloon": 14,
+   "view": "top",
+   "text": "Ø52 H7 (+0.03/0) THRU │ ⟂ │ 0.02 │ A │   │ B │"
+  },
+  {
+   "characteristic": "C037",
+   "balloon": 9,
    "view": "top",
    "text": "100"
+  },
+  {
+   "characteristic": "C038",
+   "balloon": 1,
+   "view": "front",
+   "text": "12"
   },
   {
    "characteristic": null,
