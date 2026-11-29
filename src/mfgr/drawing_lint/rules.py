@@ -532,6 +532,19 @@ def rule_cmp07_operation(ctx: Ctx) -> list[Violation]:
             out.append(Violation("CMP-07", Severity.critical,
                                  f"'{t.s}': a tap drill is an operation; call out the thread with class and depth "
                                  "(e.g. M10x1.5-6H)", _c(t.box)))
+    # 'Ø5 ↧11 (Ø5) ↧14': a parenthesised drill under a hole of the same size only follows a thread
+    # callout - the thread designation was lost and the shop drills a plain hole (gearbox round 27)
+    lost = re.compile(r"[Ø⌀]\s*(\d+(?:\.\d+)?)\s*↧\s*\d+(?:\.\d+)?\s*\(\s*[Ø⌀]\s*(\d+(?:\.\d+)?)\s*\)\s*↧")
+    seen = set()
+    texts = [str(d.get("text") or "") for d in (ctx.drawing or {}).get("dimensions") or []]
+    texts += [t.s for t in ctx.texts("sheet", "notes")]
+    for s in texts:
+        m = lost.search(s)
+        if m and float(m.group(1)) == float(m.group(2)) and s not in seen:
+            seen.add(s)
+            out.append(Violation("CMP-07", Severity.critical,
+                                 f"'{s[:60]}': a hole carries its own size as a parenthesised drill, which only "
+                                 "follows a thread; the thread designation is missing (e.g. M6x1-6H ↧11)"))
     return out
 
 
@@ -2098,6 +2111,31 @@ def rule_ins11_balloon_on_reference(ctx: Ctx) -> list[Violation]:
     return out
 
 
+def rule_tol17_too_many_datums(ctx: Ctx) -> list[Violation]:
+    """TOL-17: a datum reference frame has at most three datum references - primary, secondary,
+    tertiary (Y14.5-2018 7.10). '| A | B | C | D |' after a plane and two axes asks for a fourth
+    constraint that does not exist, and the inspector cannot set the part up."""
+    out, seen = [], set()
+    cell = re.compile(r"^[A-Z](?:\s*-\s*[A-Z])?\s*[ⓂⓁⓈ]?$")
+    for d in (ctx.drawing or {}).get("dimensions") or []:
+        t = str(d.get("text") or "")
+        heads = list(re.finditer(rf"│\s*[{GDT_GLYPHS}]\s*│", t))
+        for i, h in enumerate(heads):
+            body = t[h.end():heads[i + 1].start() if i + 1 < len(heads) else len(t)]
+            cells = [c.strip() for c in body.split("│")]
+            refs = []
+            for c in cells[1:]:  # cells[0] is the tolerance zone
+                if not c or not cell.match(c):
+                    break
+                refs.append(c)
+            if len(refs) > 3 and t not in seen:
+                seen.add(t)
+                out.append(Violation("TOL-17", Severity.major,
+                                     f"'{t.split('│')[0].strip()[:40]}' frame cites {len(refs)} datums "
+                                     f"(| {' | '.join(refs)} |): a datum reference frame takes at most three"))
+    return out
+
+
 def rule_ins12_frame_without_balloon(ctx: Ctx) -> list[Violation]:
     """INS-12: every feature control frame is a characteristic (AS9102: one balloon each).
     A frame hung on a size dimension whose balloon binds only the size row - the rear
@@ -2165,4 +2203,5 @@ ALL_RULES = [
     rule_ins10_one_dimension_two_features, rule_tol16_symbol_as_font_text, rule_ins11_balloon_on_reference,
     rule_lay12_part_legible,
     rule_ins12_frame_without_balloon,
+    rule_tol17_too_many_datums,
 ]

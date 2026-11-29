@@ -334,6 +334,27 @@ def test_toleranced_row_ballooned_on_a_reference_dimension_is_major(tmp_path):
     assert len(hits) == 1 and "balloon 9" in hits[0].message
 
 
+def test_thread_that_lost_its_designation_is_critical(tmp_path):
+    # gearbox (integ1 ce45ba9): the 6X M6 around the output bore printed as '6X Ø5 ↧11 (Ø5) ↧14'
+    bad = {"dimensions": [{"text": "6X Ø5 ↧11 (Ø5) ↧14 EQ SP ON │ Ø86 │ PCD", "view": "bottom", "balloon": 30}]}
+    found = [v for v in run(Sheet().plate(), tmp_path, drawing=bad) if v.rule == "CMP-07"]
+    assert len(found) == 1 and found[0].severity.value == "critical"
+    good = {"dimensions": [{"text": "4X M6X1-6H ↧11 (Ø5) ↧14 EQ SP ON │ Ø66 │ PCD", "view": "bottom", "balloon": 27},
+                           {"text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5", "view": "top", "balloon": 15}]}
+    assert "CMP-07" not in rules(run(Sheet().plate(), tmp_path, drawing=good))
+
+
+def test_frame_with_four_datums_is_major(tmp_path):
+    # gearbox (integ1 ce45ba9): 12X Ø9 at ⌖ Ø0.8 | A | B | C | D | - A, B, C already fix the part
+    bad = {"dimensions": [{"text": "12X Ø9 THRU │ ⌖ │ Ø0.8 │ A │ B │ C │ D │", "view": "top", "balloon": 11}]}
+    found = [v for v in run(Sheet().plate(), tmp_path, drawing=bad) if v.rule == "TOL-17"]
+    assert len(found) == 1 and found[0].severity.value == "major"
+    good = {"dimensions": [
+        {"text": "Ø28 H8 (+0.033/0) THRU │ ⟂ │ 0.02 │ A │ │ ⌖ │ Ø0.8 │ A │ B │ C │   │ D │", "view": "right", "balloon": 25},
+        {"text": "KEYSEAT 8 JS9 │ ⌖ │ 0.8 │ A-B │ C │", "view": "front", "balloon": 28}]}
+    assert "TOL-17" not in rules(run(Sheet().plate(), tmp_path, drawing=good))
+
+
 def test_frame_whose_balloon_binds_only_the_size_is_major(tmp_path):
     # spindle (feat/map-bind bc37988): the rear journal's total-runout frame rides on 'Ø30 j5',
     # whose balloon 19 binds only the size row
