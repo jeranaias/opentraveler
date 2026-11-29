@@ -51,6 +51,7 @@ class Config:
     min_title_label: float = 1.8
     fill_min: float = 0.40
     fill_max: float = 0.75
+    view_share_min: float = 0.10  # LAY-12: principal views' box, share of the drawing area
     overrun_min: float = 1.5
     overrun_max: float = 6.0
     standard_scales: tuple[float, ...] = (1, 1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 2, 5, 10, 20, 50)
@@ -1580,6 +1581,19 @@ def rule_tol09_datum_attached(ctx: Ctx) -> list[Violation]:
         mx, my = (best[0][0] + best[1][0]) / 2, (best[0][1] + best[1][1]) / 2
         on = any(point_seg_dist(mx, my, s) <= 0.4 for s in segs) or any(point_circle_dist(mx, my, c) <= 0.4
                                                                         for c in circs)
+        # the apex: the corner off the base. A triangle whose apex touches an outline while its
+        # base touches no outline is drawn the wrong way round (an arrowhead, not a datum symbol)
+        apex = next(q for q in p if q is not best[0] and q is not best[1])
+        outl = [s for s in segs if s.cls in ("visible", "hidden")]
+        base_on_outline = any(point_seg_dist(mx, my, s) <= 0.4 for s in outl) or \
+            any(point_circle_dist(mx, my, c) <= 0.4 for c in circs)
+        apex_on_outline = any(point_seg_dist(apex[0], apex[1], s) <= 0.4 for s in outl) or \
+            any(point_circle_dist(apex[0], apex[1], c) <= 0.4 for c in circs)
+        if apex_on_outline and not base_on_outline:
+            out.append(Violation("TOL-09", Severity.major, "datum feature symbol is drawn inverted: its apex touches "
+                                                           "the feature and its base sits in space; the triangle's "
+                                                           "base goes on the feature", (mx, my)))
+            continue
         if not on:
             out.append(Violation("TOL-09", Severity.major, "datum feature symbol touches no feature: its triangle "
                                                            "must sit on the datum feature's outline or an extension "
@@ -1980,6 +1994,35 @@ def rule_ins10_one_dimension_two_features(ctx: Ctx) -> list[Violation]:
     return out
 
 
+def view_share(sm: SheetModel) -> float:
+    """Area of the box around the principal views' geometry (no dimensions, notes or
+    balloons) as a share of the usable frame (frame less the title block's band)."""
+    fr, tb = sm.frame, sm.title
+    vs = [v for v in sm.views if not v.pictorial]
+    if not vs or not fr:
+        return 0.0
+    x0, y0 = min(v.box[0] for v in vs), min(v.box[1] for v in vs)
+    x1, y1 = max(v.box[2] for v in vs), max(v.box[3] for v in vs)
+    usable = (fr[2] - fr[0]) * (fr[3] - fr[1])
+    if tb:
+        usable -= max(0.0, fr[2] - tb[0]) * max(0.0, fr[3] - tb[1])
+    return max(0.0, (x1 - x0) * (y1 - y0)) / usable if usable > 0 else 0.0
+
+
+def rule_lay12_part_legible(ctx: Ctx) -> list[Violation]:
+    """LAY-12: the part itself, not its dimension spread, has to fill a fair share of the
+    sheet. LAY-07 counts dimensions, notes and balloons as 'used', so a part drawn at a
+    tiny scale with dimensions fanned out around it passes LAY-07 while the geometry is a
+    speck. Use a larger scale or a smaller sheet."""
+    share = view_share(ctx.sheet)
+    if share and share < ctx.cfg.view_share_min:
+        return [Violation("LAY-12", Severity.major,
+                          f"the principal views span {100 * share:.0f}% of the drawing area (minimum "
+                          f"{100 * ctx.cfg.view_share_min:.0f}%): the part is drawn too small to read; use a "
+                          "larger scale or a smaller sheet")]
+    return []
+
+
 def rule_ins11_balloon_on_reference(ctx: Ctx) -> list[Violation]:
     """INS-11: a reference dimension '(312)' is information, not a requirement (Y14.5 1.3.53).
     Ballooning a toleranced characteristic on it asks the inspector to accept a value the
@@ -2042,4 +2085,5 @@ ALL_RULES = [
     rule_tol12_draft_datums, rule_tol13_common_datum_split, rule_ins08_dimension_by_note, rule_tol14_basic_angle,
     rule_tol15_cited_datums_identified, rule_lay11_pictorial_scale, rule_ins09_unbound_dimension,
     rule_ins10_one_dimension_two_features, rule_tol16_symbol_as_font_text, rule_ins11_balloon_on_reference,
+    rule_lay12_part_legible,
 ]

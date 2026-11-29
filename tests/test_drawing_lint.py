@@ -450,6 +450,17 @@ def test_sheet_fill(tmp_path):
     assert any(v.rule == "LAY-07" and "above" in v.message for v in high)
 
 
+def test_part_drawn_as_a_speck_is_major(tmp_path):
+    # welded (sheet-lane choose step, before its floor): A3 at 1:10, dimensions fanned out so
+    # LAY-07 passed while the part itself was a speck
+    speck = Sheet(scale="1:10").plate(150, 100, 166, 112)
+    for k in range(6):
+        speck.line(60 + 50 * k, 60, 60 + 50 * k, 200, "thin").text(58 + 50 * k, 56, f"{10 * k}")
+    found = run(speck, tmp_path)
+    assert "LAY-12" in rules(found, "major")
+    assert "LAY-12" not in rules(run(Sheet().plate(), tmp_path))
+
+
 def test_non_standard_scale(tmp_path):
     assert "LAY-08" in rules(run(Sheet(scale="1:2.5").plate(), tmp_path), "minor")
 
@@ -828,6 +839,12 @@ def test_floating_datum_symbol_is_major(tmp_path):
     on.arrow((130, 57.4), (0, -1), length=2.6, width=3.2).line(130, 57.4, 130, 50, "thin")
     on.rect(126.2, 44, 133.8, 50, "thin").text(128.3, 48.5, "B")
     assert "TOL-09" not in rules(run(on, tmp_path))
+    # robot (sheet-lane 040e406): apex on the outline, base out in space on a thin line - inverted
+    inv = Sheet().plate(60, 60, 200, 160)
+    inv.arrow((130, 60), (0, 1), length=2.6, width=3.2).line(126, 57.4, 134, 57.4, "thin")
+    inv.line(130, 57.4, 130, 50, "thin").rect(126.2, 44, 133.8, 50, "thin").text(128.3, 48.5, "B")
+    hits = [v for v in run(inv, tmp_path) if v.rule == "TOL-09"]
+    assert hits and "inverted" in hits[0].message
 
 
 def test_basic_location_must_be_boxed(tmp_path):
