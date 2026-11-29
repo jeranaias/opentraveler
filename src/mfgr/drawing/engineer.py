@@ -104,7 +104,7 @@ def _crowd(b: Builder, vname: str, side: str) -> int:
 # the plan names the part's min face along X / Y / Z as a shop does (left end, front,
 # bottom face); older plans said "the X min face"
 _FROM_MIN = re.compile(r"\bposition ([XYZ]) (\d+(?:\.\d+)?) from the (?:\1 min face|left end face|front face"
-                       r"|bottom face)", re.I)
+                       r"|bottom face|boss tip at \1 min)", re.I)
 _FROM_DATUM = re.compile(r"\bposition ([XYZ]) (\d+(?:\.\d+)?) (?:from|below|above|outside|inside) datum ([A-Z])\b", re.I)
 
 

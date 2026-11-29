@@ -17,7 +17,8 @@ HERO = ROOT / "examples" / "hero"
 NAMES = sorted(p.name[:-10] for p in HERO.glob("*.meta.json"))
 
 _FROM_DATUM = re.compile(r"\b(?:from|below|above|outside) datum ([A-Z])\b")
-_FACE = {"left end face": "-x", "front face": "-y", "bottom face": "-z"}
+_FACE = {"left end face": "-x", "front face": "-y", "bottom face": "-z",
+         "boss tip at X min": "-x", "boss tip at Y min": "-y", "boss tip at Z min": "-z"}
 
 
 def _plan(name: str, tmp: Path) -> InspectionPlan:

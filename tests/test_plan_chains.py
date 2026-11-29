@@ -83,3 +83,21 @@ def test_runout_row_per_journal(tmp_path: Path):
     ab = sorted(d.feature_id for d in plan.datums if d.letter in ("A", "B"))
     assert sorted(f for c in run for f in c.feature_ids) == ab
     assert all(not any("pick the feature" in r for r in c.confidence.reasons) for c in run)
+
+
+@pytest.mark.parametrize("name,tip", [("robot_elbow_bracket", True), ("welded_bracket", False),
+                                      ("gearbox_housing", False)])
+def test_round_end_is_a_boss_tip(name, tip, tmp_path: Path):
+    """The robot arm's -X and -Y ends are the R36 boss's tangent lines, with no face to
+    measure from: the bore locates from the boss tip. Parts whose min ends are faces keep
+    the face wording."""
+    plan = _plan(name, tmp_path)
+    locs = [c.description for c in plan.characteristics if c.measure and c.measure.quantity == "location"
+            and c.measure.from_face and c.measure.from_ref is None]
+    tips = [d for d in locs if "boss tip" in d]
+    if tip:
+        assert any("F006 counterbore position X 36.00 from the boss tip at X min" in d for d in tips), locs
+        assert any("position Y 36.00 from the boss tip at Y min" in d for d in tips), locs
+        assert not any("end face" in d or "front face" in d for d in locs), locs
+    else:
+        assert not tips, tips

@@ -123,11 +123,11 @@
   },
   {
    "id": "C029",
-   "description": "F006 counterbore position X 36.00 from the left end face"
+   "description": "F006 counterbore position X 36.00 from the boss tip at X min"
   },
   {
    "id": "C030",
-   "description": "F006 counterbore position Y 36.00 from the front face"
+   "description": "F006 counterbore position Y 36.00 from the boss tip at Y min"
   }
  ],
  "dimensions": [
