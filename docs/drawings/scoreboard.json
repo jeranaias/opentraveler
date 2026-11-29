@@ -1,15 +1,15 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "drawing matrix run on d86fcef (drawing/integ1), the generator before drawing v2",
+ "source": "",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
    "counts": {
     "critical": 0,
-    "major": 2,
-    "minor": 4
+    "major": 1,
+    "minor": 3
    },
-   "score": 204,
+   "score": 103,
    "pass": false
   },
   "heatsink_block": {
@@ -17,9 +17,9 @@
    "counts": {
     "critical": 0,
     "major": 0,
-    "minor": 2
+    "minor": 1
    },
-   "score": 2,
+   "score": 1,
    "pass": true
   },
   "pump_hub": {
@@ -47,9 +47,9 @@
    "counts": {
     "critical": 0,
     "major": 0,
-    "minor": 2
+    "minor": 1
    },
-   "score": 2,
+   "score": 1,
    "pass": true
   },
   "sheet_enclosure": {
@@ -57,9 +57,9 @@
    "counts": {
     "critical": 0,
     "major": 3,
-    "minor": 4
+    "minor": 3
    },
-   "score": 304,
+   "score": 303,
    "pass": false
   },
   "spindle_shaft": {
