@@ -51,8 +51,12 @@ picked by the chooser clears LAY-12 with margin.
 Calibration (share of the usable frame, measured on earlier CI artifacts):
 - No other sheet fell below 10%. The published heatsink measured 28%.
 - An earlier quad render measured 7%, and LAY-12 flagged it.
-- Run 46242477927's quad is C size at 2:1. By eye its views take roughly 18%, so it should clear the
-  floor. The relint of this run is pending on the test machine.
+- Run 46242477927 measures (relinted with the checker at 2ead747):
+  - Quad (C size at 2:1) measures 6.9%, so LAY-12 fires: 0/4/2 against 0/3/2 in CI. The quad is legible but
+    sparse: a 57.5 mm part at 2:1 on a C sheet. A smaller sheet fixes it.
+  - Robot measures 13.2%. It passes LAY-12, but it is below the SHEET lane's 18% choose floor. So the
+    chooser measures views differently from LAY-12, and the two lanes should agree on one definition.
+  - Heatsink measures 28.3%.
 
 The commit also makes TOL-09 flag a datum triangle drawn inverted: the apex touches the outline and the
 base does not. It fires on no current sheet.
