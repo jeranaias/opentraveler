@@ -233,7 +233,7 @@ def run_part(truth: dict, parts_dir: str, run_dir: str, cfg: dict) -> dict:
         res["questions"] = rout.get("questions", [])
         res["escapes"] += m["routing"]["escapes"]
     if plan:
-        m["inspection"] = M.score_inspection(truth, plan)
+        m["inspection"] = M.score_inspection(truth, plan, geo)
         res["escapes"] += m["inspection"]["escapes"]
     if drw:
         m["drawing"] = M.score_drawing(truth, drw)
