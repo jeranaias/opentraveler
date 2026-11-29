@@ -22,6 +22,12 @@ import type {
 import { countFlags, type AnswerField } from "./flags";
 import { openDecisions } from "./decide";
 import { guardApproverName } from "./names";
+import type { ReviewRule } from "./shopTypes";
+
+export interface BulkResult {
+  results: { draft_id: string; ref: string; ok: boolean; error?: string; already?: boolean }[];
+  confirmed: number;
+}
 
 export interface UploadFields {
   file: File;
@@ -66,6 +72,12 @@ export interface Api {
   attachedDrawingUrl(id: string): string | null;
   /** withoutDrawing: the approver chose "release without drawing" (the sheet has not passed the checker gate) */
   approve(id: string, accept: AcceptItem[], reason?: string, withoutDrawing?: boolean): Promise<Draft>;
+  /** confirm many lines as drafted with one reason, recorded on each line (POST /decisions/confirm) */
+  bulkConfirm(items: { draft_id: string; ref: string }[], reason: string): Promise<BulkResult>;
+  /** the shop's review rules ("always accept this kind") */
+  reviewRules(): Promise<ReviewRule[]>;
+  addReviewRule(cause: ReviewRule["cause"], maxGapPct: number | null, reason: string | null): Promise<{ rule: ReviewRule; applied: { draft_id: string; refs: string[] }[] }>;
+  deleteReviewRule(id: string): Promise<void>;
   /** Who the API sees, their roles and the auth mode. */
   me(): Promise<Me>;
   release(id: string): Promise<{ job_id: string }>;
@@ -272,6 +284,21 @@ const http: Api = {
   },
   attachedDrawingUrl(id) {
     return `${BASE}/files/${enc(id)}/shop_drawing.pdf`;
+  },
+  async bulkConfirm(items, reason) {
+    return (await req("/decisions/confirm", json("POST", { items, reason }))) as BulkResult;
+  },
+  async reviewRules() {
+    const b = (await req("/shop/review-rules")) as { rules?: ReviewRule[] };
+    return b.rules ?? [];
+  },
+  async addReviewRule(cause, maxGapPct, reason) {
+    return (await req("/shop/review-rules", json("POST", {
+      cause, ...(maxGapPct != null ? { max_gap_pct: maxGapPct } : {}), ...(reason ? { reason } : {}) }))) as
+      { rule: ReviewRule; applied: { draft_id: string; refs: string[] }[] };
+  },
+  async deleteReviewRule(id) {
+    await req(`/shop/review-rules/${enc(id)}`, json("DELETE", {}));
   },
   async approve(id, accept, reason, withoutDrawing) {
     guardApproverName();

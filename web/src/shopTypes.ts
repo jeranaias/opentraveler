@@ -75,8 +75,6 @@ export interface ShopConfig {
   processes: Process[];
   finishes: Finish[];
   drafting: DraftingProfile | null;
-  /** labor/machine rates are fully burdened: no separate overhead */
-  rates_include_overhead?: boolean;
   /** shop-level auto-resolve rules (mfgr.api.decisions) */
   review_rules?: ReviewRule[];
 }
@@ -93,7 +91,7 @@ export interface ReviewRule {
 }
 
 export type Section = "work_centers" | "materials" | "processes" | "finishes" | "drafting" | "general";
-export type PageSection = "work_centers" | "materials" | "finishes" | "drafting" | "time_history" | "history";
+export type PageSection = "work_centers" | "materials" | "finishes" | "drafting" | "time_history" | "review_rules" | "history";
 
 export interface Problem { section: string; row: string | null; field: string | null; message: string }
 
@@ -211,5 +209,6 @@ export const SECTION_LABEL: Record<PageSection | "processes", string> = {
   finishes: "Processes & finishes",
   drafting: "Drafting profile",
   time_history: "Time history",
+  review_rules: "Review rules",
   history: "Change history",
 };

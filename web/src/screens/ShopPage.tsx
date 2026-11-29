@@ -6,9 +6,10 @@ import { ChangeHistory } from "./shop/ChangeHistory";
 import { AffectedBanner, type SectionCtx } from "./shop/SectionEditor";
 import { FinishesSection, MaterialsSection, WorkCentersSection, type Focus } from "./shop/sections";
 import { DraftingSection, TimeHistorySection } from "./shop/sections2";
+import { ReviewRulesSection } from "./shop/ReviewRules";
 import "./shop/shop.css";
 
-const PAGES: PageSection[] = ["work_centers", "materials", "finishes", "drafting", "time_history", "history"];
+const PAGES: PageSection[] = ["work_centers", "materials", "finishes", "drafting", "time_history", "review_rules", "history"];
 // which saved sections live on which page
 const PAGE_OF: Record<Section, PageSection> = {
   work_centers: "work_centers", materials: "materials", finishes: "finishes", processes: "finishes", drafting: "drafting", general: "work_centers",
@@ -35,6 +36,7 @@ export function ShopPage(props: { hash: string; toast: (m: string, err?: boolean
   const [refresh, setRefresh] = useState(0);
   const [dirty, setDirtyMap] = useState<Partial<Record<Section, boolean>>>({});
   const [affected, setAffected] = useState<Affected[]>([]);
+  const [ruleCount, setRuleCount] = useState<number | null>(null);
   const back = useMemo(readReturn, []);
   const { toast } = props;
 
@@ -88,6 +90,7 @@ export function ShopPage(props: { hash: string; toast: (m: string, err?: boolean
     if (p === "work_centers") return view.shop.work_centers.length;
     if (p === "materials") return view.shop.materials.length;
     if (p === "finishes") return view.shop.finishes.length;
+    if (p === "review_rules") return ruleCount;
     return null;
   };
 
@@ -102,13 +105,13 @@ export function ShopPage(props: { hash: string; toast: (m: string, err?: boolean
           </div>
         </div>
         {back && (
-          <a className="btn small" href={`#/drafts/${encodeURIComponent(back.draftId)}`}>
+          <a className="btn small" href={back.href}>
             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
             Back to {back.label}
           </a>
         )}
       </div>
-      {affected.length > 0 && <AffectedBanner key={refresh} affected={affected} onClose={() => setAffected([])} toast={toast} />}
+      {affected.length > 0 && <AffectedBanner key={refresh} affected={affected} onClose={() => setAffected([])} toast={toast} auto={back?.href === "#/decisions"} />}
       <div className="shop-layout">
         <nav className="shop-nav" aria-label="Shop sections">
           {PAGES.map((p) => (
@@ -132,6 +135,7 @@ export function ShopPage(props: { hash: string; toast: (m: string, err?: boolean
               <div hidden={page !== "finishes"}><FinishesSection ctx={ctx} focus={page === "finishes" ? focus : null} refresh={refresh} /></div>
               <div hidden={page !== "drafting"}><DraftingSection ctx={ctx} refresh={refresh} /></div>
               {page === "time_history" && <TimeHistorySection refresh={refresh} toast={toast} focusRow={focus?.row} onImported={(a) => { setAffected(a); setRefresh((x) => x + 1); }} />}
+              <div hidden={page !== "review_rules"}><ReviewRulesSection refresh={refresh} toast={toast} onCount={setRuleCount} /></div>
               {page === "history" && (
                 <div className="shop-sec">
                   <div className="shop-sec-head"><div><h2>Change history</h2><div className="muted">Every shop change: who, when and what, newest first.</div></div></div>

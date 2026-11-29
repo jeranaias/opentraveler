@@ -118,7 +118,7 @@ export function SectionHead(props: { title: string; sub?: ReactNode; children?: 
 }
 
 /** "N parts have flags this change addresses" with a Re-draft button, after a save. */
-export function AffectedBanner(props: { affected: Affected[]; onClose: () => void; toast: (m: string, err?: boolean) => void }) {
+export function AffectedBanner(props: { affected: Affected[]; onClose: () => void; toast: (m: string, err?: boolean) => void; auto?: boolean }) {
   const [state, setState] = useState<Record<string, { busy?: boolean; cleared?: string[]; after?: number; err?: string }>>({});
   const [running, setRunning] = useState(false);
   const done = props.affected.every((a) => state[a.draft_id]?.cleared || state[a.draft_id]?.err);
@@ -138,8 +138,14 @@ export function AffectedBanner(props: { affected: Affected[]; onClose: () => voi
       }
     }
     setRunning(false);
+    window.dispatchEvent(new Event("mfgr:decisions")); // the header's Decisions count
     props.toast(`Re-drafted ${props.affected.length} part${props.affected.length > 1 ? "s" : ""}; ${cleared} flag${cleared === 1 ? "" : "s"} cleared`);
   };
+  // from the Decisions queue ("Set in Shop"), saving re-drafts the affected parts straight away
+  const [autoRan, setAutoRan] = useState(false);
+  useEffect(() => {
+    if (props.auto && !autoRan && props.affected.length) { setAutoRan(true); void run(); }
+  });
   if (!props.affected.length) return null;
   return (
     <div className="affected" role="status">

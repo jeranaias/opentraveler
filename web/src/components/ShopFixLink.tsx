@@ -4,15 +4,22 @@ import { flagFixes, type ShopFix } from "../shopTypes";
 const RETURN_KEY = "mfgr.shop.return";
 
 /** Where the Shop page's "Back to …" goes: the draft the fix link was followed from. */
-export function readReturn(): { draftId: string; label: string } | null {
+export function readReturn(): { draftId: string; label: string; href: string } | null {
   try {
     const v = sessionStorage.getItem(RETURN_KEY);
-    return v ? (JSON.parse(v) as { draftId: string; label: string }) : null;
+    if (!v) return null;
+    const r = JSON.parse(v) as { draftId: string; label: string; href?: string };
+    return { ...r, href: r.href ?? `#/drafts/${encodeURIComponent(r.draftId)}` };
   } catch { return null; }
 }
 
 function remember(draftId: string, label: string) {
   try { sessionStorage.setItem(RETURN_KEY, JSON.stringify({ draftId, label })); } catch { /* storage unavailable */ }
+}
+
+/** "Back to Decisions" on the Shop page, after a "Set in Shop" from the queue. */
+export function rememberReturn(href: string, label: string) {
+  try { sessionStorage.setItem(RETURN_KEY, JSON.stringify({ draftId: "", label, href })); } catch { /* storage unavailable */ }
 }
 
 /** "Add AL7075-T6 to the shop's materials →": opens the Shop section and row, pre-filled. */
