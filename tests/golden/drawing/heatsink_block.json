@@ -108,7 +108,7 @@
   },
   {
    "id": "C025",
-   "description": "F010..F022 13X slot pitch Y 6"
+   "description": "F010..F022 13X slot pitch Y 6 [Fin pitch]"
   },
   {
    "id": "C026",
@@ -145,10 +145,6 @@
   {
    "id": "C034",
    "description": "Device face flatness flatness 0.05 over pad 0.05"
-  },
-  {
-   "id": "C035",
-   "description": "Fin pitch 6"
   }
  ],
  "dimensions": [
@@ -184,7 +180,7 @@
   },
   {
    "characteristic": "C006",
-   "balloon": 18,
+   "balloon": 17,
    "view": "top",
    "text": "4X Ø3.4 THRU"
   },
@@ -214,67 +210,67 @@
   },
   {
    "characteristic": "C011",
-   "balloon": 30,
+   "balloon": 29,
    "view": "bottom",
    "text": "4X M3X0.5-6H ↧4.5 (Ø2.5) ↧6"
   },
   {
    "characteristic": "C012",
-   "balloon": 31,
+   "balloon": 30,
    "view": "bottom",
    "text": "4X M3X0.5-6H ↧4.5 (Ø2.5) ↧6"
   },
   {
    "characteristic": "C013",
-   "balloon": 25,
+   "balloon": 24,
    "view": "bottom",
    "text": "54 ±0.1"
   },
   {
    "characteristic": "C014",
-   "balloon": 26,
+   "balloon": 25,
    "view": "bottom",
    "text": "40"
   },
   {
    "characteristic": "C015",
-   "balloon": 29,
+   "balloon": 28,
    "view": "bottom",
    "text": "13"
   },
   {
    "characteristic": "C016",
-   "balloon": 24,
+   "balloon": 23,
    "view": "bottom",
    "text": "20"
   },
   {
    "characteristic": "C017",
-   "balloon": 33,
-   "view": "bottom",
-   "text": "42 X 30 POCKET ↧0.5 +0.05/0 R3"
-  },
-  {
-   "characteristic": "C018",
    "balloon": 32,
    "view": "bottom",
    "text": "42 X 30 POCKET ↧0.5 +0.05/0 R3"
   },
   {
+   "characteristic": "C018",
+   "balloon": 31,
+   "view": "bottom",
+   "text": "42 X 30 POCKET ↧0.5 +0.05/0 R3"
+  },
+  {
    "characteristic": "C019",
-   "balloon": 34,
+   "balloon": 33,
    "view": "bottom",
    "text": "42 X 30 POCKET ↧0.5 +0.05/0 R3"
   },
   {
    "characteristic": "C020",
-   "balloon": 27,
+   "balloon": 26,
    "view": "bottom",
    "text": "40"
   },
   {
    "characteristic": "C021",
-   "balloon": 28,
+   "balloon": 27,
    "view": "bottom",
    "text": "40"
   },
@@ -316,37 +312,37 @@
   },
   {
    "characteristic": "C028",
-   "balloon": 22,
+   "balloon": 21,
    "view": "right",
    "text": "32"
   },
   {
    "characteristic": "C029",
-   "balloon": 21,
+   "balloon": 20,
    "view": "right",
    "text": "2"
   },
   {
    "characteristic": "C030",
-   "balloon": 20,
+   "balloon": 19,
    "view": "right",
    "text": "31.5"
   },
   {
    "characteristic": "C031",
-   "balloon": 19,
+   "balloon": 18,
    "view": "right",
    "text": "2"
   },
   {
    "characteristic": "C032",
-   "balloon": 23,
+   "balloon": 22,
    "view": "right",
    "text": "2X 0.5 X 45°"
   },
   {
    "characteristic": "C033",
-   "balloon": 35,
+   "balloon": 34,
    "view": "notes",
    "text": "4X FILLET R6"
   },
@@ -355,12 +351,6 @@
    "balloon": 3,
    "view": "front",
    "text": "│ ⏥ │ 0.05 │"
-  },
-  {
-   "characteristic": "C035",
-   "balloon": 17,
-   "view": "top",
-   "text": "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN (2) THK"
   },
   {
    "characteristic": null,
