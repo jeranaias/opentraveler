@@ -1139,8 +1139,8 @@ class Layout:
                     block = (tx0, top - TS - (n - 1) * LINE_H, tx0 + w + bw, top)
                     if weld:  # the size and length sit under the reference line (over it too, both sides)
                         block = (tx0, el[1] - 0.8 - TS, tx0 + w + bw, el[1] + (0.8 + TS if weld["both"] else 0.6))
-                        if weld.get("tol"):  # the tail and its limits beyond the far end
-                            tw = 3.4 + text_width(weld["tol"], TS)
+                        if _weld_tail(weld):  # the tail and its text beyond the far end
+                            tw = 3.4 + text_width(_weld_tail(weld), TS)
                             block = (block[0] - (0 if right else tw), min(block[1], el[1] - 1.8), block[2] +
                                      (tw if right else 0), max(block[3], el[1] + 1.8))
                     if nb:  # balloons are taller than the text line they sit on
@@ -1427,20 +1427,24 @@ class Layout:
                 self.text(t)
                 pl.texts.append(t)
                 first = first or t
-        if wd.get("tol"):
-            # the tail: a fork at the far end of the reference line, the leg limits beside it
-            xf = max(el[0], x_end + bw + 1.0) if right else min(el[0], tx0 - 1.0)
-            self.line(xf, yl, x_end if right else x_start, yl, own)  # the reference line reaches its tail
+        tail = _weld_tail(wd)
+        lo, hi = x_start, x_end  # what the balloons stand beside
+        if tail:
+            # the tail: a fork at the far end of the reference line (away from the arrow), its
+            # text (leg limits, the number of joints a shared symbol covers) beside it, and the
+            # balloons beyond the text, clear of the line
             s = 1.0 if right else -1.0
+            xf = x_end + 1.0 if right else x_start - 1.0
             self.line(xf, yl, xf + s * 1.8, yl + 1.8, own)
             self.line(xf, yl, xf + s * 1.8, yl - 1.8, own)
-            tt = Text(xf + s * 2.4, rows[0][1], wd["tol"], TS, layer=DIMS, anchor="start" if right else "end",
-                      owner=own)
+            tt = Text(xf + s * 2.4, yl, tail, TS, layer=DIMS, anchor="start" if right else "end", owner=own)
             self.text(tt)
             pl.texts.append(tt)
+            tb = tt.bbox()
+            lo, hi = (x_start, tb[2]) if right else (tb[0], x_end)
         if nb:
             yc = rows[0][1]
-            box = (x_start, yc - TS / 2, x_end, yc + TS / 2)
+            box = (lo, yc - TS / 2, hi, yc + TS / 2)
             self.balloons_for(a, box, prefer=[(1, 0)] if right else [(-1, 0)], nudge_first=True)
 
     def _first_edge(self, v: View, p, q):
@@ -1491,6 +1495,13 @@ class Layout:
                     b = (b[0], b[1], b[2] + 0.08 * (b[2] - b[0]) + 1.0, b[3])
                     rr = self.balloon_candidates(b, ids, (1, 0))
                     self.draw_balloons(a, ids, rr)
+
+
+def _weld_tail(wd: dict) -> str:
+    """The text in a weld symbol's tail: the leg limits, and "nX" when one symbol covers
+    n like joints."""
+    n = wd.get("count", 1)
+    return " ".join(x for x in (wd.get("tol") or "", f"{n}X" if n > 1 else "") if x)
 
 
 def notes_height(n_lines: int, size: float = 3.0) -> float:
