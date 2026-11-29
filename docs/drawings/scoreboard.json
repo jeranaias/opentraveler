@@ -1,6 +1,6 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "drawing matrix run 46256153701 on 90f3ee8 (drawing/fix4 on integ1 f39d774): CON-04 drops a hole's claim on a centre line only when the line is another feature's axis",
+ "source": "drawing matrix run 46259884130 on aa1aa70 (drawing/fix-weldtol on integ1 12f914b): weld sizes bare, limits in one note; TOL-01 takes weld-size limits from a note",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
