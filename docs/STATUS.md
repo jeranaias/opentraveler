@@ -49,7 +49,7 @@ In the DB run, the release mix is 25 parts, each released new, re-released uncha
 | What | When |
 |---|---|
 | Drawing generator community work: templates per part family, far-side and auxiliary views, inch mode on the sheet, dimension-graph closure ([#73-#90](https://github.com/jeranaias/opentraveler/issues?q=is%3Aissue+label%3Adrawings)) | open to contributors |
-| Cut the 951 testbench escapes by category ([#8](https://github.com/jeranaias/opentraveler/issues/8)) | open to contributors |
+| Cut the 951 testbench escapes, one issue per category ([#95-#100](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3Aaccuracy)) | open to contributors |
 | Full inch mode ([#9](https://github.com/jeranaias/opentraveler/issues/9)) | December 2026 |
 | Native Onshape drawings ([#11](https://github.com/jeranaias/opentraveler/issues/11), [plan](onshape-plan.md)): roughly 18-19 engineer-weeks; P0 (auth + read part) starts December 2026 | after v0.1 |
 | Onshape connection card in Settings ([#13](https://github.com/jeranaias/opentraveler/issues/13)); user and role management ([#14](https://github.com/jeranaias/opentraveler/issues/14)) | after v0.1 |
