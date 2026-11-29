@@ -1,6 +1,6 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "drawing matrix run 46248801923 on 2eaec59 (drawing/fix2 on integ1 dfe98d8): ordtext, weldcount, weldsec, angleleader, choose, plan-only datums and order on by default; checker rules LAY-12, TOL-09",
+ "source": "drawing matrix run 46250645176 (drawing/sheet-lane on 1f14ce4): lift on by default, quad on A3 2:1; rules through INS-11b and INS-12",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
@@ -26,20 +26,20 @@
    "part": "OT-1007",
    "counts": {
     "critical": 0,
-    "major": 1,
+    "major": 2,
     "minor": 1
    },
-   "score": 101,
+   "score": 201,
    "pass": false
   },
   "quad_motor_mount": {
    "part": "OT-1003",
    "counts": {
     "critical": 0,
-    "major": 2,
+    "major": 1,
     "minor": 2
    },
-   "score": 202,
+   "score": 102,
    "pass": false
   },
   "robot_elbow_bracket": {
@@ -66,10 +66,10 @@
    "part": "OT-1004",
    "counts": {
     "critical": 0,
-    "major": 1,
+    "major": 2,
     "minor": 1
    },
-   "score": 101,
+   "score": 201,
    "pass": false
   },
   "welded_bracket": {
