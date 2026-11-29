@@ -14,7 +14,7 @@
     {
       "state": "today",
       "what": "Three sample drawing sheets pass the drawing checker: heatsink OT-1006 (round 21), spindle OT-1004 and pump hub OT-1007 (round 25). The spindle and pump hub were withdrawn in rounds 22 and 23 after the checker found errors it had missed, and pass again after the drawing generator rework",
-      "short": "1 drawing sheet passes the checker: heatsink",
+      "short": "3 drawing sheets pass the checker: heatsink, spindle, pump hub",
       "when": "now",
       "link": "drawings/"
     },
