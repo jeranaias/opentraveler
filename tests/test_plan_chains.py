@@ -171,17 +171,39 @@ def test_gearbox_m6_split_per_bolt_circle(tmp_path: Path):
     assert any(c.datum_refs == ["A", "D"] for c in frames)
 
 
-def test_gearbox_flange_and_end_wall_step(tmp_path: Path):
-    """The 12 split flange has a thickness row from datum A; the end wall step reads as
-    what it measures (its depth across X, its height up Z) and runs to the flange
-    underside, not to the root fillet's tangent line (60, not 57)."""
+def test_gearbox_flange_and_height_chain(tmp_path: Path):
+    """The 12 split flange has a thickness row from datum A; the end wall step reads its
+    depth across X. Round 29: the height is a closed chain, flange 12 + wall 60 + cap
+    bosses 8 = overall 80, so the wall (flange underside to body bottom, both cast, the
+    longest free link) has no row and prints as the reference (60). The overall, datum A
+    to the bearing face, stays inspected."""
     plan = _plan("gearbox_housing", tmp_path)
-    fl = [c for c in plan.characteristics if "flange thickness" in c.description]
+    rows = plan.characteristics
+    fl = [c for c in rows if "flange thickness" in c.description]
     assert len(fl) == 1 and fl[0].nominal == pytest.approx(12.0) and fl[0].measure.from_ref == "A"
-    d = [c.description for c in plan.characteristics]
-    assert any(x.endswith("step depth X") for x in d) and any(x.endswith("step height Z") for x in d), d
-    h = next(c for c in plan.characteristics if c.description.endswith("step height Z"))
-    assert h.nominal == pytest.approx(60.0)
+    d = [c.description for c in rows]
+    assert any(x.endswith("step depth X") for x in d), d
+    assert not any(x.endswith("step height Z") for x in d), d  # the (60)
+    z = next(c for c in rows if c.description.startswith("Overall size Z"))
+    assert z.nominal == pytest.approx(80.0) and z.plus > 0
+    assert not any("close on the overall" in r for r in z.confidence.reasons)
+    boss = [c for c in rows if c.description == "F033 step height"]
+    assert len(boss) == 1 and boss[0].nominal == pytest.approx(8.0)
+
+
+def test_gearbox_body_width_once_and_end_wall(tmp_path: Path):
+    """Round 29: the body below the flange is 150 wide between its body faces, one row
+    (Body size Y); the bottom view's recess outline is the same two faces, so its step
+    width has no row (it prints as "(240) X (150) RECESS"). The 8 in section A-A is the
+    cavity's end wall, and its row says so (ruling: it stays, named for what it is)."""
+    plan = _plan("gearbox_housing", tmp_path)
+    rows = plan.characteristics
+    assert [c.nominal for c in rows if c.description.startswith("Body size")] == [pytest.approx(150.0)]
+    assert not any(c.description.endswith("step width") for c in rows)
+    assert len([c for c in rows if abs(c.nominal - 150.0) < 1e-6]) == 1
+    wall = [c for c in rows if c.description.startswith("End wall thickness")]
+    assert len(wall) == 1 and wall[0].nominal == pytest.approx(8.0), [c.description for c in rows]
+    assert wall[0].measure.what == "thickness" and wall[0].measure.direction == "x"
 
 
 def test_heatsink_one_pitch_row(tmp_path: Path):
