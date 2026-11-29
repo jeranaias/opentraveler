@@ -105,6 +105,11 @@ def _crowd(b: Builder, vname: str, side: str) -> int:
 # bottom face); older plans said "the X min face"
 _FROM_MIN = re.compile(r"\bposition ([XYZ]) (\d+(?:\.\d+)?) from the (?:\1 min face|left end face|front face"
                        r"|bottom face)", re.I)
+_FROM_DATUM = re.compile(r"position ([XYZ]) (\d+(?:\.\d+)?) (?:from|below|above) datum ([A-Z])", re.I)
+
+
+def _v3(p) -> np.ndarray:
+    return np.array([p.x, p.y, p.z], dtype=float) if hasattr(p, "x") else np.asarray(p, dtype=float)
 
 
 def _from_min_face(b: Builder, c, names: list[str]) -> Ann | None:
@@ -112,6 +117,14 @@ def _from_min_face(b: Builder, c, names: list[str]) -> Ann | None:
     from that face (seen edge-on, the view outline) to the nearest of the features, in a
     view that shows them; it carries the row's limits."""
     m = _FROM_MIN.search(c.description)
+    dm = None
+    if not m:
+        m = _FROM_DATUM.search(c.description)
+        if m:
+            dm = next((d for d in getattr(b, "plan_datums", []) or [] if d.letter == m.group(3).upper()
+                       and d.kind == "plane" and d.origin is not None and d.direction is not None), None)
+            if dm is None:
+                return None
     if not m or not c.feature_ids:
         return None
     k_w = "XYZ".index(m.group(1).upper())
@@ -127,7 +140,12 @@ def _from_min_face(b: Builder, c, names: list[str]) -> Ann | None:
             if abs(abs(float(d[k_w])) - 1.0) > 1e-3:
                 continue
             sign = 1.0 if d[k_w] > 0 else -1.0
-            edge = v.bbox[k] if sign > 0 else v.bbox[k + 2]  # the world min face
+            if dm is not None:
+                if abs(abs(v.project_dir(_v3(dm.direction))[k]) - 1.0) > 1e-3:
+                    continue
+                edge = v.project(_v3(dm.origin))[k]  # the datum plane, seen edge-on
+            else:
+                edge = v.bbox[k] if sign > 0 else v.bbox[k + 2]  # the world min face
             near = min(abs(q[k] - edge) for q in pts)
             if abs(near - c.nominal) > TOL:
                 continue
