@@ -166,13 +166,13 @@
  "dimensions": [
   {
    "characteristic": "C001",
-   "balloon": 8,
+   "balloon": 7,
    "view": "top",
    "text": "290"
   },
   {
    "characteristic": "C002",
-   "balloon": 7,
+   "balloon": 9,
    "view": "top",
    "text": "200"
   },
@@ -364,7 +364,7 @@
   },
   {
    "characteristic": "C034",
-   "balloon": 10,
+   "balloon": 8,
    "view": "top",
    "text": "115 ±0.025"
   },
@@ -382,9 +382,9 @@
   },
   {
    "characteristic": "C037",
-   "balloon": 9,
+   "balloon": 10,
    "view": "top",
-   "text": "100"
+   "text": "100 ±0.25"
   },
   {
    "characteristic": "C038",
@@ -396,37 +396,13 @@
    "characteristic": null,
    "balloon": null,
    "view": "bottom",
-   "text": "(140.7)"
+   "text": "(82.5)"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "bottom",
    "text": "0"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "bottom",
-   "text": "100"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "bottom",
-   "text": "197.5"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "bottom",
-   "text": "82.5"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "right",
-   "text": "100"
   },
   {
    "characteristic": null,
@@ -438,7 +414,7 @@
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "(197.5)"
+   "text": "(115)"
   },
   {
    "characteristic": null,
@@ -462,55 +438,55 @@
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "12.5"
+   "text": "128.5"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "12.5"
+   "text": "195"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "145"
+   "text": "3.5"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "145"
+   "text": "45"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "187.5"
+   "text": "45"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "211"
+   "text": "62.5"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "277.5"
+   "text": "70"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "55"
+   "text": "87.5"
   },
   {
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "79"
+   "text": "87.5"
   }
  ]
 }
