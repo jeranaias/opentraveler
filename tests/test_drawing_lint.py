@@ -942,3 +942,30 @@ def test_dimension_with_no_characteristic_is_major(tmp_path):
     boxed = _basic(Sheet().plate(), 320, 80, "45°")
     found = run(boxed, tmp_path, plan={"characteristics": rows}, drawing={"dimensions": clean})
     assert "INS-09" not in rules(found)
+    # pump hub: the boxed BASIC 40 under the M8 position frame is listed in the record as a bare '40'
+    basic = [dims[0], {"characteristic_id": None, "text": "40", "view": "front", "balloon": None}]
+    found = run(_basic(Sheet().plate(), 320, 80, "40"), tmp_path, plan={"characteristics": rows},
+                drawing={"dimensions": basic})
+    assert "INS-09" not in rules(found)
+
+
+def test_one_plain_dimension_for_two_features_is_critical(tmp_path):
+    # spindle: balloon 8-9 put both Ø38 collar lengths on the left collar's '8'; the right '8' had none
+    rows = [_row("C026", "F011 length 8", 8.0, 0.15, 0.15, ["F011"]),
+            _row("C028", "F012 length 8", 8.0, 0.15, 0.15, ["F012"])]
+    dims = [{"characteristic_id": "C026", "text": "8", "view": "front", "balloon": 8},
+            {"characteristic_id": "C028", "text": "8", "view": "front", "balloon": 9}]
+
+    def go(rws, ds):
+        sh = Sheet().plate().balloon("8-9", [r["id"] for r in rws], 320, 120)
+        return [v for v in run(sh, tmp_path, plan={"characteristics": rws}, drawing={"dimensions": ds})
+                if v.rule == "INS-10"]
+
+    hits = go(rows, dims)
+    assert len(hits) == 1 and hits[0].severity.value == "critical" and "F011" in hits[0].message
+    # robot: one Y 36 ordinate locates both bores - a shared location is not a shared size
+    pos = [_row("C005", "F001 through hole position Y 36.00 from the front face", 36.0, 0.25, 0.25, ["F001"]),
+           _row("C013", "F006 counterbore position Y 36.00 from the front face", 36.0, 0.25, 0.25, ["F006"])]
+    assert not go(pos, [{"characteristic_id": "C005", "text": "36", "view": "top", "balloon": 8},
+                        {"characteristic_id": "C013", "text": "36", "view": "top", "balloon": 9}])
+    assert not go(rows, [dict(d, text="2X 8") for d in dims])

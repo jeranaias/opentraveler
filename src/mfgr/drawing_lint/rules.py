@@ -1886,12 +1886,20 @@ def rule_ins09_unbound_dimension(ctx: Ctx) -> list[Violation]:
         return []
     dims = ctx.drawing.get("dimensions") or []
     bound = {str(d.get("text") or "").strip() for d in dims if d.get("characteristic_id")}
+    # a basic dimension is boxed on the sheet; the record lists it as a bare value
+    boxed: dict[str, int] = defaultdict(int)
+    for t in ctx.texts("sheet"):
+        if not t.in_balloon and _boxed(t, ctx.sheet.segs):
+            boxed[t.s.strip()] += 1
     loose: list[str] = []
     for d in dims:
         t = str(d.get("text") or "").strip()
         if d.get("characteristic_id") or d.get("balloon") is not None or not t:
             continue
         if t.startswith("(") or t == "0" or "│" in t or "√" in t or not _DIM_VALUE.fullmatch(t):
+            continue
+        if boxed.get(t, 0) > 0:
+            boxed[t] -= 1
             continue
         loose.append(t)
     # an angle dimension the drawing record does not list (it is drawn as an arc, not an ordinate)
@@ -1911,6 +1919,43 @@ def rule_ins09_unbound_dimension(ctx: Ctx) -> list[Violation]:
                       "profile controls it, else give it a plan row and a balloon")]
 
 
+def rule_ins10_one_dimension_two_features(ctx: Ctx) -> list[Violation]:
+    """INS-10: a range balloon on a plain dimension ('8', no '2X') that binds size or length
+    rows of different features sends the inspector to measure one feature for all of them;
+    the others' own dimensions go uninspected. Locations from a shared ordinate are exempt -
+    one ordinate line can locate several collinear features."""
+    rows = _rows(ctx)
+    if not rows or ctx.drawing is None:
+        return []
+    byn = {d.get("balloon"): d for d in ctx.drawing.get("dimensions") or []
+           if d.get("balloon") is not None and d.get("characteristic_id") in rows}
+    out = []
+    for b in ctx.sheet.balloons:
+        if len(b.numbers) < 2:
+            continue
+        ds = [byn.get(n) for n in b.numbers]
+        if any(d is None for d in ds):
+            continue
+        texts = {str(d.get("text") or "").strip() for d in ds}
+        if len(texts) != 1:
+            continue
+        t = texts.pop()
+        if not _DIM_VALUE.fullmatch(t) or re.match(r"\d+\s*X\b", t, re.I):
+            continue
+        cs = [rows[d["characteristic_id"]] for d in ds]
+        if any(re.search(r"\bposition\b|\bfrom\b|\bpitch\b|\bPCD\b", c.get("description") or "", re.I) for c in cs):
+            continue
+        fs = [_fids(c) for c in cs]
+        if not all(fs) or any(fs[i] & fs[j] for i in range(len(fs)) for j in range(i + 1, len(fs))):
+            continue
+        ids = ", ".join(f"{c['id']} ({', '.join(sorted(f))})" for c, f in zip(cs, fs))
+        out.append(Violation("INS-10", Severity.critical,
+                             f"balloon {b.label} puts {ids} - different features - on one '{t}' dimension: each "
+                             "feature needs its own dimension and balloon (or a '2X' callout that covers both)",
+                             (b.cx, b.cy)))
+    return out
+
+
 ALL_RULES = [
     rule_tol01, rule_tol03_general, rule_tol04_datums, rule_tol06_finish,
     rule_cmp03_hidden, rule_cmp04_decimals, rule_cmp07_operation, rule_tol08_gdt_notes, rule_con08_callouts,
@@ -1927,4 +1972,5 @@ ALL_RULES = [
     rule_tol11_basic_and_tolerance,
     rule_tol12_draft_datums, rule_tol13_common_datum_split, rule_ins08_dimension_by_note, rule_tol14_basic_angle,
     rule_tol15_cited_datums_identified, rule_lay11_pictorial_scale, rule_ins09_unbound_dimension,
+    rule_ins10_one_dimension_two_features,
 ]
