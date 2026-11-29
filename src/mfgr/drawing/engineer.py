@@ -12,7 +12,8 @@ import re
 
 import numpy as np
 
-from .annotate import AXIS_RE, DIA, HOLE_KINDS, Ann, Builder, Val, hole_visible, is_note_characteristic, is_weld
+from .annotate import (AXIS_RE, DIA, HOLE_KINDS, Ann, Builder, Val, _extreme_point, hole_visible,
+                       is_note_characteristic, is_weld)
 from .views import View
 
 TOL = 0.01
@@ -35,7 +36,7 @@ def _axis_lines(view: View, hidden: bool = False) -> list[tuple[str, float, floa
 
 def engineer_dims(b: Builder, chars: list, names: list[str]) -> list:
     """Adds a dimension for each characteristic it can place; returns those."""
-    placed = gusset_dims(b, chars, names)
+    placed = gusset_dims(b, chars, names) + plate_dims(b, chars, names)
     pitched: dict[frozenset, set] = {}  # pattern features -> orientations of their pitch dimensions
     for c in chars:
         if c in placed:
@@ -261,6 +262,78 @@ def gusset_dims(b: Builder, chars: list, names: list[str]) -> list:
         val.chars.extend(cs)
         b.add(Ann(b.nid("E"), "linear", v.name, [[val]], orient=orient, side=side, p1=p1, p2=p2, rank=1))
         placed += cs
+    return placed
+
+
+def plate_dims(b: Builder, chars: list, names: list[str]) -> list:
+    """Upright plates of a weldment (a clevis's lugs) from their own features: each plate's
+    thickness, the gap between twin plates and the near plate's position from the datum
+    face, across the plates where they are cut (the section first), from the plate feet below
+    the base, on the row of the gusset legs (no band above the section: the sheet keeps its scale)."""
+    feats = {f.id: f for f in b.geo.features if f.kind.value == "plate" and f.axis is not None
+             and f.params.get("face_lo") is not None and f.params.get("face_hi") is not None}
+    if not feats:
+        return []
+    sec = getattr(b, "section_view", None)
+    order = sorted(names, key=lambda n: n != sec)
+    datums = {d.letter: d for d in getattr(b, "plan_datums", []) or []}
+    placed = []
+    for c in chars:
+        m = c.measure
+        fids = [x for x in (m.feature_ids if m is not None else []) if x in feats]
+        if m is None or not fids:
+            continue
+        f0 = feats[fids[0]]
+        n = _v3(f0.axis)
+        k_w = int(np.argmax(np.abs(n)))
+        if m.quantity == "size" and m.what == "thickness" and len(fids) == 1:
+            pairs = [(f0, "face_lo"), (f0, "face_hi")]
+        elif m.quantity == "size" and m.what == "gap" and len(fids) == 2:
+            a, q = sorted((feats[x] for x in fids), key=lambda f: float(f.params["face_lo"]))
+            pairs = [(a, "face_hi"), (q, "face_lo")]
+        elif m.quantity == "location" and m.from_ref in datums and len(fids) == 1:
+            d = datums[m.from_ref]
+            if d.kind != "plane" or d.origin is None:
+                continue
+            o = float(_v3(d.origin)[k_w])
+            face = min(("face_lo", "face_hi"), key=lambda key: abs(float(f0.params[key]) - o))
+            pairs = [(None, o), (f0, face)]
+        else:
+            continue
+        for vname in order:
+            v = b.views[vname]
+            d2 = v.project_dir(n)
+            k = 0 if abs(abs(d2[0]) - 1.0) < 1e-3 else 1 if abs(abs(d2[1]) - 1.0) < 1e-3 else None
+            if k is None:
+                continue
+            j_w = int(np.argmax(np.abs(v.ydir if k == 0 else v.xdir)))  # the view's other axis
+            up = float((v.ydir if k == 0 else v.xdir)[j_w])
+            pts = []
+            for f, key in pairs:
+                if f is None:
+                    # the datum face: on the outline at that coordinate (below)
+                    ref = feats[fids[0]]
+                    p = _v3(ref.location).copy() if ref.location is not None else np.zeros(3)
+                    p[k_w] = key
+                    ext = float(ref.params.get("extent_" + "xyz"[j_w]) or 0.0)
+                else:
+                    p = _v3(f.location).copy() if f.location is not None else np.zeros(3)
+                    p[k_w] = float(f.params[key])
+                    ext = float(f.params.get("extent_" + "xyz"[j_w]) or 0.0)
+                p[j_w] -= (ext / 2) * (1.0 if up > 0 else -1.0)  # the plate foot, seen in this view
+                pts.append(v.project(p))
+            if f0.location is None or abs(abs(pts[1][k] - pts[0][k]) - c.nominal) > TOL:
+                continue
+            if pairs[0][0] is None:
+                # the datum end on the part outline at that coordinate
+                pts[0] = _extreme_point(v, pts[0][k], "bottom" if k == 0 else "left", "x" if k == 0 else "y")
+            val = Val(c.nominal, feature_ids=tuple(fids))
+            val.chars.append(c)
+            b.add(Ann(b.nid("E"), "linear", vname, [[val]], orient="h" if k == 0 else "v",
+                      side="bottom" if k == 0 else "left", p1=pts[0], p2=pts[1],
+                      rank=1))  # one chain: the datum one runs on from the near plate's outside face
+            placed.append(c)
+            break
     return placed
 
 
