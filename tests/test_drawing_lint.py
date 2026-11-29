@@ -187,6 +187,24 @@ def test_critical_fit_tolerance(tmp_path, texts, ok):
         assert crit[0].severity.value == "critical"
 
 
+def test_weld_size_limits_in_a_note(tmp_path):
+    # welded bracket C024: z5 fillet +1/0. AWS A2.4 puts the size in the symbol and the limits in
+    # a note; the symbol's bare '5' plus a note stating the limits satisfies TOL-01
+    meta = {"part_number": "OT-9001", "revision": "A", "tolerances": [
+        {"feature": "fillet weld z5 (a3.5) x 38 long both sides", "nominal": 5.0, "plus": 1.0, "minus": 0.0}]}
+
+    def sheet(note):
+        sh = Sheet().plate().text(300, 80, "5").text(312, 80, "38")
+        return sh.text(20, 259, note, 3.5) if note else sh
+
+    assert "TOL-01" not in rules(run(sheet("4. FILLET WELD SIZES +1/0 UNLESS OTHERWISE SPECIFIED."), tmp_path, meta=meta))
+    for bad in (None,                                          # no limits anywhere
+                "4. FILLET WELD SIZES +2/0 UNLESS OTHERWISE SPECIFIED.",   # other limits
+                "4. ALL DIMENSIONS +1/0."):                    # not about weld size
+        found = run(sheet(bad), tmp_path, meta=meta)
+        assert any(v.rule == "TOL-01" and "without its tolerance" in v.message for v in found), bad
+
+
 def test_tolerance_missing_entirely(tmp_path):
     found = run(_bore_sheet(), tmp_path, meta=META_HUB)
     assert any(v.rule == "TOL-01" and "not dimensioned anywhere" in v.message for v in found)
