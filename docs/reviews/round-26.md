@@ -70,3 +70,24 @@ Correct:
   lint-clean.
 - Quad: still LAY-12 (major) on integ1.
 - Robot: waits on the ordinate-origin PR. The probe run 46253551922 checks visually at 0/0/1.
+
+## robot_elbow_bracket - PASS (drawing/integ1 ce45ba9, Drawings run 46262141540)
+
+The ordinate-origin change (#44, merged as 01dcff0) is in this push run. The push run on the merge commit
+itself was cancelled by later pushes, and ce45ba9 is a descendant. The drawing.json is identical to PR #44's
+run 46257011964, which I reviewed at full size. The SVG differs only in that Section A-A and the end view
+sit 5.5 mm lower.
+
+- The X ordinate zero is on D's axis. The pocket basics are 58.25, 77.5 and 96.75, matching note 6
+  ("BASIC DIMENSIONS FROM DATUMS A AND D"), and the references are (46.6), (108.4) and (150).
+- 36 ±0.25 (balloon 4, C029) ties the boss tip to D, and 218 (balloon 3) is a linear overall.
+- Both pocket frames read ⌓ 0.5 | A | D | B |. The M4 frame reads ⌖ Ø0.2 | A | D | B | with Ø60 and 45°
+  boxed (C007). The D symbol sits on the Ø47 seat.
+- The 3X and 2X pocket leaders each end on their own pocket type. Section A-A carries datum A on the
+  bottom face.
+- All 30 balloons match their rows.
+
+Minors: LAY-04. C029 says "from the left end face", but that end is the R36 boss tangent, so the row should
+say boss tip (routed to MAP).
+
+Verdict: **PASS** 0/0/2.
