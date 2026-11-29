@@ -1,0 +1,387 @@
+{
+ "part_number": "OT-1001",
+ "revision": "A",
+ "sheet": "A3",
+ "views": [
+  "front",
+  "top",
+  "right",
+  "iso"
+ ],
+ "characteristics": [
+  {
+   "id": "C001",
+   "description": "Overall size X 218.00"
+  },
+  {
+   "id": "C002",
+   "description": "Overall size Y 72.00"
+  },
+  {
+   "id": "C003",
+   "description": "Overall size Z 28.00"
+  },
+  {
+   "id": "C004",
+   "description": "F001 hole dia 30.00 [Reducer pilot bore dia H7]"
+  },
+  {
+   "id": "C005",
+   "description": "F002..F005 4X thread M4x0.7-6H depth 8"
+  },
+  {
+   "id": "C006",
+   "description": "F002..F005 4X hole depth"
+  },
+  {
+   "id": "C007",
+   "description": "F002..F005 4X blind hole true position dia 0.2 | A | D | B on PCD 60 BASIC, 4X 90 deg BASIC, first at 45 deg BASIC from the line datum D to datum B (RFS, thread pitch diameter) (pattern centre on datum D)"
+  },
+  {
+   "id": "C008",
+   "description": "F006 hole dia 38.00"
+  },
+  {
+   "id": "C009",
+   "description": "F006 counterbore dia [Bearing seat dia (6204) H7]"
+  },
+  {
+   "id": "C010",
+   "description": "F006 counterbore depth [Bearing seat depth]"
+  },
+  {
+   "id": "C011",
+   "description": "F007..F012 6X hole dia 5.50"
+  },
+  {
+   "id": "C012",
+   "description": "F007..F012 6X counterbore dia"
+  },
+  {
+   "id": "C013",
+   "description": "F007..F012 6X counterbore depth"
+  },
+  {
+   "id": "C014",
+   "description": "F013..F014 2X pocket depth"
+  },
+  {
+   "id": "C015",
+   "description": "F013..F014 2X pocket outline profile 0.5 | A | B | D (to the model)"
+  },
+  {
+   "id": "C016",
+   "description": "F015..F017 3X pocket depth"
+  },
+  {
+   "id": "C017",
+   "description": "F015..F017 3X pocket outline profile 0.5 | A | B | D (to the model)"
+  },
+  {
+   "id": "C018",
+   "description": "4X chamfers untoleranced, per general note (1)"
+  },
+  {
+   "id": "C019",
+   "description": "15X fillets / radii untoleranced, per general note (3)"
+  },
+  {
+   "id": "C020",
+   "description": "2X fillets / radii untoleranced, per general note (1.5)"
+  },
+  {
+   "id": "C021",
+   "description": "2X fillets / radii untoleranced, per general note (2.5)"
+  },
+  {
+   "id": "C022",
+   "description": "F006-F001 centre distance 150.00 [Bore-to-pilot centre distance]"
+  },
+  {
+   "id": "C023",
+   "description": "F007..F012 6X counterbore PCD 44.00 [M5 counterbore bolt circle PCD]"
+  },
+  {
+   "id": "C024",
+   "description": "F013 pocket floor thickness 6.00 [Pocket floor thickness]"
+  },
+  {
+   "id": "C025",
+   "description": "F014 pocket floor thickness 6.00 [Pocket floor thickness]"
+  },
+  {
+   "id": "C026",
+   "description": "F015 pocket floor thickness 6.00 [Pocket floor thickness]"
+  },
+  {
+   "id": "C027",
+   "description": "F016 pocket floor thickness 6.00 [Pocket floor thickness]"
+  },
+  {
+   "id": "C028",
+   "description": "F017 pocket floor thickness 6.00 [Pocket floor thickness]"
+  },
+  {
+   "id": "C029",
+   "description": "F006 counterbore position X 36.00 from the left end face"
+  },
+  {
+   "id": "C030",
+   "description": "F006 counterbore position Y 36.00 from the front face"
+  }
+ ],
+ "dimensions": [
+  {
+   "characteristic": "C001",
+   "balloon": 6,
+   "view": "top",
+   "text": "218"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 2,
+   "view": "top",
+   "text": "72"
+  },
+  {
+   "characteristic": "C003",
+   "balloon": 1,
+   "view": "front",
+   "text": "28"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 22,
+   "view": "top",
+   "text": "Ø30 H7 (+0.021/0) THRU   │ B │"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 7,
+   "view": "top",
+   "text": "4X M4X0.7-6H ↧8 Ø3.3 ↧10 EQ SP ON │ Ø60 │ PCD │ ⌖ │ Ø0.2 │ A │ D │ B │"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 8,
+   "view": "top",
+   "text": "4X M4X0.7-6H ↧8 Ø3.3 ↧10 EQ SP ON │ Ø60 │ PCD │ ⌖ │ Ø0.2 │ A │ D │ B │"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 9,
+   "view": "top",
+   "text": "4X M4X0.7-6H ↧8 Ø3.3 ↧10 EQ SP ON │ Ø60 │ PCD │ ⌖ │ Ø0.2 │ A │ D │ B │"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 19,
+   "view": "top",
+   "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0   │ D │"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 20,
+   "view": "top",
+   "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0   │ D │"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 21,
+   "view": "top",
+   "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0   │ D │"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 15,
+   "view": "top",
+   "text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5 EQ SP ON Ø44 ±0.1 PCD"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 17,
+   "view": "top",
+   "text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5 EQ SP ON Ø44 ±0.1 PCD"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 16,
+   "view": "top",
+   "text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5 EQ SP ON Ø44 ±0.1 PCD"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 23,
+   "view": "top",
+   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 26,
+   "view": "top",
+   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 10,
+   "view": "top",
+   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 14,
+   "view": "top",
+   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 27,
+   "view": "notes",
+   "text": "ALL CHAMFERS SHOWN 1 X 45° UNLESS OTHERWISE SPECIFIED"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 30,
+   "view": "notes",
+   "text": "15X FILLET R3"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 28,
+   "view": "notes",
+   "text": "2X FILLET R1.5"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 29,
+   "view": "notes",
+   "text": "2X FILLET R2.5"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 5,
+   "view": "top",
+   "text": "150 ±0.02"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 18,
+   "view": "top",
+   "text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5 EQ SP ON Ø44 ±0.1 PCD"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 24,
+   "view": "top",
+   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 25,
+   "view": "top",
+   "text": "2X (20.2) X (10.6) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+  },
+  {
+   "characteristic": "C026",
+   "balloon": 11,
+   "view": "top",
+   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+  },
+  {
+   "characteristic": "C027",
+   "balloon": 12,
+   "view": "top",
+   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+  },
+  {
+   "characteristic": "C028",
+   "balloon": 13,
+   "view": "top",
+   "text": "3X (40.7) X (26.4) POCKET ↧10 6 FLOOR THK │ ⌓ │ 0.5 │ A │ B │ D │"
+  },
+  {
+   "characteristic": "C029",
+   "balloon": 3,
+   "view": "top",
+   "text": "36"
+  },
+  {
+   "characteristic": "C030",
+   "balloon": 4,
+   "view": "top",
+   "text": "36"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "front",
+   "text": "│ A │"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "(144.4)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "(18)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "(186)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "(23.8)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "(48.2)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "(82.6)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "0"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "0"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "113.5"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "132.75"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "94.25"
+  }
+ ]
+}

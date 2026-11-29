@@ -82,7 +82,8 @@ def top_rules(findings: list[dict], n: int = 4) -> str:
     sev = {"critical": 0, "major": 1, "minor": 2}
     c = Counter((f.get("severity"), f.get("rule")) for f in findings if f.get("severity") in sev)
     best = sorted(c.items(), key=lambda kv: (sev[kv[0][0]], -kv[1], kv[0][1]))[:n]
-    return ", ".join(f"{r} {s[0].upper()}{'x' + str(k) if k > 1 else ''}" for (s, r), k in best)
+    tag = {"critical": "C", "major": "M", "minor": "m"}
+    return ", ".join(f"{r} {tag[s]}{'x' + str(k) if k > 1 else ''}" for (s, r), k in best)
 
 
 def golden_diff(name: str, d: Path) -> str:

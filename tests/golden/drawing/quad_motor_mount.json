@@ -1,0 +1,389 @@
+{
+ "part_number": "OT-1003",
+ "revision": "A",
+ "sheet": "C",
+ "views": [
+  "front",
+  "top",
+  "right",
+  "iso"
+ ],
+ "characteristics": [
+  {
+   "id": "C001",
+   "description": "Overall size X 57.50"
+  },
+  {
+   "id": "C002",
+   "description": "Overall size Y 32.00"
+  },
+  {
+   "id": "C003",
+   "description": "Overall size Z 32.00"
+  },
+  {
+   "id": "C004",
+   "description": "Body size X 28.00 (between body faces)"
+  },
+  {
+   "id": "C005",
+   "description": "Body size Y 22.00 (between body faces)"
+  },
+  {
+   "id": "C006",
+   "description": "F001 hole dia 16.00 [Arm tube bore dia H8]"
+  },
+  {
+   "id": "C007",
+   "description": "F001 through hole position Y 11.00 from datum D"
+  },
+  {
+   "id": "C008",
+   "description": "F001 through hole position Z 13.50 below datum B"
+  },
+  {
+   "id": "C009",
+   "description": "F002..F006 4X hole dia 3.20"
+  },
+  {
+   "id": "C010",
+   "description": "F002..F006 2X through hole on PCD 16 first hole at 45 deg from the X axis, 2X 180 deg apart"
+  },
+  {
+   "id": "C011",
+   "description": "F003..F004 2X through hole on PCD 19 first hole at 135 deg from the X axis, 2X 180 deg apart"
+  },
+  {
+   "id": "C012",
+   "description": "F005 hole dia 8.00"
+  },
+  {
+   "id": "C013",
+   "description": "F005 through hole position X 41.50 from datum C"
+  },
+  {
+   "id": "C014",
+   "description": "F005 through hole position Y 11.00 from datum D"
+  },
+  {
+   "id": "C015",
+   "description": "F007..F008 2X thread M3x0.5-6H"
+  },
+  {
+   "id": "C016",
+   "description": "F007..F008 2X through hole pitch X 14"
+  },
+  {
+   "id": "C017",
+   "description": "F007..F008 2X through hole first of field position X 7.00 from datum C"
+  },
+  {
+   "id": "C018",
+   "description": "F007..F008 2X through hole first of field position Z 26.00 below datum B"
+  },
+  {
+   "id": "C019",
+   "description": "F009..F010 2X hole dia 3.40"
+  },
+  {
+   "id": "C020",
+   "description": "F009..F010 2X counterbore dia"
+  },
+  {
+   "id": "C021",
+   "description": "F009..F010 2X counterbore depth"
+  },
+  {
+   "id": "C022",
+   "description": "F009..F010 2X counterbore pitch X 14"
+  },
+  {
+   "id": "C023",
+   "description": "F009..F010 2X counterbore first of field position X 7.00 from datum C"
+  },
+  {
+   "id": "C024",
+   "description": "F009..F010 2X counterbore first of field position Z 26.00 below datum B"
+  },
+  {
+   "id": "C025",
+   "description": "F011 step height"
+  },
+  {
+   "id": "C026",
+   "description": "F011 step width"
+  },
+  {
+   "id": "C027",
+   "description": "6X chamfers untoleranced, per general note (0.5)"
+  },
+  {
+   "id": "C028",
+   "description": "2X fillets / radii untoleranced, per general note (1.5)"
+  },
+  {
+   "id": "C029",
+   "description": "2X fillets / radii untoleranced, per general note (2)"
+  },
+  {
+   "id": "C030",
+   "description": "2X fillets / radii untoleranced, per general note (4)"
+  },
+  {
+   "id": "C031",
+   "description": "F002-F006 centre distance 16.00 [Motor hole pattern 16 mm]"
+  },
+  {
+   "id": "C032",
+   "description": "F003-F004 centre distance 19.00 [Motor hole pattern 19 mm]"
+  },
+  {
+   "id": "C033",
+   "description": "Motor seat flatness flatness 0.05 0.05"
+  },
+  {
+   "id": "C034",
+   "description": "Clamp slit width 1.5"
+  },
+  {
+   "id": "C035",
+   "description": "Motor seat parallelism 0.1 to datum A (tube axis)"
+  }
+ ],
+ "dimensions": [
+  {
+   "characteristic": "C001",
+   "balloon": 17,
+   "view": "top",
+   "text": "57.5"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 20,
+   "view": "top",
+   "text": "32"
+  },
+  {
+   "characteristic": "C003",
+   "balloon": 10,
+   "view": "front",
+   "text": "32"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 9,
+   "view": "front",
+   "text": "28"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 29,
+   "view": "right",
+   "text": "22"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 31,
+   "view": "right",
+   "text": "Ø16 H8 (+0.027/0) THRU   │ A │"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 28,
+   "view": "right",
+   "text": "11"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 27,
+   "view": "right",
+   "text": "13.5"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 22,
+   "view": "top",
+   "text": "2X Ø3.2 THRU ON Ø16 ±0.05 PCD"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 25,
+   "view": "top",
+   "text": "45° ±0.5°"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 26,
+   "view": "top",
+   "text": "135° ±0.5°"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 24,
+   "view": "top",
+   "text": "Ø8 THRU"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 18,
+   "view": "top",
+   "text": "41.5"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 19,
+   "view": "top",
+   "text": "11"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 13,
+   "view": "front",
+   "text": "2X M3X0.5-6H THRU"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 7,
+   "view": "front",
+   "text": "14"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 3,
+   "view": "front",
+   "text": "7"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 1,
+   "view": "front",
+   "text": "26"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 14,
+   "view": "front",
+   "text": "2X Ø3.4 THRU ⌴ Ø6 ↧3.2"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 15,
+   "view": "front",
+   "text": "2X Ø3.4 THRU ⌴ Ø6 ↧3.2"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 16,
+   "view": "front",
+   "text": "2X Ø3.4 THRU ⌴ Ø6 ↧3.2"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 8,
+   "view": "front",
+   "text": "14"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 4,
+   "view": "front",
+   "text": "7"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 2,
+   "view": "front",
+   "text": "26"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 6,
+   "view": "front",
+   "text": "28"
+  },
+  {
+   "characteristic": "C026",
+   "balloon": 5,
+   "view": "front",
+   "text": "26.5"
+  },
+  {
+   "characteristic": "C027",
+   "balloon": 32,
+   "view": "notes",
+   "text": "ALL CHAMFERS SHOWN 0.5 X 45° UNLESS OTHERWISE SPECIFIED"
+  },
+  {
+   "characteristic": "C028",
+   "balloon": 33,
+   "view": "notes",
+   "text": "2X FILLET R1.5"
+  },
+  {
+   "characteristic": "C029",
+   "balloon": 34,
+   "view": "notes",
+   "text": "2X FILLET R2"
+  },
+  {
+   "characteristic": "C030",
+   "balloon": 35,
+   "view": "notes",
+   "text": "2X FILLET R4"
+  },
+  {
+   "characteristic": "C031",
+   "balloon": 23,
+   "view": "top",
+   "text": "2X Ø3.2 THRU ON Ø16 ±0.05 PCD"
+  },
+  {
+   "characteristic": "C032",
+   "balloon": 21,
+   "view": "top",
+   "text": "2X Ø3.2 THRU ON Ø19 ±0.05 PCD"
+  },
+  {
+   "characteristic": "C033",
+   "balloon": 12,
+   "view": "front",
+   "text": "│ ⏥ │ 0.05 │   │ B │"
+  },
+  {
+   "characteristic": "C034",
+   "balloon": 30,
+   "view": "right",
+   "text": "1.5 +0.1/0"
+  },
+  {
+   "characteristic": "C035",
+   "balloon": 11,
+   "view": "front",
+   "text": "│ ∥ │ 0.1 │ A │"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "front",
+   "text": "21"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "front",
+   "text": "│ C │"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "(43.4)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "│ D │"
+  }
+ ]
+}

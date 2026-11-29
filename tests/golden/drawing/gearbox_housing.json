@@ -1,0 +1,714 @@
+{
+ "part_number": "OT-1002",
+ "revision": "A",
+ "sheet": "C",
+ "views": [
+  "front",
+  "top",
+  "right",
+  "bottom",
+  "iso"
+ ],
+ "characteristics": [
+  {
+   "id": "C001",
+   "description": "Overall size X 290.00"
+  },
+  {
+   "id": "C002",
+   "description": "Overall size Y 200.00"
+  },
+  {
+   "id": "C003",
+   "description": "Overall size Z 80.00"
+  },
+  {
+   "id": "C004",
+   "description": "Body size X 8.00 (between body faces)"
+  },
+  {
+   "id": "C005",
+   "description": "Body size Y 150.00 (between body faces)"
+  },
+  {
+   "id": "C006",
+   "description": "F001 hole dia 52.00 [Input bearing bore dia (6205) H7]"
+  },
+  {
+   "id": "C007",
+   "description": "F001 through hole position X 82.50 from the left end face"
+  },
+  {
+   "id": "C008",
+   "description": "F001 through hole position Y 100.00 from the front face"
+  },
+  {
+   "id": "C009",
+   "description": "F002 hole dia 28.00 [Cross bore dia H8]"
+  },
+  {
+   "id": "C010",
+   "description": "F002 through hole position Y 100.00 from the front face"
+  },
+  {
+   "id": "C011",
+   "description": "F002 through hole position Z 38.00 below datum A"
+  },
+  {
+   "id": "C012",
+   "description": "F003 hole dia 72.00 [Output bearing bore dia (6207) H7]"
+  },
+  {
+   "id": "C013",
+   "description": "F003 through hole position Y 100.00 from the front face"
+  },
+  {
+   "id": "C014",
+   "description": "F004..F017 12X hole dia 9.00"
+  },
+  {
+   "id": "C015",
+   "description": "F004 through hole position X 12.50 from the left end face"
+  },
+  {
+   "id": "C016",
+   "description": "F004 through hole position Y 12.50 from the front face"
+  },
+  {
+   "id": "C017",
+   "description": "F005 through hole position X 79.00 from the left end face"
+  },
+  {
+   "id": "C018",
+   "description": "F005 through hole position Y 12.50 from the front face"
+  },
+  {
+   "id": "C019",
+   "description": "F006 through hole position X 145.00 from the left end face"
+  },
+  {
+   "id": "C020",
+   "description": "F006 through hole position Y 12.50 from the front face"
+  },
+  {
+   "id": "C021",
+   "description": "F007 through hole position X 211.00 from the left end face"
+  },
+  {
+   "id": "C022",
+   "description": "F007 through hole position Y 12.50 from the front face"
+  },
+  {
+   "id": "C023",
+   "description": "F008 through hole position X 277.50 from the left end face"
+  },
+  {
+   "id": "C024",
+   "description": "F008 through hole position Y 12.50 from the front face"
+  },
+  {
+   "id": "C025",
+   "description": "F010 through hole position X 12.50 from the left end face"
+  },
+  {
+   "id": "C026",
+   "description": "F010 through hole position Y 100.00 from the front face"
+  },
+  {
+   "id": "C027",
+   "description": "F012 through hole position X 12.50 from the left end face"
+  },
+  {
+   "id": "C028",
+   "description": "F012 through hole position Y 187.50 from the front face"
+  },
+  {
+   "id": "C029",
+   "description": "F013 through hole position X 79.00 from the left end face"
+  },
+  {
+   "id": "C030",
+   "description": "F013 through hole position Y 187.50 from the front face"
+  },
+  {
+   "id": "C031",
+   "description": "F014 through hole position X 277.50 from the left end face"
+  },
+  {
+   "id": "C032",
+   "description": "F014 through hole position Y 100.00 from the front face"
+  },
+  {
+   "id": "C033",
+   "description": "F015 through hole position X 145.00 from the left end face"
+  },
+  {
+   "id": "C034",
+   "description": "F015 through hole position Y 187.50 from the front face"
+  },
+  {
+   "id": "C035",
+   "description": "F016 through hole position X 211.00 from the left end face"
+  },
+  {
+   "id": "C036",
+   "description": "F016 through hole position Y 187.50 from the front face"
+  },
+  {
+   "id": "C037",
+   "description": "F017 through hole position X 277.50 from the left end face"
+  },
+  {
+   "id": "C038",
+   "description": "F017 through hole position Y 187.50 from the front face"
+  },
+  {
+   "id": "C039",
+   "description": "F009..F011 2X hole dia 8.00 [Dowel hole dia H7, reamed]"
+  },
+  {
+   "id": "C040",
+   "description": "F009 through hole position X 277.50 from the left end face"
+  },
+  {
+   "id": "C041",
+   "description": "F009 through hole position Y 55.00 from the front face"
+  },
+  {
+   "id": "C042",
+   "description": "F011 through hole position X 12.50 from the left end face"
+  },
+  {
+   "id": "C043",
+   "description": "F011 through hole position Y 145.00 from the front face"
+  },
+  {
+   "id": "C044",
+   "description": "F018..F031 10X thread M6x1-6H depth 11"
+  },
+  {
+   "id": "C045",
+   "description": "F018..F031 10X hole depth"
+  },
+  {
+   "id": "C046",
+   "description": "F018..F021 4X blind hole bolt circle PCD 66 on the F001 axis"
+  },
+  {
+   "id": "C047",
+   "description": "F026..F031 6X blind hole bolt circle PCD 86 on the F003 axis"
+  },
+  {
+   "id": "C048",
+   "description": "F022..F025 4X thread M5x0.8-6H depth 8"
+  },
+  {
+   "id": "C049",
+   "description": "F022..F025 4X hole depth"
+  },
+  {
+   "id": "C050",
+   "description": "F022..F025 4X blind hole bolt circle PCD 38 on the F002 axis"
+  },
+  {
+   "id": "C051",
+   "description": "F032 pocket width"
+  },
+  {
+   "id": "C052",
+   "description": "F032 pocket length"
+  },
+  {
+   "id": "C053",
+   "description": "F032 pocket depth"
+  },
+  {
+   "id": "C054",
+   "description": "F032 pocket position X 145.00 from the left end face"
+  },
+  {
+   "id": "C055",
+   "description": "F032 pocket position Y 100.00 from the front face"
+  },
+  {
+   "id": "C056",
+   "description": "F033 step height"
+  },
+  {
+   "id": "C057",
+   "description": "F033 step width"
+  },
+  {
+   "id": "C058",
+   "description": "F034 step height"
+  },
+  {
+   "id": "C059",
+   "description": "F034 step width"
+  },
+  {
+   "id": "C060",
+   "description": "15X fillets / radii untoleranced, per general note (3)"
+  },
+  {
+   "id": "C061",
+   "description": "4X fillets / radii untoleranced, per general note (14)"
+  },
+  {
+   "id": "C062",
+   "description": "4X fillets / radii untoleranced, per general note (16)"
+  },
+  {
+   "id": "C063",
+   "description": "F003-F001 centre distance 115.00 [Input-to-output bore centre distance]"
+  },
+  {
+   "id": "C064",
+   "description": "Split flange flatness flatness 0.03 0.03"
+  },
+  {
+   "id": "C065",
+   "description": "Bore axis perpendicularity to flange perpendicularity 0.02 to datum A 0.02"
+  }
+ ],
+ "dimensions": [
+  {
+   "characteristic": "C001",
+   "balloon": 27,
+   "view": "top",
+   "text": "290"
+  },
+  {
+   "characteristic": "C002",
+   "balloon": 6,
+   "view": "top",
+   "text": "200"
+  },
+  {
+   "characteristic": "C003",
+   "balloon": 4,
+   "view": "front",
+   "text": "80"
+  },
+  {
+   "characteristic": "C004",
+   "balloon": 1,
+   "view": "front",
+   "text": "8"
+  },
+  {
+   "characteristic": "C005",
+   "balloon": 52,
+   "view": "right",
+   "text": "150"
+  },
+  {
+   "characteristic": "C006",
+   "balloon": 43,
+   "view": "top",
+   "text": "Ø52 H7 (+0.03/0) THRU │ ⟂ │ 0.02 │ A │"
+  },
+  {
+   "characteristic": "C007",
+   "balloon": 34,
+   "view": "top",
+   "text": "82.5"
+  },
+  {
+   "characteristic": "C008",
+   "balloon": 29,
+   "view": "top",
+   "text": "100"
+  },
+  {
+   "characteristic": "C009",
+   "balloon": 56,
+   "view": "right",
+   "text": "Ø28 H8 (+0.033/0) THRU │ ⟂ │ 0.02 │ A │"
+  },
+  {
+   "characteristic": "C010",
+   "balloon": 50,
+   "view": "right",
+   "text": "100"
+  },
+  {
+   "characteristic": "C011",
+   "balloon": 51,
+   "view": "right",
+   "text": "38"
+  },
+  {
+   "characteristic": "C012",
+   "balloon": 48,
+   "view": "top",
+   "text": "Ø72 H7 (+0.03/0) THRU │ ⟂ │ 0.02 │ A │"
+  },
+  {
+   "characteristic": "C013",
+   "balloon": 30,
+   "view": "top",
+   "text": "100"
+  },
+  {
+   "characteristic": "C014",
+   "balloon": 42,
+   "view": "top",
+   "text": "12X Ø9 THRU"
+  },
+  {
+   "characteristic": "C015",
+   "balloon": 7,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C016",
+   "balloon": 37,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C017",
+   "balloon": 16,
+   "view": "top",
+   "text": "79"
+  },
+  {
+   "characteristic": "C018",
+   "balloon": 38,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C019",
+   "balloon": 18,
+   "view": "top",
+   "text": "145"
+  },
+  {
+   "characteristic": "C020",
+   "balloon": 39,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C021",
+   "balloon": 21,
+   "view": "top",
+   "text": "211"
+  },
+  {
+   "characteristic": "C022",
+   "balloon": 40,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C023",
+   "balloon": 23,
+   "view": "top",
+   "text": "277.5"
+  },
+  {
+   "characteristic": "C024",
+   "balloon": 41,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C025",
+   "balloon": 8,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C026",
+   "balloon": 31,
+   "view": "top",
+   "text": "100"
+  },
+  {
+   "characteristic": "C027",
+   "balloon": 9,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C028",
+   "balloon": 11,
+   "view": "top",
+   "text": "187.5"
+  },
+  {
+   "characteristic": "C029",
+   "balloon": 17,
+   "view": "top",
+   "text": "79"
+  },
+  {
+   "characteristic": "C030",
+   "balloon": 12,
+   "view": "top",
+   "text": "187.5"
+  },
+  {
+   "characteristic": "C031",
+   "balloon": 24,
+   "view": "top",
+   "text": "277.5"
+  },
+  {
+   "characteristic": "C032",
+   "balloon": 32,
+   "view": "top",
+   "text": "100"
+  },
+  {
+   "characteristic": "C033",
+   "balloon": 19,
+   "view": "top",
+   "text": "145"
+  },
+  {
+   "characteristic": "C034",
+   "balloon": 13,
+   "view": "top",
+   "text": "187.5"
+  },
+  {
+   "characteristic": "C035",
+   "balloon": 22,
+   "view": "top",
+   "text": "211"
+  },
+  {
+   "characteristic": "C036",
+   "balloon": 14,
+   "view": "top",
+   "text": "187.5"
+  },
+  {
+   "characteristic": "C037",
+   "balloon": 25,
+   "view": "top",
+   "text": "277.5"
+  },
+  {
+   "characteristic": "C038",
+   "balloon": 15,
+   "view": "top",
+   "text": "187.5"
+  },
+  {
+   "characteristic": "C039",
+   "balloon": 49,
+   "view": "top",
+   "text": "2X Ø8 +0.015/0 THRU"
+  },
+  {
+   "characteristic": "C040",
+   "balloon": 26,
+   "view": "top",
+   "text": "277.5"
+  },
+  {
+   "characteristic": "C041",
+   "balloon": 36,
+   "view": "top",
+   "text": "55"
+  },
+  {
+   "characteristic": "C042",
+   "balloon": 10,
+   "view": "top",
+   "text": "12.5"
+  },
+  {
+   "characteristic": "C043",
+   "balloon": 28,
+   "view": "top",
+   "text": "145"
+  },
+  {
+   "characteristic": "C044",
+   "balloon": 57,
+   "view": "bottom",
+   "text": "4X M6X1-6H ↧11 Ø5 ↧14 EQ SP ON Ø66 PCD"
+  },
+  {
+   "characteristic": "C045",
+   "balloon": 58,
+   "view": "bottom",
+   "text": "4X M6X1-6H ↧11 Ø5 ↧14 EQ SP ON Ø66 PCD"
+  },
+  {
+   "characteristic": "C046",
+   "balloon": 59,
+   "view": "bottom",
+   "text": "4X M6X1-6H ↧11 Ø5 ↧14 EQ SP ON Ø66 PCD"
+  },
+  {
+   "characteristic": "C047",
+   "balloon": 60,
+   "view": "bottom",
+   "text": "6X Ø5 ↧11 Ø5 ↧14 EQ SP ON Ø86 PCD"
+  },
+  {
+   "characteristic": "C048",
+   "balloon": 53,
+   "view": "right",
+   "text": "4X M5X0.8-6H ↧8 Ø4.2 ↧10 EQ SP ON Ø38 PCD"
+  },
+  {
+   "characteristic": "C049",
+   "balloon": 54,
+   "view": "right",
+   "text": "4X M5X0.8-6H ↧8 Ø4.2 ↧10 EQ SP ON Ø38 PCD"
+  },
+  {
+   "characteristic": "C050",
+   "balloon": 55,
+   "view": "right",
+   "text": "4X M5X0.8-6H ↧8 Ø4.2 ↧10 EQ SP ON Ø38 PCD"
+  },
+  {
+   "characteristic": "C051",
+   "balloon": 46,
+   "view": "top",
+   "text": "224 X 134 POCKET ↧62 R8"
+  },
+  {
+   "characteristic": "C052",
+   "balloon": 45,
+   "view": "top",
+   "text": "224 X 134 POCKET ↧62 R8"
+  },
+  {
+   "characteristic": "C053",
+   "balloon": 47,
+   "view": "top",
+   "text": "224 X 134 POCKET ↧62 R8"
+  },
+  {
+   "characteristic": "C054",
+   "balloon": 20,
+   "view": "top",
+   "text": "145"
+  },
+  {
+   "characteristic": "C055",
+   "balloon": 33,
+   "view": "top",
+   "text": "100"
+  },
+  {
+   "characteristic": "C056",
+   "balloon": 62,
+   "view": "bottom",
+   "text": "240 X 150 RECESS ↧8"
+  },
+  {
+   "characteristic": "C057",
+   "balloon": 61,
+   "view": "bottom",
+   "text": "240 X 150 RECESS ↧8"
+  },
+  {
+   "characteristic": "C058",
+   "balloon": 3,
+   "view": "front",
+   "text": "12"
+  },
+  {
+   "characteristic": "C059",
+   "balloon": 2,
+   "view": "front",
+   "text": "57"
+  },
+  {
+   "characteristic": "C060",
+   "balloon": 63,
+   "view": "notes",
+   "text": "15X FILLET R3"
+  },
+  {
+   "characteristic": "C061",
+   "balloon": 64,
+   "view": "notes",
+   "text": "4X FILLET R14"
+  },
+  {
+   "characteristic": "C062",
+   "balloon": 65,
+   "view": "notes",
+   "text": "4X FILLET R16"
+  },
+  {
+   "characteristic": "C063",
+   "balloon": 35,
+   "view": "top",
+   "text": "115 ±0.025"
+  },
+  {
+   "characteristic": "C064",
+   "balloon": 5,
+   "view": "front",
+   "text": "│ ⏥ │ 0.03 │   │ A │"
+  },
+  {
+   "characteristic": "C065",
+   "balloon": 44,
+   "view": "top",
+   "text": "Ø52 H7 (+0.03/0) THRU │ ⟂ │ 0.02 │ A │"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "bottom",
+   "text": "(140.7)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "bottom",
+   "text": "0"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "bottom",
+   "text": "100"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "bottom",
+   "text": "197.5"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "bottom",
+   "text": "82.5"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "(197.5)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "0"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "0"
+  }
+ ]
+}

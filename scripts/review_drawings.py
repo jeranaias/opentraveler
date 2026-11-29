@@ -42,6 +42,14 @@ HERO_PARTS = ["robot_elbow_bracket", "gearbox_housing", "quad_motor_mount", "spi
               "heatsink_block", "pump_hub", "welded_bracket"]
 TEST_PARTS = ["make_plate", "make_shaft", "make_bracket"]
 COUNT_TEXT = re.compile(r"^\s*\d+\s*[xX×]")
+LOCATION = re.compile(r"\bposition\b|\bfrom\b|\bpitch\b|\bPCD\b", re.I)
+
+
+def _feature(row) -> str | None:
+    """The feature a plan row is about (a pattern row: its first feature), None for a part-level row."""
+    if row is None:
+        return None
+    return row.feature_id or (row.feature_ids[0] if row.feature_ids else None)
 
 
 def _md(s: object) -> str:
@@ -80,12 +88,20 @@ def audit(plan, dwg) -> tuple[str, int]:
             for d in ds:
                 if d.balloon is not None:
                     by_no.setdefault(int(d.balloon), []).append(cid)
-        marks = [(str(n), sorted(set(c))) for n, c in sorted(by_no.items())]
+        # consecutive numbers on one printed value are the range balloon the sheet prints ("8-9")
+        runs: list[tuple[int, int, tuple, list[str]]] = []
+        for n, cs in sorted(by_no.items()):
+            key = next(((printed[c][0].view, printed[c][0].text) for c in cs), None)
+            if runs and runs[-1][1] == n - 1 and runs[-1][2] == key:
+                lo, _, k, acc = runs[-1]
+                runs[-1] = (lo, n, k, acc + cs)
+            else:
+                runs.append((n, n, key, list(cs)))
+        marks = [(str(lo) if lo == hi else f"{lo}-{hi}", sorted(set(cs))) for lo, hi, _, cs in runs]
     lines = [f"### {dwg.part_number}", "",
              "| balloon | characteristic | plan row | printed text | view | flag |", "|---|---|---|---|---|---|"]
     flagged, seen = 0, set()
     for label, cids in marks:
-        firsts = [(printed[c][0].view, printed[c][0].text) for c in cids if printed.get(c)]
         for cid in cids or ["-"]:
             seen.add(cid)
             row, ds, flag = rows.get(cid), printed.get(cid, []), []
@@ -93,14 +109,27 @@ def audit(plan, dwg) -> tuple[str, int]:
                 flag.append("balloon names no plan row")
             if not ds:
                 flag.append("no printed value")
-            else:
-                shared = firsts.count((ds[0].view, ds[0].text))
-                if shared > 1 and not COUNT_TEXT.match(ds[0].text):
-                    flag.append(f"one printed '{ds[0].text}' carries {shared} rows with no nX")
+            note = ""
+            if ds:
+                key = (ds[0].view, ds[0].text)
+                mates = [c for c in cids if printed.get(c) and (printed[c][0].view, printed[c][0].text) == key]
+                feats = {_feature(rows.get(c)) for c in mates} - {None}
+                if len(mates) > 1:
+                    # round 22: one printed value ('8', no '2X') standing for two different features,
+                    # so the second is never inspected. A callout carrying one feature's size and its
+                    # frame, or its ID and OD, is several rows on purpose: noted, not flagged.
+                    # As the linter's INS-10: a shared ordinate may locate several collinear features.
+                    located = any(LOCATION.search(rows[c].description) for c in mates if c in rows)
+                    if len(feats) > 1 and not COUNT_TEXT.match(ds[0].text) and not located:
+                        flag.append(f"one printed '{ds[0].text}' stands for {len(feats)} features with no nX")
+                    elif len(feats) > 1 and located:
+                        note = f"shared ordinate locates {len(feats)} features"
+                    else:
+                        note = f"callout carries {len(mates)} rows"
             flagged += bool(flag)
             lines.append(f"| {_md(label)} | {cid} | {_md(row.description) if row else ''} | "
                          f"{_md('; '.join(d.text for d in ds))} | {_md(', '.join(sorted({d.view for d in ds})))} | "
-                         f"{'**' + _md('; '.join(flag)) + '**' if flag else ''} |")
+                         f"{'**' + _md('; '.join(flag)) + '**' if flag else note} |")
     for cid, row in rows.items():
         if cid not in seen:
             flagged += 1
