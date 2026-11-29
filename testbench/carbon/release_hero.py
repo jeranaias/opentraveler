@@ -55,7 +55,7 @@ def approver_name() -> str:
 
 
 def approve_via_api(draft, approver: str, accept_reason: str | None, store_path: Path,
-                    answers: dict | None = None, stages=None):
+                    answers: dict | None = None, stages=None, without_drawing: bool = False):
     """``draft`` reviewed and approved by ``approver`` through the API (``Service.answer`` for
     the questions the pipeline raised, then ``Service.approve``): the same flags, reasons and
     confirmations the web review asks for, and the signed content hash. Returns (approved
@@ -101,7 +101,8 @@ def approve_via_api(draft, approver: str, accept_reason: str | None, store_path:
             return None, open_flags
         accept = [{"ref": f["ref"], "reason": accept_reason, "confirm": True} for f in open_flags]
     try:
-        approved = svc.approve(fresh.id, approver, accept=accept, reason=accept_reason)
+        approved = svc.approve(fresh.id, approver, accept=accept, reason=accept_reason,
+                               without_drawing=without_drawing)
     except (Conflict, Invalid) as e:
         print(f"approval refused: {e}")
         return None, open_flags
@@ -183,13 +184,15 @@ def draft_hero(name: str):
     return draft, shop
 
 
-def hero_draft(name: str, approver: str | None = None, accept_reason: str | None = None, drafted=None):
+def hero_draft(name: str, approver: str | None = None, accept_reason: str | None = None, drafted=None,
+               without_drawing: bool = False):
     """(approved draft, shop): :func:`draft_hero`, then the API's answer and approve flow.
     (None, shop) when questions or flags are left open."""
     draft, shop = drafted or draft_hero(name)
     out = ROOT / "out" / "hero" / name
     approved, left = approve_via_api(draft, approver or approver_name(), accept_reason,
-                                     out / "approval.sqlite", answers=ANSWERS.get(name))
+                                     out / "approval.sqlite", answers=ANSWERS.get(name),
+                                     without_drawing=without_drawing)
     if approved is None:
         print(f"NOT APPROVED: {len(left or [])} question(s) or flagged line(s) open. Review them, or rerun "
               "with --accept-flags \"<reason>\" to accept flagged lines as drafted under the approver's name.")
@@ -201,6 +204,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("name", nargs="?", default="robot_elbow_bracket")
     ap.add_argument("--accept-flags", metavar="REASON", default=None,
                     help="accept every flagged line as drafted, with this reason, as the named approver")
+    ap.add_argument("--without-drawing", action="store_true",
+                    help="approve as a release without the drawing (STEP and inspection plan), as the web "
+                         "review does when the generated sheet has not passed its checks")
     ap.add_argument("--dry-run", action="store_true", help="draft and approve only; write nothing to Carbon")
     a = ap.parse_args(argv)
     name = a.name
@@ -226,7 +232,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.dry_run:
         with backend() as be:  # read only
             print(stock_preview(*drafted, be))
-    approved, shop = hero_draft(name, accept_reason=a.accept_flags, drafted=drafted)
+    approved, shop = hero_draft(name, accept_reason=a.accept_flags, drafted=drafted,
+                                without_drawing=a.without_drawing)
     if approved is None:
         return 2
     problems = approval_problems(approved)
