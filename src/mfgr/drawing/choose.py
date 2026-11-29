@@ -19,9 +19,16 @@ TOP_N = 4  # candidates linted
 MAX_RENDERS = 14  # renders spent looking for them
 
 
+DEFAULT_V2: frozenset[str] = frozenset()  # flags on when MFGR_DRAWING_V2 is unset
+
+
 def v2(flag: str) -> bool:
-    """True when MFGR_DRAWING_V2 (comma separated) names this flag."""
-    return flag in {f.strip() for f in os.environ.get("MFGR_DRAWING_V2", "").split(",") if f.strip()}
+    """True when MFGR_DRAWING_V2 (comma separated) names this flag; when it is unset,
+    when DEFAULT_V2 does. MFGR_DRAWING_V2=none turns every flag off."""
+    env = os.environ.get("MFGR_DRAWING_V2")
+    if env is None:
+        return flag in DEFAULT_V2
+    return flag in {f.strip() for f in env.split(",") if f.strip()}
 
 
 def half_scale(s: float, scales: list[float]) -> float:
