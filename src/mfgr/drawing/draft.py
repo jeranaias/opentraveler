@@ -1024,7 +1024,8 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
             attempts.append({"sheet": size, "scale": s, "problems": at.problems, "overlaps": ov[:10],
                              "fits": fits[:10], "fill": fill,
                              "strained": list(getattr(at, "strained", []))})
-            if score == 0 and fill < FILL_MIN:
+            # near the floor too: a long notes block counts toward this fill, not the checker's
+            if score == 0 and fill < FILL_MIN + 0.12:
                 at2 = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=1.0)
                 ov2, fits2 = _check_overlaps(at2.sheet, fr, tbr), _check_fits(at2.sheet, fr)
                 if not (ov2 or fits2 or at2.problems):
