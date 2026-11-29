@@ -458,6 +458,7 @@ class _DRF:
     letters: list[str]
     feature_of: dict[str, str]  # letter -> feature id
     reasons: list[str]  # why positions to this DRF are not final
+    profile_from: list[str] = field(default_factory=list)  # print: profiles per model, basic from these datums
 
 
 def _unit_vec(v) -> tuple[float, float, float] | None:
@@ -720,12 +721,32 @@ def _common_refs(refs: list[str], datums: list[Datum]) -> list[str]:
     return out
 
 
+def _frame_complete(eng: list[Datum]) -> bool:
+    """The print's datums fix all six degrees of freedom: a plane and two separate axes
+    square to it (a flange face and two bearing bores), the second clocking the first."""
+    for p in eng:
+        n = _unit_vec(p.direction) if p.kind == "plane" and p.direction is not None else None
+        if n is None:
+            continue
+        axes = [d for d in eng if d.kind == "axis" and d.direction is not None and d.origin is not None
+                and (u := _unit_vec(d.direction)) is not None and abs(abs(_dot(u, n)) - 1.0) < 1e-6]
+        for i, a in enumerate(axes):
+            for b in axes[i + 1:]:
+                d = [x - y for x, y in zip(_xyz(a.origin), _xyz(b.origin))]
+                t = _dot(d, n)
+                if math.sqrt(max(0.0, _dot(d, d) - t * t)) > 1.0:
+                    return True
+    return False
+
+
 def _merge_datums(eng: list[Datum], reserved: set[str], draft: list[Datum], reasons: list[str]) -> list[Datum]:
     """The print's datums keep their letters; a draft datum that repeats one is dropped,
     the others take the next free letters (never a letter the print uses); a draft datum
     on no real feature (an envelope edge) is not offered at all."""
     out = sorted(eng, key=lambda d: d.letter)
     used = set(reserved) | {d.letter for d in out}
+    if _frame_complete(out):
+        return out  # the print fixes every degree of freedom: a draft datum adds nothing but doubt
     if draft and draft[0].feature_id is None:
         # no real primary: the draft's B / C were chosen square to it and mean nothing on
         # their own (a bore would become a primary axis); the print sets the frame
@@ -850,9 +871,18 @@ def _select_drf(geo: PartGeometry, part: PartInput) -> _DRF:
             # the print sets the whole frame: the draft's own choices and doubts are moot
             reasons = [x for x in reasons if "draft" not in x and "assumed" not in x]
     origin = _drf_origin(datums, lo)
+    prof: list[str] = []
+    for note in part.notes or []:
+        m = _PROFILE_NOTE.search(note)
+        if m:
+            prof += re.findall(r"[A-Z]", m.group(1))
     return _DRF(datums=datums, origin=origin, letters=[d.letter for d in datums],
                 feature_of={d.letter: d.feature_id for d in datums if d.feature_id},
-                reasons=reasons)
+                reasons=reasons, profile_from=prof)
+
+
+# "Pocket outlines: profile per model, basic from datums A and D"
+_PROFILE_NOTE = re.compile(r"(?i:\bprofiles?\s+per\s+(?:cad\s+)?model\b.*?\bdatums?)\s+([A-Z](?:\s*(?:,|and|&)\s*[A-Z])*)\b")
 
 
 def _drf_origin(datums: list[Datum], lo) -> tuple[float, float, float]:
@@ -959,7 +989,7 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
         if pil is not None:
             # a bolt pattern round a datum pilot bore (a bearing cover on its seat): located
             # by the part it mates with, |primary|pilot|clocking feature|, PCD and angle BASIC
-            refs = [refs[0], pil["letter"], pil["clock"]]
+            refs = list(dict.fromkeys([refs[0], pil["letter"], pil["clock"]]))
             grid, circ = None, (pil["centre"], pil["r"])
             clk = (pil["datum"], pil["u"], pil["v"], pil["clock"])
         if clk is not None and grid is None and circ is None:
@@ -1045,7 +1075,7 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
     d.pattern = pattern
     if pil is not None:
         d.zone_mm = zone_val
-    if not all(_drf_fixes(drf, refs, b) for b in basic):
+    if not all(_drf_fixes(drf, refs, b, along=ai if pil is not None else None) for b in basic):
         # the frame's datums leave a basic coordinate without an origin (two coaxial
         # axes and no face): not a printable position
         return _pm_locations(fs, geo, name, drf, "the datums it would cite do not fix every basic coordinate")
@@ -1149,6 +1179,11 @@ def _pilot_ref(drf: _DRF, refs: list[str], own: list[str], ai: int, plane: list[
             if faces:
                 e = faces[0]
                 u, clock, line = _unit_vec(e.direction), e.letter, f"the centre line square to datum {e.letter}"
+            elif ((p := by.get(refs[0])) is not None and p.kind == "plane" and p.direction is not None
+                  and abs(_dot(_unit_vec(p.direction) or (0.0, 0.0, 0.0), n)) < 1e-6):
+                # nothing else clocks it: the primary face, parallel to the pilot axis (a cover
+                # on a side bore of a split housing), stops the turn about the pilot: |A|D|
+                u, clock, line = _unit_vec(p.direction), p.letter, f"the centre line square to datum {p.letter}"
         if u is None:
             return None
         return {"datum": d, "letter": d.letter, "centre": c0, "r": sum(rs) / len(rs), "u": u, "v": _cross(n, u),
@@ -1181,10 +1216,13 @@ def _drf_final(drf: _DRF) -> bool:
     return bool(drf.datums) and all(d.source != "draft" for d in drf.datums)
 
 
-def _drf_fixes(drf: _DRF, refs: list[str], b: BasicLocation) -> bool:
+def _drf_fixes(drf: _DRF, refs: list[str], b: BasicLocation, along: int | None = None) -> bool:
     """The cited datums fix the origin of every non-zero basic coordinate: a plane fixes
-    its normal, an axis the two directions across it."""
+    its normal, an axis the two directions across it. ``along``: the holes' own axis,
+    whose coordinate is the face they start on, not a location the position controls."""
     cons: list[tuple[float, float, float]] = []
+    if along is not None:
+        cons.append(tuple(1.0 if k == along else 0.0 for k in range(3)))
     for d in drf.datums:
         if d.letter not in refs or d.direction is None:
             continue
@@ -1820,9 +1858,17 @@ def _outline_profile(fs: list[Feature], name: str, drf: _DRF) -> list[_Draft]:
     zone = round(2 * tolerances.linear(dist), 4)
     refs = list(drf.letters) if _drf_final(drf) else []
     frame = f" | {' | '.join(refs)}" if refs else ""
+    # the true profile's basic dimensions run from the datums the print names for them
+    # ("profile per model, basic from datums A and D"), else from the frame's first axis
+    # datum square to the pocket floor: never from a body face the frame does not cite
+    ai = _axis_index(f0)
+    axes = [d.letter for d in drf.datums if d.letter in refs and d.kind == "axis" and d.direction is not None
+            and ai is not None and abs(abs(_xyz(d.direction)[ai]) - 1.0) < 1e-6]
+    named = [x for x in drf.profile_from if x in axes]
+    hint = {"from_ref": (named or axes)[0]} if refs and (named or axes) else {}
     d = _Draft(f0, "profile", f"{name} outline profile {zone:g}{frame} (to the model)", 0.0,
                default_kind="zone", feature_ids=[f.id for f in fs], datum_refs=refs, ref_size=dist,
-               count=len(fs) if len(fs) > 1 else None,
+               count=len(fs) if len(fs) > 1 else None, measure=hint,
                reasons=[] if refs else [
                    f"{name.split(' ')[0]} outline has angled sides: it is checked as a profile to the CAD model, "
                    "which needs datums on the print to place it; name the datums (or accept a form-only check)"])
@@ -1948,7 +1994,7 @@ def _overall(geo: PartGeometry) -> list[_Draft]:
                 continue
             if abs(a - lo[k]) > SAME_MM or abs(b - hi[k]) > SAME_MM:
                 out.append(_Draft(None, "outside_size", f"Body size {n.upper()} {b - a:.2f} (between body faces)",
-                                  b - a, measure={"quantity": "size", "what": "overall", "direction": n}))
+                                  b - a, measure={"quantity": "size", "what": "body", "direction": n}))
     return out
 
 
@@ -2023,6 +2069,107 @@ def _note_orientations(part: PartInput, drafts: list[_Draft], drf: _DRF) -> list
     return out
 
 
+#: the plate between the two beads of a both-sides fillet joint is no thicker than this
+JOINT_PLATE_MM = 30.0
+
+
+def _weld_joints(drafts: list[_Draft]) -> list[_Draft]:
+    """One row per weld joint: two like beads mirrored across one member (either side of a
+    gusset or an upright plate, on the face it stands on) are that joint welded both sides,
+    one inspection row covering both beads, as its weld symbol calls it out."""
+    welds = [d for d in drafts if d.char_type == "weld" and d.feature is not None and d.feature.kind == K.weld
+             and d.feature.location is not None and len(d.fids()) == 1]
+    drop: set[int] = set()
+    for i, a in enumerate(welds):
+        if id(a) in drop:
+            continue
+        pa = a.feature.params
+        ta = {k: v for k, v in pa.items() if k.startswith("toe_face_")}
+        for b in welds[i + 1:]:
+            pb = b.feature.params
+            tb = {k: v for k, v in pb.items() if k.startswith("toe_face_")}
+            if (id(b) in drop or set(ta) != set(tb) or abs((a.nominal or 0) - (b.nominal or 0)) > 1e-6
+                    or abs((pa.get("length") or 0) - (pb.get("length") or 0)) > 0.5):
+                continue
+            shared = [k for k in ta if abs(ta[k] - tb[k]) < 1e-6]
+            across = [k for k in ta if abs(ta[k] - tb[k]) >= 1e-6]
+            if len(shared) != 1 or len(across) != 1 or abs(ta[across[0]] - tb[across[0]]) > JOINT_PLATE_MM:
+                continue
+            k = "xyz".index(across[0][-1])
+            la, lb = _xyz(a.feature.location), _xyz(b.feature.location)
+            if any(abs(la[j] - lb[j]) > 0.5 for j in range(3) if j != k):
+                continue  # not mirror images across the member: two joints
+            ax = across[0][-1].upper()
+            lo, hi = sorted((ta[across[0]], tb[across[0]]))
+            desc = re.sub(rf"\b{ax} {re.escape(f'{ta[across[0]]:g}')} face\b", f"{ax} {lo:g} and {hi:g} faces",
+                          a.description, count=1)
+            desc = desc.replace(" long,", " long both sides,", 1)
+            desc = re.sub(rf"^{a.feature.id}\b", f"{a.feature.id}..{b.feature.id}", desc, count=1)
+            a.description = desc
+            a.feature_ids = [a.feature.id, b.feature.id]
+            a.reasons = list(dict.fromkeys(a.reasons + b.reasons))
+            drop.add(id(b))
+            break
+    return [d for d in drafts if id(d) not in drop]
+
+
+CHAIN_GAP_MM = 2.5  # a link's run may stop short of its shoulder by an edge break this wide
+_LINK = re.compile(r"(?:^|\s)length (\d+(?:\.\d+)?)$")
+
+
+def _close_chains(drafts: list[_Draft], geo: PartGeometry, drf: _DRF, part: PartInput) -> list[_Draft]:
+    """Over-dimensioning: when the lengths along the turning axis run end to end from one
+    end of the part to the other, the overall and every link cannot all be requirements
+    (one value is fixed by the rest: Y14.5 1.3.53). The overall stays the inspected row;
+    the least functional link gets no row, so the drawing shows it for reference only.
+    A link is functional when its feature is a datum or a print requirement names it, or
+    its own row carries a print value or a tolerance of its own. When every link is
+    functional, the overall's row says so and nothing is dropped."""
+    if not geo.is_rotational:
+        return drafts
+    ai = _turn_axis(geo)
+    lo, hi = _xyz(geo.bbox.min)[ai], _xyz(geo.bbox.max)[ai]
+    overall = next((d for d in drafts if d.feature is None and d.description.startswith("Overall length")), None)
+    if overall is None or not overall.nominal:
+        return drafts
+    links = []
+    for d in drafts:
+        f = d.feature
+        m = _LINK.search(d.description)
+        if (f is None or f.kind != K.turned_diameter or d.char_type != "outside_size" or not m or not d.nominal
+                or f.location is None):
+            continue
+        c = _xyz(f.location)[ai]
+        links.append((c - d.nominal / 2, c + d.nominal / 2, d))
+    links.sort(key=lambda x: x[0])
+    if len(links) < 2 or abs(sum(x[2].nominal for x in links) - overall.nominal) > SAME_MM:
+        return drafts
+    ends = [lo] + [x for a, b, _ in links for x in (a, b)] + [hi]
+    if any(abs(ends[i + 1] - ends[i]) > CHAIN_GAP_MM for i in range(0, len(ends), 2)):
+        return drafts  # the links leave gaps or overlap: not one chain end to end
+    datum_feats = set(drf.feature_of.values())
+
+    def functional(d: _Draft) -> bool:
+        f = d.feature
+        return (f.id in datum_feats or bool(_req_hits(f, part.requirements)) or d.requirement is not None
+                or d.tol is not None)
+
+    free = [d for _, _, d in links if not functional(d)]
+    if not free:
+        overall.reasons.append(
+            f"the lengths {' + '.join(f'{d.nominal:g}' for _, _, d in links)} close on the overall "
+            f"{overall.nominal:g} and every link is functional: name the link the print leaves as reference")
+        return drafts
+    # the least functional link: fewest other rows on its feature, then the longest (the
+    # body length, where the stack of the others lands harmlessly)
+    rows_on = {}
+    for d in drafts:
+        for x in d.fids():
+            rows_on[x] = rows_on.get(x, 0) + 1
+    drop = min(free, key=lambda d: (rows_on.get(d.feature.id, 0), -d.nominal, _fnum(d.feature)))
+    return [d for d in drafts if d is not drop]
+
+
 def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
                engineer_tolerances: list[dict] | None = None) -> InspectionPlan:
     """Draft the inspection plan. Also writes each characteristic id onto the routing
@@ -2048,6 +2195,8 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
     drafts += _apply_requirements(part.requirements, drafts, _candidates(geo, units), geo)
     drafts = _one_location_one_row(drafts, geo, drf)
     drafts += _note_orientations(part, drafts, drf)
+    drafts = _weld_joints(drafts)
+    drafts = _close_chains(drafts, geo, drf, part)
 
     chars: list[Characteristic] = []
     n_general = n_aql = 0
@@ -2165,6 +2314,15 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
                              "the sampling standard and level")
     if not geo.has_pmi:
         notes.append("No PMI in the model: sizes come from the model and the print requirements")
+    prof = [c for c in chars if c.kind == "profile" and "outline profile" in c.description and c.datum_refs]
+    if prof:
+        # the basis of a profile to the model: the outline is the CAD model's, its basic
+        # dimensions run from the datums (the primary, and the one the row reads from)
+        frm = list(dict.fromkeys([prof[0].datum_refs[0]] + [c.measure.from_ref for c in prof
+                                                             if c.measure and c.measure.from_ref]))
+        ids = ", ".join(x for c in prof for x in c.feature_ids)
+        notes.append(f"PROFILE PER MODEL: the outlines of {ids} are the CAD model's; their basic dimensions run "
+                     f"from datum{'s' if len(frm) > 1 else ''} {' and '.join(frm)}")
     return InspectionPlan(part_number=part.part_number, revision=part.revision, characteristics=chars,
                           datums=drf.datums, confirmations=confirmations, notes=notes)
 
@@ -2191,6 +2349,7 @@ def _measure(dr: _Draft, fids: list[str], refs: list[str]) -> Measure:
     and the hints its creator set (a location's datum or face and direction)."""
     h = dict(dr.measure)
     desc = f" {dr.description.lower()} "
+    own = re.sub(r"\[[^\]]*\]", " ", desc)  # the row's own words, not the print's name for it
     ct = dr.char_type
     if "quantity" not in h:
         if ct == "thread":
@@ -2199,6 +2358,8 @@ def _measure(dr: _Draft, fids: list[str], refs: list[str]) -> Measure:
             h["quantity"] = "weld"
         elif ct == "angle":
             h["quantity"] = "angle"
+        elif ct not in ("position", "profile") and " pitch " in own and "thread" not in own:
+            h["quantity"], h["what"] = "pitch", "pitch"  # a pitch with no pattern features (the fins')
         elif ct in ("position", "profile"):
             q = next((qw for words, qw in _CONTROL_WORDS if any(w in desc for w in words)), None)
             if ct == "position" and not refs and (dr.match_kind or dr.optional) in ("pcd",):
@@ -2213,15 +2374,21 @@ def _measure(dr: _Draft, fids: list[str], refs: list[str]) -> Measure:
         else:
             h["quantity"] = "size"
     if h["quantity"] == "size" and "what" not in h:
-        if ct in ("hole_diameter", "outside_diameter"):
+        if " counterbore " in own and (" dia" in own or ct == "hole_diameter"):
+            h["what"] = "cbore_diameter"
+        elif " counterbore " in own and " depth" in own:
+            h["what"] = "cbore_depth"
+        elif " inner dia" in own or " outer dia" in own:
+            h["what"] = "inner_diameter" if " inner dia" in own else "outer_diameter"  # a face groove's ID / OD
+        elif ct in ("hole_diameter", "outside_diameter"):
             h["what"] = "diameter"
         elif ct in ("chamfer", "radius"):
             h["what"] = ct
         elif ct == "depth":
             h["what"] = "depth"
         else:
-            h["what"] = next((w for k, w in _SIZE_WORDS if k in desc), None)
-    if h.get("what") == "depth" and "direction" not in h:
+            h["what"] = next((w for k, w in _SIZE_WORDS if k in own), None)
+    if h.get("what") in ("depth", "cbore_depth") and "direction" not in h:
         h["direction"] = "axial"
     n = dr.count or (len(fids) if len(fids) > 1 and h.get("what") != "distance" else None)
     return Measure(feature_ids=list(fids), datums=list(refs), scope="pattern" if n and n > 1 else "individual",

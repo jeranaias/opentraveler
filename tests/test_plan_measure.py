@@ -51,9 +51,11 @@ def _check(c: Characteristic) -> list[str]:
         bad.append(f"kind {c.kind} but quantity {m.quantity}")
     if "true position" in d and c.datum_refs and m.quantity != "position":
         bad.append(f"a true position row is {m.quantity}")
-    if c.kind in ("hole_diameter", "outside_diameter") and (m.quantity, m.what) != ("size", "diameter"):
+    cb = "counterbore" in d.split("[")[0]
+    if c.kind in ("hole_diameter", "outside_diameter") and (m.quantity, m.what) != (
+            "size", "cbore_diameter" if cb else "diameter") and not (m.what or "").endswith("_diameter"):
         bad.append(f"a diameter row is {m.quantity}/{m.what}")
-    if c.kind == "depth" and (m.what, m.direction) != ("depth", "axial"):
+    if c.kind == "depth" and (m.what, m.direction) != ("cbore_depth" if cb else "depth", "axial"):
         bad.append(f"a depth row is {m.what}/{m.direction}")
     if "PCD" in d and not c.datum_refs and c.kind == "position" and (m.quantity, m.what) != ("pitch", "pcd"):
         bad.append(f"a PCD row is {m.quantity}/{m.what}")
