@@ -47,7 +47,7 @@ export const setupColor = (i: number) => SETUP_COLORS[i % SETUP_COLORS.length];
 export const KIND_LABEL: Record<FeatureKind, string> = {
   through_hole: "Through hole", blind_hole: "Blind hole", threaded_hole: "Threaded hole", counterbore: "Counterbore",
   pocket: "Pocket", slot: "Slot", step: "Step", planar_face: "Planar face", outer_profile: "Outer profile",
-  turned_diameter: "Turned diameter", chamfer: "Chamfer", fillet: "Fillet", bend: "Bend", gusset: "Gusset", weld: "Weld",
+  turned_diameter: "Turned diameter", chamfer: "Chamfer", fillet: "Fillet", bend: "Bend", gusset: "Gusset", weld: "Weld", plate: "Plate",
 };
 
 /** Feature-kind families share a hue so a part reads at a glance. */
@@ -55,7 +55,7 @@ const KIND_COLOR: Record<FeatureKind, string> = {
   through_hole: "#2f7fd8", blind_hole: "#4f9be8", threaded_hole: "#1aa3b8", counterbore: "#5b6ee1",
   pocket: "#9b5de5", slot: "#c05ad1", step: "#2aa876",
   planar_face: "#8aa0b4", outer_profile: "#7d8b99", turned_diameter: "#d9822b",
-  chamfer: "#e0a43a", fillet: "#d6a85c", bend: "#d6457a", gusset: "#b0567a", weld: "#c2410c",
+  chamfer: "#e0a43a", fillet: "#d6a85c", bend: "#d6457a", gusset: "#b0567a", weld: "#c2410c", plate: "#9a6b4f",
 };
 export const kindColor = (k: FeatureKind) => KIND_COLOR[k] ?? "#8aa0b4";
 
