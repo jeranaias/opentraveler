@@ -74,3 +74,21 @@ def test_no_feasible_layout_returns_none():
     best, log = choose(["A3"], SCALES, lambda size, s: s <= 1.0, lambda *a: _at(0.5),
                        lambda at, size: ["views do not fit"], lambda at, size: [])
     assert best is None and log
+
+
+def test_views_under_the_share_floor_are_not_candidates():
+    # LAY-12's own measure: a candidate whose views span under the floor is rejected, and
+    # smaller scales on that sheet are not rendered at all
+    renders = []
+
+    def render(size, s, iso_max, iso_top):
+        renders.append((size, s))
+        at = _at(s / 2)
+        at.view_share = {"A3": 0.3, "C": 0.05}[size] * s
+        return at
+
+    best, log = choose(["C", "A3"], SCALES, lambda size, s: s <= 2.0, render, lambda at, size: [],
+                       lambda at, size: [], top_n=2)
+    assert best.size == "A3" and best.scale == 2.0
+    assert [r for r in renders if r[0] == "C"] == [("C", 2.0)]  # C dropped after its first too-small render
+    assert any(h.startswith("views span") for e in log for h in e["hard"])

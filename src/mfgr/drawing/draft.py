@@ -876,16 +876,17 @@ def _choose_layout(part: PartInput, sheet_size: str, views: dict[str, View], b: 
     def prefits(size, s):
         fr, _ = frames(size)
         fw, fh = fr[2] - fr[0], fr[3] - fr[1]
-        if (wl + wf + wr) * s > fw - gw + 6 or (hb + hf + ht) * s > fh - gh + 6:
-            return False
-        # and readable: a part shrunk to a speck spreads its dimensions over the sheet
-        # and games the sheet-use rule (the v1 floor)
-        return max((wl + wf + wr) * s / fw, (hb + hf + ht) * s / fh) >= 0.18
+        return (wl + wf + wr) * s <= fw - gw + 6 and (hb + hf + ht) * s <= fh - gh + 6
 
     def render(size, s, iso_max, iso_top):
+        from mfgr.drawing_lint import read_svg
+        from mfgr.drawing_lint.rules import view_share
+
         fr, tbr = frames(size)
         at = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=iso_max, iso_top=iso_top)
         at.overlaps, at.fits = _check_overlaps(at.sheet, fr, tbr), _check_fits(at.sheet, fr)
+        # legibility by the linter's own measure (LAY-12), so the two lanes cannot disagree
+        at.view_share = view_share(read_svg(svg_text(at.sheet)))
         return at
 
     sizes = [sheet_size] + (["C"] if sheet_size == "A3" else [])
@@ -1227,9 +1228,9 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
                 continue
             if e["lint_score"] is not None:
                 choose_est[k] = float(e["lint_score"])
-            else:  # the hard constraint it failed: -3 pictorial under half scale, -4 no room, -1 a fit
+            else:  # the hard constraint it failed: -5 views too small, -3 pictorial under half scale, -4 no room, -1 a fit
                 hard = " ".join(e["hard"])
-                choose_est[k] = -3.0 if "pictorial" in hard else -4.0 if "no room" in hard else -1.0
+                choose_est[k] = -5.0 if "views span" in hard else -3.0 if "pictorial" in hard else -4.0 if "no room" in hard else -1.0
         if chosen is not None and chosen.score < v1_score:
             best, sheet_size = chosen.attempt, chosen.size
             attempts = log
