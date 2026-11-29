@@ -18,7 +18,7 @@ Read this first if you are evaluating OpenTraveler for a shop.
 | Releases through the HTTP backend against a mock validated request by request against Carbon's OpenAPI spec, with injected 429/5xx faults | **31 / 31** passed | [`status/carbon_http.json`](status/carbon_http.json) |
 | Carbon, API and MCP tests in the DB run (9 test files) | **76 / 76** passed | [`status/carbon_db.json`](status/carbon_db.json) |
 | Example parts drafted by the pipeline | 8 of 8, routing and inspection plan for each | `examples/hero/site_assets.py` |
-| Drawing sheets passing the drawing checker | 3 of 8: pump hub OT-1007, spindle OT-1004 (round 17), heatsink OT-1006 (round 21) | [`reviews/round-21.md`](reviews/round-21.md), [sheets](https://jeranaias.github.io/opentraveler/drawings/) |
+| Drawing sheets passing the drawing checker | 2 of 8: pump hub OT-1007 (round 17), heatsink OT-1006 (round 21). Spindle OT-1004 withdrawn in round 22 (balloon error the checker had missed) | [`reviews/round-22.md`](reviews/round-22.md), [sheets](https://jeranaias.github.io/opentraveler/drawings/) |
 | Testbench (parts with known answers, escaped errors counted) | Earlier figures withdrawn after the accuracy fixes; rerun in progress ([#8](https://github.com/jeranaias/opentraveler/issues/8)) | [results page](https://jeranaias.github.io/opentraveler/results/) |
 
 In the DB run, the release mix is 25 parts, each released new, re-released unchanged, re-released with a routing change and re-released unchanged again. Release writes, reads everything back and compares it with the approved draft; any difference fails the release.
@@ -34,7 +34,7 @@ In the DB run, the release mix is 25 parts, each released new, re-released uncha
 | Geometry: features, stock, setups, per-face GLB | Works on the example parts |
 | Routing with setup and run times | Drafts all 8 example parts. Times are physics and standard-data estimates until a shop's job actuals calibrate them |
 | Inspection plan | Drafts all 8 example parts, with print requirements, datums and feature control frames |
-| 2D drawing (SVG, PDF, DXF) | 3 of 8 sample sheets pass the checker. The rest are published one at a time as each passes; no per-sheet dates |
+| 2D drawing (SVG, PDF, DXF) | 2 of 8 sample sheets pass the checker. The rest are published one at a time as each passes; no per-sheet dates |
 | Review web UI | Works: per-part "To decide" list, Decisions page with grouped bulk confirm and shop-level rules, Shop settings, named approval |
 | Release to Carbon with read-back diff | Routing, inspection plan, setup sheets, tools, in-process check steps, balloon-matched characteristics, traveler and AS9102 attachments. Proven by DB writes to a self-hosted instance; HTTP path against a mock only |
 | API and MCP server | Works |

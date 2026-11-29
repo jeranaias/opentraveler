@@ -23,7 +23,7 @@ It works end to end on our eight example parts. It has not been used in a real s
 
 - **Try it now** if you want to tinker or contribute: the demo above, or `docker compose up --build` ([Quickstart](#quickstart)).
 - **Evaluating it for a shop?** The [pilot playbook](docs/pilot-playbook.md) runs it on five parts you have already made, against your own routings, prints and job actuals.
-- **Drawings:** 3 of 8 sample sheets pass the drawing checker ([sheets](https://jeranaias.github.io/opentraveler/drawings/)); the rest are published one at a time as each passes.
+- **Drawings:** 2 of 8 sample sheets pass the drawing checker ([sheets](https://jeranaias.github.io/opentraveler/drawings/)); the rest are published one at a time as each passes.
 - **Want to help?** [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/jeranaias/opentraveler/labels/good%20first%20issue).
 
 ## The review UI
