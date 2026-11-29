@@ -52,7 +52,7 @@ const release: any = (story as any).release;
 const carbon: any = P.carbon && P.carbon.hero?.part_number === part?.part_number ? P.carbon : null;
 const nDrawn = hero.filter((p: any) => p.drawing).length;
 const showcase = [
-  { key: 'Drawing', id: 'pump_hub', text: 'Sheet with views, dimensions and balloons. SVG, PDF and DXF.', state: nDrawn ? `${nDrawn} of ${hero.length} sheets published; the rest 29 Nov to week of 30 Nov` : 'in progress, ETA 29-30 Nov' },
+  { key: 'Drawing', id: 'pump_hub', text: 'Sheet with views, dimensions and balloons. SVG, PDF and DXF.', state: nDrawn ? `${nDrawn} of ${hero.length} sheets published; the rest as each passes the checker` : 'in progress' },
   { key: 'Routing', id: 'gearbox_housing', text: 'Operations, work centers, setup and run minutes per part.', state: (() => { const r = hero.find((p: any) => p.id === 'gearbox_housing')?.route; return r ? `drafted: ${r.ops} operations, ${r.setups ?? '?'} setups` : 'in progress: times in calibration'; })() },
   { key: 'Inspection plan', id: 'spindle_shaft', text: 'Characteristics with nominal, tolerance, gauge and sampling.', state: (() => { const r = hero.find((p: any) => p.id === 'spindle_shaft')?.route; return r ? `drafted: ${r.chars} characteristics, ${r.chars_critical} critical` : 'drafted'; })() },
 ].map((s) => ({ ...s, part: hero.find((p: any) => p.id === s.id) }));

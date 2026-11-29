@@ -5,15 +5,67 @@
   "good_first": "https://github.com/jeranaias/opentraveler/labels/good%20first%20issue",
   "discussions": "https://github.com/jeranaias/opentraveler/discussions",
   "items": [
-    { "state": "today", "what": "STEP in; draft routing with setup and run times and an inspection plan; review UI with named approval; release to Carbon with read-back; AS9102, traveler, QIF and quote exports", "short": "Routing, inspection plan, review UI, Carbon release with read-back, exports", "when": "on main now" },
-    { "state": "today", "what": "Two sample drawing sheets pass the drawing checker: pump hub OT-1007 and spindle OT-1004 (rendered from the drawing work under review)", "short": "2 drawing sheets pass the checker: pump hub, spindle", "when": "now", "link": "drawings/" },
-    { "state": "v0.1", "what": "Decisions page with grouped bulk confirm and shop-level \"always accept\" rules; shop settings that clear outside-processing supplier/lead-time, workholding and heat-treat decisions; Carbon floor pack (setup sheet with image in each operation's work instructions, tooling per operation, inspection plan labelled with balloon numbers and engineer wording, pass/fail checks as Checkbox, in-process checks as operation steps, traveler PDF and AS9102 Forms 1-3 attached); OT-1001 re-released into the self-hosted test Carbon with a named approver", "short": "v0.1: Decisions page, shop settings, Carbon floor pack, OT-1001 re-release", "when": "Sun 29 Nov 2026", "issue": "milestone/1" },
-    { "state": "progress", "what": "Drawings: robot bracket OT-1001, welded clevis OT-1008, heatsink OT-1006", "short": "Drawings: robot bracket, welded clevis, heatsink", "when": "29-30 Nov", "issue": "issues/6" },
-    { "state": "progress", "what": "Drawings: gearbox OT-1002, quad motor mount OT-1003, chassis OT-1005", "short": "Drawings: gearbox, quad motor mount, chassis", "when": "week of 30 Nov", "issue": "issues/7" },
-    { "state": "progress", "what": "Testbench rerun with published results (earlier figures withdrawn)", "short": "Testbench rerun, results published", "when": "week of 30 Nov", "issue": "issues/8" },
-    { "state": "planned", "what": "Full inch mode in drafts, the review UI and drawings (exports already display inches)", "short": "Full inch mode", "when": "December 2026", "issue": "issues/9" },
-    { "state": "planned", "what": "Native Onshape drawings: phased plan, roughly 18-19 engineer-weeks; P0 (auth + read part) starts December 2026", "short": "Native Onshape drawings (P0 starts Dec 2026)", "when": "after v0.1", "issue": "milestone/3" },
-    { "state": "planned", "what": "Onshape connection card in Settings; user and role management beyond the approver list", "short": "Onshape connection in Settings; user and role management", "when": "after v0.1", "issue": "issues/13" },
-    { "state": "waiting", "what": "Live HTTP release against a licensed Carbon instance", "short": "Live HTTP release to a licensed Carbon", "when": "when an instance with API keys is available", "issue": "issues/10" }
+    {
+      "state": "today",
+      "what": "STEP in; draft routing with setup and run times and an inspection plan; per-part To decide list, Decisions page with grouped bulk confirm and shop-level rules, Shop settings; named approval; release to Carbon with read-back, including setup sheets, tools, in-process check steps, traveler and AS9102; AS9102, traveler, QIF and quote exports",
+      "short": "Routing, inspection plan, decisions, shop settings, Carbon release with read-back, exports",
+      "when": "on main now"
+    },
+    {
+      "state": "today",
+      "what": "Two sample drawing sheets pass the drawing checker: pump hub OT-1007 and spindle OT-1004 (round 17)",
+      "short": "2 drawing sheets pass the checker: pump hub, spindle",
+      "when": "now",
+      "link": "drawings/"
+    },
+    {
+      "state": "progress",
+      "what": "OT-1001 re-released into the self-hosted test Carbon with a named approver and the full floor pack",
+      "short": "OT-1001 re-release to the test Carbon",
+      "when": "29 Nov 2026",
+      "issue": "issues/4"
+    },
+    {
+      "state": "progress",
+      "what": "Remaining drawing sheets: robot bracket OT-1001, heatsink OT-1006, quad motor mount OT-1003, gearbox OT-1002, chassis OT-1005, welded clevis OT-1008. Each is published when it passes the checker",
+      "short": "Remaining drawing sheets, published as each passes",
+      "when": "as each passes",
+      "issue": "issues/6"
+    },
+    {
+      "state": "progress",
+      "what": "Testbench rerun with published results (earlier figures withdrawn)",
+      "short": "Testbench rerun, results published",
+      "when": "week of 30 Nov",
+      "issue": "issues/8"
+    },
+    {
+      "state": "planned",
+      "what": "Full inch mode in drafts, the review UI and drawings (exports already display inches)",
+      "short": "Full inch mode",
+      "when": "December 2026",
+      "issue": "issues/9"
+    },
+    {
+      "state": "planned",
+      "what": "Native Onshape drawings: phased plan, roughly 18-19 engineer-weeks; P0 (auth + read part) starts December 2026",
+      "short": "Native Onshape drawings (P0 starts Dec 2026)",
+      "when": "after v0.1",
+      "issue": "milestone/3"
+    },
+    {
+      "state": "planned",
+      "what": "Onshape connection card in Settings; user and role management beyond the approver list",
+      "short": "Onshape connection in Settings; user and role management",
+      "when": "after v0.1",
+      "issue": "issues/13"
+    },
+    {
+      "state": "waiting",
+      "what": "Live HTTP release against a licensed Carbon instance",
+      "short": "Live HTTP release to a licensed Carbon",
+      "when": "when an instance with API keys is available",
+      "issue": "issues/10"
+    }
   ]
 }

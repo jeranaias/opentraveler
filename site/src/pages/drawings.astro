@@ -50,7 +50,7 @@ const pending = parts.filter((p) => !p.drawing);
       <div class="wrap">
         <InProgress
           title={published.length ? `${pending.length} more sheets in progress` : 'Drawing sheets in progress'}
-          text={D?.hold ? `Checker round ${D.round} failed every sheet at full size. The generator is being revised against the markups; each sheet appears here, full size, once it passes the gate.` : "The drawing generator is being revised against the checker's findings. Robot bracket, welded clevis and heatsink are next (ETA 29-30 Nov); gearbox, quad motor mount and chassis follow (ETA week of 30 Nov). Each sheet appears on this page, full size, as soon as it passes."}
+          text={D?.hold ? `Checker round ${D.round} failed every sheet at full size. The generator is being revised against the markups; each sheet appears here, full size, once it passes the gate.` : "The drawing generator is being revised against the checker's findings. Each remaining sheet appears on this page, full size, as soon as it passes; there are no per-sheet dates."}
           source="docs/status/drawings.json"
         />
         <ul class="pend">

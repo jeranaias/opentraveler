@@ -3,32 +3,25 @@ title: Roadmap
 description: Build in public. What works today, what lands next and when, and the live tracker.
 ---
 
-OpenTraveler is built in public. The live tracker is the [milestones page](https://github.com/jeranaias/opentraveler/milestones) on GitHub; every item below has an issue there, and dates move in the open. Module by module state is under Status in the [README](https://github.com/jeranaias/opentraveler#status).
+OpenTraveler is built in public. The live tracker is the [milestones page](https://github.com/jeranaias/opentraveler/milestones) on GitHub; every item below has an issue there, and dates move in the open. Module by module state is in [STATUS.md](https://github.com/jeranaias/opentraveler/blob/main/docs/STATUS.md).
 
 ## Works today (on main)
 
 - STEP in; draft routing with setup and run times and an inspection plan, for all 8 example parts.
-- Review UI with named approval; nothing is released without it.
-- Release to Carbon with read-back: DB test backend, 100/100 against a self-hosted Carbon; HTTP backend tested against a mock validated against Carbon's OpenAPI spec.
+- Review UI: a per-part To decide list, the Decisions page with grouped bulk confirm and shop-level "always accept" rules, Shop settings, and named approval; nothing is released without it.
+- Release to Carbon with read-back: routing, inspection plan with the drawing's balloon numbers, setup sheets, tools, in-process check steps, traveler PDF and AS9102 Forms 1-3. Proven by direct database writes to a self-hosted Carbon (100/100); the HTTP path is tested against a mock validated against Carbon's OpenAPI spec.
 - Exports: AS9102 Forms 1-3, shop-floor traveler PDF, QIF 3 characteristics, quote CSV.
-- Two sample drawing sheets pass the drawing checker: pump hub OT-1007 and spindle OT-1004 ([Drawings](/opentraveler/drawings/)). They are rendered from the drawing work under review, which lands on main with the remaining sheets.
+- Two sample drawing sheets pass the drawing checker: pump hub OT-1007 and spindle OT-1004 ([Drawings](/opentraveler/drawings/)).
 
-## v0.1 first release: Sunday 29 Nov 2026
+## Not proven yet
 
-[Milestone](https://github.com/jeranaias/opentraveler/milestone/1)
+No real shop has used it. The example parts are our own models, the time calibration in the tests uses synthetic history, and the drawing checker is our own linter plus a separate review pass. The [pilot playbook](https://github.com/jeranaias/opentraveler/blob/main/docs/pilot-playbook.md) is how that changes. More in [STATUS.md](https://github.com/jeranaias/opentraveler/blob/main/docs/STATUS.md).
 
-- Decisions page with grouped bulk confirm and shop-level "always accept" rules ([#1](https://github.com/jeranaias/opentraveler/issues/1)).
-- Shop settings that clear outside-processing supplier/lead-time, workholding and heat-treat decisions ([#2](https://github.com/jeranaias/opentraveler/issues/2)).
-- Carbon floor pack ([#3](https://github.com/jeranaias/opentraveler/issues/3)): a setup sheet with a setup image in each operation's work instructions, tooling per operation, the inspection plan labelled with the drawing's balloon numbers and the engineer's wording, pass/fail checks as Checkbox, in-process checks as operation steps, and the traveler PDF and AS9102 Forms 1-3 attached.
-- OT-1001 re-released into the self-hosted test Carbon with a named approver ([#4](https://github.com/jeranaias/opentraveler/issues/4)).
+## Next
 
-## Next: drawings and testbench
-
-[Milestone](https://github.com/jeranaias/opentraveler/milestone/2)
-
-- Drawings: robot bracket OT-1001, welded clevis OT-1008 and heatsink OT-1006. ETA 29-30 Nov ([#6](https://github.com/jeranaias/opentraveler/issues/6)).
-- Drawings: gearbox OT-1002, quad motor mount OT-1003 and chassis OT-1005. ETA week of 30 Nov ([#7](https://github.com/jeranaias/opentraveler/issues/7)).
-- Testbench rerun with published results on the [results page](/opentraveler/results/). ETA week of 30 Nov ([#8](https://github.com/jeranaias/opentraveler/issues/8)). The earlier figures were withdrawn.
+- OT-1001 re-released into the self-hosted test Carbon with a named approver and the full floor pack ([#4](https://github.com/jeranaias/opentraveler/issues/4)).
+- Remaining drawing sheets: robot bracket, heatsink, quad motor mount, gearbox, chassis and welded clevis ([#6](https://github.com/jeranaias/opentraveler/issues/6), [#7](https://github.com/jeranaias/opentraveler/issues/7)). No per-sheet dates: each is published when it passes the checker.
+- Testbench rerun with published results on the [results page](/opentraveler/results/), week of 30 Nov ([#8](https://github.com/jeranaias/opentraveler/issues/8)). The earlier figures were withdrawn.
 
 ## Later
 
@@ -54,7 +47,8 @@ It uses Onshape's public REST API. No Onshape code is used.
 ## Try it now, or wait?
 
 - **Tinkerers and contributors: try it now.** `docker compose up --build` ([Quickstart](/opentraveler/docs/quickstart/)), then upload an example STEP file or your own. The review UI, routing, inspection plan, release to the mock Carbon and the exports work today.
-- **Evaluating it for a shop: wait for Mon 30 Nov.** Three more drawing sheets, the Decisions page, shop settings and the Carbon floor pack land Sun 29 - Mon 30 Nov; the last three sheets follow the week of 30 Nov.
+- **Try it in your browser:** the [live demo](/opentraveler/demo/) runs on sample data entirely in the page.
+- **Evaluating it for a shop:** run the [pilot playbook](https://github.com/jeranaias/opentraveler/blob/main/docs/pilot-playbook.md) on five parts you have already made.
 
 ## Contribute
 
