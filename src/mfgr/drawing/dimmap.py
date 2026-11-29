@@ -9,7 +9,7 @@ to the one value whose key agrees:
 
 A key that agrees but a number that does not is a disagreement between the plan and the
 model: reported, never bound. A printed value no row measures becomes a reference '(x)'
-(unless it is basic under a frame). Switched on by MFGR_DRAWING_V2=bind (flags.v2).
+(unless it is basic under a frame). On by default (choose.DEFAULT_V2); MFGR_DRAWING_V2=-bind (or v1) binds the v1 way.
 """
 
 from __future__ import annotations

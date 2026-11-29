@@ -22,7 +22,8 @@ MAX_RENDERS = 14  # renders spent looking for them
 VIEW_SHARE_FLOOR = 0.12
 
 
-DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose", "order"})  # sheet-lane parts on by default
+# parts on by default (no hero sheet scores worse): "-bind" or "v1" turns bind-by-measure off
+DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose", "order", "bind"})
 
 
 def v2(flag: str) -> bool:
