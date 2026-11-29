@@ -103,67 +103,43 @@
   },
   {
    "id": "C024",
-   "description": "F009 fillet weld z5 (a3.5) x 38 long, X 4 face to Y -25 face [Fillet weld leg, gussets z5 (a3.5)]"
+   "description": "F009..F011 fillet weld z5 (a3.5) x 38 long both sides, X -4 and 4 faces to Y -25 face [Fillet weld leg, gussets z5 (a3.5)]"
   },
   {
    "id": "C025",
-   "description": "F010 fillet weld z6 (a4.2) x 60 long, Y -25 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]"
+   "description": "F010..F013 fillet weld z6 (a4.2) x 60 long both sides, Y -25 and -15 faces to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]"
   },
   {
    "id": "C026",
-   "description": "F011 fillet weld z5 (a3.5) x 38 long, X -4 face to Y -25 face [Fillet weld leg, gussets z5 (a3.5)]"
+   "description": "F012..F014 fillet weld z5 (a3.5) x 22 long both sides, X -4 and 4 faces to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
   },
   {
    "id": "C027",
-   "description": "F012 fillet weld z5 (a3.5) x 22 long, X 4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
+   "description": "F015..F016 fillet weld z6 (a4.2) x 60 long both sides, Y 15 and 25 faces to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]"
   },
   {
    "id": "C028",
-   "description": "F013 fillet weld z6 (a4.2) x 60 long, Y -15 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]"
+   "description": "F017..F018 fillet weld z5 (a3.5) x 22 long both sides, X -4 and 4 faces to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
   },
   {
    "id": "C029",
-   "description": "F014 fillet weld z5 (a3.5) x 22 long, X -4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
+   "description": "F019..F020 fillet weld z5 (a3.5) x 38 long both sides, X -4 and 4 faces to Y 25 face [Fillet weld leg, gussets z5 (a3.5)]"
   },
   {
    "id": "C030",
-   "description": "F015 fillet weld z6 (a4.2) x 60 long, Y 15 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]"
-  },
-  {
-   "id": "C031",
-   "description": "F016 fillet weld z6 (a4.2) x 60 long, Y 25 face to Z 10 face [Fillet weld leg, lugs to base z6 (a4.2)]"
-  },
-  {
-   "id": "C032",
-   "description": "F017 fillet weld z5 (a3.5) x 22 long, X -4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
-  },
-  {
-   "id": "C033",
-   "description": "F018 fillet weld z5 (a3.5) x 22 long, X 4 face to Z 10 face [Fillet weld leg, gussets z5 (a3.5)]"
-  },
-  {
-   "id": "C034",
-   "description": "F019 fillet weld z5 (a3.5) x 38 long, X -4 face to Y 25 face [Fillet weld leg, gussets z5 (a3.5)]"
-  },
-  {
-   "id": "C035",
-   "description": "F020 fillet weld z5 (a3.5) x 38 long, X 4 face to Y 25 face [Fillet weld leg, gussets z5 (a3.5)]"
-  },
-  {
-   "id": "C036",
    "description": "Pin bore axis parallelism to base parallelism 0.2 to datum A 0.2"
   }
  ],
  "dimensions": [
   {
    "characteristic": "C001",
-   "balloon": 13,
+   "balloon": 11,
    "view": "top",
    "text": "150"
   },
   {
    "characteristic": "C002",
-   "balloon": 20,
+   "balloon": 18,
    "view": "top",
    "text": "120"
   },
@@ -181,7 +157,7 @@
   },
   {
    "characteristic": "C005",
-   "balloon": 32,
+   "balloon": 28,
    "view": "right",
    "text": "10"
   },
@@ -205,55 +181,55 @@
   },
   {
    "characteristic": "C009",
-   "balloon": 21,
+   "balloon": 19,
    "view": "top",
    "text": "2X Ø11 THRU"
   },
   {
    "characteristic": "C010",
-   "balloon": 18,
+   "balloon": 16,
    "view": "top",
    "text": "80"
   },
   {
    "characteristic": "C011",
-   "balloon": 14,
+   "balloon": 12,
    "view": "top",
    "text": "20"
   },
   {
    "characteristic": "C012",
-   "balloon": 16,
+   "balloon": 14,
    "view": "top",
    "text": "100"
   },
   {
    "characteristic": "C013",
-   "balloon": 23,
+   "balloon": 21,
    "view": "top",
    "text": "2X 20 X 11 SLOT THRU R5.5"
   },
   {
    "characteristic": "C014",
-   "balloon": 22,
+   "balloon": 20,
    "view": "top",
    "text": "2X 20 X 11 SLOT THRU R5.5"
   },
   {
    "characteristic": "C015",
-   "balloon": 19,
+   "balloon": 17,
    "view": "top",
    "text": "80"
   },
   {
    "characteristic": "C016",
-   "balloon": 15,
+   "balloon": 13,
    "view": "top",
    "text": "130"
   },
   {
    "characteristic": "C017",
-   "balloon": 17,
+   "balloon": 15,
    "view": "top",
    "text": "100"
   },
@@ -265,13 +241,13 @@
   },
   {
    "characteristic": "C019",
-   "balloon": 28,
+   "balloon": 24,
    "view": "right",
    "text": "2X 30"
   },
   {
    "characteristic": "C020",
-   "balloon": 30,
+   "balloon": 26,
    "view": "right",
    "text": "2X 55"
   },
@@ -283,90 +259,54 @@
   },
   {
    "characteristic": "C022",
-   "balloon": 29,
+   "balloon": 25,
    "view": "right",
    "text": "2X 30"
   },
   {
    "characteristic": "C023",
-   "balloon": 31,
+   "balloon": 27,
    "view": "right",
    "text": "2X 55"
   },
   {
    "characteristic": "C024",
-   "balloon": 26,
+   "balloon": 23,
    "view": "top",
    "text": "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C025",
-   "balloon": 33,
+   "balloon": 29,
    "view": "right",
-   "text": "2X 6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C026",
-   "balloon": 27,
-   "view": "top",
-   "text": "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
+   "balloon": 10,
+   "view": "front",
+   "text": "5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C027",
-   "balloon": 9,
-   "view": "front",
-   "text": "2X 5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
+   "balloon": 30,
+   "view": "right",
+   "text": "6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C028",
-   "balloon": 34,
-   "view": "right",
-   "text": "2X 6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
+   "balloon": 9,
+   "view": "front",
+   "text": "5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C029",
-   "balloon": 11,
-   "view": "front",
-   "text": "2X 5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
+   "balloon": 22,
+   "view": "top",
+   "text": "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C030",
-   "balloon": 35,
-   "view": "right",
-   "text": "2X 6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
-  },
-  {
-   "characteristic": "C031",
-   "balloon": 36,
-   "view": "right",
-   "text": "2X 6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
-  },
-  {
-   "characteristic": "C032",
-   "balloon": 12,
-   "view": "front",
-   "text": "2X 5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
-  },
-  {
-   "characteristic": "C033",
-   "balloon": 10,
-   "view": "front",
-   "text": "2X 5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
-  },
-  {
-   "characteristic": "C034",
-   "balloon": 24,
-   "view": "top",
-   "text": "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
-  },
-  {
-   "characteristic": "C035",
-   "balloon": 25,
-   "view": "top",
-   "text": "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
-  },
-  {
-   "characteristic": "C036",
    "balloon": 8,
    "view": "front",
    "text": "2X Ø20 H8 (+0.033/0) THRU │ ∥ │ 0.2 │ A │"
@@ -381,7 +321,7 @@
    "characteristic": null,
    "balloon": null,
    "view": "top",
-   "text": "20"
+   "text": "(20)"
   },
   {
    "characteristic": null,

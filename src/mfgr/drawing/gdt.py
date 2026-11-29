@@ -63,8 +63,10 @@ def _kind(text: str) -> str | None:
 
 def parse(c) -> tuple[str, float, str] | None:
     """(kind, tolerance, datum reference) of a geometric-tolerance characteristic."""
-    if c.feature_id is not None or abs(c.nominal) > 1e-9:
+    if abs(c.nominal) > 1e-9:
         return None
+    if c.feature_id is not None and not (c.kind == "profile" and "journal" in c.description.lower()):
+        return None  # a runout row the plan put on one journal (one row per frame) is still parsed
     k = _kind(c.description)
     if k is None:
         return None
@@ -360,11 +362,14 @@ class Gdt:
             if kind in ("runout", "total runout") and rot:
                 if "journal" in words:
                     js = self._journals()
+                    own = set(c.feature_ids or [])
+                    if own:
+                        js = [ft for ft in js if ft.id in own]  # the plan's row for this journal's frame
                     if not js:
                         continue
                     for k, ft in enumerate(js):
                         val = Fcf(0.0, unit="gdt", sym=sym, tol=tol, datums=ref)
-                        if k == 0:
+                        if k == 0 or own:
                             val.chars.append(c)
                         # under the journal's own size callout: the frame (and the datum
                         # below it) then applies to the journal axis (Y14.5 7.11)
@@ -479,10 +484,15 @@ class Gdt:
                     continue
                 if o.kind in ("linear", "ordinate") and not o.ref:
                     if o.char_ids:
-                        # an engineer +/- on a location the position also controls: located twice
-                        self.reasons.append(f"{c.id} positions {', '.join(sorted(fids))}, which "
-                                            f"{', '.join(o.char_ids)} also locates with +/- limits; the plan must "
-                                            "make the location basic or drop the position row")
+                        # an engineer +/- on a location the position also controls: located twice.
+                        # An ordinate shared with another feature (the pattern centre is the
+                        # seat's centre) locates that feature, not the positioned members.
+                        twice = [x.id for v in o.values() for x in v.chars
+                                 if set(x.feature_ids or ([x.feature_id] if x.feature_id else [])) & fids]
+                        if twice:
+                            self.reasons.append(f"{c.id} positions {', '.join(sorted(fids))}, which "
+                                                f"{', '.join(dict.fromkeys(twice))} also locates with +/- limits; the "
+                                                "plan must make the location basic or drop the position row")
                     elif any(not v.chars and v.unit == "mm" and v.nominal is not None
                              and abs(v.nominal * 100 - round(v.nominal * 100)) > 1e-6 for v in o.values()):
                         continue  # a computed coordinate prints rounded, for reference: never basic (exact)

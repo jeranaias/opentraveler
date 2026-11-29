@@ -233,14 +233,18 @@ def test_plate(tmp_path):
     assert_ready(dwg, plan)
     t = texts(dwg)
     assert "4X Ø6.6 ±0.1 THRU" in t
-    assert "2X Ø6.6 THRU ⌴ Ø11 ↧6.4" in t
-    assert "Ø5 ↧8" in t
+    # a size no plan row inspects prints as a reference: the counterbores' Ø6.6 (C004 is
+    # the 4X through holes' row), the blind hole's Ø5 (only its depth C010 is a row)
+    assert "2X (Ø6.6) THRU ⌴ Ø11 ↧6.4" in t
+    assert "(Ø5) ↧8" in t
     assert "40 X 20 POCKET ↧5" in t
     for s in ("120", "80", "12"):
         assert s in t
-    # ordinate positions from the datum corner (5 unique x, 4 unique y, plus the zeros)
-    for s in ("10", "25", "60", "95", "110", "40", "65", "70"):
-        assert s in t, s
+    # ordinate positions from the datum corner (5 unique x, 4 unique y, plus the zeros):
+    # X 10 is C011's row; the plan has no row for the others, so they are references
+    assert "10" in t
+    for s in ("25", "60", "95", "110", "10", "40", "65", "70"):
+        assert f"({s})" in t, s
     assert t.count("0") == 2
     # no size is dimensioned twice
     by_c = [d.characteristic_id for d in dwg.dimensions if d.characteristic_id]
@@ -257,8 +261,11 @@ def test_shaft(tmp_path):
     assert_ready(dwg, plan)
     t = texts(dwg)
     assert "Ø20 ±0.02" in t and "Ø30" in t and "Ø16 ±0.01" in t
-    assert "95" in t and "40" in t and "30" in t
-    assert "25" not in t  # one chain link is left off: the chain plus overall would over-dimension
+    assert "95" in t and "40" in t
+    # the plan inspects the overall 95 and the shoulder 40 only: the 30 link prints as a
+    # reference and the 25 link is left off (the chain plus overall would over-dimension)
+    assert "(30)" in t and "30" not in t
+    assert "25" not in t and "(25)" not in t
     assert "Ø6 ↧15" in t
 
 

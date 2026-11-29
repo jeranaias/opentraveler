@@ -201,9 +201,12 @@ def test_pocket_sits_at_its_outline_centre(tmp_path):
     assert not any(cav.id in c.feature_ids and c.kind == "position" and abs(c.nominal - 138.08) < 0.01
                    for c in plan.characteristics)
     # the M6 cap screws round the two bearing bores are two bolt circles on the bore axes,
-    # not ten holes each placed at model values (61.67, 162.76, ...)
-    pcd = sorted(c.nominal for c in plan.characteristics if "bolt circle PCD" in c.description
-                 and " axis" in c.description)
+    # not ten holes each placed at model values (61.67, 162.76, ...): with the print's
+    # frame (A face, B and C the bearing bores) each is a true position on a basic PCD
+    pcd = sorted([c.nominal for c in plan.characteristics if "bolt circle PCD" in c.description
+                  and " axis" in c.description]
+                 + [c.pattern["pcd"] for c in plan.characteristics if c.kind == "position" and c.datum_refs
+                    and c.pattern and c.pattern.get("pcd")])
     assert 66.0 in pcd and 86.0 in pcd
     assert not any(c.kind == "position" and abs(c.nominal * 100 - round(c.nominal * 100)) < 1e-6
                    and abs(c.nominal * 2 - round(c.nominal * 2)) > 1e-6 for c in plan.characteristics),         [c.description for c in plan.characteristics if c.kind == "position" and c.nominal * 2 % 1]
@@ -257,8 +260,10 @@ def test_weld_legs_from_the_meta_make_ready_rows(tmp_path):
     joint row carries its leg requirement and is ready (fillet weld gauge)."""
     _, geo, plan = _plan_only("welded_bracket", tmp_path)
     rows = [c for c in plan.characteristics if c.kind == "weld"]
-    assert len(rows) == 12 and all(c.confidence.ready and c.requirement for c in rows)
-    assert sorted(c.nominal for c in rows) == [5.0] * 8 + [6.0] * 4
+    # one row per joint (both beads of a both-sides weld): 12 beads, 6 joints
+    assert len(rows) == 6 and all(c.confidence.ready and c.requirement for c in rows)
+    assert all(len(c.feature_ids) == 2 for c in rows)
+    assert sorted(c.nominal for c in rows) == [5.0] * 4 + [6.0] * 2
     assert not any(c.requirement and "weld" in c.requirement.lower() and not c.feature_ids
                    for c in plan.characteristics)
 

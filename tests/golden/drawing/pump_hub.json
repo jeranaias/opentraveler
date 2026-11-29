@@ -14,94 +14,82 @@
   },
   {
    "id": "C002",
-   "description": "Overall dia 120.00"
-  },
-  {
-   "id": "C003",
    "description": "F001 hole dia 25.00 [Shaft bore dia H7]"
   },
   {
-   "id": "C004",
+   "id": "C003",
    "description": "F002 thread M8x1.25-6H"
   },
   {
-   "id": "C005",
+   "id": "C004",
    "description": "F002 through hole true position dia 0.5 | A | B | C"
   },
   {
-   "id": "C006",
+   "id": "C005",
    "description": "F003..F010 2X thread M10x1.5-6H"
   },
   {
-   "id": "C007",
+   "id": "C006",
    "description": "F003..F010 2X through hole true position dia 0.5 | A | B | C on PCD 95 BASIC, 2X 180 deg BASIC, first at 30 deg BASIC from the centre line square to datum C (pattern centre BASIC from the DRF)"
   },
   {
-   "id": "C008",
+   "id": "C007",
    "description": "F004..F009 6X hole dia 11.00"
   },
   {
-   "id": "C009",
+   "id": "C008",
    "description": "F011 keyway width [Keyway width JS9]"
   },
   {
-   "id": "C010",
+   "id": "C009",
    "description": "F011 keyway depth over bore 28.3"
   },
   {
-   "id": "C011",
+   "id": "C010",
    "description": "F011 slot true position 0.3 | A | B"
   },
   {
-   "id": "C012",
+   "id": "C011",
    "description": "F012 groove width [O-ring groove width]"
   },
   {
-   "id": "C013",
+   "id": "C012",
    "description": "F012 groove depth [O-ring groove depth]"
   },
   {
-   "id": "C014",
-   "description": "F012 groove outer dia"
-  },
-  {
-   "id": "C015",
+   "id": "C013",
    "description": "F012 groove inner dia"
   },
   {
-   "id": "C016",
+   "id": "C014",
    "description": "F013 dia 60.00 [Spigot dia h7]"
   },
   {
-   "id": "C017",
+   "id": "C015",
    "description": "F013 length 4"
   },
   {
-   "id": "C018",
+   "id": "C016",
    "description": "F014 dia 70.00"
   },
   {
-   "id": "C019",
-   "description": "F014 length 40"
-  },
-  {
-   "id": "C020",
+   "id": "C017",
    "description": "F015 dia 120.00"
   },
   {
-   "id": "C021",
+   "id": "C018",
    "description": "F015 length 14"
   },
   {
-   "id": "C022",
+   "id": "C019",
    "description": "7X chamfers untoleranced, per general note (1)"
   },
   {
-   "id": "C023",
+   "id": "C020",
    "description": "F004..F009 6X through hole PCD 95.00 [Bolt circle PCD]"
   },
   {
-   "id": "C024",
+   "id": "C021",
    "description": "Flange face runout to bore axial runout 0.02 to datum A 0.02"
   }
  ],
@@ -110,143 +98,125 @@
    "characteristic": "C001",
    "balloon": 3,
    "view": "front",
-   "text": "(58)"
+   "text": "58"
   },
   {
    "characteristic": "C002",
-   "balloon": 6,
-   "view": "front",
-   "text": "Ø120"
-  },
-  {
-   "characteristic": "C003",
-   "balloon": 21,
+   "balloon": 18,
    "view": "right",
    "text": "Ø25 H7 (+0.021/0) THRU   │ A │"
   },
   {
+   "characteristic": "C003",
+   "balloon": 9,
+   "view": "front",
+   "text": "M8X1.25-6H THRU │ ⌖ │ Ø0.5 │ A │ B │ C │"
+  },
+  {
    "characteristic": "C004",
-   "balloon": 12,
+   "balloon": 10,
    "view": "front",
    "text": "M8X1.25-6H THRU │ ⌖ │ Ø0.5 │ A │ B │ C │"
   },
   {
    "characteristic": "C005",
-   "balloon": 13,
-   "view": "front",
-   "text": "M8X1.25-6H THRU │ ⌖ │ Ø0.5 │ A │ B │ C │"
+   "balloon": 14,
+   "view": "right",
+   "text": "2X M10X1.5-6H THRU ON │ Ø95 │ PCD │ ⌖ │ Ø0.5 │ A │ B │ C │"
   },
   {
    "characteristic": "C006",
-   "balloon": 17,
+   "balloon": 15,
    "view": "right",
    "text": "2X M10X1.5-6H THRU ON │ Ø95 │ PCD │ ⌖ │ Ø0.5 │ A │ B │ C │"
   },
   {
    "characteristic": "C007",
-   "balloon": 18,
-   "view": "right",
-   "text": "2X M10X1.5-6H THRU ON │ Ø95 │ PCD │ ⌖ │ Ø0.5 │ A │ B │ C │"
-  },
-  {
-   "characteristic": "C008",
-   "balloon": 15,
+   "balloon": 12,
    "view": "right",
    "text": "6X Ø11 THRU EQ SP ON Ø95 ±0.1 PCD"
   },
   {
-   "characteristic": "C009",
-   "balloon": 19,
+   "characteristic": "C008",
+   "balloon": 16,
    "view": "right",
    "text": "KEYWAY 8 JS9 (±0.018) WIDE │ ⌖ │ 0.3 │ A │ B │   │ C │"
   },
   {
-   "characteristic": "C010",
-   "balloon": 14,
+   "characteristic": "C009",
+   "balloon": 11,
    "view": "right",
    "text": "28.3 +0.2/0"
   },
   {
-   "characteristic": "C011",
-   "balloon": 20,
+   "characteristic": "C010",
+   "balloon": 17,
    "view": "right",
    "text": "KEYWAY 8 JS9 (±0.018) WIDE │ ⌖ │ 0.3 │ A │ B │   │ C │"
   },
   {
-   "characteristic": "C012",
-   "balloon": 23,
+   "characteristic": "C011",
+   "balloon": 20,
    "view": "detail",
    "text": "3.6 +0.1/0"
   },
   {
-   "characteristic": "C013",
-   "balloon": 22,
+   "characteristic": "C012",
+   "balloon": 19,
    "view": "detail",
    "text": "2 +0.05/0"
   },
   {
+   "characteristic": "C013",
+   "balloon": 7,
+   "view": "front",
+   "text": "FACE GROOVE ID Ø66 OD (Ø73.2) SEE DETAIL D"
+  },
+  {
    "characteristic": "C014",
-   "balloon": 10,
-   "view": "front",
-   "text": "FACE GROOVE ID Ø66 OD (Ø73.2) SEE DETAIL D"
-  },
-  {
-   "characteristic": "C015",
-   "balloon": 9,
-   "view": "front",
-   "text": "FACE GROOVE ID Ø66 OD (Ø73.2) SEE DETAIL D"
-  },
-  {
-   "characteristic": "C016",
-   "balloon": 11,
+   "balloon": 8,
    "view": "front",
    "text": "Ø60 h7 (0/-0.03)"
   },
   {
-   "characteristic": "C017",
+   "characteristic": "C015",
    "balloon": 2,
    "view": "front",
    "text": "4"
   },
   {
-   "characteristic": "C018",
-   "balloon": 8,
+   "characteristic": "C016",
+   "balloon": 6,
    "view": "front",
    "text": "Ø70"
   },
   {
-   "characteristic": "C019",
-   "balloon": 4,
-   "view": "front",
-   "text": "40"
-  },
-  {
-   "characteristic": "C020",
-   "balloon": 7,
+   "characteristic": "C017",
+   "balloon": 5,
    "view": "front",
    "text": "Ø120"
   },
   {
-   "characteristic": "C021",
+   "characteristic": "C018",
    "balloon": 1,
    "view": "front",
    "text": "14"
   },
   {
-   "characteristic": "C022",
-   "balloon": 24,
+   "characteristic": "C019",
+   "balloon": 21,
    "view": "notes",
    "text": "ALL CHAMFERS SHOWN 1 X 45° UNLESS OTHERWISE SPECIFIED"
   },
   {
-   "characteristic": "C023",
-   "balloon": 16,
+   "characteristic": "C020",
+   "balloon": 13,
    "view": "right",
    "text": "6X Ø11 THRU EQ SP ON Ø95 ±0.1 PCD"
   },
   {
-   "characteristic": "C024",
-   "balloon": 5,
+   "characteristic": "C021",
+   "balloon": 4,
    "view": "front",
    "text": "│ ↗ │ 0.02 │ A │"
   },

@@ -103,8 +103,12 @@ def test_weld_beads_are_the_joint_list(welded):
     assert all(f.params["length"] == pytest.approx(20.0, abs=1e-3) for f in slots)
     part = PartInput(part_number="OT-1008", material="S355", quantity=10, step_path=str(step))
     plan = draft_plan(part, geo, draft_routing(part, geo, demo_shop()))
+    # one plan row per joint: the two beads either side of a plate (lug both faces, gusset
+    # both faces) are one both-sides weld; every one of the 12 beads is on exactly one row
     rows = [c for c in plan.characteristics if c.kind == "weld"]
-    assert len(rows) == 12 and not any(c.confidence.ready for c in rows)
+    assert len(rows) == 6 and not any(c.confidence.ready for c in rows)
+    beads = [f for c in rows for f in c.feature_ids]
+    assert sorted(beads) == sorted(w.id for w in welds) and all(len(c.feature_ids) == 2 for c in rows)
     assert all(c.gauge == "fillet weld gauge" and not c.datum_refs for c in rows)
 
 

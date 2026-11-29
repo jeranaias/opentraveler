@@ -1,0 +1,85 @@
+"""Plan rules that keep a print from controlling one value twice: a closed chain of
+lengths leaves its least functional link as reference (the overall stays inspected), a
+print's complete datum frame takes no draft datums, a feature with a true position has
+no +/- location row, and a profile to the model reads its basics from the print's datums."""
+
+from pathlib import Path
+
+import pytest
+
+from test_plan_measure import _plan
+
+
+def _len_rows(plan):
+    return {c.feature_id: c for c in plan.characteristics
+            if c.feature_id and c.measure and c.measure.what == "length" and " length " in f" {c.description} "}
+
+
+@pytest.mark.parametrize("name,dropped,kept", [
+    ("pump_hub", 40.0, {4.0, 14.0}),  # the hub length; the spigot (a fit) and flange (datum B) stay
+    ("spindle_shaft", 160.0, {20.0, 47.5, 38.0, 22.5}),  # the body; journals (A-B) and the drive end stay
+])
+def test_closed_chain_leaves_one_link(name, dropped, kept, tmp_path: Path):
+    plan = _plan(name, tmp_path)
+    overall = next(c for c in plan.characteristics if c.description.startswith("Overall length"))
+    lens = {round(c.nominal, 3) for c in _len_rows(plan).values()}
+    assert dropped not in lens
+    assert kept <= lens
+    assert overall.plus > 0  # the overall is the requirement
+    assert not any("close on the overall" in r for r in overall.confidence.reasons)
+
+
+def test_gearbox_print_frame_is_final(tmp_path: Path):
+    plan = _plan("gearbox_housing", tmp_path)
+    assert [d.letter for d in plan.datums] == ["A", "B", "C", "D"]
+    assert all(d.source == "engineer" for d in plan.datums)
+    pos = [c for c in plan.characteristics if c.kind == "position" and c.datum_refs and not c.nominal]
+    # 4X M6 on PCD 66 round B, 6X M6 on PCD 86 round C, 4X M5 on PCD 38 round the cross bore D
+    for pcd, pilot in ((66.0, "B"), (86.0, "C"), (38.0, "D")):
+        hit = [c for c in pos if c.pattern and c.pattern.get("pcd") == pcd]
+        assert hit, f"no true position for the bolt circle on PCD {pcd:g}"
+        assert hit[0].datum_refs[1] == pilot and hit[0].pattern.get("start_angle_deg") is not None
+
+
+@pytest.mark.parametrize("name", ["gearbox_housing", "robot_elbow_bracket", "pump_hub", "quad_motor_mount"])
+def test_positioned_feature_has_no_plus_minus_location(name, tmp_path: Path):
+    plan = _plan(name, tmp_path)
+    positioned = {f for c in plan.characteristics if c.kind == "position" and c.datum_refs and not c.nominal
+                  for f in (c.feature_ids or [c.feature_id])}
+    twice = [c.id for c in plan.characteristics if c.measure and c.measure.quantity == "location"
+             and (c.plus or c.minus) and set(c.feature_ids or [c.feature_id]) & positioned]
+    assert not twice
+
+
+def test_robot_pocket_profiles_read_from_datum_d(tmp_path: Path):
+    plan = _plan("robot_elbow_bracket", tmp_path)
+    prof = [c for c in plan.characteristics if c.kind == "profile" and "outline profile" in c.description]
+    assert prof and all(c.measure.from_ref == "D" for c in prof)
+    assert all(c.datum_refs[:2] == ["A", "D"] for c in prof)  # as the pilot pattern C007 reads it
+    assert any(n.startswith("PROFILE PER MODEL") and "datums A and D" in n for n in plan.notes)
+
+
+@pytest.mark.parametrize("name,dia", [("pump_hub", 120.0), ("spindle_shaft", 45.0)])
+def test_one_row_per_surface(name, dia, tmp_path: Path):
+    """The overall diameter is the largest turned diameter's own row, never a second one."""
+    plan = _plan(name, tmp_path)
+    rows = [c for c in plan.characteristics if c.measure and c.measure.what == "diameter"
+            and abs(c.nominal - dia) < 0.005]
+    assert len(rows) == 1 and rows[0].feature_id, [c.description for c in rows]
+
+
+def test_groove_od_is_derived(tmp_path: Path):
+    """The face groove is its ID, width and depth; the OD (ID + 2 x width) gets no row."""
+    plan = _plan("pump_hub", tmp_path)
+    assert not any("groove outer dia" in c.description for c in plan.characteristics)
+    assert any("groove inner dia" in c.description for c in plan.characteristics)
+
+
+def test_runout_row_per_journal(tmp_path: Path):
+    """One runout frame on each journal, one row per frame, each on its journal."""
+    plan = _plan("spindle_shaft", tmp_path)
+    run = [c for c in plan.characteristics if "runout" in c.description.lower() and "journal" in c.description.lower()]
+    assert len(run) == 2
+    ab = sorted(d.feature_id for d in plan.datums if d.letter in ("A", "B"))
+    assert sorted(f for c in run for f in c.feature_ids) == ab
+    assert all(not any("pick the feature" in r for r in c.confidence.reasons) for c in run)

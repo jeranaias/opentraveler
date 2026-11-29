@@ -216,13 +216,13 @@
    "characteristic": "C011",
    "balloon": 30,
    "view": "bottom",
-   "text": "4X M3X0.5-6H ↧4.5 Ø2.5 ↧6"
+   "text": "4X M3X0.5-6H ↧4.5 (Ø2.5) ↧6"
   },
   {
    "characteristic": "C012",
    "balloon": 31,
    "view": "bottom",
-   "text": "4X M3X0.5-6H ↧4.5 Ø2.5 ↧6"
+   "text": "4X M3X0.5-6H ↧4.5 (Ø2.5) ↧6"
   },
   {
    "characteristic": "C013",
@@ -282,25 +282,25 @@
    "characteristic": "C022",
    "balloon": 14,
    "view": "top",
-   "text": "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN 2 THK"
+   "text": "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN (2) THK"
   },
   {
    "characteristic": "C023",
    "balloon": 13,
    "view": "top",
-   "text": "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN 2 THK"
+   "text": "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN (2) THK"
   },
   {
    "characteristic": "C024",
    "balloon": 15,
    "view": "top",
-   "text": "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN 2 THK"
+   "text": "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN (2) THK"
   },
   {
    "characteristic": "C025",
    "balloon": 16,
    "view": "top",
-   "text": "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN 2 THK"
+   "text": "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN (2) THK"
   },
   {
    "characteristic": "C026",
@@ -360,7 +360,7 @@
    "characteristic": "C035",
    "balloon": 17,
    "view": "top",
-   "text": "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN 2 THK"
+   "text": "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN (2) THK"
   },
   {
    "characteristic": null,

@@ -1,0 +1,180 @@
+"""Drawing v2 invariants: what the sheet must say about the plan, checked on the built
+annotations and the drawing record. Each finding is a not-ready reason, never silent.
+
+I1 each characteristic on exactly one annotation
+I2 no printed requirement without a plan row (an uninspected value is reference or basic)
+I3 one printed value for several features only with an nX count (locations excepted)
+I4 basics are boxed: a basic value carries no tolerance
+I5 frames cite datums the plan has, and inside a frame none is a draft
+I6 at most 2 decimals on any printed value
+I7 no inspected row on a dimension that closes a chain (that link is reference)
+I8 a feature with a true position row has no +/- location rows
+I9 one row per (surface, quantity)
+"""
+
+from __future__ import annotations
+
+import re
+
+from .annotate import Ann, Val
+from .dimmap import designation_part, val_kind
+
+_COUNT = re.compile(r"^\s*\d+\s*[xX×]")
+_LOC = re.compile(r"\bposition\b|\bfrom\b|\bpitch\b|\bPCD\b", re.I)
+
+
+def _fids(c) -> set:
+    return set(c.feature_ids or ([c.feature_id] if c.feature_id else []))
+
+
+def _located(c) -> bool:
+    m = c.measure
+    if m is not None and m.quantity in ("location", "pitch", "position"):
+        return True
+    return bool(_LOC.search(c.description or ""))
+
+
+def check_ir(anns: list[Ann], plan, dims, placed: set | None = None) -> list[str]:
+    """Findings (strings, 'I<n>: ...') on the final annotations and drawing dimensions."""
+    out: list[str] = []
+    rows = {c.id: c for c in plan.characteristics}
+    shown = [a for a in anns if placed is None or a.id in placed]
+
+    # I1: each row on exactly one annotation (the record lists one entry per printed place)
+    where: dict[str, set] = {}
+    for d in dims:
+        if d.characteristic_id:
+            where.setdefault(d.characteristic_id, set()).add((d.view, d.text))
+    for cid, c in rows.items():
+        n = len(where.get(cid, ()))
+        if n == 0:
+            out.append(f"I1: {cid} '{c.description}' is on no annotation of the sheet")
+        elif n > 1:
+            out.append(f"I1: {cid} '{c.description}' is on {n} annotations; one row, one place")
+
+    # I2: a printed requirement nobody inspects
+    from .gdt import DatumBox, Fcf
+
+    loose = []
+    for a in shown:
+        if a.kind not in ("linear", "ordinate", "callout") or a.ref or a.basic:
+            continue
+        for ln in a.lines:
+            for i, v in enumerate(ln):
+                if (not isinstance(v, Val) or isinstance(v, (Fcf, DatumBox)) or v.chars or v.no_tol or v.basic
+                        or v.shares):
+                    continue
+                t = a._part(v)
+                if t.startswith("(") or designation_part(*val_kind(a, ln, i, v)):
+                    continue  # reference, or part of a designation ('R2', '1 X 45°')
+                loose.append(f"{a.id} '{t}'")
+    if loose:
+        out.append(f"I2: {len(loose)} printed value(s) with no plan row and not reference or basic: "
+                   + ", ".join(loose[:12]))
+
+    # I3: one printed value standing for several features (a range balloon) needs an nX count
+    for a in shown:
+        counted = bool(a.lines and a.lines[0] and isinstance(a.lines[0][0], str) and _COUNT.match(a.lines[0][0]))
+        for v in a.values():
+            cs = [c for c in v.chars if c.id in rows]
+            if (len(cs) < 2 or counted or _COUNT.match(v.prefix or "") or isinstance(v, (Fcf, DatumBox))
+                    or any(_located(c) for c in cs)):
+                continue
+            fs = [_fids(c) for c in cs]
+            if not all(fs) or any(fs[i] & fs[j] for i in range(len(fs)) for j in range(i + 1, len(fs))):
+                continue
+            out.append(f"I3: {a.id} '{a._part(v)}' carries {', '.join(c.id for c in cs)} of different features "
+                       "with no nX count")
+
+    # I4: basics boxed (a basic carries no tolerance)
+    for a in shown:
+        for v in a.values():
+            if isinstance(v, (Fcf, DatumBox)):
+                continue
+            if (v.basic or (a.basic and a.kind in ("linear", "ordinate"))) and v.chars:
+                ids = ", ".join(c.id for c in v.chars)
+                out.append(f"I4: {a.id} '{a._part(v)}' is basic yet carries the tolerance of {ids}")
+
+    # I5: datums cited inside frames exist and are not drafts
+    letters = {d.letter: d for d in plan.datums}
+    for a in shown:
+        for v in a.values():
+            if not isinstance(v, Fcf) or not v.datums:
+                continue
+            for x in dict.fromkeys(re.findall(r"[A-Z]", v.datums)):
+                d = letters.get(x)
+                who = ", ".join(c.id for c in v.chars) or a.id
+                if d is None:
+                    out.append(f"I5: {who} frame cites datum {x}, which the plan does not have")
+                elif d.source == "draft":
+                    out.append(f"I5: {who} frame cites datum {x}, a draft datum the engineer has not confirmed")
+
+    # I6: a printed design value has at most 2 decimals (tolerance limits may have more)
+    for a in shown:
+        if a.kind not in ("linear", "ordinate", "callout"):
+            continue
+        for v in a.values():
+            if isinstance(v, (Fcf, DatumBox)) or v.unit != "mm" or not v.chars or v.remain is not None:
+                continue
+            shown_v = v.chars[0].nominal if abs(v.chars[0].nominal - v.nominal) < 0.006 else v.nominal
+            if abs(round(shown_v, 2) - shown_v) > 1e-6:
+                out.append(f"I6: {a.id} '{a._part(v)}' gives {shown_v:g}: more than 2 decimals")
+
+    # I7: no inspected row on a dimension that closes a chain (a reference, or the last of a
+    # chain whose every link and overall are requirements)
+    for a in shown:
+        if a.kind != "linear":
+            continue
+        for v in a.values():
+            tol = [c for c in v.chars if c.id in rows and (c.plus or c.minus)]
+            if tol and (a.ref or v.ref):
+                out.append(f"I7: {a.id} '{a._part(v)}' is a reference dimension yet inspects "
+                           f"{', '.join(c.id for c in tol)}: one chain link has no row, the overall keeps it")
+    chains: dict = {}
+    for a in shown:
+        if a.kind == "linear" and a.omittable:
+            chains.setdefault((a.view, a.side), []).append(a)
+    for (vname, side), links in chains.items():
+        tops = [o for o in shown if o.kind == "linear" and o.rank == 2 and o.view == vname and o.side == side
+                and not o.ref and o.char_ids]
+        total = sum(v.nominal for x in links for v in x.values()[:1])
+        tops = [o for o in tops if o.values() and abs(o.values()[0].nominal - total) < 0.01]
+        if tops and all(x.char_ids and not x.ref for x in links):
+            out.append(f"I7: the chain {' + '.join(x.text_lines()[0] for x in links)} closes on "
+                       f"{tops[0].text_lines()[0]} and every link is inspected: one link must be reference")
+
+    # I8: a feature located by a true position has no +/- location row as well
+    positioned: dict[str, str] = {}
+    for c in rows.values():
+        if c.kind == "position" and c.datum_refs and not c.nominal:
+            for f in _fids(c):
+                positioned.setdefault(f, c.id)
+    for c in rows.values():
+        m = getattr(c, "measure", None)
+        if m is None or m.quantity != "location" or not (c.plus or c.minus):
+            continue
+        hit = sorted(f for f in _fids(c) if f in positioned)
+        if hit:
+            out.append(f"I8: {c.id} locates {', '.join(hit)} with +/- limits, which "
+                       f"{positioned[hit[0]]} already positions: located twice")
+
+    # I9: one row per (surface, quantity): no two size rows on the same features and value,
+    # and no part-level diameter that is a turned diameter's own row
+    seen: dict = {}
+    for c in rows.values():
+        m = getattr(c, "measure", None)
+        if m is None or m.quantity != "size" or not m.what:
+            continue
+        key = (frozenset(_fids(c)), m.what, round(c.nominal, 3))
+        if key in seen:
+            out.append(f"I9: {seen[key]} and {c.id} are two rows on one surface ({m.what} {c.nominal:g})")
+        seen.setdefault(key, c.id)
+    for c in rows.values():
+        m = getattr(c, "measure", None)
+        if m is None or _fids(c) or m.what != "diameter":
+            continue
+        twin = next((x.id for x in rows.values() if x is not c and x.kind == "outside_diameter" and _fids(x)
+                     and abs(x.nominal - c.nominal) < 0.005), None)
+        if twin:
+            out.append(f"I9: {c.id} (overall dia {c.nominal:g}) and {twin} are two rows on one surface")
+    return out
