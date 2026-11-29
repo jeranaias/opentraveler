@@ -7,6 +7,7 @@ fillet triangle under the line (arrow side) with the leg size to its left and th
 to its right. Two like beads either side of one plate are one symbol with a triangle on
 both sides of the line; like pairs close together share the symbol by a second arrow.
 A bead no view shows end-on stays a flagged note (draft.py), never a borrowed dimension.
+With MFGR_DRAWING_V2=weldcount a symbol shared by several joints carries "nX" in its tail.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import re
 from mfgr.model import FeatureKind
 
 from .annotate import Ann, Builder, _vec
+from .flags import v2
 from .fmt import num
 
 PAIR_MM = 20.0  # two beads this close (either side of one plate) are one both-sides weld
@@ -88,6 +90,11 @@ def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
         a = Ann(b.nid("W"), "callout", it["v"].name, [[f"{sz}      {num(length)}"]], target=it["pt"],
                 target_r=0.0)
         a.weld = {"size": sz, "length": num(length), "both": partner is not None, "tol": ""}
+        if v2("weldcount") and arrows:
+            # one symbol for several like joints (a second arrow to each): the tail says how
+            # many joints it covers, as "2X" does on a dimension, so each joint's rows are
+            # read as their own beads, not borrowed from the first joint
+            a.weld["count"] = len(arrows) + 1
         a.extra_targets = arrows
         a.extra_chars = [items[j]["c"] for j in group]
         b.add(a)
