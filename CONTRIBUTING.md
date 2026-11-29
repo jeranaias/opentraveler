@@ -12,8 +12,8 @@ pipeline, from STEP to Carbon, and says where to start reading.
 - [`good first issue`](https://github.com/jeranaias/opentraveler/labels/good%20first%20issue):
   small, self-contained issues with acceptance criteria. The drawing work items marked
   **GFI** in [docs/drawing-architecture.md](docs/drawing-architecture.md#community-work-items)
-  are good places to begin: unidirectional ordinate text, a lint rule for a finding from a
-  review round, the balloon audit table and golden IR for a sheet.
+  are good places to begin: diameters between extension lines, mirrored leader angles,
+  one helper for section letters, and past review findings as linter fixtures.
 - [`help wanted`](https://github.com/jeranaias/opentraveler/labels/help%20wanted): larger
   pieces of work. The drawing v2 items marked **M** and **H** are listed with their entry
   files and acceptance criteria in the same table.

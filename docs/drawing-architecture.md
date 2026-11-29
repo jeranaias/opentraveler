@@ -119,6 +119,7 @@ and `gdt.py` (reading datums from one source).
 | **Turned** | Longitudinal view with the axis horizontal, plus a section if there are internal features. Keyseats and flats get removed sections, and grooves get detail views. Diameters go between extension lines. Lengths are baseline dimensions from the datum end face. Journals carry A-B runout. Flange patterns are `nX` on a basic PCD with basic clocking. |
 | **Prismatic** | Ordinates from visible datum features. Patterns are `nX` on a basic grid or PCD under a position frame. Pockets are profile-to-model with reference sizes. Ordinate text reads in one direction. |
 | **Sheet metal** | A flat pattern view plus a bend table and a hardware table. The unfold is new geometry code and the largest unknown. |
+| **Casting** | As-cast dimensions with an ISO 8062 tolerance note, kept apart from the machined dimensions that locate from them. |
 | **Weldment** | Item balloons and a cut list. One AWS A2.4 symbol and one plan row per joint. Hatch per member. |
 
 ## The fast loop: how a drawing change is tested
@@ -175,8 +176,8 @@ GEOS dependency is LGPL, and resvg. New dependencies must be permissive: see
 | 2 | IR, P0/P3/P4 and invariants through the Ann bridge; turned, then prismatic | **[TBC H40]** |
 | 3 | `visibility.py`, P2, templates | **[TBC H40]** |
 | 4 | P5, plus P6 global layout with the linter in the loop, plus P7 | **[TBC H40]** |
-| 5 | Sheet-metal template (flat pattern) | **[TBC H40]**: community if not started |
-| 6 | Weldment template | **[TBC H40]**: community if not started |
+| 5 | Sheet-metal template (flat pattern) | Community (item 11) |
+| 6 | Weldment template | Community (item 12) |
 | 7 | Retire v1 | Community |
 
 Per-sheet state at handoff (critical/major/minor from the linter):
@@ -207,29 +208,45 @@ thing. Every item has the same base acceptance on top of its own criteria:
 - the scoreboard is no worse;
 - no published sheet changes without a golden update explained in the PR.
 
-**[TBC: final 16-item list from the coordinator replaces or confirms the rows below.]**
+Items marked with a rule id that does not exist yet (SHM-*, WLD-*) include writing that rule:
+add it to `drawing_lint/rules.py` and `drawing-checklist.md`, with a fixture.
 
-| # | Item | Entry files | Acceptance criteria | Diff. |
+| # | Item | Entry files | Accepted when | Diff. |
 |---|---|---|---|---|
-| 1 | **Unidirectional ordinate text.** Ordinate values read from the bottom of the sheet, per ASME Y14.5 unidirectional style. | `drawing/layout.py` (ordinate text), `drawing_lint/rules.py` CON-09 | CON-09 count 0 on every hero sheet; new fixture in `tests/fixtures/drawing_lint/` | GFI |
-| 2 | **Lint-rule fixtures for open visual findings.** Turn one finding from a review round (`docs/reviews/`) into a linter rule. | `drawing_lint/rules.py`, `tests/test_drawing_lint.py` | The rule fires on a fixture with the defect and not on the published sheets; it is documented in `drawing-checklist.md` with its id and severity | GFI |
-| 3 | **Balloon audit table in the review packet**: balloon, row, Measure, printed text, view | `scripts/review_drawings.py` | `audit.md` written per part; every balloon appears exactly once; unit test on a small part | GFI |
-| 4 | **Golden IR for one more sheet**, once it passes the gate | `tests/golden/drawing/`, `drawing/ir.py` | Golden JSON committed; the test fails when one dimension is removed | GFI |
-| 5 | **`Measure` coverage.** Every characteristic on the testbench families carries a Measure. | `inspection/plan.py`, `model.py` | Testbench run reports Measure on 100% of rows; `tests/test_inspection_plan.py` asserts it per family | M |
-| 6 | **IR invariants I1-I6** as "not ready" reasons | `drawing/invariants.py` | Each invariant has a passing and a failing unit test; a failed invariant shows in `Drawing.confidence.reasons` | M |
-| 7 | **One datum source.** Remove `gdt._datums` and `_ordinate_datums`; datums come from `plan.datums` only. | `drawing/gdt.py` | TOL-15 count 0; no datum letter on any sheet that is absent from `plan.datums` (invariant test) | M |
-| 8 | **`visibility.py`**: one module answering "visible circle at this axis", "hidden rings" and "entry face" | `drawing/visibility.py` (new), callers in `annotate.py`, `gdt.py`, `section.py` | Duplicated logic (`hole_visible`, `find_circle`, `_hide_back_blind`) is removed; CMP-03 no worse | M |
-| 9 | **P5 sheet and scale chooser** with fit as a hard constraint, then fill 0.45-0.70, preferred scales only | `drawing/choose.py`, `drawing/draft.py` | No sheet switches size for a layout-fixable problem; LAY-07 (fill) and LAY-08 (scale) 0 on all eight sheets | M |
-| 10 | **Turned template: removed sections for keyseats and flats, details for grooves** | `drawing/section.py`, P2 | Spindle shaft: every keyseat and flat has a removed section, every groove a detail; INS-09 0 | M |
-| 11 | **Prismatic template: pockets profile-to-model with reference sizes** | P3 scheme, `drawing/annotate.py` | Gearbox housing pockets carry a profile frame and reference sizes; no INS-09 on pocket walls | M |
-| 12 | **Inch display mode for sheets** (dual or inch-primary), using `exports/units.py` | `drawing/fmt.py`, `drawing/titleblock.py` | An inch sheet of every hero part lints with the same C/M/m as its mm sheet; units note in the title block | M |
-| 13 | **`bind_by_measure`** replaces value matching | `drawing/dimmap.py`, `drawing/annotate.py` (Val fields only) | Exactly one inspected Val per Measure key; unmatched Vals become reference; INS-01/06/07/09/10 no worse on any sheet, 0 on spindle and robot | H |
-| 14 | **P6 global layout**: candidates over the full obstacle set, joint solve, top-K scored by the linter | `drawing/layout.py`, `drawing/choose.py` | All eight sheets score no worse than v1; at least one failing sheet passes; runtime per sheet under 60 s on a CI runner | H |
-| 15 | **Sheet-metal flat pattern**: unfold, bend table, hardware table | `geometry/` (unfold), `drawing/` (template) | Sheet enclosure flat pattern length matches the K-factor unfold within 0.1 mm on test parts; bend table lists every bend; sheet enclosure lints with 0 critical and 0 major | H |
-| 16 | **Weldment template**: item balloons, cut list, one weld symbol and one plan row per joint, per-member hatch | `drawing/weld.py`, `inspection/plan.py`, template | Welded bracket: INS-10 0 on weld symbols, LAY-07 0, cut list matches `PartGeometry.members` | H |
+| 1 | **Diameters on long views between extension lines, not leaders.** On a turned part's longitudinal view a diameter is dimensioned across the outline. | `drawing/annotate.py` (`Builder.turned`), `drawing/layout.py` (`_draw_linear`) | The pump hub sheet loses that minor finding; no other sheet gains one | GFI |
+| 2 | **LAY-04 leader crossings: try mirrored leader angles first.** The callout search tries the mirror image of a crossing leader before moving the text. | `drawing/layout.py` (`Layout.callout`) | LAY-04 count goes down on at least four sheets and up on none | GFI |
+| 3 | **Section and view letters never reuse a datum letter, from one helper.** Today the rule (no datum letters, no I, O, Q per Y14.3) is inline. | `drawing/draft.py` (section letters, about lines 697-705) | One helper used for every section and view letter; unit test with datums A, B, C, D and two sections | GFI |
+| 4 | **Linter INS-07/09/10 read the `Measure` from `plan.json`**, instead of a regex over the description | `drawing_lint/rules.py` | Same findings as today on every fixture in `tests/fixtures/drawing_lint/` and on the eight hero sheets | M |
+| 5 | **Shared visibility module**: one place that answers "visible circle at this axis", "hidden rings" and "entry face" | new `drawing/visibility.py`; callers `annotate.hole_visible`, `views.find_circle`, `draft._hide_back_blind` | The duplicated logic is removed; CMP-03 = 0 on all sheets; unit tests for front and back blind holes and coaxial counterbores | M |
+| 6 | **Dimension-graph closure.** A chain that forms a cycle gets exactly one reference link, so no feature is over- or under-dimensioned. | `drawing/dimmap.py` | CMP-01 and CMP-02 invariant tests: a closed chain, an open chain and a cycle | M |
+| 7 | **Serialisable view projections**, so layout tests run without OCCT | `drawing/views.py` (`View`), new `tests/fixtures/views/` | Layout tests run in under 10 s with no build123d import; the fixtures are regenerated by a script | M |
+| 8 | **Turned template.** Longitudinal view, section for internal features, removed sections for keyseats and flats, details for grooves, lengths from the datum end face. | new `drawing/templates/turned.py` | Spindle shaft and pump hub pass the gate on v2; golden IR stable across two runs | M |
+| 9 | **Prismatic template.** View choice, a section through the most bores, the ordinate origin on a visible datum face, pockets profile-to-model with reference sizes. | new `drawing/templates/prismatic.py`, `drawing/section.py` (`plan_section`) | Robot elbow bracket, heatsink block and quad motor mount lint-clean | H |
+| 10 | **Casting template.** As-cast dimensions with an ISO 8062 tolerance note, kept apart from machined dimensions. | new `drawing/templates/casting.py`, `inspection/plan.py` | Gearbox housing lints 0/0/at most 2 | H |
+| 11 | **Sheet metal.** Flat pattern view, bend table, OUTSIDE dimensions, PEM hardware table. The unfold is new geometry code. | new `drawing/templates/sheet.py`, geometry `flat_pattern` | Sheet enclosure passes the gate; new rules SHM-01 to SHM-03 with fixtures; the flat length matches a K-factor unfold within 0.1 mm on testbench sheet parts | H |
+| 12 | **Weldment.** Item balloons and a cut list, hatch per member, one AWS A2.4 symbol and one plan row per joint, MACHINE AFTER WELDING where it applies. | new `drawing/templates/weldment.py`, `drawing/weld.py`, `model.Member` | Welded bracket passes the gate; new rules WLD-01 to WLD-04 with fixtures; the cut list matches `PartGeometry.members` | H |
+| 13 | **Global joint placement.** Simulated annealing or large-neighbourhood search over every dimension's candidates, with the linter as the cost and the top-K checked with `lint_text`. OR-Tools CP-SAT is allowed; shapely is not. | new `drawing/place.py` | Scoreboard no worse than v1 on all eight sheets and better on at least three; deterministic (same seed, same sheet) | H |
+| 14 | **Inch mode on the sheet** (exports already support inches through `exports/units.py`) | `drawing/fmt.py`, `PartGeometry.units` | Inch golden for one part; that sheet lints with the same counts as its mm sheet | M |
+| 15 | **Close the visual-only linter gaps**: a feature control frame with no leader, an arrow ending inside material, weldment members hatched as one | `drawing_lint/rules.py` | One fixture per rule that fails without the rule and passes on the published sheets; `drawing-checklist.md` rows move from [V] to [L] | M |
+| 16 | **Every past visual finding as a lint fixture.** Review rounds 2-22 in `docs/reviews/` list findings made by eye. | `tests/fixtures/drawing_lint/`, `tests/test_drawing_lint.py` | One fixture per finding; each fixture fails before its rule exists, or is listed as still visual-only | GFI |
+| - | **Retire v1**, once v2 covers every family | the code listed under [Keep, adapt, replace](#keep-adapt-replace) | v1 code deleted; all eight sheets no worse; golden IR unchanged | M |
 
-When v2 covers all four families, a further item, **retire v1**, deletes the replaced code
-listed under [Keep, adapt, replace](#keep-adapt-replace).
+### Being built in the 48 hours
+
+These items are being worked on now. Any that has not landed by the handoff joins the list above
+as a community item, with the acceptance shown here.
+
+| Item | Entry files | Accepted when | Diff. | State |
+|---|---|---|---|---|
+| CI drawing matrix, scoreboard and review packet with a balloon audit table | `.github/workflows/drawings.yml`, `scripts/review_drawings.py`, `scripts/scoreboard.py` | Every hero sheet linted per PR; a published sheet that regresses fails the run | M | **[TBC H40]** |
+| Golden IR for the published sheets | `tests/golden/drawing/`, `drawing/ir.py` | Removing one dimension from a published part's plan fails the golden test | GFI | **[TBC H40]** |
+| `Measure` on every characteristic | `model.py`, `inspection/plan.py` | Every row on the eight hero parts carries a Measure; v1 sheets byte-identical | M | **[TBC H40]** |
+| IR invariants | `drawing/invariants.py` | One passing and one failing test per invariant; failures show as "not ready" reasons | M | **[TBC H40]** |
+| `bind_by_measure` replaces value matching | `drawing/dimmap.py`, `drawing/annotate.py` | One inspected dimension per Measure key, never a value match; INS-09 and INS-10 0 on spindle and robot | H | **[TBC H40]** |
+| Sheet and scale chooser (P5), linter in the loop | `drawing/choose.py`, `drawing/draft.py` | Fit is hard; LAY-07 and LAY-08 0; no sheet changes size for a layout-fixable finding | M | **[TBC H40]** |
+| One datum source (`plan.datums`) | `drawing/gdt.py` | TOL-15 0; no datum letter on a sheet that is absent from the plan | M | **[TBC H40]** |
+| Unidirectional ordinate text | `drawing/layout.py` | CON-09 0 on every hero sheet | GFI | **[TBC H40]** |
+| Enclosure 32 SQ BASIC, gearbox 45°, quad section and perpendicularity, welded hatch | per-sheet fixes | That sheet's finding gone, no other sheet worse | M | **[TBC H40]** |
 
 ## Rules
 
