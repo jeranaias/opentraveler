@@ -617,8 +617,9 @@ class Layout:
         def in_strip(box) -> bool:
             # beside the view, where the linear dimensions drawn after this run their
             # extension lines: only the corners past the view are clear of them
-            over_x = box[0] < vr[2] + 1.0 and box[2] > vr[0] - 1.0
-            over_y = box[1] < vr[3] + 1.0 and box[3] > vr[1] - 1.0
+            m = 5.0  # the leader's start and a gap clear of the outermost extension line
+            over_x = box[0] < vr[2] + m and box[2] > vr[0] - m
+            over_y = box[1] < vr[3] + m and box[3] > vr[1] - m
             return over_x or over_y
 
         for corner in (True, False):
