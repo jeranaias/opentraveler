@@ -441,7 +441,7 @@ class Gdt:
                     fids = set(c.feature_ids or ([c.feature_id] if c.feature_id else []))
                     own = self._feature_callout(fids) if fids else None
                     if own is not None and own.lines:
-                        name = re.sub(r"\s*\([^()]*\)", "", own.text_lines()[0]).strip()
+                        name = re.sub(r"\s*\((?=[^()]*[+±/])[^()]*\)", "", own.text_lines()[0]).strip()
                         review[c.id] = f"{name}: OUTLINE TOLERANCE TO THE MODEL AND DATUMS ARE A DRAFT, " \
                                        "ENGINEER TO CONFIRM"
                         self.reasons.append(f"{c.id} '{c.description}': the plan flags it ({_flagged(c)[0]}); "
@@ -634,6 +634,13 @@ class Gdt:
                         a.notes.append("datum-tip")
                         self.b.add(a)
                         done = True
+            elif d.kind == "plane" and ft is not None and ft.kind == FeatureKind.slot and \
+                    self._feature_callout({ft.id}) is not None:
+                # a centre plane (a keyway's): the symbol goes on the width callout of the
+                # feature it is the centre plane of (Y14.5 3.3.2, a feature of size)
+                a = self._feature_callout({ft.id})
+                a.lines += [[SPACER], [box]]
+                done = True
             elif d.kind == "plane" and d.direction is not None and d.origin is not None:
                 hit = self._plane_point(_vec(d.direction), _vec(d.origin))
                 fr = self._face_frame(hit)
@@ -679,7 +686,7 @@ class Gdt:
             done = 0
             plan_planes = {d.letter for d in self.datums if d.source != "draft" and d.kind == "plane"
                            and d.origin is not None and d.direction is not None}
-            if "face" in what and letters and set(letters) <= plan_planes:
+            if ("face" in what or "plane" in what) and letters and set(letters) <= plan_planes:
                 # the plan found the named face (a flange face, an end face): its symbol goes
                 # on that face, never on whichever face is on top of the view
                 self.from_print |= set(letters)
