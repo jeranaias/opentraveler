@@ -55,4 +55,31 @@ def test_robot_pocket_profiles_read_from_datum_d(tmp_path: Path):
     plan = _plan("robot_elbow_bracket", tmp_path)
     prof = [c for c in plan.characteristics if c.kind == "profile" and "outline profile" in c.description]
     assert prof and all(c.measure.from_ref == "D" for c in prof)
+    assert all(c.datum_refs[:2] == ["A", "D"] for c in prof)  # as the pilot pattern C007 reads it
     assert any(n.startswith("PROFILE PER MODEL") and "datums A and D" in n for n in plan.notes)
+
+
+@pytest.mark.parametrize("name,dia", [("pump_hub", 120.0), ("spindle_shaft", 45.0)])
+def test_one_row_per_surface(name, dia, tmp_path: Path):
+    """The overall diameter is the largest turned diameter's own row, never a second one."""
+    plan = _plan(name, tmp_path)
+    rows = [c for c in plan.characteristics if c.measure and c.measure.what == "diameter"
+            and abs(c.nominal - dia) < 0.005]
+    assert len(rows) == 1 and rows[0].feature_id, [c.description for c in rows]
+
+
+def test_groove_od_is_derived(tmp_path: Path):
+    """The face groove is its ID, width and depth; the OD (ID + 2 x width) gets no row."""
+    plan = _plan("pump_hub", tmp_path)
+    assert not any("groove outer dia" in c.description for c in plan.characteristics)
+    assert any("groove inner dia" in c.description for c in plan.characteristics)
+
+
+def test_runout_row_per_journal(tmp_path: Path):
+    """One runout frame on each journal, one row per frame, each on its journal."""
+    plan = _plan("spindle_shaft", tmp_path)
+    run = [c for c in plan.characteristics if "runout" in c.description.lower() and "journal" in c.description.lower()]
+    assert len(run) == 2
+    ab = sorted(d.feature_id for d in plan.datums if d.letter in ("A", "B"))
+    assert sorted(f for c in run for f in c.feature_ids) == ab
+    assert all(not any("pick the feature" in r for r in c.confidence.reasons) for c in run)

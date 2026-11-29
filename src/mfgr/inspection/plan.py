@@ -168,8 +168,11 @@ def _size_drafts(f: Feature, geo: PartGeometry) -> list[_Draft]:
         # face groove: checked by its diameters, width and depth (no length: it is a ring)
         d.append(_Draft(f, "inside_size", "groove width", _p(f, "width"), primary=True))
         d.append(_Draft(f, "depth", "groove depth", _p(f, "depth")))
-        d.append(_Draft(f, "hole_diameter", "groove outer dia", _p(f, "outer_diameter")))
-        d.append(_Draft(f, "outside_diameter", "groove inner dia", _p(f, "inner_diameter")))
+        od, idia, w = _p(f, "outer_diameter"), _p(f, "inner_diameter"), _p(f, "width")
+        if not (od and idia and w and abs(idia + 2 * w - od) < SAME_MM):
+            # the OD of a groove whose ID and width are rows is fixed by them: no row of its own
+            d.append(_Draft(f, "hole_diameter", "groove outer dia", od))
+        d.append(_Draft(f, "outside_diameter", "groove inner dia", idia))
     elif k == K.slot and _p(f, "keyway"):
         d.append(_Draft(f, "inside_size", "keyway width", _p(f, "width"), primary=True))
         if _p(f, "internal") and _p(f, "bore_diameter") and _p(f, "depth"):
@@ -1867,6 +1870,11 @@ def _outline_profile(fs: list[Feature], name: str, drf: _DRF) -> list[_Draft]:
             and ai is not None and abs(abs(_xyz(d.direction)[ai]) - 1.0) < 1e-6]
     named = [x for x in drf.profile_from if x in axes]
     hint = {"from_ref": (named or axes)[0]} if refs and (named or axes) else {}
+    if hint and hint["from_ref"] != refs[0]:
+        # the datum the basics run from is the frame's secondary (|A|D|B|, as the pilot
+        # pattern on the same seat reads): the origin of the true profile is on it
+        refs = [refs[0], hint["from_ref"]] + [x for x in refs[1:] if x != hint["from_ref"]]
+        frame = f" | {' | '.join(refs)}"
     d = _Draft(f0, "profile", f"{name} outline profile {zone:g}{frame} (to the model)", 0.0,
                default_kind="zone", feature_ids=[f.id for f in fs], datum_refs=refs, ref_size=dist,
                count=len(fs) if len(fs) > 1 else None, measure=hint,
@@ -2171,6 +2179,53 @@ def _close_chains(drafts: list[_Draft], geo: PartGeometry, drf: _DRF, part: Part
     return [d for d in drafts if d is not drop]
 
 
+def _one_row_per_surface(drafts: list[_Draft]) -> list[_Draft]:
+    """One row per (surface, quantity): the overall diameter of a turned part is the
+    largest turned diameter's own size. The feature's row stays (it names the surface);
+    a print requirement on the overall moves to it."""
+    out = list(drafts)
+    for ov in [d for d in drafts if d.feature is None and d.description.startswith("Overall dia")]:
+        same = next((d for d in drafts if d.feature is not None and d.feature.kind == K.turned_diameter
+                     and d.char_type == "outside_diameter" and d.nominal is not None and ov.nominal is not None
+                     and abs(d.nominal - ov.nominal) < SAME_MM), None)
+        if same is None:
+            continue
+        if ov.requirement and not same.requirement:
+            same.tol, same.requirement, same.critical = ov.tol, ov.requirement, ov.critical
+            same.reasons = list(dict.fromkeys(same.reasons + ov.reasons))
+        elif ov.requirement:
+            continue  # two print values on one surface: both kept, the drawing reports it
+        out.remove(ov)
+    return out
+
+
+_COMMON = re.compile(r"\b([A-Z])-([A-Z])\b")
+
+
+def _runout_per_journal(drafts: list[_Draft], drf: _DRF) -> list[_Draft]:
+    """A runout to the common journal axis A-B is one frame on each journal: one row per
+    frame, each on its journal (feature_ids), so every frame on the sheet has a balloon."""
+    out: list[_Draft] = []
+    for d in drafts:
+        m = _COMMON.search(d.description)
+        if (d.feature is not None or "runout" not in d.description.lower() or "journal" not in d.description.lower()
+                or m is None):
+            out.append(d)
+            continue
+        fids = [drf.feature_of.get(m.group(1)), drf.feature_of.get(m.group(2))]
+        if not all(fids) or fids[0] == fids[1]:
+            out.append(d)
+            continue
+        for fid, which in zip(fids, ("front", "rear")):
+            out.append(_Draft(None, d.char_type, f"{d.description} on the {which} journal {fid}", d.nominal,
+                              unit=d.unit, tol=d.tol, default_kind=d.default_kind, feature_ids=[fid],
+                              # the feature is now named: the journal its datum letter is on
+                              reasons=[r for r in d.reasons if "pick the feature" not in r],
+                              requirement=d.requirement, critical=d.critical,
+                              measure=dict(d.measure)))
+    return out
+
+
 def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
                engineer_tolerances: list[dict] | None = None) -> InspectionPlan:
     """Draft the inspection plan. Also writes each characteristic id onto the routing
@@ -2198,6 +2253,8 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
     drafts += _note_orientations(part, drafts, drf)
     drafts = _weld_joints(drafts)
     drafts = _close_chains(drafts, geo, drf, part)
+    drafts = _one_row_per_surface(drafts)
+    drafts = _runout_per_journal(drafts, drf)
 
     chars: list[Characteristic] = []
     n_general = n_aql = 0

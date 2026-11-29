@@ -9,6 +9,7 @@ I5 frames cite datums the plan has, and inside a frame none is a draft
 I6 at most 2 decimals on any printed value
 I7 no inspected row on a dimension that closes a chain (that link is reference)
 I8 a feature with a true position row has no +/- location rows
+I9 one row per (surface, quantity)
 """
 
 from __future__ import annotations
@@ -156,4 +157,24 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None) -> list[str
         if hit:
             out.append(f"I8: {c.id} locates {', '.join(hit)} with +/- limits, which "
                        f"{positioned[hit[0]]} already positions: located twice")
+
+    # I9: one row per (surface, quantity): no two size rows on the same features and value,
+    # and no part-level diameter that is a turned diameter's own row
+    seen: dict = {}
+    for c in rows.values():
+        m = getattr(c, "measure", None)
+        if m is None or m.quantity != "size" or not m.what:
+            continue
+        key = (frozenset(_fids(c)), m.what, round(c.nominal, 3))
+        if key in seen:
+            out.append(f"I9: {seen[key]} and {c.id} are two rows on one surface ({m.what} {c.nominal:g})")
+        seen.setdefault(key, c.id)
+    for c in rows.values():
+        m = getattr(c, "measure", None)
+        if m is None or _fids(c) or m.what != "diameter":
+            continue
+        twin = next((x.id for x in rows.values() if x is not c and x.kind == "outside_diameter" and _fids(x)
+                     and abs(x.nominal - c.nominal) < 0.005), None)
+        if twin:
+            out.append(f"I9: {c.id} (overall dia {c.nominal:g}) and {twin} are two rows on one surface")
     return out
