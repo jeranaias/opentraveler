@@ -193,3 +193,17 @@ def test_heatsink_one_pitch_row(tmp_path: Path):
     assert len(six) == 1, [c.description for c in six]
     assert six[0].plus == six[0].minus == pytest.approx(0.05) and six[0].requirement == "Fin pitch"
     assert len(six[0].feature_ids) == 13
+
+
+def test_quad_motor_rings_and_overhang(tmp_path: Path):
+    """Round 28: the 4X 3.2 motor holes are two circles (2X on PCD 16, 2X on PCD 19): one
+    size row per circle, so each callout balloons its own size. The motor plate's
+    overhang beyond the clamp block (overall 57.5 less body 28) gets no width row of its
+    own: it ended on the root fillet's tangent line (26.5), which cannot be measured."""
+    plan = _plan("quad_motor_mount", tmp_path)
+    dia = [c for c in plan.characteristics if c.kind == "hole_diameter" and abs(c.nominal - 3.2) < 1e-6]
+    assert sorted(c.count for c in dia) == [2, 2], [c.description for c in dia]
+    pcds = [set(c.feature_ids) for c in plan.characteristics if "centre distance" in c.description]
+    assert sorted(map(sorted, pcds)) == sorted(sorted(c.feature_ids) for c in dia)
+    assert not any("step width" in c.description for c in plan.characteristics)
+    assert not any(abs(c.nominal - 26.5) < 1e-6 for c in plan.characteristics)
