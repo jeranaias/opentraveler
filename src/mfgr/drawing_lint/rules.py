@@ -1874,6 +1874,43 @@ def rule_lay11_pictorial_scale(ctx: Ctx) -> list[Violation]:
     return out
 
 
+_DIM_VALUE = re.compile(r"[Ø⌀R]?\s*\d+(?:\.\d+)?\s*°?(?:\s*(?:±|\+|-|[A-Za-z]\d).*)?")
+
+
+def rule_ins09_unbound_dimension(ctx: Ctx) -> list[Violation]:
+    """INS-09: every dimension printed as a requirement is an inspection characteristic. A
+    value that is not reference '(x)', not basic (boxed) and not an ordinate origin, yet carries
+    no balloon, is held to the general tolerance and checked by nobody. Make it reference or
+    basic if the model or a profile controls it, or give it a plan row and a balloon."""
+    if ctx.drawing is None:
+        return []
+    dims = ctx.drawing.get("dimensions") or []
+    bound = {str(d.get("text") or "").strip() for d in dims if d.get("characteristic_id")}
+    loose: list[str] = []
+    for d in dims:
+        t = str(d.get("text") or "").strip()
+        if d.get("characteristic_id") or d.get("balloon") is not None or not t:
+            continue
+        if t.startswith("(") or t == "0" or "│" in t or "√" in t or not _DIM_VALUE.fullmatch(t):
+            continue
+        loose.append(t)
+    # an angle dimension the drawing record does not list (it is drawn as an arc, not an ordinate)
+    for t in ctx.texts("sheet"):
+        s = t.s.strip()
+        if t.in_balloon or not re.fullmatch(r"\d+(?:\.\d+)?\s*°", s) or s in bound:
+            continue
+        if _boxed(t, ctx.sheet.segs):
+            continue
+        loose.append(s)
+    loose = list(dict.fromkeys(loose))
+    if not loose:
+        return []
+    return [Violation("INS-09", Severity.major,
+                      f"{len(loose)} dimension(s) printed with no characteristic or balloon ({', '.join(loose)}): "
+                      "each is a requirement no one inspects; make it reference (x) or basic if the model or a "
+                      "profile controls it, else give it a plan row and a balloon")]
+
+
 ALL_RULES = [
     rule_tol01, rule_tol03_general, rule_tol04_datums, rule_tol06_finish,
     rule_cmp03_hidden, rule_cmp04_decimals, rule_cmp07_operation, rule_tol08_gdt_notes, rule_con08_callouts,
@@ -1889,5 +1926,5 @@ ALL_RULES = [
     rule_tol10_basic_boxed,
     rule_tol11_basic_and_tolerance,
     rule_tol12_draft_datums, rule_tol13_common_datum_split, rule_ins08_dimension_by_note, rule_tol14_basic_angle,
-    rule_tol15_cited_datums_identified, rule_lay11_pictorial_scale,
+    rule_tol15_cited_datums_identified, rule_lay11_pictorial_scale, rule_ins09_unbound_dimension,
 ]

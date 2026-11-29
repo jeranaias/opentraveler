@@ -921,3 +921,24 @@ def test_thumbnail_pictorial_in_free_space_is_minor(tmp_path, label, small):
     assert any(v.pictorial for v in sm.views)
     found = run(sh, tmp_path)
     assert ("LAY-11" in rules(found, "minor")) is small
+
+
+def test_dimension_with_no_characteristic_is_major(tmp_path):
+    # robot round 22: pocket ordinates 94.25 / 113.5 and a 45 deg clocking angle printed, never inspected
+    rows = [_row("C001", "Overall size X 218.00", 218.0, 0.4, 0.4)]
+    dims = [{"characteristic_id": "C001", "text": "218", "view": "top", "balloon": 7},
+            {"characteristic_id": None, "text": "94.25", "view": "top", "balloon": None},
+            {"characteristic_id": None, "text": "113.5", "view": "top", "balloon": None},
+            {"characteristic_id": None, "text": "(82.6)", "view": "top", "balloon": None},
+            {"characteristic_id": None, "text": "0", "view": "top", "balloon": None},
+            {"characteristic_id": None, "text": "│ B │", "view": "top", "balloon": None}]
+    sh = Sheet().plate().text(320, 80, "45°")
+    hits = [v for v in run(sh, tmp_path, plan={"characteristics": rows}, drawing={"dimensions": dims})
+            if v.rule == "INS-09"]
+    assert len(hits) == 1 and hits[0].severity.value == "major"
+    assert all(s in hits[0].message for s in ("94.25", "113.5", "45°"))
+    assert "82.6" not in hits[0].message
+    clean = [dims[0], dims[3], dims[4], dims[5]]
+    boxed = _basic(Sheet().plate(), 320, 80, "45°")
+    found = run(boxed, tmp_path, plan={"characteristics": rows}, drawing={"dimensions": clean})
+    assert "INS-09" not in rules(found)
