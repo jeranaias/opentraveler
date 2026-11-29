@@ -544,10 +544,9 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     # callouts: a callout that finds no room goes first on the next try, since an
     # earlier leader may have taken the only way out of the view
     order = [a for a in b.anns if a.kind == "callout" and a.view in names]
-    if order_v2:  # a check: rows are placed with their balloons, nothing moves afterwards
-        at.problems += [f"balloon of {aid} crossed by a later line" for aid in lay.crossed_balloons()]
-    else:
-        lay.fix_crossed_balloons()  # dimension balloons settled before any leader is routed round them
+    # dimension balloons settled before any leader is routed round them (MFGR_DRAWING_V2=order:
+    # every row and angle is down by now, so this is their one placement against the full grid)
+    lay.fix_crossed_balloons()
     snap = lay.snapshot()
     best_try = None
     # (and one whose leader had to cross other lines goes first too, so it gets the
@@ -575,10 +574,8 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
         lay.restore(snap)
         for a in best_try[1]:
             lay.callout(views[a.view], a)
-    if order_v2:
-        crossed = set(lay.crossed_balloons())
-        at.problems += [f"balloon of {aid} crossed by a leader" for aid in sorted(crossed)
-                        if f"balloon of {aid} crossed by a later line" not in at.problems]
+    if order_v2:  # a check: callouts route round the settled balloons, nothing moves afterwards
+        at.problems += [f"balloon of {aid} crossed by a leader" for aid in sorted(set(lay.crossed_balloons()))]
     else:
         lay.fix_crossed_balloons()
     at.strained = [" ".join(a.text_lines())[:40] + " <- " + lay.strain_why.get(a.id, "") for a in b.anns if a.id in set(lay.relaxed)]
