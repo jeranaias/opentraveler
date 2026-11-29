@@ -940,6 +940,24 @@ def _on_frame(s: Seg, frame: Rect) -> bool:
         (abs(s.y1 - s.y2) < 0.05 and min(abs(s.y1 - y0), abs(s.y1 - y1)) < 0.5)
 
 
+def _lattice_coincidence(C: Circ, hs: list[Circ], grp: list[Circ], R: float) -> bool:
+    """True when 'holes on a circle about C' is a few members of a grid or hex field that
+    happen to sit at one distance from an unrelated hole. Both must hold: the holes bunch in
+    one narrow arc (a bolt circle goes round its centre), and each has a same-size neighbour
+    far closer than the radius, in a field several times larger than the set."""
+    ang = sorted(math.degrees(math.atan2(h.cy - C.cy, h.cx - C.cx)) % 360 for h in hs)
+    gaps = [b - a for a, b in zip(ang, ang[1:])] + [360 - ang[-1] + ang[0]]
+    if max(gaps) <= 240:
+        return False
+    if len(grp) < 3 * len(hs):
+        return False
+    for h in hs:
+        nn = min((math.hypot(h.cx - o.cx, h.cy - o.cy) for o in grp if o is not h), default=math.inf)
+        if nn > 0.25 * R:
+            return False
+    return True
+
+
 def rule_con07_pcd(ctx: Ctx) -> list[Violation]:
     """CON-07: holes on a common circle need a bolt-circle callout."""
     sm = ctx.sheet
@@ -977,6 +995,8 @@ def rule_con07_pcd(ctx: Ctx) -> list[Violation]:
                     ys = {round(h.cy, 1) for h in hs}
                     if len(xs) <= 2 and len(ys) <= 2:
                         continue  # a rectangular pattern, dimensioned by its sides
+                    if _lattice_coincidence(C, hs, grp, R):
+                        continue
                     scale = sm.scale or 1.0
                     pcd = 2 * R / scale
                     ok = False

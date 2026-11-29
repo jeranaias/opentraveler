@@ -259,6 +259,31 @@ def test_bolt_circle_needs_pcd_callout(tmp_path):
     assert ("CON-07", "minor") in {(v.rule, v.severity.value) for v in no_line}
 
 
+def _hex_field_with_pem(dx: float = 100.0) -> Sheet:
+    """The enclosure's 37X Ø4 hex field (5.5 pitch, columns vertical) centred at (60, 150)
+    and a Ø4.22 PEM hole at (10, 127), shifted dx right: the PEM hole is 65.95 from exactly
+    three field holes."""
+    sh = Sheet().plate(40, 40, 300, 220)
+    for q in range(-3, 4):
+        for r in range(-3, 4):
+            if max(abs(q), abs(r), abs(q + r)) > 3:
+                continue
+            x, y = 5.5 * (r * math.sqrt(3) / 2), 5.5 * (q + r / 2)
+            sh.circle(round(60 + dx + x, 4), round(150 + y, 4), 2.0)
+    sh.circle(10 + dx, 127, 2.11)
+    sh.text(200, 180, "37X Ø4 THRU STAGGERED 60° ON 5.5 PITCH")
+    return sh
+
+
+def test_holes_of_a_hex_field_are_not_a_bolt_circle(tmp_path):
+    # enclosure (drawing/integ1 f8628e9): three field holes 65.95 from a PEM hole read as a Ø131.9 PCD
+    found = run(_hex_field_with_pem(), tmp_path)
+    assert "CON-07" not in rules(found), [str(v) for v in found if v.rule == "CON-07"]
+    # a real bolt circle with no callout still fails, field or no field
+    sh = _flange(None)
+    assert any(v.rule == "CON-07" and v.severity.value == "major" for v in run(sh, tmp_path))
+
+
 def test_bolt_circle_at_half_scale(tmp_path):
     # drawn at 1:2 the same circles stand for a Ø190 bolt circle with Ø22 holes
     bad = run(_flange("6X Ø11 THRU EQ SP ON Ø95 PCD", scale="1:2"), tmp_path)
