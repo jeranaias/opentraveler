@@ -1,6 +1,6 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "drawing matrix run 46258169628 on d149f05 (drawing/fix-gusset on integ1)",
+ "source": "drawing matrix run 46258352356 on 6650cef (drawing/fix-quad on integ1; gusset fix leaves lint unchanged)",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
@@ -37,9 +37,9 @@
    "counts": {
     "critical": 0,
     "major": 1,
-    "minor": 2
+    "minor": 1
    },
-   "score": 102,
+   "score": 101,
    "pass": false
   },
   "robot_elbow_bracket": {
