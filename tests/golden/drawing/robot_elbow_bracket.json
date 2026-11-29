@@ -177,19 +177,19 @@
    "characteristic": "C008",
    "balloon": 19,
    "view": "top",
-   "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0   │ D │"
+   "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0"
   },
   {
    "characteristic": "C009",
    "balloon": 20,
    "view": "top",
-   "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0   │ D │"
+   "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0"
   },
   {
    "characteristic": "C010",
    "balloon": 21,
    "view": "top",
-   "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0   │ D │"
+   "text": "Ø38 THRU ⌴ Ø47 H7 (+0.025/0) ↧15 +0.05/0"
   },
   {
    "characteristic": "C011",
@@ -382,6 +382,12 @@
    "balloon": null,
    "view": "top",
    "text": "94.25"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "top",
+   "text": "│ D │"
   }
  ]
 }
