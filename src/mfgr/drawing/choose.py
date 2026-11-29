@@ -19,7 +19,7 @@ TOP_N = 4  # candidates linted
 MAX_RENDERS = 14  # renders spent looking for them
 
 
-DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose"})  # sheet-lane parts on by default
+DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose", "order"})  # sheet-lane parts on by default
 
 
 def v2(flag: str) -> bool:
