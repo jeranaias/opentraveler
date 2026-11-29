@@ -1,16 +1,16 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "drawing run 46264848571 (PR 52, round-26 plan rows)",
+ "source": "drawing matrix run 46266792582 on drawing/probe-quad (#57: quad 1, LAY-12 and the single 7); welded_bracket from #52 run 46264848571 (lug rows printed as notes until SHEET places them)",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
    "counts": {
-    "critical": 0,
-    "major": 0,
+    "critical": 1,
+    "major": 3,
     "minor": 1
    },
-   "score": 1,
-   "pass": true
+   "score": 1301,
+   "pass": false
   },
   "heatsink_block": {
    "part": "OT-1006",
@@ -36,11 +36,11 @@
    "part": "OT-1003",
    "counts": {
     "critical": 0,
-    "major": 1,
+    "major": 0,
     "minor": 1
    },
-   "score": 101,
-   "pass": false
+   "score": 1,
+   "pass": true
   },
   "robot_elbow_bracket": {
    "part": "OT-1001",

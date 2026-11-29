@@ -12,6 +12,7 @@ A symbol shared by several joints carries "nX" in its tail (MFGR_DRAWING_V2=-wel
 
 from __future__ import annotations
 
+from collections import Counter
 import math
 import re
 
@@ -53,6 +54,11 @@ def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
         items.append({"c": c, "v": v, "pt": (x, y), "size": size, "len": float(f.params.get("length") or 0.0),
                       "joint": joint})
     placed = []
+    # AWS A2.4: the symbol carries the bare size; the limits most rows share go in one
+    # note ("FILLET WELD SIZES +1/0 UNLESS OTHERWISE SPECIFIED."), any other row's stay
+    # with its size as the exception the note allows
+    lims = Counter((float(it["c"].plus), float(it["c"].minus)) for it in items if it["c"].plus or it["c"].minus)
+    general = min(lims, key=lambda l: (-lims[l], l)) if lims else None
     used: set[int] = set()
     for i, it in enumerate(items):
         if i in used:
@@ -87,7 +93,7 @@ def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
         size, length = it["size"], it["len"]
         c0 = it["c"]
         sz = num(size)
-        if c0.plus or c0.minus:  # the leg's limits read with the leg size itself
+        if (c0.plus or c0.minus) and (float(c0.plus), float(c0.minus)) != general:
             sz += f" +{num(c0.plus)}/" + (f"-{num(c0.minus)}" if c0.minus else "0")
         # the text line is the symbol's width: size, the triangle's room, length
         a = Ann(b.nid("W"), "callout", it["v"].name, [[f"{sz}      {num(length)}"]], target=it["pt"],
@@ -102,6 +108,10 @@ def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
         a.extra_chars = [items[j]["c"] for j in group]
         b.add(a)
         placed += a.extra_chars
+    if general is not None:
+        plus, minus = general
+        lim = f"+{num(plus)}/" + (f"-{num(minus)}" if minus else "0")
+        b.add(Ann(b.nid("N"), "note", None, [[f"FILLET WELD SIZES {lim} UNLESS OTHERWISE SPECIFIED."]]))
     return placed
 
 

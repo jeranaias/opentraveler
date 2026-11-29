@@ -45,6 +45,23 @@ def engineer_dims(b: Builder, chars: list, names: list[str]) -> list:
         # pitch of a two-feature pattern (no pattern callout carries it)
         a = _from_min_face(b, c, names)
         if a is not None:
+            k = 0 if a.orient == "h" else 1
+            span = sorted((round(a.p1[k], 3), round(a.p2[k], 3)))
+
+            def on_span(o) -> bool:
+                return (o.kind == "linear" and o.view == a.view and o.orient == a.orient and len(o.values()) == 1
+                        and abs(o.values()[0].nominal - c.nominal) < TOL
+                        and sorted((round(o.p1[k], 3), round(o.p2[k], 3))) == span)
+
+            same = next((o for o in b.anns if on_span(o) and o.values()[0].chars), None)
+            if same is not None:
+                # coaxial features located alike (a counterbore and the hole it clears, both
+                # 'X 7 from datum C'): one dimension carries both rows (balloons 9-10)
+                same.values()[0].chars.append(c)
+                placed.append(c)
+                continue
+            # a reference the builder drew over the same span repeats the row's value
+            b.anns[:] = [o for o in b.anns if not (on_span(o) and not o.values()[0].chars)]
             b.add(a)
             placed.append(c)
             continue

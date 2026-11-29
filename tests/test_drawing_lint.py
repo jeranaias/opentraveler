@@ -187,6 +187,24 @@ def test_critical_fit_tolerance(tmp_path, texts, ok):
         assert crit[0].severity.value == "critical"
 
 
+def test_weld_size_limits_in_a_note(tmp_path):
+    # welded bracket C024: z5 fillet +1/0. AWS A2.4 puts the size in the symbol and the limits in
+    # a note; the symbol's bare '5' plus a note stating the limits satisfies TOL-01
+    meta = {"part_number": "OT-9001", "revision": "A", "tolerances": [
+        {"feature": "fillet weld z5 (a3.5) x 38 long both sides", "nominal": 5.0, "plus": 1.0, "minus": 0.0}]}
+
+    def sheet(note):
+        sh = Sheet().plate().text(300, 80, "5").text(312, 80, "38")
+        return sh.text(20, 259, note, 3.5) if note else sh
+
+    assert "TOL-01" not in rules(run(sheet("4. FILLET WELD SIZES +1/0 UNLESS OTHERWISE SPECIFIED."), tmp_path, meta=meta))
+    for bad in (None,                                          # no limits anywhere
+                "4. FILLET WELD SIZES +2/0 UNLESS OTHERWISE SPECIFIED.",   # other limits
+                "4. ALL DIMENSIONS +1/0."):                    # not about weld size
+        found = run(sheet(bad), tmp_path, meta=meta)
+        assert any(v.rule == "TOL-01" and "without its tolerance" in v.message for v in found), bad
+
+
 def test_tolerance_missing_entirely(tmp_path):
     found = run(_bore_sheet(), tmp_path, meta=META_HUB)
     assert any(v.rule == "TOL-01" and "not dimensioned anywhere" in v.message for v in found)
@@ -314,6 +332,39 @@ def test_toleranced_row_ballooned_on_a_reference_dimension_is_major(tmp_path):
     hits = [v for v in run(Sheet().plate(), tmp_path, plan={"characteristics": rows}, drawing={"dimensions": dims})
             if v.rule == "INS-11"]
     assert len(hits) == 1 and "balloon 9" in hits[0].message
+
+
+def test_fill_ceiling_is_eighty_percent(tmp_path):
+    # quad at A3 2:1 measured 77% and reads clear at full size (round 27): the ceiling is 80%
+    from mfgr.drawing_lint.rules import Config
+    assert Config().fill_max == 0.80
+    msgs = [v.message for v in run(Sheet().plate(12, 12, 405, 220), tmp_path) if v.rule == "LAY-07"]
+    assert any("above 80%" in m for m in msgs), msgs
+    mid = Sheet().plate(15, 15, 380, 195)
+    fill = [v for v in run(mid, tmp_path, config=Config(fill_max=0.70)) if v.rule == "LAY-07"]
+    assert fill and "above 70%" in fill[0].message  # between 70 and 80: crowded only under a lower ceiling
+    assert "LAY-07" not in rules(run(mid, tmp_path))
+
+
+def test_thread_that_lost_its_designation_is_critical(tmp_path):
+    # gearbox (integ1 ce45ba9): the 6X M6 around the output bore printed as '6X Ø5 ↧11 (Ø5) ↧14'
+    bad = {"dimensions": [{"text": "6X Ø5 ↧11 (Ø5) ↧14 EQ SP ON │ Ø86 │ PCD", "view": "bottom", "balloon": 30}]}
+    found = [v for v in run(Sheet().plate(), tmp_path, drawing=bad) if v.rule == "CMP-07"]
+    assert len(found) == 1 and found[0].severity.value == "critical"
+    good = {"dimensions": [{"text": "4X M6X1-6H ↧11 (Ø5) ↧14 EQ SP ON │ Ø66 │ PCD", "view": "bottom", "balloon": 27},
+                           {"text": "6X Ø5.5 THRU ⌴ Ø9.5 ↧5.5", "view": "top", "balloon": 15}]}
+    assert "CMP-07" not in rules(run(Sheet().plate(), tmp_path, drawing=good))
+
+
+def test_frame_with_four_datums_is_major(tmp_path):
+    # gearbox (integ1 ce45ba9): 12X Ø9 at ⌖ Ø0.8 | A | B | C | D | - A, B, C already fix the part
+    bad = {"dimensions": [{"text": "12X Ø9 THRU │ ⌖ │ Ø0.8 │ A │ B │ C │ D │", "view": "top", "balloon": 11}]}
+    found = [v for v in run(Sheet().plate(), tmp_path, drawing=bad) if v.rule == "TOL-17"]
+    assert len(found) == 1 and found[0].severity.value == "major"
+    good = {"dimensions": [
+        {"text": "Ø28 H8 (+0.033/0) THRU │ ⟂ │ 0.02 │ A │ │ ⌖ │ Ø0.8 │ A │ B │ C │   │ D │", "view": "right", "balloon": 25},
+        {"text": "KEYSEAT 8 JS9 │ ⌖ │ 0.8 │ A-B │ C │", "view": "front", "balloon": 28}]}
+    assert "TOL-17" not in rules(run(Sheet().plate(), tmp_path, drawing=good))
 
 
 def test_frame_whose_balloon_binds_only_the_size_is_major(tmp_path):
