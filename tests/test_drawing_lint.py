@@ -294,6 +294,18 @@ def test_characteristic_symbol_set_as_font_text_is_major(tmp_path):
     assert "TOL-16" not in rules(run(stroked, tmp_path))
 
 
+def test_toleranced_row_ballooned_on_a_reference_dimension_is_major(tmp_path):
+    # spindle (drawing/sheet-lane 6964848): C001 overall 312 ±0.4 ballooned on '(312)'
+    rows = [_row("C001", "Overall length 312.00", 312.0, 0.4, 0.4)]
+    dims = [{"characteristic_id": "C001", "text": "(312)", "view": "front", "balloon": 12}]
+    hits = [v for v in run(Sheet().plate(), tmp_path, plan={"characteristics": rows}, drawing={"dimensions": dims})
+            if v.rule == "INS-11"]
+    assert len(hits) == 1 and hits[0].severity.value == "major" and "balloon 12" in hits[0].message
+    dims[0]["text"] = "312"
+    found = run(Sheet().plate(), tmp_path, plan={"characteristics": rows}, drawing={"dimensions": dims})
+    assert "INS-11" not in rules(found)
+
+
 def test_bolt_circle_at_half_scale(tmp_path):
     # drawn at 1:2 the same circles stand for a Ø190 bolt circle with Ø22 holes
     bad = run(_flange("6X Ø11 THRU EQ SP ON Ø95 PCD", scale="1:2"), tmp_path)

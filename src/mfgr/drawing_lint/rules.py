@@ -1978,6 +1978,32 @@ def rule_ins10_one_dimension_two_features(ctx: Ctx) -> list[Violation]:
     return out
 
 
+def rule_ins11_balloon_on_reference(ctx: Ctx) -> list[Violation]:
+    """INS-11: a reference dimension '(312)' is information, not a requirement (Y14.5 1.3.53).
+    Ballooning a toleranced characteristic on it asks the inspector to accept a value the
+    print says is not controlled - and a closed chain lets it stack well past the plan's band.
+    Either the overall is the requirement (make a chain link reference) or the row goes."""
+    rows = _rows(ctx)
+    if not rows or ctx.drawing is None:
+        return []
+    out = []
+    for d in ctx.drawing.get("dimensions") or []:
+        t = str(d.get("text") or "").strip()
+        c = rows.get(d.get("characteristic_id") or "")
+        if c is None or d.get("balloon") is None:
+            continue
+        if not re.fullmatch(r"\(\s*[Ø⌀R]?\s*\d+(?:\.\d+)?\s*°?\s*\)", t):
+            continue
+        if not (float(c.get("plus") or 0) or float(c.get("minus") or 0)):
+            continue
+        out.append(Violation("INS-11", Severity.major,
+                             f"balloon {d['balloon']} inspects {c['id']} ({_fmt(float(c.get('nominal') or 0))} "
+                             f"+{_fmt(float(c.get('plus') or 0))}/-{_fmt(float(c.get('minus') or 0))}) on the "
+                             f"reference dimension '{t}': make it a requirement (and one chain link reference) "
+                             "or drop the row"))
+    return out
+
+
 # Y14.5 characteristic symbols. The sheet font stack (Helvetica, Arial, Liberation Sans) has
 # none of them, so a renderer substitutes a box or another font's guess; the generator must
 # draw them as strokes, as it already does for position, flatness, runout, depth and c'bore.
@@ -2013,5 +2039,5 @@ ALL_RULES = [
     rule_tol11_basic_and_tolerance,
     rule_tol12_draft_datums, rule_tol13_common_datum_split, rule_ins08_dimension_by_note, rule_tol14_basic_angle,
     rule_tol15_cited_datums_identified, rule_lay11_pictorial_scale, rule_ins09_unbound_dimension,
-    rule_ins10_one_dimension_two_features, rule_tol16_symbol_as_font_text,
+    rule_ins10_one_dimension_two_features, rule_tol16_symbol_as_font_text, rule_ins11_balloon_on_reference,
 ]
