@@ -1218,7 +1218,15 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         # run shows why the winner won
         for e in log:
             k = f"choose:{e['sheet']}:{e['scale']:g}:iso{e['iso_max']:g}{':top' if e['iso_top'] else ''}"
-            choose_est[k] = float(e["lint_score"]) if e["lint_score"] is not None else -1.0
+            if e["iso_max"] == 0.0:
+                k = f"choose:{e['sheet']}:{e['scale']:g}:prefit"
+                choose_est[k] = -2.0  # not rendered: the views and bands exceed the frame
+                continue
+            if e["lint_score"] is not None:
+                choose_est[k] = float(e["lint_score"])
+            else:  # the hard constraint it failed: -3 pictorial under half scale, -4 no room, -1 a fit
+                hard = " ".join(e["hard"])
+                choose_est[k] = -3.0 if "pictorial" in hard else -4.0 if "no room" in hard else -1.0
         if chosen is not None and chosen.score < v1_score:
             best, sheet_size = chosen.attempt, chosen.size
             attempts = log
