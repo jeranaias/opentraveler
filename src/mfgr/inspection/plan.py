@@ -2196,7 +2196,7 @@ def _flange_rows(geo: PartGeometry, drf: _DRF, part: PartInput) -> list[_Draft]:
 def _outline_from_bore(drafts: list[_Draft], geo: PartGeometry, drf: _DRF) -> list[_Draft]:
     """A casting located from its bores (datum B a bore square to datum A): with the
     ordinates zeroed on B, nothing ties the outline to the bores along an in-plane axis
-    unless a row does. One row per such axis: from B's axis to the outline face at the
+    unless a row does. One row per such axis: B's bore located from the outline face at the
     envelope's low end (the left / front edge the sheet zeroes its outline on), general
     tolerance. An axis a row already locates from an outline face is left alone."""
     if geo.is_rotational or geo.is_sheet_metal:
@@ -2224,10 +2224,15 @@ def _outline_from_bore(drafts: list[_Draft], geo: PartGeometry, drf: _DRF) -> li
         v = _snap(_xyz(b.origin)[k] - lo[k])
         if v <= SAME_MM:
             continue
-        out.append(_Draft(prof, "position", f"{prof.id} outline position {n.upper()} {v:.2f} from datum B "
-                          f"(to the {_MIN_FACE[n.upper()]})", round(v, 4), feature_ids=[prof.id],
-                          match_kind="location",
-                          measure={"quantity": "location", "what": "offset", "from_ref": "B", "direction": n}))
+        # read the sheet's way: datum B's bore located from the outline face the
+        # ordinates were zeroed on before they moved onto B (the drawing turns that value
+        # into a toleranced linear dimension from the face to B; same distance)
+        bf = feats[b.feature_id]
+        out.append(_Draft(bf, "position", f"{bf.id} datum B position {n.upper()} {v:.2f} from the "
+                          f"{_MIN_FACE[n.upper()]} (flange outline to datum B)", round(v, 4),
+                          feature_ids=[bf.id], match_kind="location",
+                          measure={"quantity": "location", "what": "offset", "from_face": "-" + n,
+                                   "direction": n}))
     return out
 
 
