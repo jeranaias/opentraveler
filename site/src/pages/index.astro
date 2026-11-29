@@ -252,6 +252,7 @@ const showcase = [
           <InProgress compact title={(results as any).held ? 'Testbench rerun in progress' : 'First testbench run'} text={(results as any).held ? 'Being rerun after the accuracy fixes, ETA week of 30 Nov. Results over parts with known answers appear here when it is published.' : 'Releases, escaped errors and first-pass yield over parts with known answers.'} source="docs/status/testbench.json"><p class="ip-more"><a href={`${base}results/`}>Results page</a></p></InProgress>
         ) : (
           <p class="mono">{results.headline.released}/{results.headline.total} {((results.headline as any).label ?? 'released').toLowerCase()} · {results.headline.escaped_errors} escaped errors · run {results.run?.date}{results.run?.commit && ` @ ${results.run.commit}`}</p>
+          <p class="ip-more"><a href={`${base}results/`}>What escaped, by category</a></p>
         )}
       </div>
       <div>

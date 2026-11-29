@@ -147,6 +147,18 @@ const resultsIndex = join(pub, 'results', 'index.json');
 let results = readJson(join(data, 'results.placeholder.json'));
 if (tb) {
   if (existsSync(resultsIndex)) results = readJson(resultsIndex);
+  results.wall = existsSync(resultsIndex);
+  results.detail = {
+    escapes: Array.isArray(tb.escapes_by_category) ? tb.escapes_by_category : [],
+    escaped_note: tb.escaped_errors_note ?? null,
+    fpy_note: tb.first_pass_yield_note ?? null,
+    fpy_expected: num(tb.first_pass_yield_expected),
+    fpy_expected_note: tb.first_pass_yield_expected_note ?? null,
+    flag_rate: num(tb.flag_rate),
+    release: tb.release ?? null,
+    release_note: tb.release_note ?? null,
+    accuracy: tb.accuracy ?? null,
+  };
   if (headline) results = { ...results, placeholder: false, run: tb.run && typeof tb.run === 'object' ? tb.run : { date: tb.date ?? null, commit: tb.commit ?? null, note: typeof tb.run === 'string' ? tb.run : null }, headline };
 }
 results.held = !tb;

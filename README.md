@@ -131,7 +131,7 @@ A line marked `ready` has passed every check; everything else carries a reason t
 - **Missing inputs become questions.** No material or lot size means the draft asks instead of guessing.
 - **Nothing is released without a named approval**, and approval is refused while a line is flagged unless the engineer accepts it by name.
 - **Release is read back.** Item, make method, operations and inspection plan are read back from Carbon and compared with the draft. A non-empty diff fails the release.
-- **Testbench.** Parts with known answers run end to end, and escaped errors (a wrong value marked `ready`) are counted. Earlier results were withdrawn after the accuracy fixes; the rerun will be published on the [results page](https://jeranaias.github.io/opentraveler/results/) ([#8](https://github.com/jeranaias/opentraveler/issues/8)).
+- **Testbench.** Parts with known answers run end to end, and escaped errors (a wrong value marked `ready`) are counted. The 29 Nov 2026 run over 1000 generated parts: 112 passed, 951 escaped errors in six named categories (most are plate thickness drafted as a body size, and pockets read between welded plates), first-pass yield 0%. Breakdown on the [results page](https://jeranaias.github.io/opentraveler/results/); cutting them is open work ([#8](https://github.com/jeranaias/opentraveler/issues/8)).
 
 <details>
 <summary>What a reviewer sees for a flagged line (format example, not output from a run)</summary>

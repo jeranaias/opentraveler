@@ -19,7 +19,7 @@ Read this first if you are evaluating OpenTraveler for a shop.
 | Carbon, API and MCP tests in the DB run (9 test files) | **76 / 76** passed | [`status/carbon_db.json`](status/carbon_db.json) |
 | Example parts drafted by the pipeline | 8 of 8, routing and inspection plan for each | `examples/hero/site_assets.py` |
 | Drawing sheets passing the drawing checker | 1 of 8: heatsink OT-1006 (round 21). Withdrawn after errors the checker had missed: spindle OT-1004 (round 22), pump hub OT-1007 (round 23) | [`reviews/round-23.md`](reviews/round-23.md), [sheets](https://jeranaias.github.io/opentraveler/drawings/) |
-| Testbench (parts with known answers, escaped errors counted) | Earlier figures withdrawn after the accuracy fixes; rerun in progress ([#8](https://github.com/jeranaias/opentraveler/issues/8)) | [results page](https://jeranaias.github.io/opentraveler/results/) |
+| Testbench, 1000 generated parts with known answers (29 Nov 2026) | **112 / 1000** passed; **951** escaped errors (a ready line that disagrees with the known answer); first-pass yield **0.0%** strict and expected; 1000/1000 releases clean, incl. 997 killed mid-release and resumed. Escapes: 383 plate/wall thickness drafted as a body size, 308 pockets read between welded plates, 153 L-bracket step heights, 103 shaft keyway depth missing, 3 bolt-circle rounding, 1 datum on a gusset | [`status/testbench.json`](status/testbench.json), [results page](https://jeranaias.github.io/opentraveler/results/) |
 
 In the DB run, the release mix is 25 parts, each released new, re-released unchanged, re-released with a routing change and re-released unchanged again. Release writes, reads everything back and compares it with the approved draft; any difference fails the release.
 
@@ -49,7 +49,7 @@ In the DB run, the release mix is 25 parts, each released new, re-released uncha
 | What | When |
 |---|---|
 | Remaining drawing sheets ([#6](https://github.com/jeranaias/opentraveler/issues/6), [#7](https://github.com/jeranaias/opentraveler/issues/7)) | as each passes the checker |
-| Testbench rerun with published results ([#8](https://github.com/jeranaias/opentraveler/issues/8)) | week of 30 Nov 2026 |
+| Cut the 951 testbench escapes by category ([#8](https://github.com/jeranaias/opentraveler/issues/8)) | open to contributors |
 | Full inch mode ([#9](https://github.com/jeranaias/opentraveler/issues/9)) | December 2026 |
 | Native Onshape drawings ([#11](https://github.com/jeranaias/opentraveler/issues/11), [plan](onshape-plan.md)): roughly 18-19 engineer-weeks; P0 (auth + read part) starts December 2026 | after v0.1 |
 | Onshape connection card in Settings ([#13](https://github.com/jeranaias/opentraveler/issues/13)); user and role management ([#14](https://github.com/jeranaias/opentraveler/issues/14)) | after v0.1 |
