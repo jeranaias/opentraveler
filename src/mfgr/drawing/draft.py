@@ -658,6 +658,56 @@ def _angle_rows(b: Builder, chars: list) -> list:
     return placed
 
 
+_MODEL_BASIS = re.compile(r"\bPER (?:CAD |3D |THE )?MODEL\b")
+
+
+def has_model_basis(notes) -> bool:
+    """A note puts the geometry on the model ("POCKET OUTLINES PER CAD MODEL")."""
+    return any(_MODEL_BASIS.search(str(t).upper()) for t in notes)
+
+
+def _is_reference(a: Ann, v: Val) -> bool:
+    """Printed as a reference '(x)', unballooned, bound to no plan row, not boxed and with
+    no tolerance: information, inspected by nobody."""
+    if v.chars or v.basic or a.basic:
+        return False
+    return bool(v.ref or a.ref or (v.unplanned and a._part(v).startswith("(")))
+
+
+def _rounds_to_print(a: Ann, v: Val) -> bool:
+    """The printed reference is the model value rounded to its last printed digit (within
+    half a unit of it), not a wrong number."""
+    m = re.search(r"\d+(?:\.(\d+))?", a._part(v))
+    if m is None:
+        return False
+    shown = float(m.group(0))
+    places = len(m.group(1) or "")
+    return abs(float(v.nominal) - shown) <= 0.5 * 10 ** -places + 1e-9
+
+
+def decimal_reasons(anns: list[Ann], placed: set, model_basis: bool = False) -> list[str]:
+    """Design values only: a toleranced, basic or inspected dimension with more than 2
+    decimals is a construction point (an arc tangent, a bounding box), not something a
+    designer specified. A reference '(x)' is exempt only on a sheet whose notes put the
+    geometry on the model (model_basis), and only when the printed value is the model value
+    correctly rounded: it is then information, and the model is the definition."""
+    out = []
+    for a in anns:
+        if a.kind not in ("linear", "ordinate", "callout") or a.id not in placed:
+            continue
+        for v in a.values():
+            if v.unit != "mm" or v.nominal is None:
+                continue
+            if abs(round(v.nominal, 2) - v.nominal) <= 1e-6 or any(
+                    c.confidence.estimates.get("source_engineer") for c in v.chars):
+                continue
+            if model_basis and _is_reference(a, v) and _rounds_to_print(a, v):
+                continue
+            out.append(f"{a.id}: '{v.render()}' has more than 2 decimals; not a design value "
+                       "(construction point or bounding box)")
+    return out
+
+
 def number_balloons(anns: list[Ann], plan: InspectionPlan, names: list[str]) -> dict[str, int]:
     """Balloon numbers follow the drawing (view by view, reading order) so that the
     characteristics of one callout get consecutive numbers and collapse into a
@@ -1333,18 +1383,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         out_ok = False
         reasons.append(f"output re-read failed: {e}")
 
-    # design values only: a dimension with more than 2 decimals is a construction point
-    # (an arc tangent, a bounding box), not something a designer specified
-    for a in b.anns:
-        if a.kind not in ("linear", "ordinate", "callout") or lay.placed.get(a.id) is None:
-            continue
-        for v in a.values():
-            if v.unit != "mm" or v.nominal is None:
-                continue
-            if abs(round(v.nominal, 2) - v.nominal) > 1e-6 and not any(
-                    c.confidence.estimates.get("source_engineer") for c in v.chars):
-                reasons.append(f"{a.id}: '{v.render()}' has more than 2 decimals; not a design value "
-                               "(construction point or bounding box)")
+    reasons += decimal_reasons(b.anns, set(lay.placed), model_basis=has_model_basis(t for t, _ in notes))
     if v2("bind"):  # drawing v2: the sheet's invariants against the plan, as not-ready reasons
         from .invariants import check_ir
 
