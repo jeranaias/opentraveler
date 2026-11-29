@@ -23,7 +23,7 @@ VIEW_SHARE_FLOOR = 0.12
 
 
 # parts on by default (no hero sheet scores worse): "-bind" or "v1" turns bind-by-measure off
-DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose", "order", "lift", "bind"})
+DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose", "order", "lift", "bind", "origin"})
 
 
 def v2(flag: str) -> bool:

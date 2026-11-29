@@ -22,7 +22,7 @@ import numpy as np
 
 from mfgr.model import FeatureKind
 
-from .annotate import DIA, Ann, Builder, Val, _vec, fit_of
+from .annotate import DIA, Ann, Builder, Val, _extreme_point, _vec, fit_of
 from .choose import v2
 from .fmt import num
 
@@ -424,6 +424,8 @@ class Gdt:
                 continue
         self._datums()
         self._positions()
+        if v2("origin"):
+            self._ordinate_origins()
         self._plan_datums()
 
     # ---------- the plan's true positions and datum reference frame ----------
@@ -516,7 +518,13 @@ class Gdt:
         face the annotator chose: when a cited plane datum is seen edge-on across the
         dimension, the end that is not on the feature moves onto that plane and the value
         is the plan's basic along the datum normal (Y14.5: basic dimensions originate at
-        the datums). A plan basic the model does not show is reported, never printed."""
+        the datums). A plan basic the model does not show is reported, never printed.
+
+        An ordinate is one of a set: its zero moves for the whole set at once, after every
+        frame is placed (_ordinate_origins)."""
+        if o.kind == "ordinate":
+            self.__dict__.setdefault("ord_rows", []).append((o, c, datums))
+            return
         if o.kind != "linear":
             return
         v = self.b.views.get(o.view)
@@ -564,6 +572,119 @@ class Gdt:
                     o.r2 = 0.0
             vals[0].nominal = plan_v if plan_v is not None else round(seen, 6)
             return
+
+    @staticmethod
+    def _origin_of(v, k: int, c, datums: list):
+        """(letter, view coordinate) of the datum feature the row's basics run from along
+        view axis k: the datum its measure cites (from_ref), else the first datum of its
+        frame that fixes that coordinate: an axis seen end-on (both coordinates) or lying
+        across k, a plane seen edge-on across k. The primary face seen flat fixes none."""
+        m = getattr(c, "measure", None)
+        first = getattr(m, "from_ref", None) if m is not None else None
+        order = sorted(datums, key=lambda d: d.letter != first)
+        for d in order:
+            if d.origin is None or d.direction is None:
+                continue
+            nd = v.project_dir(_vec(d.direction))
+            nn = max(float(np.linalg.norm(_vec(d.direction))), 1e-12)
+            nd = (nd[0] / nn, nd[1] / nn)
+            if d.kind == "axis":
+                ok = math.hypot(*nd) < 1e-3 or abs(nd[k]) < 1e-3
+            else:
+                ok = abs(abs(nd[k]) - 1.0) < 1e-3
+            if ok:
+                return d.letter, float(v.project(_vec(d.origin))[k])
+        return None
+
+    def _ordinate_origins(self) -> None:
+        """An ordinate set's zero sits on the datum feature its basic rows cite, never on
+        an arbitrary face (Y14.5: basic dimensions originate at the datums). Per set:
+        - the rows' datum feature is the zero; rows citing two different ones leave it;
+        - a positioned value centred on its own datum axis (a bolt circle around a datum
+          bore) is located by that axis: it needs no ordinate, and one on another datum
+          than the zero is dropped;
+        - the value at the new zero becomes the zero; if a plan row locates that datum
+          feature from the old zero face ('X 36 from the left end face'), the row becomes
+          a linear dimension from that face to the datum, toleranced and ballooned;
+        - an overall size folded into the set goes back to a linear dimension;
+        - the old zero face, located by no row, stays as a reference ordinate;
+        - a set holding any other row measured from the old face is left as drawn."""
+        rows = self.__dict__.get("ord_rows") or []
+        sets: dict = {}
+        for o, c, datums in rows:
+            v = self.b.views.get(o.view)
+            if v is None:
+                continue
+            k = 0 if o.axis == "x" else 1
+            org = self._origin_of(v, k, c, datums)
+            if org is None:
+                continue
+            sets.setdefault((o.view, o.axis, round(o.datum, 6)), []).append((o, c, org))
+        for (vname, axis, old), ents in sets.items():
+            v = self.b.views[vname]
+            k = 0 if axis == "x" else 1
+            on_own = [(o, c, org) for o, c, org in ents if abs(o.p1[k] - org[1]) < 1e-3]
+            needs = {(org[0], round(org[1], 4)) for o, c, org in ents if (o, c, org) not in on_own}
+            if len(needs) > 1:
+                self.reasons.append(f"{vname} {axis.upper()} ordinates: the basics run from datums "
+                                    f"{', '.join(sorted(n[0] for n in needs))} at once; the zero is left on the face")
+                continue
+            if needs:
+                letter, at = next(iter(needs))
+            elif on_own:
+                letter, at = min(((org[0], round(org[1], 4)) for _, _, org in on_own))
+            else:
+                continue
+            drop = [o for o, c, org in on_own if org[0] != letter]
+            if any(x.chars for o in drop for x in o.values()):
+                continue  # a plan row on that value: never dropped
+            bb = v.bbox
+            if abs(at - old) < 1e-3 or not (bb[k] - 1e-3 <= at <= bb[k + 2] + 1e-3):
+                continue
+            same = [o for o in self.b.anns if o.kind == "ordinate" and o.view == vname and o.axis == axis
+                    and abs(o.datum - old) < 1e-6 and o not in drop]
+            zero = next((o for o in same if not o.values()), None)
+            if zero is None:
+                continue
+            here = next((o for o in same if o.values() and abs(o.p1[k] - at) < 1e-3
+                         and getattr(o, "overall_linear", None) is None), None)
+            overall = [o for o in same if getattr(o, "overall_linear", None) is not None]
+            others = [o for o in same if o is not zero and o is not here and o not in overall]
+            if any(val.chars for o in others for val in o.values()):
+                self.reasons.append(f"{vname} {axis.upper()} ordinates: a plan row runs from the old zero face; "
+                                    f"the zero is left there, not on datum {letter}")
+                continue
+            for o in drop:
+                self.b.anns.remove(o)
+            for o in overall:
+                self.b.anns.remove(o)
+                self.b.add(o.overall_linear)
+            jw = int(np.argmax(np.abs(v.xdir if axis == "x" else v.ydir)))
+            face = zero.p1
+            if here is not None:
+                self.b.anns.remove(here)
+                zero.p1, zero.r1 = here.p1, here.r1
+            else:
+                zero.p1, zero.r1 = _extreme_point(v, at, zero.side, axis), 0.0
+            zero.datum = at
+            if here is not None and any(val.chars for val in here.values()):
+                # the row locating the datum feature from the old face: a linear dimension,
+                # its tolerance stated (the basics around it run from the feature it locates)
+                for val in here.values():
+                    val.kind = "explicit"
+                    val.ref = False
+                self.b.add(Ann(self.b.nid("D"), "linear", vname, here.lines, orient="h" if k == 0 else "v",
+                               side=here.side, p1=face, p2=here.p1, r2=here.r1, rank=0))
+            else:
+                self.b.add(Ann(self.b.nid("O"), "ordinate", vname,
+                               [[Val(round(abs(face[k] - at), 4), waxis="XYZ"[jw], quantity="location",
+                                     what="offset", from_ref=letter, unplanned=True)]],
+                               axis=axis, side=zero.side, datum=at, p1=face, rank=0))
+            for o in others:
+                o.datum = at
+                for val in o.values():
+                    val.nominal = round(abs(o.p1[k] - at), 4)
+                    val.from_ref = letter
 
     def _on_named_face(self, c, kind: str, tol: float, ref: str, words: str) -> bool:
         """'Motor seat parallelism 0.1 to datum A': the face the row names is a plane

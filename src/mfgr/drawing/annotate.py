@@ -471,8 +471,11 @@ class Builder:
             side = ords[0].side
             far = _extreme_point(self.views[a.view], far[idx], side, axis)
             self.anns.remove(a)
-            self.add(Ann(self.nid("O"), "ordinate", a.view, a.lines, axis=axis, side=side, datum=datum, p1=far,
-                         rank=0))
+            o = self.add(Ann(self.nid("O"), "ordinate", a.view, a.lines, axis=axis, side=side, datum=datum, p1=far,
+                             rank=0))
+            # the overall it was: it goes back to a linear dimension when the ordinate
+            # zero moves onto a datum feature inside the part (gdt._ordinate_origins)
+            o.overall_linear = a
 
     # ----- turned parts -----
     def turned(self) -> None:
