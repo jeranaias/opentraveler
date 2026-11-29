@@ -324,7 +324,10 @@ def _plan_weld_section(fs, views, names, orient, par, vec, HOLE_KINDS, K):
     big = max(bores, key=lambda f: f.params.get("diameter") or 0)
     x, y, z = frame_for("right", orient.A, orient.V)
     depth = float(vec(big.location) @ z)
-    return "right", depth, "front", weld_members(fs, x, y, z, depth)
+    # the plane is shown on the plan view: the front view under it carries the datum
+    # feature and the base welds along its lower edge
+    cut = "top" if "top" in names and "top" in views else "front"
+    return "right", depth, cut, weld_members(fs, x, y, z, depth)
 
 
 _AX = {"x": 0, "y": 1, "z": 2}
