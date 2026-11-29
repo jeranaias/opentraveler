@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from .svgsheet import (Balloon, Circ, Rect, Seg, SheetModel, Txt, View, inflate, point_circle_dist, point_seg_dist,
-                       ray_hit, rect_contains, rect_overlap, seg_hits_rect, seg_intersect)
+                       rect_contains, rect_overlap, seg_hits_rect, seg_intersect)
 
 
 class Severity(str, Enum):

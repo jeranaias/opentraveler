@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from mfgr.model import (BBox, Characteristic, Confidence, Feature, FeatureKind, InspectionPlan, PartGeometry,
-                        PartInput, SamplingRule, StockKind, Tolerance, Vec3)
+                        PartInput, SamplingRule, StockKind, Vec3)
 
 OUT = Path(__file__).resolve().parents[1] / "out" / "drawing"
 

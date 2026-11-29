@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sys
 
-from build123d import (Axis, BuildPart, Kind, add, offset, BuildSketch, Circle, CounterBoreHole, Hole, Locations,
+from build123d import (BuildPart, Kind, add, offset, BuildSketch, Circle, CounterBoreHole, Hole, Locations,
                        Mode, Polygon, PolarLocations, Pos, chamfer, extrude, fillet)
 
 from _common import gtype, inset_polygon, near, save, tangent_hull, try_op

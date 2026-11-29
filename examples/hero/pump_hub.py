@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import sys
 
-from build123d import (Align, Axis, Box, BuildPart, BuildSketch, Hole, Location, Locations, Mode,
+from build123d import (Axis, Box, BuildPart, BuildSketch, Hole, Location, Locations, Mode,
                        Plane, Polygon, Pos, add, revolve)
 
 from _common import save

@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-timeout>=2.3"]
+dev = ["pytest>=8", "pytest-timeout>=2.3", "ruff==0.8.6"]
 
 [build-system]
 requires = ["hatchling"]
@@ -33,3 +33,14 @@ packages = ["src/mfgr"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 300
+
+[tool.ruff]
+# a minimal lint the code passes today (CI: ruff check); widen it rule by rule, never by a mass reformat
+line-length = 120
+target-version = "py312"
+extend-exclude = ["out", "site", "web/node_modules", "web/dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+# not yet: long lines (E501), "a; b" one-liners (E702), l/I/O names (E741), unused locals (F841)
+ignore = ["E501", "E702", "E741", "F841"]
