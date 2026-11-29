@@ -1500,6 +1500,10 @@ def rule_ins07_attribution(ctx: Ctx) -> list[Violation]:
                 and not re.search(r"\bTHK\b|THICK", u):
             bad(cid, "a thickness between faces is attached to another feature's callout")
             continue
+        if re.search(r"\bposition\s+[XYZ]\b.*\bfrom\b", desc, re.I) and _FEATURE_WORDS.search(u):
+            bad(cid, "a location is ballooned on the feature's size callout; it belongs on the ordinate or "
+                     "dimension that locates the feature")
+            continue
         if re.search(r"\bpitch\b", desc, re.I) and "PITCH" not in u and not _GDT_DESC.search(desc) and nom > 0 \
                 and re.search(rf"\b{re.escape(_fmt(nom))}\s+PITCH\b", sheet_text):
             bad(cid, f"the pattern callout states the {_fmt(nom)} pitch; the toleranced pitch is ballooned on a "

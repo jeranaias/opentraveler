@@ -756,6 +756,15 @@ def test_gusset_leg_riding_on_the_part_width_is_critical(tmp_path):
     assert ("INS-07", "critical", "C018") in got and not any(c == "C002" for _, _, c in got)
 
 
+def test_location_ballooned_on_a_size_callout_is_critical(tmp_path):
+    # heatsink round 17: first-slot location Y 4 rode on '13X 80 X 4 SLOT' (4 is the slot width)
+    rows = [_row("C027", "F010..F022 13X slot first of field position Y 4.00 from datum B", 4.0, 0.15, 0.15,
+                 ["F010"])]
+    callout = "13X 80 X 4 SLOT ↧32 R2 ON 6 ±0.05 PITCH 14X FIN 2 THK"
+    assert ("INS-07", "critical", "C027") in _attr(tmp_path, rows, [("C027", callout)], [("12-17", ["C027"])])
+    assert not _attr(tmp_path, rows, [("C027", "4")], [("27", ["C027"])])
+
+
 def test_ballooned_value_must_be_in_the_annotation(tmp_path):
     rows = [_row("C003", "F001 hole dia 25.00 [Shaft bore dia H7]", 25.0, 0.021, 0.0, ["F001"])]
     assert ("INS-07", "critical", "C003") in _attr(tmp_path, rows, [("C003", "Ø30 H7 THRU")], [("3", ["C003"])])
