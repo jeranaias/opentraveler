@@ -691,9 +691,12 @@ def find_depressions(ctx: Ctx) -> None:
             if pts:
                 a2 = max(float(np.dot(p, u)) for p in pts) - min(float(np.dot(p, u)) for p in pts)
                 b2 = max(float(np.dot(p, v)) for p in pts) - min(float(np.dot(p, v)) for p in pts)
-                if blends and min(a2, b2) - width > LIN_TOL:
-                    params["width_to_wall"] = _r(min(a2, b2))
                 wdir = v if b2 <= a2 else u
+                if blends and min(a2, b2) - width > LIN_TOL and _axis_aligned(wdir):
+                    k = int(np.argmax(np.abs(wdir)))
+                    params["width_to_wall"] = _r(min(a2, b2))
+                    params["wall_lo"] = _r(min(float(p[k]) for p in pts))  # its ends along the width axis
+                    params["wall_hi"] = _r(max(float(p[k]) for p in pts))
                 if _axis_aligned(wdir):
                     params["width_axis"] = float(int(np.argmax(np.abs(wdir))))
         if kind == FeatureKind.pocket and cyls and "radius" not in params:
