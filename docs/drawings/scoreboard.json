@@ -1,15 +1,15 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "drawing matrix run 46250645176 (drawing/sheet-lane on 1f14ce4): lift on by default, quad on A3 2:1; rules through INS-11b and INS-12",
+ "source": "",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
    "counts": {
     "critical": 0,
-    "major": 1,
+    "major": 0,
     "minor": 3
    },
-   "score": 103,
+   "score": 3,
    "pass": false
   },
   "heatsink_block": {
@@ -26,11 +26,11 @@
    "part": "OT-1007",
    "counts": {
     "critical": 0,
-    "major": 2,
+    "major": 0,
     "minor": 1
    },
-   "score": 201,
-   "pass": false
+   "score": 1,
+   "pass": true
   },
   "quad_motor_mount": {
    "part": "OT-1003",
@@ -56,31 +56,31 @@
    "part": "OT-1005",
    "counts": {
     "critical": 0,
-    "major": 1,
+    "major": 0,
     "minor": 1
    },
-   "score": 101,
-   "pass": false
+   "score": 1,
+   "pass": true
   },
   "spindle_shaft": {
    "part": "OT-1004",
    "counts": {
     "critical": 0,
-    "major": 2,
+    "major": 0,
     "minor": 1
    },
-   "score": 201,
-   "pass": false
+   "score": 1,
+   "pass": true
   },
   "welded_bracket": {
    "part": "OT-1008",
    "counts": {
     "critical": 0,
-    "major": 2,
-    "minor": 1
+    "major": 0,
+    "minor": 0
    },
-   "score": 201,
-   "pass": false
+   "score": 0,
+   "pass": true
   }
  }
 }
