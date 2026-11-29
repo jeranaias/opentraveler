@@ -1,21 +1,14 @@
 {
   "hold": false,
-  "status": "2 of 8 sheets pass the drawing checker; the rest are in progress",
-  "note": "Set by hand from the checker reviews. Only sheets that passed full-size checker review (linter and visual pass) are listed under passed; the site publishes those and shows every other sheet as in progress. The pump hub is the round-17 render (docs/reviews/round-17.md) and the heatsink the round-21 render (docs/reviews/round-21.md), kept in docs/samples/checked/. The spindle shaft (OT-1004) passed rounds 14-17 and was withdrawn in round 22: two balloons each carried both collars' or both reliefs' characteristics on one dimension, so the right-hand collar and relief were never inspected (docs/reviews/round-22.md).",
-  "round": 22,
+  "status": "1 of 8 sheets passes the drawing checker; the rest are in progress",
+  "note": "Set by hand from the checker reviews. Only sheets that passed full-size checker review (linter and visual pass) are listed under passed; the site publishes those and shows every other sheet as in progress. The heatsink is the round-21 render (docs/reviews/round-21.md), kept in docs/samples/checked/. Withdrawn: the spindle shaft (OT-1004) in round 22, because one balloon covered both collars; the pump hub (OT-1007) in round 23, because its overall length was inspected on a reference dimension while the chain 4 + 14 + 40 also closed on it (docs/reviews/round-23.md).",
+  "round": 23,
   "date": "2026-11-28",
-  "source": "docs/reviews/round-22.md",
+  "source": "docs/reviews/round-23.md",
   "checklist": "docs/drawing-checklist.md",
   "rule": "0 critical, 0 major and at most 2 minor findings per sheet",
   "checked": 8,
   "passed": [
-    {
-      "sheet": "pump_hub",
-      "part_number": "OT-1007",
-      "svg": "docs/samples/checked/drawing_hero_pump_hub.svg",
-      "round": 17,
-      "source": "docs/reviews/round-17.md"
-    },
     {
       "sheet": "heatsink_block",
       "part_number": "OT-1006",
@@ -64,8 +57,8 @@
     {
       "sheet": "pump_hub",
       "part_number": "OT-1007",
-      "verdict": "pass",
-      "status": "passed checker review, round 17"
+      "verdict": "in_progress",
+      "status": "withdrawn in round 23 (overall length inspected on a reference dimension); in progress"
     },
     {
       "sheet": "welded_bracket",
