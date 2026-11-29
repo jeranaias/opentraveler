@@ -320,7 +320,7 @@ def _truth_planes(truth: dict, i: int) -> list[float]:
     """Coordinates along axis ``i`` where the truth has a face normal to it: the envelope,
     and the faces a truth feature along that axis starts or ends on (a hole's entry and
     exit, a pocket's floor; the synth places some features at mid-thickness)."""
-    vals = [truth["bbox"]["min"][i], truth["bbox"]["max"][i]]
+    vals = [truth["bbox"]["min"][i], truth["bbox"]["max"][i], *_family_planes(truth, i)]
     for f in truth["features"]:
         loc, ax = _v(f.get("location")), _v(f.get("axis"))
         if loc is None or ax is None or abs(abs(_unit(ax)[i]) - 1.0) > 1e-6:
@@ -330,6 +330,20 @@ def _truth_planes(truth: dict, i: int) -> list[float]:
         if isinstance(d, (int, float)):
             vals += [loc[i] + k * d for k in (-1.0, -0.5, 0.5, 1.0)]
     return vals
+
+
+def _family_planes(truth: dict, i: int) -> list[float]:
+    """Inner plate faces the truth's features do not mark, from the generator's own layout
+    (testbench.synth.families): an L bracket's leg and base faces, a weldment's upright and
+    base faces. The gusset's faces are not recorded in the truth and are not listed."""
+    p, fam = truth.get("params") or {}, truth.get("family")
+    out: list[float] = []
+    if fam == "l_bracket" and isinstance(p.get("T"), (int, float)):
+        out = [p["T"]] if i in (0, 2) else []  # leg inner face x = T, base top z = T
+    elif fam == "weldment" and isinstance(p.get("t_upright"), (int, float)):
+        x0 = 0.0 if p.get("style") == "L" else round((p["L"] - p["t_upright"]) / 2, 1)
+        out = [x0, x0 + p["t_upright"]] if i == 0 else [p["t_base"]] if i == 2 else []
+    return out
 
 
 def _origin(m: dict, i: int, truth: dict, plan: dict, geo: dict, fmap: dict) -> tuple[float | None, str]:

@@ -125,3 +125,20 @@ def test_rows_without_measure_or_truth_quantity_keep_the_old_scoring():
     assert len(s["escapes"]) == 1 and "C012" in s["escapes"][0]
     # no geometry: everything is scored the old way
     assert M.score_inspection(_truth(), {"characteristics": [old, face]})["escapes"] == []
+
+
+def test_weldment_upright_face_is_a_truth_face():
+    # a T weldment: L 125, upright 6 thick centred (x 59.5..65.5); datum B on the upright's face
+    t = _truth()
+    t.update(family="weldment", params={"style": "T", "L": 125.0, "W": 80.0, "H": 80.0, "t_base": 10.0,
+                                        "t_upright": 6.0},
+             bbox={"min": [0.0, 0.0, 0.0], "max": [125.0, 80.0, 90.0]})
+    datums = [dict(DATUMS[0]), {"letter": "B", "kind": "plane", "origin": {"x": 59.5, "y": 0, "z": 0},
+                                "direction": {"x": -1, "y": 0, "z": 0}}]
+    row = _row(39.5, {"quantity": "location", "what": "offset", "from_ref": "B", "direction": "x",
+                      "feature_ids": ["F001"]})  # F001 at x 20: 39.5 from the upright face
+    plan = {"characteristics": [row], "datums": datums}
+    assert M.score_inspection(t, plan, _geo())["escapes"] == []
+    datums[1]["origin"] = {"x": 61.0, "y": 0, "z": 0}  # mid-plate: not a face
+    row["nominal"] = 41.0
+    assert len(M.score_inspection(t, plan, _geo())["escapes"]) == 1
