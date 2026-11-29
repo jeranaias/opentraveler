@@ -98,6 +98,10 @@ def test_hero_parts(tmp_path, name):
     part = part_from_meta(meta, step)
     geo, plan, dwg = run_chain(part, step, str(out), meta)
     assert_complete(dwg, plan)
+    est = dwg.confidence.estimates
+    if "choose:relint" in est:  # MFGR_DRAWING_V2=choose: the chooser's score is the written sheet's
+        assert est["choose:relint"] == est["choose:score"], est
+        assert est["choose:score"] <= est["choose:v1"], est
     # every stated tolerance is on the sheet, with its limits or fit
     for t in meta.get("tolerances", []):
         c = next((c for c in plan.characteristics if c.description.lower().startswith(t["feature"].lower())

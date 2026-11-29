@@ -17,6 +17,7 @@ from .annotate import (HOLE_KINDS, Ann, Builder, Val, _vec, bind, choose_orienta
                        is_note_characteristic, is_weld, view_for_axis)
 from .annotate import P
 from .choose import choose, v2
+from mfgr.drawing_lint import lint as lint_file, score as score_findings
 from .engineer import engineer_dims
 from .weld import weld_symbols
 from .export import read_dxf_texts, svg_text, write_dxf, write_pdf, write_svg
@@ -843,13 +844,27 @@ def _dimension_records(anns: list[Ann], lay: Layout, balloon_no: dict[str, int])
     return dims
 
 
-def _choose_layout(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder,
-                   notes: list[tuple[str, Ann | None]], note_anns: list[Ann], balloon_no: dict[str, int],
-                   names: list[str], plan: InspectionPlan):
-    """MFGR_DRAWING_V2=choose: the sheet, scale and pictorial with the lowest lint score
-    among the first layouts that meet the hard constraints (see choose.py)."""
+def _layout_linter(part: PartInput, b: Builder, note_anns: list[Ann], balloon_no: dict[str, int],
+                   plan: InspectionPlan, geo: PartGeometry, record_views: list[str]):
+    """lint(attempt, sheet_size): the drawing linter on a rendered attempt with the inputs
+    the published sheet is linted with (plan, part requirements, drawing record, geometry),
+    so a candidate's score is the score its sheet gets once written."""
     from mfgr.drawing_lint import lint_text
 
+    def lint(at, size):
+        # the record's fields the linter reads (the paths do not exist yet)
+        rec = {"part_number": part.part_number, "revision": part.revision, "sheet": size, "views": record_views,
+               "dimensions": [d.model_dump(mode="json")
+                              for d in _dimension_records(b.anns + note_anns, at.layout, balloon_no)]}
+        return lint_text(svg_text(at.sheet), plan=plan, meta=part, drawing=rec, geometry=geo)
+
+    return lint
+
+
+def _choose_layout(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder,
+                   notes: list[tuple[str, Ann | None]], balloon_no: dict[str, int], names: list[str], lint):
+    """MFGR_DRAWING_V2=choose: the sheet, scale and pictorial with the lowest lint score
+    among the first layouts that meet the hard constraints (see choose.py)."""
     wf, hf = views["front"].size
     ht = views["top"].size[1] if "top" in names else 0.0
     wr = views["right"].size[0]
@@ -870,11 +885,6 @@ def _choose_layout(part: PartInput, sheet_size: str, views: dict[str, View], b: 
         at = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=iso_max, iso_top=iso_top)
         at.overlaps, at.fits = _check_overlaps(at.sheet, fr, tbr), _check_fits(at.sheet, fr)
         return at
-
-    def lint(at, size):
-        dims = _dimension_records(b.anns + note_anns, at.layout, balloon_no)
-        return lint_text(svg_text(at.sheet), plan=plan, meta=part,
-                         drawing={"dimensions": [d.model_dump(mode="json") for d in dims]})
 
     sizes = [sheet_size] + (["C"] if sheet_size == "A3" else [])
     return choose(sizes, SCALES, prefits, render, lambda at, size: at.fits, lint)
@@ -1107,17 +1117,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     # sheet size gives a sheet in that band.
     chosen = None
     choose_est: dict[str, float] = {}
-    if v2("choose"):
-        chosen, log = _choose_layout(part, sheet_size, views, b, notes, note_anns, balloon_no, names, plan)
-        if chosen is not None:
-            best, best_size, best_score = chosen.attempt, chosen.size, 0
-            attempts = log
-        # each candidate's lint score in the record (-1: failed a hard constraint), so a CI
-        # run shows why the winner won
-        for e in log:
-            k = f"choose:{e['sheet']}:{e['scale']:g}:iso{e['iso_max']:g}{':top' if e['iso_top'] else ''}"
-            choose_est[k] = float(e["lint_score"]) if e["lint_score"] is not None else -1.0
-    if chosen is None:
+    if True:  # v1: the sheet and scale by clash count and fill band
         clean: list = []  # (attempt, size, fill)
         for size in [sheet_size] + (["C"] if sheet_size == "A3" else []):
             if size != sheet_size and best is not None and best_score == 0 and best.scale >= 1.0 \
@@ -1205,6 +1205,29 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         best = _render(part, sheet_size, views, b, notes, balloon_no, SCALES[-1], names)
         best.overlaps = _check_overlaps(best.sheet, fr, tbr)
         best.fits = _check_fits(best.sheet, fr)
+    record_views = required if views_ok else [n for n in required if views[n].visible]
+    choose_lint = None
+    if v2("choose"):
+        # MFGR_DRAWING_V2=choose: the linter picks among the top layouts, and only ever
+        # replaces the v1 sheet with one it scores strictly better
+        choose_lint = _layout_linter(part, b, note_anns, balloon_no, plan, geo, record_views)
+        v1_score = score_findings(choose_lint(best, sheet_size))
+        choose_est["choose:v1"] = float(v1_score)
+        chosen, log = _choose_layout(part, sheet_size, views, b, notes, balloon_no, names, choose_lint)
+        # each candidate's lint score in the record (-1: failed a hard constraint), so a CI
+        # run shows why the winner won
+        for e in log:
+            k = f"choose:{e['sheet']}:{e['scale']:g}:iso{e['iso_max']:g}{':top' if e['iso_top'] else ''}"
+            choose_est[k] = float(e["lint_score"]) if e["lint_score"] is not None else -1.0
+        if chosen is not None and chosen.score < v1_score:
+            best, sheet_size = chosen.attempt, chosen.size
+            attempts = log
+            W, H = SHEETS[sheet_size]
+            fr = frame_rect(Sheet(W, H))
+            tbr = title_rect(Sheet(W, H))
+            choose_est["choose:score"] = float(chosen.score)
+        else:
+            choose_est["choose:score"] = float(v1_score)
     import json
 
     with open(os.path.join(out_dir, f"{part.part_number}_{part.revision}_layout.json"), "w", encoding="utf-8") as fh:
@@ -1296,9 +1319,17 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     # de-duplicate reasons, keep order
     seen = set()
     reasons = [r for r in reasons if not (r in seen or seen.add(r))]
-    return Drawing(part_number=part.part_number, revision=part.revision, sheet=sheet_size,
-                   views=required if views_ok else [n for n in required if views[n].visible],
-                   dimensions=dims, svg_path=svg, pdf_path=pdf, dxf_path=dxf, checks=checks,
-                   confidence=Confidence(score=round(score, 3), ready=ready, reasons=reasons,
-                                         estimates={"scale": best.scale, "iso_scale": best.iso_scale,
-                                                    **choose_est}))
+    dwg = Drawing(part_number=part.part_number, revision=part.revision, sheet=sheet_size,
+                  views=record_views, dimensions=dims, svg_path=svg, pdf_path=pdf, dxf_path=dxf, checks=checks,
+                  confidence=Confidence(score=round(score, 3), ready=ready, reasons=reasons,
+                                        estimates={"scale": best.scale, "iso_scale": best.iso_scale,
+                                                   **choose_est}))
+    if choose_lint is not None:
+        # the score choose acted on must be the written sheet's score, or the chooser and
+        # the linter disagree and the choice means nothing
+        final = score_findings(lint_file(svg, plan=plan, meta=part, drawing=dwg, geometry=geo))
+        dwg.confidence.estimates["choose:relint"] = float(final)
+        if final != choose_est.get("choose:score"):
+            dwg.confidence.reasons.append(f"choose scored this sheet {choose_est.get('choose:score'):g} but the "
+                                          f"written sheet lints at {final}: the chooser and the linter disagree")
+    return dwg
