@@ -85,6 +85,7 @@ def choose(sizes: list[str], scales: list[float], prefits: Callable[[str, float]
     ok: list[Cand] = []
     renders = 0
     too_small: set[str] = set()
+    small: list[Cand] = []
     for s in sorted(scales, reverse=True):
         for size in sizes:
             if len(ok) >= top_n or renders >= max_renders:
@@ -107,17 +108,21 @@ def choose(sizes: list[str], scales: list[float], prefits: Callable[[str, float]
                 tried.append(c)
                 if not c.hard:
                     ok.append(c)
-                elif any(h.startswith("views span") for h in c.hard):
+                elif all(h.startswith("views span") for h in c.hard):
+                    small.append(c)  # the fallback when no sheet makes the views legible
                     too_small.add(size)
-                    break
                 if (iso_max, iso_top) == (0.5, False):
                     if any("notes" in p or "isometric" in p for p in c.attempt.problems):
                         variants.append((0.5, True))
                     # below 1:1 the default already draws the pictorial at the sheet scale
-                    if s >= 1.0 and not c.hard:
+                    if s >= 1.0 and (not c.hard or c in small):
                         variants.append((1.0, False))
         if len(ok) >= top_n or renders >= max_renders:
             break
+    if not ok:
+        # no sheet makes the views legible: the linter (LAY-12 among its rules) ranks the
+        # layouts that fail only that, and the caller still keeps v1 unless one beats it
+        ok = small[:top_n]
     for c in ok:
         c.found = lint(c.attempt, c.size)
         c.score = score(c.found)

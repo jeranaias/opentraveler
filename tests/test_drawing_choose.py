@@ -90,5 +90,20 @@ def test_views_under_the_share_floor_are_not_candidates():
     best, log = choose(["C", "A3"], SCALES, lambda size, s: s <= 2.0, render, lambda at, size: [],
                        lambda at, size: [], top_n=2)
     assert best.size == "A3" and best.scale == 2.0
-    assert [r for r in renders if r[0] == "C"] == [("C", 2.0)]  # C dropped after its first too-small render
+    assert {r for r in renders if r[0] == "C"} == {("C", 2.0)}  # no smaller scale on C once it is too small
     assert any(h.startswith("views span") for e in log for h in e["hard"])
+
+
+def test_when_no_sheet_is_legible_the_linter_ranks_the_small_ones():
+    major = [Violation("LAY-12", Severity.major, "x")]
+
+    def render(size, s, iso_max, iso_top):
+        at = _at(s * iso_max if s >= 1 else s)
+        at.view_share, at.iso_max = 0.05, iso_max
+        return at
+
+    def lint(at, size):
+        return major + (major if at.iso_max < 1.0 else [])  # the full-size pictorial scores better
+
+    best, _ = choose(["C"], SCALES, lambda size, s: s <= 2.0, render, lambda at, size: [], lint)
+    assert best is not None and best.scale == 2.0 and best.iso_max == 1.0 and best.score == 100
