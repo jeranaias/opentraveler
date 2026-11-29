@@ -1137,7 +1137,8 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         text = a.text()
         w = getattr(a, "weld", None)
         if w:  # the symbol's triangle is drawn, not text: the record names what the sheet shows
-            text = f"{w['size']} ◣ {w['length']} FILLET WELD SYMBOL" + (", BOTH SIDES" if w["both"] else ", ARROW SIDE")
+            n = f"{w['count']}X " if w.get("count", 1) > 1 else ""
+            text = f"{n}{w['size']} ◣ {w['length']} FILLET WELD SYMBOL" + (", BOTH SIDES" if w["both"] else ", ARROW SIDE")
         vname = a.view or "notes"
         ids = a.char_ids
         if ids:
