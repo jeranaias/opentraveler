@@ -495,7 +495,7 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
             lay.cutting_plane(views[vname])
             views[vname].cut_plane = keep
     for vname in names:
-        if views[vname].section or getattr(views[vname], "label", None):
+        if (views[vname].section or getattr(views[vname], "label", None)) and not order_v2:
             lay.section_label(views[vname], 6.0)
         if getattr(views[vname], "parent", None) in views:
             # the detail's circle and letter on the parent view
@@ -593,6 +593,12 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     else:
         lay.fix_crossed_balloons()
     at.strained = [" ".join(a.text_lines())[:40] + " <- " + lay.strain_why.get(a.id, "") for a in b.anns if a.id in set(lay.relaxed)]
+    if order_v2:
+        # view labels last: each takes the first clear height under its view, clear of every
+        # leader already routed (a weld symbol's leader no longer runs through 'SECTION A-A')
+        for vname in names:
+            if views[vname].section or getattr(views[vname], "label", None):
+                lay.section_label(views[vname], 6.0)
     lay.notes(placed[0] + 1.0, placed[3] - 1.0, notes, size=nsz)
     at.sheet = sheet
     at.layout = lay
