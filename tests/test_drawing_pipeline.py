@@ -21,6 +21,44 @@ ROOT = Path(__file__).resolve().parents[1]
 HERO = ROOT / "examples" / "hero"
 HERO_PARTS = ["robot_elbow_bracket", "gearbox_housing", "quad_motor_mount", "spindle_shaft", "sheet_enclosure",
               "heatsink_block", "pump_hub", "welded_bracket"]
+GOLDEN = ROOT / "tests" / "golden" / "drawing"
+
+
+def published_sheets() -> set[str]:
+    """The sheets docs/status/drawings.json lists as passed: the site shows them as checked."""
+    status = ROOT / "docs" / "status" / "drawings.json"
+    if not status.exists():
+        return set()
+    return {p["sheet"] for p in json.loads(status.read_text(encoding="utf-8")).get("passed", [])}
+
+
+def assert_golden(name: str, plan, dwg) -> None:
+    """A published sheet still says what was checked: the same plan rows, and each printed
+    dimension with the same characteristic, balloon, view and text (no coordinates, so a layout
+    move passes). tests/golden/drawing/<name>.json is the drawing matrix's golden.json
+    (scripts/review_drawings.py); after a reviewed change, refresh it with
+    scripts/scoreboard.py golden <matrix artifacts>."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        from review_drawings import golden
+    finally:
+        sys.path.remove(str(ROOT / "scripts"))
+    want = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
+    got = golden(plan, dwg)
+    key = lambda x: json.dumps(x, sort_keys=True, ensure_ascii=False)  # noqa: E731
+    gone = sorted({key(x) for x in want["dimensions"]} - {key(x) for x in got["dimensions"]})
+    new = sorted({key(x) for x in got["dimensions"]} - {key(x) for x in want["dimensions"]})
+    rows = [f"{c['id']}: {c['description']}" for c in want["characteristics"] if c not in got["characteristics"]]
+    rows += [f"now {c['id']}: {c['description']}" for c in got["characteristics"] if c not in want["characteristics"]]
+    msg = (f"{name} is published as checked (docs/status/drawings.json) but its sheet now says something else.
+"
+           f"rows changed: {rows[:10]}
+dimensions gone: {gone[:10]}
+dimensions new: {new[:10]}
+"
+           "If the change is intended and the checker has re-reviewed the sheet, refresh "
+           f"tests/golden/drawing/{name}.json from the drawing matrix (scripts/scoreboard.py golden).")
+    assert got == want, msg
 
 
 def run_chain(part: PartInput, step: str, out: str, meta: dict | None = None):
@@ -112,3 +150,5 @@ def test_hero_parts(tmp_path, name):
             c = next((c for c in plan.characteristics if f"thread {tm.group(0)}" in c.description), None)
         assert c is not None, t
         assert any(d.characteristic_id == c.id for d in dwg.dimensions), (t, c.id)
+    if name in published_sheets():
+        assert_golden(name, plan, dwg)
