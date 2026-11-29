@@ -589,7 +589,11 @@ class Builder:
             if not rs:
                 return ()
             d = 2 * max(rs)
-            return tuple(x.id for x in turned_feats if abs((P(x.params, "diameter", "dia") or -1.0) - d) < 0.01)
+            fids = tuple(x.id for x in turned_feats if abs((P(x.params, "diameter", "dia") or -1.0) - d) < 0.01)
+            # two collars of one size are two features: the link is the one it spans
+            here = tuple(x.id for x in turned_feats if x.id in fids and x.location is not None
+                         and a - 0.5 <= fv.project(_vec(x.location))[0] <= c + 0.5)
+            return here or fids
 
         if len(merged) > 2:
             for a, c in zip(merged, merged[1:]):
@@ -865,6 +869,15 @@ class Builder:
                     if g0.kind == FeatureKind.counterbore:
                         r = (P(ft.params, "cbore_diameter", "cb_diameter", "counterbore_diameter") or d) / 2
                     c = find_circle(view, cx, cy, r, tol=0.05) or find_circle(view, cx, cy, d / 2, tol=0.05)
+                    r_cm = r  # the centre mark spans the whole hole, hidden rings included
+                    if c is not None and not c.visible:
+                        # counterbored from the far side, or a clearance hole behind a
+                        # coaxial tapped one: the largest visible circle on that axis is
+                        # what the extension lines and leader stand off from
+                        cv = max((k for k in view.circles if k.visible and k.r <= r + 0.05
+                                  and math.hypot(k.cx - cx, k.cy - cy) < 0.05), key=lambda k: k.r, default=None)
+                        if cv is not None:
+                            c, r = cv, cv.r
                     if c is None:
                         # thread holes may be modelled at the tap drill size: accept any circle centred here
                         c = next((k for k in view.circles if math.hypot(k.cx - cx, k.cy - cy) < 0.05 and k.r <= r + 0.05), None)
@@ -875,7 +888,7 @@ class Builder:
                         self.reasons.append(f"{ft.id}: hole {DIA}{num(d)} not found in the {view.name} view geometry")
                     elif not c.visible:
                         self.reasons.append(f"{ft.id}: hole is hidden in the {view.name} view; dimensioned to hidden lines")
-                    self.centermarks.append((view.name, cx, cy, r))
+                    self.centermarks.append((view.name, cx, cy, max(r, r_cm)))
                     pts.append((cx, cy, r))
                 else:
                     if not on_axis and not (P(ft.params, "boss") or P(ft.params, "flat")) and not _odd_step(ft):
@@ -1398,6 +1411,17 @@ class Builder:
                 mid_in = (p[0] - u[0] * dep / 2, p[1] - u[1] * dep / 2)
                 inside = b[0] - 1e-6 <= mid_in[0] <= b[2] + 1e-6 and b[1] - 1e-6 <= mid_in[1] <= b[3] + 1e-6
                 t0, t1 = (-dep, 0.0) if inside else (0.0, dep)
+
+                def within(t):
+                    q = (p[0] + u[0] * t, p[1] + u[1] * t)
+                    return b[0] - 0.5 <= q[0] <= b[2] + 0.5 and b[1] - 0.5 <= q[1] <= b[3] + 0.5
+                if not (within(t0) and within(t1)):
+                    # a location at mid-length (a split clamp bore): the axis runs half the
+                    # depth each way, never out past the part
+                    for c0, c1 in ((-dep, 0.0), (0.0, dep), (-dep / 2, dep / 2)):
+                        if within(c0) and within(c1):
+                            t0, t1 = c0, c1
+                            break
             self.centerlines.append((name, (p[0] + u[0] * t0, p[1] + u[1] * t0), (p[0] + u[0] * t1, p[1] + u[1] * t1)))
 
     def _internal_thread_lines(self, ft: Feature, v: View, p, u) -> None:
@@ -1746,10 +1770,20 @@ def bind(anns: list[Ann], chars: list, features=None, datums=None, views=None) -
         if hit is not None:
             pass
         elif c.feature_id:
-            hit = next(((a, v) for a, v in vals if ok(v) and c.feature_id in v.feature_ids), None)
+            def other_feature(a, v) -> bool:
+                """A plain dimension already ballooned for another feature (the twin collar
+                of the same length): one dimension measures one feature; only an nX
+                callout covers several."""
+                if a.kind != "linear" or locn:
+                    return False  # an ordinate value locates every feature on its line
+                cf = set(c.feature_ids or [c.feature_id])
+                return any((set(ch.feature_ids or [ch.feature_id]) - {None}) and
+                           not (set(ch.feature_ids or [ch.feature_id]) & cf) for ch in v.chars)
+            hit = next(((a, v) for a, v in vals if ok(v) and c.feature_id in v.feature_ids
+                        and not other_feature(a, v)), None)
             if hit is None and body_ok:
                 # a size of the feature that is the body's own (a full-width step)
-                hit = next(((a, v) for a, v in vals if ok(v) and v.generic
+                hit = next(((a, v) for a, v in vals if ok(v) and v.generic and not other_feature(a, v)
                             and (not am or v.waxis == am.group(1))), None)
         elif pitch:
             hit = next(((a, v) for a, v in vals if ok(v) and names_feature(dl, v)), None)

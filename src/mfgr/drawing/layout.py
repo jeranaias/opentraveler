@@ -484,6 +484,11 @@ class Layout:
         q1 = v.s(cx + r * math.cos(t1), cy + r * math.sin(t1))
         e = math.hypot(q1[0] - q0[0], q1[1] - q0[1]) or 1.0
         q1 = (q1[0] + (q1[0] - q0[0]) / e * 2.0, q1[1] + (q1[1] - q0[1]) / e * 2.0)
+        if r > reach + 2.0 and reach > 3.0:
+            # an arc out past the bolt circle: the radial line runs from inside the hole,
+            # through its centre, out past the arc (not a stub floating off the hole)
+            q0 = v.s(cx + (r + 2.0) * math.cos(t1), cy + (r + 2.0) * math.sin(t1))
+            q1 = v.s(cx + (reach - 3.0) * math.cos(t1), cy + (reach - 3.0) * math.sin(t1))
         self.sheet.add(Line(q0[0], q0[1], q1[0], q1[1], layer=DIMS, style="thin", owner=own))
         self.segs.append(((q0[0], q0[1], q1[0], q1[1]), own))
         if conc and r > max(conc) + 2.0:

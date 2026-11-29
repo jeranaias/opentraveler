@@ -434,6 +434,19 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
                 if end is not None:
                     p, q = v.s(x, y), v.s(*end)
                     later.append((p[0], p[1], q[0], q[1]))
+            # so are the linear dimensions: their extension lines run out past the view
+            # edge to rows not yet placed
+            for o in b.anns:
+                if o.kind != "linear" or o.view != vname or o.p1 is None or o.p2 is None:
+                    continue
+                bx0, by0, bx1, by1 = v.bbox
+                far = 40.0 / max(v.scale, 1e-6)
+                for x, y in (o.p1, o.p2):
+                    end = {"left": (bx0 - far, y), "right": (bx1 + far, y), "top": (x, by1 + far),
+                           "bottom": (x, by0 - far)}.get(o.side)
+                    if end is not None:
+                        p, q = v.s(x, y), v.s(*end)
+                        later.append((p[0], p[1], q[0], q[1]))
             lay.angle_dim(v, cx, cy, a0, a1, rr, rings, ann=ann, basic=basic, later=later)
     for vname, cx, cy, rr in b.pcd_circles:
         if vname in names:
@@ -860,6 +873,15 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     placed += weld_symbols(b, unbound, names)  # fillet welds as AWS A2.4 symbols on their joints
     placed += _angle_rows(b, [c for c in unbound if c not in placed])
     unbound = [c for c in unbound if c not in placed]
+    # a feature whose size is a reference ("(40.7) X (26.4) POCKET", outline to the model)
+    # is located by reference too: an uninspected ordinate to it reads as a requirement
+    ref_feats = {fid for a in b.anns if a.kind == "callout" for v in a.values() if v.ref for fid in v.feature_ids}
+    for o in b.anns:
+        if o.kind != "ordinate" or o.char_ids or o.ref:
+            continue
+        fids = {fid for v in o.values() for fid in v.feature_ids}
+        if fids and fids <= ref_feats:
+            o.ref = True
     # a vertical dimension between two faces the ordinates already stand on goes to the
     # other side of the view: its extension lines would run through the ordinate values
     for a in b.anns:

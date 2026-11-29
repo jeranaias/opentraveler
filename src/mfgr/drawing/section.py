@@ -41,8 +41,68 @@ def section_view(shape, name: str, A, V, depth: float, frame_of: View) -> View |
         return None
     v.bbox = frame_of.bbox
     v.hatch = _cut_faces(rest, x, y, z, depth)
+    v.visible = _clear_of_cut(v.visible, v.hatch)
     v.section = "A"
     return v
+
+
+def _clear_of_cut(polys, faces, inset: float = 0.25):
+    """Edges behind the plane never show through the cut face (a pocket floor's tangent
+    edge running on across the web between pockets): the pieces of a visible polyline
+    lying inside a hatched face, clear of its boundary, are dropped."""
+    if not faces:
+        return polys
+
+    def inside(px, py) -> bool:
+        for loops in faces:
+            n_cross = 0
+            near = False
+            for lp in loops:
+                for (ax, ay), (bx, by) in zip(lp, lp[1:] + lp[:1]):
+                    if (ay > py) != (by > py):
+                        xi = ax + (py - ay) * (bx - ax) / (by - ay)
+                        if xi > px:
+                            n_cross += 1
+                    # distance to this boundary edge
+                    dx, dy = bx - ax, by - ay
+                    L2 = dx * dx + dy * dy
+                    t = 0.0 if L2 < 1e-12 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
+                    if math.hypot(px - ax - t * dx, py - ay - t * dy) < inset:
+                        near = True
+            if n_cross % 2 == 1 and not near:
+                return True
+        return False
+
+    out = []
+    for pl in polys:
+        run = []
+        for a, b in zip(pl, pl[1:]):
+            L = math.hypot(b[0] - a[0], b[1] - a[1])
+            n = max(1, int(L / 0.5))
+            for k in range(n):
+                p = (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
+                q = (a[0] + (b[0] - a[0]) * (k + 1) / n, a[1] + (b[1] - a[1]) * (k + 1) / n)
+                if inside((p[0] + q[0]) / 2, (p[1] + q[1]) / 2):
+                    if len(run) > 1:
+                        out.append(run)
+                    run = []
+                    continue
+                if not run:
+                    run = [p]
+                run.append(q)
+        if len(run) > 1:
+            out.append(run)
+    # merge collinear sub-steps back: keep only the end points of straight runs
+    merged = []
+    for r in out:
+        keep = [r[0]]
+        for i in range(1, len(r) - 1):
+            (ax, ay), (bx, by), (cx_, cy_) = keep[-1], r[i], r[i + 1]
+            if abs((bx - ax) * (cy_ - ay) - (by - ay) * (cx_ - ax)) > 1e-6:
+                keep.append(r[i])
+        keep.append(r[-1])
+        merged.append(keep)
+    return merged
 
 
 def _cut_faces(shape, x, y, z, depth) -> list[list[list[tuple[float, float]]]]:
@@ -209,7 +269,7 @@ def plan_section(shape, geo, views: dict, orient, names: list[str]):
     if orient.family != "prismatic":
         return None
     if any((f.kind in HOLE_KINDS or f.kind in (K.pocket, K.slot)) and par(vec(f.axis), z) for f in fs):
-        return None
+        return _plan_right_section(fs, views, names, par, perp, vec, K, HOLE_KINDS)
     bores = [f for f in fs if f.kind in HOLE_KINDS and perp(vec(f.axis), z) and f.location is not None
              and (f.params.get("diameter") or 0) >= 8.0]
     if not bores:
@@ -217,6 +277,31 @@ def plan_section(shape, geo, views: dict, orient, names: list[str]):
     big = max(bores, key=lambda f: f.params.get("diameter") or 0)
     depth = float(vec(big.location) @ z)
     return "front", depth, ("top" if "top" in names else "right")
+
+
+def _plan_right_section(fs, views, names, par, perp, vec, K, HOLE_KINDS):
+    """The front view cannot be cut (holes are drilled toward the viewer): a bore seen
+    end-on in the right view, with counterbored or tapped holes across it (a split clamp's
+    screws), is shown by cutting the right view through those holes' axes. The bore stays
+    whole (a through bore keeps its far half); blind features along the cut direction
+    would be cut away, so none may exist."""
+    if "right" not in names or "right" not in views:
+        return None
+    zr = np.asarray(views["right"].zdir, dtype=float)
+    blind = (K.blind_hole, K.pocket, K.slot)
+    if any(f.kind in blind and par(vec(f.axis), zr) for f in fs):
+        return None
+    bores = [f for f in fs if f.kind in HOLE_KINDS and par(vec(f.axis), zr) and f.location is not None
+             and (f.params.get("diameter") or 0) >= 8.0 and f.params.get("through", True)]
+    if not bores:
+        return None
+    across = [f for f in fs if f.kind in HOLE_KINDS and perp(vec(f.axis), zr) and f.location is not None
+              and (f.kind == K.counterbore or f.params.get("tap_drill_for_M"))]
+    if not across:
+        return None
+    pick = min(across, key=lambda f: (f.kind != K.counterbore, float(vec(f.location) @ zr)))
+    depth = float(vec(pick.location) @ zr)
+    return "right", depth, "front"
 
 
 def apply_section(shape, views: dict, orient, plan) -> bool:
