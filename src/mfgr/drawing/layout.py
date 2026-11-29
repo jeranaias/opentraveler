@@ -343,6 +343,11 @@ class Layout:
         tx, ty = -dy, dx
         x0, y0, x1, y1 = v.sheet_rect()
         sx, sy = v.s(px, py)
+        # measure from the point of the plane nearest the view's centre: a plane given by a
+        # point on the outline (an origin on the base face) would otherwise put one end
+        # at zero distance, and that end's strokes inside the view
+        k = ((x0 + x1) / 2 - sx) * tx + ((y0 + y1) / 2 - sy) * ty
+        sx, sy = sx + k * tx, sy + k * ty
         # where the plane leaves the view outline, along t
         if abs(tx) > abs(ty):
             ends = [((x0 - sx) / tx), ((x1 - sx) / tx)]
@@ -607,17 +612,36 @@ class Layout:
         leader end) or None."""
         tw = text_width(s, TS)
         tm0 = (a0 + a1) / 2
+        vr = v.sheet_rect()
+
+        def in_strip(box) -> bool:
+            # beside the view, where the linear dimensions drawn after this run their
+            # extension lines: only the corners past the view are clear of them
+            over_x = box[0] < vr[2] + 1.0 and box[2] > vr[0] - 1.0
+            over_y = box[1] < vr[3] + 1.0 and box[3] > vr[1] - 1.0
+            return over_x or over_y
+
+        for corner in (True, False):
+            got = self._angle_leader_search(v, c0, cx, cy, a0, a1, r, s, bw, rings_s, later, tw, tm0,
+                                            in_strip if corner else None)
+            if got is not None:
+                return got
+        return None
+
+    def _angle_leader_search(self, v, c0, cx, cy, a0, a1, r, s, bw, rings_s, later, tw, tm0, reject):
         for dang in (0, 15, -15, 30, -30, 45, -45, 60, -60):
             ph = math.radians(tm0 + dang)
             u = (math.cos(ph), math.sin(ph))
             # the arc point the leader ends on: within the arc's sweep, nearest the ray
             ta = math.radians(min(max(tm0 + dang, a0 + 0.15 * (a1 - a0)), a1 - 0.15 * (a1 - a0)))
             end = v.s(cx + r * math.cos(ta), cy + r * math.sin(ta))
-            for D in [6.0 + 3.0 * k for k in range(14)]:
+            for D in [6.0 + 3.0 * k for k in range(20)]:
                 px, py = c0[0] + u[0] * D, c0[1] + u[1] * D
                 right = u[0] >= 0
                 t = Text(px, py, s, TS, layer=DIMS, anchor="start" if right else "end", owner="ang:" + v.name)
                 box = t.bbox()
+                if reject is not None and reject(box):
+                    continue
                 if not self._text_clear_of_view(v, box, rings_s) or not self.free(box, pad=0.8):
                     continue
                 if any(seg_hits_rect(*sg, rect_inflate(box, 0.5)) for sg in later):
