@@ -43,5 +43,10 @@
     "rev": "J",
     "description": "Heatsink sheet withdrawn (round 28): two inspection rows with different limits (6 ±0.1 and 6 ±0.05) were ballooned on one printed pitch, so the inspection record carried limits not on the print; new lint rule INS-13 catches it. Quad fails round 28 on two majors. Readiness: reference dimensions no longer block a sheet that is defined per the CAD model",
     "date": "2026-11-29"
+  },
+  {
+    "rev": "K",
+    "description": "Welded clevis OT-1008 and chassis OT-1005 sheets pass (round 29) after every flange and member got a size row and weld size limits moved to a sheet note; robot bracket OT-1001 released to the test Carbon with its checked drawing attached",
+    "date": "2026-11-29"
   }
 ]
