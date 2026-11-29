@@ -102,3 +102,17 @@ def test_basic_value_in_a_callout_has_its_own_frame():
     assert v.render() == "│ Ø95 │"
     v.chars.append(ch("C024", "6X through hole PCD 95.00", 95.0, tol=0.1, fid="F004"))
     assert "│" not in v.render()  # an engineer +/- value is never basic
+
+
+def test_every_characteristic_symbol_is_stroked():
+    # TOL-16: a symbol set as text renders as a box in fonts without the glyph
+    from mfgr.drawing.export import svg_text
+    from mfgr.drawing.gdt import SYM
+    from mfgr.drawing.sheet import SYMBOLS, Sheet, Text, symbol_strokes
+
+    for name, glyph in SYM.items():
+        assert glyph in SYMBOLS, name
+        assert symbol_strokes(SYMBOLS[glyph], 3.5), name
+    sh = Sheet()
+    sh.add(Text(50, 50, "│ ⌓ │ 0.5 │ A │", 3.5))
+    assert "⌓" not in svg_text(sh)
