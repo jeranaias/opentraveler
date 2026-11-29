@@ -38,7 +38,9 @@ def test_members_of_the_cut():
     weld = next(p for k, p in mem if k == "weld")
     assert sorted(weld) == sorted([(-25.0, 10.0), (-31.0, 10.0), (-25.0, 16.0)])
     gus = next(p for k, p in mem if k == "gusset")
-    assert sorted(gus) == sorted([(-25.0, 10.0), (-55.0, 10.0), (-25.0, 65.0)])
+    # the box heel to leg ends: a clipped toe's flat stays inside the gusset's region (round 26:
+    # a triangle left a sliver beyond the slant hatched as the lug and the slant drawn twice)
+    assert sorted(gus) == sorted([(-25.0, 10.0), (-55.0, 10.0), (-55.0, 65.0), (-25.0, 65.0)])
     base = next(p for k, p in mem if k == "base")
     ys = [p[1] for p in base]
     assert max(ys) == 10.0 and min(ys) < -100  # the plate below the beads' toe
