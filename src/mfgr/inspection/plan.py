@@ -881,8 +881,9 @@ def _select_drf(geo: PartGeometry, part: PartInput) -> _DRF:
                 reasons=reasons, profile_from=prof)
 
 
-# "Pocket outlines: profile per model, basic from datums A and D"
-_PROFILE_NOTE = re.compile(r"(?i:\bprofiles?\s+per\s+(?:cad\s+)?model\b.*?\bdatums?)\s+([A-Z](?:\s*(?:,|and|&)\s*[A-Z])*)\b")
+# "Pocket outlines per CAD model; basic dimensions from datums A and D"
+_PROFILE_NOTE = re.compile(r"(?i:\b(?:profiles?|outlines?)\s+per\s+(?:cad\s+)?model\b.*?\bdatums?)"
+                           r"\s+([A-Z](?:\s*(?:,|and|&)\s*[A-Z])*)\b")
 
 
 def _drf_origin(datums: list[Datum], lo) -> tuple[float, float, float]:

@@ -73,7 +73,7 @@
     "Datum D = 47 H7 bearing seat bore",
     "Break all sharp edges 0.2 max",
     "Pocket corner radius R6, 10 mm end mill",
-    "Pocket outlines: profile per model, basic from datums A and D"
+    "Pocket outlines per CAD model; basic dimensions from datums A and D"
   ],
   "step": "out/robot_elbow_bracket.step",
   "image": "img/robot_elbow_bracket.png"

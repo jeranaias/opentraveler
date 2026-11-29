@@ -136,6 +136,8 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None) -> list[str
     for (vname, side), links in chains.items():
         tops = [o for o in shown if o.kind == "linear" and o.rank == 2 and o.view == vname and o.side == side
                 and not o.ref and o.char_ids]
+        total = sum(v.nominal for x in links for v in x.values()[:1])
+        tops = [o for o in tops if o.values() and abs(o.values()[0].nominal - total) < 0.01]
         if tops and all(x.char_ids and not x.ref for x in links):
             out.append(f"I7: the chain {' + '.join(x.text_lines()[0] for x in links)} closes on "
                        f"{tops[0].text_lines()[0]} and every link is inspected: one link must be reference")
