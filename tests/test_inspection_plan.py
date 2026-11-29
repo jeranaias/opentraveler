@@ -333,7 +333,11 @@ def test_bushing_overall_length_is_along_the_axis():
     geo = geo.model_copy(update={"bbox": BBox(min=v(-30, -30, 0), max=v(30, 30, 20)), "features": feats})
     plan = _plan(part, geo)
     over = {c.description.split()[1]: c.nominal for c in plan.characteristics if c.description.startswith("Overall")}
-    assert over == {"length": 20.0, "dia": 60.0}
+    assert over == {"length": 20.0}
+    # the bushing's OD is F001 itself: one row per surface, the feature's (no second
+    # "Overall dia 60" on the same cylinder)
+    dia = [c for c in plan.characteristics if c.kind == "outside_diameter" and abs(c.nominal - 60.0) < 1e-6]
+    assert len(dia) == 1 and dia[0].feature_id == "F001"
 
 
 def test_print_requirements_drive_the_plan():

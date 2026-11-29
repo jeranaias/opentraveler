@@ -260,8 +260,10 @@ def test_weld_legs_from_the_meta_make_ready_rows(tmp_path):
     joint row carries its leg requirement and is ready (fillet weld gauge)."""
     _, geo, plan = _plan_only("welded_bracket", tmp_path)
     rows = [c for c in plan.characteristics if c.kind == "weld"]
-    assert len(rows) == 12 and all(c.confidence.ready and c.requirement for c in rows)
-    assert sorted(c.nominal for c in rows) == [5.0] * 8 + [6.0] * 4
+    # one row per joint (both beads of a both-sides weld): 12 beads, 6 joints
+    assert len(rows) == 6 and all(c.confidence.ready and c.requirement for c in rows)
+    assert all(len(c.feature_ids) == 2 for c in rows)
+    assert sorted(c.nominal for c in rows) == [5.0] * 4 + [6.0] * 2
     assert not any(c.requirement and "weld" in c.requirement.lower() and not c.feature_ids
                    for c in plan.characteristics)
 
