@@ -409,7 +409,10 @@ class Layout:
             rmin = min(math.hypot(px - c0[0], py - c0[1]) for px, py in pts) / v.scale
             rt = math.hypot((x0 + x1) / 2 - c0[0], (y0 + y1) / 2 - c0[1]) / v.scale
             return rmin < inner + 0.5 or any(a - 1.0 < rt < b + 1.0 for a, b in rings_narrow)
-        for far, rfs in ((False, (1.0, 0.85, 1.15, 0.7, 0.55)), (True, (1.5, 2.0, 2.6, 3.3, 4.0))):
+        # just past the outermost circle of the boss first (the value on the web beside it)
+        boss = tuple((max(conc) + d) / r for d in (8.0, 10.0, 12.0)) if conc and r > 0 else ()
+        why: dict[str, int] = {}
+        for far, rfs in ((False, (1.0, 0.85, 1.15, 0.7, 0.55)), (True, boss + (1.5, 2.0, 2.6, 3.3, 4.0))):
             for rf in rfs:
                 if r * rf < inner + 1.0 or any(a - 0.5 < r * rf < b + 0.5 for a, b in rings_narrow):
                     continue  # the arc would run along a counterbore step
@@ -419,25 +422,36 @@ class Layout:
                 mine = own_lines(r * rf)
                 for tf in (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8):
                     tm = math.radians(a0 + (a1 - a0) * tf)
-                    for off in (3.0, -3.5, 4.5, -5.0):
+                    # the text box's half extent along the radius: a wide value beside a
+                    # steep arc must stand off further to clear it
+                    ext = abs(text_width(s, TS) / 2 * math.cos(tm)) + abs(TS / 2 * math.sin(tm)) + 1.2
+                    offs = (3.0, -3.5, 4.5, -5.0, -6.5) if far else (3.0, -3.5, 4.5, -5.0)
+                    offs = offs + tuple(o for o in (ext, -ext) if abs(o) > 3.0)
+                    for off in offs:
                         px, py = c0[0] + (ra + off) * math.cos(tm), c0[1] + (ra + off) * math.sin(tm)
                         t = Text(px, py - TS / 2, s, TS, layer=DIMS, anchor="middle", owner=own)
                         tb = rect_inflate(t.bbox(), 0.5)
                         if any(seg_hits_rect(*sg, tb) for sg in mine):
+                            why["own"] = why.get("own", 0) + 1
                             continue
                         if any(seg_hits_rect(*sg, tb) for sg in later):
+                            why["later"] = why.get("later", 0) + 1
                             continue  # an ordinate's extension line drawn after this
                         if (rings_narrow or inner) and in_ring(t):
+                            why["ring"] = why.get("ring", 0) + 1
                             continue
-                        if far and not self.free(tb, pad=0.4):
+                        if far and not self.free(tb, pad=0.4, ignore_owner=f"view:{v.name}"):
+                            why["free"] = why.get("free", 0) + 1
                             continue
                         if far and bw:
                             tw = text_width(s, TS)
                             if not self.free((tb[2], tb[1] - 1.0, tb[2] + bw - tw, tb[3] + 1.0), pad=0.3) and                                     not self.free((tb[0] - bw + tw, tb[1] - 1.0, tb[0], tb[3] + 1.0), pad=0.3):
+                                why["balloon"] = why.get("balloon", 0) + 1
                                 continue
                         if self._text_clear_of_view(v, t.bbox(), rings_s):
                             choice = (r * rf, t)
                             break
+                        why["view"] = why.get("view", 0) + 1
                     if choice:
                         break
                 if choice:
@@ -450,7 +464,8 @@ class Layout:
             t = Text(c0[0] + (ra + 3.0) * math.cos(tm), c0[1] + (ra + 3.0) * math.sin(tm) - TS / 2, s, TS,
                      layer=DIMS, anchor="middle", owner=own)
             choice = (r, t)
-            self.problems.append(f"text '{s}' of an angular dimension finds no spot clear of the {v.name} view")
+            self.problems.append(f"text '{s}' of an angular dimension finds no spot clear of the {v.name} view"
+                                 f" (r {r:.1f}, conc {conc}, inner {inner}, {why})")
         r, t = choice
         n = max(8, int((a1 - a0) / 2))
         pts = []
@@ -471,6 +486,14 @@ class Layout:
         q1 = (q1[0] + (q1[0] - q0[0]) / e * 2.0, q1[1] + (q1[1] - q0[1]) / e * 2.0)
         self.sheet.add(Line(q0[0], q0[1], q1[0], q1[1], layer=DIMS, style="thin", owner=own))
         self.segs.append(((q0[0], q0[1], q1[0], q1[1]), own))
+        if conc and r > max(conc) + 2.0:
+            # an arc out past the boss: the centre line stops short of it, so the near
+            # side gets its own extension line for the arrow to end on
+            t0 = math.radians(a0)
+            e0 = v.s(cx + (max(conc) + 2.0) * math.cos(t0), cy + (max(conc) + 2.0) * math.sin(t0))
+            e1 = v.s(cx + (r + 2.0) * math.cos(t0), cy + (r + 2.0) * math.sin(t0))
+            self.sheet.add(Line(e0[0], e0[1], e1[0], e1[1], layer=DIMS, style="thin", owner=own))
+            self.segs.append(((e0[0], e0[1], e1[0], e1[1]), own))
         self.text(t)
         if basic:
             # a basic angle in its frame (the clocking of a positioned bolt circle)
