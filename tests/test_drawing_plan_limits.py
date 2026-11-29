@@ -359,3 +359,25 @@ def test_quad_tube_bore_is_located_from_its_datum_faces(tmp_path):
     assert f"below datum {seat.letter}" in z.label
     for c in rows:
         assert "min face" not in c.description and "datum" in c.description, c.description
+
+
+def test_bolt_pattern_on_a_pilot_bore_is_positioned_to_it(tmp_path):
+    """The robot's 4X M4 cover holes sit on the 47 H7 bearing seat (datum D): a true
+    position |A|D|B| with PCD 60 and 45 deg BASIC from the line D to B (the other hub
+    clocks it), not a plus/minus PCD. The print notes give the frame (source engineer);
+    the seat's own size row carries the datum letter."""
+    _, geo, plan = _plan_only("robot_elbow_bracket", tmp_path)
+    d = {x.letter: x for x in plan.datums}
+    assert sorted(d) == ["A", "B", "D"] and all(x.source == "engineer" for x in d.values())
+    assert (d["A"].feature_id, d["B"].feature_id, d["D"].feature_id) == ("F044", "F001", "F006")
+    m4 = {f.id for f in geo.features if f.params.get("tap_drill_for_M") == 4.0}
+    (pos,) = [c for c in plan.characteristics if c.kind == "position" and set(c.feature_ids) == m4]
+    assert pos.datum_refs == ["A", "D", "B"] and pos.zone == "diameter" and pos.plus == 0.2 and pos.minus == 0.0
+    assert pos.pattern == {"pcd": 60.0, "start_angle_deg": 45.0, "pitch_angle_deg": 90.0}
+    assert "from the line datum D to datum B" in pos.description and "pitch diameter" in pos.description
+    assert pos.confidence.ready, pos.confidence.reasons
+    assert not any("PCD 60" in c.description and c.kind == "position" and not c.datum_refs
+                   for c in plan.characteristics)
+    seat = next(c for c in plan.characteristics if c.datum == "D")
+    assert seat.feature_id == "F006" and seat.nominal == 47.0
+    assert all(set(c.datum_refs) <= set(d) for c in plan.characteristics)

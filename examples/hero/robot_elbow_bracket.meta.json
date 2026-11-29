@@ -68,6 +68,9 @@
     }
   ],
   "notes": [
+    "Datum A = bottom face (mounts to the arm link)",
+    "Datum B = 30 H7 reducer pilot bore",
+    "Datum D = 47 H7 bearing seat bore",
     "Break all sharp edges 0.2 max",
     "Pocket corner radius R6, 10 mm end mill"
   ],

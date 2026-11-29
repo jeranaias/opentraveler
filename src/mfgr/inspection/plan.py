@@ -59,6 +59,7 @@ class _Draft:
     datum_refs: list[str] = field(default_factory=list)
     basic: list = field(default_factory=list)  # BasicLocation per feature (true position)
     ref_size: float | None = None  # size the default zone is read for (distance from the DRF origin)
+    zone_mm: float | None = None  # a default zone set by the rule that drafted the row (pilot pattern)
     requirement: str | None = None  # the print requirement it carries
     critical: bool | None = None  # set by a print requirement
     optional: str | None = None  # candidate kept only when a requirement claims it (pcd, distance, thickness)
@@ -581,6 +582,9 @@ def _engineer_datums(geo: PartGeometry, part: PartInput, reasons: list[str]) -> 
             d = float(dm.group(1)) if dm else None
             found = sorted((f for f in geo.features if f.kind in HOLE_KINDS and f.location is not None
                             and (d is None or abs((_p(f, "diameter") or 0) - d) < 0.01)), key=_fnum)[:1]
+            if not found and d is not None:  # the seat of a counterbore (a bearing seat over a through bore)
+                found = sorted((f for f in geo.features if f.kind == K.counterbore and f.location is not None
+                                and abs((_p(f, "cbore_diameter") or 0) - d) < 0.01), key=_fnum)[:1]
         elif (any(f.kind == K.turned_diameter for f in geo.features) and "face" in wl
               and re.search(r"\b(end|flange)\b", wl)):
             hit = _turned_face(geo, part, wl)
@@ -934,16 +938,25 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
     zone = "diameter" if f0.kind in HOLE_KINDS else None
     sym = "dia " if zone else ""
     zone_val = round(2 * tolerances.linear(dist), 4)
+    tapped = f0.kind == K.threaded_hole or bool(_p(f0, "tap_drill_for_M"))
     compound = _axis_index(f0) is None
     tail = " (compound axis)" if compound else ""
     pattern: dict | None = None
     centre = None
+    pil: dict | None = None
     ai = _axis_index(f0)
     if ai is not None and len(fs) >= 2:
         plane = [i for i in range(3) if i != ai]
         pts = [tuple(_xyz(f.location)[i] for i in plane) for f in fs]
         grid, circ = _pattern_fit(pts)  # type: ignore[arg-type]
         clk = _clock_ref(drf, refs, ai)
+        pil = _pilot_ref(drf, refs, own, ai, plane, pts) if clk is None else None
+        if pil is not None:
+            # a bolt pattern round a datum pilot bore (a bearing cover on its seat): located
+            # by the part it mates with, |primary|pilot|clocking feature|, PCD and angle BASIC
+            refs = [refs[0], pil["letter"], pil["clock"]]
+            grid, circ = None, (pil["centre"], pil["r"])
+            clk = (pil["datum"], pil["u"], pil["v"], pil["clock"])
         if clk is not None and grid is None and circ is None:
             # holes round the axis datum (a jacking pair): a PCD on that axis, clocked by the plane
             c0 = tuple(_xyz(clk[0].origin)[i] for i in plane)
@@ -993,7 +1006,9 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
                        "pitch_angle_deg": round(360.0 / len(fs), 2) if even else None}
             spacing = f", {len(fs)}X {pattern['pitch_angle_deg']:g} deg BASIC" if even else ", angles BASIC"
             tail += f" on PCD {pattern['pcd']:g} BASIC{spacing}"
-            if clk is not None:
+            if pil is not None:
+                tail += f", first at {pattern['start_angle_deg']:g} deg BASIC from {pil['line']}"
+            elif clk is not None:
                 tail += (f", first at {pattern['start_angle_deg']:g} deg BASIC from the centre line square to "
                          f"datum {clk[3]}")
             c2 = (cx, cy)
@@ -1002,9 +1017,14 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
             loc[plane[0]], loc[plane[1]] = c2
             centre = loc
     odd: list[str] = []
+    if pil is not None:  # the pattern's zone is its own (it mates with the cover), not one from the DRF corner
+        zone_val, dist = PILOT_PATTERN_ZONE_MM, pil["r"]
+        if tapped:
+            tail += " (RFS, thread pitch diameter)"
     if centre is not None:  # a pattern is located once, at its centre, from the DRF
         basic = [_basic_at(f0.id, centre, drf, odd)]
-        tail += " (pattern centre BASIC from the DRF)"
+        tail += (f" (pattern centre on datum {pil['letter']})" if pil is not None
+                 else " (pattern centre BASIC from the DRF)")
     else:
         basic = _basic(fs, drf, odd)
     d = _Draft(f0, "profile" if compound else "position",
@@ -1018,6 +1038,8 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
                 d.reasons.append(f"pattern {key.replace('_', ' ')} {pattern[key]:g} from the model is not a clean "
                                  "design value; confirm against the print")
     d.pattern = pattern
+    if pil is not None:
+        d.zone_mm = zone_val
     if not all(_drf_fixes(drf, refs, b) for b in basic):
         # the frame's datums leave a basic coordinate without an origin (two coaxial
         # axes and no face): not a printable position
@@ -1079,6 +1101,54 @@ def _one_location_one_row(drafts: list[_Draft], geo: PartGeometry, drf: _DRF | N
             elif d.match_kind in ("distance", "pcd") and abs((d.nominal or 0) - r.nominal) <= SAME_MM:
                 drop.add(id(d))
     return [d for d in drafts if id(d) not in drop]
+
+
+#: position zone of a bolt pattern located on a datum pilot bore (the mating part's
+#: clearance holes take it up); a default zone the engineer confirms like any other
+PILOT_PATTERN_ZONE_MM = 0.2
+
+
+def _pilot_ref(drf: _DRF, refs: list[str], own: list[str], ai: int, plane: list[int], pts) -> dict | None:
+    """The datum pilot a circular hole pattern sits on: an axis datum of the frame
+    (not the primary, not the pattern's own) along model axis ``ai`` with every hole at
+    one radius from it. Its clocking feature is the nearest other datum axis, else a
+    datum face square to the plane; angles go from the pilot toward it (``u``), turning
+    toward ``v``. None: no pilot (the pattern keeps its own frame)."""
+    by = {d.letter: d for d in drf.datums}
+    axes = []
+    for d in drf.datums:
+        n = _unit_vec(d.direction) if d.direction is not None else None
+        if d.kind == "axis" and n is not None and d.origin is not None and abs(abs(n[ai]) - 1.0) < 1e-6:
+            axes.append((d, n, tuple(_xyz(d.origin)[i] for i in plane)))
+    if not refs or len(pts) < 2:
+        return None
+    for d, n, c0 in axes:
+        if d.letter == refs[0] or d.letter in own:
+            continue
+        rs = [math.dist(q, c0) for q in pts]
+        if min(rs) <= 1.0 or max(rs) - min(rs) >= 0.01:
+            continue
+        others = [(math.dist(c, c0), e) for e, _, c in axes if e is not d and e.letter not in own
+                  and e.letter != refs[0] and math.dist(c, c0) > 1.0]
+        u = None
+        if others:
+            _, e = min(others, key=lambda x: (x[0], x[1].letter))
+            ce = _xyz(e.origin)
+            w = [0.0, 0.0, 0.0]
+            for i in plane:
+                w[i] = ce[i] - _xyz(d.origin)[i]
+            u, clock, line = _unit_vec(tuple(w)), e.letter, f"the line datum {d.letter} to datum {e.letter}"
+        else:
+            faces = [e for e in drf.datums if e.kind == "plane" and e.direction is not None and e.letter != refs[0]
+                     and e.letter not in own and abs(_dot(_unit_vec(e.direction) or (0, 0, 0), n)) < 1e-6]
+            if faces:
+                e = faces[0]
+                u, clock, line = _unit_vec(e.direction), e.letter, f"the centre line square to datum {e.letter}"
+        if u is None:
+            return None
+        return {"datum": d, "letter": d.letter, "centre": c0, "r": sum(rs) / len(rs), "u": u, "v": _cross(n, u),
+                "clock": clock, "line": line}
+    return None
 
 
 def _clock_ref(drf: _DRF, refs: list[str], ai: int):
@@ -1988,7 +2058,8 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
                 dev = tolerances.linear(nominal)
             plus = minus = dev
             if dr.default_kind == "zone":  # true position: total zone, nothing below zero
-                plus, minus = 2 * tolerances.linear(dr.ref_size or 50.0), 0.0
+                full = dr.zone_mm if dr.zone_mm is not None else 2 * tolerances.linear(dr.ref_size or 50.0)
+                plus, minus = full, 0.0
         if source == "default":
             source = "general"  # a drafted standard value (DIN keyway depth): the general block's
         if source == "general" and dr.char_type not in ("thread", "weld"):
@@ -2039,6 +2110,7 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
             basic=list(dr.basic), requirement=dr.requirement, pattern=dr.pattern,
         ))
 
+    _flag_datum_rows(chars, drf.datums)
     for c in chars:
         c.label = engineer_label(c, drf.datums, geo)
     _link_routing(routing, chars)
@@ -2049,10 +2121,14 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
                              "tolerance")
     if n_pm:
         draft_datums = [d for d in drf.datums if d.source == "draft"]
-        frame = ", ".join(f"{d.letter} {d.note}" for d in draft_datums) or "none"
-        confirmations.append(f"{n_pm} location(s) are drafted as plus/minus dimensions from the part faces: the "
-                             f"print gives no complete datum frame (the draft's suggested datums: {frame}); confirm "
-                             "them, or name the datums on the print to locate by true position")
+        frame = ", ".join(f"{d.letter} {d.note}" for d in draft_datums)
+        if frame:
+            confirmations.append(f"{n_pm} location(s) are drafted as plus/minus dimensions from the part faces: the "
+                                 f"print gives no complete datum frame (the draft's suggested datums: {frame}); "
+                                 "confirm them, or name the datums on the print to locate by true position")
+        else:  # the print's frame is complete; these locations it does not tie to it
+            confirmations.append(f"{n_pm} location(s) are drafted as plus/minus dimensions from the part faces where "
+                                 "the print's datum frame does not locate them; confirm them against the print")
     if n_aql:
         confirmations.append(f"Sampling: AQL 1.0 is drafted for {n_aql} line(s) (lot of {part.quantity}); confirm "
                              "the sampling standard and level")
@@ -2060,6 +2136,20 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
         notes.append("No PMI in the model: sizes come from the model and the print requirements")
     return InspectionPlan(part_number=part.part_number, revision=part.revision, characteristics=chars,
                           datums=drf.datums, confirmations=confirmations, notes=notes)
+
+
+def _flag_datum_rows(chars: list[Characteristic], datums: list[Datum]) -> None:
+    """A print datum's feature carries its letter on its own size row (the seat that is
+    datum D): the one whose value the datum names ("47 H7 seat"), else its first size row."""
+    for d in datums:
+        if d.source == "draft" or not d.feature_id or d.kind != "axis":
+            continue
+        rows = [c for c in chars if c.feature_id == d.feature_id and c.kind in ("hole_diameter", "outside_diameter")]
+        m = re.search(r"(\d+(?:\.\d+)?)", d.note)
+        named = float(m.group(1)) if m else None
+        hit = next((c for c in rows if named is not None and abs(c.nominal - named) < 0.01), rows[0] if rows else None)
+        if hit is not None and hit.datum is None:
+            hit.datum = d.letter
 
 
 # ---------------------------------------------------------------- reviewer labels

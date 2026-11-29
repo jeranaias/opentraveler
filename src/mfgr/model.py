@@ -376,6 +376,7 @@ class Characteristic(BaseModel):
     kind: str | None = None  # gauge class: hole_diameter, position, profile, ... (drawing symbol choice)
     zone: Literal["diameter"] | None = None  # geometric tolerance with a cylindrical zone
     datum_refs: list[str] = Field(default_factory=list)  # DRF letters a geometric tolerance refers to
+    datum: str | None = None  # this row's feature is that print datum (its size row carries the datum symbol)
     basic: list[BasicLocation] = Field(default_factory=list)  # true-position basic dims from the DRF origin
     requirement: str | None = None  # the Requirement.feature it carries (print requirement)
     pattern: dict[str, float | None] | None = None  # bolt circle basics: pcd, start_angle_deg, pitch_angle_deg
