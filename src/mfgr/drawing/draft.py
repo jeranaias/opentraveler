@@ -1057,6 +1057,13 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         fids = {fid for v in o.values() for fid in v.feature_ids}
         if fids and fids <= ref_feats:
             o.ref = True
+    # an ordinate no plan row reads that lands on a step's centroid points at a
+    # construction point, not an edge: a step is located by its own width from the faces
+    # it opens onto (round 29: the gearbox recess's '(140.7)' pointed at nothing)
+    steps = {f.id for f in geo.features if f.kind == FeatureKind.step}
+    b.anns = [o for o in b.anns if not (o.kind == "ordinate" and not o.char_ids and not o.ref
+                                        and (fids := {fid for v in o.values() for fid in v.feature_ids})
+                                        and fids <= steps)]
     # a vertical dimension between two faces the ordinates already stand on goes to the
     # other side of the view: its extension lines would run through the ordinate values
     for a in b.anns:
