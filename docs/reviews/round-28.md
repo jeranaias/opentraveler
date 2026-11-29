@@ -50,9 +50,8 @@ Majors:
    - The left extension line rises from inside the fillet arc. The right one stands inside the flange
      end.
    - Even drawn correctly, C026 runs from the fillet's tangent line, which no one can probe.
-   - Fix: MAP drops C026, because the overhang follows from 57.5 (balloon 17) and 28 (balloon 7). Or
-     MAP measures the overhang from the body face (29.5), and SHEET draws its extension lines from the
-     edges.
+   - Fix: MAP drops C026 (the step follows from the 57.5 overall), or measures it from a real face, and
+     SHEET draws its extension lines from the edges.
 2. **The Ø19-pattern holes' size has no balloon.**
    - C009 "F002..F006 4X hole dia 3.20" is ballooned once (22), on the "2X Ø3.2 THRU ON Ø16 PCD"
      callout. Balloon 21 on the Ø19 callout binds only the PCD row (C032).
@@ -65,19 +64,15 @@ Minors:
 2. The reference "(43.4)" in the top view ends at sheet x 43.4 from C, where there is no edge, centre or
    tangent. The generator flags it as a construction point. Drop it.
 
-Not defects:
-- The two 32s are Y (top view, the Ø32 flange disc) and Z (front view).
-- The "(21)" is 7 + 14 to the second hole pair.
-- The readiness reason "Ø16 not found in the right view" is the generator's check. Section A-A draws the
-  bore with datum A.
+Not a defect: the readiness reason "Ø16 not found in the right view" comes from the generator's check.
+Section A-A draws the bore, with datum A.
 
 Correct:
-- Ø16 H8 (+0.027/0) carries datum A. 13.5 from B and 11 from D locate it.
-- The motor seat carries ⏥ 0.05 as datum B and ∥ 0.1 | A |.
-- The motor patterns are on Ø16 and Ø19 ±0.05 PCD at 45° and 135° ±0.5° about the Ø8.
+- Ø16 H8 (+0.027/0) THRU is datum A, shown in Section A-A with 13.5, 11 and 22.
+- The motor seat is datum B with ⏥ 0.05, and ∥ 0.1 | A |.
+- The motor patterns are on the Ø16 and Ø19 ±0.05 PCDs at 45° and 135° ±0.5°.
 - The clamp slit is 1.5 +0.1/0.
-- The coaxial clamp holes (M3 one side, Ø3.4 c'bore the other) are dimensioned once with paired
-  balloons.
+- Datums C and D are placed.
 
 ## Linter change (1ee8d01)
 
