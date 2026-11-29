@@ -1,0 +1,161 @@
+name: Drawings
+
+# The drawing matrix: each hero part is drafted, linted with mfgr.drawing_lint and rendered
+# (scripts/review_drawings.py), one job per part. The aggregate job writes the per-sheet table,
+# the balloon audit and the scoreboard diff to the run summary (scripts/scoreboard.py) and fails
+# only when a sheet published as passed (docs/status/drawings.json) stops passing the linter.
+# GitHub-hosted runners only; never a self-hosted runner on a public repo.
+on:
+  pull_request:
+    paths:
+      - "src/mfgr/drawing/**"
+      - "src/mfgr/drawing_lint/**"
+      - "src/mfgr/inspection/**"
+      - "src/mfgr/geometry/**"
+      - "src/mfgr/model.py"
+      - "examples/hero/**"
+      - "scripts/review_drawings.py"
+      - "scripts/scoreboard.py"
+      - "docs/drawings/scoreboard.json"
+      - "docs/status/drawings.json"
+      - "tests/golden/drawing/**"
+      - "uv.lock"
+      - ".github/workflows/drawings.yml"
+  push:
+    paths:
+      - "src/mfgr/drawing/**"
+      - "src/mfgr/drawing_lint/**"
+      - "src/mfgr/inspection/**"
+      - "src/mfgr/geometry/**"
+      - "src/mfgr/model.py"
+      - "examples/hero/**"
+      - "scripts/review_drawings.py"
+      - "scripts/scoreboard.py"
+      - "docs/drawings/scoreboard.json"
+      - "docs/status/drawings.json"
+      - "tests/golden/drawing/**"
+      - "uv.lock"
+      - ".github/workflows/drawings.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read  # the pixel diff downloads the last successful run's sheets (read only)
+
+concurrency:
+  group: drawings-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYPDFIUM2: "pypdfium2>=4.30,<5"
+  OMP_NUM_THREADS: "2"
+
+jobs:
+  sheet:
+    name: sheet ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [robot_elbow_bracket, gearbox_housing, quad_motor_mount, spindle_shaft, sheet_enclosure,
+               heatsink_block, pump_hub, welded_bracket]
+    steps:
+      - name: Start clock
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: uv sync
+        run: |
+          t=$(date +%s)
+          uv sync --frozen --python 3.12
+          echo "SYNC_SECONDS=$(( $(date +%s) - t ))" >> "$GITHUB_ENV"
+      - name: Cache the built STEP
+        uses: actions/cache@v4
+        with:
+          path: .step-cache
+          key: step-${{ matrix.part }}-${{ hashFiles(format('examples/hero/{0}.py', matrix.part), 'examples/hero/_common.py', 'uv.lock') }}
+      - name: Draft, lint, audit and render
+        id: draw
+        run: |
+          t=$(date +%s)
+          set +e
+          uv run --frozen --with "$PYPDFIUM2" python scripts/review_drawings.py \
+            --out out/ci --part "${{ matrix.part }}" --step-cache .step-cache --json > out-summary.json
+          rc=$?
+          set -e
+          cat out-summary.json
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          echo "SCRIPT_SECONDS=$(( $(date +%s) - t ))" >> "$GITHUB_ENV"
+          # 0 passes the linter, 1 drew but fails it (the aggregate decides), 2 did not draw
+          if [ "$rc" -ge 2 ]; then echo "::error title=${{ matrix.part }}::the sheet did not draw (rc=$rc)"; fi
+      - name: Pixel diff against the last successful run (information only)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.base_ref || github.ref_name }}
+        run: |
+          d=out/ci/${{ matrix.part }}
+          [ -f "$d/sheet.png" ] || exit 0
+          id=$(gh run list -R "$GITHUB_REPOSITORY" -w drawings.yml -b "$BASE" -s success -L 1 --json databaseId -q '.[0].databaseId' || true)
+          if [ -z "$id" ]; then echo '{"note": "no earlier successful run on '"$BASE"'"}' > "$d/pixdiff.json"; exit 0; fi
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n "drawing-${{ matrix.part }}" -D baseline || true
+          old=$(find baseline -name sheet.png | head -1)
+          if [ -z "$old" ]; then echo '{"note": "baseline run '"$id"' has no sheet"}' > "$d/pixdiff.json"; exit 0; fi
+          uv run --frozen python scripts/scoreboard.py pixdiff "$d/sheet.png" "$old" "$d/diff.png"
+      - name: Job timing
+        if: always()
+        run: |
+          mkdir -p out/ci/${{ matrix.part }}
+          now=$(date +%s)
+          printf '{"job_seconds": %s, "sync_seconds": %s, "script_seconds": %s, "rc": "%s"}\n' \
+            "$(( now - JOB_START ))" "${SYNC_SECONDS:-null}" "${SCRIPT_SECONDS:-null}" "${{ steps.draw.outputs.rc }}" \
+            > out/ci/${{ matrix.part }}/timing.json
+          cat out/ci/${{ matrix.part }}/timing.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drawing-${{ matrix.part }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            out/ci/summary.json
+            out/ci/summary.md
+            out/ci/${{ matrix.part }}/*.svg
+            out/ci/${{ matrix.part }}/*.pdf
+            out/ci/${{ matrix.part }}/*.png
+            out/ci/${{ matrix.part }}/lint.json
+            out/ci/${{ matrix.part }}/plan.json
+            out/ci/${{ matrix.part }}/drawing.json
+            out/ci/${{ matrix.part }}/audit.md
+            out/ci/${{ matrix.part }}/golden.json
+            out/ci/${{ matrix.part }}/timing.json
+            out/ci/${{ matrix.part }}/pixdiff.json
+      - name: Fail when the sheet did not draw
+        if: steps.draw.outputs.rc != '0' && steps.draw.outputs.rc != '1'
+        run: exit 1
+
+  aggregate:
+    needs: sheet
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: drawing-*
+          path: art
+      - name: Scoreboard, published-sheet gate and balloon audit
+        run: python3 scripts/scoreboard.py aggregate art
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drawings-aggregate
+          retention-days: 14
+          path: |
+            art/aggregate.md
+            art/aggregate.json

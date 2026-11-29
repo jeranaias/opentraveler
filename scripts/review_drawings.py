@@ -9,7 +9,19 @@ For each hero part (examples/hero) and each test part (tests/test_drawing_parts)
 it writes <out>/<name>/: the STEP, the sheet (SVG/PDF/DXF), geometry.json,
 plan.json, drawing.json, lint.json, sheet.png (full sheet) and q1..q4.png
 (quadrants at full resolution, for reading small text). <out>/summary.json and
-<out>/summary.md collect the linter verdicts.
+<out>/summary.md collect the linter verdicts, with each part's stage timings.
+
+Each part dir also gets audit.md (the balloon audit: printed balloon -> characteristic ->
+plan row -> printed text -> view, flagging rows the sheet does not carry and one printed
+value carrying several rows) and golden.json (characteristic, balloon, view and text per
+printed dimension, no coordinates; compared with tests/golden/drawing/<part>.json).
+
+    --part NAME[,NAME]   only these parts (same as --only)
+    --step-cache DIR     reuse DIR/<name>.step for a hero part; write it there after a build
+    --json               print summary.json to stdout when done
+
+Exit code: 0 every sheet drew and passes the linter, 1 a sheet drew but fails the linter,
+2 a sheet did not draw (an exception in the chain) or a part name is unknown.
 """
 
 from __future__ import annotations
@@ -17,7 +29,10 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import re
+import shutil
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -26,6 +41,74 @@ HERO = ROOT / "examples" / "hero"
 HERO_PARTS = ["robot_elbow_bracket", "gearbox_housing", "quad_motor_mount", "spindle_shaft", "sheet_enclosure",
               "heatsink_block", "pump_hub", "welded_bracket"]
 TEST_PARTS = ["make_plate", "make_shaft", "make_bracket"]
+COUNT_TEXT = re.compile(r"^\s*\d+\s*[xX×]")
+
+
+def _md(s: object) -> str:
+    return str(s).replace("|", "\\|").replace("\n", " ")
+
+
+def golden(plan, dwg) -> dict:
+    """What the sheet says, without where: each printed dimension's characteristic, balloon,
+    view and text, and each plan row the sheet should carry. Stable across layout moves."""
+    dims = sorted(({"characteristic": d.characteristic_id, "balloon": d.balloon, "view": d.view, "text": d.text}
+                   for d in dwg.dimensions), key=lambda d: (d["characteristic"] or "~", d["view"], d["text"]))
+    return {"part_number": dwg.part_number, "revision": dwg.revision, "sheet": dwg.sheet, "views": list(dwg.views),
+            "characteristics": [{"id": c.id, "description": c.description} for c in plan.characteristics],
+            "dimensions": dims}
+
+
+def audit(plan, dwg) -> tuple[str, int]:
+    """The balloon audit table for one sheet (markdown) and the number of rows it flags."""
+    rows = {c.id: c for c in plan.characteristics}
+    printed: dict[str, list] = {}
+    for d in dwg.dimensions:
+        if d.characteristic_id:
+            printed.setdefault(d.characteristic_id, []).append(d)
+    # the balloons as the sheet prints them (a range balloon "8-9" is one mark for two rows)
+    marks: list[tuple[str, list[str]]] = []
+    try:
+        from mfgr.drawing_lint.svgsheet import read_svg
+
+        for b in sorted(read_svg(dwg.svg_path).balloons, key=lambda b: (b.numbers or [10 ** 6], b.label)):
+            marks.append((b.label, list(b.char_ids)))
+    except Exception:  # noqa: BLE001 - fall back to the drawing's own balloon numbers
+        marks = []
+    if not any(c for _, c in marks):
+        by_no: dict[int, list[str]] = {}
+        for cid, ds in printed.items():
+            for d in ds:
+                if d.balloon is not None:
+                    by_no.setdefault(int(d.balloon), []).append(cid)
+        marks = [(str(n), sorted(set(c))) for n, c in sorted(by_no.items())]
+    lines = [f"### {dwg.part_number}", "",
+             "| balloon | characteristic | plan row | printed text | view | flag |", "|---|---|---|---|---|---|"]
+    flagged, seen = 0, set()
+    for label, cids in marks:
+        firsts = [(printed[c][0].view, printed[c][0].text) for c in cids if printed.get(c)]
+        for cid in cids or ["-"]:
+            seen.add(cid)
+            row, ds, flag = rows.get(cid), printed.get(cid, []), []
+            if row is None:
+                flag.append("balloon names no plan row")
+            if not ds:
+                flag.append("no printed value")
+            else:
+                shared = firsts.count((ds[0].view, ds[0].text))
+                if shared > 1 and not COUNT_TEXT.match(ds[0].text):
+                    flag.append(f"one printed '{ds[0].text}' carries {shared} rows with no nX")
+            flagged += bool(flag)
+            lines.append(f"| {_md(label)} | {cid} | {_md(row.description) if row else ''} | "
+                         f"{_md('; '.join(d.text for d in ds))} | {_md(', '.join(sorted({d.view for d in ds})))} | "
+                         f"{'**' + _md('; '.join(flag)) + '**' if flag else ''} |")
+    for cid, row in rows.items():
+        if cid not in seen:
+            flagged += 1
+            ds = printed.get(cid, [])
+            lines.append(f"| - | {cid} | {_md(row.description)} | {_md('; '.join(d.text for d in ds))} | "
+                         f"{_md(', '.join(sorted({d.view for d in ds})))} | **no balloon on the sheet** |")
+    lines += ["", f"{len(rows)} plan rows, {len(marks)} balloons, {flagged} flagged.", ""]
+    return "\n".join(lines), flagged
 
 
 def chain(part, step: str, out: Path, meta: dict | None = None):
@@ -70,7 +153,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", default="")
+    ap.add_argument("--part", default="", help="same as --only")
+    ap.add_argument("--json", action="store_true", help="print summary.json to stdout when done")
     ap.add_argument("--dpi", type=int, default=220)
+    ap.add_argument("--step-cache", default="", help="directory of built hero STEP files to reuse")
     a = ap.parse_args()
     out_root = Path(a.out)
     out_root.mkdir(parents=True, exist_ok=True)
@@ -80,21 +166,42 @@ def main() -> int:
     from mfgr.pipeline import part_from_meta
 
     names = HERO_PARTS + TEST_PARTS
-    if a.only:
-        names = [n for n in names if n in a.only.split(",")]
+    only = [n for n in f"{a.only},{a.part}".split(",") if n]
+    if only:
+        unknown = sorted(set(only) - set(names))
+        if unknown:
+            print(f"unknown part(s): {', '.join(unknown)}", file=sys.stderr)
+            return 2
+        names = [n for n in names if n in only]
     summary = {}
     for name in names:
         out = out_root / name
         out.mkdir(parents=True, exist_ok=True)
+        secs: dict[str, float] = {}
+        t = time.perf_counter()
+
+        def lap(stage: str) -> None:
+            nonlocal t
+            now = time.perf_counter()
+            secs[stage] = round(now - t, 2)
+            t = now
+
         try:
             meta = None
             if name in HERO_PARTS:
-                from build123d import export_step
-
-                shape = importlib.import_module(name).build()
                 meta = json.loads((HERO / f"{name}.meta.json").read_text(encoding="utf-8"))
                 step = str(out / f"{name}.step")
-                export_step(shape, step)
+                cached = Path(a.step_cache) / f"{name}.step" if a.step_cache else None
+                if cached is not None and cached.is_file():
+                    shutil.copyfile(cached, step)
+                    secs["step_cached"] = 1
+                else:
+                    from build123d import export_step
+
+                    export_step(importlib.import_module(name).build(), step)
+                    if cached is not None:
+                        cached.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(step, cached)
                 # the print's requirements and notes (its datum reference frame) reach the
                 # plan exactly as the pipeline reads a part meta
                 part = part_from_meta(meta, step)
@@ -103,15 +210,24 @@ def main() -> int:
 
                 part, step, _, _ = getattr(tdp, name)(str(out))
                 meta = {"part_number": part.part_number, "revision": part.revision}
+            lap("build")
             geo, plan, dwg = chain(part, step, out, meta)
+            lap("chain")
             found = lint(dwg.svg_path, plan=plan, meta=meta, drawing=dwg, geometry=geo)
             ok, counts = verdict(found)
             (out / "lint.json").write_text(json.dumps({"pass": ok, "counts": counts,
                                                        "findings": [v.to_dict() for v in found]}, indent=1,
                                                       ensure_ascii=False), encoding="utf-8")
+            text, flagged = audit(plan, dwg)
+            (out / "audit.md").write_text(text, encoding="utf-8")
+            (out / "golden.json").write_text(json.dumps(golden(plan, dwg), indent=1, ensure_ascii=False) + "\n",
+                                             encoding="utf-8")
+            lap("lint")
             render(dwg.pdf_path, out, a.dpi)
+            lap("render")
             summary[name] = {"part": part.part_number, "pass": ok, "counts": counts, "svg": dwg.svg_path,
-                             "generator_ready": dwg.confidence.ready, "generator_reasons": dwg.confidence.reasons[:15]}
+                             "generator_ready": dwg.confidence.ready, "generator_reasons": dwg.confidence.reasons[:15],
+                             "audit_flagged": flagged, "seconds": secs}
             print(f"{name:22s} {'PASS' if ok else 'FAIL'} {counts}", flush=True)
         except Exception as e:  # report and carry on with the other parts
             summary[name] = {"error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-2000:]}
@@ -126,7 +242,11 @@ def main() -> int:
             lines.append(f"| {name} ({s['part']}) | {'PASS' if s['pass'] else 'FAIL'} | {c['critical']} | "
                          f"{c['major']} | {c['minor']} |")
     (out_root / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return 0
+    if a.json:
+        print(json.dumps(summary, indent=1, ensure_ascii=False))
+    if any("error" in s for s in summary.values()):
+        return 2
+    return 0 if all(s.get("pass") for s in summary.values()) else 1
 
 
 if __name__ == "__main__":
