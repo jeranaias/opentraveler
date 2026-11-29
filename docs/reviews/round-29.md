@@ -146,3 +146,34 @@ relative to B, and with it the Ø9 holes' edge distance, is uncontrolled. Fix: p
 for example 82.5 ±0.4 like the Y 100, or put a profile | A | B | C | on the outline.
 
 Majors 2 (the 12 + 60 + 8 = 80 chain) and 3 (150 twice) are unchanged on this head and are with MAP.
+
+## Gearbox pre-check of #93 (PR run 46291260604, 3fdaf5f on integ1 cd862eb with #60): PASS 0/0/2
+
+CI scores the sheet 0/0/1 (LAY-04). All 37 rows are ballooned, and no plan row lacks a balloon.
+
+- **X outline located:** 82.5 ±0.25 (balloon 7, C037) runs from the left flange edge to B's axis. It
+  matches the geometry. The bottom view's "(82.5)" repeats it as a reference, which is allowed.
+- **Height chain open:** the wall is printed "(60)". 12 (balloon 1) + (60) + ↧8 (balloon 34) = 80
+  (balloon 4) now leaves one value unstated.
+- **150 once:** "(240) X (150) RECESS ↧8". Balloon 34 binds only the depth row C027, and balloon 22
+  (C005) is the only 150.
+- **C004** reads "End wall thickness X 8.00 (cavity end wall to body end face)", which is what the 8
+  measures.
+- **Positions now from the datums:**
+  - The 12X Ø9, 2X Ø8 and pocket basics count from B in X (70, 3.5, 62.5, 128.5, 195) and from the
+    centre line in Y (45, 87.5).
+  - The cross bore D is 38 basic from A, on the centre line.
+  - The 4X M5 sit on Ø38 | A | D |. The 4X M6 sit on Ø66 | A | B | C | and the 6X M6 on
+    Ø86 | A | C | B |.
+- The ordinates either side of a zero carry no sign. Their position on the sheet makes the side
+  unambiguous, so this is not a finding.
+
+Minors:
+1. LAY-04 (four crossings, one finding).
+2. The 8's right extension line runs through the sectioned flange. It was ruled to stay.
+
+The readiness reasons C008/C022 ("the plan's basic 110 from A") are plan-level. The print boxes 38 from
+A, which is correct.
+
+Verdict: **PASS 0/0/2** on #93's run. The sheet passes again on the integ1 run once #93 merges, provided
+that run is unchanged.
