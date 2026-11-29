@@ -417,42 +417,49 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     for vname, p, q in getattr(b, "thread_lines", []):
         if vname in names:
             lay.thread_line(views[vname], p, q)
-    for k, ad in enumerate(getattr(b, "angle_dims", [])):
-        vname, cx, cy, a0, a1, rr = ad[:6]
-        if vname in names:
-            rings = [r2 for vn2, x2, y2, r2 in b.pcd_circles if vn2 == vname and math.hypot(x2 - cx, y2 - cy) < 0.02]
-            ann = getattr(b, "angle_anns", {}).get(k)
-            # the angle that clocks a positioned bolt circle is basic, like its PCD (Y14.5)
-            ids = set(ad[6]) if len(ad) > 6 else set()
-            basic = bool(ids & getattr(b, "positioned", set())) and not (ann is not None and ann.char_ids)
-            # the ordinates of this view are drawn later: their extension lines run from each
-            # feature out to the view edge, and the angle's value must not sit on one
-            v = views[vname]
-            later = []
-            for o in b.anns:
-                if o.kind != "ordinate" or o.view != vname or o.p1 is None:
-                    continue
-                x, y = o.p1
-                bx0, by0, bx1, by1 = v.bbox
-                end = {"left": (bx0 - 5, y), "right": (bx1 + 5, y), "top": (x, by1 + 5),
-                       "bottom": (x, by0 - 5)}.get(o.side)
-                if end is not None:
-                    p, q = v.s(x, y), v.s(*end)
-                    later.append((p[0], p[1], q[0], q[1]))
-            # so are the linear dimensions: their extension lines run out past the view
-            # edge to rows not yet placed
-            for o in b.anns:
-                if o.kind != "linear" or o.view != vname or o.p1 is None or o.p2 is None:
-                    continue
-                bx0, by0, bx1, by1 = v.bbox
-                far = 40.0 / max(v.scale, 1e-6)
-                for x, y in (o.p1, o.p2):
-                    end = {"left": (bx0 - far, y), "right": (bx1 + far, y), "top": (x, by1 + far),
-                           "bottom": (x, by0 - far)}.get(o.side)
+    order_v2 = v2("order")
+
+    def angles() -> None:
+        for k, ad in enumerate(getattr(b, "angle_dims", [])):
+            vname, cx, cy, a0, a1, rr = ad[:6]
+            if vname in names:
+                rings = [r2 for vn2, x2, y2, r2 in b.pcd_circles if vn2 == vname and math.hypot(x2 - cx, y2 - cy) < 0.02]
+                ann = getattr(b, "angle_anns", {}).get(k)
+                # the angle that clocks a positioned bolt circle is basic, like its PCD (Y14.5)
+                ids = set(ad[6]) if len(ad) > 6 else set()
+                basic = bool(ids & getattr(b, "positioned", set())) and not (ann is not None and ann.char_ids)
+                # the ordinates of this view are drawn later: their extension lines run from each
+                # feature out to the view edge, and the angle's value must not sit on one
+                v = views[vname]
+                later = []
+                for o in b.anns:
+                    if o.kind != "ordinate" or o.view != vname or o.p1 is None:
+                        continue
+                    x, y = o.p1
+                    bx0, by0, bx1, by1 = v.bbox
+                    end = {"left": (bx0 - 5, y), "right": (bx1 + 5, y), "top": (x, by1 + 5),
+                           "bottom": (x, by0 - 5)}.get(o.side)
                     if end is not None:
                         p, q = v.s(x, y), v.s(*end)
                         later.append((p[0], p[1], q[0], q[1]))
-            lay.angle_dim(v, cx, cy, a0, a1, rr, rings, ann=ann, basic=basic, later=later)
+                # so are the linear dimensions: their extension lines run out past the view
+                # edge to rows not yet placed
+                for o in b.anns:
+                    if o.kind != "linear" or o.view != vname or o.p1 is None or o.p2 is None:
+                        continue
+                    bx0, by0, bx1, by1 = v.bbox
+                    far = 40.0 / max(v.scale, 1e-6)
+                    for x, y in (o.p1, o.p2):
+                        end = {"left": (bx0 - far, y), "right": (bx1 + far, y), "top": (x, by1 + far),
+                               "bottom": (x, by0 - far)}.get(o.side)
+                        if end is not None:
+                            p, q = v.s(x, y), v.s(*end)
+                            later.append((p[0], p[1], q[0], q[1]))
+                    # MFGR_DRAWING_V2=order: every row is down already, the obstacle grid is complete
+                lay.angle_dim(v, cx, cy, a0, a1, rr, rings, ann=ann, basic=basic, later=() if order_v2 else later)
+
+    if not order_v2:
+        angles()
     for vname, cx, cy, rr in b.pcd_circles:
         if vname in names:
             lay.pcd_circle(views[vname], cx, cy, rr)
@@ -488,6 +495,8 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
                 if lay.free(t.bbox(), pad=0.6):
                     break
             lay.text(t)
+    if order_v2:
+        angles()
     # notes block: first free spot
     nsz = 3.5  # cap height 2.5 mm
     placed = None
@@ -534,7 +543,10 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     # callouts: a callout that finds no room goes first on the next try, since an
     # earlier leader may have taken the only way out of the view
     order = [a for a in b.anns if a.kind == "callout" and a.view in names]
-    lay.fix_crossed_balloons()  # dimension balloons settled before any leader is routed round them
+    if order_v2:  # a check: rows are placed with their balloons, nothing moves afterwards
+        at.problems += [f"balloon of {aid} crossed by a later line" for aid in lay.crossed_balloons()]
+    else:
+        lay.fix_crossed_balloons()  # dimension balloons settled before any leader is routed round them
     snap = lay.snapshot()
     best_try = None
     # (and one whose leader had to cross other lines goes first too, so it gets the
@@ -562,7 +574,12 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
         lay.restore(snap)
         for a in best_try[1]:
             lay.callout(views[a.view], a)
-    lay.fix_crossed_balloons()
+    if order_v2:
+        crossed = set(lay.crossed_balloons())
+        at.problems += [f"balloon of {aid} crossed by a leader" for aid in sorted(crossed)
+                        if f"balloon of {aid} crossed by a later line" not in at.problems]
+    else:
+        lay.fix_crossed_balloons()
     at.strained = [" ".join(a.text_lines())[:40] + " <- " + lay.strain_why.get(a.id, "") for a in b.anns if a.id in set(lay.relaxed)]
     lay.notes(placed[0] + 1.0, placed[3] - 1.0, notes, size=nsz)
     at.sheet = sheet

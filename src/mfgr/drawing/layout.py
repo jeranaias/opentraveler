@@ -1034,6 +1034,16 @@ class Layout:
             self.problems.append(f"balloons for {', '.join(ids)} overlap other content")
         self.draw_balloons(a, ids, chosen)
 
+    def crossed_balloons(self) -> list[str]:
+        """Annotations whose balloons a line drawn after them crosses (a check: nothing moves)."""
+        out = []
+        for aid, (a, *_rest) in getattr(self, "balloon_req", {}).items():
+            own = f"{a.id}:b"
+            rs = [q for q, o in self.rects if o == own]
+            if rs and any(seg_hits_rect(*s, rect_inflate(q, -0.4)) for q in rs for s, o in self.segs if o != own):
+                out.append(a.id)
+        return out
+
     def fix_crossed_balloons(self) -> None:
         """Balloons placed before a later dimension drew its extension lines through
         them: placed again now that every line is down."""
