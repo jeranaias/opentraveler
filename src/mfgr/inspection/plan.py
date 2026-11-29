@@ -63,6 +63,7 @@ class _Draft:
     requirement: str | None = None  # the print requirement it carries
     critical: bool | None = None  # set by a print requirement
     optional: str | None = None  # candidate kept only when a requirement claims it (pcd, distance, thickness)
+    group: str | None = None  # the feature group a split pattern came from (both bolt circles of a 10X)
     match_kind: str | None = None  # what a print requirement may claim it as: location, distance, pcd
     count: int | None = None  # pattern size (one characteristic, n features)
     pattern: dict | None = None  # bolt circle: pcd, start_angle_deg, pitch_angle_deg (basic)
@@ -1667,11 +1668,19 @@ def _apply_requirements(reqs: list[Requirement], drafts: list[_Draft], cands: li
                         and (abs((d.feature.params.get("tap_drill_for_M") or 0) - m) < 1e-6
                              or abs((d.feature.params.get("thread_nominal") or 0) - m) < 1e-6)), None)
             if hit is not None:
-                taken.add(id(hit))
-                hit.char_type, hit.nominal, hit.unit = "thread", m, "mm"
-                hit.tol = Tolerance(plus=0.0, minus=0.0, source=r.source)
-                hit.default_kind, hit.requirement, hit.critical = "none", r.feature, r.critical
-                hit.description = hit.description.split(" hole dia")[0] + " " + _thread_text(r, True)
+                # a split pattern (two bolt circles of one "10X") is one requirement on every circle
+                same = [hit] + ([d for d in drafts if d is not hit and hit.group and d.group == hit.group
+                                 and id(d) not in taken and not d.requirement and d.char_type == hit.char_type
+                                 and d.feature is not None and d.feature.kind == hit.feature.kind
+                                 and (abs((d.feature.params.get("tap_drill_for_M") or 0) - m) < 1e-6
+                                      or abs((d.feature.params.get("thread_nominal") or 0) - m) < 1e-6)]
+                                if hit.group else [])
+                for h in same:
+                    taken.add(id(h))
+                    h.char_type, h.nominal, h.unit = "thread", m, "mm"
+                    h.tol = Tolerance(plus=0.0, minus=0.0, source=r.source)
+                    h.default_kind, h.requirement, h.critical = "none", r.feature, r.critical
+                    h.description = h.description.split(" hole dia")[0] + " " + _thread_text(r, True)
                 continue
             # an external thread: the turned diameter at the thread size nearest an end
             turned = [d for d in drafts if d.feature is not None and id(d) not in taken and not d.requirement
@@ -1833,12 +1842,39 @@ def _feature_units(geo: PartGeometry) -> tuple[list[list[Feature]], dict[K, list
     return units, general
 
 
+def _bolt_circles(fs: list[Feature], geo: PartGeometry):
+    """Same-size holes that fit no single pattern but are a bolt circle round each of
+    several bores (_split_on_bores), else None."""
+    f0 = fs[0]
+    ai = _axis_index(f0)
+    if len(fs) < 6 or f0.kind not in HOLE_KINDS or ai is None or any(f.location is None for f in fs):
+        return None
+    plane = [i for i in range(3) if i != ai]
+    pts = [tuple(_xyz(f.location)[i] for i in plane) for f in fs]
+    grid, circ = _pattern_fit(pts)  # type: ignore[arg-type]
+    if grid is not None or circ is not None or (len(fs) >= 7 and _hex(pts) is not None):  # type: ignore[arg-type]
+        return None
+    return _split_on_bores(fs, geo, ai)
+
+
 def _unit_drafts(fs: list[Feature], geo: PartGeometry, csk: set[str], drf: _DRF) -> list[_Draft]:
     f0 = fs[0]
     n = len(fs)
     prefix = f"{n}X " if n > 1 else ""
     ids = [f.id for f in fs]
     head = f"{f0.id}{'..' + fs[-1].id if n > 1 else ''}"
+    split = _bolt_circles(fs, geo) if f0.id not in csk else None
+    if split:
+        # cap screws round two bearing bores: each bolt circle is its own pattern, its size,
+        # thread and depth rows beside its own position (one balloon group per circle); the
+        # rows remember the one feature group they came from, so a print requirement on
+        # "10X" claims every circle
+        grouped: list[_Draft] = []
+        for _bore, g in split:
+            for d in _unit_drafts(g, geo, csk, drf):
+                d.group = head
+                grouped.append(d)
+        return grouped
     sizes = _countersink_drafts(f0) if f0.id in csk else _size_drafts(f0, geo)
     out: list[_Draft] = []
     for d in sizes:

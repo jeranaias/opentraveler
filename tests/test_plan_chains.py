@@ -150,3 +150,18 @@ def test_i7_through_stock_and_i10():
     plan2 = N(characteristics=[row("C1", 8.0, "thickness", ["F3"])], datums=[])
     i10 = [f for f in check_ir([], plan2, [], geo=geo) if f.startswith("I10")]
     assert len(i10) == 2 and "F1" in i10[0] and "F2" in i10[1], i10
+
+
+def test_gearbox_m6_split_per_bolt_circle(tmp_path: Path):
+    """The 10X M6 cap screw holes are two bolt circles (4X round B, 6X round C): the
+    thread and depth rows split the same way as the true positions, and the one print
+    requirement '10X M6' claims both circles."""
+    plan = _plan("gearbox_housing", tmp_path)
+    m6 = [c for c in plan.characteristics if c.kind == "thread" and abs(c.nominal - 6.0) < 1e-6]
+    assert sorted(c.count for c in m6) == [4, 6], [c.description for c in m6]
+    assert all(c.requirement and "M6x1-6H" in c.description for c in m6)
+    pos = {frozenset(c.feature_ids) for c in plan.characteristics if c.kind == "position" and c.datum_refs
+           and c.pattern and c.pattern.get("pcd") in (66.0, 86.0)}
+    assert {frozenset(c.feature_ids) for c in m6} == pos
+    depth = [c for c in plan.characteristics if c.kind == "depth" and frozenset(c.feature_ids) in pos]
+    assert sorted(c.count for c in depth) == [4, 6]
