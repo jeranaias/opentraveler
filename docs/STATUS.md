@@ -25,7 +25,7 @@ In the DB run, the release mix is 25 parts, each released new, re-released uncha
 
 <img alt="OT-1001 bill of process in Carbon's own interface after release through the DB test backend, on a self-hosted Carbon instance" src="media/carbon-ot1001-bill-of-process.jpg" width="720">
 
-<sub>OT-1001 in Carbon's own interface, self-hosted, re-released through the DB test backend on 2026-11-29 from the current draft, approved by a named engineer, read-back diff empty. Released without its drawing, which passed the drawing checker later the same day (round 26).</sub>
+<sub>OT-1001 in Carbon's own interface, self-hosted, re-released through the DB test backend on 2026-11-29 from the current draft, approved by a named engineer, read-back diff empty. Released with its drawing attached (PDF and DXF of the sheet that passed the drawing checker in round 26), now make-method version 4.</sub>
 
 ## By area
 

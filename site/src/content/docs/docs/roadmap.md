@@ -11,7 +11,7 @@ OpenTraveler is built in public. The live tracker is the [milestones page](https
 - Review UI: a per-part To decide list, the Decisions page with grouped bulk confirm and shop-level "always accept" rules, Shop settings, and named approval; nothing is released without it.
 - Release to Carbon with read-back: routing, inspection plan with the drawing's balloon numbers, setup sheets, tools, in-process check steps, traveler PDF and AS9102 Forms 1-3. Proven by direct database writes to a self-hosted Carbon (100/100); the HTTP path is tested against a mock validated against Carbon's OpenAPI spec.
 - Exports: AS9102 Forms 1-3, shop-floor traveler PDF, QIF 3 characteristics, quote CSV.
-- OT-1001 re-released into the self-hosted test Carbon on 29 Nov with a named approver and the full floor pack, read-back diff empty; its drawing passed the checker afterwards and is not attached ([#4](https://github.com/jeranaias/opentraveler/issues/4)).
+- OT-1001 re-released into the self-hosted test Carbon on 29 Nov with a named approver, the full floor pack and its checker-passed drawing (PDF and DXF) attached, read-back diff empty ([#4](https://github.com/jeranaias/opentraveler/issues/4)).
 - Four sample drawing sheets pass the drawing checker: robot bracket OT-1001 (round 26), heatsink OT-1006 (round 21), spindle OT-1004 and pump hub OT-1007 (round 25, after being withdrawn in rounds 22 and 23) ([Drawings](/opentraveler/drawings/)).
 
 ## Not proven yet

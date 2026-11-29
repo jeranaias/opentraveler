@@ -198,7 +198,7 @@ const showcase = [
                     <source srcset={`${base}media/carbon-ot1001-bill-of-process.webp`} type="image/webp" />
                     <img src={`${base}media/carbon-ot1001-bill-of-process.jpg`} alt={`${carbon.hero.part_number} bill of process in Carbon's own interface after release`} width="1440" height="731" loading="lazy" decoding="async" />
                   </picture>
-                  <figcaption class="note">{carbon.hero.part_number}'s bill of process in Carbon's own interface: a real self-hosted Carbon instance, re-released through the DB test backend on {carbon.hero.released ?? carbon.date} from the current draft ({carbon.hero.operations} operations), approved by a named engineer, read-back diff empty. Released without its drawing, which passed the drawing checker later the same day (round 26).</figcaption>
+                  <figcaption class="note">{carbon.hero.part_number}'s bill of process in Carbon's own interface: a real self-hosted Carbon instance, re-released through the DB test backend on {carbon.hero.released ?? carbon.date} from the current draft ({carbon.hero.operations} operations), approved by a named engineer, read-back diff empty. Released with its drawing attached (PDF and DXF of the sheet that passed the drawing checker in round 26).</figcaption>
                 </figure>
               </>
             ) : release ? (
