@@ -1,6 +1,6 @@
 {
  "note": "Linter results the drawing matrix compares against (.github/workflows/drawings.yml). Score = 1000 x critical + 100 x major + minor. Rewrite with scripts/scoreboard.py write <artifacts> after a change that improves a sheet.",
- "source": "drawing matrix run 46266792582 on drawing/probe-quad (#57: quad 1, LAY-12 and the single 7); welded_bracket from #52 run 46264848571 (lug rows printed as notes until SHEET places them)",
+ "source": "drawing matrix run 46271279924 on drawing/welded-lugs (#63: welded 200 -> 0, lug rows dimensioned in section A-A)",
  "sheets": {
   "gearbox_housing": {
    "part": "OT-1002",
@@ -76,11 +76,11 @@
    "part": "OT-1008",
    "counts": {
     "critical": 0,
-    "major": 2,
+    "major": 0,
     "minor": 0
    },
-   "score": 200,
-   "pass": false
+   "score": 0,
+   "pass": true
   }
  }
 }
