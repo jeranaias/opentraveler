@@ -157,19 +157,19 @@
  "dimensions": [
   {
    "characteristic": "C001",
-   "balloon": 14,
+   "balloon": 13,
    "view": "top",
    "text": "150"
   },
   {
    "characteristic": "C002",
-   "balloon": 21,
+   "balloon": 20,
    "view": "top",
    "text": "120"
   },
   {
    "characteristic": "C003",
-   "balloon": 6,
+   "balloon": 5,
    "view": "front",
    "text": "120"
   },
@@ -181,13 +181,13 @@
   },
   {
    "characteristic": "C005",
-   "balloon": 5,
-   "view": "front",
+   "balloon": 32,
+   "view": "right",
    "text": "10"
   },
   {
    "characteristic": "C006",
-   "balloon": 8,
+   "balloon": 7,
    "view": "front",
    "text": "2X Ø20 H8 (+0.033/0) THRU │ ∥ │ 0.2 │ A │"
   },
@@ -199,61 +199,61 @@
   },
   {
    "characteristic": "C008",
-   "balloon": 7,
+   "balloon": 6,
    "view": "front",
    "text": "90 ±0.2"
   },
   {
    "characteristic": "C009",
-   "balloon": 22,
+   "balloon": 21,
    "view": "top",
    "text": "2X Ø11 THRU"
   },
   {
    "characteristic": "C010",
-   "balloon": 19,
+   "balloon": 18,
    "view": "top",
    "text": "80"
   },
   {
    "characteristic": "C011",
-   "balloon": 15,
+   "balloon": 14,
    "view": "top",
    "text": "20"
   },
   {
    "characteristic": "C012",
-   "balloon": 17,
+   "balloon": 16,
    "view": "top",
    "text": "100"
   },
   {
    "characteristic": "C013",
-   "balloon": 24,
-   "view": "top",
-   "text": "2X 20 X 11 SLOT THRU R5.5"
-  },
-  {
-   "characteristic": "C014",
    "balloon": 23,
    "view": "top",
    "text": "2X 20 X 11 SLOT THRU R5.5"
   },
   {
+   "characteristic": "C014",
+   "balloon": 22,
+   "view": "top",
+   "text": "2X 20 X 11 SLOT THRU R5.5"
+  },
+  {
    "characteristic": "C015",
-   "balloon": 20,
+   "balloon": 19,
    "view": "top",
    "text": "80"
   },
   {
    "characteristic": "C016",
-   "balloon": 16,
+   "balloon": 15,
    "view": "top",
    "text": "130"
   },
   {
    "characteristic": "C017",
-   "balloon": 18,
+   "balloon": 17,
    "view": "top",
    "text": "100"
   },
@@ -265,13 +265,13 @@
   },
   {
    "characteristic": "C019",
-   "balloon": 29,
+   "balloon": 28,
    "view": "right",
    "text": "2X 30"
   },
   {
    "characteristic": "C020",
-   "balloon": 31,
+   "balloon": 30,
    "view": "right",
    "text": "2X 55"
   },
@@ -283,19 +283,19 @@
   },
   {
    "characteristic": "C022",
-   "balloon": 30,
+   "balloon": 29,
    "view": "right",
    "text": "2X 30"
   },
   {
    "characteristic": "C023",
-   "balloon": 32,
+   "balloon": 31,
    "view": "right",
    "text": "2X 55"
   },
   {
    "characteristic": "C024",
-   "balloon": 27,
+   "balloon": 26,
    "view": "top",
    "text": "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
   },
@@ -303,71 +303,71 @@
    "characteristic": "C025",
    "balloon": 33,
    "view": "right",
-   "text": "6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "2X 6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C026",
-   "balloon": 28,
+   "balloon": 27,
    "view": "top",
    "text": "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C027",
-   "balloon": 10,
+   "balloon": 9,
    "view": "front",
-   "text": "5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "2X 5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C028",
    "balloon": 34,
    "view": "right",
-   "text": "6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "2X 6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C029",
-   "balloon": 12,
+   "balloon": 11,
    "view": "front",
-   "text": "5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "2X 5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C030",
    "balloon": 35,
    "view": "right",
-   "text": "6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "2X 6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C031",
    "balloon": 36,
    "view": "right",
-   "text": "6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "2X 6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C032",
-   "balloon": 13,
+   "balloon": 12,
    "view": "front",
-   "text": "5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "2X 5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C033",
-   "balloon": 11,
+   "balloon": 10,
    "view": "front",
-   "text": "5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "2X 5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C034",
-   "balloon": 25,
+   "balloon": 24,
    "view": "top",
    "text": "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C035",
-   "balloon": 26,
+   "balloon": 25,
    "view": "top",
    "text": "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C036",
-   "balloon": 9,
+   "balloon": 8,
    "view": "front",
    "text": "2X Ø20 H8 (+0.033/0) THRU │ ∥ │ 0.2 │ A │"
   },
