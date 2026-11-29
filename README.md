@@ -156,7 +156,7 @@ Module-by-module state, measured results and planned work: [docs/STATUS.md](docs
 
 <img alt="OT-1001 bill of process in Carbon's own interface after release through the DB test backend, on a self-hosted Carbon instance" src="docs/media/carbon-ot1001-bill-of-process.jpg" width="720">
 
-<sub>OT-1001 in Carbon's own interface, self-hosted, re-released through the DB test backend on 2026-11-29 from the current draft, approved by a named engineer, read-back diff empty. Released without its drawing, which passed the drawing checker later the same day (round 26).</sub>
+<sub>OT-1001 in Carbon's own interface, self-hosted, re-released through the DB test backend on 2026-11-29 from the current draft, approved by a named engineer, read-back diff empty. Released with its drawing attached (PDF and DXF of the sheet that passed the drawing checker in round 26), now make-method version 4.</sub>
 
 Works with Carbon ERP; not affiliated with Carbon Manufacturing Systems. No Carbon code is used; Carbon is AGPL and this project only uses its public interface (table, column and route names).
 
