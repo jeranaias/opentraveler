@@ -82,6 +82,7 @@ export function App() {
     window.addEventListener("mfgr:decisions", run);
     return () => { off = true; window.removeEventListener("mfgr:decisions", run); };
   }, [hash]);
+  const [armReset, setArmReset] = useState(false);
   const [toast, setToast] = useState<{ msg: string; err: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
@@ -119,6 +120,20 @@ export function App() {
         {draftId && <nav className="crumbs" aria-label="Part"><span className="cur num">{draftId}</span></nav>}
         <div className="spacer" />
         {MOCK && <span className="mode" title="Sample data, no backend">Sample data</span>}
+        {MOCK && (
+          <button className={`reset-sample${armReset ? " armed" : ""}`}
+            title="Discard every confirmation, approval, release and shop change made in this tab, and start again from the sample parts"
+            onClick={() => {
+              // two clicks: the first arms it for a few seconds, the second resets
+              if (!armReset) { setArmReset(true); window.setTimeout(() => setArmReset(false), 4000); return; }
+              try { for (const k of Object.keys(sessionStorage)) if (k.startsWith("mfgr.")) sessionStorage.removeItem(k); } catch { /* storage blocked */ }
+              location.hash = "#/";
+              location.reload();
+            }}>
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.2 6a3.8 3.8 0 1 0 1.2-2.8M2.2 1.8v2.4h2.4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            {armReset ? "Click again to discard changes" : "Reset sample data"}
+          </button>
+        )}
         <button className="theme-toggle" title={`Theme: ${theme} (click for ${theme === "system" ? "light" : theme === "light" ? "dark" : "system"})`}
           aria-label={`Theme: ${theme}`}
           onClick={() => setTheme((t) => (t === "system" ? "light" : t === "light" ? "dark" : "system"))}>

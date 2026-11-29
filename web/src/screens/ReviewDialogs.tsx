@@ -337,7 +337,11 @@ export function ReleaseDialog(props: { draft: Draft; onClose: () => void; onDone
             <div><span className="k">Part</span><b className="num">{draft.part.part_number}</b><span className="faint">rev {draft.part.revision}</span></div>
             <div><span className="k">Operations</span><b className="num">{ops.length}</b><span className="faint">{setupMin.toFixed(0)} min setup</span></div>
             <div><span className="k">Characteristics</span><b className="num">{chars.length}</b><span className="faint">{chars.filter((c) => c.critical).length} critical</span></div>
-            <div><span className="k">Drawing</span><b className="num">{draft.drawing.sheet}</b><span className="faint">{draft.drawing.dimensions.filter((x) => x.balloon != null).length} balloons</span></div>
+            {draft.release_without_drawing
+              ? <div><span className="k">Drawing</span><b>Withheld</b><span className="faint">approved without drawing: STEP and inspection plan only</span></div>
+              : draft.part.drawing_pdf
+                ? <div><span className="k">Drawing</span><b>Shop PDF</b><span className="faint">{draft.part.drawing_pdf.split(/[\\/]/).pop()}</span></div>
+                : <div><span className="k">Drawing</span><b className="num">{draft.drawing.sheet}</b><span className="faint">{draft.drawing.dimensions.filter((x) => x.balloon != null).length} balloons</span></div>}
           </div>
         </>
       )}

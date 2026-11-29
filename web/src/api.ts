@@ -329,7 +329,24 @@ const http: Api = {
 };
 
 let impl: Promise<Api> | null = null;
+/** Calls that can change what is left to decide; after each, the header's Decisions count refreshes. */
+const CHANGES = new Set<keyof Api>(["uploadPart", "patchOperation", "patchCharacteristic", "answer", "confirmConfirmation",
+  "attachDrawing", "approve", "release", "bulkConfirm", "addReviewRule", "deleteReviewRule"]);
+export const DECISIONS_EVENT = "mfgr:decisions";
+
+function signalling(a: Api): Api {
+  const out = { ...a } as Record<string, unknown>;
+  for (const k of CHANGES) {
+    const f = a[k] as unknown as (...args: unknown[]) => Promise<unknown>;
+    out[k] = async (...args: unknown[]) => {
+      try { return await f.apply(a, args); }
+      finally { window.dispatchEvent(new Event(DECISIONS_EVENT)); }
+    };
+  }
+  return out as unknown as Api;
+}
+
 export function api(): Promise<Api> {
-  if (!impl) impl = MOCK ? import("./mock/mockApi").then((m) => m.mockApi) : Promise.resolve(http);
+  if (!impl) impl = (MOCK ? import("./mock/mockApi").then((m) => m.mockApi) : Promise.resolve(http)).then(signalling);
   return impl;
 }

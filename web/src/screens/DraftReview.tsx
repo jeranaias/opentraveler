@@ -506,14 +506,10 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
     { v: `${Math.round((g.removed_volume_mm3 / (g.removed_volume_mm3 + g.volume_mm3)) * 100)}%`, l: "removed" },
   ];
 
+  // a tab badge means one thing everywhere: what is still open on that tab; none when nothing is
   const tabCount = (t: Tab): { n: number; warn: boolean } | null => {
-    if (t === "decide") return openCards.length ? { n: openCards.length, warn: true } : null;
-    if (t === "routing") return { n: flags.ops || draft.routing.operations.length, warn: flags.ops > 0 };
-    if (t === "inspection") return { n: flags.chars || draft.inspection.characteristics.length, warn: flags.chars > 0 };
-    if (t === "questions") return null;
-    if (t === "drawing") return null;
-    if (t === "history") return draft.edits.length ? { n: draft.edits.length, warn: false } : null;
-    return null;
+    const n = t === "decide" ? openCards.length : t === "routing" ? flags.ops : t === "inspection" ? flags.chars : 0;
+    return n ? { n, warn: true } : null;
   };
 
   const tabProps = {
