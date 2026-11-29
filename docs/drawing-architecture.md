@@ -5,11 +5,12 @@ how a change is tested, and the open work items. A newcomer can pick up any of t
 from here. Start with [ARCHITECTURE.md](ARCHITECTURE.md) for the whole pipeline and
 [drawing-checklist.md](drawing-checklist.md) for how a sheet is judged.
 
-> **State at handoff (filled in at the end of the 48-hour build).**
-> Published sheets (pass the checker gate): **[TBC H40]**.
-> v2 parts on by default: **[TBC H40]**.
-> v2 parts behind the switch only: **[TBC H40]**.
-> Scoreboard at handoff: [`docs/drawings/scoreboard.json`](drawings/scoreboard.json) **[TBC H40: link valid once CI lane lands]**.
+> **State at handoff.**
+> Published sheets (passed the checker gate, listed in [`docs/status/drawings.json`](status/drawings.json)):
+> heatsink block (round 21), pump hub and spindle shaft (round 25).
+> v2 parts on by default: all of them (see [The switch](#the-switch)).
+> Scoreboard: [`docs/drawings/scoreboard.json`](drawings/scoreboard.json), rewritten from the
+> drawing matrix run named in its `source` field.
 
 ## The idea
 
@@ -51,29 +52,52 @@ rounds traced the failures to five root causes:
 
 v2 adds two structures. Both are optional on the existing types, so v1 keeps working.
 
-- **`Measure`** is an optional field on `Characteristic` (`src/mfgr/model.py`), filled in
-  by `inspection/plan.py`. It has five parts:
+- **`Measure`** (`src/mfgr/model.py`) is the optional `measure` field on `Characteristic`.
+  `inspection/plan.py` fills it for every row; older plans without it still load. Its fields:
   - `quantity`: one of size, location, pitch, angle, thread, form, orientation, position,
     runout, surface, weld or count;
-  - `feature_ids`: the features measured;
-  - `from_ref`: a datum letter or feature id that the location is measured from;
-  - `direction`: an axis vector, axial or radial;
-  - `scope`: individual, or `pattern(n)`.
+  - `what`: the dimension within the quantity (diameter, width, depth, pcd, offset, ...), or
+    the name of a geometric control;
+  - `feature_ids`: every feature covered, all n of a pattern;
+  - `from_ref` / `from_face`: the datum letter or feature id the value runs from, or, when
+    there is none, the envelope face (`-x` ... `+z`);
+  - `direction`: a model axis, `axial`, `radial` or a vector;
+  - `scope` and `n`: `individual`, or `pattern` with its size;
+  - `datums`: the frame as cited (common datums as `A-B`).
 
-  The key `(feature_ids, quantity, from_ref, axis)` replaces value matching.
-- **`DrawingIR`** (`src/mfgr/drawing/ir.py`) is written to `drawing.json`. It has two
-  kinds of node:
-  - `ViewNode`: kind, projection and scale.
-  - `AnnNode`: kind, `char_ids`, role (inspected, basic, reference or datum), host view,
-    anchors and placement candidates.
-
-  The IR is what golden tests lock. It holds no coordinates, so layout can improve
-  without breaking the goldens.
+  `drawing/dimmap.py: bind_by_measure` attaches each row to the printed value its Measure
+  names. It is the default binder (`bind`). The old value match (`annotate.bind`) runs only
+  for rows with no Measure, and a printed value no row measures is drawn as a reference
+  `(x)` unless a frame has made it basic.
+- **The golden IR** is `golden()` in `scripts/review_drawings.py`, written as
+  `golden.json` by every matrix job. It holds the part number, revision, sheet size, views,
+  the plan rows (id and description) and each printed dimension's characteristic, balloon,
+  view and text. It has no coordinates, so a layout move passes and a changed dimension
+  scheme fails. `tests/golden/drawing/<part>.json` holds one per hero part;
+  `tests/test_drawing_pipeline.py` asserts it for the published sheets.
 
 ## The compiler passes
 
-Each pass checks an invariant (`src/mfgr/drawing/invariants.py`). A failed invariant
-becomes a "not ready" reason on the drawing, never a silent fallback.
+Each pass checks an invariant. A failed invariant becomes a "not ready" reason on the
+drawing, never a silent fallback. The checks that exist are in
+`src/mfgr/drawing/invariants.py` (`check_ir`, run when `bind` is on):
+
+| Id | The sheet must hold |
+|---|---|
+| I1 | Each characteristic on exactly one annotation |
+| I2 | No printed requirement without a plan row (an uninspected value is reference or basic) |
+| I3 | One printed value for several features only with an nX count (locations excepted) |
+| I4 | Basics are boxed: a basic value carries no tolerance |
+| I5 | Frames cite datums the plan has, and none inside a frame is a draft |
+| I6 | At most 2 decimals on any printed value |
+| I7 | No inspected row on a dimension that closes a chain (that link is reference) |
+| I8 | A feature with a true position row has no +/- location rows |
+| I9 | One row per (surface, quantity) |
+
+Pending from the plan side: I10, and I7 applied to chains that run through stock size.
+
+The table below is the target design. The passes are not separate modules yet; today they
+run inside `draft.py` through the Ann bridge.
 
 | Pass | Does | Invariant (examples) |
 |---|---|---|
@@ -91,9 +115,24 @@ becomes a "not ready" reason on the drawing, never a silent fallback.
 `Val.chars` set. The old layout can then render v2 dimension schemes. Nothing is switched
 over all at once.
 
-**The switch.** `MFGR_DRAWING_V2` is a comma list of the v2 parts to turn on:
-`bind,choose,datums,order,ordtext`. Empty means v1. A v2 part becomes the default only
-when all eight hero sheets score no worse with it on.
+### The switch
+
+`MFGR_DRAWING_V2` is a comma list. A listed part is on; `-name` turns one part off; `v1`
+turns every default off; `all` turns every part on. Both `drawing/flags.py: v2` and
+`drawing/choose.py: v2` read it the same way. A part becomes a default only when no hero
+sheet scores worse with it on. Every part is a default today:
+
+| Part | Set in | Does |
+|---|---|---|
+| `bind` | `choose.DEFAULT_V2` | `bind_by_measure` and the IR invariants |
+| `choose` | `choose.DEFAULT_V2` | Sheet and scale chosen by linting the top candidates (P5) |
+| `datums` | `choose.DEFAULT_V2` | Datum symbols only from `plan.datums` |
+| `order` | `choose.DEFAULT_V2` | Placement order: rows reserve balloon slots, angles after rows, balloons last |
+| `lift` | `choose.DEFAULT_V2` | A labelled section end view that meets the title block lifts on its own |
+| `ordtext` | `flags.DEFAULT_ON` | Unidirectional ordinate text, two tiers when crowded |
+| `weldcount` | `flags.DEFAULT_ON` | A weld symbol shared by several joints carries `nX` in its tail |
+| `weldsec` | `flags.DEFAULT_ON` | Weldment section through the largest bore, each member hatched its own way |
+| `angleleader` | `flags.DEFAULT_ON` | An angle value with no room beside its arc stands past the view on a leader |
 
 ## Keep, adapt, replace
 
@@ -124,28 +163,57 @@ and `gdt.py` (reading datums from one source).
 
 ## The fast loop: how a drawing change is tested
 
-`.github/workflows/drawings.yml` runs on GitHub-hosted runners with read-only permissions.
-**[TBC H40: confirm workflow name and job names once the CI lane merges.]**
+The `Drawings` workflow (`.github/workflows/drawings.yml`) runs on GitHub-hosted runners
+with read-only permissions. It runs on pull requests that touch the drawing, linter,
+inspection or geometry code, the hero examples or the scoreboard files, and on pushes to
+the integration branch and `main`.
 
-1. **Matrix.** The eight hero sheets run as separate jobs with fail-fast off. Each job
-   runs the pipeline, lints the sheet, renders it with pypdfium2 to a full-sheet PNG plus
-   quadrant PNGs, and uploads the artifacts: svg, pdf, png, `lint.json`, `drawing.json`
-   and `plan.json`.
-2. **Aggregate.** One job writes a critical/major/minor table into the run summary,
-   compared against [`docs/drawings/scoreboard.json`](drawings/scoreboard.json).
-3. **Hard fail** when a **published** sheet (one that has passed the gate and is shown to
-   users) stops passing the linter.
-4. **Golden IR.** `tests/golden/drawing/<part>.json` locks the IR of each published sheet.
-   The IR has no coordinates, so a layout improvement does not break it, while a changed
-   dimension scheme does.
-5. **Review packet.** The packet includes a balloon audit table: balloon, plan row,
-   Measure, printed text and view. It is what a human checker reads alongside the PNGs.
+1. **Matrix.** One `sheet <part>` job per hero part, fail-fast off. Each runs
+   `scripts/review_drawings.py --part <part>`: draft, lint, balloon audit and a pypdfium2
+   render to a full-sheet PNG and four quadrant PNGs. It uploads the `drawing-<part>`
+   artifact: svg, pdf, png, `lint.json`, `plan.json`, `drawing.json`, `audit.md`,
+   `golden.json`, `timing.json` and `pixdiff.json` (a pixel diff against the last
+   successful run, information only).
+2. **Aggregate.** `scripts/scoreboard.py aggregate` writes the per-sheet table (counts,
+   weighted score, top rules, timings), the golden IR diff and each balloon audit to the
+   run summary.
+3. **Score.** 1000 per critical, 100 per major, 1 per minor. A worse score than
+   [`docs/drawings/scoreboard.json`](drawings/scoreboard.json) is a warning in the summary.
+4. **Hard fail** when a sheet listed as passed in
+   [`docs/status/drawings.json`](status/drawings.json) no longer lints 0/0/at most 2, or
+   does not draw.
+5. **Golden IR.** See [Data](#data). The pipeline test fails if a published sheet's golden
+   changes.
+
+After a change that improves a sheet, refresh the files from the PR's own run:
+
+```sh
+gh run download <run-id> -D art
+python scripts/scoreboard.py write art     # docs/drawings/scoreboard.json; fill in "source"
+python scripts/scoreboard.py golden art    # tests/golden/drawing/<part>.json
+```
+
+### The gate and publishing a sheet
+
+A sheet passes with **0 critical, 0 major and at most 2 minor** linter findings **and** a
+full-size read by the checker that finds nothing the linter missed. Only then is it
+published. The checker records the round in `docs/reviews/round-N.md`, and then:
+
+```sh
+python scripts/scoreboard.py publish <part> <run-id> --round N
+```
+
+This downloads the run's `drawing-<part>` artifact, copies its SVG and PNG to
+`docs/samples/checked/` and its golden IR to `tests/golden/drawing/`, and lists the part
+as passed in `docs/status/drawings.json` with the round, source and run. It refuses a sheet
+that does not pass the linter. The result is committed in a PR. The site shows published
+sheets; every other sheet is shown as in progress.
 
 On your own machine:
 
 ```sh
 uv run --with pypdfium2 --with pillow python scripts/review_drawings.py --out out/review/mine
-# one part (when --part has landed): ... --part pump_hub
+# one part: ... --part pump_hub
 python -m mfgr.drawing_lint out/review/mine/pump_hub/pump_hub.svg \
     --meta examples/hero/pump_hub.meta.json --plan out/review/mine/pump_hub/plan.json --json
 ```
@@ -158,7 +226,22 @@ The two rules every drawing PR follows:
 
 Every major or critical finding from a visual review must become either a linter rule
 (`drawing_lint/rules.py`, with a fixture in `tests/fixtures/drawing_lint/`) or an IR
-invariant, so it cannot come back.
+invariant, so it cannot come back. A generator change to `drawing_lint` needs the checker's
+sign-off, so the generator never loosens its own gate.
+
+Rules added or changed in the 48-hour build (all in `drawing_lint/rules.py`):
+
+| Rule | Severity | Catches |
+|---|---|---|
+| INS-09 | major | A printed value that is not reference, not basic, not an ordinate origin, and carries no balloon |
+| INS-10 | critical | A range balloon on a plain dimension (no `nX`) binding rows of different features; a both-sides weld symbol carrying its two welds is exempt |
+| INS-11 | major | A balloon on a reference dimension, including one inside a callout |
+| INS-12 | major | A feature control frame with no plan row of its own |
+| TOL-16 | major | A geometric characteristic symbol set as font text instead of strokes |
+| TOL-09 | major | A datum feature symbol drawn inverted, or touching no feature |
+| LAY-12 | major | The principal views span less than 10% of the drawing area |
+| CON-04 | minor | Centre line overrun; a line that is another feature's axis no longer counts as a hole's centre mark |
+| TOL-01 | critical / major | Weld-size limits may be given in a note that names weld size, as AWS A2.4 has it |
 
 ## Libraries
 
@@ -171,27 +254,31 @@ GEOS dependency is LGPL, and resvg. New dependencies must be permissive: see
 
 | Phase | Content | State |
 |---|---|---|
-| 0 | CI matrix, scoreboard, review packet, golden lock for the published sheets | **[TBC H40]** |
-| 1 | `Measure` on every characteristic, filled by `plan.py`; sheets byte-identical | **[TBC H40]** |
-| 2 | IR, P0/P3/P4 and invariants through the Ann bridge; turned, then prismatic | **[TBC H40]** |
-| 3 | `visibility.py`, P2, templates | **[TBC H40]** |
-| 4 | P5, plus P6 global layout with the linter in the loop, plus P7 | **[TBC H40]** |
+| 0 | CI matrix, scoreboard, review packet, golden lock for the published sheets | Landed: `Drawings` workflow, `scoreboard.py`, balloon audit, golden IR |
+| 1 | `Measure` on every characteristic, filled by `plan.py` | Landed |
+| 2 | Bind by Measure and invariants through the Ann bridge | Landed: `bind_by_measure` default, I1-I9 |
+| 3 | `visibility.py`, P2, templates | Not started (items 5, 8, 9) |
+| 4 | P5 chooser with the linter in the loop; P6 global layout; P7 | P5 landed (`choose`); P6 and P7 open (item 13) |
 | 5 | Sheet-metal template (flat pattern) | Community (item 11) |
 | 6 | Weldment template | Community (item 12) |
 | 7 | Retire v1 | Community |
 
-Per-sheet state at handoff (critical/major/minor from the linter):
+Per-sheet linter state (critical/major/minor) when this page was written. The scoreboard
+file is the current record.
 
-| Part | Family | State |
-|---|---|---|
-| pump hub | turned | **[TBC H40]** |
-| heatsink block | prismatic | **[TBC H40]** |
-| spindle shaft | turned | **[TBC H40]** |
-| robot elbow bracket | prismatic | **[TBC H40]** |
-| gearbox housing | prismatic | **[TBC H40]** |
-| quad motor mount | prismatic | **[TBC H40]** |
-| sheet enclosure | sheet metal | **[TBC H40]** |
-| welded bracket | weldment | **[TBC H40]** |
+| Part | Family | Linter | Published |
+|---|---|---|---|
+| pump hub | turned | 0/0/1 | yes (round 25) |
+| heatsink block | prismatic | 0/0/1 | yes (round 21) |
+| spindle shaft | turned | 0/0/1 | yes (round 25) |
+| robot elbow bracket | prismatic | 0/0/1 | no |
+| gearbox housing | prismatic | 0/0/1 | no |
+| quad motor mount | prismatic | 0/1/2 (LAY-12) | no |
+| sheet enclosure | sheet metal | 0/0/1 | no |
+| welded bracket | weldment | 0/0/0 | no |
+
+A sheet that lints inside the gate still needs the checker's full-size read before it is
+published.
 
 ## Community work items
 
@@ -231,22 +318,21 @@ add it to `drawing_lint/rules.py` and `drawing-checklist.md`, with a fixture.
 | 16 | **Every past visual finding as a lint fixture.** Review rounds 2-22 in `docs/reviews/` list findings made by eye. | `tests/fixtures/drawing_lint/`, `tests/test_drawing_lint.py` | One fixture per finding; each fixture fails before its rule exists, or is listed as still visual-only | GFI |
 | - | **Retire v1**, once v2 covers every family | the code listed under [Keep, adapt, replace](#keep-adapt-replace) | v1 code deleted; all eight sheets no worse; golden IR unchanged | M |
 
-### Being built in the 48 hours
+### Community work list
 
-These items are being worked on now. Any that has not landed by the handoff joins the list above
-as a community item, with the acceptance shown here.
+Each item above is drafted as a GitHub issue with the `drawings` label, with the same
+entry files and acceptance. Look for the matching issue before starting and comment there.
+These further items came out of the last review rounds:
 
-| Item | Entry files | Accepted when | Diff. | State |
+| # | Item | Entry files | Accepted when | Diff. |
 |---|---|---|---|---|
-| CI drawing matrix, scoreboard and review packet with a balloon audit table | `.github/workflows/drawings.yml`, `scripts/review_drawings.py`, `scripts/scoreboard.py` | Every hero sheet linted per PR; a published sheet that regresses fails the run | M | **[TBC H40]** |
-| Golden IR for the published sheets | `tests/golden/drawing/`, `drawing/ir.py` | Removing one dimension from a published part's plan fails the golden test | GFI | **[TBC H40]** |
-| `Measure` on every characteristic | `model.py`, `inspection/plan.py` | Every row on the eight hero parts carries a Measure; v1 sheets byte-identical | M | **[TBC H40]** |
-| IR invariants | `drawing/invariants.py` | One passing and one failing test per invariant; failures show as "not ready" reasons | M | **[TBC H40]** |
-| `bind_by_measure` replaces value matching | `drawing/dimmap.py`, `drawing/annotate.py` | One inspected dimension per Measure key, never a value match; INS-09 and INS-10 0 on spindle and robot | H | **[TBC H40]** |
-| Sheet and scale chooser (P5), linter in the loop | `drawing/choose.py`, `drawing/draft.py` | Fit is hard; LAY-07 and LAY-08 0; no sheet changes size for a layout-fixable finding | M | **[TBC H40]** |
-| One datum source (`plan.datums`) | `drawing/gdt.py` | TOL-15 0; no datum letter on a sheet that is absent from the plan | M | **[TBC H40]** |
-| Unidirectional ordinate text | `drawing/layout.py` | CON-09 0 on every hero sheet | GFI | **[TBC H40]** |
-| Enclosure 32 SQ BASIC, gearbox 45°, quad section and perpendicularity, welded hatch | per-sheet fixes | That sheet's finding gone, no other sheet worse | M | **[TBC H40]** |
+| 17 | **Far-side or auxiliary view.** The views built are front, top and right. A feature seen only as hidden lines (the enclosure cutout, today called out with FAR SIDE) or on an inclined face (today a note saying an auxiliary view is wanted) gets a built rear, left or auxiliary view. | `drawing/draft.py` (view set), `drawing/views.py` (`frame_for`, `project_view`), `drawing/annotate.py` (`_far_side`), `drawing/choose.py` | The enclosure cutout is dimensioned in a view where it is visible; no hero sheet worse | H |
+| 18 | **Gearbox ordinates from the datum reference frame.** The hole ordinates are basic but run from the left face, not from datums B and C. | `drawing/gdt.py` (`_from_datum`, ordinates) | Basic ordinates originate at the datums the frame cites; gearbox no worse | M |
+| 19 | **Quad view share (LAY-12).** The principal views span 5% of the drawing area. | `drawing/choose.py` | Quad LAY-12 gone; no other sheet worse | M |
+| 20 | **Invariants I10 and I7 through stock size**, from the plan side | `drawing/invariants.py`, `inspection/plan.py` | One passing and one failing test each | M |
+
+Items 11 (flat pattern and bend table) and 12 (cut list and item balloons) cover the other
+two open review findings. An item that lands before the freeze is removed from this list.
 
 ## Rules
 
