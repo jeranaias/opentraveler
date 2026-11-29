@@ -31,6 +31,14 @@ own license file for the exact terms of the version you install.
 |---|---|
 | pytest | MIT |
 | pytest-timeout | MIT |
+| ruff | MIT |
+
+## Drawing review tools (`scripts/review_drawings.py`, run with `uv run --with`; not installed by default)
+
+| Package | License |
+|---|---|
+| pypdfium2 | Apache-2.0 or BSD-3-Clause (bindings); PDFium BSD-3-Clause |
+| Pillow | MIT-CMU (HPND) |
 
 ## Review UI (`web/`)
 

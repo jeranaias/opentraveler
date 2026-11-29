@@ -21,4 +21,4 @@ need a model change, add an OPTIONAL field only and note it in your PR summary.
 - No customer names or customer data in the repo. No AI/assistant attribution anywhere (commits, comments, docs).
 - Numbers (times, dimensions, tolerances) come from code, never from an LLM.
 - Every line the system marks `ready=True` must be provably right; anything uncertain is flagged with a human-readable reason.
-- Tests run on the test machine, never on the laptop: `scripts/jtest.sh <unique-run-name> [pytest args]`.
+- Tests: `uv run pytest -q [file]` locally; CI runs the full suite on GitHub-hosted runners. See CONTRIBUTING.md.
