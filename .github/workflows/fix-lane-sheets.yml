@@ -28,7 +28,7 @@ jobs:
           MFGR_DRAWING_V2: ${{ matrix.v2 }}
           OMP_NUM_THREADS: "2"
         run: |
-          uv run --with pypdfium2 --with pillow python scripts/review_drawings.py --out out/r --only ${{ matrix.part }} --dpi 150
+          uv run --with pypdfium2 --with pillow python scripts/review_drawings.py --out out/r --only ${{ matrix.part }} --dpi 150 || true
           uv run python - <<'EOF'
           import json, os
           s = json.load(open("out/r/summary.json"))
