@@ -1108,6 +1108,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     best: Attempt | None = None
     best_score = None
     best_size = sheet_size
+    asked_size = sheet_size  # the requested sheet; v1 may move up a size, choose starts from this one
     attempts = []
     # an A3 sheet that takes the part cleanly only below 1:1 goes up a size when the
     # bigger sheet allows a bigger scale: ASME C (the Drawing record's sizes are A3, A4,
@@ -1213,7 +1214,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         choose_lint = _layout_linter(part, b, note_anns, balloon_no, plan, geo, record_views)
         v1_score = score_findings(choose_lint(best, sheet_size))
         choose_est["choose:v1"] = float(v1_score)
-        chosen, log = _choose_layout(part, sheet_size, views, b, notes, balloon_no, names, choose_lint)
+        chosen, log = _choose_layout(part, asked_size, views, b, notes, balloon_no, names, choose_lint)
         # each candidate's lint score in the record (-1: failed a hard constraint), so a CI
         # run shows why the winner won
         for e in log:
