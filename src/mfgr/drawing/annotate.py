@@ -795,6 +795,22 @@ class Builder:
             self.reasons.append(f"{', '.join(fid)} ({g0.kind.value}): on an inclined face; given as a note, "
                                 "an auxiliary view is wanted")
 
+    @staticmethod
+    def _far_side(view: View, ft: Feature) -> bool:
+        """The feature's outline in this view is hidden lines only (it is on a wall away
+        from the viewer, behind the near one)."""
+        if ft.location is None:
+            return False
+        cx, cy = view.project(_vec(ft.location))
+        r = max(P(ft.params, "length") or 0.0, P(ft.params, "width") or 0.0) / 2 + 0.1
+        if r <= 0.1:
+            return False
+
+        def near(polys) -> bool:
+            return any(abs(p[0] - cx) <= r and abs(p[1] - cy) <= r for pl in polys for p in pl)
+
+        return near(view.hidden) and not near(view.visible)
+
     def _hole_extent(self, ft: Feature) -> float:
         i = principal([ft.axis.x, ft.axis.y, ft.axis.z])
         return self.geo.bbox.size[i]
@@ -992,6 +1008,9 @@ class Builder:
                 fid = tuple(ft.id for ft in g)
                 pre = f"{len(g)}X " if len(g) > 1 else ""
                 word = {FeatureKind.pocket: "POCKET", FeatureKind.slot: "SLOT"}.get(g0.kind, "STEP")
+                cutout = g0.kind == FeatureKind.pocket and bool(P(pp, "through"))
+                if cutout:
+                    word = "CUTOUT"  # through the wall: a cutout, not a pocket (round 26)
                 first = [pre]
                 if g0.kind == FeatureKind.step:
                     # a step is checked by its height and width (inspection plan)
@@ -1017,8 +1036,14 @@ class Builder:
                     second += [DEPTH, Val(dep, feature_ids=fid)]
                 if rad is not None:
                     second += ([" "] if second else []) + ["R", Val(rad, feature_ids=fid, kind="edge")]
+                    if cutout:
+                        second += [" CORNERS"]
                 if second:
                     lines.append(second)
+                if cutout and self._far_side(view, g0):
+                    # seen only as hidden lines (the wall away from the viewer): said so,
+                    # or the callout reads as the near wall's
+                    lines.append(["FAR SIDE"])
                 flo = P(pp, "floor_thickness")
                 if flo and g0.kind == FeatureKind.pocket and any(
                         "floor thickness" in ch.description.lower() and set(ch.feature_ids or [ch.feature_id]) & set(fid)

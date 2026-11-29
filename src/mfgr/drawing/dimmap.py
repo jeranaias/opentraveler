@@ -25,7 +25,7 @@ _ROLE = {"pitch": ("pitch", "pitch"), "pcd": ("pitch", "pcd"), "pattern": ("pitc
          "fin": ("size", "fin"), "floor": ("size", "thickness"), "angle": ("angle", "angle")}
 _AFTER = (("WIDE", "width"), ("LONG", "length"), ("THK", "thickness"), ("A/F", "across_flats"),
           ("DEEP", "depth"), ("HIGH", "height"))
-_NAMED = ("POCKET", "SLOT", "RECESS", "STEP", "SQUARE")
+_NAMED = ("POCKET", "CUTOUT", "SLOT", "RECESS", "STEP", "SQUARE")
 # a step's height is the depth its callout gives; a staggered field's pitch is its pitch
 _SAME = ({"height", "depth"}, {"pitch", "hex_pitch"})
 # rows the later passes place: frames, weld symbols, notes

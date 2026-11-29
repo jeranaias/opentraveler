@@ -830,7 +830,7 @@ def _radius_said(note: str, b: Builder) -> bool:
         if a.kind != "callout":
             continue
         txt = a.text()
-        if not any(w in txt for w in ("SLOT", "POCKET", "RECESS")):
+        if not any(w in txt for w in ("SLOT", "POCKET", "CUTOUT", "RECESS")):
             continue
         for ln in a.lines:
             for i, p in enumerate(ln):
