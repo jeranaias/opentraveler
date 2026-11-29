@@ -992,7 +992,9 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         gh = 40 + (20 if hb else 0)
         tried = 0
         for s in SCALES:
-            if (wl + wf + wr) * s > (fr[2] - fr[0]) - gw or (hb + hf + ht) * s > (fr[3] - fr[1]) - gh:
+            # a rough pre-check (the render itself checks the fit): a few mm short of the
+            # nominal gaps is still worth a try
+            if (wl + wf + wr) * s > (fr[2] - fr[0]) - gw + 6 or (hb + hf + ht) * s > (fr[3] - fr[1]) - gh + 6:
                 continue
             # never shrink the part to a speck to dodge one clash: views must stay readable
             if tried and max((wl + wf + wr) * s / (fr[2] - fr[0]), (hb + hf + ht) * s / (fr[3] - fr[1])) < 0.18:
