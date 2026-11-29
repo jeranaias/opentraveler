@@ -30,6 +30,12 @@ Each part opens on a **To decide** list: one card per decision, in shop language
 
 <img alt="Decisions page: open decisions on all parts grouped by cause, each group with Confirm all as drafted, Always accept this kind or Set in Shop" src="docs/media/ui-decisions.jpg" width="900">
 
+## Example parts
+
+Eight parts modelled for testing, from a machined bracket to a weldment and a bent sheet-metal chassis. Each runs through the whole pipeline; STEP files come from `examples/hero/make_all.py`.
+
+<table><tr><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/robot_elbow_bracket_dark.png"><img alt="OT-1001 Robot elbow bracket" src="examples/hero/img/robot_elbow_bracket.png" width="200"></picture><br><sub><b>OT-1001</b> Robot elbow bracket</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/gearbox_housing_dark.png"><img alt="OT-1002 Gearbox housing" src="examples/hero/img/gearbox_housing.png" width="200"></picture><br><sub><b>OT-1002</b> Gearbox housing</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/quad_motor_mount_dark.png"><img alt="OT-1003 Quad motor mount" src="examples/hero/img/quad_motor_mount.png" width="200"></picture><br><sub><b>OT-1003</b> Quad motor mount</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/spindle_shaft_dark.png"><img alt="OT-1004 Spindle shaft" src="examples/hero/img/spindle_shaft.png" width="200"></picture><br><sub><b>OT-1004</b> Spindle shaft</sub></td></tr><tr><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/sheet_enclosure_dark.png"><img alt="OT-1005 Sheet-metal chassis" src="examples/hero/img/sheet_enclosure.png" width="200"></picture><br><sub><b>OT-1005</b> Sheet-metal chassis</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/heatsink_block_dark.png"><img alt="OT-1006 Finned heatsink" src="examples/hero/img/heatsink_block.png" width="200"></picture><br><sub><b>OT-1006</b> Finned heatsink</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/pump_hub_dark.png"><img alt="OT-1007 Pump coupling hub" src="examples/hero/img/pump_hub.png" width="200"></picture><br><sub><b>OT-1007</b> Pump coupling hub</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/welded_bracket_dark.png"><img alt="OT-1008 Welded clevis" src="examples/hero/img/welded_bracket.png" width="200"></picture><br><sub><b>OT-1008</b> Welded clevis</sub></td></tr></table>
+
 ## Quickstart
 
 ```sh
@@ -114,6 +120,10 @@ Module-by-module state, measured results and planned work: [docs/STATUS.md](docs
 - Three backends: `http` (the official Carbon API v1; needs an API key, which needs Carbon's API_KEYS entitlement, not included in the community edition), `db` (direct Postgres, for a self-hosted test instance only) and `mock` (default; used by the tests and the demo).
 - The HTTP backend sends releases through a durable queue and retries throttled (429) and failed (5xx, dropped) calls with backoff. The 31/31 HTTP run against the mock injected those faults ([docs/STATUS.md](docs/STATUS.md)).
 - Release is idempotent: releasing the same draft twice creates no duplicates.
+
+<img alt="OT-1001 bill of process in Carbon's own interface after release through the DB test backend, on a self-hosted Carbon instance" src="docs/media/carbon-ot1001-bill-of-process.jpg" width="720">
+
+<sub>OT-1001 in Carbon's own interface after a release to a self-hosted instance (direct database writes, 2026-11-27, from an earlier draft). A re-release of the current draft with the full floor pack is tracked in [#4](https://github.com/jeranaias/opentraveler/issues/4).</sub>
 
 Works with Carbon ERP; not affiliated with Carbon Manufacturing Systems. No Carbon code is used; Carbon is AGPL and this project only uses its public interface (table, column and route names).
 
