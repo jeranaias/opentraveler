@@ -215,7 +215,8 @@ def _group(anns: list[Ann], view: str, kind: str, side: str | None = None) -> li
 
 
 def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder, notes: list[tuple[str, Ann | None]],
-            balloon_no: dict[str, int], scale: float, names: list[str], iso_max: float = 0.5) -> Attempt:
+            balloon_no: dict[str, int], scale: float, names: list[str], iso_max: float = 0.5,
+            iso_top: bool = False) -> Attempt:
     W, H = SHEETS[sheet_size]
     at = Attempt(scale)
     frame = frame_rect(Sheet(W, H))
@@ -355,6 +356,9 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     iso.scale = iso_s
     iso.ox = (reg[0] + reg[2]) / 2 - iw * iso_s / 2
     iso.oy = (reg[1] + reg[3]) / 2 - ih * iso_s / 2 + (3.0 if iso_s != s else 0.0)
+    if iso_top:
+        # at the top of its region: the notes take the room left below it
+        iso.oy = reg[3] - ih * iso_s - 12.0
     at.iso_scale = iso_s
 
     # pass 2: draw
@@ -1056,9 +1060,10 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
             score = len(ov) + len(fits) + len(at.problems)
             at.overlaps, at.fits = ov, fits
             if score and any("notes" in p or "isometric" in p for p in at.problems):
-                # a crowded sheet: a smaller pictorial (it is only a reference) may free the room
-                for im in (0.2, 0.1):
-                    at3 = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=im)
+                # a crowded sheet: the pictorial at the top of its space, else a smaller one
+                # (it is only a reference), may free the room
+                for im, top in ((0.5, True), (0.2, False), (0.1, False)):
+                    at3 = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=im, iso_top=top)
                     ov3, fits3 = _check_overlaps(at3.sheet, fr, tbr), _check_fits(at3.sheet, fr)
                     sc3 = len(ov3) + len(fits3) + len(at3.problems)
                     if sc3 < score:

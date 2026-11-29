@@ -412,7 +412,12 @@ class Layout:
         # just past the outermost circle of the boss first (the value on the web beside it)
         boss = tuple((max(conc) + d) / r for d in (8.0, 10.0, 12.0)) if conc and r > 0 else ()
         why: dict[str, int] = {}
-        for far, rfs in ((False, (1.0, 0.85, 1.15, 0.7, 0.55)), (True, boss + (1.5, 2.0, 2.6, 3.3, 4.0))):
+        passes = [(False, (1.0, 0.85, 1.15, 0.7, 0.55)), (True, boss + (1.5, 2.0, 2.6, 3.3, 4.0))]
+        if ann is not None and ann.char_ids and text_width(s, TS) > 0.8 * r * v.scale:
+            # a toleranced value wider than the arc is long: inside a small boss it sits among
+            # the holes and their leaders, so out past the boss first
+            passes.reverse()
+        for far, rfs in passes:
             for rf in rfs:
                 if r * rf < inner + 1.0 or any(a - 0.5 < r * rf < b + 0.5 for a, b in rings_narrow):
                     continue  # the arc would run along a counterbore step
@@ -576,6 +581,22 @@ class Layout:
                 L = it["w"] if horiz else TS
                 it["t_mid"] = it["lo"] - ARROW - 1.5 - L / 2
                 it["ilo"], it["ihi"], it["chain_hi"] = it["t_mid"] - L / 2, it["hi"], True
+        # a short dim's text (and the balloon under it) beside its high end must not land
+        # between the extension lines of a neighbouring dimension: then it goes low side
+        ends = [(o, e) for o in items for e in (o["lo"], o["hi"])]
+        zr = BALLOON_R + 1.0
+        for it in items:
+            if it["inside"] or it.get("chain_hi"):
+                continue
+            L = it["w"] if horiz else TS
+
+            def clash(tm) -> bool:
+                return any(o is not it and tm - L / 2 - zr < e < tm + L / 2 + zr
+                           and abs(e - it["lo"]) > 0.5 and abs(e - it["hi"]) > 0.5 for o, e in ends)
+            lo_t = it["lo"] - ARROW - 1.5 - L / 2
+            if clash(it["t_mid"]) and not clash(lo_t):
+                it["t_mid"] = lo_t
+                it["ilo"], it["ihi"] = lo_t - L / 2, it["hi"] + ARROW + 1.5
         rows: list[list[dict]] = []
         first_outer_row = None
         for it in items:
@@ -630,8 +651,15 @@ class Layout:
         edge = {"top": rect[3], "bottom": rect[1], "right": rect[2], "left": rect[0]}[side]
         pos = edge + sign * it["off"]
         # extension lines
-        for (sx, sy), r in ((it["s1"], a.r1), (it["s2"], a.r2)):
+        for (sx, sy), r, pm in ((it["s1"], a.r1, a.p1), (it["s2"], a.r2, a.p2)):
             gap = r * v.scale + EXT_GAP
+            if r > 0 and pm is not None:
+                # a hidden ring just outside the visible hole (a counterbore from the far
+                # side): the extension line stops inside it, so it reads off the visible circle
+                hid = [k.r * v.scale for k in v.circles if not k.visible
+                       and math.hypot(k.cx - pm[0], k.cy - pm[1]) < 0.05 and r * v.scale < k.r * v.scale < gap + 0.3]
+                if hid:
+                    gap = max(r * v.scale + 0.3, min(min(hid) - 0.4, r * v.scale + 0.6))
             if horiz:
                 y0 = sy + sign * gap
                 if (pos - y0) * sign > 0:

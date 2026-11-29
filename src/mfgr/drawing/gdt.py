@@ -483,6 +483,8 @@ class Gdt:
                                             "make the location basic or drop the position row")
                     else:
                         o.basic = True  # its untoleranced location dimensions are basic
+                        for v in o.values():
+                            v.ref = False  # basic, not reference: the frame controls it
                         self._from_datum(o, c, [by_letter[r] for r in letters if r in by_letter])
                 elif o.kind == "callout":
                     for v in o.values():
@@ -721,6 +723,13 @@ class Gdt:
                 if cs and letters:
                     cs[0].lines += [[SPACER], [DatumBox(0.0, unit="gdt", letter=letters[0])]]
                     done = 1
+                elif letters and set(letters) <= {d.letter for d in self.datums
+                                                  if d.source != "draft" and d.feature_id}:
+                    # the plan names the bore (a counterbore's seat): the plan's datum
+                    # symbol goes on that feature's callout and the note is spent
+                    self.from_print |= set(letters)
+                    self.used_notes.append(note)
+                    continue
             elif "face" in what and letters:
                 low = any(w in what for w in ("device", "under", "bottom", "base"))
                 a = self.surface_anns.get("low" if low else "high")
