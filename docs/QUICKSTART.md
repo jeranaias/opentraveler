@@ -77,7 +77,7 @@ npm run dev
 In Command Prompt (CMD), use:
 
 ```cmd
-set VITE_MOCK=1 && npm run dev
+set VITE_MOCK=1&& npm run dev
 ```
 
 To run the API locally:
