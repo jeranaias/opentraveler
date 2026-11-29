@@ -1129,6 +1129,17 @@ class Builder:
             mid = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]
             a = (p0[0] - t[0] * W / 2, p0[1] - t[1] * W / 2)
             e = (p0[0] + t[0] * W / 2, p0[1] + t[1] * W / 2)
+            wa, lo_w, hi_w = ft.params.get("width_axis"), ft.params.get("wall_lo"), ft.params.get("wall_hi")
+            if abs(float(n[2])) < 0.5 and wa is not None and lo_w is not None and hi_w is not None:
+                # a side-wall step: its width runs to the wall its floor blends into (the
+                # plan row's value), not to the root fillet's tangent line
+                q0, q1 = np.array(c, dtype=float), np.array(c, dtype=float)
+                q0[int(wa)], q1[int(wa)] = lo_w, hi_w
+                pa, pe = v.project(q0), v.project(q1)
+                a, e = (pa[0], pa[1]), (pe[0], pe[1])
+                if e[k] < a[k]:  # a at the low end across the view, as above
+                    a, e = e, a
+                W = round(hi_w - lo_w, 6)
             if vert_h:
                 wside = "bottom" if nu[1] > 0 else "top"  # on the open side, clear of the material above
                 hside = "left" if p0[0] < mid[0] else "right"

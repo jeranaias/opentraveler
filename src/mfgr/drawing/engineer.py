@@ -34,9 +34,99 @@ def _axis_lines(view: View, hidden: bool = False) -> list[tuple[str, float, floa
     return out
 
 
+def _span_of(b: Builder, c) -> tuple[int, float, float, np.ndarray] | None:
+    """What a row with no annotation measures, as two positions along one model axis and
+    a point to stand the dimension at, read from its Measure and its features: a plate's
+    thickness (its two faces), the gap between two plates, a plate's position from a
+    datum plane, a flange's thickness under its datum face (at the rim). None otherwise."""
+    m = getattr(c, "measure", None)
+    if m is None or m.direction not in ("x", "y", "z"):
+        return None
+    k = "xyz".index(m.direction)
+    feats = {f.id: f for f in b.geo.features}
+    fs = [feats[x] for x in (c.feature_ids or ()) if x in feats]
+    if not fs or any(f.location is None for f in fs):
+        return None
+    kinds = {f.kind.value for f in fs}
+    at = np.mean([_v3(f.location) for f in fs], axis=0)
+    if kinds == {"plate"} and m.quantity == "size" and m.what == "thickness" and len(fs) == 1:
+        p = fs[0].params
+        return k, float(p["face_lo"]), float(p["face_hi"]), at
+    if kinds == {"plate"} and m.quantity == "size" and m.what == "gap" and len(fs) == 2:
+        a, q = sorted(fs, key=lambda f: f.params["face_lo"])
+        return k, float(a.params["face_hi"]), float(q.params["face_lo"]), at
+    if kinds == {"plate"} and m.quantity == "location" and m.from_ref and len(fs) == 1:
+        dm = next((d for d in getattr(b, "plan_datums", []) or [] if d.letter == m.from_ref and d.kind == "plane"
+                   and d.origin is not None), None)
+        if dm is None:
+            return None
+        o = float(_v3(dm.origin)[k])
+        p = fs[0].params
+        face = min((float(p["face_lo"]), float(p["face_hi"])), key=lambda x: abs(x - o))
+        return k, o, face, at
+    if kinds == {"planar_face"} and m.quantity == "size" and m.what == "thickness" and m.from_ref:
+        f = fs[0]
+        t = f.params.get("rim_thickness")
+        if not t or f.axis is None:
+            return None
+        top = float(_v3(f.location)[k])
+        n = float(_v3(f.axis)[k])
+        lo_b, hi_b = _v3(b.geo.bbox.min), _v3(b.geo.bbox.max)
+        rim = np.array(at, dtype=float)
+        j = next(i for i in range(3) if i != k)  # stand it at the rim (the part's outline), not mid-part
+        rim[j] = hi_b[j] - 0.5
+        return k, top - (1.0 if n > 0 else -1.0) * float(t), top, rim
+    return None
+
+
+def measure_dims(b: Builder, chars: list, names: list[str]) -> list:
+    """Rows no annotation carries, dimensioned from what they measure (their Measure and
+    features), never by finding a matching value: between the two positions along the
+    row's axis, in the first view (the section first) that shows that axis in plane."""
+    placed = []
+    sec = getattr(b, "section_view", None)
+    order = sorted(names, key=lambda n: n != sec)
+    for c in chars:
+        sp = _span_of(b, c)
+        if sp is None or c.unit != "mm":
+            continue
+        k, x0, x1, at = sp
+        if abs(abs(x1 - x0) - c.nominal) > TOL:
+            continue  # the model does not show the row's value: leave it to the reasons
+        for vname in order:
+            v = b.views.get(vname)
+            if v is None or not v.bbox:
+                continue
+            e = np.zeros(3)
+            e[k] = 1.0
+            d = v.project_dir(e)
+            if max(abs(d[0]), abs(d[1])) < 1 - 1e-3:
+                continue
+            p0, p1 = np.array(at, dtype=float), np.array(at, dtype=float)
+            p0[k], p1[k] = x0, x1
+            q0, q1 = v.project(p0), v.project(p1)
+            bb = v.bbox
+            if abs(d[0]) > 0.5:
+                side = "bottom" if q0[1] < (bb[1] + bb[3]) / 2 else "top"
+                a = _lin(b, vname, c.nominal, "h", side, q0, q1)
+            else:
+                side = "left" if q0[0] < (bb[0] + bb[2]) / 2 else "right"
+                a = _lin(b, vname, c.nominal, "v", side, q0, q1)
+            val = a.values()[0]
+            val.chars.append(c)
+            val.feature_ids = tuple(c.feature_ids)
+            val.quantity, val.what = c.measure.quantity, c.measure.what or ""
+            val.from_ref = c.measure.from_ref or ""
+            b.add(a)
+            placed.append(c)
+            break
+    return placed
+
+
 def engineer_dims(b: Builder, chars: list, names: list[str]) -> list:
     """Adds a dimension for each characteristic it can place; returns those."""
     placed = gusset_dims(b, chars, names) + plate_dims(b, chars, names) + lip_dims(b, chars, names)
+    placed += measure_dims(b, [c for c in chars if c not in placed], names)
     pitched: dict[frozenset, set] = {}  # pattern features -> orientations of their pitch dimensions
     for c in chars:
         if c in placed:

@@ -152,6 +152,38 @@ def test_i7_through_stock_and_i10():
     assert len(i10) == 2 and "F1" in i10[0] and "F2" in i10[1], i10
 
 
+def test_gearbox_m6_split_per_bolt_circle(tmp_path: Path):
+    """The 10X M6 cap screw holes are two bolt circles (4X round B, 6X round C): the
+    thread and depth rows split the same way as the true positions, and the one print
+    requirement '10X M6' claims both circles."""
+    plan = _plan("gearbox_housing", tmp_path)
+    m6 = [c for c in plan.characteristics if c.kind == "thread" and abs(c.nominal - 6.0) < 1e-6]
+    assert sorted(c.count for c in m6) == [4, 6], [c.description for c in m6]
+    assert all(c.requirement and "M6x1-6H" in c.description for c in m6)
+    pos = {frozenset(c.feature_ids) for c in plan.characteristics if c.kind == "position" and c.datum_refs
+           and c.pattern and c.pattern.get("pcd") in (66.0, 86.0)}
+    assert {frozenset(c.feature_ids) for c in m6} == pos
+    depth = [c for c in plan.characteristics if c.kind == "depth" and frozenset(c.feature_ids) in pos]
+    assert sorted(c.count for c in depth) == [4, 6]
+    # round 27: three datums at most in a frame (D stays on the M5 pattern round the cross bore)
+    frames = [c for c in plan.characteristics if c.datum_refs]
+    assert all(len(c.datum_refs) <= 3 for c in frames), [(c.id, c.datum_refs) for c in frames]
+    assert any(c.datum_refs == ["A", "D"] for c in frames)
+
+
+def test_gearbox_flange_and_end_wall_step(tmp_path: Path):
+    """The 12 split flange has a thickness row from datum A; the end wall step reads as
+    what it measures (its depth across X, its height up Z) and runs to the flange
+    underside, not to the root fillet's tangent line (60, not 57)."""
+    plan = _plan("gearbox_housing", tmp_path)
+    fl = [c for c in plan.characteristics if "flange thickness" in c.description]
+    assert len(fl) == 1 and fl[0].nominal == pytest.approx(12.0) and fl[0].measure.from_ref == "A"
+    d = [c.description for c in plan.characteristics]
+    assert any(x.endswith("step depth X") for x in d) and any(x.endswith("step height Z") for x in d), d
+    h = next(c for c in plan.characteristics if c.description.endswith("step height Z"))
+    assert h.nominal == pytest.approx(60.0)
+
+
 def test_heatsink_one_pitch_row(tmp_path: Path):
     """Round 28: the print's 'Fin pitch 6 +/-0.05' is the slot pattern's own pitch row (the
     slots between the fins are cut on it), not a second row on the same printed value."""

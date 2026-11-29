@@ -63,6 +63,7 @@ class _Draft:
     requirement: str | None = None  # the print requirement it carries
     critical: bool | None = None  # set by a print requirement
     optional: str | None = None  # candidate kept only when a requirement claims it (pcd, distance, thickness)
+    group: str | None = None  # the feature group a split pattern came from (both bolt circles of a 10X)
     match_kind: str | None = None  # what a print requirement may claim it as: location, distance, pcd
     count: int | None = None  # pattern size (one characteristic, n features)
     pattern: dict | None = None  # bolt circle: pcd, start_angle_deg, pitch_angle_deg (basic)
@@ -211,8 +212,21 @@ def _size_drafts(f: Feature, geo: PartGeometry) -> list[_Draft]:
         d.append(_Draft(f, "outside_size", f"lug width {_p(f, 'width'):g}", _p(f, "width")))
     elif k == K.step:
         h, w = _p(f, "height", "depth"), _p(f, "width")
-        d.append(_Draft(f, "height", "step height", h, primary=True))
-        d.append(_Draft(f, "height", "step width", w))
+        ai, wa = _axis_index(f), f.params.get("width_axis")
+        if ai is not None and ai != 2:
+            # a step in a side wall: its depth runs across (X / Y) and its width up the
+            # wall is a height when it runs along Z, as the views show them
+            wn = "XYZ"[int(wa)] if wa is not None else None
+            w = _p(f, "width_to_wall") or w  # to the face it blends into, not the fillet's tangent line
+            d.append(_Draft(f, "height", f"step depth {'XYZ'[ai]}", h, primary=True,
+                            measure={"quantity": "size", "what": "height", "direction": "xyz"[ai]}))
+            d.append(_Draft(f, "height", f"step height {wn}" if wn == "Z" else
+                            f"step width {wn}" if wn else "step width", w,
+                            measure={"quantity": "size", "what": "width",
+                                     **({"direction": wn.lower()} if wn else {})}))
+        else:
+            d.append(_Draft(f, "height", "step height", h, primary=True))
+            d.append(_Draft(f, "height", "step width", w))
     elif k == K.turned_diameter:
         dia, L = _p(f, "diameter"), _p(f, "length")
         L = _shoulder_length(f, geo, L)
@@ -978,7 +992,9 @@ def _position_drafts(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF)
         return _position_drafts(rest, geo, sub, drf)
     if own and own[0] in ("A", "B"):
         return []
-    refs = [L for L in drf.letters if L not in own and not (own and L > own[0])]
+    # primary, secondary, tertiary: a frame cites at most three datums (Y14.5; a fourth cannot
+    # be applied once three fix the part, TOL-17)
+    refs = [L for L in drf.letters if L not in own and not (own and L > own[0])][:3]
     if geo.is_rotational and all(_on_axis(geo, f) for f in fs):
         return []
     if f0.kind in (K.gusset, K.weld, K.plate):
@@ -1670,11 +1686,19 @@ def _apply_requirements(reqs: list[Requirement], drafts: list[_Draft], cands: li
                         and (abs((d.feature.params.get("tap_drill_for_M") or 0) - m) < 1e-6
                              or abs((d.feature.params.get("thread_nominal") or 0) - m) < 1e-6)), None)
             if hit is not None:
-                taken.add(id(hit))
-                hit.char_type, hit.nominal, hit.unit = "thread", m, "mm"
-                hit.tol = Tolerance(plus=0.0, minus=0.0, source=r.source)
-                hit.default_kind, hit.requirement, hit.critical = "none", r.feature, r.critical
-                hit.description = hit.description.split(" hole dia")[0] + " " + _thread_text(r, True)
+                # a split pattern (two bolt circles of one "10X") is one requirement on every circle
+                same = [hit] + ([d for d in drafts if d is not hit and hit.group and d.group == hit.group
+                                 and id(d) not in taken and not d.requirement and d.char_type == hit.char_type
+                                 and d.feature is not None and d.feature.kind == hit.feature.kind
+                                 and (abs((d.feature.params.get("tap_drill_for_M") or 0) - m) < 1e-6
+                                      or abs((d.feature.params.get("thread_nominal") or 0) - m) < 1e-6)]
+                                if hit.group else [])
+                for h in same:
+                    taken.add(id(h))
+                    h.char_type, h.nominal, h.unit = "thread", m, "mm"
+                    h.tol = Tolerance(plus=0.0, minus=0.0, source=r.source)
+                    h.default_kind, h.requirement, h.critical = "none", r.feature, r.critical
+                    h.description = h.description.split(" hole dia")[0] + " " + _thread_text(r, True)
                 continue
             # an external thread: the turned diameter at the thread size nearest an end
             turned = [d for d in drafts if d.feature is not None and id(d) not in taken and not d.requirement
@@ -1836,12 +1860,39 @@ def _feature_units(geo: PartGeometry) -> tuple[list[list[Feature]], dict[K, list
     return units, general
 
 
-def _unit_drafts(fs: list[Feature], geo: PartGeometry, csk: set[str], drf: _DRF) -> list[_Draft]:
+def _bolt_circles(fs: list[Feature], geo: PartGeometry):
+    """Same-size holes that fit no single pattern but are a bolt circle round each of
+    several bores (_split_on_bores), else None."""
+    f0 = fs[0]
+    ai = _axis_index(f0)
+    if len(fs) < 6 or f0.kind not in HOLE_KINDS or ai is None or any(f.location is None for f in fs):
+        return None
+    plane = [i for i in range(3) if i != ai]
+    pts = [tuple(_xyz(f.location)[i] for i in plane) for f in fs]
+    grid, circ = _pattern_fit(pts)  # type: ignore[arg-type]
+    if grid is not None or circ is not None or (len(fs) >= 7 and _hex(pts) is not None):  # type: ignore[arg-type]
+        return None
+    return _split_on_bores(fs, geo, ai)
+
+
+def _unit_drafts(fs: list[Feature], geo: PartGeometry, csk: set[str], drf: _DRF, around: str | None = None) -> list[_Draft]:
     f0 = fs[0]
     n = len(fs)
     prefix = f"{n}X " if n > 1 else ""
     ids = [f.id for f in fs]
     head = f"{f0.id}{'..' + fs[-1].id if n > 1 else ''}"
+    split = _bolt_circles(fs, geo) if f0.id not in csk else None
+    if split:
+        # cap screws round two bearing bores: each bolt circle is its own pattern, its size,
+        # thread and depth rows beside its own position (one balloon group per circle); the
+        # rows remember the one feature group they came from, so a print requirement on
+        # "10X" claims every circle
+        grouped: list[_Draft] = []
+        for bore, g in split:
+            for d in _unit_drafts(g, geo, csk, drf, around=bore.id):
+                d.group = head
+                grouped.append(d)
+        return grouped
     sizes = _countersink_drafts(f0) if f0.id in csk else _size_drafts(f0, geo)
     out: list[_Draft] = []
     for d in sizes:
@@ -1852,7 +1903,7 @@ def _unit_drafts(fs: list[Feature], geo: PartGeometry, csk: set[str], drf: _DRF)
     if f0.kind == K.pocket and _p(f0, "irregular"):
         out += _outline_profile(fs, f"{head} {prefix}{_label(f0)}", drf)
     elif f0.kind in HOLE_KINDS | {K.pocket, K.slot} and f0.id not in csk:
-        out += _position_drafts(fs, geo, f"{head} {prefix}{_label(f0)}", drf)
+        out += _position_drafts(fs, geo, f"{head} {prefix}{_label(f0)}" + (f" around {around}" if around else ""), drf)
     elif f0.kind == K.step and _p(f0, "flat") and geo.is_rotational and f0.location is not None:
         # wrench flats: where they start along the shaft (from its end)
         i = _turn_axis(geo)
@@ -1897,7 +1948,8 @@ def _outline_profile(fs: list[Feature], name: str, drf: _DRF) -> list[_Draft]:
         # the datum the basics run from is the frame's secondary (|A|D|B|, as the pilot
         # pattern on the same seat reads): the origin of the true profile is on it
         refs = [refs[0], hint["from_ref"]] + [x for x in refs[1:] if x != hint["from_ref"]]
-        frame = f" | {' | '.join(refs)}"
+    refs = refs[:3]  # primary, secondary, tertiary (TOL-17)
+    frame = f" | {' | '.join(refs)}" if refs else ""
     d = _Draft(f0, "profile", f"{name} outline profile {zone:g}{frame} (to the model)", 0.0,
                default_kind="zone", feature_ids=[f.id for f in fs], datum_refs=refs, ref_size=dist,
                count=len(fs) if len(fs) > 1 else None, measure=hint,
@@ -2103,6 +2155,35 @@ def _note_orientations(part: PartInput, drafts: list[_Draft], drf: _DRF) -> list
 
 #: the plate between the two beads of a both-sides fillet joint is no thicker than this
 JOINT_PLATE_MM = 30.0
+
+
+_FLANGE_DATUM = re.compile(r"\bdatum\s+([A-Z])\s*(?:=|is)\s*[^.;]*\bflange\b", re.I)
+
+
+def _flange_rows(geo: PartGeometry, drf: _DRF, part: PartInput) -> list[_Draft]:
+    """A flange face the print names as a datum ("Datum A = split flange face"): the
+    flange's thickness under it, measured from that datum (the clearance holes go
+    through it; the drawing has no other value for it)."""
+    out: list[_Draft] = []
+    if geo.is_rotational:
+        return out  # a turned flange's thickness is its own turned length row
+    feats = {f.id: f for f in geo.features}
+    for note in part.notes:
+        m = _FLANGE_DATUM.search(note)
+        if m is None or m.group(1).upper() not in drf.feature_of:
+            continue
+        letter = m.group(1).upper()
+        f = feats.get(drf.feature_of[letter])
+        t = f.params.get("rim_thickness") if f is not None and f.kind == K.planar_face else None
+        ai = _axis_index(f) if f is not None else None
+        if not t or ai is None:
+            continue
+        t = _snap(t)
+        out.append(_Draft(f, "outside_size", f"{f.id} flange thickness {t:g} from datum {letter}", t,
+                          feature_ids=[f.id],
+                          measure={"quantity": "size", "what": "thickness", "from_ref": letter,
+                                   "direction": "xyz"[ai]}))
+    return out
 
 
 def _weld_joints(drafts: list[_Draft]) -> list[_Draft]:
@@ -2349,6 +2430,7 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
     drafts += _note_orientations(part, drafts, drf)
     drafts = _weld_joints(drafts)
     drafts += _plate_rows(geo, drf)
+    drafts += _flange_rows(geo, drf, part)
     drafts = _close_chains(drafts, geo, drf, part)
     drafts = _sheet_chain(drafts, geo)
     drafts = _one_row_per_surface(drafts)
