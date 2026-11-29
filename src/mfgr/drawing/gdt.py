@@ -479,10 +479,15 @@ class Gdt:
                     continue
                 if o.kind in ("linear", "ordinate") and not o.ref:
                     if o.char_ids:
-                        # an engineer +/- on a location the position also controls: located twice
-                        self.reasons.append(f"{c.id} positions {', '.join(sorted(fids))}, which "
-                                            f"{', '.join(o.char_ids)} also locates with +/- limits; the plan must "
-                                            "make the location basic or drop the position row")
+                        # an engineer +/- on a location the position also controls: located twice.
+                        # An ordinate shared with another feature (the pattern centre is the
+                        # seat's centre) locates that feature, not the positioned members.
+                        twice = [x.id for v in o.values() for x in v.chars
+                                 if set(x.feature_ids or ([x.feature_id] if x.feature_id else [])) & fids]
+                        if twice:
+                            self.reasons.append(f"{c.id} positions {', '.join(sorted(fids))}, which "
+                                                f"{', '.join(dict.fromkeys(twice))} also locates with +/- limits; the "
+                                                "plan must make the location basic or drop the position row")
                     elif any(not v.chars and v.unit == "mm" and v.nominal is not None
                              and abs(v.nominal * 100 - round(v.nominal * 100)) > 1e-6 for v in o.values()):
                         continue  # a computed coordinate prints rounded, for reference: never basic (exact)

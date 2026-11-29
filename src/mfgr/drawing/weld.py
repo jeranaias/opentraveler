@@ -48,15 +48,18 @@ def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
         if v is None:
             continue
         x, y = v.project(_vec(f.location))
-        items.append({"c": c, "v": v, "pt": (x, y), "size": size, "len": float(f.params.get("length") or 0.0)})
+        # a plan row per joint: both beads of a both-sides joint on one row, one symbol
+        joint = len([x for x in (c.feature_ids or []) if x in feats]) == 2
+        items.append({"c": c, "v": v, "pt": (x, y), "size": size, "len": float(f.params.get("length") or 0.0),
+                      "joint": joint})
     placed = []
     used: set[int] = set()
     for i, it in enumerate(items):
         if i in used:
             continue
         used.add(i)
-        like = [j for j, o in enumerate(items) if j not in used and o["v"] is it["v"]
-                and abs(o["size"] - it["size"]) < 1e-6 and abs(o["len"] - it["len"]) < 0.5]
+        like = [j for j, o in enumerate(items) if j not in used and o["v"] is it["v"] and not it["joint"]
+                and not o["joint"] and abs(o["size"] - it["size"]) < 1e-6 and abs(o["len"] - it["len"]) < 0.5]
 
         def dist(j, k=i):
             return math.hypot(items[j]["pt"][0] - items[k]["pt"][0], items[j]["pt"][1] - items[k]["pt"][1])
@@ -89,7 +92,7 @@ def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
         # the text line is the symbol's width: size, the triangle's room, length
         a = Ann(b.nid("W"), "callout", it["v"].name, [[f"{sz}      {num(length)}"]], target=it["pt"],
                 target_r=0.0)
-        a.weld = {"size": sz, "length": num(length), "both": partner is not None, "tol": ""}
+        a.weld = {"size": sz, "length": num(length), "both": partner is not None or it["joint"], "tol": ""}
         if v2("weldcount") and arrows:
             # one symbol for several like joints (a second arrow to each): the tail says how
             # many joints it covers, as "2X" does on a dimension, so each joint's rows are

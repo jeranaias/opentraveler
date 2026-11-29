@@ -18,6 +18,7 @@ from .annotate import (HOLE_KINDS, Ann, Builder, Val, _vec, bind, choose_orienta
 from .annotate import P
 from .choose import choose, v2
 from mfgr.drawing_lint import lint as lint_file, score as score_findings
+from .dimmap import bind_by_measure
 from .engineer import engineer_dims
 from .weld import weld_symbols
 from .export import read_dxf_texts, svg_text, write_dxf, write_pdf, write_svg
@@ -951,7 +952,11 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         names.append(sv.name)
         views["front"].extra_cuts = getattr(views["front"], "extra_cuts", []) + [cut]
 
-    unbound, bind_reasons = bind(b.anns, plan.characteristics, geo.features, datums=plan.datums, views=views)
+    if v2("bind"):  # drawing v2: by what each row measures, never by its value
+        unbound, bind_reasons = bind_by_measure(b.anns, plan.characteristics, geo.features, datums=plan.datums,
+                                                views=views, geo=geo)
+    else:
+        unbound, bind_reasons = bind(b.anns, plan.characteristics, geo.features, datums=plan.datums, views=views)
     reasons += bind_reasons
     # a hole held to an engineer's tight limits (a PEM press-in hole) is not a tap
     # drill even when its size matches one
@@ -1314,6 +1319,10 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
                     c.confidence.estimates.get("source_engineer") for c in v.chars):
                 reasons.append(f"{a.id}: '{v.render()}' has more than 2 decimals; not a design value "
                                "(construction point or bounding box)")
+    if v2("bind"):  # drawing v2: the sheet's invariants against the plan, as not-ready reasons
+        from .invariants import check_ir
+
+        reasons += check_ir(b.anns + note_anns, plan, dims, placed=set(lay.placed))
     no_overlaps = not best.overlaps and not any("overlap" in p or "no clear space" in p for p in best.problems)
     fits_sheet = not best.fits and not any("fit" in p or "no room" in p for p in best.problems)
     reasons += best.overlaps[:20] + best.fits[:20] + best.problems
