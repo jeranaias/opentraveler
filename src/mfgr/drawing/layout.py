@@ -879,7 +879,7 @@ class Layout:
                 place[k] = max(place[k], place[k - 1] + sp)
         from .choose import v2 as sheet_v2
 
-        if not horiz and linears and sheet_v2("origin"):
+        if not horiz and linears and sheet_v2("origin") and any(getattr(i["a"], "zero_moved", False) for i in items):
             # the linear dimensions beyond the band run their extension lines straight through
             # it: a value set in line with its own line would sit on theirs (a face located
             # from the datum by a linear, the zero at that datum). Values step off those lines.

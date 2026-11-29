@@ -691,8 +691,10 @@ class Gdt:
                                [[Val(round(abs(face[k] - at), 4), waxis="XYZ"[jw], quantity="location",
                                      what="offset", from_ref=letter, unplanned=True)]],
                                axis=axis, side=zero.side, datum=at, p1=face, rank=0))
+            zero.zero_moved = True  # layout: its values step off the linears' extension lines
             for o in others:
                 o.datum = at
+                o.zero_moved = True
                 for val in o.values():
                     val.nominal = round(abs(o.p1[k] - at), 4)
                     val.from_ref = letter
