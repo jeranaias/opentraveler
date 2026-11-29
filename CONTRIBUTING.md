@@ -60,6 +60,13 @@ uv run ruff check src tests scripts examples web/scripts
 cd web && npm run typecheck && npm run build:mock && npm test
 ```
 
+CI splits the suite into three shards by recorded run time (`scripts/ci_shards.py`,
+`.test_durations`). Tests marked `soak` (the long Carbon fault-injection soak, about 17
+minutes) are left out of the shards and run in their own job. That job runs on pushes to
+`main` and on pull requests that touch `src/mfgr/carbon/`, `src/mfgr/api/` or
+`tests/test_carbon_http*`. Run it locally with `uv run pytest -q -m soak`. Mark a new
+long-running test `@pytest.mark.soak` rather than letting it slow every shard.
+
 Some tests build STEP geometry and take a while. Run the file you changed first, then the
 whole suite. Tests that need a live Carbon instance skip themselves when their environment
 variables are not set. Test files are named by area (`test_geometry_*`, `test_routing_*`,
@@ -91,6 +98,22 @@ parts. Read [docs/drawing-architecture.md](docs/drawing-architecture.md) and
 - **The linter is the referee.** Do not relax a rule to make a sheet pass. If a rule is
   wrong, fix it in its own PR, with a fixture that shows why. If you find a defect the
   linter misses, add a rule for it.
+
+### How to get a sheet published
+
+1. Open your drawing PR. The `Drawings` workflow drafts, lints and renders every hero sheet
+   and puts the per-sheet table in the run summary.
+2. Get the sheet to 0 critical, 0 major and at most 2 minor findings without making any
+   other sheet's score worse. Refresh `docs/drawings/scoreboard.json` and the golden IR
+   from your PR's own run (`scripts/scoreboard.py write` and `golden`).
+3. Look at the rendered PNGs at full size yourself. Fix anything the linter does not
+   catch, and add a rule or fixture for it.
+4. Ask for a checker review. The checker reads the sheet at full size against
+   [docs/drawing-checklist.md](docs/drawing-checklist.md) and records the round in
+   `docs/reviews/`.
+5. On a pass, the checker runs `python scripts/scoreboard.py publish <part> <run-id> --round N`
+   and commits the result in a PR. That lists the sheet in `docs/status/drawings.json`, and
+   from then on CI fails any change that stops it passing.
 
 ## Ground rules
 

@@ -138,9 +138,10 @@ one characteristic in Carbon, and the same `C0nn` id is used in all three places
   tolerance band, and a `SamplingRule`.
 - `label` is the reviewer-facing text. `description` keeps the drafting detail.
 
-Drawing v2 adds an optional `Measure` to each characteristic: the quantity, the feature
-ids, the reference (`from_ref`), the direction and the scope. The sheet then binds to a
-key rather than to a value. See [drawing-architecture.md](drawing-architecture.md).
+Each characteristic carries a `Measure`: the quantity, the feature ids, the reference
+(`from_ref`), the direction and the scope. The sheet binds each row to the printed value
+its Measure names (`drawing/dimmap.py: bind_by_measure`), never to a matching number. See
+[drawing-architecture.md](drawing-architecture.md).
 
 ### Drawing: plan to sheet
 
@@ -148,9 +149,11 @@ key rather than to a value. See [drawing-architecture.md](drawing-architecture.m
 DXF. It works in five steps:
 
 1. Exact hidden-line views come from OCCT's HLR (`views.py`), with sections (`section.py`).
-2. Annotations are chosen (`annotate.py`, `engineer.py`, `gdt.py`, `surface.py`, `weld.py`).
+2. Annotations are chosen (`annotate.py`, `engineer.py`, `gdt.py`, `surface.py`, `weld.py`)
+   and bound to the plan rows (`dimmap.py`); `invariants.py` turns any gap into a not-ready reason.
 3. Annotations are placed (`layout.py`).
-4. The sheet size and scale are chosen, with the title block from `titleblock.py`.
+4. The sheet size and scale are chosen by linting the top candidates (`choose.py`), with
+   the title block from `titleblock.py`.
 5. The result is written (`sheet.py` holds the primitives and `export.py` writes the files).
 
 The drawing is the least finished stage. A sheet is shown to users only after it passes
@@ -317,7 +320,7 @@ web/             review UI (React + Vite)
 site/            project website (Astro + Starlight)
 examples/hero/   eight example parts as build123d scripts + meta
 testbench/       synthetic parts, golden set, end-to-end harness, report
-scripts/         review_drawings.py (regenerate + lint + render every sheet), helpers
+scripts/         review_drawings.py (regenerate + lint + render every sheet), scoreboard.py (drawing matrix, publish), helpers
 tests/           pytest suite
 docs/            this page, contracts, checklist, guides, status, reviews
 ```
