@@ -273,37 +273,37 @@
    "characteristic": "C024",
    "balloon": 23,
    "view": "top",
-   "text": "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "5 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C025",
    "balloon": 29,
    "view": "right",
-   "text": "6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "6 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C026",
    "balloon": 10,
    "view": "front",
-   "text": "5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "5 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C027",
    "balloon": 30,
    "view": "right",
-   "text": "6 +1/0 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "6 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C028",
    "balloon": 9,
    "view": "front",
-   "text": "5 +1/0 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "5 ◣ 22 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C029",
    "balloon": 22,
    "view": "top",
-   "text": "5 +1/0 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
+   "text": "5 ◣ 38 FILLET WELD SYMBOL, BOTH SIDES"
   },
   {
    "characteristic": "C030",
@@ -316,6 +316,12 @@
    "balloon": null,
    "view": "front",
    "text": "│ A │"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "notes",
+   "text": "FILLET WELD SIZES +1/0 UNLESS OTHERWISE SPECIFIED."
   },
   {
    "characteristic": null,

@@ -221,10 +221,27 @@ def rule_tol01(ctx: Ctx) -> list[Violation]:
         if not good and "angle" in kinds and p == m and any(
                 re.search(rf"ANGLES?\s*±\s*{re.escape(_fmt(p))}\s*°", t.s.upper()) for t in ctx.sheet.texts):
             good = True  # the general angle tolerance is the requirement
+        if not good and re.search(r"\bweld|\bfillet", name + " " + note, re.I) and _weld_limits_noted(ctx, p, m):
+            good = True  # AWS A2.4: the symbol carries the size, a note carries its limits
         if not good:
             out.append(Violation("TOL-01", sev, f"{want}: shown without its tolerance (general tolerance would "
                                                 "apply)", _c(cands[0].box) if cands else None))
     return out
+
+
+def _weld_limits_noted(ctx: Ctx, p: float, m: float) -> bool:
+    """A sheet note gives the weld-size limits: it names weld (or fillet) size and states the
+    same +p/-m. AWS A2.4 puts only the size in the symbol; limits go in a note or spec."""
+    lims = {f"+{_fmt(p)}/-{_fmt(m)}", f"+{_fmt(p)}-{_fmt(m)}"}
+    if not m:
+        lims |= {f"+{_fmt(p)}/0", f"+{_fmt(p)}/-0"}
+    for t in ctx.sheet.texts:
+        if t.region != "notes":
+            continue
+        u = re.sub(r"\s+", "", t.s.upper())
+        if ("WELD" in u or "FILLET" in u) and "SIZE" in u and any(lim in u for lim in lims):
+            return True
+    return False
 
 
 def _keyway_alternatives(ctx: Ctx, pool: list[Txt], words: str, nom: float, p: float,
