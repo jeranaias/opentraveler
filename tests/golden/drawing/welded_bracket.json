@@ -173,7 +173,7 @@
   },
   {
    "characteristic": "C005",
-   "balloon": 28,
+   "balloon": 31,
    "view": "right",
    "text": "10"
   },
@@ -257,13 +257,13 @@
   },
   {
    "characteristic": "C019",
-   "balloon": 24,
+   "balloon": 27,
    "view": "right",
    "text": "2X 30"
   },
   {
    "characteristic": "C020",
-   "balloon": 26,
+   "balloon": 29,
    "view": "right",
    "text": "2X 55"
   },
@@ -275,13 +275,13 @@
   },
   {
    "characteristic": "C022",
-   "balloon": 25,
+   "balloon": 28,
    "view": "right",
    "text": "2X 30"
   },
   {
    "characteristic": "C023",
-   "balloon": 27,
+   "balloon": 30,
    "view": "right",
    "text": "2X 55"
   },
@@ -293,7 +293,7 @@
   },
   {
    "characteristic": "C025",
-   "balloon": 29,
+   "balloon": 33,
    "view": "right",
    "text": "6 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
   },
@@ -305,7 +305,7 @@
   },
   {
    "characteristic": "C027",
-   "balloon": 30,
+   "balloon": 34,
    "view": "right",
    "text": "6 ◣ 60 FILLET WELD SYMBOL, BOTH SIDES"
   },
@@ -323,15 +323,15 @@
   },
   {
    "characteristic": "C030",
-   "balloon": 31,
-   "view": "notes",
-   "text": "2X PLATE THICKNESS 10"
+   "balloon": 24,
+   "view": "right",
+   "text": "10"
   },
   {
    "characteristic": "C031",
-   "balloon": 32,
-   "view": "notes",
-   "text": "2X PLATE THICKNESS 10"
+   "balloon": 26,
+   "view": "right",
+   "text": "10"
   },
   {
    "characteristic": "C032",
@@ -341,15 +341,15 @@
   },
   {
    "characteristic": "C033",
-   "balloon": 33,
-   "view": "notes",
-   "text": "PLATE POSITION Y 35.00 FROM DATUM B (TO ITS OUTSIDE FACE)"
+   "balloon": 32,
+   "view": "right",
+   "text": "35"
   },
   {
    "characteristic": "C034",
-   "balloon": 34,
-   "view": "notes",
-   "text": "GAP BETWEEN PLATES 30 (CLEVIS OPENING)"
+   "balloon": 25,
+   "view": "right",
+   "text": "30"
   },
   {
    "characteristic": null,
