@@ -251,7 +251,7 @@
   },
   {
    "characteristic": "C004",
-   "balloon": 36,
+   "balloon": 38,
    "view": "top",
    "text": "8X Ø4.22 +0.08/0 THRU"
   },
@@ -353,7 +353,7 @@
   },
   {
    "characteristic": "C021",
-   "balloon": 35,
+   "balloon": 37,
    "view": "top",
    "text": "4X Ø5.4 +0.08/0 THRU"
   },
@@ -383,7 +383,7 @@
   },
   {
    "characteristic": "C026",
-   "balloon": 37,
+   "balloon": 39,
    "view": "top",
    "text": "4X Ø3.4 THRU ON (32) X (32) SQUARE"
   },
@@ -413,13 +413,13 @@
   },
   {
    "characteristic": "C031",
-   "balloon": 38,
+   "balloon": 40,
    "view": "top",
    "text": "37X Ø4 THRU STAGGERED 60° ON 5.5 PITCH"
   },
   {
    "characteristic": "C032",
-   "balloon": 39,
+   "balloon": 41,
    "view": "top",
    "text": "37X Ø4 THRU STAGGERED 60° ON 5.5 PITCH"
   },
@@ -437,85 +437,85 @@
   },
   {
    "characteristic": "C035",
-   "balloon": 53,
+   "balloon": 55,
    "view": "right",
    "text": "16 X 13.5 CUTOUT THRU R1 CORNERS FAR SIDE"
   },
   {
    "characteristic": "C036",
-   "balloon": 52,
+   "balloon": 54,
    "view": "right",
    "text": "16 X 13.5 CUTOUT THRU R1 CORNERS FAR SIDE"
   },
   {
    "characteristic": "C037",
-   "balloon": 44,
+   "balloon": 46,
    "view": "right",
    "text": "184"
   },
   {
    "characteristic": "C038",
-   "balloon": 45,
+   "balloon": 47,
    "view": "right",
    "text": "22"
   },
   {
    "characteristic": "C039",
-   "balloon": 50,
+   "balloon": 52,
    "view": "right",
    "text": "24X 20 X 3 SLOT THRU R1.5"
   },
   {
    "characteristic": "C040",
-   "balloon": 48,
+   "balloon": 50,
    "view": "right",
    "text": "24X 20 X 3 SLOT THRU R1.5"
   },
   {
    "characteristic": "C041",
-   "balloon": 42,
+   "balloon": 44,
    "view": "right",
    "text": "12"
   },
   {
    "characteristic": "C042",
-   "balloon": 40,
+   "balloon": 42,
    "view": "right",
    "text": "34"
   },
   {
    "characteristic": "C043",
-   "balloon": 46,
+   "balloon": 48,
    "view": "right",
    "text": "25"
   },
   {
    "characteristic": "C044",
-   "balloon": 51,
+   "balloon": 53,
    "view": "right",
    "text": "24X 20 X 3 SLOT THRU R1.5"
   },
   {
    "characteristic": "C045",
-   "balloon": 49,
+   "balloon": 51,
    "view": "right",
    "text": "24X 20 X 3 SLOT THRU R1.5"
   },
   {
    "characteristic": "C046",
-   "balloon": 43,
+   "balloon": 45,
    "view": "right",
    "text": "12"
   },
   {
    "characteristic": "C047",
-   "balloon": 41,
+   "balloon": 43,
    "view": "right",
    "text": "34"
   },
   {
    "characteristic": "C048",
-   "balloon": 47,
+   "balloon": 49,
    "view": "right",
    "text": "25"
   },
@@ -527,9 +527,9 @@
   },
   {
    "characteristic": "C050",
-   "balloon": 54,
-   "view": "notes",
-   "text": "2X FLANGE LENGTH 16 (OUTSIDE OF THE BEND TO THE FREE EDGE)"
+   "balloon": 35,
+   "view": "top",
+   "text": "2X 16"
   },
   {
    "characteristic": "C051",
@@ -551,9 +551,9 @@
   },
   {
    "characteristic": "C054",
-   "balloon": 55,
-   "view": "notes",
-   "text": "2X FLANGE LENGTH 16 (OUTSIDE OF THE BEND TO THE FREE EDGE)"
+   "balloon": 36,
+   "view": "top",
+   "text": "2X 16"
   },
   {
    "characteristic": "C055",
