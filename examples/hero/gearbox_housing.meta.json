@@ -90,6 +90,9 @@
   ],
   "notes": [
     "Datum A = split flange face",
+    "Datum B = 52 H7 input bearing bore (6205)",
+    "Datum C = 72 H7 output bearing bore (6207)",
+    "Datum D = 28 H8 cross bore (cover pilot)",
     "Machine bores in one setup after the flange face"
   ],
   "step": "out/gearbox_housing.step",
