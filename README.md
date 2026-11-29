@@ -11,7 +11,9 @@ OpenTraveler reads a STEP file and drafts a routing with setup and run times, an
 
 Small and mid-size machine shops, and the manufacturing engineers in them, who turn customer CAD into routings, inspection plans and travelers by hand. OpenTraveler drafts that paperwork from the model; the engineer checks it, settles what the draft could not know, signs it and releases it to the ERP. Nothing reaches the shop floor without a named approval.
 
-<img alt="Review UI: the eight example parts, each a draft with its open decisions, cycle time, operation and check counts" src="docs/media/ui-parts.jpg" width="900">
+<img alt="Walkthrough: open OT-1003, step through its setups, settle its decisions, approve and release to a mock Carbon, then bulk-confirm a group on the Decisions page" src="docs/media/demo.gif" width="900">
+
+<sub>Recorded from the sample-data build, the same one as the live demo.</sub>
 
 **Try it in your browser:** [live demo](https://jeranaias.github.io/opentraveler/demo/) (sample data, runs entirely in the page, nothing is sent anywhere). Settle a part's decisions, approve it and release it to a mock Carbon.
 
@@ -24,11 +26,42 @@ It works end to end on our eight example parts. It has not been used in a real s
 - **Drawings:** 2 of 8 sample sheets pass the drawing checker ([sheets](https://jeranaias.github.io/opentraveler/drawings/)); the rest are published one at a time as each passes.
 - **Want to help?** [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/jeranaias/opentraveler/labels/good%20first%20issue).
 
-## Settling a draft
+## The review UI
 
-Each part opens on a **To decide** list: one card per decision, in shop language, with the control next to it. The **Decisions** page groups the same questions across every part, so a shop-wide answer (title-block tolerances, a supplier's lead time) is given once.
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/ui-parts-light.png">
+  <img alt="Parts list: each draft as a card with its model, status, open decisions, cycle time, operation and check counts" src="docs/media/ui-parts-dark.png" width="900">
+</picture>
 
-<img alt="Decisions page: open decisions on all parts grouped by cause, each group with Confirm all as drafted, Always accept this kind or Set in Shop" src="docs/media/ui-decisions.jpg" width="900">
+<sub>Parts. Every draft waits for review before release.</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/ui-review-light.png">
+  <img alt="OT-1003 review: the 3D model coloured by setup next to the To decide list, one card per decision with its control" src="docs/media/ui-review-dark.png" width="900">
+</picture>
+
+<sub>A part opens on its **To decide** list: one card per decision, in shop language, with the control next to it. The model is coloured by setup.</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/ui-decisions-light.png">
+  <img alt="Decisions page: open decisions on all parts grouped by cause, one group expanded with its lines and a single reason field" src="docs/media/ui-decisions-dark.png" width="900">
+</picture>
+
+<sub>The **Decisions** page groups the same question across every part, so a shop-wide answer is given once: confirm a group, always accept a kind, or fix it at the source in Shop.</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/ui-release-light.png">
+  <img alt="Release dialog: six steps from part to read-back, all green, with the Carbon ids and Matches the approved draft, 0 differences" src="docs/media/ui-release-dark.png" width="640">
+</picture>
+
+<sub>Release writes the approved draft to Carbon in six steps, then reads it back and compares it; any difference fails the release.</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/ui-shop-light.png">
+  <img alt="Shop page: the sample shop's work centers with rates and limits" src="docs/media/ui-shop-dark.png" width="900">
+</picture>
+
+<sub>Shop: work centers, materials, finishes and suppliers, tools and review rules. The demo uses a sample shop.</sub>
 
 ## Example parts
 
