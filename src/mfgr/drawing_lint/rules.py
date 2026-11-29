@@ -1729,6 +1729,22 @@ def rule_tol13_common_datum_split(ctx: Ctx) -> list[Violation]:
             for p, c in sorted(bad.items())]
 
 
+def rule_tol14_basic_angle(ctx: Ctx) -> list[Violation]:
+    """TOL-14: a bolt-circle pattern under a position frame is located by basic dimensions -
+    the circle and the clocking angle. A boxed PCD with a plain (toleranced) angle locates the
+    same holes twice: once by the position zone, once by the general angle tolerance."""
+    dims = [str(d.get("text") or "") for d in (ctx.drawing or {}).get("dimensions") or []]
+    if not any("⌖" in t and "PCD" in t.upper() for t in dims):
+        return []
+    out = []
+    for t in ctx.texts("sheet"):
+        if re.fullmatch(r"\s*\d+(?:\.\d+)?\s*°\s*", t.s) and not _boxed(t, ctx.sheet.segs):
+            out.append(Violation("TOL-14", Severity.major,
+                                 f"angle '{t.s.strip()}' locates a pattern that a position frame controls on a basic "
+                                 "PCD: make the angle basic (boxed), or give the pattern no clocking angle", _c(t.box)))
+    return out
+
+
 _DIM_WORD = r"(?:PITCH|LEG|SIZE|LENGTH|WIDTH|HEIGHT|DEPTH|DISTANCE|THICKNESS|SPACING|OFFSET)"
 
 
@@ -1740,6 +1756,11 @@ def rule_ins08_dimension_by_note(ctx: Ctx) -> list[Violation]:
     out = []
     for t in ctx.texts("notes", "sheet"):
         u = t.s.upper().strip()
+        if re.search(r"\b\d+X\s+X\s+[A-Z]", u):  # '2X X POCKET': the callout lost its size
+            out.append(Violation("INS-08", Severity.major,
+                                 f"'{t.s}': the feature's size is missing ('X X'), so the note names no feature",
+                                 _c(t.box)))
+            continue
         if "UNLESS" in u or "│" in u or any(w in u for w in GDT_WORDS):
             continue  # GD&T words in a note are TOL-08's finding
         axis = re.search(rf"\b{_DIM_WORD}\s+[XYZ]\b\s*\d|\b[XYZ]\s+-?\d+(?:\.\d+)?\s+FACE\b|"
@@ -1770,5 +1791,5 @@ ALL_RULES = [
     rule_tol09_datum_attached,
     rule_tol10_basic_boxed,
     rule_tol11_basic_and_tolerance,
-    rule_tol12_draft_datums, rule_tol13_common_datum_split, rule_ins08_dimension_by_note,
+    rule_tol12_draft_datums, rule_tol13_common_datum_split, rule_ins08_dimension_by_note, rule_tol14_basic_angle,
 ]
