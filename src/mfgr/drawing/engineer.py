@@ -36,7 +36,7 @@ def _axis_lines(view: View, hidden: bool = False) -> list[tuple[str, float, floa
 
 def engineer_dims(b: Builder, chars: list, names: list[str]) -> list:
     """Adds a dimension for each characteristic it can place; returns those."""
-    placed = gusset_dims(b, chars, names) + plate_dims(b, chars, names)
+    placed = gusset_dims(b, chars, names) + plate_dims(b, chars, names) + lip_dims(b, chars, names)
     pitched: dict[frozenset, set] = {}  # pattern features -> orientations of their pitch dimensions
     for c in chars:
         if c in placed:
@@ -261,6 +261,93 @@ def gusset_dims(b: Builder, chars: list, names: list[str]) -> list:
         val = Val(nom, prefix=f"{len(cs)}X " if len(cs) > 1 else "", feature_ids=tuple(c.feature_id for c in cs))
         val.chars.extend(cs)
         b.add(Ann(b.nid("E"), "linear", v.name, [[val]], orient=orient, side=side, p1=p1, p2=p2, rank=1))
+        placed += cs
+    return placed
+
+
+def _band(view: View, k: int, at: float, lo: float, hi: float, tol: float = 0.05) -> bool:
+    """A straight edge of the view lying across view axis `k` at `at` whose run on the
+    other axis overlaps [lo, hi]."""
+    want = "v" if k == 0 else "h"
+    for kind, c0, a, b2 in _axis_lines(view):
+        if kind == want and abs(c0 - at) < tol and a - tol <= hi and b2 + tol >= lo:
+            return True
+    return False
+
+
+def _new_row(b: Builder, vname: str, side: str, orient: str, lo: float, hi: float) -> int:
+    """How much a linear dimension over [lo, hi] on that side of the view adds to its band:
+    one row when a dimension already there overlaps its span, or ordinates stand there."""
+    k = 0 if orient == "h" else 1
+    n = 0
+    for a in b.anns:
+        if a.view != vname or a.side != side:
+            continue
+        if a.kind == "ordinate":
+            n += 1
+        elif a.kind == "linear" and a.orient == orient:
+            a0, a1 = sorted((a.p1[k], a.p2[k]))
+            if min(a1, hi) - max(a0, lo) > TOL:
+                n += 1
+    return n
+
+
+def lip_dims(b: Builder, chars: list, names: list[str]) -> list:
+    """A bend's free leg (a return lip): its length from the outside of the other leg (the
+    outer mold line) to the free edge, where the lip is seen face-on or the bend end-on,
+    whichever adds no row to a band already standing there. On a tie the face-on view: the
+    end-on view's side over the legs is where the width across them goes, later. Like lips
+    share one dimension with an nX prefix."""
+    feats = {f.id: f for f in b.geo.features if f.kind.value == "bend" and f.axis is not None
+             and f.location is not None and f.params.get("flange") is not None}
+    groups: dict[float, list] = {}
+    for c in chars:
+        m = c.measure
+        if (m is not None and m.quantity == "size" and m.what == "flange" and len(m.feature_ids) == 1
+                and m.feature_ids[0] in feats and c.nominal > 0):
+            groups.setdefault(round(c.nominal, 3), []).append(c)
+    placed = []
+    for nom, cs in groups.items():
+        cands = []  # (new rows, end-on, order, view, p1, p2, orient, side)
+        for c in cs:
+            f = feats[c.feature_ids[0]]
+            ro = float(f.params.get("radius") or 0.0) + float(f.params.get("thickness") or 0.0)
+            ax = _v3(f.axis)
+            for i, vname in enumerate(names):
+                v = b.views[vname]
+                end_on = v.looks_along(ax)
+                d2 = v.project_dir(ax)
+                cx, cy = v.project(_v3(f.location))
+                bb = v.bbox
+                for k in (0, 1):
+                    if not end_on and abs(abs(d2[1 - k]) - 1.0) > 1e-3:
+                        continue  # face-on: the bend axis runs along the view's other axis
+                    ck, co = (cx, cy) if k == 0 else (cy, cx)
+                    for sgn in (1.0, -1.0):
+                        # the other leg's outer face is the outside radius from the bend centre
+                        oml, free = ck - sgn * ro, ck - sgn * ro + sgn * nom
+                        if not (_band(v, k, oml, co - ro, co + ro) and _band(v, k, free, co - ro, co + ro)):
+                            continue
+                        lo_o, hi_o = (bb[1], bb[3]) if k == 0 else (bb[0], bb[2])
+                        if end_on:
+                            out = 1.0 if co > (lo_o + hi_o) / 2 else -1.0
+                            ats = [(co + out * ro, out)]  # the leg's outer face level: the virtual sharp
+                        else:
+                            ats = [(at, out) for at, out in ((hi_o, 1.0), (lo_o, -1.0))
+                                   if _band(v, k, oml, at, at) and _band(v, k, free, at, at)]
+                        for at, out in ats:
+                            if k == 0:
+                                p1, p2, orient, side = (oml, at), (free, at), "h", "top" if out > 0 else "bottom"
+                            else:
+                                p1, p2, orient, side = (at, oml), (at, free), "v", "right" if out > 0 else "left"
+                            rows = _new_row(b, vname, side, orient, min(oml, free), max(oml, free))
+                            cands.append((rows, end_on, i, vname, p1, p2, orient, side))
+        if not cands:
+            continue
+        _, _, _, vname, p1, p2, orient, side = min(cands, key=lambda h: h[:3])
+        val = Val(nom, prefix=f"{len(cs)}X " if len(cs) > 1 else "", feature_ids=tuple(c.feature_ids[0] for c in cs))
+        val.chars.extend(cs)
+        b.add(Ann(b.nid("E"), "linear", vname, [[val]], orient=orient, side=side, p1=p1, p2=p2, rank=1))
         placed += cs
     return placed
 
