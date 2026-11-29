@@ -230,6 +230,25 @@ def routing_minutes(rows: list[dict], qty: int) -> float:
     return sum(r["setup_min"] / max(qty, 1) + r["run_min"] for r in rows if r["kind"] != "outside")
 
 
+def expected_flag(truth: dict, flag: dict) -> bool:
+    """Is this review flag a question the truth part was built to ask (``expected_questions``:
+    a material the shop does not stock, a finish the shop cannot route)? Only routing
+    questions qualify; any other flag, and any question the truth did not set up (a part
+    that legitimately has no finish asked "Finish not specified"), is unexpected."""
+    if flag.get("where") != "question":
+        return False
+    text = " ".join(flag.get("reasons") or []).lower()
+    exp = set(truth.get("expected_questions") or [])
+    pin = truth.get("part_input") or {}
+    mat = (pin.get("material") or "").lower()
+    if "material" in exp and mat and "material" in text and mat in text:
+        return True
+    fin = (pin.get("finish") or "").lower()
+    if "finish" in exp and fin and fin in text and "not specified" not in text and "does not suit" not in text:
+        return True
+    return False
+
+
 # ---------------------------------------------------------------- inspection
 
 def _true_values(truth: dict) -> list[tuple[float, str]]:
@@ -415,6 +434,12 @@ def measure_truth(c: dict, truth: dict, plan: dict, geo: dict, fmap: dict) -> tu
             if any(t is None for t in ts):
                 return None, "it cites a feature that is not in the truth"
             keys = _SIZE_PARAMS[what]
+            if what in ("width", "length") and all(t["kind"] == "pocket" for t in ts):
+                # the generator names a pocket's sides by axis (length along X); a print names
+                # the shorter side the width and the longer the length
+                pick = min if what == "width" else max
+                ts = [dict(t, params=dict(t["params"], **{what: pick(t["params"]["length"], t["params"]["width"])}))
+                      for t in ts]
             vals = sorted({round(float(t["params"][k]), 4) for t in ts for k in keys
                            if isinstance(t["params"].get(k), (int, float))})
             if not vals:

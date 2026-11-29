@@ -142,3 +142,56 @@ def test_weldment_upright_face_is_a_truth_face():
     datums[1]["origin"] = {"x": 61.0, "y": 0, "z": 0}  # mid-plate: not a face
     row["nominal"] = 41.0
     assert len(M.score_inspection(t, plan, _geo())["escapes"]) == 1
+
+
+# ---------------------------------------------------------------- first-pass yield with expected questions
+
+def _part(material="AL6061-T6", finish=None, expected=()):
+    return {"part_input": {"material": material, "finish": finish}, "expected_questions": list(expected)}
+
+
+def test_expected_flag_counts_only_the_questions_the_truth_set_up():
+    q = lambda text: {"where": "question", "reasons": [text]}  # noqa: E731
+    zinc = _part(finish="zinc plate", expected=["finish"])
+    assert M.expected_flag(zinc, q("No outside-processing work center for zinc plate: add the supplier process."))
+    odd = _part(material="Inconel 718", expected=["material"])
+    assert M.expected_flag(odd, q("Material 'Inconel 718' is not in the shop material list; choose one of ..."))
+    # a part that legitimately has no finish: "Finish not specified" is not a question it was built to ask
+    bare = _part()
+    assert not M.expected_flag(bare, q("Finish not specified: routing assumes no coating or heat treatment."))
+    # anodize on stainless: the generator did not set this up as a question
+    ss = _part(material="SS304", finish="black anodize")
+    assert not M.expected_flag(ss, q("Finish 'black anodize' asks for anodize, which does not suit SS304."))
+    # the right kind of words on an operation line or the drawing are not the expected question
+    assert not M.expected_flag(zinc, {"where": "op 60", "reasons": ["zinc plate: choose the supplier"]})
+
+
+def test_first_pass_yield_expected_in_the_verdict():
+    from testbench.e2e import verdict
+
+    res = {"metrics": {}, "escapes": [], "errors": [], "stages": {},
+           "release": None, "flags": [{"where": "question", "reasons": ["x"], "expected": True}]}
+    res["release"] = {"ok": True, "readback_diff": [], "readback_ops": 1, "expected_ops": 1, "readback_chars": 1,
+                      "expected_chars": 1, "second": {"ok": True, "same_item": True, "same_method": True}}
+    v = verdict(res, None)
+    assert v["status"] == "pass" and not v["first_pass"] and v["first_pass_expected"]
+    res["flags"].append({"where": "drawing", "reasons": ["y"], "expected": False})
+    v = verdict(res, None)
+    assert not v["first_pass"] and not v["first_pass_expected"]
+    res["flags"] = []
+    v = verdict(res, None)
+    assert v["first_pass"] and v["first_pass_expected"]
+
+
+def test_pocket_width_is_the_shorter_side():
+    t = _truth()
+    t["features"].append({"id": "T005", "kind": "pocket", "axis": Z, "location": {"x": 60.0, "y": 40.0, "z": 10.0},
+                          "params": {"length": 30.0, "width": 50.0, "depth": 4.0}})  # length along X
+    geo = _geo()
+    geo["features"].append({"id": "F006", "kind": "pocket", "axis": Z, "location": {"x": 60.0, "y": 40.0, "z": 10.0},
+                            "params": {"length": 50.0, "width": 30.0, "depth": 4.0}})
+    ok = [_row(30.0, {"quantity": "size", "what": "width", "feature_ids": ["F006"]}, "C001"),
+          _row(50.0, {"quantity": "size", "what": "length", "feature_ids": ["F006"]}, "C002")]
+    assert M.score_inspection(t, {"characteristics": ok, "datums": DATUMS}, geo)["escapes"] == []
+    bad = [_row(50.0, {"quantity": "size", "what": "width", "feature_ids": ["F006"]}, "C003")]
+    assert len(M.score_inspection(t, {"characteristics": bad, "datums": DATUMS}, geo)["escapes"]) == 1
