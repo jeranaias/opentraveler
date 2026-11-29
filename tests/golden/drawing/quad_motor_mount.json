@@ -165,13 +165,13 @@
   },
   {
    "characteristic": "C003",
-   "balloon": 10,
+   "balloon": 8,
    "view": "front",
    "text": "32"
   },
   {
    "characteristic": "C004",
-   "balloon": 9,
+   "balloon": 7,
    "view": "front",
    "text": "28"
   },
@@ -243,13 +243,13 @@
   },
   {
    "characteristic": "C016",
-   "balloon": 7,
+   "balloon": 5,
    "view": "front",
    "text": "14"
   },
   {
    "characteristic": "C017",
-   "balloon": 3,
+   "balloon": 9,
    "view": "front",
    "text": "7"
   },
@@ -279,13 +279,13 @@
   },
   {
    "characteristic": "C022",
-   "balloon": 8,
+   "balloon": 6,
    "view": "front",
    "text": "14"
   },
   {
    "characteristic": "C023",
-   "balloon": 4,
+   "balloon": 10,
    "view": "front",
    "text": "7"
   },
@@ -297,13 +297,13 @@
   },
   {
    "characteristic": "C025",
-   "balloon": 6,
+   "balloon": 4,
    "view": "front",
    "text": "28"
   },
   {
    "characteristic": "C026",
-   "balloon": 5,
+   "balloon": 3,
    "view": "front",
    "text": "26.5"
   },
@@ -365,7 +365,13 @@
    "characteristic": null,
    "balloon": null,
    "view": "front",
-   "text": "21"
+   "text": "(21)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
+   "view": "front",
+   "text": "(7)"
   },
   {
    "characteristic": null,
