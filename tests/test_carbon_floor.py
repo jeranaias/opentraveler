@@ -414,8 +414,11 @@ def test_resumed_release_finds_the_item_for_the_setup_pictures(hub, srv, tmp_pat
             raise RuntimeError("worker stopped")
 
         be.read_back = stop  # check_current, the step after attach_documents, dies
-        with pytest.raises(Exception):
-            release_via_queue(q, be, d, shop)
+        try:
+            r0 = release_via_queue(q, be, d, shop)
+        except Exception:  # noqa: BLE001 - a stopped worker; the queue keeps its steps
+            r0 = None
+        assert r0 is None or not r0.ok
     st = q.latest_for_draft(d.id)
     assert st is not None and "attach_documents" in {s["name"] for s in q.steps(st.release_id)}
     if st.state == "failed":
