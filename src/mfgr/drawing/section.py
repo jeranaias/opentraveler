@@ -9,6 +9,7 @@ import math
 
 import numpy as np
 
+from .flags import v2
 from .views import View, _edges, exact_bbox, frame_for, project_view
 
 HATCH_PITCH = 3.0  # mm on the sheet
@@ -268,6 +269,10 @@ def plan_section(shape, geo, views: dict, orient, names: list[str]):
         return "front", depth, ("right" if "right" in names else "top")
     if orient.family != "prismatic":
         return None
+    if v2("weldsec") and any(f.kind == K.weld for f in fs):
+        wp = _plan_weld_section(fs, views, names, orient, par, vec, HOLE_KINDS, K)
+        if wp is not None:
+            return wp
     if any((f.kind in HOLE_KINDS or f.kind in (K.pocket, K.slot)) and par(vec(f.axis), z) for f in fs):
         return _plan_right_section(fs, views, names, par, perp, vec, K, HOLE_KINDS)
     bores = [f for f in fs if f.kind in HOLE_KINDS and perp(vec(f.axis), z) and f.location is not None
@@ -304,15 +309,111 @@ def _plan_right_section(fs, views, names, par, perp, vec, K, HOLE_KINDS):
     return "right", depth, "front"
 
 
+def _plan_weld_section(fs, views, names, orient, par, vec, HOLE_KINDS, K):
+    """A weldment with a bore seen end-on in the front view (a clevis pin bore through
+    its lugs) is cut in the right view on the plane through the bore axis, so the bore
+    shows through every lug and each member is seen cut. Returns the plan with the
+    member regions of the cut (weld_members) as a fourth item."""
+    if "right" not in names or "right" not in views or "front" not in views:
+        return None
+    zf = np.asarray(views["front"].zdir, dtype=float)
+    bores = [f for f in fs if f.kind in HOLE_KINDS and par(vec(f.axis), zf) and f.location is not None
+             and (f.params.get("diameter") or 0) >= 8.0]
+    if not bores:
+        return None
+    big = max(bores, key=lambda f: f.params.get("diameter") or 0)
+    x, y, z = frame_for("right", orient.A, orient.V)
+    depth = float(vec(big.location) @ z)
+    return "right", depth, "front", weld_members(fs, x, y, z, depth)
+
+
+_AX = {"x": 0, "y": 1, "z": 2}
+
+
+def weld_members(fs, x, y, z, depth: float) -> list[tuple[str, list[tuple[float, float]]]]:
+    """Regions of a weldment's cut face that belong to one member, in view coordinates:
+    ("weld", bead triangle) for each fillet bead crossing the plane, ("gusset", triangle)
+    for each gusset plate the plane cuts, and ("base", half-plane as a large polygon) for
+    the plate most beads stand on. The rest of the cut is the plates the beads join to it
+    (the lugs). A fused model has no faces between its members, so they are rebuilt from
+    the modelled features."""
+    from mfgr.model import FeatureKind as K
+
+    from .annotate import _vec
+
+    def v2d(p):
+        return (float(p @ x), float(p @ y))
+
+    def across(ax):
+        return ax is not None and abs(abs(float(ax @ z)) / (np.linalg.norm(ax) or 1.0) - 1.0) < 1e-3
+
+    out = []
+    votes: dict[tuple[str, float, int], int] = {}
+    for f in fs:
+        if f.location is None or f.axis is None:
+            continue
+        P, loc, ax = f.params, _vec(f.location), _vec(f.axis)
+        if f.kind == K.weld and across(ax):
+            if abs(float(loc @ z) - depth) > float(P.get("length") or 0.0) / 2:
+                continue
+            toes = {a: float(P[f"toe_face_{a}"]) for a in "xyz" if f"toe_face_{a}" in P}
+            legs = {a: float(P[f"leg_{a}"]) for a in toes if f"leg_{a}" in P}
+            if len(legs) != 2:
+                continue
+            root = np.array(loc, dtype=float)
+            for a, t in toes.items():
+                root[_AX[a]] = t
+            pts = [root]
+            for a, leg in legs.items():
+                q = root.copy()
+                sgn = 1.0 if loc[_AX[a]] >= toes[a] else -1.0
+                q[_AX[a]] += sgn * leg
+                pts.append(q)
+                key = (a, round(toes[a], 3), -int(sgn))
+                votes[key] = votes.get(key, 0) + 1
+            out.append(("weld", [v2d(p) for p in pts]))
+        elif f.kind == K.gusset and across(ax):
+            if abs(float(loc @ z) - depth) > float(P.get("thickness") or 0.0) / 2:
+                continue
+            axes = [a for a in "xyz" if f"heel_{a}" in P and f"leg_{a}_end" in P]
+            if len(axes) != 2:
+                continue
+            heel = np.array(loc, dtype=float)
+            for a in axes:
+                heel[_AX[a]] = float(P[f"heel_{a}"])
+            pts = [heel]
+            for a in axes:
+                q = heel.copy()
+                q[_AX[a]] = float(P[f"leg_{a}_end"])
+                pts.append(q)
+            out.append(("gusset", [v2d(p) for p in pts]))
+    if votes:
+        (a, t, side), _ = max(votes.items(), key=lambda kv: kv[1])
+        e = np.zeros(3)
+        e[_AX[a]] = 1.0
+        n2 = np.array([float(e @ x), float(e @ y)])
+        if np.linalg.norm(n2) > 0.5:  # the base plane is seen edge-on in this view
+            n2 = n2 / np.linalg.norm(n2)
+            tg = np.array([-n2[1], n2[0]])
+            c = n2 * (t - float(e @ z) * depth)
+            B = 1e4
+            out.append(("base", [tuple(c - B * tg), tuple(c + B * tg), tuple(c + B * tg + side * B * n2),
+                                 tuple(c - B * tg + side * B * n2)]))
+    return out
+
+
 def apply_section(shape, views: dict, orient, plan) -> bool:
     """Replaces the planned view's lines with the section (same frame). Records the
-    cutting plane on the other view as `views[cut].cut_plane`."""
-    name, depth, cut = plan
+    cutting plane on the other view as `views[cut].cut_plane`. A weldment plan carries
+    its member regions, so each member of the cut is hatched its own way."""
+    name, depth, cut = plan[:3]
     v = views[name]
     sec = section_view(shape, name, orient.A, orient.V, depth, v)
     if sec is None or not sec.hatch:
         return False
     v.visible, v.hidden, v.hatch, v.section = sec.visible, [], sec.hatch, "A"
+    if len(plan) > 3 and plan[3]:
+        v.members = plan[3]
     v.circles = list(sec.circles)  # the unsectioned view's circles are gone with the cut half
     v.lines_v = sec.lines_v + [ln for ln in v.lines_v if ln not in sec.lines_v]
     w = views[cut]

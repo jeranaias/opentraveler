@@ -252,6 +252,9 @@ class Layout:
         from .section import hatch_lines
 
         own = f"view:{v.name}"
+        if getattr(v, "members", None):
+            self._member_hatch(v, pitch)
+            return
         clip = getattr(v, "clip", None)
         for loops in v.hatch:
             sl = [[v.s(*p) for p in lp] for lp in loops]
@@ -262,6 +265,74 @@ class Layout:
                                             style="thin", owner=own))
                     continue
                 self.sheet.add(Line(x1, y1, x2, y2, layer=VISIBLE, style="thin", owner=own))
+
+    # adjacent members of a weldment section never share a hatch: base 45 degrees, the plates
+    # standing on it 135 degrees, gussets (touching both) 45 degrees at a wider pitch
+    MEMBER_HATCH = {"base": (45.0, 1.0), "rest": (135.0, 1.0), "gusset": (45.0, 1.8)}
+
+    def _member_hatch(self, v: View, pitch: float) -> None:
+        """Section lining of a weldment: each member hatched its own way, the bead of each
+        fillet weld in the cut filled solid, and the joint lines between members drawn
+        (a fused model has no edge there)."""
+        from .section import hatch_lines
+
+        own = f"view:{v.name}"
+        mem = [(k, [v.s(*p) for p in poly]) for k, poly in v.members]
+        polys = [p for _, p in mem]
+
+        def inside(pt, poly) -> bool:
+            x, y = pt
+            c = False
+            for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
+                if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+                    c = not c
+            return c
+
+        def kind(pt) -> str:
+            for k in ("weld", "gusset", "base"):
+                if any(kk == k and inside(pt, p) for kk, p in mem):
+                    return k
+            return "rest"
+
+        def cuts(p, q, rings) -> list[float]:
+            """Parameters along p->q where it crosses the edges of the rings."""
+            ts = [0.0, 1.0]
+            for ring in rings:
+                for a, b in zip(ring, ring[1:] + ring[:1]):
+                    t = _seg_param(p, q, a, b)
+                    if t is not None:
+                        ts.append(t)
+            return sorted(ts)
+
+        def pieces(p, q, rings):
+            ts = cuts(p, q, rings)
+            for t0, t1 in zip(ts, ts[1:]):
+                if t1 - t0 < 1e-6:
+                    continue
+                a = (p[0] + (q[0] - p[0]) * t0, p[1] + (q[1] - p[1]) * t0)
+                b = (p[0] + (q[0] - p[0]) * t1, p[1] + (q[1] - p[1]) * t1)
+                yield a, b, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+
+        for loops in v.hatch:
+            sl = [[v.s(*p) for p in lp] for lp in loops]
+
+            def in_face(pt) -> bool:
+                return sum(inside(pt, lp) for lp in sl) % 2 == 1
+
+            for cls, (ang, f) in self.MEMBER_HATCH.items():
+                for x1, y1, x2, y2 in hatch_lines(sl, pitch * f, ang):
+                    for a, b, m in pieces((x1, y1), (x2, y2), polys):
+                        if kind(m) == cls:
+                            self.sheet.add(Line(a[0], a[1], b[0], b[1], layer=VISIBLE, style="thin", owner=own))
+            # the joint lines: member edges that run inside the cut face
+            for k, poly in mem:
+                for p, q in zip(poly, poly[1:] + poly[:1]):
+                    for a, b, m in pieces(p, q, sl):
+                        if in_face(m):
+                            self.line(a[0], a[1], b[0], b[1], own, layer=VISIBLE, style="visible")
+        for k, poly in mem:
+            if k == "weld":
+                self.sheet.add(Poly(poly, layer=VISIBLE, style="thin", closed=True, fill=True, owner=own))
 
     def cutting_plane(self, v: View) -> None:
         """Cutting-plane line (Y14.2 simplified form: thick ends only) with arrows in
