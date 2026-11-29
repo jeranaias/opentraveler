@@ -7,7 +7,7 @@ fillet triangle under the line (arrow side) with the leg size to its left and th
 to its right. Two like beads either side of one plate are one symbol with a triangle on
 both sides of the line; like pairs close together share the symbol by a second arrow.
 A bead no view shows end-on stays a flagged note (draft.py), never a borrowed dimension.
-With MFGR_DRAWING_V2=weldcount a symbol shared by several joints carries "nX" in its tail.
+A symbol shared by several joints carries "nX" in its tail (MFGR_DRAWING_V2=-weldcount turns it off).
 """
 
 from __future__ import annotations
