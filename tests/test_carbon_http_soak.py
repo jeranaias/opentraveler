@@ -75,6 +75,8 @@ def _mock_matches(srv, d, wc_map) -> list[str]:
         return out
 
 
+# soak: CI runs it in its own job (main, and PRs touching the Carbon client or API), not in the shards
+@pytest.mark.soak
 @pytest.mark.timeout(3600)
 def test_thousand_releases_with_random_faults(tmp_path):
     rng = random.Random(20261127)

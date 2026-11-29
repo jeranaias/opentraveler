@@ -33,6 +33,9 @@ packages = ["src/mfgr"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 300
+markers = [
+    "soak: long fault-injection soak; CI runs it in its own job (pushes to main, PRs touching src/mfgr/carbon, src/mfgr/api or tests/test_carbon_http*)",
+]
 
 [tool.ruff]
 # a minimal lint the code passes today (CI: ruff check); widen it rule by rule, never by a mass reformat

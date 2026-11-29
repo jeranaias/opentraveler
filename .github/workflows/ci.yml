@@ -31,11 +31,11 @@ jobs:
       - run: uv sync --frozen --python 3.12
       - name: Pick this shard's tests
         run: |
-          uv run pytest --collect-only -q -p no:cacheprovider | grep '::' > all-tests.txt
+          uv run pytest --collect-only -q -p no:cacheprovider -m "not soak" | grep '::' > all-tests.txt
           # longest test first onto the least-loaded shard, from the recorded .test_durations
           python3 scripts/ci_shards.py pick --shard ${{ matrix.shard }} --of 3 < all-tests.txt > shard.txt
           echo "$(wc -l < all-tests.txt) tests collected, $(wc -l < shard.txt) in shard ${{ matrix.shard }}"
-      - run: uv run pytest -q -p no:cacheprovider --junitxml=junit-${{ matrix.shard }}.xml @shard.txt
+      - run: uv run pytest -q -p no:cacheprovider -m "not soak" --junitxml=junit-${{ matrix.shard }}.xml @shard.txt
       # per-test times; refresh .test_durations from them with scripts/ci_shards.py update
       - uses: actions/upload-artifact@v4
         if: always()
@@ -44,6 +44,37 @@ jobs:
           path: junit-${{ matrix.shard }}.xml
           retention-days: 14
           if-no-files-found: ignore
+
+  # the thousand-release fault soak (pytest -m soak) takes ~17 min alone, so it is not in the
+  # shards: it runs on pushes to main and on PRs that touch the Carbon client, the API or its tests
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Does this change need the soak?
+        id: need
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate -q '.[].filename')
+          if printf '%s\n' "$files" | grep -Eq '^(src/mfgr/carbon/|src/mfgr/api/|tests/test_carbon_http)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No Carbon client, API or Carbon HTTP test change: soak skipped" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.need.outputs.run == 'true'
+      - uses: astral-sh/setup-uv@v6
+        if: steps.need.outputs.run == 'true'
+      - run: uv sync --frozen --python 3.12
+        if: steps.need.outputs.run == 'true'
+      - run: uv run pytest -q -p no:cacheprovider -m soak
+        if: steps.need.outputs.run == 'true'
 
   lint:
     runs-on: ubuntu-latest
