@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from mfgr.drawing.choose import choose, half_scale, v2
+from mfgr.drawing.choose import DEFAULT_V2, choose, half_scale, v2
 from mfgr.drawing_lint import Severity, Violation
 
 SCALES = [10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1]
@@ -23,8 +23,10 @@ def test_half_scale_is_a_standard_scale():
 def test_flag_parsing(monkeypatch):
     monkeypatch.setenv("MFGR_DRAWING_V2", "datums, choose")
     assert v2("choose") and v2("datums") and not v2("order")
+    monkeypatch.setenv("MFGR_DRAWING_V2", "none")
+    assert not v2("choose") and not v2("datums")
     monkeypatch.delenv("MFGR_DRAWING_V2")
-    assert not v2("choose")
+    assert v2("choose") == ("choose" in DEFAULT_V2) and not v2("order")
 
 
 def test_lowest_score_wins_ties_to_larger_scale():
