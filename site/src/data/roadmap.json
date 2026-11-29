@@ -33,10 +33,10 @@
       "issue": "issues/6"
     },
     {
-      "state": "progress",
-      "what": "Testbench rerun with published results (earlier figures withdrawn)",
-      "short": "Testbench rerun, results published",
-      "when": "week of 30 Nov",
+      "state": "today",
+      "what": "Testbench rerun published: 1000 generated parts, 112 passed, 951 escaped errors in six named categories, first-pass yield 0%. Cutting the escapes is open work",
+      "short": "Testbench rerun published (951 escapes, by category)",
+      "when": "29 Nov 2026",
       "issue": "issues/8"
     },
     {

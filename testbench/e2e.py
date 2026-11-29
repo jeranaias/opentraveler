@@ -249,6 +249,8 @@ def run_part(truth: dict, parts_dir: str, run_dir: str, cfg: dict) -> dict:
     from testbench.review import approve, flags, line_count
 
     res["flags"] = flags(draft)
+    for f in res["flags"]:
+        f["expected"] = M.expected_flag(truth, f)  # a question the truth part was built to ask
     res["lines"] = line_count(draft)
     draft = approve(draft)
 
@@ -338,7 +340,10 @@ def verdict(res: dict, mock_counts: dict | None) -> dict:
     failed = (not all(ran)) or bool(res.get("errors"))
     status = "fail" if failed else ("incomplete" if missing or chips["release"] is None else "pass")
     first_pass = (status == "pass" and not res.get("flags"))
-    return {"chips": chips, "status": status, "first_pass": first_pass, "missing_stages": missing}
+    # passed, and every flag is a question the truth part was built to ask; any other flag disqualifies
+    first_pass_expected = (status == "pass" and all(f.get("expected") for f in res.get("flags", [])))
+    return {"chips": chips, "status": status, "first_pass": first_pass,
+            "first_pass_expected": first_pass_expected, "missing_stages": missing}
 
 
 def _pct(xs, q):
@@ -362,6 +367,7 @@ def status_json(summ: dict, results: list[dict]) -> dict:
         "flagged": sum(1 for r in results if any(f["where"] != "question" for f in r.get("flags", []))),
         "flag_rate": None if summ["flag_rate"] is None else round(summ["flag_rate"], 4),
         "first_pass_yield": round(summ["first_pass_yield"], 4),
+        "first_pass_yield_expected": round(summ["first_pass_yield_expected"], 4),
         "release": {"attempted": summ["release_attempted"], "ok": summ["release_ok"],
                     "duplicates_clean": summ["duplicates_clean"], "killed_mid_release": summ["kills"],
                     "webhooks_once": summ["webhooks_once"]},
@@ -402,6 +408,8 @@ def summarize(results: list[dict], cfg: dict) -> dict:
         "duplicates_clean": sum(bool(r["verdict"]["chips"].get("no_duplicates")) for r in rel),
         "escaped_errors": esc,
         "first_pass_yield": sum(r["verdict"]["first_pass"] for r in results) / n if n else 0.0,
+        "first_pass_yield_expected": (sum(bool(r["verdict"].get("first_pass_expected")) for r in results) / n
+                                      if n else 0.0),
         "pass": sum(r["verdict"]["status"] == "pass" for r in results),
         "fail": sum(r["verdict"]["status"] == "fail" for r in results),
         "incomplete": sum(r["verdict"]["status"] == "incomplete" for r in results),

@@ -10,6 +10,8 @@ const STATUS: Record<string, string> = { ok: 'Ready, released', warn: 'Flagged f
 const counts = Object.keys(STATUS).map((k) => [k, r.parts.filter((p: any) => p.status === k).length]);
 const num = (v: any) => (v === null || v === undefined ? null : v);
 const fpy = num(h.first_pass_yield);
+const d: any = r.detail ?? null;
+const pct = (v: any) => (v === null || v === undefined ? 'n/a' : `${(v * 100).toFixed(1)}%`);
 ---
 <Sheet title="Testbench results" description="Every part from the latest testbench run, with releases, escaped errors and first-pass yield." sheet={4} og="results">
   <section class="section">
@@ -28,14 +30,29 @@ const fpy = num(h.first_pass_yield);
         <div class="stat"><span class="k">Run</span><span class="v mono small">{r.run?.date ?? 'not run yet'}{r.run?.commit && <> @ <a href={`https://github.com/jeranaias/opentraveler/commit/${r.run.commit}`}>{r.run.commit.slice(0, 7)}</a></>}</span></div>
       </div>
       )}
-      {!r.placeholder && (
+      {!r.placeholder && d && (
+      <div class="detail">
+        {d.escaped_note && <p>{d.escaped_note}</p>}
+        {d.escapes.length > 0 && (
+          <table class="data esc">
+            <thead><tr><th class="num">Escapes</th><th>What escaped</th><th>Part family</th></tr></thead>
+            <tbody>{d.escapes.map((e: any) => <tr><td class="num">{e.count}</td><td>{e.category}</td><td>{e.family}</td></tr>)}</tbody>
+          </table>
+        )}
+        <p>First-pass yield is {pct(fpy)} strict ({d.fpy_note ?? 'passed with no flag at all'}) and {pct(d.fpy_expected)} expected ({d.fpy_expected_note ?? 'passed, every flag one the part was built to raise'}).{d.flag_rate !== null && <> Flags were raised on {pct(d.flag_rate)} of lines.</>}</p>
+        {d.release && <p>Releases: {d.release.ok}/{d.release.attempted} clean, {d.release.duplicates_clean} with duplicate webhooks handled once, {d.release.killed_mid_release} killed mid-release and resumed.{d.release_note && <> {d.release_note}</>}</p>}
+        {d.accuracy && <p>Feature recall {pct(d.accuracy.feature_recall)}, precision {pct(d.accuracy.feature_precision)}; operation sequence matched the known routing on {pct(d.accuracy.sequence_match_rate)} of parts.</p>}
+        <p><a href="https://github.com/jeranaias/opentraveler/blob/main/docs/status/testbench.json">Raw results: docs/status/testbench.json</a></p>
+      </div>
+      )}
+      {!r.placeholder && r.wall && (
       <ul class="legend">
         {counts.map(([k, n]) => <li><span class:list={['dot', k]}></span>{STATUS[k as string]} <span class="mono">{n}</span></li>)}
       </ul>
       )}
     </div>
   </section>
-  <section class="section">
+  {(r.placeholder || r.wall) && <section class="section">
     <div class="wrap">
       <div class="wall">
         {r.parts.map((p: any) => (
@@ -55,7 +72,7 @@ const fpy = num(h.first_pass_yield);
         ))}
       </div>
     </div>
-  </section>
+  </section>}
 </Sheet>
 <style>
   .headline { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--ink); margin: 18px 0 10px; }
@@ -64,6 +81,9 @@ const fpy = num(h.first_pass_yield);
   .stat .k { display: block; font: 10.5px var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
   .stat .v { display: block; font-size: 30px; line-height: 1.2; }
   .stat .v.small { font-size: 14px; padding-top: 10px; }
+  .detail { max-width: 860px; margin-top: 14px; font-size: 14px; color: var(--ink-2); }
+  .detail p { margin: 10px 0; }
+  .esc { width: 100%; margin: 12px 0; font-size: 13px; }
   .ipw { margin: 18px 0 12px; }
   .na { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
   .legend { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 16px; font-size: 12.5px; color: var(--ink-2); }

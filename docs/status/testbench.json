@@ -1,0 +1,71 @@
+{
+ "suite": "testbench_e2e",
+ "date": "2026-11-29",
+ "run": "1000 generated parts (seed 1) on the test machine, Carbon mock over HTTP, releases killed mid-flight and resumed, duplicate webhooks; code at drawing/integ1 + PR #35 (e4aeeeb)",
+ "parts": 1000,
+ "passed": 112,
+ "failed": 888,
+ "incomplete": 0,
+ "escaped_errors": 951,
+ "escaped_errors_note": "An escaped error is a line marked ready that disagrees with the part's known answer. Each inspection row is checked against the one true quantity it names (a feature size, a location from its stated datum or face, a pitch, a bolt-circle diameter). The remaining escapes are real; see escapes_by_category.",
+ "escapes_by_category": [
+  {
+   "count": 383,
+   "category": "Plate or wall thickness drafted as a 'body size between body faces' row; checked as an overall size it is wrong",
+   "family": "L bracket 224, weldment 146, housing 13"
+  },
+  {
+   "count": 308,
+   "category": "Pocket rows on pockets that do not exist (gaps between welded plates read as pockets)",
+   "family": "weldment"
+  },
+  {
+   "count": 153,
+   "category": "'Step height' rows that match no true dimension of the part",
+   "family": "L bracket"
+  },
+  {
+   "count": 103,
+   "category": "Drawing marked ready but missing a required dimension (keyway depth)",
+   "family": "shaft"
+  },
+  {
+   "count": 3,
+   "category": "Bolt-circle diameter rounded to 89.5 where the true value is 89.512",
+   "family": "L bracket 2, sheet bracket 1"
+  },
+  {
+   "count": 1,
+   "category": "Location measured from a datum the plan places where the part has no face (likely a gusset face, which the generator does not record)",
+   "family": "weldment"
+  }
+ ],
+ "flagged": 909,
+ "flag_rate": 0.1329,
+ "first_pass_yield": 0.0,
+ "first_pass_yield_note": "Strict: passed with no flag at all.",
+ "first_pass_yield_expected": 0.0,
+ "first_pass_yield_expected_note": "Passed, and every flag is a question the generated part was built to ask (a material the shop does not stock, a finish it cannot route); any other flag disqualifies. None of the 112 passing parts qualifies: each carries at least one flag the part was not built to raise, most often 'Finish not specified' on parts that have no finish, a model value that is not a round design value, or anodize asked for on steel, stainless or POM (a generator bug: the generator pairs anodize with materials that cannot be anodized).",
+ "release": {
+  "attempted": 1000,
+  "ok": 1000,
+  "duplicates_clean": 1000,
+  "killed_mid_release": 997,
+  "webhooks_once": 1000
+ },
+ "release_note": "All 1000 releases succeeded with a clean read-back and no duplicates. The kill lands at a random point in the release, so on 3 parts it came after the release had already finished.",
+ "accuracy": {
+  "feature_recall": 1.0,
+  "feature_precision": 0.9879,
+  "sequence_match_rate": 0.287,
+  "characteristic_coverage": 1.0
+ },
+ "time_rel_error_abs_median": 0.4282,
+ "timing": {
+  "seconds_total": 3677.4,
+  "workers": 8,
+  "per_part_median_s": 20.99,
+  "per_part_p95_s": 76.51
+ },
+ "stages_not_merged": []
+}
