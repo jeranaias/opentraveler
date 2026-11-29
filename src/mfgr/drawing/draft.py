@@ -286,7 +286,7 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
     def hits_tb(env):
         return [e for e in env.values() if rects_overlap(e, tbk)]
 
-    x0, y0 = frame[0] + 4.0, frame[1] + 4.0
+    x0, y0 = frame[0] + 4.0, frame[1] + 3.0
     pos, env = place(x0, y0)
     hit = hits_tb(env)
     if hit:
@@ -294,9 +294,9 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
         pos, env = place(x0, y0)
     top_y = max(e[3] for e in env.values())
     right_x = max(e[2] for e in env.values())
-    if top_y > frame[3] - 3.0:
+    if top_y > frame[3] - 2.0:
         at.problems.append(f"views do not fit the sheet height (need {top_y - y0:.0f} mm, "
-                           f"have {frame[3] - 3.0 - y0:.0f})")
+                           f"have {frame[3] - 2.0 - y0:.0f})")
     if right_x > frame[2] - 3.0:
         at.problems.append("views do not fit the sheet width")
     # spread into the free space: up to half the slack upward, a third to the right
