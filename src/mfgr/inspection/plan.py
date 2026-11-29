@@ -2131,6 +2131,13 @@ def _overall(geo: PartGeometry) -> list[_Draft]:
             if a is None or b is None or b - a <= SAME_MM:
                 continue
             if abs(a - lo[k]) > SAME_MM or abs(b - hi[k]) > SAME_MM:
+                if prof.params.get(f"flat_min{n}_inner") or prof.params.get(f"flat_max{n}_inner"):
+                    # one of the two faces looks into the part (a cavity's end wall): the span
+                    # is that wall's thickness, from the cavity wall to the body's end face
+                    out.append(_Draft(None, "outside_size", f"End wall thickness {n.upper()} {b - a:.2f} "
+                                      "(cavity end wall to body end face)", b - a,
+                                      measure={"quantity": "size", "what": "thickness", "direction": n}))
+                    continue
                 out.append(_Draft(None, "outside_size", f"Body size {n.upper()} {b - a:.2f} (between body faces)",
                                   b - a, measure={"quantity": "size", "what": "body", "direction": n}))
     return out
@@ -2240,6 +2247,49 @@ def _flange_rows(geo: PartGeometry, drf: _DRF, part: PartInput) -> list[_Draft]:
     return out
 
 
+def _outline_from_bore(drafts: list[_Draft], geo: PartGeometry, drf: _DRF) -> list[_Draft]:
+    """A casting located from its bores (datum B a bore square to datum A): with the
+    ordinates zeroed on B, nothing ties the outline to the bores along an in-plane axis
+    unless a row does. One row per such axis: B's bore located from the outline face at the
+    envelope's low end (the left / front edge the sheet zeroes its outline on), general
+    tolerance. An axis a row already locates from an outline face is left alone."""
+    if geo.is_rotational or geo.is_sheet_metal:
+        return []
+    prof = next((f for f in geo.features if f.kind == K.outer_profile), None)
+    a = next((d for d in drf.datums if d.letter == "A" and d.kind == "plane" and d.direction is not None), None)
+    b = next((d for d in drf.datums if d.letter == "B" and d.kind == "axis" and d.origin is not None
+              and d.direction is not None), None)
+    feats = {f.id: f for f in geo.features}
+    if prof is None or a is None or b is None or b.feature_id not in feats or feats[b.feature_id].kind not in HOLE_KINDS:
+        return []
+    na, nb = _unit_vec(a.direction), _unit_vec(b.direction)
+    if na is None or nb is None or abs(abs(_dot(na, nb)) - 1.0) > 1e-6:
+        return []
+    ai = max(range(3), key=lambda k: abs(na[k]))
+    if abs(na[ai]) < 1 - 1e-6:
+        return []
+    located = {d.measure.get("direction") for d in drafts
+               if d.measure.get("quantity") == "location" and d.measure.get("from_face")}
+    out: list[_Draft] = []
+    lo = _xyz(geo.bbox.min)
+    for k, n in enumerate("xyz"):
+        if k == ai or n in located:
+            continue
+        v = _snap(_xyz(b.origin)[k] - lo[k])
+        if v <= SAME_MM:
+            continue
+        # read the sheet's way: datum B's bore located from the outline face the
+        # ordinates were zeroed on before they moved onto B (the drawing turns that value
+        # into a toleranced linear dimension from the face to B; same distance)
+        bf = feats[b.feature_id]
+        out.append(_Draft(bf, "position", f"{bf.id} datum B position {n.upper()} {v:.2f} from the "
+                          f"{_MIN_FACE[n.upper()]} (flange outline to datum B)", round(v, 4),
+                          feature_ids=[bf.id], match_kind="location",
+                          measure={"quantity": "location", "what": "offset", "from_face": "-" + n,
+                                   "direction": n}))
+    return out
+
+
 def _weld_joints(drafts: list[_Draft]) -> list[_Draft]:
     """One row per weld joint: two like beads mirrored across one member (either side of a
     gusset or an upright plate, on the face it stands on) are that joint welded both sides,
@@ -2293,7 +2343,7 @@ def _close_chains(drafts: list[_Draft], geo: PartGeometry, drf: _DRF, part: Part
     its own row carries a print value or a tolerance of its own. When every link is
     functional, the overall's row says so and nothing is dropped."""
     if not geo.is_rotational:
-        return drafts
+        return _close_prismatic_chains(drafts, geo, drf, part)
     ai = _turn_axis(geo)
     lo, hi = _xyz(geo.bbox.min)[ai], _xyz(geo.bbox.max)[ai]
     overall = next((d for d in drafts if d.feature is None and d.description.startswith("Overall length")), None)
@@ -2335,6 +2385,102 @@ def _close_chains(drafts: list[_Draft], geo: PartGeometry, drf: _DRF, part: Part
             rows_on[x] = rows_on.get(x, 0) + 1
     drop = min(free, key=lambda d: (rows_on.get(d.feature.id, 0), -d.nominal, _fnum(d.feature)))
     return [d for d in drafts if d is not drop]
+
+
+def _link_span(d: _Draft, ai: int) -> tuple[float, float] | None:
+    """Where a size row runs along world axis `ai` (lo, hi), when the row measures a
+    height-like size of a face-bounded feature along that axis: a flange thickness from
+    its datum face, a step's depth along its access axis, a side-wall step's height."""
+    f = d.feature
+    if f is None or f.location is None or not d.nominal or d.char_type not in ("outside_size", "height", "depth"):
+        return None
+    n = "xyz"[ai]
+    loc = _xyz(f.location)[ai]
+    fa = _axis_index(f)
+    sign = (1.0 if _xyz(f.axis)[ai] > 0 else -1.0) if f.axis is not None else 0.0
+    what = d.measure.get("what")
+    if f.kind == K.planar_face and what == "thickness" and d.measure.get("direction") == n and fa == ai:
+        a, b = loc, loc - sign * d.nominal  # the face, then the thickness under it
+    elif f.kind == K.step and d.measure.get("direction") == n and fa != ai:
+        lo_, hi_ = f.params.get("wall_lo"), f.params.get("wall_hi")  # a side-wall step up the wall
+        if lo_ is None or hi_ is None or abs((hi_ - lo_) - d.nominal) > SAME_MM:
+            return None
+        a, b = lo_, hi_
+    elif (f.kind in (K.step, K.pocket) and fa == ai and d.measure.get("direction") in (None, "axial", n)
+          and (d.primary or what == "depth") and abs((_p(f, "height", "depth") or 0.0) - d.nominal) <= SAME_MM):
+        a, b = loc, loc + sign * d.nominal  # floor, then up its walls along the access axis
+    else:
+        return None
+    return (min(a, b), max(a, b))
+
+
+def _close_prismatic_chains(drafts: list[_Draft], geo: PartGeometry, drf: _DRF,
+                            part: PartInput) -> list[_Draft]:
+    """The prismatic form of the closed chain: along one world axis, the overall size and
+    links that run end to end from one face of the envelope to the other (a flange
+    thickness from datum A, the wall below it, the bosses standing under the body:
+    12 + 60 + 8 = 80). One value is fixed by the rest (Y14.5 1.3.53), so the least
+    functional link gets no row and prints as a reference; the overall (the installed
+    height, face to face) stays inspected. Least functional: not a datum feature and no
+    print value or tolerance of its own; of those, the longest (where the stack of the
+    others lands harmlessly)."""
+    lo3, hi3 = _xyz(geo.bbox.min), _xyz(geo.bbox.max)
+    datum_feats = set(drf.feature_of.values())
+    out = list(drafts)
+    for ai, n in enumerate("xyz"):
+        overall = next((d for d in out if d.feature is None and d.measure.get("what") == "overall"
+                        and d.measure.get("direction") == n and d.nominal), None)
+        if overall is None:
+            continue
+        links = [(sp, d) for d in out if (sp := _link_span(d, ai)) is not None]
+        lo, hi = lo3[ai], hi3[ai]
+
+        def walk(at: float, used: list[_Draft]) -> list[_Draft] | None:
+            if abs(at - hi) <= CHAIN_GAP_MM and len(used) >= 2:
+                return used
+            for (a, b), d in sorted(links, key=lambda x: (x[0][1], _fnum(x[1].feature))):
+                if d not in used and abs(a - at) <= SAME_MM and b > at + SAME_MM:
+                    got = walk(b, used + [d])
+                    if got:
+                        return got
+            return None
+
+        chain = walk(lo, [])
+        if not chain or abs(sum(d.nominal for d in chain) - overall.nominal) > SAME_MM:
+            continue
+
+        def functional(d: _Draft) -> bool:
+            f = d.feature
+            return (f.id in datum_feats or bool(_req_hits(f, part.requirements)) or d.requirement is not None
+                    or d.tol is not None)
+
+        free = [d for d in chain if not functional(d)]
+        if not free:
+            overall.reasons.append(
+                f"the sizes {' + '.join(f'{d.nominal:g}' for d in chain)} along {n.upper()} close on the overall "
+                f"{overall.nominal:g} and every link is functional: name the link the print leaves as reference")
+            continue
+        drop = max(free, key=lambda d: (d.nominal, -_fnum(d.feature)))
+        out = [d for d in out if d is not drop]
+    return out
+
+
+def _body_width_once(drafts: list[_Draft], geo: PartGeometry) -> list[_Draft]:
+    """A step that runs across the whole body (the body below a flange, seen from under
+    it as a recess) has a width between the same two body faces the body size row
+    measures: one row, the body's. The step's own width prints as a reference."""
+    body = [d for d in drafts if d.feature is None and d.measure.get("what") in ("body", "overall") and d.nominal]
+    out = []
+    for d in drafts:
+        f = d.feature
+        wa = f.params.get("width_axis") if f is not None and f.kind == K.step else None
+        if (wa is not None and d.measure.get("what", "width") == "width" and "step width" in d.description
+                and d.nominal and any(b.measure.get("direction") == "xyz"[int(wa)]
+                                      and abs(b.nominal - d.nominal) <= SAME_MM for b in body)
+                and not d.requirement and d.tol is None):
+            continue
+        out.append(d)
+    return out
 
 
 def _plate_rows(geo: PartGeometry, drf: _DRF) -> list[_Draft]:
@@ -2485,6 +2631,8 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
     drafts = _weld_joints(drafts)
     drafts += _plate_rows(geo, drf)
     drafts += _flange_rows(geo, drf, part)
+    drafts += _outline_from_bore(drafts, geo, drf)
+    drafts = _body_width_once(drafts, geo)
     drafts = _close_chains(drafts, geo, drf, part)
     drafts = _sheet_chain(drafts, geo)
     drafts = _one_row_per_surface(drafts)

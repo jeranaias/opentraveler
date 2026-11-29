@@ -166,7 +166,7 @@ def engineer_dims(b: Builder, chars: list, names: list[str]) -> list:
                                                "pcd", "bolt circle")) else (1, 2, 3)
         am = AXIS_RE.search(c.description)
         order = list(names)
-        if "body size" in d0 or "between body faces" in d0:
+        if "body size" in d0 or "between body faces" in d0 or d0.startswith("end wall thickness"):
             # a plate thickness is read where the plates are cut: the section first
             sec = getattr(b, "section_view", None)
             order = sorted(order, key=lambda n: n != sec)

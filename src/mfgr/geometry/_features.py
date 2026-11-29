@@ -22,6 +22,7 @@ from ._occ import (
     FaceRec,
     angle_between,
     classify_point,
+    interior_points,
     neighbors,
     outer_wire_area,
     parallel,
@@ -957,6 +958,7 @@ def _body_flats(ctx: Ctx, ids: list[int], ax: np.ndarray) -> dict[str, float]:
     the part (pocket walls) are left out."""
     out: dict[str, float] = {}
     tot: dict[tuple[str, float], float] = {}
+    inner: set[tuple[str, float]] = set()
     for F in ctx.recs:
         if F.stype != "plane":
             continue
@@ -969,6 +971,11 @@ def _body_flats(ctx: Ctx, ids: list[int], ax: np.ndarray) -> dict[str, float]:
         key = ("min" if n[k] < 0 else "max") + "xyz"[k]
         pk = (key, round(float(F.point[k]), 3))
         tot[pk] = tot.get(pk, 0.0) + float(F.area)
+        pts = interior_points(F.face)
+        if pts and 2 * sum(ray_blocked(ctx.shape, p, n) for p in pts) > len(pts):
+            # most of the face looks into the part: an inside wall (a cavity end wall) whose
+            # one test ray left through a bore. Kept (the sheet dimensions it), but marked
+            inner.add(pk)
     best: dict[str, tuple[float, float]] = {}
     for (key, pos), area in tot.items():
         if key not in best or area > best[key][1] + 1e-9:
@@ -976,6 +983,8 @@ def _body_flats(ctx: Ctx, ids: list[int], ax: np.ndarray) -> dict[str, float]:
     for key, (pos, area) in best.items():
         out[f"flat_{key}"] = _r(pos)
         out[f"flat_{key}_area"] = _r(area)
+        if (key, pos) in inner:
+            out[f"flat_{key}_inner"] = 1.0  # the plan names the span a wall thickness, not a body size
     return out
 
 

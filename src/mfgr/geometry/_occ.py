@@ -342,6 +342,21 @@ def _interior_uv(face, ad) -> tuple[float, float]:
     return um, vm
 
 
+def interior_points(face, n: int = 5) -> list[np.ndarray]:
+    """Points inside a face on an n x n grid of its parameter box (for tests that one
+    point can get wrong: a ray that happens to leave through a bore)."""
+    ad = BRepAdaptor_Surface(face, True)
+    u0, u1 = ad.FirstUParameter(), ad.LastUParameter()
+    v0, v1 = ad.FirstVParameter(), ad.LastVParameter()
+    out = []
+    for i in range(1, n + 1):
+        for j in range(1, n + 1):
+            u, v = u0 + (u1 - u0) * i / (n + 1), v0 + (v1 - v0) * j / (n + 1)
+            if BRepClass_FaceClassifier(face, gp_Pnt2d(u, v), 1e-7).State() == TopAbs_IN:
+                out.append(vec(ad.Value(u, v)))
+    return out
+
+
 def build_records(shape) -> tuple[list[FaceRec], dict[int, EdgeRec]]:
     faces = face_list(shape)
     emap = TopTools_IndexedMapOfShape()
