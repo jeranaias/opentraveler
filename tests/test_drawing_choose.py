@@ -25,7 +25,7 @@ def test_flag_parsing(monkeypatch):
     assert v2("order") and v2("choose") == ("choose" in DEFAULT_V2)
     # another lane's part in the list leaves the sheet-lane defaults alone (flags.v2 semantics)
     monkeypatch.setenv("MFGR_DRAWING_V2", "weldsec")
-    assert v2("datums") == ("datums" in DEFAULT_V2) and not v2("order")
+    assert v2("datums") == ("datums" in DEFAULT_V2) and v2("order") == ("order" in DEFAULT_V2)
     monkeypatch.setenv("MFGR_DRAWING_V2", "-choose")
     assert not v2("choose")
     monkeypatch.setenv("MFGR_DRAWING_V2", "v1")
@@ -33,7 +33,7 @@ def test_flag_parsing(monkeypatch):
     monkeypatch.setenv("MFGR_DRAWING_V2", "v1,all")
     assert v2("order")
     monkeypatch.delenv("MFGR_DRAWING_V2")
-    assert v2("choose") == ("choose" in DEFAULT_V2) and not v2("order")
+    assert v2("choose") == ("choose" in DEFAULT_V2) and v2("order") == ("order" in DEFAULT_V2)
 
 
 def test_lowest_score_wins_ties_to_larger_scale():
