@@ -28,5 +28,10 @@
     "rev": "F",
     "description": "Pump hub sheet withdrawn (round 23): its overall length was inspected on a reference dimension while the chain of lengths also set it; new lint rule INS-11 catches it. Drawing generator rework under way: all 8 sheets rendered and linted in CI on every change",
     "date": "2026-11-29"
+  },
+  {
+    "rev": "G",
+    "description": "Pump hub and spindle sheets pass again (round 25) after the generator binds each dimension to the inspection row it measures; testbench rerun published: 1000 parts, 112 passed, 951 escaped errors by category",
+    "date": "2026-11-29"
   }
 ]

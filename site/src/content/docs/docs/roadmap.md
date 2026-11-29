@@ -11,7 +11,7 @@ OpenTraveler is built in public. The live tracker is the [milestones page](https
 - Review UI: a per-part To decide list, the Decisions page with grouped bulk confirm and shop-level "always accept" rules, Shop settings, and named approval; nothing is released without it.
 - Release to Carbon with read-back: routing, inspection plan with the drawing's balloon numbers, setup sheets, tools, in-process check steps, traveler PDF and AS9102 Forms 1-3. Proven by direct database writes to a self-hosted Carbon (100/100); the HTTP path is tested against a mock validated against Carbon's OpenAPI spec.
 - Exports: AS9102 Forms 1-3, shop-floor traveler PDF, QIF 3 characteristics, quote CSV.
-- One sample drawing sheet passes the drawing checker: heatsink OT-1006; the spindle (round 22) and pump hub (round 23) sheets were withdrawn ([Drawings](/opentraveler/drawings/)).
+- Three sample drawing sheets pass the drawing checker: heatsink OT-1006 (round 21), spindle OT-1004 and pump hub OT-1007 (round 25, after being withdrawn in rounds 22 and 23) ([Drawings](/opentraveler/drawings/)).
 
 ## Not proven yet
 
@@ -20,7 +20,7 @@ No real shop has used it. The example parts are our own models, the time calibra
 ## Next
 
 - OT-1001 re-released into the self-hosted test Carbon with a named approver and the full floor pack ([#4](https://github.com/jeranaias/opentraveler/issues/4)).
-- Remaining drawing sheets: pump hub (withdrawn in round 23, being fixed), robot bracket, spindle shaft (withdrawn in round 22, being fixed), quad motor mount, gearbox, chassis and welded clevis ([#6](https://github.com/jeranaias/opentraveler/issues/6), [#7](https://github.com/jeranaias/opentraveler/issues/7)). No per-sheet dates: each is published when it passes the checker.
+- Remaining drawing sheets: robot bracket, quad motor mount, gearbox, chassis and welded clevis ([#6](https://github.com/jeranaias/opentraveler/issues/6), [#7](https://github.com/jeranaias/opentraveler/issues/7)). No per-sheet dates: each is published when it passes the checker.
 - Testbench rerun published 29 Nov on the [results page](/opentraveler/results/): 1000 generated parts, 112 passed, 951 escaped errors in six named categories, first-pass yield 0%. Cutting the escapes is open work ([#8](https://github.com/jeranaias/opentraveler/issues/8)).
 
 ## Later
