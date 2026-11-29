@@ -24,7 +24,7 @@
   },
   {
    "id": "C004",
-   "description": "Body size X 8.00 (between body faces)"
+   "description": "End wall thickness X 8.00 (cavity end wall to body end face)"
   },
   {
    "id": "C005",
@@ -120,53 +120,49 @@
   },
   {
    "id": "C028",
-   "description": "F033 step width"
-  },
-  {
-   "id": "C029",
    "description": "F034 step depth X"
   },
   {
-   "id": "C030",
-   "description": "F034 step height Z"
-  },
-  {
-   "id": "C031",
+   "id": "C029",
    "description": "15X fillets / radii untoleranced, per general note (3)"
   },
   {
-   "id": "C032",
+   "id": "C030",
    "description": "4X fillets / radii untoleranced, per general note (14)"
   },
   {
-   "id": "C033",
+   "id": "C031",
    "description": "4X fillets / radii untoleranced, per general note (16)"
   },
   {
-   "id": "C034",
+   "id": "C032",
    "description": "F003-F001 centre distance 115.00 [Input-to-output bore centre distance]"
   },
   {
-   "id": "C035",
+   "id": "C033",
    "description": "Split flange flatness flatness 0.03 0.03"
   },
   {
-   "id": "C036",
+   "id": "C034",
    "description": "Bore axis perpendicularity to flange perpendicularity 0.02 to datum A 0.02"
   },
   {
-   "id": "C037",
+   "id": "C035",
    "description": "F003 through hole position Y 100.00 from the front face"
   },
   {
-   "id": "C038",
+   "id": "C036",
    "description": "F059 flange thickness 12 from datum A"
+  },
+  {
+   "id": "C037",
+   "description": "F001 datum B position X 82.50 from the left end face (flange outline to datum B)"
   }
  ],
  "dimensions": [
   {
    "characteristic": "C001",
-   "balloon": 7,
+   "balloon": 6,
    "view": "top",
    "text": "290"
   },
@@ -178,7 +174,7 @@
   },
   {
    "characteristic": "C003",
-   "balloon": 5,
+   "balloon": 4,
    "view": "front",
    "text": "80"
   },
@@ -322,75 +318,69 @@
   },
   {
    "characteristic": "C027",
-   "balloon": 35,
+   "balloon": 34,
    "view": "bottom",
-   "text": "(240) X 150 RECESS ↧8"
+   "text": "(240) X (150) RECESS ↧8"
   },
   {
    "characteristic": "C028",
-   "balloon": 34,
-   "view": "bottom",
-   "text": "(240) X 150 RECESS ↧8"
-  },
-  {
-   "characteristic": "C029",
-   "balloon": 4,
+   "balloon": 3,
    "view": "front",
    "text": "12"
   },
   {
-   "characteristic": "C030",
-   "balloon": 3,
-   "view": "front",
-   "text": "60"
-  },
-  {
-   "characteristic": "C031",
-   "balloon": 36,
+   "characteristic": "C029",
+   "balloon": 35,
    "view": "notes",
    "text": "15X FILLET R3"
   },
   {
-   "characteristic": "C032",
-   "balloon": 37,
+   "characteristic": "C030",
+   "balloon": 36,
    "view": "notes",
    "text": "4X FILLET R14"
   },
   {
-   "characteristic": "C033",
-   "balloon": 38,
+   "characteristic": "C031",
+   "balloon": 37,
    "view": "notes",
    "text": "4X FILLET R16"
   },
   {
-   "characteristic": "C034",
+   "characteristic": "C032",
    "balloon": 8,
    "view": "top",
    "text": "115 ±0.025"
   },
   {
-   "characteristic": "C035",
-   "balloon": 6,
+   "characteristic": "C033",
+   "balloon": 5,
    "view": "front",
    "text": "│ ⏥ │ 0.03 │   │ A │"
   },
   {
-   "characteristic": "C036",
+   "characteristic": "C034",
    "balloon": 14,
    "view": "top",
    "text": "Ø52 H7 (+0.03/0) THRU │ ⟂ │ 0.02 │ A │   │ B │"
   },
   {
-   "characteristic": "C037",
+   "characteristic": "C035",
    "balloon": 10,
    "view": "top",
    "text": "100 ±0.25"
   },
   {
-   "characteristic": "C038",
+   "characteristic": "C036",
    "balloon": 1,
    "view": "front",
    "text": "12"
+  },
+  {
+   "characteristic": "C037",
+   "balloon": 7,
+   "view": "top",
+   "text": "82.5 ±0.25"
   },
   {
    "characteristic": null,
@@ -407,6 +397,12 @@
   {
    "characteristic": null,
    "balloon": null,
+   "view": "front",
+   "text": "(60)"
+  },
+  {
+   "characteristic": null,
+   "balloon": null,
    "view": "right",
    "text": "38"
   },
@@ -415,12 +411,6 @@
    "balloon": null,
    "view": "top",
    "text": "(115)"
-  },
-  {
-   "characteristic": null,
-   "balloon": null,
-   "view": "top",
-   "text": "(82.5)"
   },
   {
    "characteristic": null,

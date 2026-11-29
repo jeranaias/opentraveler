@@ -48,5 +48,10 @@
     "rev": "K",
     "description": "Heatsink OT-1006 (one pitch row), welded clevis OT-1008 and chassis OT-1005 sheets pass (round 29) after every flange and member got a size row and weld size limits moved to a sheet note; robot bracket OT-1001 released to the test Carbon with its checked drawing attached",
     "date": "2026-11-29"
+  },
+  {
+    "rev": "L",
+    "description": "Gearbox OT-1002 and quad motor mount OT-1003 sheets pass (round 30): all eight sample sheets now pass the drawing checker. Gearbox ordinates from datum B, closed height chain broken with a reference, one row per printed value; quad motor circles split and overhang as a reference. Drawing community work filed as issues #73-#90",
+    "date": "2026-11-29"
   }
 ]
