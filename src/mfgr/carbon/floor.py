@@ -29,12 +29,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from mfgr.model import Characteristic, Draft, Operation, ShopConfig, Vec3
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- shared with the web viewer
 
@@ -193,7 +196,7 @@ def parse_tool(key: str) -> tuple[str, float | None]:
         try:
             return kind, float(size)
         except ValueError:
-            pass
+            log.warning("tool key %r: size %r is not a number; the tool is named without a size", key, size)
     return key, None
 
 

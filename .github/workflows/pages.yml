@@ -45,7 +45,7 @@ jobs:
         env:
           MAIN_COMMIT: ${{ github.sha }}
         run: |
-          uv sync --python 3.12
+          uv sync --frozen --python 3.12
           uv run python examples/hero/make_all.py
           uv run python examples/hero/site_assets.py
 

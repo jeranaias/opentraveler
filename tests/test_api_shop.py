@@ -88,7 +88,7 @@ def test_unknown_material_question_links_to_the_shop_and_clears_after_the_edit(c
     assert any("not in the shop material list" in c for c in r.json()["cleared"])
     d = client.get(f"/drafts/{did}").json()
     assert not any("not in the shop material list" in f["label"] for f in question_flags(d))
-    assert client.get(f"/shop/affected", params={"section": "materials"}).json()["affected"] == []
+    assert client.get("/shop/affected", params={"section": "materials"}).json()["affected"] == []
     trail = client.get(f"/drafts/{did}/audit").json()["audit"]
     assert any(a["action"] == "redraft" and a["reason"] == "shop configuration changed" for a in trail)
 

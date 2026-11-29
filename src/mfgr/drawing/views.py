@@ -144,7 +144,6 @@ def _to_edge(s):
 def _edges(shape):
     from OCP.TopAbs import TopAbs_EDGE
     from OCP.TopExp import TopExp_Explorer
-    from OCP.TopoDS import TopoDS
 
     if shape is None or shape.IsNull():
         return

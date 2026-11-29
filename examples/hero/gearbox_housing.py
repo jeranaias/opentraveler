@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import sys
 
-from build123d import (Align, Axis, Box, BuildPart, BuildSketch, Circle, Cylinder, Hole, Location, Locations, Mode,
-                       PolarLocations, Pos, Rot, RectangleRounded, add, extrude, fillet)
+from build123d import (Align, Box, BuildPart, BuildSketch, Circle, Cylinder, Hole, Location, Locations, Mode,
+                       PolarLocations, Pos, RectangleRounded, add, extrude, fillet)
 
 from _common import near, save, try_op
 

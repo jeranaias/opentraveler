@@ -7,6 +7,7 @@ prismatic: pockets/slots/steps) -> chamfers -> fillets -> outer profile -> plana
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field
 
@@ -29,6 +30,9 @@ from ._occ import (
     ray_blocked,
     unit,
 )
+from ._step import OCC_ERRORS
+
+log = logging.getLogger(__name__)
 
 TWO_PI = 2.0 * math.pi
 K_FACTOR = 0.44  # neutral-axis factor for flat-pattern estimates
@@ -569,8 +573,9 @@ def find_depressions(ctx: Ctx) -> None:
                                             else ctx.recs[b].radius for b in blends))
         try:
             params["area"] = _r(outer_wire_area(F.face) + sum(ctx.recs[b].area for b in blends))
-        except Exception:
-            pass
+        except OCC_ERRORS as exc:  # the time model falls back to length x width
+            log.warning("pocket floor face %s: area not computed (%s: %s); length x width is used",
+                        getattr(F, "idx", "?"), type(exc).__name__, exc)
         opposed = (
             len(planes) == 2 and float(np.dot(planes[0].normal, planes[1].normal)) < -1 + 1e-6
         )

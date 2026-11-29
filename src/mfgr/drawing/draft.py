@@ -11,7 +11,7 @@ from fractions import Fraction
 from mfgr.model import FeatureKind
 from mfgr.model import Confidence, Drawing, DrawingDimension, InspectionPlan, PartGeometry, PartInput
 
-from .annotate import (HOLE_KINDS, Ann, Builder, Val, _vec, bind, choose_orientation, hole_visible,
+from .annotate import (HOLE_KINDS, Ann, Builder, _vec, bind, choose_orientation, hole_visible,
                        is_note_characteristic, is_weld, view_for_axis)
 from .annotate import P
 from .engineer import engineer_dims

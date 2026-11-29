@@ -33,12 +33,15 @@ Conventions
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import sys
 import tempfile
 
 from mfgr.model import PartGeometry
+
+log = logging.getLogger(__name__)
 
 __all__ = ["GeometryError", "analyze", "load_shape", "face_list"]
 
@@ -72,8 +75,9 @@ def _limits(mem_mb: int):
 
             b = mem_mb * 1024 * 1024
             resource.setrlimit(resource.RLIMIT_AS, (b, b))
-        except Exception:
-            pass
+        except (ImportError, ValueError, OSError) as exc:
+            # runs in the analysis child before exec: its stderr is what a crash report shows
+            sys.stderr.write(f"mfgr: memory limit {mem_mb} MB not applied ({type(exc).__name__}: {exc})\n")
 
     return apply
 
@@ -137,8 +141,10 @@ def analyze(
     finally:
         try:
             os.remove(result_path)
-        except OSError:
-            pass
+        except FileNotFoundError:
+            log.debug("analysis result %s already removed", result_path)
+        except OSError as exc:
+            log.warning("analysis result %s not removed (%s)", result_path, exc)
 
 
 def load_shape(step_path: str):

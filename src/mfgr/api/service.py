@@ -27,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import inspect
+import logging
 import os
 import re
 import shutil
@@ -38,9 +39,11 @@ from typing import Any, Callable
 from mfgr import pipeline
 from mfgr.api.auth import Identity
 from mfgr.api.carbon import CarbonConfig, basic_release, make_backend, release_fn
-from mfgr.api.store import ACTING_AUTH, FrozenDraft, NotFound, Store, content_hash, now
+from mfgr.api.store import ACTING_AUTH, NotFound, Store, content_hash, now
 from mfgr.carbon.base import CarbonBackend
 from mfgr.model import Confidence, Draft, DraftStatus, PartInput, ReleaseResult, approver_problem
+
+log = logging.getLogger(__name__)
 
 ENGINEER_CONFIRMED = "engineer confirmed"
 #: audit actions that make someone an author of a draft revision (G047)
@@ -326,8 +329,15 @@ class Service:
         for fn in self.after_draft:
             try:
                 fn(draft_id)
-            except Exception:  # noqa: BLE001 - a rule failing never fails the draft
-                pass
+            except Exception as exc:  # noqa: BLE001 - a rule failing never fails the draft, but is seen
+                name = getattr(fn, "__qualname__", None) or getattr(fn, "__name__", None) or repr(fn)
+                log.warning("draft %s: after-draft step %s failed: %s: %s", draft_id, name, type(exc).__name__, exc)
+                try:
+                    self.store.audit(draft_id, "system", "review_rules_failed",
+                                     reason=f"{name} failed ({type(exc).__name__}: {exc}); the shop's review "
+                                            "rules may not be applied to this draft")
+                except Exception as exc2:  # noqa: BLE001 - the audit store itself failing
+                    log.warning("draft %s: could not record the failure: %s", draft_id, exc2)
 
     def __post_init__(self):
         self.data_dir = Path(self.data_dir)
@@ -657,16 +667,16 @@ class Service:
         """What the pipeline last produced for this draft (before any engineer edit), keyed
         by line ref; read from the stage files. Missing files give an empty map."""
         out: dict[str, dict] = {}
-        try:
-            for o in pipeline.load_stage(self.draft_dir(d.id), "routing").get("operations", []):
-                out[f"op:{o['seq']}"] = o
-        except (OSError, ValueError, KeyError):
-            pass
-        try:
-            for c in pipeline.load_stage(self.draft_dir(d.id), "inspection").get("characteristics", []):
-                out[f"char:{c['id']}"] = c
-        except (OSError, ValueError, KeyError):
-            pass
+        for stage, rows, key in (("routing", "operations", lambda o: f"op:{o['seq']}"),
+                                 ("inspection", "characteristics", lambda c: f"char:{c['id']}")):
+            try:
+                for r in pipeline.load_stage(self.draft_dir(d.id), stage).get(rows, []):
+                    out[key(r)] = r
+            except FileNotFoundError:
+                continue  # not drafted yet: nothing to compare against
+            except (OSError, ValueError, KeyError) as exc:
+                log.warning("draft %s: %s stage file unreadable (%s: %s); pipeline values for it not shown",
+                            d.id, stage, type(exc).__name__, exc)
         return out
 
     # ---------- approval ----------

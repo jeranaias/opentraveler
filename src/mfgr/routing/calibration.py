@@ -21,10 +21,13 @@ Three independent estimates per operation and target (setup / run):
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field
 
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 MIN_ROWS_MODEL = 40  # rows overall before the boosted model is fitted
 MIN_ROWS_WC = 8  # rows at a work center before it counts as "has history"
@@ -139,8 +142,10 @@ class _Target:
             m.conformalize(Xc, yc)
             self.mapie, self.conformal_impl = m, "mapie>=1"
             return
-        except Exception:
-            pass
+        except ImportError:
+            log.debug("MAPIE >= 1.0 not installed: trying MAPIE 0.x")
+        except (TypeError, ValueError, AttributeError) as exc:  # an API the installed MAPIE does not have
+            log.warning("MAPIE >= 1.0 conformalisation failed (%s: %s): trying MAPIE 0.x", type(exc).__name__, exc)
         try:  # MAPIE 0.x
             from mapie.regression import MapieRegressor  # type: ignore
 
@@ -148,8 +153,10 @@ class _Target:
             m.fit(Xc, yc)
             self.mapie, self.conformal_impl = m, "mapie<1"
             return
-        except Exception:
-            pass
+        except ImportError:
+            log.debug("MAPIE 0.x not installed: plain split conformal")
+        except (TypeError, ValueError, AttributeError) as exc:
+            log.warning("MAPIE 0.x conformalisation failed (%s: %s): plain split conformal", type(exc).__name__, exc)
         # plain split conformal (same math MAPIE uses for prefit/base)
         res = np.sort(np.abs(yc - est.predict(Xc)))
         n = len(res)

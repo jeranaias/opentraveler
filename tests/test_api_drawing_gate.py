@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from api_fakes import draft_routing, fake_stages, make_client, upload
-from mfgr.api.service import DRAWING_WITHHELD
 
 U = {"X-User": "j.engineer"}
 FAILING = {"ok": False, "critical": 1, "major": 2, "minor": 0}
