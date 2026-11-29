@@ -148,7 +148,7 @@ function DrawingCard(props: { card: Card; draft: Draft; choice: DrawingChoice; o
       {card.asks!.length > 0 && <ul className="dc-asks">{card.asks!.map((a) => <li key={a}>{a}</li>)}</ul>}
       {props.choice === "without" ? (
         <div className="dc-chosen">
-          <b>Release without drawing</b>: Carbon gets the STEP model and the inspection plan; the drawing follows when the generator passes it.
+          <b>Release without drawing</b> Carbon gets the STEP model and the inspection plan; the drawing follows when the generator passes it.
           <button className="btn small ghost" onClick={() => props.onChoice(null)}>Change</button>
         </div>
       ) : (
