@@ -2111,6 +2111,41 @@ def rule_ins11_balloon_on_reference(ctx: Ctx) -> list[Violation]:
     return out
 
 
+_PRINTED_TOL = r"\s*(?:[A-Za-z]{1,2}\d{1,2}\s*)?\(?\s*(?:±\s*(?P<s>\d*\.?\d+)|(?P<p>[+-]?\d*\.?\d+)\s*/\s*(?P<m>[+-]?\d*\.?\d+))"
+
+
+def rule_ins13_balloon_tolerance_mismatch(ctx: Ctx) -> list[Violation]:
+    """INS-13: a ballooned row's limits must be the limits printed on its dimension. Two rows on
+    one '6 ±0.05 PITCH', one of them ±0.1, record the pitch twice in the inspection report and
+    once against limits the print does not give (heatsink C025/C035)."""
+    rows = _rows(ctx)
+    if not rows or ctx.drawing is None:
+        return []
+    out = []
+    for d in ctx.drawing.get("dimensions") or []:
+        c = rows.get(d.get("characteristic_id") or "")
+        if c is None or d.get("balloon") is None:
+            continue
+        nom, rp, rm = float(c.get("nominal") or 0), float(c.get("plus") or 0), float(c.get("minus") or 0)
+        if not nom or not (rp or rm):
+            continue
+        t = str(d.get("text") or "")
+        printed = []
+        for m in re.finditer(rf"(?<![\w.]){re.escape(_fmt(nom))}(?![\d.]){_PRINTED_TOL}", t):
+            if m.group("s"):
+                printed.append((float(m.group("s")), float(m.group("s"))))
+            else:
+                a, b = float(m.group("p")), float(m.group("m"))
+                printed.append((max(a, b), -min(a, b)))  # '+0.2/0', '0/-0.2', '+0.021/0'
+        if printed and not any(abs(p - rp) < 1e-6 and abs(m - rm) < 1e-6 for p, m in printed):
+            p, m = printed[0]
+            out.append(Violation("INS-13", Severity.major,
+                                 f"balloon {d['balloon']} inspects {c['id']} at {_fmt(nom)} +{_fmt(rp)}/-{_fmt(rm)}, "
+                                 f"but its dimension prints +{_fmt(p)}/-{_fmt(m)}: the inspection record and the "
+                                 "print disagree"))
+    return out
+
+
 def rule_tol17_too_many_datums(ctx: Ctx) -> list[Violation]:
     """TOL-17: a datum reference frame has at most three datum references - primary, secondary,
     tertiary (Y14.5-2018 7.10). '| A | B | C | D |' after a plane and two axes asks for a fourth
@@ -2204,4 +2239,5 @@ ALL_RULES = [
     rule_lay12_part_legible,
     rule_ins12_frame_without_balloon,
     rule_tol17_too_many_datums,
+    rule_ins13_balloon_tolerance_mismatch,
 ]
