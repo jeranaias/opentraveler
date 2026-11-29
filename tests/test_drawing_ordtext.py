@@ -1,5 +1,5 @@
 """Ordinate values read from the bottom of the sheet (ASME unidirectional text,
-checklist CON-09). On by default; MFGR_DRAWING_V2="-ordtext" (or "v1") turns it off.""""
+checklist CON-09). On by default; MFGR_DRAWING_V2="-ordtext" (or "v1") turns it off."""
 
 from __future__ import annotations
 
