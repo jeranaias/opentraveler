@@ -129,3 +129,20 @@ viewer font spread. The next linter change of that kind comes to me before it la
 
 #69 (step dimensions) and #70 (C009 split, C026 dropped) are open. The quad re-review follows once both
 are on integ1.
+
+## Gearbox pre-check of #60 (PR run 46287709675, 618abb6)
+
+- The X ordinates are now zeroed on B (the Ø52 axis): 70, 3.5, 62.5, 128.5 and 195 are boxed, and C is
+  the reference "(115)".
+- The Y ordinates are zeroed on the bore centre line (45 and 87.5 are boxed).
+- The bottom view's boxed 100 and the end view's edge-based 100 are gone. The cross bore D sits on the
+  centre line, 38 basic from A.
+- (140.7) is gone.
+- 100 ±0.25 (balloon 10) now locates the outline from the centre line in Y.
+
+Round-29 major 1 is therefore fixed in Y. **In X, the outline is still located only by the reference
+"(82.5)"** (top view and bottom view). A reference carries no tolerance, so the flange edges' X position
+relative to B, and with it the Ø9 holes' edge distance, is uncontrolled. Fix: print 82.5 with a tolerance,
+for example 82.5 ±0.4 like the Y 100, or put a profile | A | B | C | on the outline.
+
+Majors 2 (the 12 + 60 + 8 = 80 chain) and 3 (150 twice) are unchanged on this head and are with MAP.
