@@ -155,6 +155,11 @@ class Ann:
         return [p for ln in self.lines for p in ln if isinstance(p, Val)]
 
     def text_lines(self) -> list[str]:
+        if self.basic:
+            # basic (boxed) and reference (parenthesised) never together: a frame controls it
+            self.ref = False
+            for v in self.values():
+                v.ref = False
         out = []
         for ln in self.lines:
             s = "".join(p.render() if isinstance(p, Val) else p for p in ln)
