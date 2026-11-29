@@ -3,7 +3,7 @@
   "revision": "A",
   "description": "Machined finned heatsink, 14 fins, four mounting lugs",
   "material": "6063-T5 aluminium",
-  "stock": "plate 110 x 85 x 45",
+  "stock": "plate 110 x 94 x 42",
   "quantity": 40,
   "finish": "Black anodize except the device face (mask)",
   "tolerances": [

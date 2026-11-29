@@ -3,7 +3,7 @@
   "revision": "A",
   "description": "CNC spindle shaft, angular contact front pair, drive end with key",
   "material": "42CrMo4 (AISI 4140), Q&T 28-32 HRC, journals induction hardened 52-56 HRC",
-  "stock": "round bar 50 x 320",
+  "stock": "round bar Ø50 x 317",
   "quantity": 6,
   "finish": "Journals ground Ra 0.4; elsewhere Ra 1.6",
   "tolerances": [

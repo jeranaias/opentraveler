@@ -19,7 +19,7 @@ Small and mid-size machine shops, and the manufacturing engineers in them, who t
 
 ## Where it stands
 
-It works end to end on our eight example parts. It has not been used in a real shop yet: the parts are our own models, the time calibration in the tests uses synthetic history, and release to Carbon has been proven by direct database writes to a self-hosted instance, with the HTTP path tested against a mock. [docs/STATUS.md](docs/STATUS.md) has what is measured, how, and what is not proven; the live tracker is the [milestones page](https://github.com/jeranaias/opentraveler/milestones).
+It works end to end on our eight example parts. It has not been used in a real shop yet: the parts are our own models, the time calibration in the tests uses synthetic history, and release to Carbon has been proven by direct database writes to a self-hosted instance, with the HTTP path tested against a mock. [docs/STATUS.md](docs/STATUS.md) has what is measured, how, and what is not proven; open work by area is in the [roadmap](#roadmap).
 
 - **Try it now** if you want to tinker or contribute: the demo above, or `docker compose up --build` ([Quickstart](#quickstart)).
 - **Evaluating it for a shop?** The [pilot playbook](docs/pilot-playbook.md) runs it on five parts you have already made, against your own routings, prints and job actuals.
@@ -122,7 +122,7 @@ flowchart LR
 
 ## How it stays right
 
-A line marked `ready` has passed every check; everything else carries a reason the engineer can act on.
+A line marked `ready` has passed every check we have; everything else carries a reason the engineer can act on. The checks still miss things: the testbench counts every wrong value marked ready (see Testbench below).
 
 - **Numbers come from code.** Times, dimensions and tolerances are calculated from geometry, shop data and fitted models. A language model never writes a number.
 - **Every line has a reason or a pass.** A characteristic whose tolerance comes from shop defaults rather than the print is marked `source: default` and is not ready until the engineer confirms it.

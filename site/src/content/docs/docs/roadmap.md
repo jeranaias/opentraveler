@@ -3,7 +3,7 @@ title: Roadmap
 description: Build in public. What works today, what lands next and when, and the live tracker.
 ---
 
-OpenTraveler is built in public. The live tracker is the [milestones page](https://github.com/jeranaias/opentraveler/milestones) on GitHub; every item below has an issue there, and dates move in the open. Module by module state is in [STATUS.md](https://github.com/jeranaias/opentraveler/blob/main/docs/STATUS.md).
+OpenTraveler is built in public. Open work is mapped to issues in the [README roadmap](https://github.com/jeranaias/opentraveler#roadmap); every item below has an issue. Module by module state is in [STATUS.md](https://github.com/jeranaias/opentraveler/blob/main/docs/STATUS.md).
 
 ## Works today (on main)
 

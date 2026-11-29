@@ -1,6 +1,6 @@
 # Status
 
-What works, what has been measured and how, and what has not been proven yet. Dates are targets; they move in the open on the [milestones page](https://github.com/jeranaias/opentraveler/milestones).
+What works, what has been measured and how, and what has not been proven yet. Open work by area, with its issues: the [README roadmap](https://github.com/jeranaias/opentraveler#roadmap).
 
 ## Not proven yet
 
