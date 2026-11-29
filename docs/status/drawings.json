@@ -1,21 +1,14 @@
 {
   "hold": false,
-  "status": "4 of 8 sheets pass the drawing checker; the rest are in progress",
-  "note": "Set by hand from the checker reviews. Only sheets that passed full-size checker review (linter and visual pass) are listed under passed; the site publishes those and shows every other sheet as in progress. The heatsink is the round-21 render (docs/reviews/round-21.md). The spindle shaft (OT-1004) and pump hub (OT-1007) were withdrawn in rounds 22 and 23 (one balloon covered both collars; the overall length was inspected on a reference dimension) and pass again in round 25 from drawing CI run 46255792429, after dimensions were bound to the inspection plan by what they measure (docs/reviews/round-25.md). The robot bracket (OT-1001) passes in round 26 from drawing CI run 46262141540, after its ordinate zero moved onto datum D.",
-  "round": 26,
+  "status": "3 of 8 sheets pass the drawing checker; the rest are in progress",
+  "note": "Set by hand from the checker reviews. Only sheets that passed full-size checker review (linter and visual pass) are listed under passed; the site publishes those and shows every other sheet as in progress. The spindle shaft (OT-1004) and pump hub (OT-1007) were withdrawn in rounds 22 and 23 (one balloon covered both collars; the overall length was inspected on a reference dimension) and pass again in round 25 from drawing CI run 46255792429, after dimensions were bound to the inspection plan by what they measure (docs/reviews/round-25.md). The robot bracket (OT-1001) passes in round 26 from drawing CI run 46262141540, after its ordinate zero moved onto datum D. The heatsink (OT-1006), passed in round 21, is withdrawn in round 28: two inspection rows with different limits (6 \u00b10.1 and 6 \u00b10.05) were ballooned on one printed pitch '6 \u00b10.05', so the inspection record carried limits that are not on the print. New lint rule INS-13 catches it (docs/reviews/round-28.md).",
+  "round": 28,
   "date": "2026-11-29",
-  "source": "docs/reviews/round-26.md",
+  "source": "docs/reviews/round-28.md",
   "checklist": "docs/drawing-checklist.md",
   "rule": "0 critical, 0 major and at most 2 minor findings per sheet",
   "checked": 8,
   "passed": [
-    {
-      "sheet": "heatsink_block",
-      "part_number": "OT-1006",
-      "svg": "docs/samples/checked/drawing_hero_heatsink_block.svg",
-      "round": 21,
-      "source": "docs/reviews/round-21.md"
-    },
     {
       "sheet": "pump_hub",
       "part_number": "OT-1007",
@@ -75,8 +68,8 @@
     {
       "sheet": "heatsink_block",
       "part_number": "OT-1006",
-      "verdict": "pass",
-      "status": "passed checker review, round 21"
+      "verdict": "in_progress",
+      "status": "withdrawn in round 28; in progress, published when it passes the checker"
     },
     {
       "sheet": "pump_hub",
