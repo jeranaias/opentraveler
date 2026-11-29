@@ -1,10 +1,10 @@
 {
   "hold": false,
-  "status": "3 of 8 sheets pass the drawing checker; the rest are in progress",
-  "note": "Set by hand from the checker reviews. Only sheets that passed full-size checker review (linter and visual pass) are listed under passed; the site publishes those and shows every other sheet as in progress. The heatsink is the round-21 render (docs/reviews/round-21.md). The spindle shaft (OT-1004) and pump hub (OT-1007) were withdrawn in rounds 22 and 23 (one balloon covered both collars; the overall length was inspected on a reference dimension) and pass again in round 25 from drawing CI run 46255792429, after dimensions were bound to the inspection plan by what they measure (docs/reviews/round-25.md).",
-  "round": 25,
+  "status": "4 of 8 sheets pass the drawing checker; the rest are in progress",
+  "note": "Set by hand from the checker reviews. Only sheets that passed full-size checker review (linter and visual pass) are listed under passed; the site publishes those and shows every other sheet as in progress. The heatsink is the round-21 render (docs/reviews/round-21.md). The spindle shaft (OT-1004) and pump hub (OT-1007) were withdrawn in rounds 22 and 23 (one balloon covered both collars; the overall length was inspected on a reference dimension) and pass again in round 25 from drawing CI run 46255792429, after dimensions were bound to the inspection plan by what they measure (docs/reviews/round-25.md). The robot bracket (OT-1001) passes in round 26 from drawing CI run 46262141540, after its ordinate zero moved onto datum D.",
+  "round": 26,
   "date": "2026-11-29",
-  "source": "docs/reviews/round-25.md",
+  "source": "docs/reviews/round-26.md",
   "checklist": "docs/drawing-checklist.md",
   "rule": "0 critical, 0 major and at most 2 minor findings per sheet",
   "checked": 8,
@@ -31,14 +31,22 @@
       "round": 25,
       "source": "docs/reviews/round-25.md",
       "ci_run": "46255792429"
+    },
+    {
+      "sheet": "robot_elbow_bracket",
+      "part_number": "OT-1001",
+      "svg": "docs/samples/checked/drawing_hero_robot_elbow_bracket.svg",
+      "round": 26,
+      "source": "docs/reviews/round-26.md",
+      "ci_run": "46262141540"
     }
   ],
   "sheets": [
     {
       "sheet": "robot_elbow_bracket",
       "part_number": "OT-1001",
-      "verdict": "in_progress",
-      "status": "in progress, published when it passes the checker"
+      "verdict": "pass",
+      "status": "passed checker review, round 26"
     },
     {
       "sheet": "gearbox_housing",

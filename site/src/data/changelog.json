@@ -33,5 +33,10 @@
     "rev": "G",
     "description": "Pump hub and spindle sheets pass again (round 25) after the generator binds each dimension to the inspection row it measures; testbench rerun published: 1000 parts, 112 passed, 951 escaped errors by category",
     "date": "2026-11-29"
+  },
+  {
+    "rev": "H",
+    "description": "Robot bracket sheet passes (round 26): ordinates from datum D, pocket locations basic under profile frames. Enclosure and welded clevis fail round 26 on undimensioned features; new plan rows and invariants under way",
+    "date": "2026-11-29"
   }
 ]
