@@ -24,7 +24,8 @@ from typing import Any
 from .rules import ALL_RULES, Config, Ctx, Severity, Violation
 from .svgsheet import SheetModel, read_svg
 
-__all__ = ["lint", "lint_sheet", "verdict", "Violation", "Severity", "Config", "read_svg", "SheetModel",
+__all__ = ["lint", "lint_text", "lint_sheet", "verdict", "score",
+           "Violation", "Severity", "Config", "read_svg", "SheetModel",
            "load_plan", "load_plan_datums", "load_json"]
 
 MAX_MINOR = 2
@@ -100,6 +101,25 @@ def lint(svg: str | Path | None = None, *, plan=None, meta=None, drawing=None, g
         svg = d["svg_path"]
     sheet = read_svg(str(svg))
     return lint_sheet(sheet, plan=plan, meta=meta, drawing=d, geometry=geometry, config=config)
+
+
+def lint_text(svg_text: str, *, plan=None, meta=None, drawing=None, geometry=None,
+              config: Config | None = None) -> list[Violation]:
+    """Lint a drawing held in memory as SVG text (no file needed)."""
+    if not svg_text.lstrip().startswith("<"):
+        raise ValueError("lint_text takes SVG text; use lint() for a path")
+    sheet = read_svg(svg_text)
+    return lint_sheet(sheet, plan=plan, meta=meta, drawing=load_json(drawing), geometry=geometry, config=config)
+
+
+SCORE_WEIGHTS = {Severity.critical: 1000, Severity.major: 100, Severity.minor: 1}
+
+
+def score(found: list[Violation]) -> int:
+    """One number to rank candidate sheets: 1000 per critical, 100 per major, 1 per minor.
+
+    Lower is better; a passing sheet scores at most MAX_MINOR."""
+    return sum(SCORE_WEIGHTS[v.severity] for v in found)
 
 
 def verdict(found: list[Violation], max_minor: int = MAX_MINOR) -> tuple[bool, dict[str, int]]:
