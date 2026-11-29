@@ -389,19 +389,32 @@ class Layout:
             p1 = v.s(cx + (rr - 2.0) * math.cos(t1), cy + (rr - 2.0) * math.sin(t1))
             return out + [(p0[0], p0[1], p1[0], p1[1])]
 
-        for rf in (1.0, 0.85, 1.15, 0.7, 0.55):
-            ra = r * rf * v.scale
-            mine = own_lines(r * rf)
-            for tf in (0.5, 0.4, 0.6, 0.3, 0.7):
-                tm = math.radians(a0 + (a1 - a0) * tf)
-                for off in (3.0, -3.5, 4.5, -5.0):
-                    px, py = c0[0] + (ra + off) * math.cos(tm), c0[1] + (ra + off) * math.sin(tm)
-                    t = Text(px, py - TS / 2, s, TS, layer=DIMS, anchor="middle", owner=own)
-                    tb = rect_inflate(t.bbox(), 0.5)
-                    if any(seg_hits_rect(*sg, tb) for sg in mine):
-                        continue
-                    if self._text_clear_of_view(v, t.bbox(), rings_s):
-                        choice = (r * rf, t)
+        # near the features first; only when no spot is clear there, out past the view
+        # (a small bolt circle), where the text must also miss other dimensions and leave
+        # room for its balloon
+        bw = text_width(s, TS) + 2 * BALLOON_R + 2.0 if ann is not None and ann.char_ids else 0.0
+        for far, rfs in ((False, (1.0, 0.85, 1.15, 0.7, 0.55)), (True, (1.5, 2.0, 2.6, 3.3, 4.0))):
+            for rf in rfs:
+                ra = r * rf * v.scale
+                mine = own_lines(r * rf)
+                for tf in (0.5, 0.4, 0.6, 0.3, 0.7):
+                    tm = math.radians(a0 + (a1 - a0) * tf)
+                    for off in (3.0, -3.5, 4.5, -5.0):
+                        px, py = c0[0] + (ra + off) * math.cos(tm), c0[1] + (ra + off) * math.sin(tm)
+                        t = Text(px, py - TS / 2, s, TS, layer=DIMS, anchor="middle", owner=own)
+                        tb = rect_inflate(t.bbox(), 0.5)
+                        if any(seg_hits_rect(*sg, tb) for sg in mine):
+                            continue
+                        if far and not self.free(tb, pad=0.4):
+                            continue
+                        if far and bw:
+                            tw = text_width(s, TS)
+                            if not self.free((tb[2], tb[1] - 1.0, tb[2] + bw - tw, tb[3] + 1.0), pad=0.3) and                                     not self.free((tb[0] - bw + tw, tb[1] - 1.0, tb[0], tb[3] + 1.0), pad=0.3):
+                                continue
+                        if self._text_clear_of_view(v, t.bbox(), rings_s):
+                            choice = (r * rf, t)
+                            break
+                    if choice:
                         break
                 if choice:
                     break

@@ -125,6 +125,10 @@ def _from_min_face(b: Builder, c, names: list[str]) -> Ann | None:
                        and d.kind == "plane" and d.origin is not None and d.direction is not None), None)
             if dm is None:
                 return None
+            fset = set(c.feature_ids or ())
+            if any(o.kind in ("ordinate", "linear") and abs(v.nominal - c.nominal) < TOL and set(v.feature_ids) & fset
+                   for o in b.anns for v in o.values()):
+                return None  # an ordinate from that datum already carries it
     if not m or not c.feature_ids:
         return None
     k_w = "XYZ".index(m.group(1).upper())
