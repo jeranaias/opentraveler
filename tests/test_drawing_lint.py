@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from drawing_lint_svg import Sheet
-from mfgr.drawing_lint import lint, read_svg, verdict
+from mfgr.drawing_lint import lint, lint_text, read_svg, score, verdict
 from mfgr.drawing_lint.__main__ import main as cli_main
 from mfgr.drawing_lint.rules import numbers
 
@@ -1024,3 +1024,28 @@ def test_one_plain_dimension_for_two_features_is_critical(tmp_path):
     assert go(weld, wd)
     one_side = [dict(d, text="5 +1/0 ◣ 38 FILLET WELD SYMBOL, ARROW SIDE") for d in wd[:2]]
     assert go(weld[:2], one_side)  # two joints on a one-sided symbol with no 2X
+
+
+SAMPLES = Path(__file__).parent.parent / "docs" / "samples"
+
+
+@pytest.mark.parametrize("svg", sorted(SAMPLES.glob("drawing_hero_*.svg")), ids=lambda p: p.stem)
+def test_lint_text_matches_lint_on_published_samples(svg):
+    summary = svg.with_suffix(".summary.json")
+    plan = summary if summary.exists() else None
+    key = lambda found: [(v.rule, v.severity.value, v.message) for v in found]  # noqa: E731
+    from_file = lint(str(svg), plan=plan)
+    from_text = lint_text(svg.read_text(encoding="utf-8"), plan=plan)
+    assert key(from_text) == key(from_file)
+    assert score(from_text) == score(from_file)
+
+
+def test_score_weights_and_pass_bound(tmp_path):
+    from mfgr.drawing_lint import MAX_MINOR, Severity, Violation
+    found = [Violation("X", Severity.critical, "c"), Violation("Y", Severity.major, "m"),
+             Violation("Z", Severity.minor, "n"), Violation("Z", Severity.minor, "n")]
+    assert score(found) == 1102 and score([]) == 0
+    ok, _ = verdict(found[2:])
+    assert ok and score(found[2:]) <= MAX_MINOR
+    with pytest.raises(ValueError):
+        lint_text(str(tmp_path / "sheet.svg"))
