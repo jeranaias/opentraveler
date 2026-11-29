@@ -1,6 +1,6 @@
 # Drawing review, round 16 (integ-1)
 
-Drawing head f907ab1 on drawing/integ1, rebased on integ-1 a1721cd (new plan wording). Rendered on jeranaias
+Drawing head f907ab1 on drawing/integ1, rebased on integ-1 a1721cd (new plan wording). Rendered on the test machine
 with the head's own linter, then re-linted with my rules from this round. Full-size visual review against ASME Y14.5-2018 / Y14.100.
 
 ## Verdicts (critical/major/minor)

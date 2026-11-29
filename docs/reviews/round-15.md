@@ -1,6 +1,6 @@
 # Drawing review, round 15 (integ-1)
 
-Drawing head 99c3722 on drawing/integ1, based on integ-1 b48daec. Rendered on jeranaias with the head's own
+Drawing head 99c3722 on drawing/integ1, based on integ-1 b48daec. Rendered on the test machine with the head's own
 linter, which is mine plus a stricter LAY-02 (0.25 mm clear gap around balloons). Full-size visual review
 against ASME Y14.5-2018 / Y14.100.
 

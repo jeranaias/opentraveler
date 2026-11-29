@@ -1,7 +1,7 @@
 # Drawing review, round 17 (integ-1)
 
 Drawing heads 3b14994 (pump hub and heatsink) and f5e2dc3 (robot). f5e2dc3 changes only the pictorial
-size; the pump hub and heatsink SVGs are byte-identical across the two heads. Rendered on jeranaias with my
+size; the pump hub and heatsink SVGs are byte-identical across the two heads. Rendered on the test machine with my
 linter, which now includes the INS-07 change below. Full-size visual review against ASME Y14.5-2018 / Y14.100.
 
 ## Verdicts (critical/major/minor)
