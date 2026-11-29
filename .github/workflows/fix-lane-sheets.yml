@@ -18,7 +18,7 @@ jobs:
       matrix:
         part: [robot_elbow_bracket, gearbox_housing, quad_motor_mount, spindle_shaft, sheet_enclosure,
                heatsink_block, pump_hub, welded_bracket]
-        v2: ["", "ordtext,pcdsq,gbx45,quadfix,weldhatch"]
+        v2: ["v1", "weldcount,weldsec,quadfix"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
