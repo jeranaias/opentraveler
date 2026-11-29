@@ -11,6 +11,7 @@ from .annotate import Ann
 from .sheet import (CENTER, DIMS, HIDDEN, TEXT, VISIBLE, Circle, Line, Poly, Rect, Sheet, Text, arrowhead,  # noqa
                     rect_inflate, rects_overlap, seg_hits_rect, text_width)
 from .views import View
+from .flags import v2
 from .fmt import num
 
 TS = 3.5  # dimension text size (mm)
@@ -702,6 +703,8 @@ class Layout:
     def ordinate_side(self, v: View, side: str, anns: list[Ann]) -> float:
         if not anns:
             return 0.0
+        if side in ("top", "bottom") and v2("ordtext"):
+            return self._x_ordinates_unidirectional(v, side, anns)
         rect = v.sheet_rect()
         horiz = side in ("top", "bottom")  # x-ordinates (values along x)
         sign = 1 if side in ("top", "right") else -1
@@ -763,6 +766,86 @@ class Layout:
             else:
                 self.balloons_for(a, t.bbox(), prefer=[out])
         return j3 + 1.0 + maxw + (col_h if horiz else bw_max)
+
+    @staticmethod
+    def _spread(xs: list[float], near: list[float], far: list[float] | None = None) -> list[float]:
+        """Positions as close to xs as the spacing allows, keeping their order:
+        p[k] >= p[k-1] + near[k] and, when given, p[k] >= p[k-2] + far[k]."""
+        place = list(xs)
+
+        def push():
+            for k in range(1, len(place)):
+                place[k] = max(place[k], place[k - 1] + near[k])
+                if far is not None and k >= 2:
+                    place[k] = max(place[k], place[k - 2] + far[k])
+
+        for _ in range(3):
+            push()
+            shift = sum(x - p for x, p in zip(xs, place)) / len(place)
+            place = [p + shift for p in place]
+            push()
+        return place
+
+    def _x_ordinates_unidirectional(self, v: View, side: str, anns: list[Ann]) -> float:
+        """X ordinates above or below a view with their values set horizontal
+        (ASME unidirectional text). Each value is centred on the end of its
+        extension line. When the values are too wide to sit side by side near
+        their features, alternate values move out to a second tier, and that
+        tier's extension lines pass between the first tier's values."""
+        rect = v.sheet_rect()
+        sign = 1 if side == "top" else -1
+        edge = rect[3] if side == "top" else rect[1]
+        items = []
+        for a in anns:
+            sx, sy = v.s(*a.p1)
+            txt = a.text_lines()[0]
+            w = text_width(txt, TS) + (1.4 if a.basic else 0.0)
+            half = max(w, self._group_w(a)) / 2
+            items.append(dict(a=a, sx=sx, sy=sy, x=sx, txt=txt, w=w, half=half, col_h=self._column_h(a)))
+        items.sort(key=lambda i: i["x"])
+        xs = [i["x"] for i in items]
+        hs = [i["half"] for i in items]
+        n = len(items)
+        CLEAR = 1.2  # between two values, or a value and a passing extension line
+        near1 = [0.0] + [hs[k - 1] + hs[k] + CLEAR for k in range(1, n)]
+        one = self._spread(xs, near1)
+        d1 = max(abs(p - x) for p, x in zip(one, xs))
+        tiers = [0] * n
+        place = one
+        if n > 1 and d1 > 5.0:
+            near2 = [0.0] + [(hs[k - 1] if k % 2 else hs[k]) + CLEAR for k in range(1, n)]
+            far2 = [0.0, 0.0] + [hs[k - 2] + hs[k] + CLEAR for k in range(2, n)]
+            two = self._spread(xs, near2, far2)
+            if max(abs(p - x) for p, x in zip(two, xs)) < d1 - 1.0:
+                place, tiers = two, [k % 2 for k in range(n)]
+        disp = max(abs(p - x) for p, x in zip(place, xs))
+        ja = 3.0
+        jb = ja + max(4.0, min(12.0, disp))  # the jog stays at 45 degrees or steeper
+        jc = jb + 2.0
+        col0 = max([i["col_h"] for i, t in zip(items, tiers) if t == 0] + [0.0])
+        tier_end = [jc + 1.0 + TS + col0]
+        jc1 = tier_end[0] + 1.0
+        col1 = max([i["col_h"] for i, t in zip(items, tiers) if t == 1] + [0.0])
+        if 1 in tiers:
+            tier_end.append(jc1 + 1.0 + TS + col1)
+        for it, p, tier in zip(items, place, tiers):
+            a: Ann = it["a"]
+            own = a.id
+            fx, fy = it["sx"], it["sy"]
+            y0 = fy + sign * (a.r1 * v.scale + EXT_GAP)
+            ya, yb = edge + sign * ja, edge + sign * jb
+            yc = edge + sign * (jc1 if tier else jc)
+            if (ya - y0) * sign > 0:
+                self.line(fx, y0, fx, ya, own)
+            self.line(fx, ya, p, yb, own)
+            self.line(p, yb, p, yc, own)
+            t = Text(p, yc + sign * (1.0 + TS / 2), it["txt"], TS, layer=DIMS, anchor="middle", owner=own)
+            self.text(t)
+            self.basic_box(a, t)
+            self.placed.setdefault(a.id, Placed(a)).texts.append(t)
+            if a.char_ids:
+                self.balloon_column(a, t.bbox(), sign)
+        return max(tier_end)
 
     # ---------- balloons ----------
     def balloon_candidates(self, box: Rect, n, direction) -> Rect:
