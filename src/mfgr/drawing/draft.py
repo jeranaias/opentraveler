@@ -84,9 +84,12 @@ def _extra_views(shape, geo: PartGeometry, views: dict[str, View], orient, names
 
 def _hide_back_blind(views: dict[str, View], geo: PartGeometry) -> None:
     """A blind hole seen from behind its bottom is under material: its edges are left
-    out of that view whatever the HLR made of them (it can leave arcs of a tapped hole under a slot floor
-    visible). A feature's axis points out of its opening, so the hole faces away from a
-    view whose direction is against it."""
+    out of that view whatever the HLR made of them (it can leave arcs of a tapped hole
+    under a slot floor visible). The hole enters at its location, on the face it is
+    drilled from; a view looking at the far side of the part sees its bottom only."""
+    bb = geo.bbox
+    corners = np.array([[x, y, z] for x in (bb.min.x, bb.max.x) for y in (bb.min.y, bb.max.y)
+                        for z in (bb.min.z, bb.max.z)])
     for ft in geo.features:
         if ft.kind not in HOLE_KINDS or ft.axis is None or ft.location is None:
             continue
@@ -97,12 +100,18 @@ def _hide_back_blind(views: dict[str, View], geo: PartGeometry) -> None:
         if n < 1e-9:
             continue
         ax = ax / n
+        loc = _vec(ft.location)
         radii = [r / 2 for r in (P(ft.params, "diameter"), P(ft.params, "cbore_diameter"),
                                  P(ft.params, "thread_diameter"), P(ft.params, "tap_drill_for_M")) if r]
         for v in views.values():
-            if float(ax @ v.zdir) > -0.999:
+            z = np.asarray(v.zdir, dtype=float)
+            if abs(abs(float(ax @ z)) - 1.0) > 1e-3:
                 continue
-            cx, cy = v.project(_vec(ft.location))
+            lo, hi = float((corners @ z).min()), float((corners @ z).max())
+            at = float(loc @ z)
+            if not (at - lo < 0.25 * (hi - lo)):
+                continue  # entered from the side facing this view (or from inside)
+            cx, cy = v.project(loc)
 
             def on_hole(pl, cx=cx, cy=cy):
                 ds = [math.hypot(p[0] - cx, p[1] - cy) for p in pl]
