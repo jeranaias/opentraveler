@@ -83,8 +83,8 @@ def _extra_views(shape, geo: PartGeometry, views: dict[str, View], orient, names
 
 
 def _hide_back_blind(views: dict[str, View], geo: PartGeometry) -> None:
-    """A blind hole seen from behind its bottom is under material: its edges are hidden
-    whatever the HLR made of them (it can leave arcs of a tapped hole under a slot floor
+    """A blind hole seen from behind its bottom is under material: its edges are left
+    out of that view whatever the HLR made of them (it can leave arcs of a tapped hole under a slot floor
     visible). A feature's axis points out of its opening, so the hole faces away from a
     view whose direction is against it."""
     for ft in geo.features:
@@ -108,12 +108,10 @@ def _hide_back_blind(views: dict[str, View], geo: PartGeometry) -> None:
                 ds = [math.hypot(p[0] - cx, p[1] - cy) for p in pl]
                 return any(all(abs(d - r) < 0.05 for d in ds) for r in radii)
 
-            moved = [pl for pl in v.visible if on_hole(pl)]
-            if not moved:
-                continue
-            v.visible = [pl for pl in v.visible if not any(pl is m for m in moved)]
-            if v.name != "iso":
-                v.hidden.extend(moved)
+            # omitted, not dashed: a small hidden circle prints as a row of "C" marks, and
+            # the view that faces the opening shows the hole
+            v.visible = [pl for pl in v.visible if not on_hole(pl)]
+            v.hidden = [pl for pl in v.hidden if not on_hole(pl)]
             for c in v.circles:
                 if c.visible and math.hypot(c.cx - cx, c.cy - cy) < 0.05 and any(abs(c.r - r) < 0.05 for r in radii):
                     c.visible = False
