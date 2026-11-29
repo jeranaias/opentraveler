@@ -1316,6 +1316,16 @@ def _face_ref(geo: PartGeometry, drf: _DRF | None, i: int, x: float) -> tuple[fl
     return None
 
 
+def _min_end(geo: PartGeometry, i: int) -> str:
+    """The part's min end along model axis i in a shop's words: its face ("left end
+    face"), or the boss tip when geometry found no flat face there, only the tangent line
+    of an outside boss (tip_min*: a round end has no face to measure from)."""
+    prof = next((f for f in geo.features if f.kind == K.outer_profile), None)
+    if prof is not None and not geo.is_rotational and prof.params.get(f"tip_min{'xyz'[i]}"):
+        return f"boss tip at {'XYZ'[i]} min"
+    return _MIN_FACE["XYZ"[i]]
+
+
 def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | None, why: str | None = None) -> list[_Draft]:
     """Locations as plus/minus dimensions from the part's faces when no final DRF exists
     (a draft frame is never printed as the print's): a pattern once (its PCD or pitches
@@ -1359,7 +1369,7 @@ def _pm_locations(fs: list[Feature], geo: PartGeometry, name: str, drf: _DRF | N
                                        "direction": "xyz"[i]}))
             return
         v = _snap(p[i] - lo[i])
-        out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} from the {_MIN_FACE[ax[i]]}", round(v, 4),
+        out.append(_Draft(f, "position", f"{what} position {ax[i]} {v:.2f} from the {_min_end(geo, i)}", round(v, 4),
                           feature_ids=ids, match_kind="location", reasons=[reason],
                           measure={"quantity": "location", "what": "offset", "from_face": "-" + "xyz"[i],
                                    "direction": "xyz"[i]}))
@@ -2522,6 +2532,8 @@ def engineer_label(c: Characteristic, datums: list[Datum], geo: PartGeometry) ->
                lambda m: f"position {float(m.group(1)):g} {m.group(2)} datum {m.group(3)}", d)
     d = re.sub(r"\bposition [XYZ] (-?[\d.]+) from the (left end face|front face|bottom face)",
                lambda m: f"position {float(m.group(1)):g} from the {m.group(2)}", d)
+    d = re.sub(r"\bposition ([XYZ]) (-?[\d.]+) from the boss tip at \1 min",
+               lambda m: f"position {float(m.group(2)):g} from the boss tip ({_MIN_FACE[m.group(1)].split()[0]} end)", d)
     d = re.sub(r"\bpitch ([XYZ]) ([\d.]+)", lambda m: f"pitch {float(m.group(2)):g} ({_DIRECTION[m.group(1)]})", d)
     d = re.sub(r"\bdeg from the [XYZ] axis\b", "deg from the horizontal centre line", d)
     d = d.replace("first of field", "pattern, first hole").replace("field centre", "pattern centre")

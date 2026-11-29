@@ -862,6 +862,7 @@ def find_outer_profile(ctx: Ctx) -> None:
     params = {"length": _r(a), "width": _r(b), "height": _r(float(np.dot(s, ax))), "perimeter": _r(perim)}
     params["clamp_flats"] = 1.0 if _clamp_flats(ctx, ids, ax) else 0.0
     params.update(_body_flats(ctx, ids, ax))
+    params.update(_round_ends(ctx, ax))
     center = 0.5 * (ctx.bb_min + ctx.bb_max)
     ctx.add(RawFeature(FeatureKind.outer_profile, ids, params, ax.copy(), center))
 
@@ -893,6 +894,32 @@ def _body_flats(ctx: Ctx, ids: list[int], ax: np.ndarray) -> dict[str, float]:
     for key, (pos, area) in best.items():
         out[f"flat_{key}"] = _r(pos)
         out[f"flat_{key}_area"] = _r(area)
+    return out
+
+
+TIP_TOL = 1e-2  # mm: the envelope extreme against a boss's tangent line
+
+
+def _round_ends(ctx: Ctx, ax: np.ndarray) -> dict[str, float]:
+    """An in-plane envelope extreme with no flat face on it, only the tangent line of an
+    outside boss (a round end): tip_minx = the boss radius. Locations from that end are
+    measured from the boss tip, not from an end face."""
+    out: dict[str, float] = {}
+    for k in range(3):
+        if abs(ax[k]) > 0.5:
+            continue
+        for side, ext in (("min", float(ctx.bb_min[k])), ("max", float(ctx.bb_max[k]))):
+            sgn = -1.0 if side == "min" else 1.0
+            flat = any(F.stype == "plane" and sgn * float(unit(F.normal)[k]) > 1 - 1e-6
+                       and abs(float(F.point[k]) - ext) < TIP_TOL for F in ctx.recs)
+            if flat:
+                continue
+            tips = [F.radius for F in ctx.recs
+                    if F.stype == "cylinder" and not F.concave and F.axis is not None
+                    and parallel(np.array(F.axis.d), ax, 1e-3)
+                    and abs(float(F.axis.p0[k]) + sgn * F.radius - ext) < TIP_TOL]
+            if tips:
+                out[f"tip_{side}{'xyz'[k]}"] = _r(max(tips))
     return out
 
 
