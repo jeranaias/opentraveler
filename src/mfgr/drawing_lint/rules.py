@@ -788,6 +788,26 @@ def rule_con03_centremarks(ctx: Ctx) -> list[Violation]:
     return out
 
 
+def _axis_of_other_feature(s: Seg, geo_segs: list[Seg]) -> bool:
+    """The centre line is the axis of an outline feature: at least two outline segments cross
+    it square, and it overruns the outermost two by the same amount (a hidden cross bore's
+    axis). Such a line can pass through a hole's centre without being that hole's mark."""
+    L = s.length
+    ux, uy = (s.x2 - s.x1) / L, (s.y2 - s.y1) / L
+    ts = []
+    for g in geo_segs:
+        gl = g.length
+        if gl < 1e-9 or abs((g.x2 - g.x1) * ux + (g.y2 - g.y1) * uy) / gl > 0.1:
+            continue
+        p = seg_intersect(s, g)
+        if p is not None:
+            ts.append((p[0] - s.x1) * ux + (p[1] - s.y1) * uy)
+    if len(ts) < 2:
+        return False
+    a, b = min(ts), max(ts)
+    return b - a > 0.5 and abs(a - (L - b)) <= 0.3
+
+
 def rule_con04_overrun(ctx: Ctx) -> list[Violation]:
     sm = ctx.sheet
     cfg = ctx.cfg
@@ -800,11 +820,13 @@ def rule_con04_overrun(ctx: Ctx) -> list[Violation]:
         L = s.length
         ux, uy = (s.x2 - s.x1) / L, (s.y2 - s.y1) / L
         # centre mark of a circle: measure overrun past that circle
-        # (a centre mark is centred on its circle: a feature's axis that only passes through
-        # another hole's centre, as a hidden bore's axis through a dowel hole, is not one)
+        own = [c for c in geo_circ if point_seg_dist(c.cx, c.cy, s) < 0.15 and L <= 2 * c.r + 4 * cfg.overrun_max]
+        # a line centred on another feature's outline and off this hole's centre is that
+        # feature's axis passing through, not this hole's mark; a lopsided or short mark
+        # with nothing else to be centred on stays this hole's and is still measured
         mx, my = (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2
-        own = [c for c in geo_circ if point_seg_dist(c.cx, c.cy, s) < 0.15 and L <= 2 * c.r + 4 * cfg.overrun_max
-               and math.hypot(mx - c.cx, my - c.cy) <= max(0.5, 0.2 * L)]
+        if own and _axis_of_other_feature(s, geo_segs):
+            own = [c for c in own if math.hypot(mx - c.cx, my - c.cy) <= 0.5]
         if own:
             c = max(own, key=lambda c: c.r)
             for ex, ey in ((s.x1, s.y1), (s.x2, s.y2)):
