@@ -18,6 +18,12 @@ nothing here drafts or lints.
     python scripts/scoreboard.py golden <artifacts dir> [--dir tests/golden/drawing]
         Copies each part's golden.json to tests/golden/drawing/<part>.json.
 
+    python scripts/scoreboard.py publish <part> <run-id> --round N [--source docs/reviews/round-N.md]
+        After the checker passes a sheet: downloads the run's drawing-<part> artifact (gh), copies
+        its SVG and PNG to docs/samples/checked/ and its golden IR to tests/golden/drawing/, and
+        lists the part as passed in docs/status/drawings.json with the round, source and run.
+        Refuses a sheet that does not pass the linter. Commit the result in a PR.
+
     python scripts/scoreboard.py pixdiff <new.png> <old.png> <diff.png>
         Information only: writes a diff image (changed pixels in red over the new sheet, faded)
         and prints the changed fraction.
@@ -222,6 +228,79 @@ def golden(root: Path, dest: Path) -> int:
     return 0
 
 
+HERO_ORDER = ["robot_elbow_bracket", "gearbox_housing", "quad_motor_mount", "spindle_shaft", "sheet_enclosure",
+              "heatsink_block", "pump_hub", "welded_bracket"]
+
+
+def publish(part: str, run_id: str, rnd: int, source: str, from_dir: Path | None, status: Path) -> int:
+    """Publish a checked sheet from a drawing-matrix run: its SVG and PNG to docs/samples/checked/,
+    its golden IR to tests/golden/drawing/, and the part onto docs/status/drawings.json's passed
+    list with the review round and source. Refuses a sheet whose lint does not pass; the visual
+    pass is the checker's review (the round and source name it). Nothing is committed."""
+    import subprocess
+    import tempfile
+
+    if part not in HERO_ORDER:
+        print(f"unknown part {part}", file=sys.stderr)
+        return 2
+    tmp = None
+    if from_dir is None:
+        tmp = tempfile.mkdtemp(prefix=f"publish-{part}-")
+        subprocess.run(["gh", "run", "download", str(run_id), "-n", f"drawing-{part}", "-D", tmp], check=True)
+        from_dir = Path(tmp)
+    try:
+        d = next((p.parent for p in from_dir.rglob("lint.json") if p.parent.name == part), None)
+        if d is None:
+            print(f"no {part}/lint.json in {from_dir}", file=sys.stderr)
+            return 2
+        summ = _read(d.parent / "summary.json")
+        lint = _read(d / "lint.json") or {}
+        counts = lint.get("counts") or {}
+        if not passes(counts):
+            print(f"{part} does not pass the linter ({counts}); not published", file=sys.stderr)
+            return 1
+        svg = next(iter(sorted(d.glob("*.svg"))), None)
+        png, gold = d / "sheet.png", d / "golden.json"
+        missing = [str(p) for p in (svg, png, gold) if p is None or not p.is_file()]
+        if missing:
+            print(f"missing in the artifact: {missing}", file=sys.stderr)
+            return 2
+        checked = ROOT / "docs" / "samples" / "checked"
+        checked.mkdir(parents=True, exist_ok=True)
+        svg_rel = f"docs/samples/checked/drawing_hero_{part}.svg"
+        shutil.copyfile(svg, ROOT / svg_rel)
+        shutil.copyfile(png, checked / f"drawing_hero_{part}.png")
+        GOLDEN.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(gold, GOLDEN / f"{part}.json")
+
+        st = _read(status) or {}
+        pn = ((summ or {}).get(part) or {}).get("part") or next(
+            (s.get("part_number") for s in st.get("sheets", []) if s.get("sheet") == part), None)
+        entry = {"sheet": part, "part_number": pn, "svg": svg_rel, "round": rnd, "source": source,
+                 "ci_run": str(run_id)}
+        passed = list(st.get("passed", []))
+        at = next((i for i, p in enumerate(passed) if p.get("sheet") == part), None)
+        if at is None:
+            passed.append(entry)
+        else:  # a re-publish keeps the sheet's place in the list
+            passed[at] = entry
+        st["passed"] = passed
+        for s in st.get("sheets", []):
+            if s.get("sheet") == part:
+                s["verdict"], s["status"] = "pass", f"passed checker review, round {rnd}"
+        n, total = len(st["passed"]), len(st.get("sheets", [])) or len(HERO_ORDER)
+        st["status"] = (f"{n} of {total} sheets pass the drawing checker; the rest are in progress" if n < total
+                        else f"all {total} sheets pass the drawing checker")
+        status.write_text(json.dumps(st, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"published {part} ({pn}) from run {run_id}: {svg_rel}, docs/samples/checked/drawing_hero_{part}.png, "
+              f"tests/golden/drawing/{part}.json; {status.relative_to(ROOT)} now lists {n} passed. "
+              "Review the diff and commit.")
+        return 0
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 def pixdiff(new: Path, old: Path, out: Path) -> int:
     """Information only: never fails the job."""
     from PIL import Image, ImageChops
@@ -260,6 +339,13 @@ def main() -> int:
     a3 = sub.add_parser("golden")
     a3.add_argument("root")
     a3.add_argument("--dir", default=str(GOLDEN))
+    a5 = sub.add_parser("publish", help="publish a checked sheet from a drawing-matrix run")
+    a5.add_argument("part")
+    a5.add_argument("run_id")
+    a5.add_argument("--round", type=int, required=True, help="the checker review round that passed it")
+    a5.add_argument("--source", default="", help="the review file (default docs/reviews/round-<round>.md)")
+    a5.add_argument("--from-dir", default="", help="an already downloaded artifact instead of gh run download")
+    a5.add_argument("--status", default=str(ROOT / "docs" / "status" / "drawings.json"))
     a4 = sub.add_parser("pixdiff")
     a4.add_argument("new")
     a4.add_argument("old")
@@ -271,6 +357,9 @@ def main() -> int:
         return write(Path(a.root), Path(a.out), a.source)
     if a.cmd == "golden":
         return golden(Path(a.root), Path(a.dir))
+    if a.cmd == "publish":
+        return publish(a.part, a.run_id, a.round, a.source or f"docs/reviews/round-{a.round}.md",
+                       Path(a.from_dir) if a.from_dir else None, Path(a.status))
     return pixdiff(Path(a.new), Path(a.old), Path(a.out))
 
 
