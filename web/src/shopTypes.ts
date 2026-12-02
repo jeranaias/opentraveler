@@ -76,6 +76,12 @@ export interface DraftingProfile {
 
 export interface ShopConfig {
   name: string;
+  /** shop-declared work-center kinds and process families (see mfgr.families) */
+  work_center_kinds?: unknown[];
+  process_families?: unknown[];
+  receiving_checks?: string[] | null;
+  receiving_mass_tol_pct?: number;
+  title_block?: Record<string, unknown> | null;
   work_centers: WorkCenter[];
   materials: Material[];
   rules: string[];
@@ -116,6 +122,8 @@ export interface Problem { section: string; row: string | null; field: string | 
 
 export interface ShopMeta {
   kinds: string[];
+  /** the process families the shop can route (built-in and declared) */
+  families?: { id: string; name: string; machined?: boolean }[];
   stock_forms: StockKind[];
   cutting_classes: { code: string; group: string }[];
   cost_bases: CostBasis[];

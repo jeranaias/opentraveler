@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Characteristic, CharacteristicPatch, Draft, OperationPatch } from "../types";
 import { balloonOf, charName, type Card } from "../resolve";
-import { mergesFor, pendingMerges, reasonOk } from "../flags";
+import { answerPlaceholder, isShopQuestion, mergesFor, pendingMerges, reasonOk, type AnswerField } from "../flags";
 import { ShopFixLink } from "../components/ShopFixLink";
 import { MergePanel } from "../components/Review";
 import { KIND_LABEL } from "../setups";
@@ -235,11 +235,16 @@ function DecisionCard(props: {
       const qty = card.field === "quantity";
       const ok = answer.trim() !== "" && (!qty || /^[1-9]\d*$/.test(answer.trim()));
       const save = () => ok && go(() => actions.answer(card.field ?? "material", qty ? Number(answer.trim()) : answer.trim()));
+      if (isShopQuestion(card.detail[0] ?? card.title)) {
+        // a work center to add: the Shop page answers it, a text box cannot
+        controls = <div className="dc-row">{shop ?? <span className="faint">Add the work center on the Shop page, then re-draft.</span>}</div>;
+        break;
+      }
       controls = (
         <div className="dc-row">
           <label className="dc-num">
             <input value={answer} autoComplete="off" inputMode={qty ? "numeric" : undefined} style={{ width: qty ? 90 : 220 }}
-              placeholder={qty ? "e.g. 25" : "e.g. AL6061-T6"} aria-label={card.title} onChange={(e) => setAnswer(e.target.value)}
+              placeholder={qty ? "e.g. 25" : answerPlaceholder(card.detail[0] ?? card.title, (card.field ?? "material") as AnswerField, draft.routing.family)} aria-label={card.title} onChange={(e) => setAnswer(e.target.value)}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); void save(); } }} />
             {qty && <span className="dc-unit">pcs</span>}
           </label>

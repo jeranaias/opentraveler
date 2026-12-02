@@ -60,11 +60,15 @@ function PartCard(props: { r: DraftSummary; i: number }) {
         <div className="pc-title">
           <span className="pn num">{r.part_number}</span>
           {r.revision && <span className="rev">rev {r.revision}</span>}
+          {r.make_buy === "buy" && <span className="rev bought-chip" title="Bought item: receiving inspection only">Bought</span>}
           <span className="spacer" />
           <span className="faint ago" title={fmtTime(r.updated_at)}>{fmtAgo(r.updated_at)}</span>
         </div>
         <div className="pc-desc">{r.description || <span className="faint">No description</span>}</div>
         {r.material && <div className="pc-mat" title={r.material}>{r.material}</div>}
+        {r.pending?.state === "failed" && r.pending.filename && r.pending.filename !== r.part_number && (
+          <div className="pc-mat faint" title={r.pending.error ?? ""}>{r.pending.filename}</div>
+        )}
         <div className="pc-stats">
           {c && <span className="cyc" title="Labor minutes per part: setup spread over the lot, plus run"><b className="num">{c.v}</b><i>{c.l}</i></span>}
           <span className="spacer" />
@@ -98,6 +102,7 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("updated");
   const [q, setQ] = useState("");
+  const [project, setProject] = useState("");
   const [pageDrag, setPageDrag] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -112,14 +117,16 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
     if (!rows) return null;
     const t = q.trim().toLowerCase();
     const f = FILTERS.find((x) => x.id === filter)!;
-    const list = rows.filter((r) => f.test(r) && (!t || [r.part_number, r.description, r.material ?? ""].some((s) => s.toLowerCase().includes(t))));
+    const list = rows.filter((r) => f.test(r) && (!project || (r.project ?? "") === project)
+      && (!t || [r.part_number, r.description, r.material ?? "", r.project ?? ""].some((s) => s.toLowerCase().includes(t))));
     const by: Record<Sort, (a: DraftSummary, b: DraftSummary) => number> = {
       updated: (a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""),
       part: (a, b) => a.part_number.localeCompare(b.part_number),
       flags: (a, b) => (b.decisions ?? b.flags ?? -1) - (a.decisions ?? a.flags ?? -1),
     };
     return list.sort(by[sort]);
-  }, [rows, filter, sort, q]);
+  }, [rows, filter, sort, q, project]);
+  const projects = useMemo(() => [...new Set((rows ?? []).map((r) => r.project).filter((x): x is string => !!x))].sort(), [rows]);
 
   const counts = useMemo(() => {
     const r = rows ?? [];
@@ -204,6 +211,12 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
             }} />
           <kbd>/</kbd>
         </div>
+        {projects.length > 0 && (
+          <select className="select" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Filter by project">
+            <option value="">All projects</option>
+            {projects.map((x) => <option key={x} value={x}>{x}</option>)}
+          </select>
+        )}
         <select className="select" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
           <option value="updated">Recently updated</option>
           <option value="part">Part number</option>

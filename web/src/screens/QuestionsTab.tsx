@@ -1,17 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { manualOpQuestion, openDecisions } from "../decide";
 import type { Draft } from "../types";
-import { ANSWER_FIELDS, questionField, type AnswerField } from "../flags";
+import { ANSWER_FIELDS, answerPlaceholder, isShopQuestion, questionField, type AnswerField } from "../flags";
 import { ShopFixLink } from "../components/ShopFixLink";
 import { questionFix, shopFindings } from "../shopTypes";
-
-const PLACEHOLDER: Record<AnswerField, string> = {
-  material: "Material as the shop names it, e.g. AL6061-T6",
-  quantity: "Lot size, pcs",
-  finish: "Finish as routed, e.g. Clear anodize",
-  description: "Part description",
-  revision: "Revision letter",
-};
 
 type OnAnswer = (field: AnswerField, value: string | number) => Promise<unknown>;
 
@@ -41,6 +33,9 @@ function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean; draft
         <p className="q-effect">Closes only when the routing has an operation for '{manualOpQuestion(props.q)}', or the finish no longer asks for it. Approval is blocked until then.</p>
       )}
       {fix && <p style={{ margin: "0 0 8px" }}><ShopFixLink fix={fix} draftId={props.draft.id} partLabel={props.draft.part.part_number} /></p>}
+      {isShopQuestion(props.q) ? (
+        <p className="faint" style={{ margin: "6px 0 0", fontSize: 12 }}>Answered on the Shop page: add the work center, then re-draft this part.</p>
+      ) : (<>
       <form onSubmit={async (e) => {
         e.preventDefault();
         if (!valid) return;
@@ -52,11 +47,12 @@ function Question(props: { q: string; onAnswer: OnAnswer; locked: boolean; draft
           {ANSWER_FIELDS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
         </select>
         <input ref={input} value={v} onChange={(e) => setV(e.target.value)} disabled={busy || props.locked}
-          placeholder={PLACEHOLDER[field]} inputMode={isQty ? "numeric" : undefined}
+          placeholder={answerPlaceholder(props.q, field, props.draft.routing.family)} inputMode={isQty ? "numeric" : undefined}
           onKeyDown={(e) => { if (e.key === "Escape") (e.target as HTMLInputElement).blur(); e.stopPropagation(); }} />
         <button className="btn primary" disabled={busy || !valid || props.locked}>{busy ? "Re-drafting…" : "Save"}</button>
       </form>
       <p className="faint" style={{ margin: "6px 0 0", fontSize: 12 }}>Saving re-drafts routing, inspection plan and drawing with the new value.</p>
+      </>)}
     </div>
   );
 }

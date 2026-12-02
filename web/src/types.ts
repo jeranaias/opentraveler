@@ -53,6 +53,20 @@ export interface PartInput {
   notes?: string[];
   /** the shop's own drawing PDF, released in place of the generated sheet (null: the generated one) */
   drawing_pdf?: string | null;
+  /** "buy": a bought item, no routing or drawing, only a receiving inspection */
+  make_buy?: "make" | "buy";
+  supplier?: string | null;
+  mpn?: string | null;
+  mass_kg?: number | null;
+  receiving_checks?: string[];
+  /** declared process family (machined, routed_panel, printed, moulded_shell, wound_tube, ...) */
+  process_family?: string | null;
+  dxf_controlled?: boolean;
+  dxf_file?: string | null;
+  shell_thickness_mm?: number | null;
+  project?: string | null;
+  customer?: string | null;
+  variant?: string | null;
 }
 
 export interface Requirement {
@@ -89,6 +103,8 @@ export interface Operation {
 export interface Routing {
   part_number: string;
   revision: string;
+  /** the process family it was routed as; "buy" for a bought item; null = machined */
+  family?: string | null;
   operations: Operation[];
   questions: string[];
   /** draft-level decisions confirmed once (no shop history behind the times) */
@@ -105,7 +121,7 @@ export interface Characteristic {
   nominal: number;
   plus: number;
   minus: number;
-  unit: "mm" | "deg";
+  unit: "mm" | "deg" | "kg" | "ea";
   gauge: string;
   sampling: SamplingRule;
   operation_seq?: number | null;
@@ -120,6 +136,8 @@ export interface Characteristic {
 export interface InspectionPlan {
   part_number: string;
   revision: string;
+  /** "receiving": a bought item's receiving inspection */
+  kind?: "first_article" | "receiving" | null;
   characteristics: Characteristic[];
   /** draft-level decisions confirmed once (general tolerance block, +/- locations, sampling) */
   confirmations?: string[];
@@ -141,6 +159,8 @@ export interface Drawing {
   dxf_path: string;
   checks: Record<string, boolean>;
   confidence: Confidence;
+  /** false: no drawing is needed (a bought item) */
+  required?: boolean;
 }
 
 export type DraftStatus = "drafted" | "in_review" | "approved" | "releasing" | "released" | "failed";
@@ -295,7 +315,10 @@ export interface DraftSummary {
   drawing_checks_failed?: number | null;
   updated_at: string | null;
   /** set for an upload that is still being drafted (or failed drafting) */
-  pending: { state: string; error: string | null } | null;
+  pending: { state: string; error: string | null; filename?: string | null } | null;
+  project?: string | null;
+  make_buy?: "make" | "buy" | null;
+  family?: string | null;
   /** Optional facts, filled when the list endpoint returns full drafts. */
   material?: string | null;
   quantity?: number | null;

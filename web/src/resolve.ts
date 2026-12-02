@@ -4,8 +4,8 @@
 import type { Characteristic, Draft, Operation } from "./types";
 import { draftNotes } from "./decide";
 import { drawingGate, drawingNotReady, isGeneralConfirmation, missingOperations, openDecisions } from "./decide";
-import { flagFixes, type ShopFix } from "./shopTypes";
-import { mergesFor, openConfirmations } from "./flags";
+import { flagFixes, questionFix, type ShopFix } from "./shopTypes";
+import { isShopQuestion, mergesFor, openConfirmations } from "./flags";
 import { fmtTol } from "./format";
 
 export type CardKind =
@@ -294,13 +294,16 @@ export function decisionCards(d: Draft): Card[] {
   const dec = openDecisions(d);
   for (const q of dec.questions) {
     const text = q.text;
-    const lot = /lot quantity|lot size|quantity/i.test(text);
-    const mat = /material/i.test(text);
+    const shopQ = isShopQuestion(text);
+    const lot = !shopQ && /lot quantity|lot size|quantity/i.test(text);
+    const mat = !shopQ && /material/i.test(text);
     out.push({
-      key: `question:${q.index}`, kind: "question", ref: `question:${q.index}`, subject: "Question",
+      key: `question:${q.index}`, kind: "question", ref: `question:${q.index}`, subject: shopQ ? "Shop" : "Question",
       title: lot ? "How many parts in a typical order?" : mat ? "What material is the part made from?" : firstSentence(text),
-      why: q.clears.length ? `Answering re-drafts the part and settles ${pl(q.clears.length, "line")}.` : "Answering re-drafts the part.",
-      detail: [text], shop: null, field: lot ? "quantity" : mat ? "material" : undefined, clears: q.clears.length,
+      why: shopQ ? "The shop has no work center for this step: add one on the Shop page, then re-draft."
+        : q.clears.length ? `Answering re-drafts the part and settles ${pl(q.clears.length, "line")}.` : "Answering re-drafts the part.",
+      detail: [text], shop: shopQ ? questionFix(d, text) : null, field: lot ? "quantity" : mat ? "material" : undefined,
+      clears: q.clears.length,
     });
   }
   for (const [i, text] of openConfirmations(d)) out.push(confirmationCard(d, i, text));
