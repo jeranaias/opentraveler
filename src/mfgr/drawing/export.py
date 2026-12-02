@@ -36,9 +36,24 @@ def _text_pieces(t: Text):
 
 # ---------------- SVG ----------------
 
-def write_svg(sheet: Sheet, path: str) -> None:
+def write_svg(sheet: Sheet, path: str, watermark: str | None = None) -> None:
+    text = svg_text(sheet)
+    if watermark:
+        text = watermark_svg(text, sheet.width, sheet.height, watermark)
     with open(path, "w", encoding="utf-8") as f:
-        f.write(svg_text(sheet))
+        f.write(text)
+
+
+def watermark_svg(text: str, width: float, height: float, mark: str) -> str:
+    """``text`` (an SVG sheet) with ``mark`` set large and pale across the middle: drawn
+    last so it shows over the views, light enough to keep them legible."""
+    size = min(width, height) * 0.22
+    el = (f'<text class="watermark" x="{width / 2:.1f}" y="{height / 2:.1f}" font-size="{size:.1f}" '
+          f'font-family="Helvetica, Arial, Liberation Sans, sans-serif" font-weight="bold" fill="#c00000" '
+          f'fill-opacity="0.12" text-anchor="middle" dominant-baseline="middle" '
+          f'transform="rotate(-30 {width / 2:.1f} {height / 2:.1f})">{html.escape(mark)}</text>')
+    i = text.rfind("</svg>")
+    return text[:i] + el + "\n" + text[i:] if i >= 0 else text
 
 
 def svg_text(sheet: Sheet) -> str:
@@ -118,13 +133,21 @@ def svg_text(sheet: Sheet) -> str:
 
 # ---------------- PDF ----------------
 
-def write_pdf(sheet: Sheet, path: str, title: str = "") -> None:
+def write_pdf(sheet: Sheet, path: str, title: str = "", metadata: dict | None = None,
+              watermark: str | None = None) -> None:
+    """`metadata`: neutral ``creator`` / ``producer`` / ``author`` (shop config), in place of
+    the generator's own names. `watermark`: text set large and pale across the sheet."""
     from reportlab.lib.units import mm
     from reportlab.pdfgen import canvas
 
+    meta = metadata or {}
     c = canvas.Canvas(path, pagesize=(sheet.width * mm, sheet.height * mm))
     c.setTitle(title)
-    c.setCreator("mfgr drawing")
+    c.setCreator(meta.get("creator") or "mfgr drawing")
+    if meta.get("producer"):
+        c.setProducer(meta["producer"])
+    if meta.get("author"):
+        c.setAuthor(meta["author"])
     c.scale(mm, mm)
     c.setLineCap(1)
     c.setLineJoin(1)
@@ -178,6 +201,15 @@ def write_pdf(sheet: Sheet, path: str, title: str = "") -> None:
                 for q in pts[1:]:
                     path_.lineTo(*q)
                 c.drawPath(path_, stroke=1, fill=0)
+    if watermark:
+        size = min(sheet.width, sheet.height) * 0.22
+        c.saveState()
+        c.setFillColorRGB(0.75, 0.0, 0.0, alpha=0.12)
+        c.setFont(FONT_BOLD, size)
+        c.translate(sheet.width / 2, sheet.height / 2)
+        c.rotate(30)
+        c.drawCentredString(0, -size * 0.35, watermark)
+        c.restoreState()
     c.showPage()
     c.save()
 

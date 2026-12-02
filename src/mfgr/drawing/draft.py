@@ -25,7 +25,7 @@ from .export import read_dxf_texts, svg_text, write_dxf, write_pdf, write_svg
 from .fmt import general_block_lines, num, tol_suffix
 from .layout import BALLOON_R, Layout, notes_height
 from .sheet import SYMBOLS, Circle, Sheet, Text, prim_bbox, rect_inflate, rects_overlap, seg_hits_rect, segments, text_width
-from .titleblock import draw_border, draw_title_block, frame_rect, title_rect
+from .titleblock import TITLE_EXTRA, draw_border, draw_title_block, frame_rect, title_rect
 from .gdt import apply_gdt
 from .surface import apply_surface
 from .section import apply_section, plan_removed_sections, plan_section
@@ -574,6 +574,10 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
     regions.append((env.get("rear", env["right"])[2] + VIEW_GAP, tb[3] + VIEW_GAP, frame[2] - 8, frame[3] - 8))
     # below the end view, above the title block (long shafts leave room there)
     regions.append((env["right"][0], tb[3] + VIEW_GAP, frame[2] - 8, env["right"][1] - VIEW_GAP))
+    if not has_top:
+        # above the front view, the full width of the frame (a long tube or shaft has no top
+        # view and leaves the upper half of the sheet empty)
+        regions.append((frame[0] + 8, max(env["front"][3], env["right"][3]) + VIEW_GAP, frame[2] - 8, frame[3] - 8))
     iw, ih = iso.size
     iso_s, reg = None, None
     # the pictorial is a reference: half the sheet scale leaves the space to the notes
@@ -647,6 +651,17 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
             c = next((k for k in v.circles if k.visible and math.hypot(k.cx - cx, k.cy - cy) < 0.05), None)
             if c is not None:
                 b.centermarks.append((vname, cx, cy, c.r))
+    if getattr(b, "process_family", None) not in (None, "machined"):
+        # a moulded, wound or printed part's round outline (a dome's rim, a tube's end) is a
+        # circular feature too: it is located by its centre (Y14.2)
+        for vname in names:
+            v = views[vname]
+            if vname not in ("front", "top", "right") or v.hatch:
+                continue
+            for k in v.circles:
+                if k.visible and not any(m[0] == vname and math.hypot(m[1] - k.cx, m[2] - k.cy) < 0.05
+                                         for m in b.centermarks):
+                    b.centermarks.append((vname, k.cx, k.cy, k.r))
     for vname, cx, cy, rr in b.centermarks:
         v = views.get(vname)
         if v is not None and v.hatch and not any(math.hypot(k.cx - cx, k.cy - cy) < 0.05 for k in v.circles):
@@ -885,7 +900,7 @@ def _angle_rows(b: Builder, chars: list) -> list:
     return placed
 
 
-_MODEL_BASIS = re.compile(r"\bPER (?:CAD |3D |THE )?MODEL\b")
+_MODEL_BASIS = re.compile(r"\bPER (?:CAD |3D |THE )?MODEL\b|\bPER DXF\b")
 
 
 def has_model_basis(notes) -> bool:
@@ -912,13 +927,23 @@ def _rounds_to_print(a: Ann, v: Val) -> bool:
     return abs(float(v.nominal) - shown) <= 0.5 * 10 ** -places + 1e-9
 
 
-def decimal_reasons(anns: list[Ann], placed: set, model_basis: bool = False) -> list[str]:
+def has_dxf_basis(notes) -> bool:
+    """A note puts the outline on a cut file ("OUTLINE PER DXF FILE ..."): the file holds the
+    exact geometry, and the sheet prints its values rounded."""
+    return any(re.search(r"\bPER DXF\b", str(t).upper()) for t in notes)
+
+
+def decimal_reasons(anns: list[Ann], placed: set, model_basis: bool = False, dxf_basis: bool = False) -> list[str]:
     """Design values only: a toleranced, basic or inspected dimension with more than 2
     decimals is a construction point (an arc tangent, a bounding box), not something a
     designer specified. A reference '(x)' is exempt only on a sheet whose notes put the
     geometry on the model (model_basis), and only when the printed value is the model value
-    correctly rounded: it is then information, and the model is the definition."""
+    correctly rounded: it is then information, and the model is the definition. On a sheet
+    whose outline is a cut file's (dxf_basis) the file is the definition of every in-plane
+    value: a lofted rib has no round numbers, and the rounded print is the file's value."""
     out = []
+    if dxf_basis:
+        return out
     for a in anns:
         if a.kind not in ("linear", "ordinate", "callout") or a.id not in placed:
             continue
@@ -1200,9 +1225,50 @@ def _choose_layout(part: PartInput, sheet_size: str, views: dict[str, View], b: 
 
 
 def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: InspectionPlan, out_dir: str,
-                  sheet_size: str = "A3", notes: list[str] | None = None) -> Drawing:
+                  sheet_size: str = "A3", notes: list[str] | None = None, options: dict | None = None) -> Drawing:
     """`notes`: the part's own notes (datums, finish requirements), printed after the
-    general notes."""
+    general notes. `options` (mfgr.pipeline.drawing_options): ``title_extra`` [(label,
+    value)] fields in an extra title-block row, ``watermark`` (a stamped copy of the sheet,
+    ``<name>.draft.svg`` / ``.draft.pdf``, served until approval; the signed and released
+    files stay clean) and ``metadata`` (neutral PDF creator / producer / author)."""
+    opts = dict(options or {})
+    token = TITLE_EXTRA.set(list(opts.get("title_extra") or []))
+    try:
+        return _draft_drawing(part, step_path, geo, plan, out_dir, sheet_size, notes, opts.get("metadata"),
+                              opts.get("watermark"), opts.get("family"))
+    finally:
+        TITLE_EXTRA.reset(token)
+
+
+#: the edge note of a part that is not machined: a cut composite edge is sealed, a print has
+#: its supports removed; "remove all burrs, break sharp edges" is a machined-metal note
+FAMILY_EDGE_NOTE = {
+    "routed_panel": "SEAL ALL CUT EDGES. NO DELAMINATION OR CRUSHED CORE AT THE EDGES.",
+    "printed": "REMOVE ALL SUPPORT MATERIAL. NO LAYER SEPARATION OR VISIBLE VOIDS.",
+    "moulded_shell": "TRIM EDGES CLEAN. NO FRAYED FIBRES, DRY SPOTS OR DELAMINATION.",
+    "wound_tube": "TRIM EDGES CLEAN. NO FRAYED FIBRES, DRY SPOTS OR DELAMINATION.",
+}
+#: a routed solid laminate (a skin, a G10 plate) has no core to crush
+SOLID_PANEL_EDGE_NOTE = "SEAL ALL CUT EDGES. NO DELAMINATION OR FRAYED FIBRES AT THE EDGES."
+_CORE_WORDS = re.compile(r"sandwich|\bcore\b|foam|honeycomb", re.I)
+
+
+def edge_note(family: str | None, part, geo) -> str | None:
+    """The family's edge-condition note (in place of the burr note), None for a machined part."""
+    if family == "routed_panel" and not (len(geo.members) > 1 or _CORE_WORDS.search(part.material or "")):
+        return SOLID_PANEL_EDGE_NOTE
+    return FAMILY_EDGE_NOTE.get(family or "")
+
+
+def stamped_path(path: str) -> str:
+    """The watermarked review copy of a sheet file: ``x.svg`` -> ``x.draft.svg``."""
+    root, ext = os.path.splitext(path)
+    return root + ".draft" + ext
+
+
+def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: InspectionPlan, out_dir: str,
+                   sheet_size: str = "A3", notes: list[str] | None = None, metadata: dict | None = None,
+                   watermark: str | None = None, family: str | None = None) -> Drawing:
     part_notes = list(notes or [])
     os.makedirs(out_dir, exist_ok=True)
     reasons: list[str] = []
@@ -1219,6 +1285,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         reasons.append("a required view came out empty: " + ", ".join(n for n in required if not views[n].visible))
 
     b = Builder(geo, views, orient)
+    b.process_family = family
     b.plan_chars = list(plan.characteristics)
     b.plan_datums = list(plan.datums or [])
     sp = plan_section(shape, geo, views, orient, names)
@@ -1355,8 +1422,8 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     notes: list[tuple[str, Ann | None]] = [
         ("DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018.", None),
         ("\n".join(general_block_lines()), None),
-        ("REMOVE ALL BURRS." if own_break else
-         "REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED.", None),
+        (edge_note(family, part, geo) or ("REMOVE ALL BURRS." if own_break else
+         "REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED."), None),
     ]
     for pn in part_notes:
         if _radius_said(_without_tool(pn), b):
@@ -1575,7 +1642,14 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     base = os.path.join(out_dir, f"{part.part_number}_{part.revision}")
     svg, pdf, dxf = base + ".svg", base + ".pdf", base + ".dxf"
     write_svg(sheet, svg)
-    write_pdf(sheet, pdf, title=f"{part.part_number} rev {part.revision}")
+    write_pdf(sheet, pdf, title=f"{part.part_number} rev {part.revision}", metadata=metadata)
+    for p_ in (stamped_path(svg), stamped_path(pdf)):
+        if os.path.isfile(p_):
+            os.remove(p_)  # a stale stamp from an earlier run never stands in for this sheet
+    if watermark:
+        write_svg(sheet, stamped_path(svg), watermark=watermark)
+        write_pdf(sheet, stamped_path(pdf), title=f"{part.part_number} rev {part.revision}", metadata=metadata,
+                  watermark=watermark)
     write_dxf(sheet, dxf)
 
     # dimensions list
@@ -1627,7 +1701,8 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
         out_ok = False
         reasons.append(f"output re-read failed: {e}")
 
-    reasons += decimal_reasons(b.anns, set(lay.placed), model_basis=has_model_basis(t for t, _ in notes))
+    reasons += decimal_reasons(b.anns, set(lay.placed), model_basis=has_model_basis(t for t, _ in notes),
+                               dxf_basis=has_dxf_basis(t for t, _ in notes))
     if v2("bind"):  # drawing v2: the sheet's invariants against the plan, as not-ready reasons
         from .invariants import check_ir
 

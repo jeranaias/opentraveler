@@ -438,8 +438,8 @@ class Builder:
             self.overall(f, "x", "bottom")
             self.overall(f, "y", "left")
             self.overall(t, "y", "left")
-            if self.geo.sheet_thickness_mm and not any("thickness" in c.description.lower() and c.feature_id is None
-                                                       for c in self.plan_chars):
+            if self.geo.sheet_thickness_mm and not any("thickness" in (c.label or c.description).lower()
+                                                       and c.feature_id is None for c in self.plan_chars):
                 # with a plan row the thickness is dimensioned where a wall is seen edge-on
                 # (engineer.py); a note only when nothing asks for it
                 self.add(Ann(self.nid("N"), "note", None,
@@ -1953,6 +1953,8 @@ def _onto_overall(unbound: list, vals: list, reasons: list[str]) -> list:
 
 
 def is_note_characteristic(c) -> bool:
+    if getattr(c, "kind", None) == "note":
+        return True  # a process check (wall thickness at n points, tap test, mass): a ballooned note
     d = f" {c.description.lower()} "
     if "position" in d and abs(c.nominal) < 1e-9:
         return True  # true position tolerance, not a size

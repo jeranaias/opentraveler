@@ -93,10 +93,14 @@ def find_patterns(features: list[Feature], min_linear: int = 3) -> list[Pattern]
             continue
         bores = [np.array([loc @ u, loc @ v]) for loc, cax in centres if abs(abs(float(cax @ ax)) - 1.0) < 1e-3]
         bores = [c for c in bores if np.min(np.hypot(*(pts - c).T)) > 1.0]  # not a member itself
+        # a hole of this same group is never the centre of a pair of its own siblings: three
+        # like holes in a row are a row at a pitch, not "2X ON PCD" about the middle one
+        own = [(_vec(f.location), ax) for f in fs]
+        real = [c for c in centres if not any(np.linalg.norm(c[0] - o[0]) < TOL for o in own)]
         for p in _circular(fs, pts, ax, u, v, level, bores):
             # a pair is "2X ... ON Ø PCD" only about a real centre (a bore, a turned axis,
             # the centre of another circle); otherwise two holes are just two holes
-            if p.count >= 3 or any(_same_centre(p, c) for c in centres + [q for q in out if q.count >= 3]):
+            if p.count >= 3 or any(_same_centre(p, c) for c in real + [q for q in out if q.count >= 3]):
                 out.append(p)
         used = {i for p in out for i in p.ids}
         rest = [f for f in fs if f.id not in used]
