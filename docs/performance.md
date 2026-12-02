@@ -94,3 +94,35 @@ starts a server, uploads the load, waits for every part (restarting the server i
 and counting it), then reports the time to draft all, failures with reasons, worker
 crashes and timeouts survived, latency percentiles of the list, summary, detail and status
 endpoints, and memory.
+
+To measure the API at a given size without drafting that many parts, `perf_seed.py`
+replicates the drafts of a finished run (new ids, part numbers and file paths) into a new
+data directory; then run `perf_bench.py --no-upload` on it.
+
+## Results (4 workers, synthetic load, one workstation)
+
+100 parts (93 synthetic family parts, 5 sewn-mesh tori of 10k-20k facets, crash and hang
+fixtures), the same set on both trees:
+
+| | before (in-process drafting) | after (worker pool) |
+|---|---|---|
+| upload 100 parts | 1,262 s (uploads queue behind drafting) | 3 s |
+| upload to last draft | 1,708 s | 849 s |
+| drafted | 95 (all 5 meshes fail: analysis timeout) | 98 (only the 2 fixtures fail, with the stage) |
+| worker crash / hang survived | n/a | 1 / 1, no server restart |
+| list while drafting, p95 | 388 s | 14 ms |
+| detail, p95 | 19 ms | 14 ms |
+| server and workers, peak memory | 0.6 GB | 1.7 GB (4 workers) |
+
+1,000 drafts (seeded), API latency in ms (p50 / p95):
+
+| | before | after |
+|---|---|---|
+| `GET /drafts` (all, unpaged) | 114,221 / 151,884 | 87 / 93 |
+| `GET /drafts?limit=60` (first page / next page) | n/a | 8 / 10, 9 / 15 |
+| search, filter + sort | n/a | 10 / 15, 11 / 14 |
+| `GET /drafts/summary`, `GET /queue` | n/a | 3 / 6, 2 / 4 |
+| `GET /drafts/{id}` | 175 / 266 | 13 / 16 |
+
+The "after" figures at 1,000 drafts were taken right after start, while the workers were
+still making the missing thumbnails and sheet checks for every seeded draft.
