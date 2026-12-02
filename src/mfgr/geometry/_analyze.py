@@ -216,12 +216,77 @@ def _mesh_only(step_path: str, out_dir: str, shape, lo, hi, n_solids: int, warni
         features=[], has_pmi=False, glb_path=glb_path, bodies=n_solids, warnings=warnings)
 
 
+FACETED_MIN_FACES = 1000  # a solid with at least this many faces ...
+FACETED_SHARE = 0.9  # ... of which this share are small planar facets (3-4 edges): a mesh-derived solid
+FACETED_WARNING = ("faceted model ({n} planar facets, a mesh-derived solid): feature recognition was skipped; sizes "
+                   "are from the envelope")
+
+
+def faceted_faces(shape) -> int:
+    """Face count when the solid is a sewn triangle / quad mesh (FACETED_SHARE of at least
+    FACETED_MIN_FACES faces are planar with at most 4 edges), else 0. Recognising features
+    on such a model takes minutes and finds nothing a print would dimension."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Plane
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+
+    from ._occ import face_list
+
+    faces = face_list(shape)
+    if len(faces) < FACETED_MIN_FACES:
+        return 0
+    flat = 0
+    for f in faces:
+        try:
+            if BRepAdaptor_Surface(f).GetType() != GeomAbs_Plane:
+                continue
+        except Exception:  # noqa: BLE001 - an unreadable face is not a facet
+            continue
+        n = 0
+        exp = TopExp_Explorer(f, TopAbs_EDGE)
+        while exp.More() and n <= 4:
+            n += 1
+            exp.Next()
+        if n <= 4:
+            flat += 1
+    return len(faces) if flat >= FACETED_SHARE * len(faces) else 0
+
+
+def _faceted(step_path: str, out_dir: str, shape, lo, hi, n_solids: int, n_faces: int, warnings: list[str],
+             write_glb: bool) -> PartGeometry:
+    """A faceted solid: exact volume and area, envelope stock, no features (fast path)."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    warnings = warnings + [FACETED_WARNING.format(n=n_faces)]
+    vol = abs(volume(shape))
+    props = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(shape, props)
+    area = float(props.Mass())
+    a, b, c = sorted((float(x) for x in hi - lo), reverse=True)
+    stock_size = (_up(a + BAR_LEN_ALLOW), _up(b + BAR_SECTION_ALLOW), _up(c + BAR_SECTION_ALLOW))
+    glb_path = None
+    if write_glb:
+        os.makedirs(out_dir, exist_ok=True)
+        glb_path = os.path.join(out_dir, "model.glb")
+        export_glb(shape, glb_path)
+    members = _members(shape) if n_solids > 1 else []
+    return PartGeometry(
+        source_file=os.path.abspath(step_path), bbox=BBox(min=_v(lo), max=_v(hi)), volume_mm3=vol,
+        surface_area_mm2=area, face_count=n_faces, is_rotational=False, is_sheet_metal=False,
+        stock=StockKind.bar_rect, stock_size_mm=stock_size,
+        removed_volume_mm3=max(0.0, stock_size[0] * stock_size[1] * stock_size[2] - vol),
+        features=[], has_pmi=False, glb_path=glb_path, bodies=n_solids, members=members, warnings=warnings)
+
+
 def analyze_in_process(step_path: str, out_dir: str, write_glb: bool = True) -> PartGeometry:
     loaded = load_step(step_path)
     shape = loaded.shape
     n_solids = count_solids(shape)
     if n_solids == 0:
-        raise ValueError("STEP file has no solid body (surfaces or wireframe only)")
+        raise ValueError("STEP file has no solid body (surfaces or wireframe only); a moulded shell modelled as a "
+                         "surface is accepted with its laminate thickness (shell_thickness_mm)")
     warnings: list[str] = []
     if loaded.pmi_error:
         warnings.append(f"PMI could not be read ({loaded.pmi_error}); tolerances are defaults")
@@ -233,6 +298,9 @@ def analyze_in_process(step_path: str, out_dir: str, write_glb: bool = True) -> 
     lo, hi = bbox(shape)
     if mesh_only_share(shape) > 0.5:
         return _mesh_only(step_path, out_dir, shape, lo, hi, n_solids, warnings, write_glb)
+    n_facets = faceted_faces(shape)
+    if n_facets:
+        return _faceted(step_path, out_dir, shape, lo, hi, n_solids, n_facets, warnings, write_glb)
     members = _members(shape) if n_solids > 1 else []
     full_shape = shape
     main = _dominant_solid(shape, members)
