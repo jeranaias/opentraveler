@@ -95,3 +95,21 @@ def test_memory_cap_kills_only_that_worker(tmp_path):
         assert p.submit(Task("pool_fakes:square", {"x": 2})).result(60) == 4
     finally:
         p.stop()
+
+
+def test_submit_never_waits_for_a_worker_that_is_still_starting():
+    # a big task for a worker still importing: the pipe write blocks until the worker reads,
+    # which must stall neither the supervisor nor a request that submits or polls
+    p = WorkerPool(cfg(workers=1), warm=("pool_slow_import",)).start()
+    try:
+        big = p.submit(Task("pool_fakes:square", {"x": 2, "pad": "x" * 4_000_000}))
+        time.sleep(0.5)  # the supervisor has handed it to the starting worker
+        t0 = time.monotonic()
+        later = [p.submit(Task("pool_fakes:square", {"x": i}, interactive=True)) for i in range(3)]
+        snap = p.snapshot()
+        assert time.monotonic() - t0 < 0.5
+        assert snap["started"] >= 1
+        assert big.result(60) == 4
+        assert sorted(f.result(60) for f in later) == [0, 1, 4]
+    finally:
+        p.stop()

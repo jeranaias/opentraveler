@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import collections
 import importlib
+import itertools
 import logging
 import multiprocessing
 import os
+import queue
 import threading
 import time
 import traceback
@@ -160,6 +162,10 @@ class _Worker:
     task: Task | None = None
     done: int = 0
     idle_since: float = field(default_factory=time.monotonic)
+    # what goes down the pipe, sent by the worker's own thread: a pipe write blocks until the
+    # worker reads (a fresh worker is still importing), and the supervisor must never block
+    outbox: queue.SimpleQueue = field(default_factory=queue.SimpleQueue)
+    send_error: str | None = None
 
 
 @dataclass
@@ -188,7 +194,7 @@ class WorkerPool:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._seq = 0
+        self._seq = itertools.count(1)
 
     # ----- public -----
 
@@ -214,10 +220,10 @@ class WorkerPool:
             self._pending_i.clear()
 
     def submit(self, task: Task) -> Future:
-        with self._lock:
-            self._seq += 1
-            task.id = task.id or f"t{self._seq}"
-            (self._pending_i if task.interactive else self._pending).append(task)
+        # no lock: deque appends are atomic, and a request must never wait for the supervisor
+        # (it may be in the feeder, which reads the STEP pre-check)
+        task.id = task.id or f"t{next(self._seq)}"
+        (self._pending_i if task.interactive else self._pending).append(task)
         self._wake.set()
         return task.future
 
@@ -249,25 +255,43 @@ class WorkerPool:
         child.close()
         w = _Worker(proc=proc, conn=parent, job=WorkerJob(proc.pid, self.cfg.mem_mb, self.cfg.priority),
                     interactive=interactive)
+        threading.Thread(target=self._sender, args=(w,), name=f"mfgr-send-{proc.pid}", daemon=True).start()
         self._workers.append(w)
         self.stats.started += 1
         return w
 
+    def _sender(self, w: _Worker) -> None:
+        while True:
+            msg = w.outbox.get()
+            try:
+                w.conn.send(msg)
+            except (OSError, ValueError, EOFError) as exc:
+                w.send_error = f"{type(exc).__name__}: {exc}"
+                self._wake.set()
+                return
+            if msg is None:
+                return
+
     def _retire(self, w: _Worker, kill: bool = False) -> None:
+        if w not in self._workers and not kill:
+            return  # already on its way out
+        peak = w.job.peak_mb()
+        if peak:
+            self.stats.peak_worker_mb = max(self.stats.peak_worker_mb, round(peak, 1))
+        if w in self._workers:
+            self._workers.remove(w)
+        if kill:
+            w.job.kill()
+            if w.proc.is_alive():
+                w.proc.kill()
+        else:
+            w.outbox.put(None)  # asks it to exit; the reaper below makes sure
+        # waiting for the exit happens off the supervisor (it holds the pool lock)
+        threading.Thread(target=self._reap, args=(w, kill), name=f"mfgr-reap-{w.proc.pid}", daemon=True).start()
+
+    def _reap(self, w: _Worker, killed: bool) -> None:
         try:
-            peak = w.job.peak_mb()
-            if peak:
-                self.stats.peak_worker_mb = max(self.stats.peak_worker_mb, round(peak, 1))
-            if kill:
-                w.job.kill()
-                if w.proc.is_alive():
-                    w.proc.kill()
-            else:
-                try:
-                    w.conn.send(None)
-                except (OSError, ValueError):
-                    w.proc.kill()
-            w.proc.join(2.0)
+            w.proc.join(2.0 if killed else 10.0)
             if w.proc.is_alive():
                 w.job.kill()
                 w.proc.kill()
@@ -278,8 +302,6 @@ class WorkerPool:
                 w.conn.close()
             except OSError as exc:
                 log.debug("worker pipe not closed: %s", exc)
-            if w in self._workers:
-                self._workers.remove(w)
 
     def _finish(self, w: _Worker, ok: bool, value: Any) -> None:
         t = w.task
@@ -350,11 +372,7 @@ class WorkerPool:
         t.stage = "starting"
         t.worker_pid = w.proc.pid
         w.task = t
-        try:
-            w.conn.send((t.id, t.handler, t.args))
-        except (OSError, ValueError) as exc:
-            self._finish(w, False, TaskFailed(f"worker unavailable ({exc}): retry", "crashed", "starting"))
-            self._retire(w, kill=True)
+        w.outbox.put((t.id, t.handler, t.args))
 
     def _crash_message(self, t: Task, w: _Worker) -> str:
         code = w.proc.exitcode
@@ -413,6 +431,11 @@ class WorkerPool:
                     log.debug("worker %s pipe closed: %s", w.proc.pid, exc)
                 if w.task is None:
                     continue
+            if w.send_error is not None and w.proc.is_alive():
+                self._finish(w, False, TaskFailed(f"{t.label + ': ' if t.label else ''}worker unavailable "
+                                                  f"({w.send_error}): retry", "crashed", t.stage))
+                self._retire(w, kill=True)
+                continue
             if not w.proc.is_alive():
                 self.stats.crashes += 1
                 log.warning("worker %s died while %s (%s)", w.proc.pid, t.stage, t.label)

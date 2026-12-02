@@ -293,8 +293,8 @@ class DraftIndex:
             f" SUM(gate_pending) AS gate_pending FROM draft_index{open_w}", tuple(args))[0]
         total = sum(by.values())
         groups = {k: sum(by.get(s, 0) for s in v) for k, v in STATUS_GROUPS.items()}
-        return {"total": total, "by_status": by, "review": groups["review"], "approved": by.get("approved", 0),
-                "approving": groups["approved"], "released": groups["released"], "failed": groups["failed"],
+        return {"total": total, "by_status": by, "review": groups["review"], "approved": groups["approved"],
+                "releasing": by.get("releasing", 0), "released": groups["released"], "failed": groups["failed"],
                 "decisions": int(agg["work"] or 0), "exact": not agg["inexact"],
                 "gate_pending": int(agg["gate_pending"] or 0), "projects": self.projects()}
 
