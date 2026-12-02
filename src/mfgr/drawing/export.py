@@ -81,6 +81,12 @@ def svg_text(sheet: Sheet) -> str:
         elif isinstance(p, Poly) and not p.tag:
             pts = " ".join(f"{x:.3f},{Y(y):.3f}" for x, y in p.pts)
             tag = "polygon" if p.closed else "polyline"
+            if p.fill_rgb is not None:
+                rgb = "#%02x%02x%02x" % tuple(max(0, min(255, int(round(c * 255)))) for c in p.fill_rgb)
+                # no outline: a hairline in the fill colour covers the seams between faces
+                stroke = stroke_attrs(p.style) if p.stroke else f'stroke="{rgb}" stroke-width="0.12"'
+                out.append(f'<polygon points="{pts}" fill="{rgb}" {stroke}/>')
+                continue
             fill = f' fill="{INK}"' if p.fill else ""
             out.append(f'<{tag} points="{pts}" {stroke_attrs(p.style)}{fill}/>')
         elif isinstance(p, Circle) and not p.tag:
@@ -148,7 +154,34 @@ def write_pdf(sheet: Sheet, path: str, title: str = "", metadata: dict | None = 
         c.setProducer(meta["producer"])
     if meta.get("author"):
         c.setAuthor(meta["author"])
-    c.scale(mm, mm)
+    _pdf_page(c, sheet, watermark)
+    c.save()
+
+
+def write_pdf_pages(sheets: list[Sheet], path: str, title: str = "", metadata: dict | None = None,
+                    watermark: str | None = None) -> None:
+    """Several sheets as the pages of one PDF (each page its own size)."""
+    from reportlab.lib.units import mm
+    from reportlab.pdfgen import canvas
+
+    meta = metadata or {}
+    c = canvas.Canvas(path, pagesize=(sheets[0].width * mm, sheets[0].height * mm))
+    c.setTitle(title)
+    c.setCreator(meta.get("creator") or "mfgr drawing")
+    if meta.get("producer"):
+        c.setProducer(meta["producer"])
+    if meta.get("author"):
+        c.setAuthor(meta["author"])
+    for sh in sheets:
+        c.setPageSize((sh.width * mm, sh.height * mm))
+        _pdf_page(c, sh, watermark)
+    c.save()
+
+
+def _pdf_page(c, sheet: Sheet, watermark: str | None) -> None:
+    from reportlab.lib.units import mm
+
+    c.scale(mm, mm)  # showPage resets the transform for the next page
     c.setLineCap(1)
     c.setLineJoin(1)
 
@@ -174,8 +207,17 @@ def write_pdf(sheet: Sheet, path: str, title: str = "", metadata: dict | None = 
             path_.moveTo(*p.pts[0])
             for q in p.pts[1:]:
                 path_.lineTo(*q)
-            if p.closed:
+            if p.closed or p.fill_rgb is not None:
                 path_.close()
+            if p.fill_rgb is not None:
+                c.setFillColorRGB(*p.fill_rgb)
+                if not p.stroke:  # a hairline in the fill colour covers the seams between faces
+                    c.setStrokeColorRGB(*p.fill_rgb)
+                    c.setLineWidth(0.12)
+                c.drawPath(path_, stroke=1, fill=1)
+                c.setFillColorRGB(0.07, 0.07, 0.07)
+                c.setStrokeColorRGB(0.07, 0.07, 0.07)
+                continue
             c.drawPath(path_, stroke=1, fill=1 if p.fill else 0)
         elif isinstance(p, Circle):
             style(p.style)
@@ -211,7 +253,6 @@ def write_pdf(sheet: Sheet, path: str, title: str = "", metadata: dict | None = 
         c.drawCentredString(0, -size * 0.35, watermark)
         c.restoreState()
     c.showPage()
-    c.save()
 
 
 # ---------------- DXF ----------------
@@ -254,6 +295,8 @@ def write_dxf(sheet: Sheet, path: str) -> None:
         if isinstance(p, Line):
             msp.add_line((p.x1, p.y1), (p.x2, p.y2), dxfattribs={"layer": p.layer, **lt(p.style)})
         elif isinstance(p, Poly):
+            if p.fill_rgb is not None and not p.stroke:
+                continue  # a hidden-surface mask of a rendered view
             if p.fill and len(p.pts) in (3, 4):
                 msp.add_solid(p.pts, dxfattribs={"layer": p.layer})
             else:
