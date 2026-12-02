@@ -4,7 +4,7 @@ import type { Me } from "./types";
 import { PartsList } from "./screens/PartsList";
 import { nameProblem, setActing } from "./names";
 import { useStoreVersion } from "./live";
-import { loadDecisions, loadReleases, loadReview, loadSettings, loadShop } from "./routes";
+import { loadAssemblies, loadAssembly, loadDecisions, loadReleases, loadReview, loadSettings, loadShop } from "./routes";
 
 // every page but the parts list loads on demand (three.js comes with the part page)
 const DraftReview = lazy(() => loadReview().then((m) => ({ default: m.DraftReview })));
@@ -12,6 +12,8 @@ const ShopPage = lazy(() => loadShop().then((m) => ({ default: m.ShopPage })));
 const ReleasesPage = lazy(() => loadReleases().then((m) => ({ default: m.ReleasesPage })));
 const SettingsPage = lazy(() => loadSettings().then((m) => ({ default: m.SettingsPage })));
 const DecisionsPage = lazy(() => loadDecisions().then((m) => ({ default: m.DecisionsPage })));
+const AssembliesList = lazy(() => loadAssemblies().then((m) => ({ default: m.AssembliesList })));
+const AssemblyPage = lazy(() => loadAssembly().then((m) => ({ default: m.AssemblyPage })));
 
 function PageLoading() {
   return <div className="page route-loading" aria-busy="true" aria-label="Loading"><div className="sk-line" style={{ width: "32%" }} /><div className="sk-line" style={{ width: "58%" }} /></div>;
@@ -59,7 +61,9 @@ export function App() {
   const hash = useHash();
   const m = /^#\/drafts\/([^/?]+)/.exec(hash);
   const draftId = m ? decodeURIComponent(m[1]) : null;
-  const page = draftId ? "draft" : /^#\/releases/.test(hash) ? "releases" : /^#\/settings/.test(hash) ? "settings"
+  const am = /^#\/assemblies\/([^/?]+)/.exec(hash);
+  const asmId = am ? decodeURIComponent(am[1]) : null;
+  const page = draftId ? "draft" : asmId ? "assembly" : /^#\/assemblies/.test(hash) ? "assemblies" : /^#\/releases/.test(hash) ? "releases" : /^#\/settings/.test(hash) ? "settings"
     : /^#\/decisions/.test(hash) ? "decisions"
     : /^#\/shop(\/|\?|$)/.test(hash) ? "shop" : "parts";
   const [reviewer, setReviewer] = useState(loadReviewer);
@@ -119,6 +123,7 @@ export function App() {
         </a>
         <nav className="appnav" aria-label="Sections">
           <a href="#/" className={page === "parts" || page === "draft" ? "cur" : ""}>Parts</a>
+          <a href="#/assemblies" className={page === "assemblies" || page === "assembly" ? "cur" : ""}>Assemblies</a>
           <a href="#/decisions" className={page === "decisions" ? "cur" : ""} title="Open decisions on every open part">
             Decisions{openCount ? <span className="nav-count num">{openCount}</span> : null}
           </a>
@@ -127,6 +132,7 @@ export function App() {
           <a href="#/settings" className={page === "settings" ? "cur" : ""}>Settings</a>
         </nav>
         {draftId && <nav className="crumbs" aria-label="Part"><span className="cur num">{draftId}</span></nav>}
+        {asmId && <nav className="crumbs" aria-label="Assembly"><span className="cur num">{asmId}</span></nav>}
         <div className="spacer" />
         {MOCK && <span className="mode" title="Sample data, no backend">Sample data</span>}
         {MOCK && (
@@ -174,6 +180,8 @@ export function App() {
         <Suspense fallback={<PageLoading />}>
         {draftId
           ? <DraftReview key={draftId} id={draftId} reviewer={local ? reviewer.trim() || "engineer" : me?.user ?? ""} me={me} toast={show} />
+          : asmId ? <AssemblyPage key={asmId} id={asmId} me={me} toast={show} />
+          : page === "assemblies" ? <AssembliesList toast={show} />
           : page === "shop" ? <ShopPage hash={hash} toast={show} />
             : page === "decisions" ? <DecisionsPage toast={show} />
             : page === "releases" ? <ReleasesPage />

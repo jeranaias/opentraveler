@@ -6,6 +6,8 @@ export const loadShop = () => import("./screens/ShopPage");
 export const loadReleases = () => import("./screens/ReleasesPage");
 export const loadSettings = () => import("./screens/SettingsPage");
 export const loadDecisions = () => import("./screens/DecisionsPage");
+export const loadAssemblies = () => import("./asm/AssembliesList");
+export const loadAssembly = () => import("./asm/AssemblyPage");
 export const loadUpload = () => import("./screens/UploadDialog");
 
 let reviewPreloaded = false;
