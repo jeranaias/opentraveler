@@ -371,3 +371,20 @@ def test_long_routed_panel_drops_its_end_view_and_reads_at_half_scale(tmp_path):
     assert re.search(r">\s*1:[12]\s*<", svg), "the panel is drawn at 1:1 or 1:2"
     # the thickness is still dimensioned, on the front (edge) view
     assert any((c.label or "").startswith("Panel thickness") for c in d.inspection.characteristics)
+
+
+def test_heavy_faceted_upload_ends_without_a_sheet_and_the_server_keeps_serving(tmp_path):
+    """A mesh-derived solid through the API: analysed in the sandboxed subprocess, flagged
+    as faceted, and never projected in the server process (projecting thousands of facets
+    is what took a server down). The draft ends asking for the drawing or native CAD."""
+    from mfgr.pipeline import FACETED_NO_SHEET
+
+    step = fp.faceted_strip(tmp_path / "mesh.step", n_u=48, n_v=24)  # 2256 facets
+    client, svc, _ = _real_client(tmp_path)
+    with client:
+        d = _post(client, step, part_number="MESH-1", description="Mesh strip", material="PETG")
+        assert any(w.startswith("faceted model") for w in d["geometry"]["warnings"])
+        dr = d["drawing"]
+        assert dr["required"] and dr["svg_path"] == "" and dr["confidence"]["reasons"] == [FACETED_NO_SHEET]
+        assert not any(f.suffix in (".svg", ".pdf") for f in (tmp_path).rglob("MESH-1*"))
+        assert client.get("/drafts").status_code == 200  # still serving

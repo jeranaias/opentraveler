@@ -81,3 +81,45 @@ def crossing_set(path: Path, n: int = 3) -> Path:
     bars = [Box(200.0, 6.0, 1.5).moved(Location((0, 0, i * 1.5), (0, 0, 1), 30.0 * i)) for i in range(n)]
     export_step(Compound(children=bars), str(path))
     return path
+
+
+def faceted_strip(path: Path, length: float = 600.0, width: float = 40.0, thick: float = 8.0,
+                  n_u: int = 100, n_v: int = 50) -> Path:
+    """A mesh-derived solid: an ellipsoid strip sewn from 2 * n_u * (n_v - 1) planar
+    triangles (about 10k at the defaults), as a part exported from a mesh tool arrives."""
+    import math
+
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeSolid, \
+        BRepBuilderAPI_Sewing
+    from OCP.gp import gp_Pnt
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_SHELL
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    def pt(i, j):
+        th, ph = 2 * math.pi * i / n_u, math.pi * j / n_v
+        return gp_Pnt(length / 2 * math.sin(ph) * math.cos(th), width / 2 * math.sin(ph) * math.sin(th),
+                      thick / 2 * math.cos(ph))
+
+    poles = {(i, j): pt(i, j) for i in range(n_u) for j in range(1, n_v)}
+    top, bot = gp_Pnt(0, 0, thick / 2), gp_Pnt(0, 0, -thick / 2)
+    tris = []
+    for i in range(n_u):
+        k = (i + 1) % n_u
+        tris.append((top, poles[(i, 1)], poles[(k, 1)]))
+        tris.append((bot, poles[(k, n_v - 1)], poles[(i, n_v - 1)]))
+        for j in range(1, n_v - 1):
+            a, b, c, d = poles[(i, j)], poles[(k, j)], poles[(k, j + 1)], poles[(i, j + 1)]
+            tris += [(a, d, b), (b, d, c)]
+    sew = BRepBuilderAPI_Sewing(1e-6)
+    for a, b, c in tris:
+        sew.Add(BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakePolygon(a, b, c, True).Wire(), True).Face())
+    sew.Perform()
+    ex = TopExp_Explorer(sew.SewedShape(), TopAbs_SHELL)
+    solid = BRepBuilderAPI_MakeSolid(TopoDS.Shell(ex.Current())).Solid()
+    w = STEPControl_Writer()
+    w.Transfer(solid, STEPControl_AsIs)
+    assert w.Write(str(path)) == IFSelect_RetDone
+    return path
