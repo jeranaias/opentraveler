@@ -226,15 +226,18 @@ class WorkerPool:
         self._wake.set()
 
     def snapshot(self) -> dict:
-        with self._lock:
-            return {"configured": self.cfg.workers, "interactive": self.cfg.interactive_workers,
-                    "alive": sum(1 for w in self._workers if w.proc.is_alive()),
-                    "busy": sum(1 for w in self._workers if w.task is not None),
-                    "running": [{"id": w.task.id, "label": w.task.label, "stage": w.task.stage,
-                                 "pid": w.proc.pid, "seconds": round(time.monotonic() - w.task.started, 1)}
-                                for w in self._workers if w.task is not None],
-                    "queued_in_memory": len(self._pending) + len(self._pending_i),
-                    **self.stats.__dict__}
+        """What the workers are doing. Lock-free (a copy of the worker list), so a status poll
+        never waits for the supervisor."""
+        workers = list(self._workers)
+        running = []
+        for w in workers:
+            t = w.task
+            if t is not None:
+                running.append({"id": t.id, "label": t.label, "stage": t.stage, "pid": w.proc.pid,
+                                "seconds": round(time.monotonic() - t.started, 1)})
+        return {"configured": self.cfg.workers, "interactive": self.cfg.interactive_workers,
+                "alive": sum(1 for w in workers if w.proc.is_alive()), "busy": len(running), "running": running,
+                "queued_in_memory": len(self._pending) + len(self._pending_i), **dict(self.stats.__dict__)}
 
     # ----- internals -----
 
