@@ -1,0 +1,100 @@
+"""A cheap look at a STEP file before any geometry kernel touches it.
+
+One streaming pass over the text counts the entities that decide how expensive and how
+risky the model is: faces, planar surfaces, edges per face loop, solids, surface shells and
+tessellated items. From that the job runner picks the path (a sewn triangle mesh goes the
+faceted way: no feature recognition, no projected sheet) and the time budget, before the
+expensive steps start. Nothing here imports OCCT, so a hostile file cannot crash it.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import asdict, dataclass
+
+#: the same thresholds the kernel-side detection uses (mfgr.geometry._analyze)
+FACETED_MIN_FACES = 1000
+FACETED_SHARE = 0.9
+#: a mesh-derived face has 3-4 edges; B-rep faces average well above that
+FACETED_MAX_EDGES = 4.6
+
+_ENTITY = re.compile(rb"=\s*([A-Z_][A-Z0-9_]*)\s*\(")
+_COUNT = {b"ADVANCED_FACE", b"FACE_SURFACE", b"PLANE", b"ORIENTED_EDGE", b"EDGE_LOOP", b"POLY_LOOP",
+          b"MANIFOLD_SOLID_BREP", b"BREP_WITH_VOIDS", b"FACETED_BREP", b"SHELL_BASED_SURFACE_MODEL",
+          b"OPEN_SHELL", b"CLOSED_SHELL", b"TRIANGULATED_FACE", b"COMPLEX_TRIANGULATED_FACE",
+          b"TESSELLATED_SHELL", b"TESSELLATED_SOLID", b"TRIANGULATED_SURFACE_SET"}
+
+
+@dataclass
+class Precheck:
+    size_bytes: int
+    faces: int
+    planes: int
+    edges_per_face: float
+    solids: int
+    surface_shells: int
+    tessellated: int
+    #: brep | faceted | mesh | surface | unknown
+    kind: str
+    #: the faceted path and a longer time budget apply
+    heavy: bool
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def precheck(step_path: str, max_scan_bytes: int = 512 * 1024 * 1024) -> Precheck:
+    counts = dict.fromkeys(_COUNT, 0)
+    size = os.path.getsize(step_path)
+    read = 0
+    with open(step_path, "rb") as fh:
+        for line in fh:
+            read += len(line)
+            if read > max_scan_bytes:
+                break
+            for m in _ENTITY.finditer(line):
+                name = m.group(1)
+                if name in counts:
+                    counts[name] += 1
+            # complex entities: "#12 = ( ... MANIFOLD_SOLID_BREP ( ..." have no "= NAME(" prefix
+            if line.lstrip().startswith(b"(") or b"=(" in line or b"= (" in line:
+                for name in (b"MANIFOLD_SOLID_BREP", b"BREP_WITH_VOIDS", b"FACETED_BREP"):
+                    if name + b"(" in line or name + b" (" in line:
+                        counts[name] += 1
+    faces = counts[b"ADVANCED_FACE"] + counts[b"FACE_SURFACE"]
+    loops = counts[b"EDGE_LOOP"] or 1
+    epf = counts[b"ORIENTED_EDGE"] / loops if counts[b"EDGE_LOOP"] else 0.0
+    solids = counts[b"MANIFOLD_SOLID_BREP"] + counts[b"BREP_WITH_VOIDS"] + counts[b"FACETED_BREP"]
+    shells = counts[b"SHELL_BASED_SURFACE_MODEL"] + counts[b"OPEN_SHELL"]
+    tess = sum(counts[k] for k in (b"TRIANGULATED_FACE", b"COMPLEX_TRIANGULATED_FACE", b"TESSELLATED_SHELL",
+                                   b"TESSELLATED_SOLID", b"TRIANGULATED_SURFACE_SET"))
+    if tess and not faces:
+        kind = "mesh"
+    elif counts[b"FACETED_BREP"] or counts[b"POLY_LOOP"] > FACETED_MIN_FACES:
+        kind = "faceted"
+    elif (faces >= FACETED_MIN_FACES and counts[b"PLANE"] >= FACETED_SHARE * faces
+          and 0 < epf <= FACETED_MAX_EDGES):
+        kind = "faceted"
+    elif solids:
+        kind = "brep"
+    elif shells:
+        kind = "surface"
+    else:
+        kind = "unknown"
+    return Precheck(size_bytes=size, faces=faces, planes=counts[b"PLANE"], edges_per_face=round(epf, 2),
+                    solids=solids, surface_shells=shells, tessellated=tess, kind=kind,
+                    heavy=kind in ("faceted", "mesh") or faces > 5000)
+
+
+#: the job's wall-clock budget: a base, plus time per face over the free allowance (a 15,000
+#: facet mesh needs minutes, a bracket seconds), capped
+TIMEOUT_FREE_FACES = 2000
+TIMEOUT_S_PER_FACE = 0.03
+MAX_TIMEOUT_S = 1800.0
+
+
+def job_timeout(pc: Precheck | None, base_s: float) -> float:
+    faces = pc.faces if pc else 0
+    extra = max(0, faces - TIMEOUT_FREE_FACES) * TIMEOUT_S_PER_FACE
+    return min(base_s + extra, max(base_s, MAX_TIMEOUT_S))
