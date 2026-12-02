@@ -683,7 +683,12 @@ class Service:
 
     def drawing_gate(self, d: Draft) -> dict:
         """What stands between this drawing and approval: its own checks (must all pass), then the
-        checker gate (or an explicit release without the drawing)."""
+        checker gate (or an explicit release without the drawing). A bought item needs no drawing:
+        its gate is open (``not_required``)."""
+        if not d.drawing.required:
+            return {"checks_failed": [], "checker": {"ok": True, "critical": 0, "major": 0, "minor": 0,
+                                                     "note": "no drawing needed (bought item)"},
+                    "attached": None, "not_required": True}
         failed = sorted(k for k, v in (d.drawing.checks or {}).items() if not v)
         svg = Path(d.drawing.svg_path or "")
         try:

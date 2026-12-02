@@ -93,6 +93,60 @@ def print_requirements(meta: dict | None, requirements: str | None, notes: str |
     return part.requirements, list(dict.fromkeys(note_list)), fields
 
 
+_TRUE = {"1", "true", "yes", "on", "y"}
+_FALSE = {"0", "false", "no", "off", "n", ""}
+
+
+def item_fields(meta: dict, **form) -> dict:
+    """The item fields of a submission (make/buy, supplier, MPN, family, DXF control, shell
+    thickness, project, customer, variant), form values over the meta file's, validated."""
+    def pick(k):
+        v = form.get(k)
+        return v if v not in (None, "") else meta.get(k)
+
+    out: dict[str, Any] = {}
+    mb = pick("make_buy")
+    if mb not in (None, ""):
+        mb = str(mb).strip().lower()
+        if mb not in ("make", "buy"):
+            raise HTTPException(422, "make_buy must be 'make' or 'buy'")
+        out["make_buy"] = mb
+    for k in ("supplier", "mpn", "process_family", "dxf_file", "project", "customer", "variant"):
+        v = pick(k)
+        if v not in (None, ""):
+            out[k] = str(v).strip()
+    for k in ("mass_kg", "shell_thickness_mm"):
+        v = pick(k)
+        if v in (None, ""):
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            raise HTTPException(422, f"{k} must be a number") from None
+        if f <= 0:
+            raise HTTPException(422, f"{k} must be positive")
+        out[k] = f
+    dxf = pick("dxf_controlled")
+    if dxf not in (None, ""):
+        t = str(dxf).strip().lower() if not isinstance(dxf, bool) else ("true" if dxf else "false")
+        if t not in _TRUE | _FALSE:
+            raise HTTPException(422, "dxf_controlled must be true or false")
+        out["dxf_controlled"] = t in _TRUE
+    rc = pick("receiving_checks")
+    if rc not in (None, ""):
+        if isinstance(rc, list):
+            out["receiving_checks"] = [str(x).strip() for x in rc if str(x).strip()]
+        else:
+            try:
+                got = json.loads(rc)
+                if not isinstance(got, list):
+                    raise ValueError
+                out["receiving_checks"] = [str(x).strip() for x in got if str(x).strip()]
+            except ValueError:
+                out["receiving_checks"] = [ln.strip() for ln in str(rc).splitlines() if ln.strip()]
+    return out
+
+
 MAX_UPLOAD_BYTES = int(os.environ.get("MFGR_MAX_UPLOAD_MB", "200")) * 1024 * 1024
 MEDIA = {".glb": "model/gltf-binary", ".svg": "image/svg+xml", ".pdf": "application/pdf",
          ".dxf": "image/vnd.dxf", ".json": "application/json"}
@@ -242,12 +296,30 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                         finish: str | None = Form(None),
                         requirements: str | None = Form(None),
                         notes: str | None = Form(None),
+                        make_buy: str | None = Form(None),
+                        supplier: str | None = Form(None),
+                        mpn: str | None = Form(None),
+                        mass_kg: str | None = Form(None),
+                        receiving_checks: str | None = Form(None),
+                        process_family: str | None = Form(None),
+                        dxf_controlled: str | None = Form(None),
+                        dxf_file: str | None = Form(None),
+                        shell_thickness_mm: str | None = Form(None),
+                        project: str | None = Form(None),
+                        customer: str | None = Form(None),
+                        variant: str | None = Form(None),
                         meta: UploadFile | None = File(None),
                         user: str | None = Form(None),
                         ident: Identity = Depends(auth.current_identity)):
         """A STEP file plus, optionally, the print's requirements: a meta.json (the same
         schema as examples/hero/*.meta.json) and/or `requirements` rows and `notes`.
-        Characteristics with a print requirement take its limits; the rest are flagged."""
+        Characteristics with a print requirement take its limits; the rest are flagged.
+
+        Item fields (form or meta.json; all optional): `make_buy` ("make" | "buy"), `supplier`,
+        `mpn`, `mass_kg`, `receiving_checks` (JSON list or one per line), `process_family`
+        (machined, routed_panel, printed, moulded_shell, wound_tube or a shop family; empty ==
+        detected), `dxf_controlled` (true: the outline is the cut file's), `dxf_file`,
+        `shell_thickness_mm`, `project`, `customer`, `variant`."""
         name = file.filename or "part.step"
         if Path(name).suffix.lower() not in STEP_SUFFIXES:
             raise HTTPException(422, "upload a STEP file (.step or .stp)")
@@ -263,6 +335,16 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
             if not isinstance(meta_obj, dict):
                 raise HTTPException(422, "meta file must be a JSON object")
         reqs, note_list, mfields = print_requirements(meta_obj, requirements, notes)
+        item = item_fields(meta_obj or {}, make_buy=make_buy, supplier=supplier, mpn=mpn, mass_kg=mass_kg,
+                           receiving_checks=receiving_checks, process_family=process_family,
+                           dxf_controlled=dxf_controlled, dxf_file=dxf_file, shell_thickness_mm=shell_thickness_mm,
+                           project=project, customer=customer, variant=variant)
+        if item.get("process_family"):
+            from mfgr.families import catalogue
+
+            known = catalogue(svc.shop_file.load())
+            if item["process_family"] not in known:
+                raise HTTPException(422, f"process_family must be one of {', '.join(sorted(known))}")
         # form fields win over the meta file's
         part_number = part_number or mfields.get("part_number")
         description = description or mfields.get("description", "")
@@ -296,11 +378,12 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         part = PartInput(part_number=(part_number or Path(name).stem).strip(), revision=revision or "A",
                          description=description or "", material=material or None, quantity=qty,
                          finish=finish or None, step_path=str(dest.resolve()),
-                         requirements=reqs, notes=note_list)
+                         requirements=reqs, notes=note_list, **item)
         if ident.mode == "local" and not ident.user and not (user or "").strip():
             ident = Identity(user="anonymous", roles=ident.roles, mode="local")
         who = auth.acting(ident, user, "an upload", REVIEWER)
-        svc.store.add_submission(sub_id, name)
+        svc.store.add_submission(sub_id, name, {"part_number": part.part_number, "description": part.description,
+                                                "project": part.project, "make_buy": part.make_buy})
         background.add_task(svc.run_submission, sub_id, part, who)
         return {"draft_id": sub_id, "state": "pending", "status_url": f"/parts/{sub_id}"}
 
@@ -314,10 +397,18 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     # ---------- drafts ----------
 
     @r.get("/drafts")
-    def list_drafts():
+    def list_drafts(project: str | None = None):
+        """Every draft (newest first) with the work left on it, and the uploads still drafting or
+        failed (with the part number and description they were submitted with). ``project``
+        keeps one project's drafts; the list carries every project name for the filter."""
         pending = [{"id": s["id"], "state": s["state"], "filename": s["filename"], "error": s["error"],
-                    "created_at": s["created_at"]} for s in svc.store.open_submissions()]
-        return {"drafts": svc.store.list_drafts(counts=list_counts), "pending": pending}
+                    "created_at": s["created_at"], **(s.get("part") or {})} for s in svc.store.open_submissions()]
+        rows = svc.store.list_drafts(counts=list_counts)
+        projects = sorted({r.get("project") for r in rows if r.get("project")})
+        if project:
+            rows = [r for r in rows if (r.get("project") or "") == project]
+            pending = [p for p in pending if (p.get("project") or "") == project]
+        return {"drafts": rows, "pending": pending, "projects": projects}
 
     @r.get("/drafts/{draft_id}")
     def get_draft(draft_id: str):
@@ -433,6 +524,13 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         if kind in FILE_KINDS:
             if by_kind.get(kind):
                 cands.append(Path(by_kind[kind]).name)
+            if kind in ("svg", "pdf") and name != "shop_drawing.pdf" and d.status.value not in ("approved",
+                                                                                                "releasing",
+                                                                                                "released"):
+                # the DRAFT-stamped review copy, while the shop asks for one (it is never signed
+                # or released: the clean sheet is)
+                own = Path(by_kind.get(kind) or f"drawing.{kind}")
+                cands.insert(0, own.stem + ".draft" + own.suffix)
             cands += {"glb": ["model.glb"]}.get(kind, [f"drawing.{kind}"])
         elif kind != "json":
             raise HTTPException(404, "files are glb, svg, pdf, dxf or the stage json")

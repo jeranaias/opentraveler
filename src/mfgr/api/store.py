@@ -133,6 +133,9 @@ class Store:
         # where a release went (backend, redacted instance), recorded per job
         if "target" not in {r["name"] for r in self._db.execute("PRAGMA table_info(jobs)")}:
             self._db.execute("ALTER TABLE jobs ADD COLUMN target TEXT")
+        # the part number and description an upload was submitted with (a failed draft shows them)
+        if "part" not in {r["name"] for r in self._db.execute("PRAGMA table_info(submissions)")}:
+            self._db.execute("ALTER TABLE submissions ADD COLUMN part TEXT")
 
     def close(self) -> None:
         self._db.close()
@@ -212,6 +215,9 @@ class Store:
                         "status": r["status"], "part_number": r["part_number"],
                         "part_revision": d["part"]["revision"],
                         "description": d["part"].get("description", ""),
+                        "project": d["part"].get("project"), "customer": d["part"].get("customer"),
+                        "make_buy": d["part"].get("make_buy", "make"),
+                        "family": (d.get("routing") or {}).get("family"),
                         "created_at": r["created_at"], "updated_at": r["updated_at"]})
             if counts is not None:
                 with contextlib.suppress(Exception):  # an old row that no longer validates keeps its basics
@@ -297,23 +303,31 @@ class Store:
 
     # ---------- submissions ----------
 
-    def add_submission(self, sub_id: str, filename: str) -> None:
+    def add_submission(self, sub_id: str, filename: str, part: dict | None = None) -> None:
+        """``part``: what the upload was submitted as (part number, description, project, make/buy)."""
         t = now()
         with self._lock:
-            self._db.execute("INSERT INTO submissions (id, state, filename, created_at, updated_at)"
-                             " VALUES (?,?,?,?,?)", (sub_id, "pending", filename, t, t))
+            self._db.execute("INSERT INTO submissions (id, state, filename, created_at, updated_at, part)"
+                             " VALUES (?,?,?,?,?,?)", (sub_id, "pending", filename, t, t, _j(part)))
 
     def set_submission(self, sub_id: str, state: str, error: str | None = None) -> None:
         with self._lock:
             self._db.execute("UPDATE submissions SET state=?, error=?, updated_at=? WHERE id=?",
                              (state, error, now(), sub_id))
 
+    @staticmethod
+    def _sub_row(r: sqlite3.Row) -> dict:
+        out = dict(r)
+        raw = out.get("part")
+        out["part"] = json.loads(raw) if raw else None
+        return out
+
     def get_submission(self, sub_id: str) -> dict | None:
         rows = self._q("SELECT * FROM submissions WHERE id=?", (sub_id,))
-        return dict(rows[0]) if rows else None
+        return self._sub_row(rows[0]) if rows else None
 
     def open_submissions(self) -> list[dict]:
-        return [dict(r) for r in self._q(
+        return [self._sub_row(r) for r in self._q(
             "SELECT * FROM submissions WHERE state != 'done' ORDER BY created_at DESC")]
 
     # ---------- jobs ----------
