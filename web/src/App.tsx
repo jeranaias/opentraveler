@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { MOCK, api, setUser } from "./api";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { DECISIONS_EVENT, MOCK, api, setUser } from "./api";
 import type { Me } from "./types";
 import { PartsList } from "./screens/PartsList";
-import { DraftReview } from "./screens/DraftReview";
-import { ShopPage } from "./screens/ShopPage";
-import { ReleasesPage } from "./screens/ReleasesPage";
-import { SettingsPage } from "./screens/SettingsPage";
-import { DecisionsPage } from "./screens/DecisionsPage";
 import { nameProblem, setActing } from "./names";
+import { useStoreVersion } from "./live";
+import { loadDecisions, loadReleases, loadReview, loadSettings, loadShop } from "./routes";
+
+// every page but the parts list loads on demand (three.js comes with the part page)
+const DraftReview = lazy(() => loadReview().then((m) => ({ default: m.DraftReview })));
+const ShopPage = lazy(() => loadShop().then((m) => ({ default: m.ShopPage })));
+const ReleasesPage = lazy(() => loadReleases().then((m) => ({ default: m.ReleasesPage })));
+const SettingsPage = lazy(() => loadSettings().then((m) => ({ default: m.SettingsPage })));
+const DecisionsPage = lazy(() => loadDecisions().then((m) => ({ default: m.DecisionsPage })));
+
+function PageLoading() {
+  return <div className="page route-loading" aria-busy="true" aria-label="Loading"><div className="sk-line" style={{ width: "32%" }} /><div className="sk-line" style={{ width: "58%" }} /></div>;
+}
 
 function useHash(): string {
   const [h, setH] = useState(location.hash);
@@ -66,22 +74,23 @@ export function App() {
   const local = !me || me.mode === "local";
   setActing(local, reviewer);
   const badName = local ? nameProblem(reviewer) : null;
-  // header count: open decisions on every open part
+  // header count: open decisions on every open part (GET /drafts/summary, not the whole list),
+  // refreshed on navigation, after changes made here, and when the store version moves
   const [openCount, setOpenCount] = useState<number | null>(null);
+  const version = useStoreVersion();
   useEffect(() => {
     let off = false;
+    const ctl = new AbortController();
     const run = async () => {
       try {
-        const rows = await (await api()).listDrafts();
-        const n = rows.filter((r) => !r.pending && (r.status === "drafted" || r.status === "in_review"))
-          .reduce((a, r) => a + (r.decisions ?? 0), 0);
-        if (!off) setOpenCount(n);
-      } catch { /* the list is shown on its own page */ }
+        const s = await (await api()).summary(undefined, ctl.signal);
+        if (!off) setOpenCount(s.decisions);
+      } catch { /* older API without the summary: no count */ }
     };
     void run();
-    window.addEventListener("mfgr:decisions", run);
-    return () => { off = true; window.removeEventListener("mfgr:decisions", run); };
-  }, [hash]);
+    window.addEventListener(DECISIONS_EVENT, run);
+    return () => { off = true; ctl.abort(); window.removeEventListener(DECISIONS_EVENT, run); };
+  }, [page, draftId, version]);
   const [armReset, setArmReset] = useState(false);
   const [toast, setToast] = useState<{ msg: string; err: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -162,6 +171,7 @@ export function App() {
         )}
       </div>
       <div className="main">
+        <Suspense fallback={<PageLoading />}>
         {draftId
           ? <DraftReview key={draftId} id={draftId} reviewer={local ? reviewer.trim() || "engineer" : me?.user ?? ""} me={me} toast={show} />
           : page === "shop" ? <ShopPage hash={hash} toast={show} />
@@ -169,6 +179,7 @@ export function App() {
             : page === "releases" ? <ReleasesPage />
               : page === "settings" ? <SettingsPage tab={/^#\/settings\/people/.test(hash) ? "people" : "connections"} />
                 : <PartsList toast={show} />}
+        </Suspense>
       </div>
       {toast && <div className={`toast${toast.err ? " err" : ""}`} role="status">{toast.msg}</div>}
     </div>

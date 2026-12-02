@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { shopApi } from "../shopApi";
-import type { Draft, Me } from "../types";
+import type { Draft, DraftSummary, Me } from "../types";
+import { pool } from "../paging";
 import type { ReviewRule, ShopConfig } from "../shopTypes";
 import { buildQueue, gapCeiling, groupCount, queueCount, type QGroup, type QItem } from "../queue";
 import { reasonOk, recentReason, rememberReason } from "../flags";
@@ -13,28 +14,57 @@ export const decisionsChanged = () => window.dispatchEvent(new Event("mfgr:decis
 
 const pl = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const OPEN = new Set(["drafted", "in_review"]);
+const CONCURRENCY = 6;
 const RULE_HELP: Record<ReviewRule["cause"], string> = {
   general_tolerance: "Confirms the general tolerance block on every open and new draft.",
   no_history: "Confirms time estimates that only lack shop history, on every open and new draft.",
   estimate_gap: "Confirms time estimates whose two sources differ by at most this much.",
 };
 
-async function loadAll(): Promise<{ drafts: Draft[]; shop: ShopConfig | null; me: Me | null }> {
+type Data = { drafts: Draft[]; shop: ShopConfig | null; me: Me | null; loading: boolean };
+
+/** The open drafts that have something to decide (paged list rows; a row with no count yet is
+ * fetched to find out). */
+async function openWithDecisions(signal: AbortSignal): Promise<DraftSummary[]> {
+  const a = await api();
+  const out: DraftSummary[] = [];
+  let cursor: string | null = null;
+  do {
+    const p = await a.listPage({ limit: 500, cursor, status: "review", sort: "flags", signal });
+    for (const r of p.rows) if (!r.pending && OPEN.has(r.status) && (r.decisions == null || r.decisions > 0)) out.push(r);
+    cursor = p.next_cursor;
+  } while (cursor && !signal.aborted);
+  return out;
+}
+
+/** Load the queue: the open drafts with decisions, at most CONCURRENCY at a time, handed to
+ * `onData` as they arrive (batched, so a long list does not rebuild the queue per draft). A reload
+ * (progressive false) keeps what is shown until the whole queue is in. */
+async function loadAll(signal: AbortSignal, onData: (d: Data) => void, progressive: boolean): Promise<void> {
   const a = await api();
   const [rows, shop, me] = await Promise.all([
-    a.listDrafts(),
+    openWithDecisions(signal),
     shopApi().then((s) => s.get()).then((v) => v.shop).catch(() => null),
     a.me().catch(() => null),
   ]);
-  const open = rows.filter((r) => !r.pending && OPEN.has(r.status));
-  const drafts = (await Promise.all(open.map((r) => a.getDraft(r.id).catch(() => null)))).filter((d): d is Draft => !!d);
-  drafts.sort((x, y) => x.part.part_number.localeCompare(y.part.part_number));
-  return { drafts, shop, me };
+  const drafts: Draft[] = [];
+  const emit = (loading: boolean) => {
+    if (signal.aborted) return;
+    onData({ drafts: [...drafts].sort((x, y) => x.part.part_number.localeCompare(y.part.part_number)), shop, me, loading });
+  };
+  if (progressive) emit(rows.length > 0);
+  let timer: number | undefined;
+  await pool(rows, CONCURRENCY, (r) => a.getDraft(r.id).catch(() => null), (d) => {
+    if (d) drafts.push(d);
+    if (progressive && timer == null) timer = window.setTimeout(() => { timer = undefined; emit(true); }, 120);
+  }, signal);
+  window.clearTimeout(timer);
+  emit(false);
 }
 
 export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void }) {
   const { toast } = props;
-  const [data, setData] = useState<{ drafts: Draft[]; shop: ShopConfig | null; me: Me | null } | null>(null);
+  const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -45,11 +75,17 @@ export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void
   const [ruleFor, setRuleFor] = useState<string | null>(null);
   const anchor = useRef<Record<string, number>>({});
 
+  const ctl = useRef<AbortController | null>(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const load = useCallback(async () => {
-    try { setData(await loadAll()); setErr(null); }
-    catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    ctl.current?.abort();
+    const c = new AbortController();
+    ctl.current = c;
+    try { await loadAll(c.signal, setData, dataRef.current == null); if (!c.signal.aborted) setErr(null); }
+    catch (e) { if (!c.signal.aborted && (e as Error)?.name !== "AbortError") setErr(e instanceof Error ? e.message : String(e)); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => ctl.current?.abort(); }, [load]);
 
   const groups = useMemo(() => (data ? buildQueue(data.drafts, data.shop) : []), [data]);
   const items = useMemo(() => new Map(groups.flatMap((g) => g.items.map((i) => [i.key, { g, i }] as const))), [groups]);
@@ -172,7 +208,8 @@ export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void
 
       {err && <div className="card q-err"><b>Could not load the decisions</b><div>{err}</div><button className="btn small" onClick={() => void load()}>Retry</button></div>}
       {!data && !err && <div className="card shop-sk"><div className="sk-line" style={{ width: "40%" }} /><div className="sk-line" style={{ width: "70%" }} /><div className="sk-line" style={{ width: "55%" }} /></div>}
-      {data && !groups.length && <div className="card q-empty">Nothing to decide. Every open part is ready for approval.</div>}
+      {data?.loading && <div className="muted q-loading" aria-live="polite">Loading parts… {data.drafts.length ? `${pl(data.drafts.length, "part")} so far` : ""}</div>}
+      {data && !data.loading && !groups.length && <div className="card q-empty">Nothing to decide. Every open part is ready for approval.</div>}
 
       <div className="q-groups">
         {groups.map((g) => {

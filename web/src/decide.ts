@@ -117,6 +117,7 @@ export function drawingBlock(g: DrawingGate): string | null {
 
 /** What the checker found on the sheet, in words: "1 critical, 2 major, 0 minor" or why it did not run. */
 export function checkerText(c: CheckerVerdict): string {
+  if ((c.ok === null || c.ok === undefined) && c.pending) return "checking the sheet…";
   if (c.ok === null || c.ok === undefined) return c.error ? `not checked (${c.error})` : "not checked";
   return `${c.critical ?? 0} critical, ${c.major ?? 0} major, ${c.minor ?? 0} minor`;
 }
@@ -189,6 +190,6 @@ export function reviewSummary(d: Draft): ReviewSummary {
   if (general) parts.push(pl(general, "general-tolerance confirmation"));
   if (other) parts.push(pl(other, "draft confirmation"));
   if (checksFailed) parts.push(`${pl(checksFailed, "drawing check")} failed`);
-  else if (checkerUnmet) parts.push("drawing not passed by the checker");
+  else if (checkerUnmet) parts.push(gate.checker.pending ? "checking the sheet…" : "drawing not passed by the checker");
   return { lines, ready, decisions, general, other, checksFailed, checkerUnmet, text: parts.join(" · ") };
 }

@@ -1,21 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MOCK, api } from "../api";
+import { lazy, memo, Suspense, type ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MOCK, api, type DraftPage, type DraftsSummary, type ListSort, type ListStatus } from "../api";
 import type { DraftSummary } from "../types";
 import { StatusChip } from "../components/Chips";
 import { Thumb } from "../components/Thumb";
 import { useCountUp } from "../components/theme";
 import { fmtAgo, fmtMin, fmtTime } from "../format";
-import { UploadDialog } from "./UploadDialog";
+import { appendPage, gridMetrics, moveIndex, nextLimit, refreshHead, scrollToRow, visibleRows } from "../paging";
+import { pokeQueue, useStoreVersion } from "../live";
+import { loadUpload, preloadReview, whenIdle } from "../routes";
 import { FirstRun } from "./FirstRun";
 
-type Filter = "all" | "review" | "approved" | "released";
-const FILTERS: { id: Filter; label: string; test: (r: DraftSummary) => boolean }[] = [
-  { id: "all", label: "All", test: () => true },
-  { id: "review", label: "To review", test: (r) => r.status === "drafted" || r.status === "in_review" || !!r.pending },
-  { id: "approved", label: "Approved", test: (r) => r.status === "approved" || r.status === "releasing" },
-  { id: "released", label: "Released", test: (r) => r.status === "released" },
+const UploadDialog = lazy(() => loadUpload().then((m) => ({ default: m.UploadDialog })));
+
+type Filter = Extract<ListStatus, "all" | "review" | "approved" | "released">;
+const FILTERS: { id: Filter; label: string; count: (s: DraftsSummary) => number }[] = [
+  { id: "all", label: "All", count: (s) => s.total + s.pending },
+  { id: "review", label: "To review", count: (s) => s.review + s.pending },
+  { id: "approved", label: "Approved", count: (s) => s.approved },
+  { id: "released", label: "Released", count: (s) => s.released },
 ];
-type Sort = "updated" | "part" | "flags";
+type Sort = Extract<ListSort, "updated" | "part" | "flags">;
+
+const PAGE = 60;       // first page: one fast screenful and some
+const MAX_PAGE = 240;  // a far scroll asks for more at once
+const MIN_COL = 296, GAP = 16, BODY_H = 166, OVERSCAN = 2;
 
 function Stat(props: { n: number; label: string; tone?: "warn" | "ok" | "accent" }) {
   const v = useCountUp(props.n, 650);
@@ -33,20 +41,21 @@ function cycle(r: DraftSummary): { v: string; l: string } | null {
   return { v: fmtMin(r.run_min), l: "min/part run" };
 }
 
-function PartCard(props: { r: DraftSummary; i: number }) {
+const PartCard = memo(function PartCard(props: { r: DraftSummary; idx: number; delay: number | null }) {
   const { r } = props;
   const href = `#/drafts/${encodeURIComponent(r.id)}`;
   const c = cycle(r);
   const open = r.status === "drafted" || r.status === "in_review";
   const work = r.decisions ?? r.flags;
   return (
-    <a className={`pcard s-${r.status}${r.pending ? " pending" : ""}`} href={href} style={{ animationDelay: `${Math.min(props.i, 12) * 35}ms` }}
-      data-card={r.id}>
+    <a className={`pcard s-${r.status}${r.pending ? " pending" : ""}${props.delay != null ? " enter" : ""}`} href={href}
+      style={props.delay != null ? { animationDelay: `${props.delay}ms` } : undefined} data-card={r.id} data-idx={props.idx}>
       <div className="pc-media">
         {r.pending ? <div className="thumb sk" /> : <Thumb draftId={r.id} thumb={r.thumb} alt={r.part_number} />}
         <span className="pc-status">
           {r.pending
-            ? (r.pending.state === "failed" ? <span className="chip err" title={r.pending.error ?? ""}>Drafting failed</span> : <span className="chip accent">Drafting…</span>)
+            ? (r.pending.state === "failed" ? <span className="chip err" title={r.pending.error ?? ""}>Drafting failed</span>
+              : <span className="chip accent">{r.pending.stage ? `Drafting: ${r.pending.stage}…` : "Drafting…"}</span>)
             : <StatusChip s={r.status} />}
         </span>
         {open && work != null && !r.pending && (
@@ -79,70 +88,242 @@ function PartCard(props: { r: DraftSummary; i: number }) {
       </div>
     </a>
   );
-}
+});
 
-function SkeletonCard(props: { i: number }) {
+const SkeletonCard = memo(function SkeletonCard(props: { delay: number | null }) {
   return (
-    <div className="pcard skel" style={{ animationDelay: `${props.i * 35}ms` }} aria-hidden="true">
+    <div className={`pcard skel${props.delay != null ? " enter" : ""}`} style={props.delay != null ? { animationDelay: `${props.delay}ms` } : undefined} aria-hidden="true">
       <div className="pc-media"><div className="thumb sk" /></div>
       <div className="pc-body">
-        <div className="sk-line" style={{ width: "46%" }} />
-        <div className="sk-line" style={{ width: "88%" }} />
-        <div className="sk-line" style={{ width: "62%" }} />
-        <div className="sk-line" style={{ width: "100%", marginTop: 10 }} />
+        <div className="sk-line" style={SK_W[0]} />
+        <div className="sk-line" style={SK_W[1]} />
+        <div className="sk-line" style={SK_W[2]} />
+        <div className="sk-line" style={SK_W[3]} />
       </div>
     </div>
   );
+});
+const SK_W = [{ width: "46%" }, { width: "88%" }, { width: "62%" }, { width: "100%", marginTop: 10 }];
+
+interface Query { status: Filter; sort: Sort; project: string; q: string }
+interface List { key: string; rows: DraftSummary[]; pending: DraftSummary[]; cursor: string | null; total: number; version: number }
+
+const keyOf = (q: Query) => `${q.status}|${q.sort}|${q.project}|${q.q.trim().toLowerCase()}`;
+const isAbort = (e: unknown) => (e as Error)?.name === "AbortError";
+
+// what the list showed when the user opened a part: Back shows it at once, where it was
+let saved: { query: Query; list: List; sum: DraftsSummary | null; scrollTop: number } | null = null;
+
+/** The nearest scrolling ancestor (the app's .main), or the document. */
+function scrollerOf(el: HTMLElement): HTMLElement {
+  for (let n = el.parentElement; n; n = n.parentElement) {
+    const o = getComputedStyle(n).overflowY;
+    if (o === "auto" || o === "scroll") return n;
+  }
+  return document.scrollingElement as HTMLElement;
 }
 
 export function PartsList(props: { toast: (m: string, err?: boolean) => void }) {
-  const [rows, setRows] = useState<DraftSummary[] | null>(null);
+  const [list, setList] = useState<List | null>(saved?.list ?? null);
+  const [sum, setSum] = useState<DraftsSummary | null>(saved?.sum ?? null);
   const [err, setErr] = useState<string | null>(null);
   const [upload, setUpload] = useState<{ file: File | null } | null>(null);
-  const [filter, setFilter] = useState<Filter>("all");
-  const [sort, setSort] = useState<Sort>("updated");
-  const [q, setQ] = useState("");
-  const [project, setProject] = useState("");
+  const [filter, setFilter] = useState<Filter>(saved?.query.status ?? "all");
+  const [sort, setSort] = useState<Sort>(saved?.query.sort ?? "updated");
+  const [q, setQ] = useState(saved?.query.q ?? "");
+  const [qDeb, setQDeb] = useState(q);
+  const [project, setProject] = useState(saved?.query.project ?? "");
   const [pageDrag, setPageDrag] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const version = useStoreVersion();
 
-  const load = useCallback(async () => {
-    try { setRows(await (await api()).listDrafts()); setErr(null); }
-    catch (e) { setErr(String((e as Error).message ?? e)); }
+  useEffect(() => { const t = window.setTimeout(() => setQDeb(q), 200); return () => window.clearTimeout(t); }, [q]);
+  const query = useMemo<Query>(() => ({ status: filter, sort, project, q: qDeb }), [filter, sort, project, qDeb]);
+  const key = keyOf(query);
+
+  // ---------- data: first page per query, further pages on scroll, head refresh on version ----------
+  const listRef = useRef(list);
+  listRef.current = list;
+  const firstCtl = useRef<AbortController | null>(null);
+  const moreCtl = useRef<AbortController | null>(null);
+
+  const fetchPage = useCallback(async (qq: Query, cursor: string | null, limit: number, signal: AbortSignal): Promise<DraftPage> =>
+    (await api()).listPage({ limit, cursor, sort: qq.sort, status: qq.status, project: qq.project || undefined, q: qq.q || undefined, signal }), []);
+
+  const loadFirst = useCallback(async (qq: Query, mode: "replace" | "refresh") => {
+    firstCtl.current?.abort();
+    if (mode === "replace") moreCtl.current?.abort();
+    const ctl = new AbortController();
+    firstCtl.current = ctl;
+    const k = keyOf(qq);
+    try {
+      const p = await fetchPage(qq, null, PAGE, ctl.signal);
+      if (ctl.signal.aborted) return;
+      setList((cur) => {
+        if (mode === "refresh" && cur && cur.key === k) {
+          const rows = refreshHead(cur.rows, p.rows);
+          // the loaded tail keeps its cursor; a short list takes the new one
+          const cursor = cur.rows.length > p.rows.length ? cur.cursor : p.next_cursor;
+          return { key: k, rows, pending: refreshHead([], p.pending), cursor, total: p.total, version: p.version };
+        }
+        return { key: k, rows: p.rows, pending: p.pending, cursor: p.next_cursor, total: p.total, version: p.version };
+      });
+      setErr(null);
+    } catch (e) {
+      if (!isAbort(e)) setErr(String((e as Error).message ?? e));
+    }
+  }, [fetchPage]);
+
+  const loadSummary = useCallback(async (proj: string) => {
+    try { setSum(await (await api()).summary(proj || undefined)); } catch { /* the stats wait for the next refresh */ }
   }, []);
-  useEffect(() => { void load(); }, [load]);
 
-  const shown = useMemo(() => {
-    if (!rows) return null;
-    const t = q.trim().toLowerCase();
-    const f = FILTERS.find((x) => x.id === filter)!;
-    const list = rows.filter((r) => f.test(r) && (!project || (r.project ?? "") === project)
-      && (!t || [r.part_number, r.description, r.material ?? "", r.project ?? ""].some((s) => s.toLowerCase().includes(t))));
-    const by: Record<Sort, (a: DraftSummary, b: DraftSummary) => number> = {
-      updated: (a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""),
-      part: (a, b) => a.part_number.localeCompare(b.part_number),
-      flags: (a, b) => (b.decisions ?? b.flags ?? -1) - (a.decisions ?? a.flags ?? -1),
-    };
-    return list.sort(by[sort]);
-  }, [rows, filter, sort, q, project]);
-  const projects = useMemo(() => [...new Set((rows ?? []).map((r) => r.project).filter((x): x is string => !!x))].sort(), [rows]);
+  // a new query: the first page (a saved list for the same query shows at once and refreshes)
+  const restored = useRef(saved && keyOf(saved.query) === key ? saved.scrollTop : null);
+  useEffect(() => {
+    const same = listRef.current?.key === key;
+    void loadFirst(query, same ? "refresh" : "replace");
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void loadSummary(project); }, [project, loadSummary]);
 
-  const counts = useMemo(() => {
-    const r = rows ?? [];
-    const open = r.filter((x) => x.status === "drafted" || x.status === "in_review");
-    return {
-      total: r.length,
-      review: open.length,
-      // distinct decisions (a question that clears 8 lines is 1); flagged lines when not reported
-      flags: open.reduce((a, x) => a + (x.decisions ?? x.flags ?? 0), 0),
-      exact: open.every((x) => x.decisions != null),
-      approved: r.filter((x) => x.status === "approved").length,
-      released: r.filter((x) => x.status === "released").length,
-    };
-  }, [rows]);
+  // the store moved (an upload drafted, someone approved): refresh what is on screen
+  const seenVersion = useRef<number | null>(null);
+  useEffect(() => {
+    if (version == null) return;
+    const prev = seenVersion.current;
+    seenVersion.current = version;
+    if (prev == null || prev === version) return;
+    if (listRef.current && listRef.current.version === version) return;
+    void loadFirst(query, "refresh");
+    void loadSummary(project);
+  }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // keyboard: / filter, u upload, arrows (or j/k) move between cards, Enter opens
+  const loadingMore = useRef(false);
+  const loadMore = useCallback(async (wantRows: number) => {
+    const cur = listRef.current;
+    if (!cur || !cur.cursor || loadingMore.current || cur.key !== key) return;
+    loadingMore.current = true;
+    const ctl = new AbortController();
+    moreCtl.current = ctl;
+    try {
+      const p = await fetchPage(query, cur.cursor, nextLimit(cur.rows.length, wantRows, PAGE, MAX_PAGE), ctl.signal);
+      if (ctl.signal.aborted) return;
+      setList((l) => (l && l.key === cur.key && l.cursor === cur.cursor
+        ? { ...l, rows: appendPage(l.rows, p.rows), cursor: p.next_cursor, total: p.total } : l));
+    } catch (e) {
+      if (!isAbort(e)) setErr(String((e as Error).message ?? e));
+    } finally { loadingMore.current = false; }
+  }, [fetchPage, key, query]);
+
+  useEffect(() => () => { firstCtl.current?.abort(); moreCtl.current?.abort(); }, []);
+  // the part page's code, fetched while the user looks at the list
+  useEffect(() => (list ? whenIdle(preloadReview) : undefined), [!!list]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------- items: pending uploads first, loaded rows, placeholders up to the total, the drop card ----------
+  const cur = list; // stale rows stay (dimmed) until the new query answers
+  const stale = !!list && list.key !== key;
+  const pending = cur?.pending ?? [];
+  const rows = cur?.rows ?? [];
+  const known = cur ? (cur.cursor ? Math.max(cur.total, rows.length) : rows.length) : 0;
+  const loaded = pending.length + rows.length;
+  const firstRun = !MOCK && !!sum && sum.total === 0 && sum.pending === 0 && !err && !!list && !rows.length && !pending.length;
+  const empty = !!cur && !stale && !rows.length && !pending.length && (sum?.total ?? 0) > 0;
+  const count = cur ? pending.length + known + (empty ? 0 : 1) : 8; // 8 skeletons before the first page
+
+  // ---------- virtual grid ----------
+  const [width, setWidth] = useState(0);
+  const [range, setRange] = useState({ start: 0, end: 3 });
+  const scroller = useRef<HTMLElement | null>(null);
+  const lastScroll = useRef(saved?.scrollTop ?? 0);
+  const m = useMemo(() => gridMetrics(width || 1200, MIN_COL, GAP, BODY_H), [width]);
+  const totalRows = Math.ceil(count / m.cols);
+  const mRef = useRef(m);
+  mRef.current = m;
+  const rowsRef = useRef(totalRows);
+  rowsRef.current = totalRows;
+
+  const gridOffset = () => {
+    const g = grid.current, s = scroller.current;
+    if (!g || !s) return 0;
+    return g.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop;
+  };
+  const measure = useCallback(() => {
+    const s = scroller.current;
+    if (!s) return;
+    const r = visibleRows(s.scrollTop, s.clientHeight, gridOffset(), mRef.current.rowH, rowsRef.current, OVERSCAN);
+    setRange((o) => (o.start === r.start && o.end === r.end ? o : r));
+  }, []);
+
+  useLayoutEffect(() => {
+    const g = grid.current;
+    if (!g) return;
+    const s = scrollerOf(g);
+    scroller.current = s;
+    const ro = new ResizeObserver(() => { setWidth(g.clientWidth); measure(); });
+    ro.observe(g);
+    ro.observe(s);
+    setWidth(g.clientWidth);
+    const on = () => { lastScroll.current = s.scrollTop; measure(); };
+    s.addEventListener("scroll", on, { passive: true });
+    return () => { ro.disconnect(); s.removeEventListener("scroll", on); };
+  }, [firstRun, measure]);
+  useLayoutEffect(() => { measure(); }, [m, totalRows, measure]);
+
+  // Back from a part: the scroll position it had
+  useLayoutEffect(() => {
+    if (restored.current != null && scroller.current && list && width > 0) {
+      scroller.current.scrollTop = restored.current;
+      restored.current = null;
+      measure();
+    }
+  }, [list, width, measure]);
+  // remember the list for Back (the scroll position as last scrolled: on unmount the
+  // scroller already holds the next page)
+  useEffect(() => () => {
+    const l = listRef.current;
+    if (l) saved = { query: { status: filter, sort, project, q }, list: l, sum, scrollTop: lastScroll.current };
+  });
+
+  // infinite scroll: ask for more rows before the window reaches the placeholders
+  const startIdx = range.start * m.cols;
+  const endIdx = Math.min(count, range.end * m.cols);
+  useEffect(() => {
+    if (!cur || stale || !cur.cursor) return;
+    const want = endIdx + m.cols * 2 - pending.length;
+    if (want > rows.length) void loadMore(want);
+  }, [endIdx, rows.length, cur?.cursor, stale]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the first screen fades in once; nothing animates while scrolling
+  const [entering, setEntering] = useState(!saved);
+  useEffect(() => {
+    if (!list || !entering) return;
+    const t = window.setTimeout(() => setEntering(false), 900);
+    return () => window.clearTimeout(t);
+  }, [!!list]); // eslint-disable-line react-hooks/exhaustive-deps
+  const delayOf = (i: number) => (entering && range.start === 0 && i < 12 ? i * 35 : null);
+
+  // ---------- keyboard: / filter, u upload, arrows (or j/k) move between cards, Enter opens ----------
+  const focusNext = useRef<number | null>(null);
+  const focusCard = useCallback((i: number) => {
+    const s = scroller.current, mm = mRef.current;
+    if (!s) return;
+    const row = Math.floor(i / mm.cols);
+    const top = scrollToRow(row, s.scrollTop, s.clientHeight, gridOffset(), mm.rowH, GAP);
+    if (top != null) s.scrollTop = top;
+    const el = grid.current?.querySelector<HTMLElement>(`[data-idx="${i}"]`);
+    if (el) el.focus({ preventScroll: true });
+    else { focusNext.current = i; measure(); }
+  }, [measure]);
+  useLayoutEffect(() => {
+    const i = focusNext.current;
+    if (i == null) return;
+    const el = grid.current?.querySelector<HTMLElement>(`[data-idx="${i}"]`);
+    if (el) { focusNext.current = null; el.focus({ preventScroll: true }); }
+  });
+
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || upload) return;
@@ -151,28 +332,48 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
       if (e.key === "/" && !typing) { e.preventDefault(); search.current?.focus(); return; }
       if (typing) return;
       if (e.key === "u") { e.preventDefault(); setUpload({ file: null }); return; }
-      const moves: Record<string, number> = { ArrowRight: 1, j: 1, ArrowLeft: -1, k: -1 };
-      const cards = [...(grid.current?.querySelectorAll<HTMLAnchorElement>("a.pcard") ?? [])];
-      if (!cards.length) return;
-      const cols = Math.max(1, Math.round((grid.current!.clientWidth + 16) / (cards[0].offsetWidth + 16)));
-      moves.ArrowDown = cols; moves.ArrowUp = -cols;
-      const d = moves[e.key];
-      if (d == null) return;
-      const i = cards.indexOf(document.activeElement as HTMLAnchorElement);
-      const n = i < 0 ? 0 : Math.min(cards.length - 1, Math.max(0, i + d));
+      const at = (document.activeElement as HTMLElement | null)?.dataset?.idx;
+      const n = moveIndex(at == null ? -1 : Number(at), e.key, mRef.current.cols, loadedRef.current);
+      if (n == null) return;
       e.preventDefault();
-      cards[n].focus();
+      focusCard(n);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [upload]);
+  }, [upload, focusCard]);
 
+  const refresh = () => { void loadFirst(query, "refresh"); void loadSummary(project); };
   const onUploaded = (id: string | null) => {
     setUpload(null);
     props.toast("Uploaded. Drafting started.");
+    pokeQueue();
     if (id) location.hash = `#/drafts/${encodeURIComponent(id)}`;
-    else void load();
+    else refresh();
   };
+
+  const items: ReactElement[] = [];
+  for (let i = startIdx; i < endIdx; i++) {
+    const d = delayOf(i - startIdx);
+    if (!cur) { items.push(<SkeletonCard key={`sk${i}`} delay={d} />); continue; }
+    if (i < pending.length) { items.push(<PartCard key={pending[i].id} r={pending[i]} idx={i} delay={d} />); continue; }
+    const j = i - pending.length;
+    if (j < rows.length) { items.push(<PartCard key={rows[j].id} r={rows[j]} idx={i} delay={d} />); continue; }
+    if (i === count - 1 && !empty) {
+      items.push(
+        <button key="drop" className="pcard drop-card" onClick={() => setUpload({ file: null })}>
+          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 19V8M9 12.5L14 7.5l5 5M6 22h16" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          <span>Drop a STEP file anywhere on this page, or click to upload</span>
+          <span className="faint num">.step · .stp</span>
+        </button>,
+      );
+      continue;
+    }
+    items.push(<SkeletonCard key={`sk${i}`} delay={null} />);
+  }
+
+  const gridStyle = useMemo(() => ({ height: Math.max(0, totalRows * m.rowH - GAP) }), [totalRows, m.rowH]);
+  const winStyle = useMemo(() => ({ transform: `translateY(${range.start * m.rowH}px)`, gridTemplateColumns: `repeat(${m.cols}, minmax(0, 1fr))`,
+    gridAutoRows: `${m.cardH}px`, ["--card-h" as string]: `${m.cardH}px` }), [range.start, m]);
 
   return (
     <div className={`page parts${pageDrag ? " dragging" : ""}`}
@@ -186,11 +387,11 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
           <span className="muted">Drafts from STEP: routing, inspection plan and drawing, each awaiting review before release.</span>
         </div>
         <div className="stats">
-          <Stat n={counts.total} label="Drafts" />
-          <Stat n={counts.review} label="To review" tone="accent" />
-          <Stat n={counts.flags} label={counts.exact ? "Decisions" : "Flagged lines"} tone="warn" />
-          <Stat n={counts.approved} label="Approved" tone="ok" />
-          <Stat n={counts.released} label="Released" tone="ok" />
+          <Stat n={sum?.total ?? 0} label="Drafts" />
+          <Stat n={sum?.review ?? 0} label="To review" tone="accent" />
+          <Stat n={sum?.decisions ?? 0} label={!sum || sum.exact ? "Decisions" : "Flagged lines"} tone="warn" />
+          <Stat n={sum?.approved ?? 0} label="Approved" tone="ok" />
+          <Stat n={sum?.released ?? 0} label="Released" tone="ok" />
         </div>
       </div>
       <div className="toolbar">
@@ -198,7 +399,7 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
           {FILTERS.map((f) => (
             <button key={f.id} role="tab" aria-selected={filter === f.id} className={filter === f.id ? "on" : ""} onClick={() => setFilter(f.id)}>
               {f.label}
-              {rows && <span className="n num">{rows.filter(f.test).length}</span>}
+              {sum && <span className="n num">{f.count(sum)}</span>}
             </button>
           ))}
         </div>
@@ -207,14 +408,14 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
           <input ref={search} placeholder="Part number, description, material" value={q} onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") { setQ(""); (e.target as HTMLInputElement).blur(); }
-              if (e.key === "Enter") grid.current?.querySelector<HTMLAnchorElement>("a.pcard")?.focus();
+              if (e.key === "Enter") { setQDeb(q); if (loaded) focusCard(0); }
             }} />
           <kbd>/</kbd>
         </div>
-        {projects.length > 0 && (
+        {(sum?.projects.length ?? 0) > 0 && (
           <select className="select" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Filter by project">
             <option value="">All projects</option>
-            {projects.map((x) => <option key={x} value={x}>{x}</option>)}
+            {sum!.projects.map((x) => <option key={x} value={x}>{x}</option>)}
           </select>
         )}
         <select className="select" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
@@ -223,7 +424,7 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
           <option value="flags">Most to decide</option>
         </select>
         <div className="spacer" />
-        <button className="btn ghost" onClick={() => void load()} title="Refresh">Refresh</button>
+        <button className="btn ghost" onClick={refresh} title="Refresh">Refresh</button>
         <button className="btn primary" onClick={() => setUpload({ file: null })} title="Upload a STEP file (u)">
           <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 11V3M3.5 6.5L7 3l3.5 3.5M2 12.5h10" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
           Upload STEP…
@@ -231,24 +432,22 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
       </div>
       {err && <div className="err-box">Could not load drafts: {err}</div>}
       {/* first run: an empty store (not sample data) gets the setup checklist instead of an empty grid */}
-      {!MOCK && rows?.length === 0 && !err ? <FirstRun onUpload={() => setUpload({ file: null })} /> : <div className="cards" ref={grid}>
-        {!shown && !err && Array.from({ length: 8 }, (_, i) => <SkeletonCard key={i} i={i} />)}
-        {shown?.map((r, i) => <PartCard key={r.id} r={r} i={i} />)}
-        {shown && (shown.length > 0 || !rows?.length) && (
-          <button className="pcard drop-card" onClick={() => setUpload({ file: null })}>
-            <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 19V8M9 12.5L14 7.5l5 5M6 22h16" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
-            <span>Drop a STEP file anywhere on this page, or click to upload</span>
-            <span className="faint num">.step · .stp</span>
-          </button>
-        )}
-      </div>}
-      {shown && shown.length === 0 && rows && rows.length > 0 && (
-        <div className="empty">
-          No drafts match{q.trim() ? <> “{q.trim()}”</> : ""}{filter !== "all" ? " in this view" : ""}.{" "}
-          <button className="btn small" onClick={() => { setQ(""); setFilter("all"); }}>Show all drafts</button>
+      {firstRun ? <FirstRun onUpload={() => setUpload({ file: null })} /> : (
+        <div className={`vgrid-wrap${stale ? " stale" : ""}`} ref={grid} style={gridStyle} onPointerOver={preloadReview} aria-busy={!cur || stale}>
+          <div className="cards vgrid" style={winStyle}>{items}</div>
         </div>
       )}
-      {upload && <UploadDialog initialFile={upload.file} onClose={() => setUpload(null)} onUploaded={onUploaded} />}
+      {empty && (
+        <div className="empty">
+          No drafts match{qDeb.trim() ? <> “{qDeb.trim()}”</> : ""}{filter !== "all" || project ? " in this view" : ""}.{" "}
+          <button className="btn small" onClick={() => { setQ(""); setQDeb(""); setFilter("all"); setProject(""); }}>Show all drafts</button>
+        </div>
+      )}
+      {upload && (
+        <Suspense fallback={null}>
+          <UploadDialog initialFile={upload.file} onClose={() => setUpload(null)} onUploaded={onUploaded} />
+        </Suspense>
+      )}
     </div>
   );
 }

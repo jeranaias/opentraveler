@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { api } from "../api";
 import type { Vec3 } from "../types";
 import { ViewCube, type View } from "./ViewCube";
 import { cssVar as css, reducedMotion } from "./theme";
+import { buildGroup, parseGlb } from "../three/glbClient";
+import type { ParsedGlb } from "../three/glbParse";
 
 const EASE_MS = 140; // colour ease
 const CAM_MS = 520; // camera moves
@@ -43,8 +44,83 @@ interface Ctx {
   sectionOn: boolean;
   anims: Set<(t: number) => boolean>;
   needs: boolean;
+  /** true while the model's shaders compile in parallel: nothing renders (a render would compile them synchronously) */
+  hold: boolean;
   raf: number;
 }
+
+// One WebGL renderer and environment map for the session: the canvas moves between part pages,
+// so shader programs compile once and the environment is filtered once.
+let sharedRenderer: THREE.WebGLRenderer | null = null;
+let sharedEnv: THREE.Texture | null = null;
+function stageRenderer(): THREE.WebGLRenderer {
+  if (!sharedRenderer) {
+    const r = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    r.toneMapping = THREE.NeutralToneMapping;
+    r.toneMappingExposure = 1.0;
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.localClippingEnabled = true;
+    r.debug.checkShaderErrors = import.meta.env.DEV;
+    sharedRenderer = r;
+  }
+  return sharedRenderer;
+}
+let envPending: Promise<THREE.Texture> | null = null;
+/** The filtered room environment. The room's shaders compile in parallel first (as PMREM draws
+ * them: into a render target, no tone mapping), so only the blur shader compiles in line. */
+function stageEnv(r: THREE.WebGLRenderer): Promise<THREE.Texture> {
+  if (sharedEnv) return Promise.resolve(sharedEnv);
+  envPending ??= (async () => {
+    const room = new RoomEnvironment();
+    const rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType });
+    const cam = new THREE.PerspectiveCamera(90, 1, 0.1, 100);
+    const prev = r.getRenderTarget(), tm = r.toneMapping;
+    r.setRenderTarget(rt);
+    r.toneMapping = THREE.NoToneMapping;
+    const compiling = r.compileAsync(room, cam).catch(() => undefined);
+    r.setRenderTarget(prev);
+    r.toneMapping = tm;
+    await compiling;
+    rt.dispose();
+    await nextTask();
+    const pmrem = new THREE.PMREMGenerator(r);
+    sharedEnv = pmrem.fromScene(room, 0.04).texture;
+    pmrem.dispose();
+    return sharedEnv;
+  })();
+  return envPending;
+}
+/** Create the shared renderer and environment ahead of the first part page, one step per idle
+ * period (the page's first WebGL context can take hundreds of ms to open). */
+export function prewarmStage(): void {
+  const w = window as Window & { requestIdleCallback?: (cb: (d: { timeRemaining(): number }) => void, o?: { timeout: number }) => number };
+  if (sharedEnv || !w.requestIdleCallback) return;
+  const idle = (fn: () => void) => {
+    const go = (d: { timeRemaining(): number }) => { if (d.timeRemaining() >= 40) fn(); else w.requestIdleCallback!(go); };
+    w.requestIdleCallback!(go);
+  };
+  idle(() => { const r = stageRenderer(); idle(() => void stageEnv(r)); });
+}
+
+const nextTask = () => new Promise<void>((ok) => { const ch = new MessageChannel(); ch.port1.onmessage = () => ok(); ch.port2.postMessage(0); });
+/** After the page has painted and settled: frames arriving on time again (the GPU process has
+ * rasterized the new page) and the main thread idle. A WebGL call made while the GPU process is
+ * busy blocks the main thread on it, for hundreds of ms on a loaded machine. */
+const afterPaint = () => new Promise<void>((ok) => {
+  const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
+  const t0 = performance.now();
+  let last = -1, smooth = 0;
+  const frame = (t: number) => {
+    smooth = last >= 0 && t - last <= 20 ? smooth + 1 : 0;
+    last = t;
+    if (smooth >= 3 || t - t0 > 1500) {
+      if (w.requestIdleCallback) w.requestIdleCallback(() => ok(), { timeout: 300 }); else void nextTask().then(ok);
+    } else requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+});
 
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
@@ -104,6 +180,10 @@ function contactShadow(): THREE.Texture {
 export function Viewer(props: {
   draftId: string;
   glbName: string | null;
+  /** the full model as an immutable asset URL (Draft.assets.glb); else GET /files/{id}/{glbName} */
+  glbUrl?: string | null;
+  /** low-detail model shown first (one mesh, same placement), swapped for the full one */
+  lodUrl?: string | null;
   /** faces lit now (hover wins over selection) */
   highlight: number[];
   /** faces of the selected line; the camera frames these when they change */
@@ -124,7 +204,9 @@ export function Viewer(props: {
 }) {
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<Ctx | null>(null);
-  const [state, setState] = useState<"loading" | "ready" | "error" | "none">(props.glbName ? "loading" : "none");
+  const [state, setState] = useState<"loading" | "ready" | "error" | "none">(props.glbName || props.glbUrl ? "loading" : "none");
+  /** which model is showing: the low-detail one has no faces to pick or light */
+  const [detail, setDetail] = useState<"lod" | "full" | null>(null);
   const [err, setErr] = useState("");
   const [hover, setHover] = useState<number | null>(null);
   const [legendHover, setLegendHover] = useState<string | null>(null);
@@ -146,24 +228,35 @@ export function Viewer(props: {
   revealRef.current = props.reveal;
 
   const request = () => { if (ctx.current) ctx.current.needs = true; };
+  // resolves with the stage once the renderer and environment are up (after the page's first paint)
+  const stageReady = useRef<{ p: Promise<Ctx>; ok: (c: Ctx) => void } | null>(null);
+  if (!stageReady.current) { let ok!: (c: Ctx) => void; const p = new Promise<Ctx>((r) => { ok = r; }); stageReady.current = { p, ok }; }
 
-  // ---------- renderer lifecycle ----------
+  // ---------- renderer lifecycle: started after the page paints, one step per task ----------
   useEffect(() => {
+    let disposed = false;
+    let teardown: (() => void) | null = null;
+    void (async () => {
+      await afterPaint();
+      if (disposed) return;
+      const renderer = stageRenderer();
+      await nextTask();
+      if (disposed) return;
+      const env = await stageEnv(renderer);
+      await nextTask();
+      if (disposed) return;
+      teardown = start(renderer, env);
+    })();
+    return () => { disposed = true; teardown?.(); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const start = (renderer: THREE.WebGLRenderer, env: THREE.Texture) => {
     const el = host.current!;
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.toneMapping = THREE.NeutralToneMapping;
-    renderer.toneMappingExposure = 1.0;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.localClippingEnabled = true;
     el.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = env;
     scene.environmentIntensity = 0.9;
-    pmrem.dispose();
     const key = new THREE.DirectionalLight("#ffffff", 1.5);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -188,7 +281,7 @@ export function Viewer(props: {
       renderer, scene, camera, controls, holder, faces: new Map(), mats: new Map(),
       edges: new THREE.LineBasicMaterial({ color: css("--edge", "#2a323c"), transparent: true, opacity: 0.62 }),
       modelQuat: new THREE.Quaternion(), floor, grid: null, key,
-      arrow, measure, section: new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0), sectionOn: false, anims: new Set(), needs: true, raf: 0,
+      arrow, measure, section: new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0), sectionOn: false, anims: new Set(), needs: true, hold: false, raf: 0,
     };
     ctx.current = c;
     controls.addEventListener("change", () => { c.needs = true; });
@@ -199,7 +292,7 @@ export function Viewer(props: {
       c.raf = requestAnimationFrame(loop);
       for (const a of [...c.anims]) { if (!a(t)) c.anims.delete(a); c.needs = true; }
       if (controls.update()) c.needs = true;
-      if (!c.needs) return;
+      if (!c.needs || c.hold) return;
       c.needs = false;
       renderer.render(scene, camera);
       if (!camera.quaternion.equals(lastQ)) { lastQ = camera.quaternion.clone(); setCamQuat(lastQ); }
@@ -240,11 +333,19 @@ export function Viewer(props: {
       }
       down = null;
     };
+    // hover picking once per frame, not per pointer event
+    let moveEv: PointerEvent | null = null, moveRaf = 0;
     const onMove = (e: PointerEvent) => {
       if (down) return;
-      const h = pick(e);
-      const f = h ? faceIndex(h.object) : null;
-      if (f !== hoverFace) { hoverFace = f; setHover(f); hoverRef.current?.(f); }
+      moveEv = e;
+      if (moveRaf) return;
+      moveRaf = requestAnimationFrame(() => {
+        moveRaf = 0;
+        if (!moveEv || down) return;
+        const h = pick(moveEv);
+        const f = h ? faceIndex(h.object) : null;
+        if (f !== hoverFace) { hoverFace = f; setHover(f); hoverRef.current?.(f); }
+      });
     };
     const onLeave = () => { if (hoverFace != null) { hoverFace = null; setHover(null); hoverRef.current?.(null); } };
     const dom = renderer.domElement;
@@ -253,22 +354,29 @@ export function Viewer(props: {
     dom.addEventListener("pointermove", onMove);
     dom.addEventListener("pointerleave", onLeave);
 
+    stageReady.current!.ok(c);
+
     return () => {
       cancelAnimationFrame(c.raf);
+      cancelAnimationFrame(moveRaf);
       ro.disconnect();
       controls.dispose();
+      dom.removeEventListener("pointerdown", onDown);
+      dom.removeEventListener("pointerup", onUp);
+      dom.removeEventListener("pointermove", onMove);
+      dom.removeEventListener("pointerleave", onLeave);
       scene.traverse((o) => {
         const m = o as THREE.Mesh;
         m.geometry?.dispose?.();
         const mat = m.material as THREE.Material | THREE.Material[] | undefined;
         if (Array.isArray(mat)) mat.forEach((x) => x.dispose()); else mat?.dispose?.();
       });
-      scene.environment?.dispose();
-      renderer.dispose();
-      el.removeChild(dom);
+      scene.environment = null; // shared: kept for the next part page
+      renderer.renderLists.dispose();
+      if (dom.parentElement === el) el.removeChild(dom);
       ctx.current = null;
     };
-  }, []);
+  };
 
   // ---------- camera helpers ----------
   const flyTo = (target: THREE.Vector3, position: THREE.Vector3, ms = CAM_MS) => {
@@ -363,80 +471,117 @@ export function Viewer(props: {
     c.needs = true;
   };
 
-  // ---------- load model ----------
+  // ---------- load model: parsed in a worker; the low-detail model first when there is one ----------
   useEffect(() => {
-    const name = props.glbName;
-    if (!name) { setState("none"); return; }
-    let cancelled = false;
+    const name = props.glbName, full = props.glbUrl ?? null, lod = props.lodUrl ?? null;
+    if (!name && !full) { setState("none"); return; }
+    let cancelled = false, fullIn = false, shown = false, seq = 0;
     setState("loading");
-    (async () => {
+    setDetail(null);
+
+    /** Put a parsed model on the stage. The first one frames the camera; a swap keeps it. Its
+     * shaders compile in parallel (KHR_parallel_shader_compile) before it is drawn. */
+    const install = async (p: ParsedGlb, kind: "lod" | "full") => {
+      const my = ++seq;
+      const c = await stageReady.current!.p;
+      if (cancelled || ctx.current !== c || my !== seq) return;
+      const old: THREE.Object3D[] = [...c.holder.children];
+      const base = new THREE.Color(css("--model", "#c3cad2"));
+      c.faces.clear();
+      c.mats.clear();
+      const { root, meshes, modelQuat } = buildGroup(p, () => new THREE.MeshStandardMaterial({
+        color: base.clone(), metalness: 0.5, roughness: 0.36, side: THREE.DoubleSide, envMapIntensity: 1.0,
+        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+      }), c.edges);
+      c.modelQuat.copy(modelQuat);
+      for (const mesh of meshes) {
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        mesh.castShadow = true;
+        if (c.sectionOn) mat.clippingPlanes = [c.section];
+        const f = faceIndex(mesh);
+        c.mats.set(mesh, { mat, face: f, from: base.clone(), to: base.clone(), fromO: 1, toO: 1, fromE: 0, toE: 0 });
+        if (f != null) c.faces.set(f, [...(c.faces.get(f) ?? []), mesh]);
+      }
+      c.holder.clear();
+      for (const o of old) o.traverse((x) => {
+        const m = x as THREE.Mesh;
+        m.geometry?.dispose?.();
+        if (m.material && m.material !== c.edges) (m.material as THREE.Material).dispose?.();
+      });
+      if (!shown) { c.holder.quaternion.identity(); c.holder.position.set(0, 0, 0); }
+      c.holder.add(root);
+      // centre the part on the origin so setup rotations pivot about its middle
+      const box = new THREE.Box3().setFromObject(root);
+      root.position.sub(box.getCenter(new THREE.Vector3()));
+      if (!shown) layoutStage(partBox());
+      c.hold = true;
+      // the shadow pass's depth shader, compiled with the rest (it is not in the scene graph)
+      const depth = new THREE.Mesh(meshes[0]?.geometry ?? new THREE.BufferGeometry(), new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
+      const depthScene = new THREE.Scene();
+      depthScene.add(depth);
+      const rt = new THREE.WebGLRenderTarget(4, 4);
       try {
-        const buf = await (await api()).getFile(props.draftId, name, "binary");
-        const gltf = await new GLTFLoader().parseAsync(buf, "");
-        const c = ctx.current;
-        if (cancelled || !c) return;
-        const root = gltf.scene;
-        c.faces.clear();
-        c.mats.clear();
-        const base = new THREE.Color(css("--model", "#c3cad2"));
-        root.updateMatrixWorld(true);
-        let quatSet = false;
-        root.traverse((o) => {
-          const mesh = o as THREE.Mesh;
-          if (!mesh.isMesh) return;
-          if (!quatSet) { mesh.parent?.getWorldQuaternion(c.modelQuat); quatSet = true; }
-          const mat = new THREE.MeshStandardMaterial({
-            color: base.clone(), metalness: 0.5, roughness: 0.36, side: THREE.DoubleSide, envMapIntensity: 1.0,
-            polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
-          });
-          mesh.material = mat;
-          mesh.castShadow = true;
-          const f = faceIndex(mesh);
-          c.mats.set(mesh, { mat, face: f, from: base.clone(), to: base.clone(), fromO: 1, toO: 1, fromE: 0, toE: 0 });
-          const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 30), c.edges);
-          edges.raycast = () => {};
-          mesh.add(edges);
-          if (f != null) c.faces.set(f, [...(c.faces.get(f) ?? []), mesh]);
-        });
-        c.holder.clear();
-        c.holder.quaternion.identity();
-        c.holder.position.set(0, 0, 0);
-        c.holder.add(root);
-        // centre the part on the origin so setup rotations pivot about its middle
-        const box = new THREE.Box3().setFromObject(root);
-        root.position.sub(box.getCenter(new THREE.Vector3()));
-        layoutStage(partBox());
-        const f = fitBox(partBox(), VIEW_DIRS.iso);
-        if (reducedMotion()) {
-          c.camera.position.copy(f.position);
-        } else {
-          // enter from a wider, lower angle
-          const off = f.position.clone().sub(f.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.7).multiplyScalar(1.35);
-          off.y *= 0.55;
-          c.camera.position.copy(f.target).add(off);
-        }
-        c.controls.target.copy(f.target);
-        c.needs = true;
-        setState("ready");
-        if (!reducedMotion()) flyTo(f.target, f.position, 1100);
-        // feature-recognition replay
-        const rv = revealRef.current;
-        if (rv && rv.length && !reducedMotion()) {
-          const stepMs = Math.max(45, Math.min(110, 1500 / rv.length));
-          let i = 0;
-          const next = () => {
-            if (cancelled) return;
-            if (i < rv.length) { setRevealAt(i); i++; window.setTimeout(next, stepMs); }
-            else window.setTimeout(() => { if (!cancelled) setRevealAt(null); }, 650);
-          };
-          window.setTimeout(next, 420);
-        }
+        const prev = c.renderer.getRenderTarget();
+        c.renderer.setRenderTarget(rt);
+        const d = c.renderer.compileAsync(depthScene, c.key.shadow.camera);
+        c.renderer.setRenderTarget(prev);
+        await Promise.all([d, c.renderer.compileAsync(c.scene, c.camera)]);
+      } catch { /* compiled on first draw instead */ }
+      (depth.material as THREE.Material).dispose();
+      rt.dispose();
+      c.hold = false;
+      if (cancelled || ctx.current !== c || my !== seq) return; // a newer model took its place
+      setDetail(kind);
+      if (shown) { c.needs = true; return; } // the swap keeps the camera where the user put it
+      shown = true;
+      const f = fitBox(partBox(), VIEW_DIRS.iso);
+      if (reducedMotion()) {
+        c.camera.position.copy(f.position);
+      } else {
+        // enter from a wider, lower angle
+        const off = f.position.clone().sub(f.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.7).multiplyScalar(1.35);
+        off.y *= 0.55;
+        c.camera.position.copy(f.target).add(off);
+      }
+      c.controls.target.copy(f.target);
+      c.needs = true;
+      setState("ready");
+      if (!reducedMotion()) flyTo(f.target, f.position, 1100);
+    };
+
+    const replay = () => {
+      // feature-recognition replay, once the faces are there
+      const rv = revealRef.current;
+      if (!rv || !rv.length || reducedMotion()) return;
+      const stepMs = Math.max(45, Math.min(110, 1500 / rv.length));
+      let i = 0;
+      const next = () => {
+        if (cancelled) return;
+        if (i < rv.length) { setRevealAt(i); i++; window.setTimeout(next, stepMs); }
+        else window.setTimeout(() => { if (!cancelled) setRevealAt(null); }, 650);
+      };
+      window.setTimeout(next, 420);
+    };
+
+    (async () => {
+      const a = await api();
+      const fullBuf = full ? a.getAsset(full, "binary") : a.getFile(props.draftId, name!, "binary");
+      if (lod) {
+        // the low-detail model shows unless the full one is already in
+        void a.getAsset(lod, "binary").then((b) => parseGlb(b, 30)).then((p) => (fullIn ? undefined : install(p, "lod"))).catch(() => { /* the full model follows */ });
+      }
+      try {
+        const p = await parseGlb(await fullBuf, 30);
+        if (cancelled) return;
+        fullIn = true;
+        await install(p, "full");
+        if (!cancelled) replay();
       } catch (e) {
-        if (!cancelled) { setErr(String((e as Error).message ?? e)); setState("error"); }
+        if (!cancelled && !shown) { setErr(String((e as Error).message ?? e)); setState("error"); }
       }
     })();
     return () => { cancelled = true; };
-  }, [props.draftId, props.glbName]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [props.draftId, props.glbName, props.glbUrl, props.lodUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- theme: model, edge, grid colours come from CSS tokens ----------
   useEffect(() => {
@@ -455,7 +600,7 @@ export function Viewer(props: {
   const legendFaces = legendHover ? props.groups.find((g) => g.key === legendHover)?.faces ?? [] : [];
   const lit = legendFaces.length ? legendFaces : props.highlight;
   const groupsKey = props.groups.map((g) => `${g.key}:${g.color}:${g.faces.length}`).join("|");
-  const colorKey = `${lit.join(",")}|${props.colorMode}|${groupsKey}|${revealAt}|${themeTick}`;
+  const colorKey = `${lit.join(",")}|${props.colorMode}|${groupsKey}|${revealAt}|${themeTick}|${detail}`;
   useEffect(() => {
     const c = ctx.current;
     if (!c || state !== "ready") return;
@@ -527,7 +672,7 @@ export function Viewer(props: {
     }
     const f = fitBox(box, dir, 1.3);
     flyTo(f.target, f.position);
-  }, [fr, state]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fr, state, detail]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- setup pose: flip with a lift ----------
   const setupKey = props.setup ? `${props.setup.axis.x},${props.setup.axis.y},${props.setup.axis.z}` : "";
@@ -594,7 +739,7 @@ export function Viewer(props: {
     c.edges.clippingPlanes = sectionOn ? [c.section] : null;
     c.edges.needsUpdate = true;
     request();
-  }, [sectionOn, sectionAxis, sectionPos, state]);
+  }, [sectionOn, sectionAxis, sectionPos, state, detail]);
 
   // ---------- measure markers ----------
   useEffect(() => {
@@ -714,6 +859,7 @@ export function Viewer(props: {
           )}
         </span>
         {hover != null && <span className="box num">face_{hover}</span>}
+        {state === "ready" && detail === "lod" && <span className="box faint">Loading full detail…</span>}
       </div>
     </div>
   );

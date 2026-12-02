@@ -8,10 +8,15 @@
 //
 // ?auth=proxy shows the signed-in view (approver), ?auth=reviewer a reviewer
 // without the approver role; otherwise local mode.
+//
+// Perf tests: ?mockParts=N (or VITE_MOCK_PARTS=N at build time) adds N synthetic parts
+// ("BRACKET-0001", "SHAFT-0006", ...), each a copy of one sample part made in full only
+// when it is opened; ?mockJobs=N shows N uploads drafting forever (GET /queue reports them
+// running and the store version moves as their stage changes).
 
-import type { Api } from "../api";
-import { ApiError, getUser, normalizeJob, summarize } from "../api";
-import type { AcceptItem, ApprovalVoid, AuditRow, Confidence, Draft, JobState, Me, Merge, ReleaseRecord } from "../types";
+import type { Api, DraftsSummary, ListQuery } from "../api";
+import { ApiError, DraftPending, getUser, normalizeJob, pendingRow, summarize } from "../api";
+import type { AcceptItem, ApprovalVoid, AuditRow, Confidence, Draft, DraftStatus, DraftSummary, JobState, Me, Merge, ReleaseRecord } from "../types";
 import { acceptableRefs, draftConfirmations, needsConfirm, pendingMerges, questionField, reasonOk } from "../flags";
 import { drawingBlock, drawingGate, hasOperationFor, manualOpQuestion, missingOperations, openDecisions } from "../decide";
 import { DRAFTED_AT, HERO, draftId, heroDraft, heroFiles, heroFolders, heroRedraft } from "./sample";
@@ -59,7 +64,13 @@ function view(d: Draft): Draft {
     approval_void: v.approved_by ? null : voids.get(d.id) ?? null,
     release_without_drawing: !!v.approved_by && !!withheld.get(d.id),
     release: v.status === "released" ? releases.get(d.id) ?? null : null,
+    assets: assetsOf(d.id),
   };
+}
+
+function assetsOf(id: string): Draft["assets"] {
+  const f = heroFiles[folder.get(id) ?? ""];
+  return f ? { glb: f.glb, thumb_light: f.thumb.light, thumb_dark: f.thumb.dark } : undefined;
 }
 
 const AUTH = (() => { try { return new URLSearchParams(location.search).get("auth") ?? "local"; } catch { return "local"; } })();
@@ -76,6 +87,8 @@ const folder = new Map<string, string>(); // draft id -> hero folder (files)
 const updated = new Map<string, string>();
 const audit = new Map<string, AuditRow[]>();
 let auditSeq = 0;
+/** the store version GET /drafts and GET /queue report; every recorded change moves it */
+let storeVersion = 1;
 
 function log(id: string, actor: string, action: string, field: string | null, old: unknown, nw: unknown,
   at = now(), reason: string | null = null) {
@@ -84,6 +97,7 @@ function log(id: string, actor: string, action: string, field: string | null, ol
     auth: actor === "system" ? null : stamp() });
   audit.set(id, rows);
   updated.set(id, at);
+  storeVersion++;
 }
 
 const confirm = (c: Confidence): Confidence => ({ ...c, ready: true, reasons: [REVIEWED] });
@@ -104,6 +118,135 @@ for (const f of heroFolders) {
   drafts.set(d.id, d);
 }
 
+// ---------- synthetic parts and uploads (perf tests) ----------
+
+const PARAMS = (() => { try { return new URLSearchParams(location.search); } catch { return new URLSearchParams(); } })();
+const intParam = (v: unknown, max: number) => Math.max(0, Math.min(max, Math.floor(Number(v ?? 0)) || 0));
+const SYNTH_N = intParam(PARAMS.get("mockParts") ?? import.meta.env.VITE_MOCK_PARTS, 20000);
+const SYNTH_JOBS = intParam(PARAMS.get("mockJobs") ?? import.meta.env.VITE_MOCK_JOBS, 16);
+const PREFIX: Record<string, string> = {
+  robot_elbow_bracket: "BRACKET", sheet_enclosure: "ENCLOSURE", heatsink_block: "BLOCK", gearbox_housing: "HOUSING",
+  quad_motor_mount: "MOUNT", welded_bracket: "FRAME", spindle_shaft: "SHAFT", pump_hub: "HUB",
+};
+const PROJECTS = ["Project A", "Project B", "Project C", "Project D", "Project E"];
+const SYNTH_STATUS: DraftStatus[] = ["drafted", "drafted", "drafted", "in_review", "drafted", "in_review", "approved", "released", "released", "drafted"];
+const STAGES = ["queued", "analysing the model", "routing", "sectioning", "drawing the sheet", "making thumbnails"];
+const JOBS_T0 = Date.now();
+
+interface Synth { id: string; folder: string; part_number: string; description: string; status: DraftStatus; project: string; at: string }
+const synth = new Map<string, Synth>();
+{
+  const t0 = Date.parse("2026-11-20T09:00:00Z");
+  for (let i = 1; i <= SYNTH_N; i++) {
+    const f = heroFolders[i % heroFolders.length];
+    const pfx = PREFIX[f] ?? "PART";
+    const s: Synth = { id: `s-${i}`, folder: f, part_number: `${pfx}-${String(i).padStart(4, "0")}`,
+      description: `Synthetic ${pfx.toLowerCase()} ${i}`, status: SYNTH_STATUS[i % SYNTH_STATUS.length],
+      project: PROJECTS[i % PROJECTS.length], at: new Date(t0 - i * 7 * 60000).toISOString() };
+    synth.set(s.id, s);
+    updated.set(s.id, s.at);
+  }
+}
+
+/** A synthetic part in full: a copy of its sample part under its own number. */
+function materialize(s: Synth): Draft {
+  const d = heroDraft(s.folder);
+  d.id = s.id;
+  d.part = { ...d.part, part_number: s.part_number, description: s.description, project: s.project };
+  for (const x of [d.routing, d.inspection, d.drawing]) x.part_number = s.part_number;
+  d.edits = [];
+  d.status = s.status;
+  d.approved_by = null;
+  d.approved_at = null;
+  if (s.status === "approved" || s.status === "released") {
+    d.approved_by = "sample approver";
+    d.approved_at = s.at;
+    d.approval = { approved_by: "sample approver", approved_at: s.at, content_sha256: "0".repeat(64), accepted: [] };
+  }
+  folder.set(d.id, s.folder);
+  drafts.set(d.id, d);
+  log(d.id, "system", "drafted", null, null, `${d.geometry.source_file} (synthetic copy)`, s.at);
+  return d;
+}
+
+/** Each sample part's list row as first drafted (the synthetic rows copy it). */
+const heroRows = new Map<string, DraftSummary>();
+function heroRow(f: string): DraftSummary {
+  let r = heroRows.get(f);
+  if (!r) {
+    const d = heroDraft(f);
+    d.id = draftId(d);
+    d.status = "drafted"; d.edits = []; d.approved_by = null; d.approved_at = null;
+    r = summarize(view(d) as unknown as Record<string, unknown>);
+    heroRows.set(f, r);
+  }
+  return r;
+}
+
+function synthRow(s: Synth): DraftSummary {
+  const open = s.status === "drafted" || s.status === "in_review";
+  const b = heroRow(s.folder);
+  return { ...b, id: s.id, part_number: s.part_number, description: s.description, status: s.status, project: s.project,
+    updated_at: s.at, decisions: open ? b.decisions : 0, questions: open ? b.questions : 0, thumb: heroFiles[s.folder].thumb };
+}
+
+/** list rows, cached per draft until its audit moves */
+const rowCache = new Map<string, { n: number; row: DraftSummary }>();
+function rowOfDraft(d: Draft): DraftSummary {
+  const n = audit.get(d.id)?.length ?? 0;
+  const c = rowCache.get(d.id);
+  if (c && c.n === n) return c.row;
+  const row = summary(d);
+  rowCache.set(d.id, { n, row });
+  return row;
+}
+
+function allRows(): DraftSummary[] {
+  const out: DraftSummary[] = [];
+  for (const d of drafts.values()) out.push(rowOfDraft(d));
+  for (const s of synth.values()) if (!drafts.has(s.id)) out.push(synthRow(s));
+  return out;
+}
+
+const jobsVersion = () => (SYNTH_JOBS ? Math.floor((Date.now() - JOBS_T0) / 3000) : 0);
+const version = () => storeVersion + jobsVersion();
+
+function pendingRows(): DraftSummary[] {
+  const step = Math.floor((Date.now() - JOBS_T0) / 3000);
+  return Array.from({ length: SYNTH_JOBS }, (_, i) => pendingRow({
+    id: `job-${i + 1}`, state: "running", filename: `UPLOAD-${String(i + 1).padStart(4, "0")}.step`,
+    part_number: `UPLOAD-${String(i + 1).padStart(4, "0")}`, description: "Synthetic upload", project: null, make_buy: null,
+    created_at: new Date(JOBS_T0 - i * 60000).toISOString(), stage: STAGES[(i + step) % STAGES.length], error: null,
+  }));
+}
+
+const STATUS_OF: Record<string, (s: DraftStatus) => boolean> = {
+  review: (s) => s === "drafted" || s === "in_review",
+  approved: (s) => s === "approved" || s === "releasing",
+  released: (s) => s === "released",
+  failed: (s) => s === "failed",
+};
+
+function query(q: Omit<ListQuery, "limit" | "cursor" | "signal">): DraftSummary[] {
+  const words = (q.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const st = q.status && q.status !== "all" ? STATUS_OF[q.status] : null;
+  const rows = allRows().filter((r) => (!st || st(r.status)) && (!q.project || (r.project ?? "") === q.project)
+    && (!q.make_buy || (r.make_buy ?? "make") === q.make_buy) && (!q.family || r.family === q.family)
+    && (!words.length || words.every((w) => [r.part_number, r.description, r.material ?? "", r.project ?? ""].some((x) => x.toLowerCase().includes(w)))));
+  const byPart = (a: DraftSummary, b: DraftSummary) => a.part_number.localeCompare(b.part_number);
+  const by: Record<string, (a: DraftSummary, b: DraftSummary) => number> = {
+    updated: (a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? "") || byPart(a, b),
+    created: (a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? "") || byPart(a, b),
+    part: byPart,
+    flags: (a, b) => (b.decisions ?? b.flags ?? -1) - (a.decisions ?? a.flags ?? -1) || byPart(a, b),
+  };
+  return rows.sort(by[q.sort ?? "updated"]);
+}
+
+function aborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw new DOMException("The request was aborted", "AbortError");
+}
+
 const RELEASE_STEPS = ["Part", "Make method", "Operations", "Inspection plan", "Activate", "Read-back"];
 
 interface MockJob { draftId: string; started: number; by: string }
@@ -115,7 +258,8 @@ function err(status: number, msg: string, detail: unknown = null): Error {
 }
 
 function get(id: string): Draft {
-  const d = drafts.get(id);
+  const s = drafts.has(id) ? null : synth.get(id);
+  const d = drafts.get(id) ?? (s ? materialize(s) : undefined);
   if (!d) throw err(404, `not found: ${id}`);
   return d;
 }
@@ -414,11 +558,57 @@ function summary(d: Draft) {
 export const mockApi: Api = {
   async listDrafts() {
     await wait(420);
-    return [...drafts.values()].map(summary).sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+    return [...pendingRows(), ...query({ sort: "updated" })];
+  },
+
+  async listPage(q) {
+    await wait(q.cursor ? 60 : 80);
+    aborted(q.signal);
+    const rows = query(q);
+    const off = q.cursor ? Number(q.cursor.replace(/^o:/, "")) || 0 : 0;
+    const end = off + Math.max(1, q.limit);
+    const showPending = !q.cursor && (!q.status || q.status === "all" || q.status === "review");
+    const pending = showPending ? pendingRows() : [];
+    return {
+      rows: rows.slice(off, end), pending, next_cursor: end < rows.length ? `o:${end}` : null, total: rows.length,
+      projects: [...new Set(allRows().map((r) => r.project).filter((x): x is string => !!x))].sort(),
+      version: version(), pending_total: showPending ? pending.length : null,
+    };
+  },
+
+  async summary(project, signal) {
+    await wait(60);
+    aborted(signal);
+    const all = allRows();
+    const rows = project ? all.filter((r) => (r.project ?? "") === project) : all;
+    const by: Record<string, number> = {};
+    for (const r of rows) by[r.status] = (by[r.status] ?? 0) + 1;
+    const open = rows.filter((r) => r.status === "drafted" || r.status === "in_review");
+    const s: DraftsSummary = {
+      total: rows.length, by_status: by, review: open.length, approved: (by.approved ?? 0) + (by.releasing ?? 0), releasing: by.releasing ?? 0,
+      released: by.released ?? 0, failed: by.failed ?? 0, decisions: open.reduce((a, r) => a + (r.decisions ?? r.flags ?? 0), 0),
+      exact: open.every((r) => r.decisions != null), gate_pending: rows.filter((r) => r.gate_pending).length,
+      projects: [...new Set(all.map((r) => r.project).filter((x): x is string => !!x))].sort(), pending: SYNTH_JOBS, version: version(),
+    };
+    return s;
+  },
+
+  async queue(signal) {
+    await wait(30);
+    aborted(signal);
+    return { runner: true, queue: { queued: 0, running: SYNTH_JOBS, done: 0, failed: 0 },
+      workers: SYNTH_JOBS ? { busy: SYNTH_JOBS } : null, version: version() };
+  },
+
+  async getAsset(url: string, kind: "binary" | "text", signal?: AbortSignal) {
+    const r = await fetch(url, { signal });
+    if (!r.ok) throw err(r.status, url);
+    return (kind === "binary" ? r.arrayBuffer() : r.text()) as never;
   },
 
   async getDraft(id) {
-    await wait(220);
+    await wait(120);
+    if (/^job-\d+$/.test(id) && Number(id.slice(4)) <= SYNTH_JOBS) throw new DraftPending("running", null);
     return view(get(id));
   },
 
