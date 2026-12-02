@@ -74,7 +74,11 @@ def meta() -> dict:
         d = f.default if f.default is not dataclasses.MISSING else None
         phys.append({"key": f.name, "default": d if not isinstance(d, dict) else None,
                      "type": "bool" if "bool" in str(f.type) else "map" if "dict" in str(f.type) else "number"})
-    return {"kinds": list(KINDS), "stock_forms": [k.value for k in StockKind],
+    from mfgr.families import BUILTIN_KINDS, catalogue
+
+    return {"kinds": list(dict.fromkeys([*KINDS, *BUILTIN_KINDS])),
+            "families": [{"id": f.id, "name": f.name} for f in catalogue(None).values()],
+            "stock_forms": [k.value for k in StockKind],
             "cutting_classes": [{"code": k, "group": v.group} for k, v in CUTTING_DATA.items()],
             "cost_bases": ["per_part", "per_lot", "per_kg", "per_m2"], "physics": phys,
             "min_rows_wc": MIN_ROWS_WC, "min_rows_model": MIN_ROWS_MODEL, "sections": list(SECTIONS),

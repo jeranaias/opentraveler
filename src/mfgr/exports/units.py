@@ -24,7 +24,7 @@ from mfgr.model import Characteristic
 
 Units = Literal["mm", "in"]
 MM_PER_IN = 25.4
-DECIMALS = {"mm": 3, "in": 4, "deg": 2}
+DECIMALS = {"mm": 3, "in": 4, "deg": 2, "kg": 4, "ea": 0}
 
 
 class UnitsError(ValueError):
@@ -74,16 +74,23 @@ def _ceil(v: float, d: int) -> float:
 
 
 def is_attribute(c: Characteristic) -> bool:
+    """A pass/fail check: a thread gauge, or a count / visual check with no tolerance (unit "ea")."""
+    if c.unit == "ea" and c.plus == 0 and c.minus == 0:
+        return True
     return c.gauge == "thread gauge" or (c.plus == 0 and c.minus == 0 and "thread" in c.description.lower())
 
 
 def requirement(c: Characteristic, units: Units = "mm") -> Requirement:
     if is_attribute(c):
-        unit = "deg" if c.unit == "deg" else units
-        k = 1.0 if unit in ("mm", "deg") else 1 / MM_PER_IN
+        unit = c.unit if c.unit in ("deg", "kg", "ea") else units
+        k = 1.0 if unit in ("mm", "deg", "kg", "ea") else 1 / MM_PER_IN
         d = DECIMALS[unit]
         n = round(c.nominal * k, d)
         return Requirement(unit, n, n, n, 0.0, 0.0, d, attribute=True)
+    if c.unit in ("kg", "ea"):  # mass and counts are never converted to inches
+        d = DECIMALS[c.unit]
+        return Requirement(c.unit, round(c.nominal, d), round(c.nominal + c.plus, d), round(c.nominal - c.minus, d),
+                           round(c.plus, d), round(c.minus, d), d)
     if c.unit == "deg":
         d = DECIMALS["deg"]
         return Requirement("deg", round(c.nominal, d), round(c.nominal + c.plus, d), round(c.nominal - c.minus, d),

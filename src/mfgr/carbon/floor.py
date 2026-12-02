@@ -171,7 +171,7 @@ def sampling_text(c: Characteristic) -> str:
 
 
 def check_text(c: Characteristic, label: str) -> str:
-    unit = "deg" if c.unit == "deg" else "mm"
+    unit = c.unit if c.unit in ("deg", "kg", "ea") else "mm"
     if is_attribute(c):
         req = f"pass/fail, {c.gauge}"
     else:

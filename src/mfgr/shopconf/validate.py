@@ -105,10 +105,16 @@ def _work_centers(shop: ShopConfig) -> list[dict]:
     known = {f.name: f.type for f in WorkCenterData.__dataclass_fields__.values()}
     procs = {p.id for p in shop.processes}
     by_proc: dict[str, set[str]] = {}
+    from mfgr.families import all_kind_ids
+
+    kinds = set(all_kind_ids(shop))
     for w in shop.work_centers:
         r = w.id
         if not w.name.strip():
             out.append(P(S, r, "name", "name is empty"))
+        if w.kind not in kinds:
+            out.append(P(S, r, "kind", f"kind '{w.kind}' is not a built-in kind or one declared in "
+                                      "work_center_kinds"))
         if len(w.max_envelope_mm) != 3 or any(not _num(v) or v <= 0 for v in w.max_envelope_mm):
             out.append(P(S, r, "max_envelope_mm", "envelope X, Y, Z must each be > 0 mm"))
         for f in ("labor_rate_per_hr", "machine_rate_per_hr"):

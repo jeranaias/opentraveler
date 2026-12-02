@@ -150,6 +150,24 @@ class PartInput(BaseModel):
     # the shop's own drawing PDF, attached by the engineer: it is released in place of the
     # generated sheet (path on this machine; None == the generated drawing)
     drawing_pdf: str | None = None
+    # make or buy: a bought item gets no stock, routing or drawing, only a receiving-inspection
+    # plan (supplier, MPN, quantity, visual, mass and the shop's receiving checks)
+    make_buy: Literal["make", "buy"] = "make"
+    supplier: str | None = None  # bought items: who supplies it (optional)
+    mpn: str | None = None  # bought items: the manufacturer part number (optional)
+    mass_kg: float | None = None  # the declared (datasheet / design) mass, checked on receipt
+    receiving_checks: list[str] = Field(default_factory=list)  # extra receiving checks for this item
+    # the process family the engineer declares (mfgr.families): machined, routed_panel, printed,
+    # moulded_shell, wound_tube or a shop-declared one. None == detected from geometry + material
+    process_family: str | None = None
+    # the in-plane outline is controlled by the cut file (DXF): outline dims are reference,
+    # only overall size, holes and thickness are toleranced
+    dxf_controlled: bool = False
+    dxf_file: str | None = None  # the controlling cut file's name, printed in the outline note
+    shell_thickness_mm: float | None = None  # moulded shell modelled as a surface: its laminate thickness
+    project: str | None = None  # the project / programme the part belongs to
+    customer: str | None = None  # the customer or owner of the part
+    variant: str | None = None  # configuration / variant, printed in the title block when the shop asks
 
 
 class WorkCenter(BaseModel):
@@ -157,8 +175,8 @@ class WorkCenter(BaseModel):
     name: str
     process_id: str  # Carbon process id
     process_name: str
-    kind: Literal["saw", "mill_3ax", "mill_5ax", "lathe", "laser", "brake", "weld", "deburr",
-                  "finish", "inspect", "cmm", "pack", "outside", "press"]
+    # a built-in kind (BUILTIN_WC_KINDS) or one the shop declares in ShopConfig.work_center_kinds
+    kind: str
     max_envelope_mm: tuple[float, float, float]
     labor_rate_per_hr: float
     machine_rate_per_hr: float
@@ -172,6 +190,72 @@ class WorkCenter(BaseModel):
     rates_include_overhead: bool = False  # labor/machine rates are fully burdened: no separate overhead
     axes: int | None = None  # machine axes (capability, shown on the Shop page)
     carbon_id: str | None = None  # the Carbon workCenter this one stands for (overrides the mapping file)
+
+
+#: the work-center kinds the machining rules know; a shop may declare more (WorkCenterKind)
+BUILTIN_WC_KINDS = ("saw", "mill_3ax", "mill_5ax", "lathe", "laser", "brake", "weld", "deburr", "finish", "inspect",
+                    "cmm", "pack", "outside", "press")
+
+
+class WorkCenterKind(BaseModel):
+    """A work-center kind the shop declares (lay-up, cure, print, router ...) and how its
+    run time is estimated: ``base_min`` per part plus ``rate`` per unit of the measure the
+    time model names (min per m2 of lay-up area, per kg or per cm3 printed, per m of cut
+    or edge, per insert), or a fixed cycle (``fixed``: base_min per part, e.g. a cure)."""
+
+    id: str
+    name: str = ""
+    time_model: Literal["fixed", "per_area", "per_mass", "per_volume", "per_length", "per_count"] = "fixed"
+    base_min: float = 0.0  # minutes per part, always added (load, handling, fixed cycle)
+    rate: float = 0.0  # minutes per unit: m2 (area), kg (mass), cm3 (volume), m (length), each (count)
+    setup_min: float = 0.0  # setup per lot
+    labour_share: float = 1.0  # share of the run time a person attends (0 == unattended, e.g. a cure)
+
+
+class FamilyStep(BaseModel):
+    """One operation of a process family's routing template."""
+
+    kind: str  # the work-center kind that runs it
+    description: str
+    # which recognised features the step makes: all of them, the holes only, or none
+    makes: Literal["all", "holes", "none"] = "none"
+    # holes: only when the part has holes; inserts: only when the print calls for inserts
+    when: Literal["always", "holes", "inserts", "dxf"] = "always"
+
+
+class FamilyCheck(BaseModel):
+    """A process-specific inspection characteristic the family adds (wall thickness, tap test)."""
+
+    description: str
+    gauge: str = "visual"
+    what: Literal["thickness", "attribute", "mass", "count"] = "attribute"
+    points: int | None = None  # measured at this many points (thickness)
+
+
+class ProcessFamily(BaseModel):
+    """A process family: how a non-machined part is made and inspected. Built-in families
+    live in mfgr.families; a shop may declare its own (or override a built-in by id)."""
+
+    id: str
+    name: str
+    steps: list[FamilyStep]
+    checks: list[FamilyCheck] = Field(default_factory=list)
+    # auto-detection: material words that mark the family (e.g. "PETG", "GFRP")
+    material_keywords: list[str] = Field(default_factory=list)
+    machined: bool = False  # True: the machining rules route it (envelope limits apply)
+
+
+class TitleBlockOptions(BaseModel):
+    """Extra title-block fields and output metadata the shop wants on every sheet."""
+
+    owner: str | None = None  # owner / IP holder printed on the sheet
+    show_mass: bool = False  # print the part mass (model volume x material density)
+    show_variant: bool = False  # print PartInput.variant
+    show_project: bool = False  # print PartInput.project
+    draft_watermark: bool = True  # a DRAFT-stamped review copy is served until the draft is approved
+    pdf_creator: str | None = None  # neutral PDF creator; None == the generator's own name
+    pdf_producer: str | None = None  # neutral PDF producer
+    pdf_author: str | None = None
 
 
 class StockForm(BaseModel):
@@ -282,6 +366,9 @@ class ReviewRule(BaseModel):
 
 
 class ShopConfig(BaseModel):
+    """The shop: work centers, materials, rules and drafting defaults. Every work center's
+    kind must be a built-in kind, a declared WorkCenterKind or a built-in family kind."""
+
     name: str
     work_centers: list[WorkCenter]
     materials: list[Material]
@@ -296,6 +383,13 @@ class ShopConfig(BaseModel):
     review_rules: list[ReviewRule] = Field(default_factory=list)
     workholding: list[WorkholdingRule] = Field(default_factory=list)  # the shop's fixture defaults
     tools: list[ShopTool] = Field(default_factory=list)  # cutting tools mapped to Carbon tool items
+    # shop-declared work-center kinds (with their time models) and process families
+    work_center_kinds: list[WorkCenterKind] = Field(default_factory=list)
+    process_families: list[ProcessFamily] = Field(default_factory=list)
+    # receiving checks every bought item gets; None == mfgr.families.receiving.DEFAULT_CHECKS
+    receiving_checks: list[str] | None = None
+    receiving_mass_tol_pct: float = 5.0  # mass check band on bought items, +/- percent
+    title_block: TitleBlockOptions | None = None
 
 
 # ---------- drafts ----------
@@ -336,6 +430,8 @@ class RoutingAlternative(BaseModel):
 class Routing(BaseModel):
     part_number: str
     revision: str
+    # the process family the draft was routed as (mfgr.families); None == machined (older drafts)
+    family: str | None = None
     operations: list[Operation]
     questions: list[str] = Field(default_factory=list)  # missing info the engineer must answer
     # draft-level decisions the approver confirms once (no shop history behind the times)
@@ -384,7 +480,7 @@ class Characteristic(BaseModel):
     nominal: float
     plus: float
     minus: float
-    unit: Literal["mm", "deg"] = "mm"
+    unit: Literal["mm", "deg", "kg", "ea"] = "mm"
     gauge: str  # "caliper", "pin gauge", "bore gauge", "CMM", "height gauge", "thread gauge"
     sampling: SamplingRule
     operation_seq: int | None = None
@@ -425,6 +521,7 @@ class Datum(BaseModel):
 class InspectionPlan(BaseModel):
     part_number: str
     revision: str
+    kind: Literal["first_article", "receiving"] | None = None  # receiving: a bought item's plan
     characteristics: list[Characteristic]
     datums: list[Datum] = Field(default_factory=list)  # datum reference frame (A, B, C)
     # draft-level decisions the approver confirms once (not one flag per line)
@@ -450,6 +547,8 @@ class Drawing(BaseModel):
     dxf_path: str
     checks: dict[str, bool] = Field(default_factory=dict)  # e.g. all_characteristics_dimensioned
     confidence: Confidence
+    # False: no drawing is needed (a bought item); the drawing gate does not apply
+    required: bool = True
     # checker rules the drafter could not meet with a meaningful view, with the reason
     # ("LAY-07: plain plate, no feature group worth a detail"); shown, never silent
     waivers: list[str] = Field(default_factory=list)
@@ -480,6 +579,17 @@ class Draft(BaseModel):
 
 APPROVAL_FIELDS = {"status", "approved_by", "approved_at", "approval_sha256", "edits"}
 
+#: fields added after drafts were first signed, with their defaults: left out of the hash
+#: while at the default so an existing approval keeps its signature
+_LATER_DEFAULTS = {
+    "part": {"drawing_pdf": None, "make_buy": "make", "supplier": None, "mpn": None, "mass_kg": None,
+             "receiving_checks": [], "process_family": None, "dxf_controlled": False, "dxf_file": None,
+             "shell_thickness_mm": None, "project": None, "customer": None, "variant": None},
+    "routing": {"family": None},
+    "inspection": {"kind": None},
+    "drawing": {"required": True},
+}
+
 
 def approval_hash(draft: Draft) -> str:
     """sha256 of what an approver signs: the whole draft except status, approval and edit log."""
@@ -487,8 +597,12 @@ def approval_hash(draft: Draft) -> str:
     import json
 
     body = draft.model_dump(mode="json", exclude=APPROVAL_FIELDS)
-    if body.get("part", {}).get("drawing_pdf") is None:
-        body["part"].pop("drawing_pdf", None)  # drafts signed before the field keep their hash
+    for sec, defaults in _LATER_DEFAULTS.items():  # drafts signed before a field keep their hash
+        got = body.get(sec)
+        if isinstance(got, dict):
+            for k, v in defaults.items():
+                if k in got and got[k] == v:
+                    got.pop(k)
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
