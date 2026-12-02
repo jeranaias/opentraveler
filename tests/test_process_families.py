@@ -5,6 +5,8 @@ stamp. Models are synthetic (tests/family_parts.py), with made-up round sizes.""
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -346,3 +348,26 @@ def test_printed_part_overall_sizes_are_the_model_files(tmp_path):
     d = pipeline.run(part(step_path=str(step), material="PETG"), tmp_path / "d", shop=demo_shop())
     assert d.routing.family == "printed"
     assert not any("round design value" in r for c in d.inspection.characteristics for r in c.confidence.reasons)
+
+
+def test_long_routed_panel_drops_its_end_view_and_reads_at_half_scale(tmp_path):
+    """A 1 m panel: the end view (a strip the panel's width long, its thickness high) adds
+    nothing the front edge view does not show and would push the sheet to 1:5. Without it
+    the panel reads at 1:2 or larger with the checker's sheet-use rules met."""
+    from mfgr import pipeline
+    from mfgr.api.service import lint_drawing
+    from mfgr.drawing_lint import lint
+
+    step = fp.sandwich_rib(tmp_path / "long.step", length=1000.0, width=120.0, holes=8, hole_dia=60.0)
+    d = pipeline.run(part(step_path=str(step), material="Glass/foam sandwich sheet", dxf_controlled=True),
+                     tmp_path / "d", shop=demo_shop())
+    assert d.routing.family == "routed_panel"
+    assert "right" not in d.drawing.views and {"front", "top", "iso"} <= set(d.drawing.views)
+    found = lint_drawing(d)
+    assert found["critical"] == 0 and found["major"] == 0, found
+    rules = {v.rule for v in lint(Path(d.drawing.svg_path), plan=d.inspection, drawing=d.drawing, geometry=d.geometry)}
+    assert not rules & {"LAY-07", "LAY-12"}
+    svg = Path(d.drawing.svg_path).read_text(encoding="utf-8")
+    assert re.search(r">\s*1:[12]\s*<", svg), "the panel is drawn at 1:1 or 1:2"
+    # the thickness is still dimensioned, on the front (edge) view
+    assert any((c.label or "").startswith("Panel thickness") for c in d.inspection.characteristics)
