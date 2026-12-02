@@ -861,6 +861,27 @@ def _cluster(boxes: list[Rect], gap: float) -> list[list[int]]:
     return list(groups.values())
 
 
+def _pictorial_by_label(sm: SheetModel, views: list) -> None:
+    """The sheet names its pictorial ('ISOMETRIC VIEW  SCALE ..', centred under it). When
+    that label is there it decides: the view standing on the label is the pictorial and no
+    other view is. The stroke heuristic alone takes a plan view whose outline is all
+    splines and slots (no true circle: an airfoil rib, a skin panel) for a pictorial, and
+    the sheet then looks empty to LAY-12."""
+    labels = [t for t in sm.texts if re.search(r"\bISOMETRIC\b|\bPICTORIAL\b", t.s.upper())]
+    if not labels or not views:
+        return
+    for t in labels:
+        cx = (t.box[0] + t.box[2]) / 2
+        above = [v for v in views if v.box[3] <= t.box[1] + 1.0 and v.box[0] - 2 <= cx <= v.box[2] + 2]
+        if not above:
+            return  # a label with nothing over it: leave the heuristic alone
+        pic = min(above, key=lambda v: t.box[1] - v.box[3])
+        for v in views:
+            # the labelled view is the pictorial; any other 'pictorial' by strokes alone is a
+            # principal view drawn with splines and slots
+            v.pictorial = v is pic
+
+
 def _find_views(sm: SheetModel) -> list[View]:
     tb = sm.title
     items: list = []
@@ -890,6 +911,7 @@ def _find_views(sm: SheetModel) -> list[View]:
         n_round = sum(1 for c in circles if c.cls == "visible")
         v.pictorial = n_round == 0 and oblique / tot > 0.45
         views.append(v)
+    _pictorial_by_label(sm, views)
     # geometry inside another view's outline (holes, pockets) belongs to that view
     merged = True
     while merged:

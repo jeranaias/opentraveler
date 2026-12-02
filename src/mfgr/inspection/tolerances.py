@@ -9,6 +9,8 @@ that use it are never marked ready until an engineer confirms them.
 
 from __future__ import annotations
 
+import re
+
 # (upper bound of nominal size in mm, +/- deviation in mm)
 LINEAR_STEPS: tuple[tuple[float, float], ...] = (
     (6.0, 0.10),
@@ -59,3 +61,35 @@ def angle(leg_mm: float | None, sheet: bool = False) -> float:
     if sheet:
         return SHEET_BEND_DEG
     return _lookup(ANGLE_STEPS, leg_mm if leg_mm is not None else 50.0)
+
+
+# ---------------------------------------------------------------- design values
+# One rounding source for every model-measured size, shared by the inspection plan and the
+# drawing: a value within SNAP_MM of a 0.5 mm step is that step (22.99 -> 23, 120.495 ->
+# 120.5); anything else keeps NOMINAL_DP decimals. The plan's nominal, its description and
+# the dimension drawn all come from this, so a balloon never ties 120.49 to 120.5.
+SNAP_MM = 0.01
+SNAP_STEP = 0.5
+NOMINAL_DP = 2
+
+
+def snap(v: float) -> float:
+    s = round(v / SNAP_STEP) * SNAP_STEP
+    return s if abs(v - s) <= SNAP_MM + 1e-12 else v
+
+
+def design_value(v: float) -> float:
+    """The nominal a model size is drafted at (plan and drawing alike)."""
+    return round(snap(float(v)), NOMINAL_DP)
+
+
+def restate(description: str, old: float | None, new: float) -> str:
+    """The description's number re-written at the final nominal (the plan drafts the text
+    from the raw model value, then snaps the nominal)."""
+    if old is None or abs(old - new) < 1e-12:
+        return description
+    # the number the text was drafted with: the raw value as printed (2 or 3 decimals)
+    for m in re.finditer(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.])", description):
+        if abs(float(m.group(0)) - old) <= 0.0051:
+            return description[:m.start()] + "{:.2f}".format(new) + description[m.end():]
+    return description

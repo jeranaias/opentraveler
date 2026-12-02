@@ -442,7 +442,7 @@ class DrawingDimension(BaseModel):
 class Drawing(BaseModel):
     part_number: str
     revision: str
-    sheet: Literal["A3", "A4", "B", "C"] = "A3"
+    sheet: Literal["A3", "A4", "A2", "B", "C"] = "A3"
     views: list[str]  # "front", "top", "right", "iso", "section_A"
     dimensions: list[DrawingDimension]
     svg_path: str
@@ -450,6 +450,9 @@ class Drawing(BaseModel):
     dxf_path: str
     checks: dict[str, bool] = Field(default_factory=dict)  # e.g. all_characteristics_dimensioned
     confidence: Confidence
+    # checker rules the drafter could not meet with a meaningful view, with the reason
+    # ("LAY-07: plain plate, no feature group worth a detail"); shown, never silent
+    waivers: list[str] = Field(default_factory=list)
 
 
 class DraftStatus(str, Enum):

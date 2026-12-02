@@ -1263,10 +1263,12 @@ def rule_lay06_balloons(ctx: Ctx) -> list[Violation]:
     return out
 
 
-def rule_lay07_fill(ctx: Ctx) -> list[Violation]:
+def sheet_fill(sm: SheetModel) -> float | None:
+    """LAY-07's measure: the share of the usable frame covered by the clustered boxes of
+    everything drawn (geometry, dimensions, notes, balloons). None for an empty sheet.
+    Shared with the sheet chooser so the two can never disagree."""
     import numpy as np
 
-    sm = ctx.sheet
     fr = sm.frame
     tb = sm.title
     boxes: list[Rect] = []
@@ -1278,7 +1280,7 @@ def rule_lay07_fill(ctx: Ctx) -> list[Violation]:
         [b.box for b in sm.balloons]
     boxes = [b for b in boxes if not (tb and rect_contains(tb, *_c(b))) and rect_contains(fr, *_c(b))]
     if not boxes:
-        return [Violation("LAY-07", Severity.major, "sheet is empty")]
+        return None
     from .svgsheet import _cluster
 
     groups = _cluster(boxes, gap=3.0)
@@ -1294,9 +1296,19 @@ def rule_lay07_fill(ctx: Ctx) -> list[Violation]:
     if tb:
         tx0, ty0 = int(max(0, tb[0] - fr[0])), int(max(0, tb[1] - fr[1]))
         usable[ty0:, tx0:] = False
-    fill = float((grid & usable).sum()) / float(usable.sum())
+    return float((grid & usable).sum()) / float(usable.sum())
+
+
+def rule_lay07_fill(ctx: Ctx) -> list[Violation]:
+    fill = sheet_fill(ctx.sheet)
+    if fill is None:
+        return [Violation("LAY-07", Severity.major, "sheet is empty")]
     cfg = ctx.cfg
     if fill < cfg.fill_min:
+        waiver = next((w for w in (ctx.drawing or {}).get("waivers") or [] if str(w).startswith("LAY-07")), None)
+        if waiver:  # recorded on the drawing by the drafter: reported, at minor
+            return [Violation("LAY-07", Severity.minor, f"sheet use {100 * fill:.0f}% is below {100 * cfg.fill_min:.0f}% "
+                                                        f"(waived on the drawing record: {waiver[7:].strip(' :')})")]
         return [Violation("LAY-07", Severity.major, f"sheet use {100 * fill:.0f}% is below {100 * cfg.fill_min:.0f}%: "
                                                     "use a larger scale, a smaller sheet, or add the missing views")]
     if fill > cfg.fill_max:

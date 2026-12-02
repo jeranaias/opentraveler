@@ -16,10 +16,26 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 TOP_N = 4  # candidates linted
-MAX_RENDERS = 14  # renders spent looking for them
+MAX_RENDERS = 18  # renders spent looking for them (three sheet sizes)
 # the principal views' share of the drawing area, by the linter's view_share (LAY-12 fires
 # below 10%): a margin above it, so a chosen sheet never sits on the rule's edge
 VIEW_SHARE_FLOOR = 0.12
+# LAY-07's band (sheet use 40-80 %, the checker's own limits) as a hard constraint: the
+# chooser measures each candidate the way the linter will, so a part is never left on a
+# mostly empty sheet while a smaller sheet or the next standard scale would fill it
+FILL_FLOOR = 0.40
+FILL_CEIL = 0.80
+# the sheets a drawing may use, smallest first (ISO A series; ASME C stays for shops on it)
+SHEET_ORDER = ("A4", "A3", "A2")
+
+
+def sheet_candidates(requested: str) -> list[str]:
+    """The requested sheet first, then the other ISO sizes, smallest first. A small part
+    goes on A4 at a readable scale, a long part on A2 rather than at 1:10 on A3."""
+    out = [requested]
+    if requested in SHEET_ORDER or requested == "C":
+        out += [s for s in SHEET_ORDER if s != requested]
+    return out
 
 
 # parts on by default (no hero sheet scores worse): "-bind" or "v1" turns bind-by-measure off
@@ -71,7 +87,18 @@ def hard_failures(at: Any, fits: list[str], s: float, scales: list[float]) -> li
     share = getattr(at, "view_share", None)
     if share is not None and share < VIEW_SHARE_FLOOR:
         out.append(f"views span {100 * share:.1f}% of the drawing area, under {100 * VIEW_SHARE_FLOOR:.0f}%")
+    fill = getattr(at, "fill", None)
+    if fill is not None and fill < FILL_FLOOR:
+        out.append(f"sheet use {100 * fill:.0f}% is under {100 * FILL_FLOOR:.0f}%")
+    elif fill is not None and fill > FILL_CEIL:
+        out.append(f"sheet use {100 * fill:.0f}% is over {100 * FILL_CEIL:.0f}%")
     return out
+
+
+def _soft(h: str) -> bool:
+    """A failure the linter can still rank (legibility, sheet use): the layout is kept as
+    a fallback when no candidate meets every constraint."""
+    return h.startswith(("views span", "sheet use"))
 
 
 def choose(sizes: list[str], scales: list[float], prefits: Callable[[str, float], bool],
@@ -109,9 +136,10 @@ def choose(sizes: list[str], scales: list[float], prefits: Callable[[str, float]
                 tried.append(c)
                 if not c.hard:
                     ok.append(c)
-                elif all(h.startswith("views span") for h in c.hard):
+                elif all(_soft(h) for h in c.hard):
                     small.append(c)  # the fallback when no sheet makes the views legible
-                    too_small.add(size)
+                    if any(h.startswith("views span") or "under" in h for h in c.hard):
+                        too_small.add(size)  # a smaller scale on this sheet only gets emptier
                 if (iso_max, iso_top) == (0.5, False):
                     if any("notes" in p or "isometric" in p for p in c.attempt.problems):
                         variants.append((0.5, True))
