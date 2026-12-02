@@ -250,6 +250,7 @@ class InMemoryBackend(CarbonBackend):
     kinds: dict[str, str] = field(default_factory=dict)  # Carbon work-center id -> our kind
     calls: list[str] = field(default_factory=list)
     draft: Draft | None = None  # the draft being released (release context)
+    item_rows: dict[str, dict] = field(default_factory=dict)  # item id -> type, replenishment, unit
 
     def set_release_context(self, *, draft: Draft | None = None, **_: object) -> None:
         if draft is not None:
@@ -308,14 +309,47 @@ class InMemoryBackend(CarbonBackend):
             for c in chars]}
         return pid
 
-    def activate(self, make_method_id: str, inspection_plan_id: str) -> None:
+    def activate(self, make_method_id: str, inspection_plan_id: str | None) -> None:
         self.calls.append("activate")
         mm = self.methods[make_method_id]
         mm["active"] = True
-        self.plans[inspection_plan_id]["active"] = True
+        if inspection_plan_id is not None:
+            self.plans[inspection_plan_id]["active"] = True
         for r in mm["ops"]:
             if r["operation_type"] == "Inspection":
                 r["inspection_document_id"] = inspection_plan_id
+
+    # ---- assemblies ----
+
+    def upsert_item(self, item: dict) -> str:
+        self.calls.append("upsert_item")
+        key = (item["part_number"], item.get("revision", "A"))
+        iid = self.items.setdefault(key, "item_" + uuid.uuid5(uuid.NAMESPACE_URL, "|".join(key)).hex[:10])
+        self.item_rows[iid] = {"part_number": key[0], "revision": key[1], "type": item.get("type", "Part"),
+                               "replenishment": item.get("replenishment", "Make"), "unit": item.get("unit", "ea"),
+                               "description": item.get("description", "")}
+        return iid
+
+    def replace_bom(self, make_method_id: str, lines: list[dict]) -> list[str]:
+        self.calls.append("replace_bom")
+        rows = [{"id": f"{make_method_id}_m{i}", **{k: ln.get(k) for k in ("item_id", "quantity", "unit",
+                                                                           "method_type", "operation_seq", "find")}}
+                for i, ln in enumerate(lines, start=1)]
+        self.methods[make_method_id]["materials"] = rows
+        return [r["id"] for r in rows]
+
+    def replace_op_tools(self, make_method_id: str, tools: dict[int, list[str]]) -> None:
+        self.calls.append("replace_op_tools")
+        self.methods[make_method_id]["tools"] = {int(k): sorted(v) for k, v in tools.items() if v}
+
+    def read_back_bom(self, item_id: str) -> dict:
+        self.calls.append("read_back_bom")
+        mm = self.methods.get(f"mm_{item_id}")
+        if mm is None or not mm["active"]:
+            return {"materials": [], "tools": {}, "items": {}}
+        mats = [{k: v for k, v in r.items() if k != "id"} for r in mm.get("materials", [])]
+        return {"materials": mats, "tools": dict(mm.get("tools", {})),
+                "items": {r["item_id"]: self.item_rows.get(r["item_id"]) for r in mats}}
 
     def read_back(self, item_id: str) -> dict:
         self.calls.append("read_back")

@@ -1213,6 +1213,169 @@ class DbBackend(CarbonBackend):
 
     # ---------- read back ----------
 
+    # ---------- assemblies: items, BOM lines, op fixtures ----------
+
+    _SIDE = {"Part": "part", "Consumable": "consumable", "Fixture": "fixture"}
+
+    def _uom(self, unit: str) -> str:
+        """The company's unit-of-measure code for one of our units (``ea``, ``g``, ``ml`` ...),
+        matched without case. A unit the company does not have is refused, never created."""
+        want = (unit or "ea").strip().lower()
+        rows = self._q('SELECT "code" FROM "unitOfMeasure" WHERE "companyId" = %s AND lower("code") = %s '
+                       'ORDER BY "code" LIMIT 2', (self.company_id, want))
+        if len(rows) != 1:
+            raise CarbonReleaseError(f"unit {unit!r} is not one unit of measure in Carbon; add it there first")
+        return rows[0]["code"]
+
+    def upsert_item(self, item: dict) -> str:
+        self.calls += 1
+        pn, rev = item["part_number"], item.get("revision") or ""
+        typ = item.get("type", "Part")
+        if typ not in self._SIDE:
+            raise CarbonReleaseError(f"item {pn}: type {typ!r} is not Part, Consumable or Fixture")
+        repl = "Buy" if item.get("replenishment") == "Buy" else "Make"
+        method = "Make to Order" if repl == "Make" and typ == "Part" else "Pull from Inventory"
+        name = (item.get("description") or pn).strip()
+        with self.tx():
+            self._lock(f"item:{pn}")
+            uom = self._uom(item.get("unit", "ea"))
+            row = self._one('SELECT "id", "type", "name", "replenishmentSystem", "unitOfMeasureCode" FROM "item" '
+                            'WHERE "readableId" = %s AND "revision" = %s AND "companyId" = %s',
+                            (pn, rev, self.company_id))
+            if row and row["type"] != typ:
+                raise CarbonReleaseError(f"item {pn} rev {rev!r} is a {row['type']} in Carbon, not a {typ}")
+            if row:
+                if (row["name"], row["replenishmentSystem"], row["unitOfMeasureCode"]) != (name, repl, uom):
+                    self._q('UPDATE "item" SET "name" = %s, "description" = %s, "replenishmentSystem" = %s, '
+                            '"defaultMethodType" = %s, "unitOfMeasureCode" = %s, "updatedBy" = %s, "updatedAt" = now() '
+                            'WHERE "id" = %s AND "companyId" = %s',
+                            (name, item.get("description") or None, repl, method, uom, self.user_id, row["id"],
+                             self.company_id))
+                item_id = row["id"]
+            else:
+                item_id = self._one(
+                    'INSERT INTO "item" ("readableId", "revision", "name", "description", "type", '
+                    '"replenishmentSystem", "defaultMethodType", "itemTrackingType", "unitOfMeasureCode", '
+                    '"active", "companyId", "createdBy") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s) '
+                    'RETURNING "id"',
+                    (pn, rev, name, item.get("description") or None, typ, repl, method,
+                     "Non-Inventory" if typ == "Fixture" else "Inventory", uom, self.company_id, self.user_id),
+                )["id"]
+            side = self._SIDE[typ]
+            if side == "fixture":
+                self._q('INSERT INTO "fixture" ("id", "itemId", "companyId", "createdBy") '
+                        'SELECT %s::text, %s::text, %s::text, %s::text WHERE NOT EXISTS '
+                        '(SELECT 1 FROM "fixture" WHERE "id" = %s AND "companyId" = %s)',
+                        (pn, item_id, self.company_id, self.user_id, pn, self.company_id))
+            else:
+                self._q(f'INSERT INTO "{side}" ("id", "companyId", "createdBy") SELECT %s::text, %s::text, %s::text '
+                        f'WHERE NOT EXISTS (SELECT 1 FROM "{side}" WHERE "id" = %s AND "companyId" = %s)',
+                        (pn, self.company_id, self.user_id, pn, self.company_id))
+        return item_id
+
+    def _op_ids_by_seq(self, make_method_id: str) -> dict[int, str]:
+        return {int(round(float(r["order"]))): r["id"] for r in self._q(
+            'SELECT "id", "order" FROM "methodOperation" WHERE "makeMethodId" = %s AND "companyId" = %s',
+            (make_method_id, self.company_id))}
+
+    def replace_bom(self, make_method_id: str, lines: list[dict]) -> list[str]:
+        """Our BOM lines on the Draft method, tagged ``customFields.mfgr.bom``; the stock line and
+        lines added in Carbon are left alone."""
+        self.calls += 1
+        with self.tx():
+            m = self._method(make_method_id, lock=True)
+            if m["status"] != "Draft":
+                raise CarbonReleaseError(f"make method {make_method_id} is {m['status']}, not Draft")
+            ops = self._op_ids_by_seq(make_method_id)
+            for r in self._q("SELECT \"id\" FROM \"methodMaterial\" WHERE \"makeMethodId\" = %s AND \"companyId\" = %s "
+                             "AND (\"customFields\"->'mfgr'->>'bom') IS NOT NULL", (make_method_id, self.company_id)):
+                self._q('DELETE FROM "methodMaterial" WHERE "id" = %s AND "companyId" = %s', (r["id"], self.company_id))
+            out = []
+            for i, ln in enumerate(lines, start=1):
+                it = self._one('SELECT "id", "type" FROM "item" WHERE "id" = %s AND "companyId" = %s',
+                               (ln["item_id"], self.company_id))
+                if not it:
+                    raise CarbonReleaseError(f"BOM line {i}: item {ln['item_id']} not found")
+                seq = ln.get("operation_seq")
+                if seq is not None and int(seq) not in ops:
+                    raise CarbonReleaseError(f"BOM line {i}: op {seq} is not on the method")
+                sub = None
+                if ln.get("method_type") == "Make to Order":
+                    r = self._one('SELECT "id" FROM "makeMethod" WHERE "itemId" = %s AND "companyId" = %s '
+                                  'ORDER BY "version" DESC LIMIT 1', (it["id"], self.company_id))
+                    sub = r["id"] if r else None
+                out.append(self._one(
+                    'INSERT INTO "methodMaterial" ("makeMethodId", "methodType", "itemType", "itemId", "quantity", '
+                    '"unitOfMeasureCode", "order", "methodOperationId", "materialMakeMethodId", "customFields", '
+                    '"companyId", "createdBy") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s) '
+                    'RETURNING "id"',
+                    (make_method_id, ln.get("method_type") or "Pull from Inventory", it["type"], it["id"],
+                     Decimal(str(ln["quantity"])), self._uom(ln.get("unit") or "ea"), float(i + 1),
+                     ops.get(int(seq)) if seq is not None else None, sub,
+                     json.dumps({MFGR_KEY: {"bom": True, "find": ln.get("find"), "seq": seq}}),
+                     self.company_id, self.user_id))["id"])
+        return out
+
+    def replace_op_tools(self, make_method_id: str, tools: dict[int, list[str]]) -> None:
+        """Fixture lines per operation (``methodOperationTool``): ours are the rows whose item is
+        a Fixture; tool rows written for machined parts are left alone."""
+        self.calls += 1
+        with self.tx():
+            ops = self._op_ids_by_seq(make_method_id)
+            for seq in tools:
+                if int(seq) not in ops:
+                    raise CarbonReleaseError(f"op {seq} is not on the method")
+            for seq, op_id in ops.items():
+                want = sorted(set(tools.get(seq, [])))
+                have = self._q('SELECT t."id", t."toolId" FROM "methodOperationTool" t JOIN "item" i ON i."id" = t."toolId" '
+                               'WHERE t."operationId" = %s AND t."companyId" = %s AND i."type" = \'Fixture\' ORDER BY t."id"',
+                               (op_id, self.company_id))
+                kept = set()
+                for r in have:
+                    if r["toolId"] in want and r["toolId"] not in kept:
+                        kept.add(r["toolId"])
+                    else:
+                        self._q('DELETE FROM "methodOperationTool" WHERE "id" = %s AND "companyId" = %s',
+                                (r["id"], self.company_id))
+                for tid in want:
+                    if tid not in kept:
+                        self._q('INSERT INTO "methodOperationTool" ("operationId", "toolId", "quantity", "companyId", '
+                                '"createdBy") VALUES (%s, %s, 1, %s, %s)', (op_id, tid, self.company_id, self.user_id))
+
+    def read_back_bom(self, item_id: str) -> dict:
+        self.calls += 1
+        out: dict[str, Any] = {"materials": [], "tools": {}, "items": {}}
+        with self.tx():
+            mm = self._one('SELECT "id" FROM "makeMethod" WHERE "itemId" = %s AND "companyId" = %s '
+                           'AND "status" = \'Active\' ORDER BY "version" DESC LIMIT 1', (item_id, self.company_id))
+            if not mm:
+                return out
+            seqs = {v: k for k, v in self._op_ids_by_seq(mm["id"]).items()}
+            for r in self._q("SELECT m.\"itemId\", m.\"quantity\", m.\"unitOfMeasureCode\", m.\"methodType\", "
+                             "m.\"methodOperationId\", m.\"customFields\" FROM \"methodMaterial\" m "
+                             "WHERE m.\"makeMethodId\" = %s AND m.\"companyId\" = %s "
+                             "AND (m.\"customFields\"->'mfgr'->>'bom') IS NOT NULL ORDER BY m.\"order\", m.\"id\"",
+                             (mm["id"], self.company_id)):
+                out["materials"].append({
+                    "item_id": r["itemId"], "quantity": float(r["quantity"]), "unit": r["unitOfMeasureCode"].lower(),
+                    "method_type": r["methodType"], "operation_seq": seqs.get(r["methodOperationId"]),
+                    "find": ((r["customFields"] or {}).get(MFGR_KEY) or {}).get("find")})
+            if seqs:
+                for r in self._q('SELECT t."operationId", t."toolId" FROM "methodOperationTool" t JOIN "item" i '
+                                 'ON i."id" = t."toolId" WHERE t."operationId" = ANY(%s::text[]) AND t."companyId" = %s '
+                                 'AND i."type" = \'Fixture\'', (list(seqs), self.company_id)):
+                    out["tools"].setdefault(seqs[r["operationId"]], []).append(r["toolId"])
+                out["tools"] = {k: sorted(v) for k, v in out["tools"].items()}
+            ids = sorted({m["item_id"] for m in out["materials"]})
+            if ids:
+                for r in self._q('SELECT "id", "readableId", "revision", "type", "replenishmentSystem", '
+                                 '"unitOfMeasureCode", "name" FROM "item" WHERE "id" = ANY(%s::text[]) AND "companyId" = %s',
+                                 (ids, self.company_id)):
+                    out["items"][r["id"]] = {"part_number": r["readableId"], "revision": r["revision"],
+                                             "type": r["type"], "replenishment": r["replenishmentSystem"],
+                                             "unit": r["unitOfMeasureCode"].lower(), "description": r["name"]}
+        return out
+
     def read_back(self, item_id: str) -> dict:
         """Same shape as ``HttpBackend.read_back`` (Carbon ids, minutes, floats), plus ``item``,
         our own ids per operation, and gauge names. JSON-serializable."""
