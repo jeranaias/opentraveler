@@ -189,7 +189,12 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
     def answer_question(draft_id: str, field: str, value: str, ctx: Context = None) -> dict:
         """Pass on the signed-in engineer's answer to a draft question, then re-draft. field is
         one of material, quantity, finish, description, revision. The engineer's line edits are
-        kept; where the re-draft changes an edited value the line is flagged with a merge."""
+        kept; where the re-draft changes an edited value the line is flagged with a merge.
+        For an assembly (draft_id "asm_..."): field is the question id from list_open_questions
+        and value is a JSON object; the answer is only PROPOSED (with your reason in
+        value["reason"] if given). A person accepts or changes it in the review UI."""
+        if draft_id.startswith("asm_"):
+            return _asm_propose(draft_id, field, value, ctx)
         val: Any = value
         if field == "quantity":
             try:
@@ -239,6 +244,96 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
     def release_status(job_id: str, ctx: Context = None) -> dict:
         """State of a release job (queued, running, done, failed) and the Carbon result."""
         return _check(api.get(f"/jobs/{job_id}", headers=h(ctx)))
+
+    # ---------- assemblies ----------
+
+    def _asm_summary(d: dict) -> dict:
+        open_q = [q for q in d.get("questions", []) if q.get("status") != "answered"]
+        return {"id": d["id"], "root": d["root"], "revision": d.get("revision"), "status": d["status"],
+                "sequence_source": d.get("sequence_source"),
+                "operations": [{"seq": o["seq"], "title": o["title"], "kind": o["kind"],
+                                "work_center_id": o["work_center_id"], "partner": o.get("partner"),
+                                "consumes": len(o["consumes"]), "fixtures": o.get("fixtures") or []}
+                               for o in d.get("operations", [])],
+                "open_questions": [{"id": q["id"], "text": q["text"], "status": q["status"]} for q in open_q],
+                "failed_checks": [{"id": c["id"], "severity": c["severity"], "name": c["name"],
+                                   "findings": c.get("findings", [])[:5]}
+                                  for c in d.get("checks", []) if not c.get("ok")],
+                "rollup": d.get("rollup")}
+
+    def _asm_propose(asm_id: str, qid: str, value: str, ctx) -> dict:
+        import json as _json
+
+        try:
+            val = _json.loads(value) if value.strip().startswith("{") else {"value": value}
+        except ValueError:
+            raise ToolError("value is a JSON object for assembly questions") from None
+        reason = val.pop("reason", None) if isinstance(val, dict) else None
+        return _asm_summary(_check(api.post(f"/assemblies/{asm_id}/questions/{qid}/propose", headers=h(ctx),
+                                            json={"value": val, "reason": reason})))
+
+    def _files(paths: list[str] | None, field: str) -> list:
+        out = []
+        for raw in paths or []:
+            p = Path(raw).expanduser()
+            if not p.is_file():
+                raise ToolError(f"no such file: {p}")
+            out.append((field, (p.name, p.read_bytes(), "application/octet-stream")))
+        return out
+
+    @mcp.tool()
+    def draft_assembly(bom_path: str, sequence_path: str | None = None, step_path: str | None = None,
+                       mesh_paths: list[str] | None = None, project: str | None = None,
+                       declared_mass_kg: float | None = None, ctx: Context = None) -> dict:
+        """Import an indented BOM (csv, xlsx or json; columns level/part number/qty/unit...) and
+        draft the assembly: MBOM, assembly routing (bench, bond, cure, kit-out, test), kits,
+        checks and questions. Optional: a build-sequence json (seeds the routing), an assembly
+        STEP (placements) and item meshes (stl/glb named by part number)."""
+        files = _files([bom_path], "bom") + _files([sequence_path] if sequence_path else [], "sequence") +             _files([step_path] if step_path else [], "step") + _files(mesh_paths, "meshes")
+        data = {}
+        if project:
+            data["project"] = project
+        if declared_mass_kg is not None:
+            data["declared_mass_kg"] = str(declared_mass_kg)
+        return _asm_summary(_check(api.post("/assemblies", headers=h(ctx), files=files, data=data)))
+
+    @mcp.tool()
+    def get_assembly(asm_id: str, full: bool = False, ctx: Context = None) -> dict:
+        """An assembly: ops, open questions, failed checks and roll-ups (hours, cost, lead time,
+        mass/CG). full=True returns the whole record (EBOM, MBOM, diff, kits)."""
+        d = _check(api.get(f"/assemblies/{asm_id}", headers=h(ctx)))
+        return d if full else _asm_summary(d)
+
+    @mcp.tool()
+    def propose_sequence(asm_id: str, sequence_path: str, reason: str, ctx: Context = None) -> dict:
+        """Re-draft the assembly routing from a build-sequence json (steps of
+        {title, kind, consumes:[{ref, qty}], fixtures, approach, cure_min, inspection}). This
+        replaces the draft routing, which a person then reviews; it voids any approval."""
+        p = Path(sequence_path).expanduser()
+        if not p.is_file():
+            raise ToolError(f"no such file: {p}")
+        return _asm_summary(_check(api.post(f"/assemblies/{asm_id}/sequence", headers=h(ctx),
+                                            files={"sequence": (p.name, p.read_bytes(), "application/json")},
+                                            data={"reason": reason})))
+
+    @mcp.tool()
+    def list_open_questions(asm_id: str, ctx: Context = None) -> list:
+        """Open assembly questions (id, text, hint, answer kind, options, any proposal). Propose an
+        answer with answer_question(draft_id=asm_id, field=<question id>, value=<json>)."""
+        return _check(api.get(f"/assemblies/{asm_id}/questions", headers=h(ctx)))
+
+    @mcp.tool()
+    def release_assembly(asm_id: str, human_approved: bool = False, ctx: Context = None) -> dict:
+        """Release an APPROVED assembly to Carbon (MBOM as make methods with sub-components,
+        ops, fixtures and consumables as items). REFUSED unless a person approved the assembly in
+        the review UI AND the signed-in engineer asked you, in this conversation, to release it
+        (human_approved=true). Returns a job id for release_status."""
+        d = _check(api.get(f"/assemblies/{asm_id}", headers=h(ctx)))
+        if d.get("status") != "approved" or not d.get("approved_by"):
+            raise ToolError(f"refused: {asm_id} is {d.get('status')}; a person must approve it in the review UI")
+        if not human_approved:
+            raise ToolError("refused: release needs the engineer's explicit go-ahead (human_approved=true)")
+        return _check(api.post(f"/assemblies/{asm_id}/release", headers=h(ctx), json={}))
 
     return mcp
 

@@ -700,7 +700,13 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     if dec.apply not in svc.after_draft:
         svc.after_draft.append(dec.apply)
     # decisions first: its /shop/review-rules must win over the shop router's /shop/{section}
-    for router in (open_r, r, decisions_api.router(svc), shop_api.router(svc), ops.ops_router(svc)):
+    from mfgr.api import assembly as assembly_api
+    from mfgr.assembly.service import AssemblyService
+
+    asm_svc = AssemblyService(store=svc.store, data_dir=svc.data_dir, shop_fn=svc._shop_or_none)
+    app.state.assemblies = asm_svc
+    asm_r = assembly_api.router(asm_svc, lambda: svc.backend_factory(svc.carbon), svc.carbon.backend)
+    for router in (open_r, r, decisions_api.router(svc), shop_api.router(svc), ops.ops_router(svc), asm_r):
         app.include_router(router)
         app.include_router(router, prefix="/api", include_in_schema=False)
 
