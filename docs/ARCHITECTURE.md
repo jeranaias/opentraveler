@@ -78,6 +78,11 @@ Read these in order. A couple of hours covers the whole flow.
 (`MFGR_GEOMETRY_TIMEOUT_S`, `MFGR_GEOMETRY_MEM_MB`, `MFGR_GEOMETRY_MAX_BYTES`). A bad STEP
 file therefore cannot take the API down.
 
+Behind the API the whole drafting run (geometry, routing, inspection, drawing, the checker
+gate and the view assets) goes to the **job runner**: a supervised pool of worker processes
+fed from a persistent queue, with a per-job timeout and memory cap, crash isolation and a
+file pre-check that sends sewn meshes down the faceted path. See [performance.md](performance.md).
+
 - `_step.py` loads the STEP file through OCCT's XCAF/XDE and extracts semantic PMI
   (GD&T) where the file has any.
 - `_occ.py` is the only place that touches OCP directly. It builds per-face records
@@ -241,7 +246,9 @@ All routes are under `/api`. The main ones:
 | Route | Does |
 |---|---|
 | `POST /api/parts` | Upload a STEP file and meta, and start drafting (202, poll `GET /api/parts/{id}`) |
-| `GET /api/drafts`, `GET /api/drafts/{id}` | List drafts, or get one draft |
+| `GET /api/drafts`, `GET /api/drafts/{id}` | List drafts (paged with a cursor, filtered and searched in SQL), or get one draft |
+| `GET /api/drafts/summary`, `GET /api/queue` | Header counts; the job runner's state (poll it for progress) |
+| `GET /api/blobs/{sha256}.{ext}` | Thumbnails, preview mesh, model and sheet by content hash (immutable) |
 | `GET /api/drafts/{id}/flags`, `/audit` | Open flags; the audit trail |
 | `PATCH /api/drafts/{id}/routing/operations/{seq}`, `/inspection/{char_id}` | Reviewer edits |
 | `POST /api/drafts/{id}/answers` | Answer questions (re-drafts) |
@@ -276,8 +283,11 @@ A draft's working directory holds:
 
 - one JSON file per stage: `geometry.json`, `routing.json`, `inspection.json`,
   `drawing.json` and `draft.json`;
-- `model.glb`;
+- `model.glb`, its decimated preview `model.lod.glb` and the thumbnails `thumb-*.webp`;
 - the sheet as `.svg`, `.pdf` and `.dxf`.
+
+Content-addressed copies of the model, preview, thumbnails and sheet live under
+`MFGR_DATA_DIR/assets/` (served at `/api/blobs/`).
 
 The API keeps its SQLite database and the shop file under `MFGR_DATA_DIR`. Because each
 stage's output is plain JSON, a regression shows up in a file diff.
