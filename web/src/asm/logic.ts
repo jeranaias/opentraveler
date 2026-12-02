@@ -130,3 +130,18 @@ export function limitLabel(ip: { nominal?: number | null; plus?: number | null; 
 export function money(n: number): string {
   return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+
+/** One audit row's detail as a reader wants it: no empty fields, no repeat of who and when. */
+export function historyDetail(o: unknown): string {
+  if (o == null) return "";
+  if (typeof o !== "object") return String(o);
+  const show = (x: unknown): string => {
+    if (Array.isArray(x)) return x.map(show).join(", ");
+    if (x && typeof x === "object") return Object.entries(x as Record<string, unknown>).map(([k, y]) => `${k} ${show(y)}`).join(", ");
+    return String(x);
+  };
+  return Object.entries(o as Record<string, unknown>)
+    .filter(([k, x]) => !["at", "by"].includes(k) && x != null && x !== "" &&
+      !(Array.isArray(x) && x.length === 0) && !(typeof x === "object" && !Array.isArray(x) && Object.keys(x as object).length === 0))
+    .map(([k, x]) => `${k.replace(/_/g, " ")}: ${show(x)}`).join(" · ");
+}

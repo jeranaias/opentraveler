@@ -9,7 +9,7 @@ import { Dialog } from "../components/Dialog";
 import { fmtTime } from "../format";
 import type { DraftStatus, Me } from "../types";
 import { asmApi, type OutputName } from "./api";
-import { approveBlock, blocking, consumedBy, kitsByPartner, limitLabel, money, moveOp, opMinutes, opParts } from "./logic";
+import { approveBlock, blocking, consumedBy, historyDetail, kitsByPartner, limitLabel, money, moveOp, opMinutes, opParts } from "./logic";
 import { StepPlayer } from "./StepPlayer";
 import type { AsmQuestion, AssemblyView, HistoryRow, Scene } from "./types";
 import "./asm.css";
@@ -671,7 +671,7 @@ function HistoryTab({ id, v }: { id: string; v: AssemblyView }) {
             <td className="faint">{fmtTime(r.at)}</td>
             <td>{r.actor}</td>
             <td><span className="num">{r.action.replace(/_/g, " ")}</span>{r.field ? <span className="faint"> {r.field}</span> : null}</td>
-            <td>{r.reason ?? <span className="faint">{fmtObj(r.new).slice(0, 140)}</span>}</td>
+            <td>{r.reason ?? <span className="faint">{historyDetail(r.new).slice(0, 160)}</span>}</td>
           </tr>
         ))}
       </tbody>

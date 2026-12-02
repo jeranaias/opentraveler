@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { approveBlock, consumedBy, kitsByPartner, limitLabel, moveOp, opOwners, stepView } from "../src/asm/logic.ts";
+import { approveBlock, consumedBy, historyDetail, kitsByPartner, limitLabel, moveOp, opOwners, stepView } from "../src/asm/logic.ts";
 import type { AssemblyView, Scene } from "../src/asm/types.ts";
 
 const S = JSON.parse(readFileSync(new URL("../src/mock/asm/sample.json", import.meta.url), "utf-8")) as
@@ -71,4 +71,11 @@ test("consumed lines map to their op and limits read like the shop writes them",
 
 test("the sample is synthetic: only EX- part numbers", () => {
   for (const pn of Object.keys(S.view.mbom.items)) assert.match(pn, /^EX-/);
+});
+
+test("history detail drops empty fields and the repeated who and when", () => {
+  const row = { at: "2026-01-01T00:00:00Z", by: "a.reviewer", ncr: null, note: null, out_of_limit: [], status: "done", values: { "IP10-1": "pass" } };
+  assert.equal(historyDetail(row), "status: done · values: IP10-1 pass");
+  assert.equal(historyDetail(null), "");
+  assert.equal(historyDetail("x"), "x");
 });
