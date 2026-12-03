@@ -944,9 +944,9 @@ SNAP_STEP = 0.5
 
 def _snap(v: float) -> float:
     """Design intent: 22.99 or 68.505 from the model is 23 / 68.5 on the print. Values
-    further from a clean step keep their (2-decimal) model value and are flagged."""
-    s = round(v / SNAP_STEP) * SNAP_STEP
-    return s if abs(v - s) <= SNAP_MM + 1e-12 else v
+    further from a clean step keep their (2-decimal) model value and are flagged.
+    (tolerances.snap: the one rounding source the drawing uses too.)"""
+    return tolerances.snap(v)
 
 
 def _basic_at(fid: str, loc, drf: _DRF, odd: list[str]) -> BasicLocation:
@@ -2718,7 +2718,7 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
         score = 0.95 if ready else 0.2
         fid = f.id if f is not None else (fids[0] if fids else None)
         chars.append(Characteristic(
-            id=f"C{i:03d}", feature_id=fid, description=dr.description,
+            id=f"C{i:03d}", feature_id=fid, description=tolerances.restate(dr.description, dr.nominal, round(nominal, 4)),
             nominal=round(nominal, 4), plus=round(plus, 4), minus=round(minus, 4), unit=dr.unit,  # type: ignore[arg-type]
             gauge=gauge, sampling=sampling, operation_seq=seq, critical=critical,
             confidence=Confidence(score=score, ready=ready, reasons=reasons,

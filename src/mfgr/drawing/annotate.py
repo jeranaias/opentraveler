@@ -11,6 +11,8 @@ Rules (ASME Y14.5 style):
 
 from __future__ import annotations
 
+from mfgr.inspection.tolerances import design_value
+
 import math
 import re
 from dataclasses import dataclass, field
@@ -423,7 +425,8 @@ class Builder:
             n = b[3] - b[1]
             orient = "v"
         jw = int(np.argmax(np.abs(view.xdir if along == "x" else view.ydir)))
-        return self.add(Ann(self.nid("D"), "linear", view.name, [[Val(round(n, 4), generic=generic, waxis="XYZ"[jw])]],
+        # the size is drawn at the plan's design value (one rounding source: tolerances.design_value)
+        return self.add(Ann(self.nid("D"), "linear", view.name, [[Val(design_value(n), generic=generic, waxis="XYZ"[jw])]],
                             orient=orient, side=side, p1=p1, p2=p2, rank=rank))
 
     def build(self) -> None:
@@ -466,7 +469,7 @@ class Builder:
             side = "bottom" if along == "x" else "right"
             p1 = _extreme_point(v, a, side, along)
             p2 = _extreme_point(v, c, side, along)
-            self.add(Ann(self.nid("D"), "linear", v.name, [[Val(round(c - a, 4), generic=True, waxis="XYZ"[j])]],
+            self.add(Ann(self.nid("D"), "linear", v.name, [[Val(design_value(c - a), generic=True, waxis="XYZ"[j])]],
                          orient="h" if along == "x" else "v", side=side, p1=p1, p2=p2, rank=2))
 
     def _overall_into_ordinates(self) -> None:
@@ -1921,7 +1924,32 @@ def bind(anns: list[Ann], chars: list, features=None, datums=None, views=None) -
             v.chars.insert(0, c)  # the print's row sets the limits shown; a drafted row never overrides it
         else:
             v.chars.append(c)
-    return unbound, reasons
+    return _onto_overall(unbound, vals, reasons), reasons
+
+
+def _onto_overall(unbound: list, vals: list, reasons: list[str]) -> list:
+    """A feature's length that is the part's own overall size in that direction (the
+    plate's thickness read as its rim's length, a disc's width as its outside face's
+    length) is the overall dimension already drawn on the edge view: it shares that
+    dimension and its balloon, never a 'LENGTH 6.35' note beside it. Only a plain length
+    or thickness row, only onto a value that already carries a featureless overall row of
+    the same size and limits, and never across axes."""
+    out = []
+    for c in unbound:
+        dl = (c.description or "").lower()
+        if (not c.feature_id or is_weld(c) or not re.search(r"\b(length|thickness|width)\b", dl)
+                or re.search(r"\b(position|pitch|from|dia|radius|depth|thread)\b", dl) or AXIS_RE.search(c.description)):
+            out.append(c)
+            continue
+        hit = next((v for a, v in vals if a.kind == "linear" and v.unit == c.unit and abs(v.nominal - c.nominal) <= 0.005
+                    and any(not ch.feature_id and re.match(r"\s*(overall|sheet thickness)\b", (ch.description or ""), re.I)
+                            and abs(ch.plus - c.plus) < 1e-9 and abs(ch.minus - c.minus) < 1e-9 for ch in v.chars)), None)
+        if hit is None:
+            out.append(c)
+            continue
+        hit.chars.append(c)
+        reasons.append(f"{c.id} '{c.description}' is the overall size already dimensioned; it shares that dimension")
+    return out
 
 
 def is_note_characteristic(c) -> bool:

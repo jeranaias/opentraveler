@@ -15,8 +15,8 @@ from mfgr.model import Confidence, Drawing, DrawingDimension, InspectionPlan, Pa
 
 from .annotate import (HOLE_KINDS, Ann, Builder, Val, _vec, bind, choose_orientation, hole_visible,
                        is_note_characteristic, is_weld, view_for_axis)
-from .annotate import P
-from .choose import choose, v2
+from .annotate import P, _onto_overall
+from .choose import choose, sheet_candidates, v2
 from mfgr.drawing_lint import lint as lint_file, score as score_findings
 from .dimmap import bind_by_measure
 from .engineer import engineer_dims
@@ -31,7 +31,8 @@ from .surface import apply_surface
 from .section import apply_section, plan_removed_sections, plan_section
 from .views import View, project_view
 
-SHEETS = {"A3": (420.0, 297.0), "A4": (297.0, 210.0), "B": (431.8, 279.4), "C": (558.8, 431.8)}
+SHEETS = {"A3": (420.0, 297.0), "A4": (297.0, 210.0), "A2": (594.0, 420.0), "B": (431.8, 279.4),
+          "C": (558.8, 431.8)}
 SCALES = [10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]  # ISO 5455 preferred scales
 VIEW_GAP = 12.0
 
@@ -170,6 +171,189 @@ def _add_detail(views, names, b, part_notes, sp) -> None:
         a.lines = [[f"SEE DETAIL {d.letter}" if p == "SEE DETAIL" else p for p in ln] for ln in a.lines]
 
 
+FILL_DETAIL_MIN_FEATURES = 3  # fewer closed features inside the circle is not worth a detail
+
+
+def _closed_loops(polylines, tol: float = 1e-3) -> list[list[tuple[float, float]]]:
+    """The points of each closed chain of polylines (edges joined end to end); open chains
+    are dropped."""
+    n = len(polylines)
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    ends: dict[tuple[int, int], list[int]] = {}
+    deg: dict[tuple[int, int], int] = {}
+    for i, pl in enumerate(polylines):
+        if len(pl) < 2:
+            continue
+        for p in (pl[0], pl[-1]):
+            k = (round(p[0] / tol), round(p[1] / tol))
+            deg[k] = deg.get(k, 0) + 1
+            for j in ends.get(k, []):
+                parent[find(i)] = find(j)
+            ends.setdefault(k, []).append(i)
+    groups: dict[int, list[int]] = {}
+    for i, pl in enumerate(polylines):
+        if len(pl) >= 2:
+            groups.setdefault(find(i), []).append(i)
+    out = []
+    for idx in groups.values():
+        keys = [(round(p[0] / tol), round(p[1] / tol)) for i in idx for p in (polylines[i][0], polylines[i][-1])]
+        if all(deg[k] % 2 == 0 for k in keys):  # every end meets another: a closed chain
+            out.append([p for i in idx for p in polylines[i]])
+    return out
+
+
+def _densest_spot(views: dict[str, View], names: list[str], s: float):
+    """(parent, cx, cy, R) of the densest group of small closed features (holes, slots,
+    cut-outs) on the principal view with the most of them, sized so the detail at twice the
+    sheet scale stays within 80 mm across; None for a plain part (a flat plate with no group
+    worth enlarging)."""
+    best = None
+    for n in names:
+        v = views.get(n)
+        if v is None or getattr(v, "clip", None) is not None or n not in ("front", "top", "right"):
+            continue
+        W, H = v.size
+        if W <= 0 or H <= 0:
+            continue
+        feats = []
+        for pl in _closed_loops(v.visible):  # a hole, a slot, a cut-out (often drawn as several arcs)
+            xs, ys = [p[0] for p in pl], [p[1] for p in pl]
+            w, h = max(xs) - min(xs), max(ys) - min(ys)
+            if max(w, h) > 0.35 * max(W, H) or max(w, h) < 0.5:
+                continue  # the outline itself, or a speck
+            feats.append(((max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2, max(w, h) / 2))
+        # a group of loops at one spot (a counterbore drawn twice) is one feature
+        uniq = []
+        for f in feats:
+            if not any(math.hypot(f[0] - u[0], f[1] - u[1]) < 0.5 for u in uniq):
+                uniq.append(f)
+        Rmax = min(40.0 / (2 * s), 0.3 * max(W, H))
+        for cx, cy, _ in uniq:
+            inside = [u for u in uniq if math.hypot(u[0] - cx, u[1] - cy) + u[2] <= Rmax]
+            if len(inside) < FILL_DETAIL_MIN_FEATURES:
+                continue
+            mx = sum(u[0] for u in inside) / len(inside)
+            my = sum(u[1] for u in inside) / len(inside)
+            R = max(math.hypot(u[0] - mx, u[1] - my) + u[2] for u in inside) + 2.0
+            if R > Rmax * 1.15:
+                continue
+            key = (len(inside), -R)
+            if best is None or key > best[0]:
+                best = (key, (n, mx, my, R))
+    return best[1] if best else None
+
+
+def _add_fill_detail(views, names, part_notes, sp, spot, s: float) -> str:
+    """DETAIL x: an enlarged view of the densest feature group (the draughtsman's way to
+    fill a sheet that the 1-2-5 scales leave under-used). Returns the view's name."""
+    import copy
+
+    parent, cx, cy, R = spot
+    f = views[parent]
+    d = copy.copy(f)
+    d.name = "detail_fill"
+    d.clip = (cx, cy, R)
+    d.bbox = (cx - R, cy - R, cx + R, cy + R)
+    # the holes inside the circle keep their circles, so they get centre marks at the detail scale
+    inside = [k for k in f.circles if k.visible and math.hypot(k.cx - cx, k.cy - cy) + k.r <= R]
+    d.visible, d.hatch, d.lines_v, d.circles = list(f.visible), [], list(f.lines_v), inside
+    d.hidden, d.cut_plane, d.section, d.members = [], None, None, None
+    d.extra_cuts = []
+    taken = set("IOQ") | ({"A"} if sp is not None else set())
+    for n in part_notes:
+        m = re.match(r"^\s*datums?\s+([A-Z](?:\s*(?:,|and)\s*[A-Z])*)\s*=", n, re.I)
+        if m:
+            taken |= set(re.findall(r"[A-Z]", m.group(1)))
+    taken |= {views[n].section for n in names if getattr(views[n], "section", None)}
+    taken |= {getattr(views[n], "letter", None) for n in names if getattr(views[n], "letter", None)}
+    d.letter = next(ch for ch in "ABCDEFGHJKLMNPRSTUVWXYZ" if ch not in taken)
+    d.parent = parent
+    d.own_scale_for = lambda sc: max([c for c in SCALES if c * 2 * R <= 80.0 and c >= 2 * sc] or [2 * sc])
+    views[d.name] = d
+    names.append(d.name)
+    return d.name
+
+
+FILL_DETAIL_FROM = 0.25  # under this the sheet is the wrong size, not one view short
+
+
+def _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names, lint, part_notes, plan, sp,
+                      est: dict, waivers: list[str]):
+    """A sheet still under the LAY-07 floor at the largest standard scale that fits (the
+    1-2-5 series has nothing between 1:1 and 1:2) gets what a draughtsman would add: an
+    enlarged detail of its densest feature group. Kept only when it lifts the sheet over the
+    floor, scores better and brings no new major finding (LAY-12, clutter); a part with no
+    such group gets a LAY-07 waiver on its drawing record instead."""
+    from mfgr.drawing_lint import read_svg
+    from mfgr.drawing_lint.rules import sheet_fill
+    from .choose import FILL_FLOOR
+
+    W, H = SHEETS[sheet_size]
+    fr, tbr = frame_rect(Sheet(W, H)), title_rect(Sheet(W, H))
+    fill = sheet_fill(read_svg(svg_text(best.sheet)))
+    if fill is None or not FILL_DETAIL_FROM <= fill < FILL_FLOOR or any(getattr(views[n], "clip", None) is not None for n in names):
+        return best, sheet_size, fr, tbr
+    found0 = lint(best, sheet_size)
+    s0 = score_findings(found0)
+    major0 = {v.rule for v in found0 if v.severity.value in ("critical", "major")}
+    spot = _densest_spot(views, names, best.scale)
+    if spot is None:
+        waivers.append(f"LAY-07: sheet use {100 * fill:.0f}% at the largest standard scale that fits; "
+                       "no feature group worth an enlarged detail (plain part)")
+        est["fill_detail"] = -1.0
+        return best, sheet_size, fr, tbr
+    dn = _add_fill_detail(views, names, list(part_notes or []) + [f"Datum {d.letter} =" for d in plan.datums], sp, spot, best.scale)
+    keep = None
+    parent, cx, cy, R = spot
+    room = max(80.0, 0.6 * (fr[3] - fr[1]))  # the detail's diameter on the sheet
+    dscales = sorted(c for c in SCALES if c >= 2 * best.scale - 1e-9 and c * 2 * R <= room)[:2] or [2 * best.scale]
+    # the smallest enlargement first; then the same enlargement taking in more of the part
+    # round the group (its edges, the nearest features), up to the room on the sheet
+    tries = [(ds, R * k) for ds in dscales for k in (1.0, 1.5, 2.0, 2.5) if ds * 2 * R * k <= room][:6]
+    for ds, Rk in tries:
+        d = views[dn]
+        d.own_scale_for = lambda _s, ds=ds: ds
+        d.clip, d.bbox = (cx, cy, Rk), (cx - Rk, cy - Rk, cx + Rk, cy + Rk)
+        d.circles = [k for k in views[parent].circles if k.visible and math.hypot(k.cx - cx, k.cy - cy) + k.r <= Rk]
+        try:
+            at = _render(part, sheet_size, views, b, notes, balloon_no, best.scale, names)
+        except Exception:  # pragma: no cover - a failed try keeps the sheet as it was
+            continue
+        at.overlaps, at.fits = _check_overlaps(at.sheet, fr, tbr), _check_fits(at.sheet, fr)
+        key = f"fill_detail:{ds:g}:R{Rk:.0f}"
+        # as in the chooser: not fitting is hard; overlaps are the checker's to judge (LAY-03)
+        if at.fits or any("fit" in p or "no room" in p for p in at.problems):
+            est[key] = -1.0  # it did not fit
+            continue
+        f2 = sheet_fill(read_svg(svg_text(at.sheet)))
+        found = lint(at, sheet_size)
+        sc = score_findings(found)
+        new_major = {v.rule for v in found if v.severity.value in ("critical", "major")} - major0
+        # the record shows each try: its sheet use, or -2 a new major finding, -3 no better
+        est[key] = -2.0 if new_major else -3.0 if sc >= s0 else round(f2 or 0.0, 3)
+        if f2 is not None and f2 >= FILL_FLOOR and sc < s0 and not new_major:
+            keep = (at, sc, f2)
+            break
+    if keep is None:
+        names.remove(dn)
+        del views[dn]
+        waivers.append(f"LAY-07: sheet use {100 * fill:.0f}% at the largest standard scale that fits; "
+                       "an enlarged detail did not lift it without new findings")
+        est["fill_detail"] = 0.0
+        return best, sheet_size, fr, tbr
+    est["fill_detail"] = round(keep[2], 3)
+    if "choose:score" in est:
+        est["choose:score"] = float(keep[1])
+    return keep[0], sheet_size, fr, tbr
+
+
 def _place_removed(views, secs: list[str], env: dict, frame, tb, s: float, at) -> None:
     """Removed sections in a row under the principal views (room for a dimension above
     each and the label below), else beside the end view."""
@@ -220,6 +404,46 @@ def _group(anns: list[Ann], view: str, kind: str, side: str | None = None) -> li
 def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder, notes: list[tuple[str, Ann | None]],
             balloon_no: dict[str, int], scale: float, names: list[str], iso_max: float = 0.5,
             iso_top: bool = False) -> Attempt:
+    W, H = SHEETS[sheet_size]
+    # a section whose cut hatches nothing at this scale (a thin plate cut through its
+    # thickness) is drawn as the plain view it is: no lining, no SECTION label, no plane
+    hidden_sections = _drop_illegible_sections(views, names, scale)
+    try:
+        return _render_at(part, sheet_size, views, b, notes, balloon_no, scale, names, iso_max, iso_top)
+    finally:
+        _restore_sections(views, hidden_sections)
+
+
+def _drop_illegible_sections(views: dict[str, View], names: list[str], scale: float) -> list:
+    from .section import section_legible
+
+    kept = []
+    for n in names:
+        v = views.get(n)
+        if v is None or not getattr(v, "section", None) or not v.hatch or getattr(v, "members", None):
+            continue
+        if section_legible(v, scale):
+            continue
+        letter = v.section
+        cuts = [(m, views[m].cut_plane) for m in names if m in views and views[m].cut_plane
+                and views[m].cut_plane[2] == letter]
+        kept.append((v, v.hatch, v.section, cuts))
+        v.hatch, v.section = [], None
+        for m, _cp in cuts:
+            views[m].cut_plane = None
+    return kept
+
+
+def _restore_sections(views: dict[str, View], kept: list) -> None:
+    for v, hatch, section, cuts in kept:
+        v.hatch, v.section = hatch, section
+        for m, cp in cuts:
+            views[m].cut_plane = cp
+
+
+def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder, notes: list[tuple[str, Ann | None]],
+               balloon_no: dict[str, int], scale: float, names: list[str], iso_max: float = 0.5,
+               iso_top: bool = False) -> Attempt:
     W, H = SHEETS[sheet_size]
     at = Attempt(scale)
     frame = frame_rect(Sheet(W, H))
@@ -510,9 +734,12 @@ def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder
             cx, cy, R = dv.clip
             c = pv.s(cx, cy)
             lay.sheet.add(Circle(c[0], c[1], R * pv.scale, layer="DIMS", style="thin", owner=f"det:{vname}"))
-            for ang in (135, 45, 225, 315, 90, 180):
-                lx = c[0] + (R * pv.scale + 4.0) * math.cos(math.radians(ang))
-                ly = c[1] + (R * pv.scale + 4.0) * math.sin(math.radians(ang))
+            spots = [(135, 4.0), (45, 4.0), (225, 4.0), (315, 4.0), (90, 4.0), (180, 4.0)]
+            if vname == "detail_fill":  # a small circle among dimensions: look further round and out
+                spots += [(a, o) for o in (4.0, 8.0, 13.0) for a in range(0, 360, 30) if (a, o) not in spots]
+            for ang, off in spots:
+                lx = c[0] + (R * pv.scale + off) * math.cos(math.radians(ang))
+                ly = c[1] + (R * pv.scale + off) * math.sin(math.radians(ang))
                 t = Text(lx, ly - 1.75, dv.letter, 5.0, anchor="middle", owner=f"det:{vname}", kind="label")
                 if lay.free(t.bbox(), pad=0.6):
                     break
@@ -957,17 +1184,19 @@ def _choose_layout(part: PartInput, sheet_size: str, views: dict[str, View], b: 
 
     def render(size, s, iso_max, iso_top):
         from mfgr.drawing_lint import read_svg
-        from mfgr.drawing_lint.rules import view_share
+        from mfgr.drawing_lint.rules import sheet_fill, view_share
 
         fr, tbr = frames(size)
         at = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=iso_max, iso_top=iso_top)
         at.overlaps, at.fits = _check_overlaps(at.sheet, fr, tbr), _check_fits(at.sheet, fr)
-        # legibility by the linter's own measure (LAY-12), so the two lanes cannot disagree
-        at.view_share = view_share(read_svg(svg_text(at.sheet)))
+        # legibility and sheet use by the linter's own measures (LAY-12, LAY-07), so the
+        # chooser and the checker cannot disagree
+        sm = read_svg(svg_text(at.sheet))
+        at.view_share, at.fill = view_share(sm), sheet_fill(sm)
         return at
 
-    sizes = [sheet_size] + (["C"] if sheet_size == "A3" else [])
-    return choose(sizes, SCALES, prefits, render, lambda at, size: at.fits, lint)
+    # sheet and scale together: every ISO size is a candidate at every standard scale
+    return choose(sheet_candidates(sheet_size), SCALES, prefits, render, lambda at, size: at.fits, lint)
 
 
 def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: InspectionPlan, out_dir: str,
@@ -1033,6 +1262,8 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
                                                 views=views, geo=geo)
     else:
         unbound, bind_reasons = bind(b.anns, plan.characteristics, geo.features, datums=plan.datums, views=views)
+    # a feature's length that is the overall thickness shares the edge view's dimension (either binder)
+    unbound = _onto_overall(unbound, [(a, v) for a in b.anns for v in a.values()], bind_reasons)
     reasons += bind_reasons
     # a hole held to an engineer's tight limits (a PEM press-in hole) is not a tap
     # drill even when its size matches one
@@ -1319,7 +1550,9 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
             else:  # the hard constraint it failed: -5 views too small, -3 pictorial under half scale, -4 no room, -1 a fit
                 hard = " ".join(e["hard"])
                 choose_est[k] = -5.0 if "views span" in hard else -3.0 if "pictorial" in hard else -4.0 if "no room" in hard else -1.0
-        if chosen is not None and chosen.score < v1_score:
+        # a tie goes to the chooser when it keeps the sheet size asked for and v1 moved off it
+        if chosen is not None and (chosen.score < v1_score or (chosen.score == v1_score and chosen.size == asked_size
+                                                               and sheet_size != asked_size)):
             best, sheet_size = chosen.attempt, chosen.size
             attempts = log
             W, H = SHEETS[sheet_size]
@@ -1328,6 +1561,10 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
             choose_est["choose:score"] = float(chosen.score)
         else:
             choose_est["choose:score"] = float(v1_score)
+    waivers: list[str] = []
+    if choose_lint is not None and v2("choose") and v2("filldetail"):
+        best, sheet_size, fr, tbr = _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names,
+                                                      choose_lint, part_notes, plan, sp, choose_est, waivers)
     import json
 
     with open(os.path.join(out_dir, f"{part.part_number}_{part.revision}_layout.json"), "w", encoding="utf-8") as fh:
@@ -1414,6 +1651,7 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     reasons = [r for r in reasons if not (r in seen or seen.add(r))]
     dwg = Drawing(part_number=part.part_number, revision=part.revision, sheet=sheet_size,
                   views=record_views, dimensions=dims, svg_path=svg, pdf_path=pdf, dxf_path=dxf, checks=checks,
+                  waivers=waivers,
                   confidence=Confidence(score=round(score, 3), ready=ready, reasons=reasons,
                                         estimates={"scale": best.scale, "iso_scale": best.iso_scale,
                                                    **choose_est}))

@@ -132,7 +132,8 @@ export interface DrawingDimension { characteristic_id: string | null; view: stri
 export interface Drawing {
   part_number: string;
   revision: string;
-  sheet: "A3" | "A4" | "B" | "C";
+  sheet: "A3" | "A4" | "A2" | "B" | "C";
+  waivers?: string[];
   views: string[];
   dimensions: DrawingDimension[];
   svg_path: string;

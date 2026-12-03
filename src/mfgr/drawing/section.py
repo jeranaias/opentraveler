@@ -189,6 +189,38 @@ def _chain(segs: list[list[tuple[float, float]]]) -> list[tuple[float, float]]:
     return path
 
 
+MIN_HATCH_STROKE = 1.0  # mm on the sheet: a shorter stroke does not read as section lining
+MIN_HATCH_LINES = 4  # and fewer lines than this is not a hatch (the checker's own measure, CON-06)
+
+
+def section_legible(v, scale: float, pitch: float = HATCH_PITCH) -> bool:
+    """Whether the cut faces, drawn at `scale`, carry a readable hatch: MIN_HATCH_LINES
+    strokes of MIN_HATCH_STROKE or more. A cut through a 3 mm plate at 1:5 is a 0.6 mm
+    sliver; its 'section' hatches nothing, and SECTION A-A over it says the drawing
+    shows something it does not."""
+    if not getattr(v, "hatch", None):
+        return False
+    n = 0
+    for loops in v.hatch:
+        sl = [[(x * scale, y * scale) for x, y in lp] for lp in loops]
+        for x1, y1, x2, y2 in hatch_lines(sl, pitch):
+            if math.hypot(x2 - x1, y2 - y1) >= MIN_HATCH_STROKE:
+                n += 1
+                if n >= MIN_HATCH_LINES:
+                    return True
+    return False
+
+
+def cut_area(v) -> float:
+    """Area of a section's cut faces (model mm2, even-odd over each face's loops)."""
+    tot = 0.0
+    for loops in getattr(v, "hatch", None) or []:
+        for k, lp in enumerate(loops):
+            a = 0.5 * sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(lp, lp[1:] + lp[:1]))
+            tot += abs(a) if k == 0 else -abs(a)
+    return max(tot, 0.0)
+
+
 def hatch_lines(loops: list[list[tuple[float, float]]], pitch: float, angle_deg: float = 45.0
                 ) -> list[tuple[float, float, float, float]]:
     """45-degree hatch segments filling the loops (even-odd), in the loops' coordinates."""
