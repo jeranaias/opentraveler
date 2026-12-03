@@ -13,6 +13,7 @@ answer, only a person answers.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import uuid
@@ -25,8 +26,11 @@ from mfgr.model import ShopConfig, approver_problem
 
 from . import bom_io, checks as checks_mod, draft as draft_mod, mbom as mbom_mod
 from . import mesh as mesh_mod
+from . import support as support_mod
 from .model import (AsmItem, AsmOp, AssemblyDraft, Bom, Consume, Decision, InspectionPoint, OpSignoff, SerialUnit,
                     approval_hash)
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS assemblies (
@@ -63,6 +67,17 @@ class AsmInvalid(ValueError):
 
 def now() -> str:
     return draft_mod.now()
+
+
+def release_order(bom, release_after: list[str] | None) -> list[str]:
+    """The part numbers released before this assembly: as given, with ``fixtures`` standing for every
+    fixture item in the BOM (the tools its routing uses)."""
+    out: list[str] = []
+    for pn in release_after or []:
+        pn = str(pn).strip()
+        names = sorted(p for p, it in bom.items.items() if it.kind == "fixture") if pn.lower() == "fixtures" else [pn]
+        out += [n for n in names if n and n not in out]
+    return out
 
 
 @dataclass
@@ -217,6 +232,55 @@ class AssemblyService:
         self._bounds[key] = (names, out)
         return out
 
+    def contacts(self, d: AssemblyDraft):
+        """What touches what (mfgr.assembly.support), from the meshes and placements: kept on
+        the draft, cached on disk by its key, computed in a worker process when they change."""
+        key = support_mod.contacts_key(d)
+        if d.contacts is not None and d.contacts.key == key:
+            return d.contacts
+        from .model import Contacts
+
+        p = self.dir(d.id) / f"contacts_{key}.json"
+        if p.is_file():
+            try:
+                return Contacts.model_validate_json(p.read_text(encoding="utf-8"))
+            except ValueError as e:  # a cache file from an older format: recompute it below
+                log.info("contacts cache %s unreadable (%s); recomputing", p.name, e)
+        if not any(it.mesh or (it.kind == "fixture" and it.box_mm) for it in d.mbom.items.values()):
+            return None
+        res = self.work("contacts", {"draft": d.model_dump_json(exclude={"contacts"}),
+                                     "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p)},
+                        f"finding what touches what in {d.root}")
+        return Contacts.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
+
+    def collisions(self, d: AssemblyDraft):
+        """Interference and insertion paths (mfgr.assembly.collide), from the meshes, the order
+        and the paths: kept on the draft, cached on disk by its key, computed in a worker."""
+        from . import collide
+        from .model import Collisions
+
+        key = collide.collisions_key(d, support_mod.contacts_key(d))
+        if d.collisions is not None and d.collisions.key == key:
+            return d.collisions
+        p = self.dir(d.id) / f"collisions_{key}.json"
+        if p.is_file():
+            try:
+                return Collisions.model_validate_json(p.read_text(encoding="utf-8"))
+            except ValueError as e:  # a cache file from an older format: recompute it below
+                log.info("collisions cache %s unreadable (%s); recomputing", p.name, e)
+        if not any(it.mesh for it in d.mbom.items.values()):
+            return None
+        res = self.work("collisions", {"draft": d.model_dump_json(exclude={"contacts", "collisions"}),
+                                       "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p),
+                                       "contacts_key": support_mod.contacts_key(d)},
+                        f"checking interference and insertion paths in {d.root}")
+        return Collisions.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
+
+    def _refresh(self, d: AssemblyDraft, seeds: list[dict] | None) -> None:
+        d.contacts = self.contacts(d)
+        d.collisions = self.collisions(d)
+        draft_mod.refresh(d, self.shop(), self.bounds(d), seeds)
+
     def mesh_path(self, asm_id: str, pn: str) -> Path | None:
         d = self.get(asm_id)
         it = d.mbom.items.get(pn)
@@ -278,10 +342,11 @@ class AssemblyService:
     def create(self, bom_bytes: bytes, bom_name: str, actor: str, *, sequence: bytes | None = None,
                step: bytes | None = None, meshes: dict[str, bytes] | None = None, project: str | None = None,
                declared_mass_kg: float | None = None, declared_cg_mm: tuple[float, float, float] | None = None,
-               fixtures: list[dict] | None = None) -> AssemblyDraft:
+               fixtures: list[dict] | None = None, release_after: list[str] | None = None) -> AssemblyDraft:
         try:
             ebom = bom_io.load_bom(bom_bytes, bom_name)
             steps = bom_io.load_sequence(sequence) if sequence else None
+            meta = bom_io.sequence_meta(sequence) if sequence else {}
         except (bom_io.BomError, ValueError, KeyError) as e:
             raise AsmInvalid(str(e)) from None
         asm_id = "asm_" + uuid.uuid4().hex[:10]
@@ -309,13 +374,19 @@ class AssemblyService:
                                             declared_mass_kg=declared_mass_kg, declared_cg_mm=declared_cg_mm,
                                             placements_source=placements)
         self._save(d, seeds, insert=True)
-        # now the meshes are in place: draft again with geometry (inner / outer, explode offsets)
+        # now the meshes are in place: draft again with geometry (what touches what, explode offsets)
         bounds = self.bounds(d)
+        contacts = self.contacts(d)
         d2, seeds = draft_mod.draft_assembly(asm_id, ebom, shop, bounds, steps=steps, project=project,
                                              declared_mass_kg=declared_mass_kg, declared_cg_mm=declared_cg_mm,
-                                             placements_source=placements)
+                                             placements_source=placements, contacts=contacts)
         d2.created_at = d.created_at
         d2.notes = notes + d2.notes
+        d2.release_after = release_order(ebom, release_after)
+        if meta:
+            d2.tolerances, d2.allow_overlap = meta.get("tolerances", {}), meta.get("allow_overlap", [])
+            d2.sequence_schema = meta.get("schema")
+        d2.collisions = self.collisions(d2)
         draft_mod.refresh(d2, shop, bounds, seeds)
         self._save(d2, seeds)
         self.audit(asm_id, actor, "import", None, None,
@@ -331,13 +402,18 @@ class AssemblyService:
             d = self._editable(asm_id)
             try:
                 steps = bom_io.load_sequence(sequence) if sequence else None
+                meta = bom_io.sequence_meta(sequence) if sequence else {}
             except (bom_io.BomError, ValueError) as e:
                 raise AsmInvalid(str(e)) from None
             shop, bounds = self.shop(), self.bounds(d)
+            d.contacts = self.contacts(d)
             ops, seeds, notes = (draft_mod.ops_from_sequence(d.mbom, steps, shop, bounds) if steps
-                                 else (*draft_mod.propose_ops(d.mbom, shop, bounds), []))
+                                 else (*draft_mod.propose_ops(d.mbom, shop, bounds, d.contacts), []))
             old = len(d.operations)
             d.operations, d.sequence_source, d.notes = ops, ("imported" if steps else "proposed"), notes
+            d.tolerances, d.allow_overlap = meta.get("tolerances", {}), meta.get("allow_overlap", [])
+            d.sequence_schema = meta.get("schema")
+            draft_mod.fill_approach(d, bounds)
             draft_mod.assign_work_centres(d, shop)
             draft_mod.assign_partners(d)
             self._finish(d, actor, "redraft_routing", None, {"ops_before": old, "ops": len(ops)}, reason, seeds)
@@ -362,7 +438,7 @@ class AssemblyService:
         elif d.status == "drafted":
             d.status = "in_review"
         sd = self.seeds(d.id) if seeds is None else seeds
-        draft_mod.refresh(d, self.shop(), self.bounds(d), sd)
+        self._refresh(d, sd)
         self._save(d, seeds)
         self.audit(d.id, who, action, None, old, new, reason)
         return d
@@ -399,7 +475,8 @@ class AssemblyService:
             return self._finish(d, who, f"mbom_{action}", ch.before, ch.after, reason)
 
     OP_FIELDS = {"title", "text", "kind", "work_center_id", "fixtures", "freehand", "fit_min_per_part", "fixed_min",
-                 "setup_min", "partner", "callouts", "inspection", "approach"}
+                 "setup_min", "partner", "callouts", "inspection", "approach", "orientation", "held", "mounts",
+                 "paths", "locate", "method", "camera", "move_with"}
 
     def edit_op(self, asm_id: str, seq: int, changes: dict, who: str, reason: str | None) -> AssemblyDraft:
         with self._lock:
@@ -414,6 +491,11 @@ class AssemblyService:
             before = json.loads(json.dumps(before, default=lambda o: o.model_dump() if hasattr(o, "model_dump")
                                            else str(o)))
             upd = dict(changes)
+            if "orientation" in upd:
+                try:
+                    upd["orientation"] = support_mod.normal_orientation(upd["orientation"])
+                except ValueError as e:
+                    raise AsmInvalid(str(e)) from None
             if "inspection" in upd:
                 upd["inspection"] = [InspectionPoint.model_validate(x) for x in upd["inspection"]]
             try:
@@ -527,7 +609,7 @@ class AssemblyService:
             if q.status == "answered":
                 raise AsmConflict(f"{qid} is already answered")
             d.proposals[qid] = Decision(value=value, by=who, at=now(), reason=reason)
-            draft_mod.refresh(d, self.shop(), self.bounds(d), self.seeds(asm_id))
+            self._refresh(d, self.seeds(asm_id))
             self._save(d)
             self.audit(asm_id, who, "propose_answer", qid, None, value, reason)
             return d
@@ -573,6 +655,36 @@ class AssemblyService:
                                              kind="fixture", origin="mbom"), who, at, why)
             elif d.mbom.items[pn].kind != "fixture":
                 raise AsmInvalid(f"{pn} is not a fixture item")
+            if pn not in op.fixtures:
+                op.fixtures.append(pn)
+        elif code in ("unsupported", "unrested"):
+            parts = ref.split(":")
+            op = d.op(int(parts[1]))
+            lid = parts[2] if len(parts) > 2 else None
+            if op is None:
+                raise AsmInvalid(f"{ref} no longer exists")
+            if lid and value.get("held"):
+                if lid not in op.held:
+                    op.held.append(lid)
+                return
+            if lid and value.get("op") is not None:
+                try:
+                    to = d.op(int(value["op"]))
+                except (TypeError, ValueError):
+                    to = None
+                if to is None:
+                    raise AsmInvalid(f"no op {value['op']}")
+                for c in list(op.consumes):
+                    if c.line == lid:
+                        op.consumes.remove(c)
+                        to.consumes.append(c)
+                        if lid in op.approach:
+                            to.approach[lid] = op.approach.pop(lid)
+                return
+            pn = str(value.get("fixture") or "").strip()
+            if not pn or pn not in d.mbom.items or d.mbom.items[pn].kind != "fixture":
+                raise AsmInvalid("answer {\"fixture\": a fixture's part number}"
+                                 + (", {\"op\": seq} or {\"held\": true}" if lid else ""))
             if pn not in op.fixtures:
                 op.fixtures.append(pn)
         elif code == "cure_time":
@@ -639,6 +751,36 @@ class AssemblyService:
             consumed = {c.line for o in d.operations for c in o.consumes}
             ln = next((x for x in lns if x.id not in consumed), lns[0])
             op.consumes.append(Consume(line=ln.id, qty=ln.qty))
+        elif code == "path_blocked":
+            _, seq, lid = ref.split(":", 2)
+            op = d.op(int(seq))
+            if op is None or not any(c.line == lid for c in op.consumes):
+                raise AsmInvalid(f"{ref} no longer exists")
+            if value.get("path") is not None:
+                try:
+                    pts = [[float(x) for x in p] for p in value["path"]]
+                    assert pts and all(len(p) == 3 for p in pts)
+                except (TypeError, ValueError, AssertionError):
+                    raise AsmInvalid("a path is a list of [x, y, z] offsets (mm, world frame) from the final "
+                                     "position, staging first") from None
+                if any(abs(x) > 1e-9 for x in pts[-1]):
+                    pts.append([0.0, 0.0, 0.0])
+                op.paths[lid] = pts
+                return
+            try:
+                to = d.op(int(value["op"]))
+            except (KeyError, TypeError, ValueError):
+                to = None
+            if to is None:
+                raise AsmInvalid("answer {\"op\": the op that fits it instead} or {\"path\": [[x, y, z], ...]}")
+            for c in list(op.consumes):
+                if c.line == lid:
+                    op.consumes.remove(c)
+                    to.consumes.append(c)
+                    for attr in ("approach", "paths", "locate"):
+                        m = getattr(op, attr)
+                        if lid in m:
+                            getattr(to, attr)[lid] = m.pop(lid)
         elif code in ("sequence_guess", "unclassified"):
             if not value.get("confirm"):
                 raise AsmInvalid("answer {\"confirm\": true}, or edit the routing")
@@ -653,7 +795,7 @@ class AssemblyService:
             bad = approver_problem(who)
             if bad:
                 raise AsmConflict(f"approval refused: {bad}")
-            draft_mod.refresh(d, self.shop(), self.bounds(d), self.seeds(asm_id))
+            self._refresh(d, self.seeds(asm_id))
             openq = d.open_questions()
             if openq:
                 raise AsmConflict(f"approval refused: {len(openq)} open question(s)",
@@ -678,6 +820,10 @@ class AssemblyService:
             probs = approval_problems(d)
             if probs:
                 raise AsmConflict("release refused: " + "; ".join(probs))
+            waiting = sorted(set(d.release_after) - self.store.released_part_numbers(d.release_after))
+            if waiting:
+                raise AsmConflict("release order: release " + ", ".join(waiting) + " first (this assembly is "
+                                  "released after them)")
             job = self.store.add_job(asm_id, backend_name, who, target=target)
             d.status = "releasing"
             self._save(d)

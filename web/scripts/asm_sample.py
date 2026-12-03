@@ -35,17 +35,15 @@ def main() -> None:
                       carbon=CarbonConfig(backend="mock"), backend_factory=lambda cfg: backend,
                       release_impl=basic_release, drawing_checker=passing_checker)
         with TestClient(create_app(svc, web_dist=False)) as c:
-            up = [("bom", ("bom.csv", files["bom"].read_bytes(), "text/csv"))]
+            up = [("bom", ("bom.csv", files["bom"].read_bytes(), "text/csv")),
+                  ("sequence", ("sequence.json", files["sequence"].read_bytes(), "application/json"))]
             for p in sorted(files["meshes"].glob("*.glb")):
                 up.append(("meshes", (p.name, p.read_bytes(), "model/gltf-binary")))
-            # no sequence: the sample shows the drafted order and its questions
-            d = c.post("/assemblies", files=up, data={"project": "Example", "user": "sample"}).json()
+            # with the shop's sequence (schema 3): a showcase that passes every check, nothing phasing
+            d = c.post("/assemblies", files=up, data={"project": "Example", "user": "sample",
+                                                       "declared_mass_kg": str(example.CART_MASS_KG)}).json()
             aid = d["id"]
-            # two MBOM changes, so the EBOM / MBOM diff has something to show
-            c.post(f"/assemblies/{aid}/mbom/add", json={
-                "user": "sample", "parent": d["root"], "qty": 1, "reason": "serial plate is fitted at the end of the line",
-                "item": {"part_number": "EX-LBL-910", "description": "Serial plate", "kind": "buy", "make_buy": "buy",
-                         "unit": "ea", "unit_cost": 1.2}})
+            # an MBOM change, so the EBOM / MBOM diff has something to show
             c.post(f"/assemblies/{aid}/mbom/item", json={
                 "user": "sample", "part_number": "EX-SCR-902", "changes": {"location": "line-side bin B2"},
                 "reason": "screws are line-side stock, not picked from stores"})

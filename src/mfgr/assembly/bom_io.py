@@ -67,6 +67,7 @@ _ALIASES = {
     "cure_min": ("curemin", "cure", "curetime"),
     "torque_nm": ("torquenm", "torque"),
     "fixture_for": ("fixturefor", "usedfor"),
+    "box_mm": ("boxmm", "fixturebox"),
     "tags": ("tags", "category", "categories"),
     "mesh": ("mesh", "meshfile", "model", "glb", "stl"),
     "placement": ("placement", "matrix", "transform"),
@@ -133,6 +134,14 @@ def _placement(r: dict, row: int) -> list[float] | None:
     return None
 
 
+def _names(v) -> list[str]:
+    """A list cell: "a; b | c" from a CSV, or a JSON list."""
+    if v is None:
+        return []
+    parts = v if isinstance(v, (list, tuple)) else re.split(r"[;|,]", str(v))
+    return [str(x).strip() for x in parts if str(x).strip()]
+
+
 def _item_from(r: dict, row: int) -> AsmItem:
     pn = str(r["part_number"]).strip().lstrip(".").strip()
     kind = str(r.get("kind", "")).strip().lower() or None
@@ -159,9 +168,7 @@ def _item_from(r: dict, row: int) -> AsmItem:
     cg = None
     if all(k in r for k in ("cg_x", "cg_y", "cg_z")):
         cg = tuple(float(_num(r[k], k, row)) for k in ("cg_x", "cg_y", "cg_z"))
-    tags = r.get("tags")
-    if isinstance(tags, str):
-        tags = [t.strip().lower() for t in re.split(r"[;|,]", tags) if t.strip()]
+    tags = [t.lower() for t in _names(r.get("tags"))]
     it = AsmItem(
         part_number=pn, revision=str(r.get("revision", "A")), description=str(r.get("description", "")),
         kind=kind or "part", make_buy="buy" if (kind in ("buy", "consumable") or mb == "buy") else "make",
@@ -172,7 +179,7 @@ def _item_from(r: dict, row: int) -> AsmItem:
         lead_days=_num(r.get("lead_days"), "lead days", row), partner=r.get("partner"),
         location=r.get("location"), cure_min=_num(r.get("cure_min"), "cure time", row),
         torque_nm=_num(r.get("torque_nm"), "torque", row),
-        fixture_for=[x.strip() for x in re.split(r"[;|,]", str(r.get("fixture_for", ""))) if x.strip()],
+        fixture_for=_names(r.get("fixture_for")),
         tags=list(tags or []), draft_id=r.get("draft_id"))
     return it
 
@@ -223,7 +230,18 @@ def from_rows(rows: list[dict[str, Any]]) -> Bom:
             stack.append((lvl, it.part_number))
             continue
         if it.kind == "fixture":
-            continue  # a fixture is an item the ops use, never a consumed line
+            # a fixture is an item the ops use, never a consumed line; its placement (x, y, z or a
+            # 4x4) is where it stands in the product frame, and box_mm its size without a mesh
+            pl = _placement(r, i)
+            upd: dict[str, Any] = {"placement": pl} if pl is not None else {}
+            if r.get("box_mm"):
+                vals = [float(x) for x in re.split(r"[\s;,x]+", str(r["box_mm"]).strip()) if x]
+                if len(vals) != 3:
+                    raise BomError(f"row {i}: box_mm is three sizes, e.g. 1200 600 20")
+                upd["box_mm"] = tuple(vals)
+            if upd:
+                items[it.part_number] = items[it.part_number].model_copy(update=upd)
+            continue
         qty = _num(r.get("qty"), "qty", i)
         find = _num(r.get("find"), "find number", i)
         finds[parent] = int(find) if find is not None else finds.get(parent, 0) + 1
@@ -376,7 +394,31 @@ STEP_KINDS = {
     "cure": "cure", "paint": "paint", "finish": "paint",
     "install": "kit_out", "kit": "kit_out", "kit_out": "kit_out", "wire": "kit_out", "kit-out": "kit_out",
     "test": "test", "function": "test", "inspect": "inspect", "weigh": "inspect",
+    "flip": "flip", "rotate": "flip", "turn": "flip",
 }
+
+
+def sequence_meta(data: bytes | str | dict) -> dict:
+    """The top level of a v3 sequence: ``schema``, ``tolerances`` and ``allow_overlap`` (empty
+    for a plain list of steps)."""
+    if isinstance(data, (bytes, str)):
+        data = json.loads(data.decode("utf-8-sig") if isinstance(data, bytes) else data)
+    if not isinstance(data, dict):
+        return {}
+    out: dict = {}
+    if data.get("schema"):
+        out["schema"] = str(data["schema"])
+    tol = data.get("tolerances") or {}
+    if not isinstance(tol, dict):
+        raise BomError("tolerances is an object of numbers (interference_mm, path_step_mm, path_clearance_mm)")
+    out["tolerances"] = {k: float(v) for k, v in tol.items()
+                         if k in ("interference_mm", "path_step_mm", "path_clearance_mm") and v is not None}
+    allow = data.get("allow_overlap") or []
+    for a in allow:
+        if not isinstance(a, dict) or not a.get("a") or not a.get("b") or not str(a.get("reason", "")).strip():
+            raise BomError("allow_overlap entries are {a, b, reason}: a known overlap needs its reason")
+    out["allow_overlap"] = [{"a": str(a["a"]), "b": str(a["b"]), "reason": str(a["reason"]).strip()} for a in allow]
+    return out
 
 
 def load_sequence(data: bytes | str | dict) -> list[dict]:

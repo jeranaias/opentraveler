@@ -4,6 +4,7 @@ as drafted at once, and the shop's review rules that accept one kind of decision
 Routes (also under ``/api``):
 
     POST   /drafts/{id}/confirmations/{index}   {reason}: confirm draft confirmation ``confirm:<index>``
+    POST   /drafts/{id}/questions/{index}/answer {reason}: answer a geometry or route question with a reason
     POST   /decisions/confirm                   {items: [{draft_id, ref}], reason}: confirm each as drafted
     GET    /shop/review-rules                   the rules, with who set them and when
     POST   /shop/review-rules                   {cause, max_gap_pct?, reason?}: add one, applied to open drafts
@@ -31,7 +32,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
-from mfgr.api.service import (Conflict, Invalid, Service, clean_reason, confirmed_confirmations,
+from mfgr.api.service import (Conflict, Invalid, Service, answered_questions, clean_reason,
+                              confirmed_confirmations, reasoned_question,
                               draft_confirmations, needs_line_confirmation, pending_merges)
 from mfgr.api.store import NotFound, now
 from mfgr.model import Draft, DraftStatus, ReviewRule
@@ -209,6 +211,32 @@ class Decisions:
             svc.store.save_draft(d)
             return d
 
+    def answer_question(self, draft_id: str, index: int, actor, reason: str | None) -> Draft:
+        """Answer routing question ``question:<index>`` with a reason. Only geometry and route
+        questions (``reasoned_question``): the others are answered by a part field, which re-drafts."""
+        why = clean_reason(reason)
+        if not why or len(why) < 10:
+            raise Invalid("answering a question needs a reason the reviewer can read (at least 10 characters)")
+        svc = self.svc
+        with svc._acting(actor) as who, svc._lock, svc.store.tx():
+            d = svc._editable(draft_id, who)
+            qs = list(d.routing.questions)
+            if not 0 <= index < len(qs):
+                raise NotFound(f"question {index}")
+            text = qs[index]
+            if not reasoned_question(text):
+                raise Invalid("this question is answered by a part field (material, quantity, finish, "
+                              "description, revision or datums), not by a reason")
+            if text in answered_questions(d):
+                return d
+            at = now()
+            d = d.model_copy(update={"edits": [*d.edits, {"kind": "question_answer", "text": text, "by": who,
+                                                          "at": at, "reason": why}]})
+            svc.store.audit(d.id, who, "question_answered", f"routing.questions[{index}]", text, None, at=at,
+                            reason=why)
+            svc.store.save_draft(d)
+            return d
+
     def bulk_confirm(self, items: list[dict], reason: str | None, actor) -> dict:
         """Confirm each {draft_id, ref} as drafted with one shared reason; one result per item."""
         if not clean_reason(reason):
@@ -263,6 +291,14 @@ def router(svc: Service) -> APIRouter:
         who = auth.acting(ident, b.get("user"), "a confirmation", REVIEWER)
         d = api.confirm_confirmation(draft_id, index, who, b.get("reason"))
         return {"draft_id": d.id, "confirmed": f"confirm:{index}"}
+
+    @r.post("/drafts/{draft_id}/questions/{index}/answer")
+    def post_question_answer(draft_id: str, index: int, body: dict | None = Body(None),
+                             ident: Identity = Depends(auth.current_identity)):
+        b = body_of(body)
+        who = auth.acting(ident, b.get("user"), "a question answer", REVIEWER)
+        d = api.answer_question(draft_id, index, who, b.get("reason"))
+        return {"draft_id": d.id, "answered": f"question:{index}"}
 
     @r.post("/decisions/confirm")
     def post_bulk(body: dict | None = Body(None), ident: Identity = Depends(auth.current_identity)):

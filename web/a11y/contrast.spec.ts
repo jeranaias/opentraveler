@@ -15,6 +15,8 @@ const THEMES: Theme[] = ["light", "dark"];
 const OUT = process.env.A11Y_RESULTS ?? "test-results/a11y-results.jsonl";
 const SHOTS = process.env.A11Y_SHOTS; // a folder: dark-mode screenshots of each screen (local only)
 const TABS = ["To decide", "Routing", "Inspection", "Drawing", "Part", "History"];
+const ASM = "asm_5a3b1e0c9d"; // the mock's sample assembly (src/mock/asm/sample.json)
+const ASM_TABS = ["decide", "structure", "routing", "kits", "wi", "drawing", "travelers", "history"];
 const SHOP = ["work_centers", "materials", "finishes", "tools", "drafting", "time_history", "review_rules", "history"];
 
 const FIELD = "var(--field-line, var(--line-strong))";
@@ -91,6 +93,12 @@ const SCREENS: Record<string, (p: Page, t: Theme) => Promise<void>> = {
     await p.keyboard.press("a");
     await p.waitForSelector('[role="dialog"]');
   },
+  "assemblies list": (p, t) => open(p, t, "#/assemblies", "a.asm-card"),
+  // the step player (left) with each review tab (right)
+  ...Object.fromEntries(ASM_TABS.map((tab) => [`assembly: ${tab}`, async (p: Page, t: Theme) => {
+    await open(p, t, `#/assemblies/${ASM}?tab=${tab}`, ".sp-card");
+    await p.waitForTimeout(800);
+  }])),
   decisions: (p, t) => open(p, t, "#/decisions", ".page"),
   releases: (p, t) => open(p, t, "#/releases", ".page"),
   "settings: connections": (p, t) => open(p, t, "#/settings", ".page"),

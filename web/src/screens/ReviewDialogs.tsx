@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { AcceptItem, Draft, JobState, Me } from "../types";
 import { confirmationDecision, drawingNotReady, lineDecision, missingOperations } from "../decide";
-import { acceptableRefs, confirmedConfirmations, independenceBlock, needsConfirm, pendingMerges, reasonOk, recentReason, refLabel, rememberReason } from "../flags";
+import { acceptableRefs, confirmedConfirmations, independenceBlock, needsConfirm, openQuestions, pendingMerges, reasonOk, recentReason, refLabel, rememberReason } from "../flags";
 import { drawingProblems } from "../resolve";
 import { ReasonField } from "../components/Review";
 import { Dialog } from "../components/Dialog";
@@ -56,7 +56,7 @@ export function ApproveDialog(props: {
   onApprove: (accept: AcceptItem[], reason: string, withoutDrawing: boolean) => Promise<string | null>;
 }) {
   const { draft } = props;
-  const questions = draft.routing.questions;
+  const questions = openQuestions(draft).map(([, q]) => q);
   const merges = pendingMerges(draft);
   const refs = acceptableRefs(draft);
   const confirms = refs.filter((r) => r.startsWith("confirm:"));

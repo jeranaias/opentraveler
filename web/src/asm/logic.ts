@@ -1,7 +1,7 @@
 // Pure helpers for the assembly page (no React, no DOM): what each step of the player
 // shows, op owners, approval blockers, roll-up rows. Tested in tests/asm.test.ts.
 
-import type { AsmOp, AssemblyView, CheckResult, Kit, Scene, SceneInstance } from "./types.ts";
+import type { AsmOp, AssemblyView, CheckResult, Kit, Scene, SceneInstance, SceneStep } from "./types.ts";
 
 /** Which sub-assembly each op builds: the parent of the first line it consumes, else of a
  * line it works on, else the op before's (the root for the first). */
@@ -35,8 +35,19 @@ export interface StepView {
   owner: string;
   /** instance id -> how it is drawn at this step; instances not listed are hidden */
   pieces: Map<string, PieceState>;
+  /** the fixtures active at the step (listed, or carried from the op before) */
   fixtures: string[];
+  /** product -> shop rotation (3 x 3 row-major) and its name */
+  rotation: number[];
+  orientation: string;
+  orientationLabel: string;
+  /** line -> what holds it when it goes in; line -> why nothing does */
+  supportedBy: Record<string, string[]>;
+  unsupported: Record<string, string>;
+  restsOn: string[];
 }
+
+const IDENTITY3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 /** What the player shows at op ``seq``: the sub-assembly the op builds (its first occurrence),
  * parts fitted earlier grey, parts added now coloured, parts worked on amber. */
@@ -46,14 +57,22 @@ export function stepView(v: Pick<AssemblyView, "mbom" | "operations">, scene: Sc
   const prefix = ownerPrefix(v, owner, scene.instances);
   const op = v.operations.find((o) => o.seq === seq);
   const works = new Set(op?.works_on ?? []);
+  // a finished sub-assembly consumed here goes in now, as one piece: it is new at this op too
+  const consumed = new Set((op?.consumes ?? []).map((c) => c.line));
   const pieces = new Map<string, PieceState>();
   for (const inst of scene.instances) {
     if (inst.step == null || inst.step > seq) continue;
     if (prefix && !inst.id.startsWith(prefix)) continue;
-    if (inst.step === seq) pieces.set(inst.id, "new");
+    if (inst.step === seq || inst.id.split("/").some((x) => consumed.has(x))) pieces.set(inst.id, "new");
     else pieces.set(inst.id, works.has(inst.line) || inst.id.split("/").some((x) => works.has(x)) ? "worked" : "done");
   }
-  return { seq, owner, pieces, fixtures: op?.fixtures ?? [] };
+  const sup = scene.support?.ops[String(seq)];
+  return {
+    seq, owner, pieces, fixtures: sup?.fixtures ?? op?.fixtures ?? [],
+    rotation: sup?.rotation ?? IDENTITY3, orientation: sup?.orientation ?? "upright",
+    orientationLabel: sup?.orientation_label ?? "Upright", supportedBy: sup?.supported_by ?? {},
+    unsupported: sup?.unsupported ?? {}, restsOn: sup?.rests_on ?? [],
+  };
 }
 
 /** The finished pieces of a sub-assembly (for framing the camera on it). */
@@ -144,4 +163,20 @@ export function historyDetail(o: unknown): string {
     .filter(([k, x]) => !["at", "by"].includes(k) && x != null && x !== "" &&
       !(Array.isArray(x) && x.length === 0) && !(typeof x === "object" && !Array.isArray(x) && Object.keys(x as object).length === 0))
     .map(([k, x]) => `${k.replace(/_/g, " ")}: ${show(x)}`).join(" · ");
+}
+
+/** the builder's default view: from the front-right, above the bench */
+export const DEFAULT_DIR: [number, number, number] = [1, -1.25, 0.95];
+
+export function stepCamera(st: SceneStep | undefined): [number, number, number] {
+  if (st?.camera && st.camera.length === 3) return st.camera as [number, number, number];
+  let x = 0, y = 0;
+  for (const k of st?.given ?? []) {
+    const p = st!.paths[k]?.[0];
+    if (p) { const n = Math.hypot(p[0], p[1]); if (n > 1) { x += p[0] / n; y += p[1] / n; } }
+  }
+  const n = Math.hypot(x, y);
+  if (n < 0.5) return DEFAULT_DIR;
+  // stand on the side the parts come from, a little to the right of it, looking down at the work
+  return [x / n + 0.35 * (y / n), y / n - 0.35 * (x / n), 0.9];
 }

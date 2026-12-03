@@ -1,5 +1,5 @@
 import type { CheckerVerdict, Decisions, Draft, DrawingGate } from "./types";
-import { hasOwnDrawing, openConfirmations, pendingMerges, questionField } from "./flags";
+import { hasOwnDrawing, openConfirmations, openQuestions, pendingMerges, questionField } from "./flags";
 
 /** What the engineer has to decide for a flag, from its reasons. First matching rule wins,
  * so the rules run from the most specific to the most general. */
@@ -81,7 +81,7 @@ export function openDecisions(d: Draft): Decisions {
   if (d.decisions) return d.decisions;
   const lines = flaggedWithReasons(d);
   const absorbed = new Set<string>();
-  const questions = d.routing.questions.map((q, index) => {
+  const questions = openQuestions(d).map(([index, q]) => {
     const clears = lines.filter(([, rs]) => rs.length > 0 && rs.every((r) => questionCovers(q, r))).map(([ref]) => ref);
     const touches = lines.filter(([ref, rs]) => !clears.includes(ref) && rs.some((r) => questionCovers(q, r))).map(([ref]) => ref);
     clears.forEach((r) => absorbed.add(r));

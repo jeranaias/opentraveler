@@ -18,7 +18,7 @@ import threading
 from typing import Any, Callable
 
 from mfgr.api.store import Store, now
-from mfgr.model import Draft
+from mfgr.model import Draft, open_questions
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +56,7 @@ COLUMNS = ("id", "root_id", "revision", "status", "part_number", "part_revision"
            "gate_pending", "assets", "search", "created_at", "updated_at", "indexed_at", "version")
 
 STATUS_GROUPS = {"review": ("drafted", "in_review"), "approved": ("approved", "releasing"),
-                 "released": ("released",), "failed": ("failed",)}
+                 "released": ("released",), "failed": ("failed",), "withdrawn": ("withdrawn",)}
 
 SORTS = {
     # name: (column, direction, tie-break direction)
@@ -118,7 +118,7 @@ class DraftIndex:
             "part_revision": p.revision, "description": p.description or "", "material": p.material,
             "quantity": p.quantity, "finish": p.finish, "project": p.project, "customer": p.customer,
             "make_buy": p.make_buy or "make", "family": d.routing.family,
-            "decision_count": dec, "flag_count": flag, "question_count": len(d.routing.questions),
+            "decision_count": dec, "flag_count": flag, "question_count": len(open_questions(d)),
             "drawing_checks_failed": c.get("drawing_checks_failed"),
             "work": dec if dec is not None else (flag if flag is not None else -1),
             "ops": len(ops), "chars": len(d.inspection.characteristics),
@@ -234,6 +234,8 @@ class DraftIndex:
             group = STATUS_GROUPS.get(status, (status,))
             where.append(f"status IN ({','.join('?' * len(group))})")
             args += list(group)
+        elif not status:  # the default list leaves withdrawn drafts out ("all" or "withdrawn" shows them)
+            where.append("status != 'withdrawn'")
         if project:
             where.append("COALESCE(project, '') = ?")
             args.append(project)

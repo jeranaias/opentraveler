@@ -604,7 +604,7 @@ table.grid { width: 100%; border-collapse: collapse; font-size: 12.5px; table-la
 
 /* ---------- approval integrity: reasons, per-line confirmation, merges, identity ---------- */
 .reason { display: flex; flex-direction: column; gap: 6px; }
-.reason-in { width: 100%; height: 30px; border: 1px solid var(--line-strong, var(--line)); border-radius: var(--r); padding: 0 9px; background: var(--panel); color: var(--text); font: inherit; }
+.reason-in { width: 100%; height: 30px; border: 1px solid var(--field-line); border-radius: var(--r); padding: 0 9px; background: var(--panel); color: var(--text); font: inherit; }
 .reason-in:focus { outline: 2px solid var(--focus); outline-offset: 0; border-color: var(--accent); }
 .reason-in.short { border-color: var(--warn-line); }
 .reason-chips { display: flex; flex-wrap: wrap; gap: 5px; }

@@ -227,6 +227,7 @@ const STATUS: Record<DraftStatus, { cls: string; label: string }> = {
   releasing: { cls: "accent", label: "Releasing" },
   released: { cls: "ok solid", label: "Released" },
   failed: { cls: "err", label: "Failed" },
+  withdrawn: { cls: "neutral", label: "Withdrawn" },
 };
 
 export function StatusChip(props: { s: DraftStatus }) {

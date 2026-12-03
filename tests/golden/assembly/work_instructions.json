@@ -136,6 +136,7 @@
   },
   {
    "callouts": [
+    "Torque Lock nut M12 to 40 N.m",
     "Torque Lock nut M12 to 40 N.m"
    ],
    "checks": [
@@ -144,18 +145,20 @@
      "Torque Lock nut M12",
      "torque wrench",
      "40 ± 4 N.m"
+    ],
+    [
+     "IP050-2",
+     "Torque Lock nut M12",
+     "torque wrench",
+     "40 ± 4 N.m"
     ]
    ],
-   "fixtures": [],
+   "fixtures": [
+    "EX-FLOOR-830"
+   ],
    "kind": "bench",
    "partner": "Frame cell",
    "parts": [
-    [
-     1,
-     "EX-AXLE-301",
-     1.0,
-     "ea"
-    ],
     [
      2,
      "EX-WHL-302",
@@ -163,9 +166,21 @@
      "ea"
     ],
     [
+     1,
+     "EX-AXLE-301",
+     1.0,
+     "ea"
+    ],
+    [
      3,
      "EX-NUT-903",
-     2.0,
+     1.0,
+     "ea"
+    ],
+    [
+     4,
+     "EX-NUT-903",
+     1.0,
      "ea"
     ]
    ],
@@ -173,9 +188,10 @@
     "adds": [
      1,
      2,
-     3
+     3,
+     4
     ],
-    "bodies": 3
+    "bodies": 4
    },
    "seq": 50,
    "text": "",
@@ -185,7 +201,9 @@
   {
    "callouts": [],
    "checks": [],
-   "fixtures": [],
+   "fixtures": [
+    "EX-MAT-820"
+   ],
    "kind": "kit_out",
    "partner": "Kit-out cell",
    "parts": [
@@ -294,16 +312,12 @@
      "4 ± 0.4 N.m"
     ]
    ],
-   "fixtures": [],
+   "fixtures": [
+    "EX-FLOOR-830"
+   ],
    "kind": "bench",
    "partner": "Kit-out cell",
    "parts": [
-    [
-     1,
-     "EX-CHS-200",
-     1.0,
-     "ea"
-    ],
     [
      2,
      "EX-AXL-300",
@@ -313,6 +327,12 @@
     [
      3,
      "EX-AXL-300",
+     1.0,
+     "ea"
+    ],
+    [
+     1,
+     "EX-CHS-200",
      1.0,
      "ea"
     ],
@@ -340,7 +360,7 @@
      4,
      6
     ],
-    "bodies": 17
+    "bodies": 19
    },
    "seq": 90,
    "text": "",
@@ -363,7 +383,7 @@
    "parts": [],
    "picture": {
     "adds": [],
-    "bodies": 17
+    "bodies": 19
    },
    "seq": 100,
    "text": "",

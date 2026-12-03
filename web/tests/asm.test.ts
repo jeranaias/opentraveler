@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { approveBlock, consumedBy, historyDetail, kitsByPartner, limitLabel, moveOp, opOwners, stepView } from "../src/asm/logic.ts";
+import { DEFAULT_DIR, approveBlock, consumedBy, historyDetail, kitsByPartner, limitLabel, moveOp, opOwners, stepCamera, stepView } from "../src/asm/logic.ts";
 import type { AssemblyView, Scene } from "../src/asm/types.ts";
 
 const S = JSON.parse(readFileSync(new URL("../src/mock/asm/sample.json", import.meta.url), "utf-8")) as
@@ -34,8 +34,11 @@ test("a step shows only its sub-assembly: earlier parts done, its own parts new"
 });
 
 test("approval is blocked by open questions, then by failing checks", () => {
-  assert.match(approveBlock(S.view) ?? "", /open question/);
+  // the shipped sample is clean (nothing open, every check passing): it can be approved as it is
+  assert.equal(approveBlock(S.view), null);
   const v = structuredClone(S.view);
+  v.questions = [{ ...v.operations[0], id: "q1", code: "unsupported", text: "Nothing holds it", status: "open" } as never];
+  assert.match(approveBlock(v) ?? "", /open question/);
   for (const q of v.questions) q.status = "answered";
   v.checks = v.checks.map((c) => ({ ...c, ok: true }));
   assert.equal(approveBlock(v), null);
@@ -78,4 +81,33 @@ test("history detail drops empty fields and the repeated who and when", () => {
   assert.equal(historyDetail(row), "status: done · values: IP10-1 pass");
   assert.equal(historyDetail(null), "");
   assert.equal(historyDetail("x"), "x");
+});
+
+test("the step view carries what holds each part, the active fixtures and the orientation", () => {
+  const v = S.sequenced, sc = S.sequenced_scene;
+  const ops = [...v.operations].sort((a, b) => a.seq - b.seq);
+  const lay = stepView(v, sc, ops[0].seq);
+  assert.deepEqual(lay.fixtures, ["EX-JIG-800"]);
+  assert.equal(lay.orientation, "upright");
+  assert.equal(lay.rotation.length, 9);
+  assert.ok(Object.values(lay.supportedBy).some((by) => by.includes("Chassis bonding jig")));
+  assert.deepEqual(lay.unsupported, {});
+  // an op that lists no fixture keeps the one before it (the work did not move)
+  const screw = ops.find((o) => o.title.startsWith("Screw the deck"))!;
+  assert.deepEqual(screw.fixtures, []);
+  assert.deepEqual(stepView(v, sc, screw.seq).fixtures, ["EX-JIG-800"]);
+  // the finished cart rests on the floor
+  assert.deepEqual(stepView(v, sc, ops[ops.length - 1].seq).restsOn, ["Shop floor"]);
+});
+
+test("the player looks from the side the parts come in from, or the side the step gives", () => {
+  const step = (given: string[], paths: Record<string, number[][]>, camera: number[] | null = null) =>
+    ({ paths, given, locate: {}, method: [], camera, clashes: [] });
+  assert.deepEqual(stepCamera(undefined), DEFAULT_DIR);
+  assert.deepEqual(stepCamera(step([], {}, [0, -1, 0.5])), [0, -1, 0.5]);
+  // lowered straight down: no side, the default view
+  assert.deepEqual(stepCamera(step(["L1"], { L1: [[0, 0, 120], [0, 0, 0]] })), DEFAULT_DIR);
+  // slid in from the left tip (staged at -x): the camera stands on the -x side
+  const [x, , z] = stepCamera(step(["L1"], { L1: [[-700, 0, 0], [0, 0, 0]] }));
+  assert.ok(x < -0.9 && z > 0.5);
 });

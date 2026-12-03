@@ -54,6 +54,10 @@ class AsmItem(BaseModel):
     cure_min: float | None = None  # adhesives and sealants: cure / dwell time
     torque_nm: float | None = None  # fasteners: the installation torque
     fixture_for: list[str] = Field(default_factory=list)  # fixtures: the assemblies built on it
+    #: fixtures and build surfaces: where it stands, fixture frame -> product frame (4x4 row-major, mm),
+    #: and its size when it has no mesh (a block centred in x and y, from z = 0 up)
+    placement: list[float] | None = None
+    box_mm: tuple[float, float, float] | None = None
     tags: list[str] = Field(default_factory=list)  # structure, skin, inner, outer, bonded, mechanical ...
     notes: str | None = None
     origin: Literal["ebom", "mbom"] = "ebom"  # mbom: added for the build (a build sub-assembly, a fixture)
@@ -219,6 +223,78 @@ class InspectionPoint(BaseModel):
         return self.nominal - self.minus - 1e-9 <= v <= self.nominal + self.plus + 1e-9
 
 
+#: how the builder knows where a part goes (ASM-11)
+LOCATE_METHODS = ("slot", "notch", "pin", "hole", "scribe", "mark", "jig_stop", "template", "datum_measure", "mate")
+LOCATE_LABEL = {"slot": "slot", "notch": "notches", "pin": "pins", "hole": "matched holes", "scribe": "scribed line",
+                "mark": "mark", "jig_stop": "jig stop", "template": "template", "datum_measure": "measured from a datum",
+                "mate": "mates against fitted parts"}
+
+
+class Locate(BaseModel):
+    """How the builder finds a part's place: the feature, what carries it, the final action."""
+
+    method: str  # one of LOCATE_METHODS
+    features: str = ""  # "3 notches in ribs R2-R4"
+    by: list[str] = Field(default_factory=list)  # line ids / "fx:<pn>" that carry the feature (highlighted)
+    at_mm: list[list[float]] = Field(default_factory=list)  # feature points, product frame
+    text: str = ""  # "push down until it seats on the notch floor"
+    datum: str | None = None
+    distance_mm: float | None = None
+
+    def sentence(self) -> str:
+        what = self.features or LOCATE_LABEL.get(self.method, self.method)
+        s = f"Located by: {what}"
+        if self.method == "datum_measure" and (self.datum or self.distance_mm is not None):
+            s += f" ({self.distance_mm:g} mm from {self.datum or 'the datum'})" if self.distance_mm is not None \
+                else f" (from {self.datum})"
+        return s + (f"; {self.text}" if self.text else "")
+
+
+class MethodStatement(BaseModel):
+    """The method statement of an op: printed in the work instructions and shown in the player."""
+
+    tools: list[str] = Field(default_factory=list)
+    fixture: str = ""
+    locate: str = ""
+    hold: str = ""
+    bond: dict[str, str | float | int | None] = Field(default_factory=dict)  # adhesive, bead, open_time_min, mix, note
+    cure: dict[str, str | float | int | None] = Field(default_factory=dict)  # min, temp_c, note
+    inspect: str = ""
+    safety: str = ""
+    notes: str = ""
+
+    def rows(self) -> list[tuple[str, str]]:
+        """(label, text) in build order, only what is given."""
+        out: list[tuple[str, str]] = []
+        if self.tools:
+            out.append(("Tools", ", ".join(self.tools)))
+        for k, label in (("fixture", "Fixture"), ("locate", "Locate"), ("hold", "Hold / clamp")):
+            if getattr(self, k):
+                out.append((label, getattr(self, k)))
+        if self.bond:
+            b = self.bond
+            bits = [str(b[k]) for k in ("adhesive", "mix", "bead") if b.get(k)]
+            if b.get("open_time_min") is not None:
+                bits.append(f"open time {float(b['open_time_min']):g} min")
+            if b.get("note"):
+                bits.append(str(b["note"]))
+            out.append(("Bond", "; ".join(bits)))
+        if self.cure:
+            c = self.cure
+            bits = []
+            if c.get("min") is not None:
+                bits.append(f"{float(c['min']):g} min")
+            if c.get("temp_c") is not None:
+                bits.append(f"at {float(c['temp_c']):g} \u00b0C")
+            if c.get("note"):
+                bits.append(str(c["note"]))
+            out.append(("Cure", " ".join(bits[:2]) + ("; " + bits[2] if len(bits) > 2 else "")))
+        for k, label in (("inspect", "Inspect"), ("safety", "Safety"), ("notes", "Notes")):
+            if getattr(self, k):
+                out.append((label, getattr(self, k)))
+        return out
+
+
 class AsmOp(BaseModel):
     """An assembly operation: which children go in, where, with what, how long."""
 
@@ -239,6 +315,21 @@ class AsmOp(BaseModel):
     partner: str | None = None
     callouts: list[str] = Field(default_factory=list)  # torque, cure, sealant notes
     approach: dict[str, list[float]] = Field(default_factory=dict)  # line id -> explode offset (mm)
+    #: how the assembly sits for this op (support is judged against gravity in it): upright,
+    #: inverted, x_up, -x_up, y_up, -y_up; None keeps the previous op's
+    orientation: str | None = None
+    held: list[str] = Field(default_factory=list)  # line ids a person confirmed are held (clamp, hand) until fixed
+    #: line id -> the line it is fixed to by hardware the model does not show (standoffs, a
+    #: bracket, rails, hook-and-loop): support by declaration, still checked for order and distance
+    mounts: dict[str, str] = Field(default_factory=dict)
+    #: line id -> insertion path: offsets (mm, world frame = the product turned by the op's
+    #: orientation, +Z up) from the final position, staging
+    #: first, ending at [0, 0, 0] (ASM-10). Lines with none are lowered straight down.
+    paths: dict[str, list[list[float]]] = Field(default_factory=dict)  # world frame: the op's orientation
+    locate: dict[str, Locate] = Field(default_factory=dict)  # line id -> how it is located (ASM-11)
+    method: MethodStatement | None = None  # the op's method statement (ASM-12)
+    camera: dict[str, list[float] | str] | None = None  # {"from": [x, y, z], "up": [...]} or {"side": "front"}
+    move_with: dict[str, str] = Field(default_factory=dict)  # line id -> the line it moves in with (one path)
     source: Literal["sequence", "proposed", "engineer"] = "proposed"
     reasons: list[str] = Field(default_factory=list)  # why the drafter chose what it did
 
@@ -279,6 +370,51 @@ class AsmQuestion(BaseModel):
     status: Literal["open", "proposed", "answered"] = "open"
     proposal: Decision | None = None
     answer: Decision | None = None
+
+
+class Contact(BaseModel):
+    """Two bodies that touch (within the tolerance), from the placed meshes. Bodies: an
+    instance id ("L001/L004") or a fixture ("fx:<part number>")."""
+
+    a: str
+    b: str
+    gap_mm: float
+    patch: tuple[tuple[float, float, float], tuple[float, float, float]]  # box of the touching points, product frame
+
+
+class Contacts(BaseModel):
+    """What touches what, for the support check (ASM-08), the proposed order and the step
+    player. Derived from the meshes and placements; ``key`` says which."""
+
+    key: str
+    tol_mm: float
+    boxes: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]] = Field(default_factory=dict)
+    pairs: list[Contact] = Field(default_factory=list)
+
+
+class Clash(BaseModel):
+    """Two solids that overlap (ASM-09) or a part whose insertion path is blocked (ASM-10)."""
+
+    kind: Literal["interference", "path"]
+    op: int
+    a: str  # the line (instance key) that goes in / is installed
+    b: str  # what it overlaps / hits: a line or "fx:<pn>"
+    depth_mm: float
+    at: tuple[float, float, float] | None = None  # where (product frame)
+    fraction: float | None = None  # path: share of the move done when it hits (0..1)
+    default_path: bool = False  # path: the importer's straight-down default, not a given one
+    allowed: str | None = None  # interference: the allow_overlap reason
+
+
+class Collisions(BaseModel):
+    """Interference and insertion-path results for every op, from the real meshes."""
+
+    key: str
+    tol_mm: float
+    step_mm: float
+    clashes: list[Clash] = Field(default_factory=list)
+    unchecked: list[str] = Field(default_factory=list)  # lines with no mesh
+    paths: dict[str, dict[str, list[list[float]]]] = Field(default_factory=dict)  # op -> line -> path used
 
 
 class CheckResult(BaseModel):
@@ -341,6 +477,17 @@ class AssemblyDraft(BaseModel):
     serials: list[SerialUnit] = Field(default_factory=list)
     created_at: str = ""
     notes: list[str] = Field(default_factory=list)
+    contacts: Contacts | None = None  # derived from the meshes: see mfgr.assembly.support
+    collisions: Collisions | None = None  # derived from the meshes: see mfgr.assembly.collide
+    #: interference_mm (ASM-09), path_step_mm and path_clearance_mm (ASM-10)
+    tolerances: dict[str, float] = Field(default_factory=dict)
+    #: known, intended overlaps: [{"a": ref, "b": ref, "reason": ...}] (each shown to the reviewer)
+    allow_overlap: list[dict[str, str]] = Field(default_factory=list)
+    #: "opentraveler.sequence/3" when the sequence gives paths, locating and method statements
+    sequence_schema: str | None = None
+    #: strict release order (opt-in): part numbers that must be released in the parts store first,
+    #: e.g. the fixtures the routing uses
+    release_after: list[str] = Field(default_factory=list)
 
     def op(self, seq: int) -> AsmOp | None:
         return next((o for o in self.operations if o.seq == seq), None)
@@ -354,11 +501,23 @@ class AssemblyDraft(BaseModel):
 
 #: what an approver signs: the build content (MBOM, routing, declared values); not the status,
 #: approval, serials, derived roll-ups or the question list (decisions are in it)
-_SIGNED = ("root", "revision", "mbom", "operations", "decisions", "declared_mass_kg", "declared_cg_mm")
+_SIGNED = ("root", "revision", "mbom", "operations", "decisions", "declared_mass_kg", "declared_cg_mm",
+           "allow_overlap", "tolerances")
+#: fields added after assemblies were first signed: left out of the hash while at their default,
+#: so an existing approval keeps its signature
+_LATER_OP = {"paths": {}, "locate": {}, "method": None, "camera": None, "move_with": {}}
+_LATER_TOP = {"allow_overlap": [], "tolerances": {}}
 
 
 def approval_hash(d: AssemblyDraft) -> str:
     body = d.model_dump(mode="json", include=set(_SIGNED))
+    for k, v in _LATER_TOP.items():
+        if body.get(k) == v:
+            body.pop(k, None)
+    for op in body.get("operations", []):
+        for k, v in _LATER_OP.items():
+            if op.get(k) == v:
+                op.pop(k, None)
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 

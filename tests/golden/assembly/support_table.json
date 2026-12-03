@@ -1,0 +1,125 @@
+{
+ "contacts": [
+  [
+   "L001",
+   "L002"
+  ],
+  [
+   "L001",
+   "L003"
+  ],
+  [
+   "L001",
+   "fx:EX-BOARD-660"
+  ],
+  [
+   "L002",
+   "L003"
+  ],
+  [
+   "L003",
+   "L004"
+  ],
+  [
+   "L004",
+   "fx:EX-FLOOR-670"
+  ]
+ ],
+ "ops": [
+  {
+   "fixtures": [
+    "EX-BOARD-660"
+   ],
+   "kind": "bench",
+   "orientation": "inverted",
+   "rests_on": [
+    "Padded build board"
+   ],
+   "seq": 10,
+   "supported_by": {
+    "L001": [
+     "Padded build board"
+    ]
+   },
+   "title": "Lay the top face down on the padded board"
+  },
+  {
+   "fixtures": [
+    "EX-BOARD-660"
+   ],
+   "kind": "bench",
+   "orientation": "inverted",
+   "rests_on": [
+    "Padded build board"
+   ],
+   "seq": 20,
+   "supported_by": {
+    "L002": [
+     "Table top"
+    ]
+   },
+   "title": "Screw the aprons to the underside of the top"
+  },
+  {
+   "fixtures": [
+    "EX-BOARD-660"
+   ],
+   "kind": "bench",
+   "orientation": "inverted",
+   "rests_on": [
+    "Padded build board"
+   ],
+   "seq": 30,
+   "supported_by": {
+    "L003": [
+     "Table top",
+     "Apron"
+    ]
+   },
+   "title": "Fit the legs into the apron corners"
+  },
+  {
+   "fixtures": [
+    "EX-BOARD-660"
+   ],
+   "kind": "bench",
+   "orientation": "inverted",
+   "rests_on": [
+    "Padded build board"
+   ],
+   "seq": 40,
+   "supported_by": {
+    "L004": [
+     "Leg"
+    ]
+   },
+   "title": "Press the foot pads onto the legs"
+  },
+  {
+   "fixtures": [
+    "EX-FLOOR-670"
+   ],
+   "kind": "flip",
+   "orientation": "upright",
+   "rests_on": [
+    "Shop floor"
+   ],
+   "seq": 50,
+   "supported_by": {},
+   "title": "Turn the table over onto its feet"
+  },
+  {
+   "fixtures": [
+    "EX-FLOOR-670"
+   ],
+   "kind": "inspect",
+   "orientation": "upright",
+   "rests_on": [
+    "Shop floor"
+   ],
+   "seq": 60,
+   "supported_by": {},
+   "title": "Final inspection: weigh and check CG (Example table)"
+  }
+ ]
+}

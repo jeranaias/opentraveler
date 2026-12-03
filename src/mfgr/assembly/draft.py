@@ -27,6 +27,7 @@ ASSEMBLY_KINDS: dict[str, WorkCenterKind] = {k.id: k for k in (
     WorkCenterKind(id="bench", name="Assembly bench", time_model="per_count", base_min=0.0, rate=4.0, setup_min=5.0),
     WorkCenterKind(id="bond", name="Bonding", time_model="per_count", base_min=10.0, rate=8.0, setup_min=10.0),
     WorkCenterKind(id="cure", name="Cure", time_model="fixed", base_min=0.0, setup_min=5.0, labour_share=0.0),
+    WorkCenterKind(id="flip", name="Flip / rotate the assembly", time_model="fixed", base_min=10.0, setup_min=0.0),
     WorkCenterKind(id="paint", name="Paint", time_model="fixed", base_min=45.0, setup_min=15.0, labour_share=0.6),
     WorkCenterKind(id="kit_out", name="Kit-out", time_model="per_count", base_min=0.0, rate=12.0, setup_min=5.0),
     WorkCenterKind(id="test", name="Test", time_model="fixed", base_min=30.0, setup_min=5.0),
@@ -36,7 +37,8 @@ ASSEMBLY_KINDS: dict[str, WorkCenterKind] = {k.id: k for k in (
 #: where a kind may run when the shop has no work centre of that kind (in order)
 FALLBACK = {"bench": ("bench", "deburr", "inspect"), "bond": ("bond", "bench", "deburr"),
             "cure": ("cure", "bond", "bench"), "paint": ("paint", "finish"),
-            "kit_out": ("kit_out", "bench", "deburr"), "test": ("test", "inspect"), "inspect": ("inspect", "cmm")}
+            "kit_out": ("kit_out", "bench", "deburr"), "test": ("test", "inspect"), "inspect": ("inspect", "cmm"),
+            "flip": ("flip", "bench", "inspect")}
 _OUTSIDE = {"paint": ("paint", "primer", "coat"), "cure": ("cure", "oven")}
 
 
@@ -201,20 +203,70 @@ def _approach(bom: Bom, bounds: scene_mod.Bounds, lid: str, size: float) -> list
 
 MAX_LINES_PER_OP = 8
 
+#: parts that go on after the structure that carries them: moving, hinged, wheels and legs
+_LATE_WORDS = ("hinge", "hinged", "door", "wheel", "caster", "gear", "leg", "flap", "control surface", "rudder",
+               "aileron", "elevator", "landing", "castor", "track")
+_LATE_TAGS = ("moving", "hinged", "late", "control_surface", "gear")
+#: a bought item at least this heavy (kg) is mounted late, onto its mount
+HEAVY_KG = 2.0
 
-def propose_ops(bom: Bom, shop: ShopConfig | None, bounds: scene_mod.Bounds) -> tuple[list[AsmOp], list[dict]]:
-    """Ops for every built assembly, deepest first; and the guesses as question seeds."""
+#: proposed order buckets: (phase for the op kind, title)
+_BUCKETS = (("structure", "Fit the structure"), ("bonded", "Bond"), ("mechanical", "Fit the mechanical parts"),
+            ("electrical", "Install and connect"), ("closure", "Close up"),
+            ("mechanical", "Mount the heavy equipment"), ("mechanical", "Fit the moving parts and running gear"))
+
+
+def _bucket(cat: str, it: AsmItem) -> int:
+    tags = [t.lower() for t in it.tags]
+    if any(t in _LATE_TAGS for t in tags) or (not tags and _has(f"{it.description} {it.part_number}", _LATE_WORDS)):
+        return 6
+    if it.kind == "buy" and (it.mass_kg or 0) >= HEAVY_KG and cat in ("mechanical", "electrical"):
+        return 5
+    return {"structure": 0, "bonded": 1, "mechanical": 2, "electrical": 3, "closure": 4}[cat]
+
+
+def _runs(lids: list[str], bucket: dict[str, int]) -> list[tuple[int, list[str]]]:
+    """Consecutive lines of one bucket (structure and mechanical fitting count as one bench
+    run, titled by the first), at most MAX_LINES_PER_OP per run."""
+    out: list[tuple[int, list[str]]] = []
+
+    def fam(b: int) -> int:
+        return 0 if b in (0, 2) else b
+
+    for x in lids:
+        if out and fam(out[-1][0]) == fam(bucket[x]) and len(out[-1][1]) < MAX_LINES_PER_OP:
+            out[-1][1].append(x)
+        else:
+            out.append((bucket[x], [x]))
+    return out
+
+
+def propose_ops(bom: Bom, shop: ShopConfig | None, bounds: scene_mod.Bounds,
+                contacts=None) -> tuple[list[AsmOp], list[dict]]:
+    """Ops for every built assembly, deepest first; and the guesses as question seeds.
+
+    With contacts (mfgr.assembly.support) the order builds up from the assembly's fixture
+    through what touches what: a part goes in once something installed holds it, and among
+    those the structure first, then bonded, mechanical, electrical, the closing skins, heavy
+    bought items onto their mounts, and the moving parts and running gear last. Upright and
+    inverted are both tried; the one that leaves fewer parts unsupported wins (an inverted
+    build ends with a flip). Without contacts: the rule order, inner before outer."""
+    from . import support as sup
+
     kinds = asm_kinds(shop)
     dist = _centre_dist(bom, bounds)
     pb = scene_mod.product_box(bom, bounds)
     size = float(np.max(pb[1] - pb[0])) if pb is not None else 1000.0
+    probe = AssemblyDraft(id="probe", root=bom.root, ebom=bom, mbom=bom, contacts=contacts)
+    g = sup._graph(probe) if contacts is not None else None
+    tol = contacts.tol_mm if contacts is not None else sup.TOL_MM
     ops: list[AsmOp] = []
     guesses: list[dict] = []
     seq = 10
     fixtures = {pn: it for pn, it in bom.items.items() if it.kind == "fixture"}
     for asm in bom.built_assemblies():
         lines = bom.direct_lines(asm)
-        groups: dict[str, list[str]] = {p: [] for p in PHASES}
+        cats: dict[str, str] = {}
         consumables: list[str] = []
         unclassified: list[str] = []
         adhesive = any(is_adhesive(bom.items[ln.child]) for ln in lines)
@@ -231,54 +283,97 @@ def propose_ops(bom: Bom, shop: ShopConfig | None, bounds: scene_mod.Bounds) -> 
                 cat = "mechanical"
             if cat == "structure" and adhesive and (it.family in _BONDED_FAMILIES or "bonded" in it.tags):
                 cat = "bonded"
-            groups[cat].append(ln.id)
+            cats[ln.id] = cat
         if unclassified:
             guesses.append({"code": "unclassified", "asm": asm, "lines": unclassified})
+        bucket = {x: _bucket(c, bom.items[bom.line(x).child]) for x, c in cats.items()}
+        rank = {x: (bucket[x], dist.get(x, 0.5), bom.line(x).find) for x in cats}
         asm_fix = [pn for pn, f in fixtures.items() if asm in f.fixture_for]
+        orientation = None
+        how = "rule order"
+        if g is not None and any(g.body_box(x) is not None for x in cats):
+            geo = [x for x in cats if g.body_box(x) is not None]
+            # the base: the assembly's own fixtures; with none, whichever placed fixture holds the
+            # most (the floor, a stand), else nothing (and the check asks)
+            bases = [asm_fix] if asm_fix else (
+                [[pn] for pn, f in fixtures.items() if f.placement is not None and sup.fixture_key(pn) in g.boxes]
+                + [[]])
+            best = None
+            for base in bases:
+                for name in ("upright", "inverted"):
+                    order, lost = sup.order_by_support(geo, rank, g, base, sup.orientation_matrix(name), tol)
+                    other = any(fixtures[f].fixture_for and asm not in fixtures[f].fixture_for for f in base)
+                    surface = all("surface" in [t.lower() for t in fixtures[f].tags] for f in base)
+                    score = (len(lost), name != "upright", other, not surface)
+                    if best is None or score < best[0]:
+                        best = (score, name, order, base)
+            _score, name, order, base = best
+            if not asm_fix and base:
+                asm_fix = list(base)
+            orientation = name if name != "upright" else None
+            order += sorted((x for x in cats if x not in geo), key=lambda x: rank[x])
+            how = "built up from the fixture through what touches what"
+        else:
+            order = sorted(cats, key=lambda x: rank[x])
         first_seq = seq
-        for phase in ("structure", "bonded", "mechanical", "electrical", "closure"):
-            lids = sorted(groups[phase], key=lambda x: (dist.get(x, 0.5), bom.line(x).find))
-            for k in range(0, len(lids), MAX_LINES_PER_OP):
-                chunk = lids[k:k + MAX_LINES_PER_OP]
-                kind = _PHASE_KIND[phase]
-                desc = bom.items[asm].description or asm
-                title = f"{_PHASE_TITLE[phase]}: {desc}"
-                if len(lids) > MAX_LINES_PER_OP:
-                    title += f" ({k // MAX_LINES_PER_OP + 1} of {-(-len(lids) // MAX_LINES_PER_OP)})"
-                op = AsmOp(seq=seq, title=title, kind=kind,
-                           consumes=[Consume(line=x, qty=bom.line(x).qty) for x in chunk],
-                           fixtures=list(asm_fix) if phase in ("structure", "bonded") else [],
-                           approach={x: _approach(bom, bounds, x, size) for x in chunk}, source="proposed",
-                           reasons=[f"{phase} ({'inner before outer' if phase == 'structure' else 'rule order'})"])
-                op.text = _op_text(op, bom)
-                ops.append(op)
-                seq += 10
-                if phase == "bonded":
-                    cure = AsmOp(seq=seq, title=f"Cure the bond: {desc}", kind="cure", source="proposed",
-                                 fixtures=list(asm_fix), reasons=["a bond is followed by its cure"])
-                    ops.append(cure)
-                    seq += 10
-            if phase == "electrical" and groups["electrical"]:
-                ops.append(AsmOp(seq=seq, title=f"Function test before closing: {bom.items[asm].description or asm}",
-                                 kind="test", source="proposed", reasons=["test points before closure"],
+        desc = bom.items[asm].description or asm
+        runs = _runs(order, bucket)
+        counts: dict[int, int] = {}
+        for b, _ in runs:
+            counts[b] = counts.get(b, 0) + 1
+        seen: dict[int, int] = {}
+        electrical_done = False
+        for b, chunk in runs:
+            phase, label = _BUCKETS[b]
+            if b == 4 and not electrical_done and any(bucket[x] == 3 for x in order):
+                ops.append(AsmOp(seq=seq, title=f"Function test before closing: {desc}", kind="test",
+                                 source="proposed", reasons=["test points before closure"],
                                  inspection=[InspectionPoint(id="", characteristic="Function check of the installed "
                                                                                   "equipment", kind="function",
                                                              method="test procedure", limit_text="pass")]))
                 seq += 10
+                electrical_done = True
+            seen[b] = seen.get(b, 0) + 1
+            title = f"{label}: {desc}" + (f" ({seen[b]} of {counts[b]})" if counts[b] > 1 else "")
+            op = AsmOp(seq=seq, title=title, kind=_PHASE_KIND[phase],
+                       consumes=[Consume(line=x, qty=bom.line(x).qty) for x in chunk],
+                       fixtures=list(asm_fix), source="proposed",
+                       reasons=[f"{phase} ({how})" if g is not None else
+                                f"{phase} ({'inner before outer' if phase == 'structure' else 'rule order'})"])
+            if g is None:
+                op.approach = {x: _approach(bom, bounds, x, size) for x in chunk}
+            if seq == first_seq and orientation:
+                op.orientation = orientation
+                op.reasons.append(f"built {orientation}: fewer parts need holding")
+            op.text = _op_text(op, bom)
+            ops.append(op)
+            seq += 10
+            if phase == "bonded":
+                ops.append(AsmOp(seq=seq, title=f"Cure the bond: {desc}", kind="cure", source="proposed",
+                                 fixtures=list(asm_fix), reasons=["a bond is followed by its cure"]))
+                seq += 10
         own_ops = [o for o in ops if o.seq >= first_seq]
         if not own_ops:
-            ops.append(AsmOp(seq=seq, title=f"Assemble: {bom.items[asm].description or asm}", kind="bench",
+            ops.append(AsmOp(seq=seq, title=f"Assemble: {desc}", kind="bench",
                              source="proposed", reasons=["no classified children"]))
             seq += 10
             own_ops = ops[-1:]
+        if orientation:
+            # turned upright onto whatever then holds it (a surface or stand that it rests on)
+            up = sup.orientation_matrix("upright")
+            geo_in = [x for x in order if g.body_box(x) is not None]
+            onto = [pn for pn, f in fixtures.items() if f.placement is not None
+                    and sup.rests_on(g, geo_in, [pn], up, tol)]
+            ops.append(AsmOp(seq=seq, title=f"Turn the {desc} upright", kind="flip", orientation="upright",
+                             fixtures=onto, source="proposed",
+                             reasons=[f"built {orientation}; upright for what follows"]))
+            seq += 10
         guesses.append({"code": "sequence_guess", "asm": asm, "ops": [o.seq for o in own_ops]})
-        # consumables into the first fitting op of this assembly
         for lid in consumables:
             it = bom.items[bom.line(lid).child]
             target = _consumable_target(it, own_ops)
             target.consumes.append(Consume(line=lid, qty=bom.line(lid).qty))
             target.reasons.append(f"{it.part_number} consumed here (drafted)")
-    # cure ops take the adhesive of the bond before them (cure time) by reference
     root = bom.root
     final = AsmOp(seq=seq, title=f"Final inspection: weigh and check CG ({bom.items[root].description or root})",
                   kind="inspect", source="proposed", reasons=["every product ends with a weigh and CG check"],
@@ -289,6 +384,28 @@ def propose_ops(bom: Bom, shop: ShopConfig | None, bounds: scene_mod.Bounds) -> 
     for op in ops:
         apply_times(op, bom, kinds)
     return ops, guesses
+
+
+def fill_approach(d: AssemblyDraft, bounds: scene_mod.Bounds) -> None:
+    """Explode offsets for lines that have none: away from what holds the part (support), else
+    out from its parent's centre."""
+    from . import support as sup
+
+    pb = scene_mod.product_box(d.mbom, bounds)
+    size = float(np.max(pb[1] - pb[0])) if pb is not None else 1000.0
+    g = sup._graph(d)
+    rep = sup.analyse(d) if g is not None else None
+    for op in d.operations:
+        r = rep.ops.get(op.seq) if rep else None
+        for c in op.consumes:
+            if c.line in op.approach:
+                continue
+            if g is not None and r is not None and g.body_box(c.line) is not None:
+                keys = [sup.fixture_key(f) for f in r.fixtures] + [ln.id for ln in d.mbom.direct_lines(r.context)]
+                by = [k for k in keys if k != c.line and g.touch(c.line, k) is not None]
+                op.approach[c.line] = sup.approach_vector(g, c.line, by, sup.orientation_matrix(r.orientation), size)
+            else:
+                op.approach[c.line] = _approach(d.mbom, bounds, c.line, size)
 
 
 def _consumable_target(it: AsmItem, ops: list[AsmOp]) -> AsmOp:
@@ -356,6 +473,7 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
     seeds: list[dict] = []
     notes: list[str] = []
     seq = 10
+    orient_now: str | None = None
     for n, s in enumerate(steps, start=1):
         skind = str(s.get("kind", "place")).strip().lower()
         if skind in FABRICATION_KINDS:
@@ -367,6 +485,9 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
                    callouts=[str(c) for c in s.get("callouts", [])])
         qtys = s.get("qty") or {}
         app = s.get("approach") or {}
+        if s.get("orientation"):
+            orient_now = str(s["orientation"])
+        lines_of: dict[str, list[str]] = {}
         for ref in s["parts"]:
             cands = idx.get(ref.strip().lower(), [])
             if not cands:
@@ -387,13 +508,12 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
                     continue
                 q = min(left, float(want)) if want is not None else left
                 op.consumes.append(Consume(line=lid, qty=q))
+                lines_of.setdefault(ref, []).append(lid)
                 used[lid] = used.get(lid, 0.0) + q
                 vec = app.get(ref)
                 if vec is not None:
                     v = [float(x) for x in vec]
                     op.approach[lid] = [round(x * size, 1) for x in v] if max(abs(x) for x in v) <= 2 else v
-                else:
-                    op.approach[lid] = _approach(bom, bounds, lid, size)
                 took = True
                 if want is not None and used[lid] >= float(want):
                     break
@@ -416,6 +536,62 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
                 limit_text=ip.get("limit") or ip.get("limit_text")))
         if s.get("freehand"):
             op.freehand = True
+        if s.get("orientation"):
+            from .support import normal_orientation
+
+            try:
+                op.orientation = normal_orientation(str(s["orientation"]))
+            except ValueError as e:
+                notes.append(f"step {n}: {e}; kept the previous orientation")
+        if kind == "flip" and not op.orientation:
+            notes.append(f"step {n} '{op.title}' turns the work but names no orientation")
+        # parts the step says are held (clamped, taped) until fixed: their lines in this op
+        mine = {c.line for c in op.consumes}
+        op.held = [x for ref in (s.get("held") or []) for x in idx.get(str(ref).strip().lower(), []) if x in mine]
+        # parts fixed to another by hardware the model does not show: {part: the part it is on}
+        for ref, on in (s.get("mounts") or {}).items():
+            ons = idx.get(str(on).strip().lower(), [])
+            for x in idx.get(str(ref).strip().lower(), []):
+                if x in mine and ons:
+                    op.mounts[x] = ons[0]
+            if not ons:
+                seeds.append({"code": "unknown_part", "op": seq, "ref": str(on)})
+        # v3: insertion paths, locating methods, the method statement, the camera
+        place = s.get("place") or {}
+        if not isinstance(place, dict):
+            raise ValueError(f"step {n}: place is an object keyed by the parts of the step")
+        for ref, spec in place.items():
+            lids = lines_of.get(ref) or [x for x in idx.get(str(ref).strip().lower(), []) if x in mine]
+            if not lids:
+                notes.append(f"step {n}: place names {ref}, which this step does not add")
+                continue
+            # one spec for every line of the ref, or a list: one per line, in BOM order
+            specs = spec if isinstance(spec, list) else [spec] * len(lids)
+            if len(specs) != len(lids):
+                notes.append(f"step {n} {ref}: {len(specs)} place specs for {len(lids)} lines; matched in order")
+            for lid, sp in zip(lids, specs):
+                path, why = _path(sp, orient_now)
+                if why:
+                    notes.append(f"step {n} {ref}: {why}")
+                if path:
+                    op.paths[lid] = path
+                if sp.get("locate"):
+                    op.locate[lid] = _locate(sp["locate"], idx, n, ref, notes)
+            spec = specs[0] if specs else {}
+            lead = spec.get("with")
+            if lead:
+                leads = lines_of.get(lead) or [x for x in idx.get(str(lead).strip().lower(), []) if x in mine]
+                for lid in lids:
+                    if leads and leads[0] != lid:
+                        op.move_with[lid] = leads[0]
+                        if leads[0] in op.paths:
+                            op.paths[lid] = op.paths[leads[0]]
+        if s.get("method"):
+            from .model import MethodStatement
+
+            op.method = MethodStatement.model_validate(s["method"])
+        if s.get("camera"):
+            op.camera = dict(s["camera"])
         op.reasons.append(f"build step {n}")
         apply_times(op, bom, kinds, keep=True)
         ops.append(op)
@@ -544,6 +720,34 @@ def questions(d: AssemblyDraft, shop: ShopConfig | None, seeds: list[dict] | Non
                           f"(find {ln.find} on {ln.parent}) is never consumed by any op",
                           "Pick the op that fits it, or remove it from the MBOM with a reason.", "op",
                           [str(o.seq) for o in ops]))
+    # parts nothing holds when they go in, and work resting on nothing (ASM-08)
+    from .support import analyse
+
+    rep = analyse(d)
+    fixtures = [pn for pn, it in bom.items.items() if it.kind == "fixture"]
+    for seq, r in rep.ops.items():
+        for lid, msg in r.unsupported.items():
+            out.append(_q("unsupported", f"op:{seq}:{lid}", msg,
+                          "Answer with a fixture that holds it, the op that should fit it (after its mount), or "
+                          "confirm it is held (clamp, tape, hand) until it is fixed.", "support",
+                          fixtures))
+        if not r.resting:
+            first = next((m for m in rep.findings if m.startswith(f"After op {seq} ")), None)
+            if first:
+                out.append(_q("unrested", f"op:{seq}", first, "Name the fixture or build surface (and place it) "
+                              "that the work stands on from this op.", "fixture", fixtures))
+    # parts whose insertion path is blocked (ASM-10)
+    if d.collisions is not None:
+        from .checks import is_v3
+        from .collide import path_question
+
+        v3 = is_v3(d)
+        for c in d.collisions.clashes:
+            if c.kind == "path" and (v3 or not c.default_path):
+                out.append(_q("path_blocked", f"op:{c.op}:{c.a}", path_question(d, c),
+                              "Answer with the op that fits it instead (before what it hits), or give another "
+                              "path: waypoints from where it is staged to its place.", "op",
+                              [str(o.seq) for o in ops if o.seq != c.op]))
     # inspection points without a method or limit
     for op in ops:
         for ip in op.inspection:
@@ -565,8 +769,9 @@ def questions(d: AssemblyDraft, shop: ShopConfig | None, seeds: list[dict] | Non
                           "confirm.", "confirm"))
         elif s["code"] == "sequence_guess":
             out.append(_q("sequence_guess", f"asm:{s['asm']}", f"Build order for "
-                          f"{bom.items[s['asm']].description or s['asm']} was proposed by rule (structure, bonded, "
-                          "mechanical, electrical, test, closure): confirm or reorder",
+                          f"{bom.items[s['asm']].description or s['asm']} was proposed (built up from its fixture "
+                          "through what touches what; structure, bonded, mechanical, electrical, closure, heavy "
+                          "equipment, moving parts): confirm or reorder",
                           "Import a build sequence to replace the guess.", "confirm"))
     return out
 
@@ -634,11 +839,57 @@ def assign_partners(d: AssemblyDraft) -> None:
             op.partner = last
 
 
+
+def _path(spec: dict, orientation: str | None) -> tuple[list[list[float]], str | None]:
+    """A place spec's insertion path as world-frame offsets from the final position, staging
+    first, ending at the origin. ``approach: {dir, distance_mm}`` (the direction the part moves)
+    or ``path: [[x, y, z], ...]``; ``frame: "product"`` turns them by the orientation."""
+    pts: list[list[float]] = []
+    if spec.get("path"):
+        pts = [[float(x) for x in p] for p in spec["path"]]
+        if any(len(p) != 3 for p in pts):
+            return [], "path waypoints are [x, y, z] in mm"
+    elif spec.get("approach"):
+        a = spec["approach"]
+        v = np.asarray([float(x) for x in a.get("dir", [0, 0, -1])])
+        n = float(np.linalg.norm(v))
+        if n == 0:
+            return [], "approach dir is a non-zero vector"
+        dist = float(a.get("distance_mm", 100.0))
+        pts = [list(-v / n * dist)]
+    else:
+        return [], None
+    frame = (spec.get("frame") or (spec.get("approach") or {}).get("frame") or "world").lower()
+    if frame == "product":
+        from .support import normal_orientation, orientation_matrix
+
+        R = orientation_matrix(normal_orientation(orientation) or "upright")
+        pts = [list(R @ np.asarray(p)) for p in pts]
+    if not pts or any(abs(x) > 1e-9 for x in pts[-1]):
+        pts.append([0.0, 0.0, 0.0])
+    return [[round(float(x), 3) for x in p] for p in pts], None
+
+
+def _locate(loc: dict, idx: dict, n: int, ref: str, notes: list[str]):
+    from .model import LOCATE_METHODS, Locate
+
+    m = str(loc.get("method", "")).strip().lower()
+    if m not in LOCATE_METHODS:
+        notes.append(f"step {n} {ref}: locate method {m or '(none)'} is not one of {', '.join(LOCATE_METHODS)}")
+    by: list[str] = []
+    for r in loc.get("by") or []:
+        hits = idx.get(str(r).strip().lower(), [])
+        by += hits if hits else [f"fx:{r}"]
+    return Locate(method=m, features=str(loc.get("features") or ""), by=by,
+                  at_mm=[[float(x) for x in p] for p in (loc.get("at_mm") or [])], text=str(loc.get("text") or ""),
+                  datum=loc.get("datum"), distance_mm=loc.get("distance_mm"))
+
+
 def draft_assembly(asm_id: str, ebom: Bom, shop: ShopConfig | None, bounds: scene_mod.Bounds,
                    steps: list[dict] | None = None, project: str | None = None,
                    declared_mass_kg: float | None = None,
                    declared_cg_mm: tuple[float, float, float] | None = None,
-                   placements_source: str = "none") -> tuple[AssemblyDraft, list[dict]]:
+                   placements_source: str = "none", contacts=None) -> tuple[AssemblyDraft, list[dict]]:
     """A new draft: the MBOM starts as a copy of the EBOM. Returns the draft and the question
     seeds (kept by the caller so a refresh can raise them again)."""
     mbom = ebom.model_copy(deep=True)
@@ -647,12 +898,13 @@ def draft_assembly(asm_id: str, ebom: Bom, shop: ShopConfig | None, bounds: scen
         ops, seeds, notes = ops_from_sequence(mbom, steps, shop, bounds)
         src = "imported"
     else:
-        ops, seeds = propose_ops(mbom, shop, bounds)
+        ops, seeds = propose_ops(mbom, shop, bounds, contacts)
         src = "proposed"
     d = AssemblyDraft(id=asm_id, root=ebom.root, revision=ebom.items[ebom.root].revision, project=project,
                       ebom=ebom, mbom=mbom, operations=ops, sequence_source=src,
                       placements_source=placements_source, declared_mass_kg=declared_mass_kg,
-                      declared_cg_mm=declared_cg_mm, created_at=now(), notes=notes)
+                      declared_cg_mm=declared_cg_mm, created_at=now(), notes=notes, contacts=contacts)
+    fill_approach(d, bounds)
     assign_work_centres(d, shop)
     assign_partners(d)
     return d, seeds

@@ -86,6 +86,26 @@ def cylinder(r: float, h: float, axis: str = "z", center: tuple[float, float, fl
     return Mesh(v + np.asarray(center, dtype=float), np.asarray(f, dtype=np.int64))
 
 
+
+def tube(r_out: float, r_in: float, h: float, axis: str = "z", center: tuple[float, float, float] = (0, 0, 0),
+         n: int = 24) -> Mesh:
+    """A closed tube (a wheel with a bore, a nut, a bush): outer and inner walls and two annular ends."""
+    ang = np.linspace(0, 2 * math.pi, n, endpoint=False)
+    c, s_ = np.cos(ang), np.sin(ang)
+    rings = [np.column_stack([r * c, r * s_, np.full(n, z)]) for r, z in
+             ((r_out, -h / 2), (r_out, h / 2), (r_in, -h / 2), (r_in, h / 2))]
+    v = np.vstack(rings)
+    ob, ot, ib, it = 0, n, 2 * n, 3 * n
+    f = []
+    for i in range(n):
+        j = (i + 1) % n
+        f += [[ob + i, ob + j, ot + j], [ob + i, ot + j, ot + i],      # outer wall, facing out
+              [ib + i, it + j, ib + j], [ib + i, it + i, it + j],      # inner wall, facing the bore
+              [ob + i, ib + j, ob + j], [ob + i, ib + i, ib + j],      # bottom end
+              [ot + i, ot + j, it + j], [ot + i, it + j, it + i]]      # top end
+    v = v[:, {"z": [0, 1, 2], "x": [2, 0, 1], "y": [1, 2, 0]}[axis]]
+    return Mesh(v + np.asarray(center, dtype=float), np.asarray(f, dtype=np.int64))
+
 # ---------------------------------------------------------------- STL
 
 def read_stl(path: str | Path) -> Mesh:

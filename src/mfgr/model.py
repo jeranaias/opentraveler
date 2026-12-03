@@ -227,6 +227,8 @@ class PartInput(BaseModel):
     customer: str | None = None  # the customer or owner of the part
     variant: str | None = None  # configuration / variant, printed in the title block when the shop asks
     print_spec: PrintSpec | None = None  # printed parts: the print settings the engineer states
+    #: strict release order (opt-in): part numbers released before this one (e.g. its fixtures)
+    release_after: list[str] = Field(default_factory=list)
 
 
 class WorkCenter(BaseModel):
@@ -623,6 +625,7 @@ class DraftStatus(str, Enum):
     releasing = "releasing"
     released = "released"
     failed = "failed"
+    withdrawn = "withdrawn"  # an unreleased draft taken out of review (audited); never a released one
 
 
 class Draft(BaseModel):
@@ -639,6 +642,19 @@ class Draft(BaseModel):
     edits: list[dict] = Field(default_factory=list)  # every reviewer edit, kept as training data
 
 
+def answered_questions(d: Draft) -> dict[str, dict]:
+    """Routing questions a reviewer answered with a reason, by their text: {text: {by, at, reason}}.
+    Kept in the edits by text, so a re-draft that asks the same question keeps the answer and a
+    changed question is asked again."""
+    return {e["text"]: e for e in d.edits if e.get("kind") == "question_answer" and e.get("text")}
+
+
+def open_questions(d: Draft) -> list[str]:
+    """Routing questions not yet answered with a reason (a part-field answer re-drafts them away)."""
+    done = answered_questions(d)
+    return [q for q in d.routing.questions if q not in done]
+
+
 APPROVAL_FIELDS = {"status", "approved_by", "approved_at", "approval_sha256", "edits"}
 
 #: fields added after drafts were first signed, with their defaults: left out of the hash
@@ -647,7 +663,7 @@ _LATER_DEFAULTS = {
     "part": {"drawing_pdf": None, "make_buy": "make", "supplier": None, "mpn": None, "mass_kg": None,
              "receiving_checks": [], "process_family": None, "dxf_controlled": False, "dxf_file": None,
              "shell_thickness_mm": None, "project": None, "customer": None, "variant": None,
-             "print_spec": None},
+             "print_spec": None, "release_after": []},
     "routing": {"family": None, "print_spec": None},
     "inspection": {"kind": None},
     "drawing": {"required": True},

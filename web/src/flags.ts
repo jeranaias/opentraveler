@@ -40,11 +40,29 @@ export function openConfirmations(d: Draft): [number, string][] {
 /** The engineer attached the shop's own drawing PDF: it replaces the generated sheet. */
 export const hasOwnDrawing = (d: Draft) => !!d.part.drawing_pdf;
 
+/** Geometry and route questions: no part field answers them, a reviewer answers with a reason
+ * (POST /drafts/{id}/questions/{i}/answer). Mirrors reasoned_question in src/mfgr/api/service.py. */
+export const reasonedQuestion = (q: string) =>
+  /^(geometry:|the part may not be one machined body|no work center for )/i.test(q.trim());
+
+/** Questions answered with a reason, by their text (kept in the edits, as the API does). */
+export function answeredQuestions(d: Draft): Map<string, { by?: string; at?: string; reason?: string }> {
+  const m = new Map<string, { by?: string; at?: string; reason?: string }>();
+  for (const e of d.edits ?? []) if (e.kind === "question_answer" && typeof e.text === "string") m.set(e.text, e as never);
+  return m;
+}
+
+/** Routing questions still open: [index into routing.questions, text]. */
+export function openQuestions(d: Draft): [number, string][] {
+  const done = answeredQuestions(d);
+  return d.routing.questions.map((q, i): [number, string] => [i, q]).filter(([, q]) => !done.has(q));
+}
+
 export function countFlags(d: Draft) {
   const ops = d.routing.operations.filter((o) => !o.confidence.ready).length;
   const chars = d.inspection.characteristics.filter((c) => !c.confidence.ready).length;
   const drawing = d.drawing.confidence.ready || hasOwnDrawing(d) ? 0 : 1;
-  const questions = d.routing.questions.length;
+  const questions = openQuestions(d).length;
   const confirmations = openConfirmations(d).length;
   return { ops, chars, drawing, questions, confirmations, total: ops + chars + drawing + confirmations };
 }

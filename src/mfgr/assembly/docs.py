@@ -160,8 +160,10 @@ def op_rows(d: AssemblyDraft, seq: int) -> list[dict]:
         if ln is None:
             continue
         it = d.mbom.items[ln.child]
+        loc = op.locate.get(ln.id)
         out.append({"find": ln.find, "part_number": it.part_number, "description": it.description, "qty": c.qty,
-                    "unit": ln.unit, "kind": it.kind, "line": ln.id})
+                    "unit": ln.unit, "kind": it.kind, "line": ln.id,
+                    "located": loc.sentence().removeprefix("Located by: ") if loc else ""})
     return out
 
 
@@ -202,12 +204,13 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
     for o in ops:
         rows = op_rows(d, o.seq)
         parts = "".join(f"<tr><td>{r['find']}</td><td>{_e(r['part_number'])}</td><td>{_e(r['description'])}</td>"
-                        f"<td>{r['qty']:g} {_e(r['unit'])}</td></tr>" for r in rows) or \
-            '<tr><td colspan="4" class="muted">No parts added at this step</td></tr>'
+                        f"<td>{r['qty']:g} {_e(r['unit'])}</td><td>{_e(r['located'])}</td></tr>" for r in rows) or \
+            '<tr><td colspan="5" class="muted">No parts added at this step</td></tr>'
         ips = "".join(f"<tr><td>{_e(ip.id)}</td><td>{_e(ip.characteristic)}</td><td>{_e(ip.method or '')}</td>"
                       f"<td>{_e(ip.limit_label())}</td></tr>" for ip in o.inspection)
         fx = ", ".join(_e(f"{f} {d.mbom.items[f].description}" if f in d.mbom.items else f) for f in o.fixtures)
         calls = "".join(f'<div class="call">{_e(c)}</div>' for c in o.callouts)
+        meth = "".join(f"<tr><th>{_e(k)}</th><td>{_e(v)}</td></tr>" for k, v in (o.method.rows() if o.method else []))
         mins = o.setup_min + o.run_min(d.mbom)
         pages.append(
             f'<div class="page"><div class="hdr"><div><h2>Op {o.seq} &middot; {_e(o.title)}</h2>'
@@ -219,9 +222,10 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
             + calls
             + (f"<p><b>Fixtures:</b> {fx}</p>" if fx else ("<p class='muted'>Free-hand (no fixture)</p>"
                                                            if o.freehand else ""))
+            + (f"<h3>Method</h3><table class='method'>{meth}</table>" if meth else "")
             + "</div></div>"
-            f"<h3>Parts added</h3><table><tr><th>Find</th><th>Part number</th><th>Description</th><th>Qty</th></tr>"
-            f"{parts}</table>"
+            f"<h3>Parts added</h3><table><tr><th>Find</th><th>Part number</th><th>Description</th><th>Qty</th>"
+            f"<th>Located by</th></tr>{parts}</table>"
             + (f"<h3>Inspection</h3><table><tr><th>Id</th><th>Check</th><th>Method</th><th>Limit</th></tr>{ips}"
                "</table>" if ips else "")
             + "</div>")
@@ -340,6 +344,26 @@ def booklet_pdf(d: AssemblyDraft, meshes: dict[str, Mesh], path: str | Path, sho
         elif o.freehand:
             c.drawString(x, y, "Free-hand (no fixture)")
             y -= 12
+        if o.method:
+            y -= 6
+            for k, v in o.method.rows():
+                c.setFont("Helvetica-Bold", 9)
+                c.drawString(x, y, k)
+                c.setFont("Helvetica", 9)
+                for line in _wrap(v, 46) or [""]:
+                    c.drawString(x + 70, y, line)
+                    y -= 12
+        located = [(r["description"], r["located"]) for r in op_rows(d, o.seq) if r["located"]]
+        if located:
+            y -= 6
+            c.setFont("Helvetica-Bold", 9)
+            c.drawString(x, y, "Located by")
+            y -= 12
+            c.setFont("Helvetica", 9)
+            for what, how in located:
+                for line in _wrap(f"{what}: {how}", 60):
+                    c.drawString(x, y, line)
+                    y -= 12
         if o.inspection:
             y -= 6
             y = _table(c, x, y, [("Id", 60), ("Check", 150), ("Limit", 90)],

@@ -41,7 +41,8 @@ from mfgr.api.auth import Identity
 from mfgr.api.carbon import CarbonConfig, basic_release, make_backend, release_fn
 from mfgr.api.store import ACTING_AUTH, NotFound, Store, content_hash, now
 from mfgr.carbon.base import CarbonBackend
-from mfgr.model import Confidence, Draft, DraftStatus, PartInput, ReleaseResult, approver_problem
+from mfgr.model import (Confidence, Draft, DraftStatus, PartInput, ReleaseResult, answered_questions,
+                        approver_problem, open_questions)
 
 log = logging.getLogger(__name__)
 
@@ -146,6 +147,16 @@ def confirmed_confirmations(d: Draft) -> dict[str, dict]:
     """Draft confirmations already confirmed before approval (by a person, or by a shop review
     rule), by their text: {text: {by, at, reason, rule?}}. Stored in the draft's edits."""
     return {e["text"]: e for e in d.edits if e.get("kind") == "confirmation" and e.get("text")}
+
+
+#: routing questions no part field can answer (what the geometry shows, or the route itself):
+#: a reviewer answers them with a reason, recorded in the edits and printed on the traveler
+_REASONED = re.compile(r"^(geometry:|the part may not be one machined body|no work center for )", re.I)
+
+
+def reasoned_question(q: str) -> bool:
+    """True for a geometry or route question answered with a reason (not by a part field)."""
+    return bool(_REASONED.match(q.strip()))
 
 
 def open_confirmations(d: Draft) -> list[tuple[int, str]]:
@@ -306,7 +317,10 @@ def open_decisions(d: Draft, gate: dict | None = None, status: str | None = None
     openDecisions in web/src/decide.ts plus the drawing term the web view adds."""
     lines = _flagged_lines(d)
     questions, absorbed = [], set()
+    answered = answered_questions(d)
     for i, q in enumerate(d.routing.questions):
+        if q in answered:
+            continue
         clears = [ref for ref, rs in lines if rs and all(question_covers(q, r) for r in rs)]
         touches = [ref for ref, rs in lines if ref not in clears and any(question_covers(q, r) for r in rs)]
         questions.append({"index": i, "text": q, "clears": clears, "touches": touches})
@@ -432,7 +446,7 @@ class Service:
         if pending and self.runner is not None:  # checked in the background, at bulk priority
             self.runner.enqueue_derive(d.id, priority=0)
         return {"status": rs["status"], "decision_count": dec["count"], "flag_count": dec["flagged"],
-                "question_count": len(d.routing.questions),
+                "question_count": len(open_questions(d)),
                 "drawing_checks_failed": len(rs["gate"]["checks_failed"]), "gate_pending": pending}
 
     def _history(self) -> list[dict] | None:
@@ -511,6 +525,8 @@ class Service:
             raise Conflict(f"draft {draft_id} was superseded by {meta['superseded_by'][-1]}; edit that one")
         if d.status == DraftStatus.releasing:
             raise Conflict("draft is being released; wait for the release job to finish")
+        if d.status == DraftStatus.withdrawn:
+            raise Conflict(f"draft {draft_id} was withdrawn; upload the part again to draft it anew")
         if d.status == DraftStatus.released:
             return self.store.new_revision(d, actor)
         if d.status == DraftStatus.approved or (d.status == DraftStatus.failed and d.approved_by):
@@ -519,6 +535,30 @@ class Service:
             self.store.clear_approval(d.id)
             d = d.model_copy(update={"approved_by": None, "approved_at": None, "approval_sha256": None})
         return d.model_copy(update={"status": DraftStatus.in_review})
+
+    def withdraw(self, draft_id: str, actor, reason: str | None) -> Draft:
+        """Take an unreleased draft out of review (a duplicate upload, a part no longer wanted).
+        Audited with its reason; an approval it had is revoked. A released (or releasing) draft is
+        never withdrawn: what reached the ERP stays on record, and a change is a new revision."""
+        why = clean_reason(reason)
+        if not why or len(why) < 10:
+            raise Invalid("withdrawing a draft needs a reason (at least 10 characters)")
+        with self._acting(actor) as who, self._lock, self.store.tx():
+            d = self.store.get_draft(draft_id)
+            if d.status in (DraftStatus.released, DraftStatus.releasing) or self.store.last_release(draft_id):
+                raise Conflict("a released draft is never withdrawn; change it in a new revision")
+            if d.status == DraftStatus.withdrawn:
+                return d
+            if d.approved_by:
+                self.store.audit(d.id, who, "approval_revoked", "approved_by", d.approved_by, None,
+                                 reason="draft withdrawn")
+                self.store.clear_approval(d.id)
+                d = d.model_copy(update={"approved_by": None, "approved_at": None, "approval_sha256": None})
+            old = d.status.value
+            d = d.model_copy(update={"status": DraftStatus.withdrawn})
+            self.store.audit(d.id, who, "withdraw", "status", old, DraftStatus.withdrawn.value, reason=why)
+            self.store.save_draft(d)
+            return d
 
     def _copy_files(self, src_id: str, dst_id: str) -> None:
         src, dst = self.draft_dir(src_id), self.draft_dir(dst_id)
@@ -1029,6 +1069,11 @@ class Service:
             st = self.approval_state(d)
             if st is not None and not st["valid"]:
                 raise Conflict(f"the signed approval no longer holds: {st['reason']}; approve again")
+            after = list(d.part.release_after or [])
+            waiting = sorted(set(after) - self.store.released_part_numbers(after))
+            if waiting:
+                raise Conflict("release order: release " + ", ".join(waiting) + f" first ({d.part.part_number} "
+                               "is released after them)")
             job_id = self.store.add_job(d.id, self.carbon.backend, user, target=self.carbon.target())
             self.store.audit(d.id, user, "release_requested", "status", d.status.value, "releasing")
             self.store.save_draft(d.model_copy(update={"status": DraftStatus.releasing}))
@@ -1207,9 +1252,13 @@ def flags(d: Draft) -> list[dict]:
             {"field": m["field"], "before": m["before"], "engineer": m["engineer"],
              "redrafted": m["redrafted"]})
     out: list[dict] = []
+    answered = answered_questions(d)
     for q_i, q in enumerate(d.routing.questions):
+        if q in answered:  # answered with a reason: shown on the traveler, not a flag
+            continue
         out.append({"ref": f"question:{q_i}", "kind": "question", "label": q, "reasons": [q],
-                    "acceptable": False, "confirm_each": False})
+                    "acceptable": False, "confirm_each": False,
+                    **({"answer_with_reason": True} if reasoned_question(q) else {})})
     # one confirmation for many lines (general tolerances, +/- locations, no shop history)
     for c_i, c in open_confirmations(d):
         out.append({"ref": f"confirm:{c_i}", "kind": "confirmation", "label": c, "reasons": [c],
