@@ -1,0 +1,145 @@
+{
+ "steps": [
+  {
+   "camera_dir": [
+    1.0,
+    -1.25,
+    0.95
+   ],
+   "fixtures": [
+    "SYN-INV-BOARD"
+   ],
+   "kind": "bench",
+   "kit": [
+    [
+     1,
+     "SYN-INV-DECK",
+     1.0,
+     "ea",
+     "stores",
+     "board corner stops"
+    ]
+   ],
+   "method": [
+    [
+     "Fixture",
+     "padded build board"
+    ],
+    [
+     "Hold / clamp",
+     "deck lies face down on board"
+    ]
+   ],
+   "orientation": "inverted",
+   "orientation_label": "Inverted",
+   "seq": 10,
+   "title": "Lay frame deck upside down on padded board",
+   "waivers": []
+  },
+  {
+   "camera_dir": [
+    1.0,
+    -1.25,
+    0.95
+   ],
+   "fixtures": [],
+   "kind": "bench",
+   "kit": [
+    [
+     2,
+     "SYN-INV-LEG",
+     4.0,
+     "ea",
+     "stores",
+     "corner scribe marks on deck"
+    ]
+   ],
+   "method": [
+    [
+     "Tools",
+     "10 mm socket"
+    ],
+    [
+     "Hold / clamp",
+     "hold each leg square until torqued"
+    ]
+   ],
+   "orientation": "inverted",
+   "orientation_label": "Inverted",
+   "seq": 20,
+   "title": "Fasten legs onto deck underside",
+   "waivers": [
+    "W001"
+   ]
+  },
+  {
+   "camera_dir": [
+    1.0,
+    -1.25,
+    0.95
+   ],
+   "fixtures": [],
+   "kind": "bench",
+   "kit": [
+    [
+     3,
+     "SYN-INV-FOOT",
+     4.0,
+     "ea",
+     "stores",
+     "threaded stud in each leg"
+    ]
+   ],
+   "method": [
+    [
+     "Hold / clamp",
+     "threaded onto leg ends"
+    ]
+   ],
+   "orientation": "inverted",
+   "orientation_label": "Inverted",
+   "seq": 30,
+   "title": "Fit leveling feet onto leg ends",
+   "waivers": []
+  },
+  {
+   "camera_dir": [
+    1.0,
+    -1.25,
+    0.95
+   ],
+   "fixtures": [
+    "SYN-INV-FLOOR"
+   ],
+   "kind": "flip",
+   "kit": [],
+   "method": [
+    [
+     "Safety",
+     "two-person lift to turn frame onto feet"
+    ]
+   ],
+   "orientation": "upright",
+   "orientation_label": "Upright",
+   "seq": 40,
+   "title": "Flip frame upright onto shop floor",
+   "waivers": []
+  },
+  {
+   "camera_dir": [
+    1.0,
+    -1.25,
+    0.95
+   ],
+   "fixtures": [],
+   "kind": "inspect",
+   "kit": [],
+   "method": [],
+   "orientation": "upright",
+   "orientation_label": "Upright",
+   "seq": 50,
+   "title": "Final inspection: weigh and check CG (Synthetic inverted frame)",
+   "waivers": []
+  }
+ ]
+}

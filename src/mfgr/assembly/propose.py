@@ -890,10 +890,10 @@ def check_access(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = None,
             active[ctx] = list(op.fixtures)
         fx = [sup.fixture_key(f) for f in active.get(ctx, []) if sup.fixture_key(f) in bodies]
         have = installed.setdefault(ctx, [])
-        added_keys = [k for c in op.consumes for k in under.get(c.line, []) if k not in have]
         obstacles = fx + have
+        placed_now: list[str] = []
 
-        # check each consumed line that is a fastener or bonded part
+        # check each consumed line that is a fastener or bonded part in sequential op order
         for c in op.consumes:
             ln = d.mbom.line(c.line)
             it = d.mbom.items.get(ln.child) if ln else None
@@ -905,11 +905,12 @@ def check_access(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = None,
             is_fast = _is_fastener_item(it)
             is_bond = op.kind == "bond"
             if not (is_fast or is_bond):
+                placed_now.extend(k for k in lkeys if k not in placed_now)
                 continue
             kind: str = "fastener" if is_fast else "bond"
             # check every disconnected piece of a fastener set (e.g. 4 screws in one merged mesh)
             target_pieces = [p for k in lkeys for p in bodies[k].pieces] if is_fast else [bodies[lkeys[0]]]
-            other_obs = [o for o in obstacles + added_keys if o not in lkeys]
+            other_obs = [o for o in obstacles + placed_now if o not in lkeys]
             # Candidate access directions pointing OUT from target (excluding downward through the floor)
             cand_w: list[np.ndarray] = []
             if c.line in op.paths and len(op.paths[c.line]) >= 2:
@@ -973,7 +974,8 @@ def check_access(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = None,
                             f"({env.tool_diameter_mm:g} mm tool / {env.hand_mm[0]:g}x{env.hand_mm[1]:g} mm hand "
                             f"blocked by {blk_names})"),
                 ))
-        have += added_keys
+            placed_now.extend(k for k in lkeys if k not in placed_now)
+        have += [k for k in placed_now if k not in have]
         for c in op.consumes:
             for sub_ctx, keys_sub in list(installed.items()):
                 if sub_ctx != ctx and any(c.line in k.split("/") for k in keys_sub):
@@ -1008,7 +1010,9 @@ def _proposer_bucket(cat: str, it: AsmItem) -> int:
         return 6
     if any(t in _MOUNT_TAGS for t in tags) or (cat == "structure" and _has_word(text, _MOUNT_WORDS)):
         return 0
-    if cat == "mechanical" and _has_word(text, ("captive", "clinch", "nutplate", "grommet", "standoff", "insert")):
+    if cat == "mechanical" and it.torque_nm is None and not _has_word(text, ("screw", "bolt")) and _has_word(
+        text, ("captive", "clinch", "nutplate", "grommet", "standoff", "insert")
+    ):
         return 0
     return {"structure": 1, "bonded": 2, "mechanical": 3, "electrical": 4, "closure": 5}.get(cat, 3)
 

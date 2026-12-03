@@ -1,0 +1,986 @@
+{
+ "change_requests": {
+  "assembly": {
+   "id": "asm_dfa_all",
+   "process_pack": "flat_cut_composite",
+   "revision": "A",
+   "root": "SYN-DFA-ROOT"
+  },
+  "change_requests": [
+   {
+    "affected_parts": [
+     "SYN-OVR",
+     "SYN-BASE"
+    ],
+    "assembly": {
+     "id": "asm_dfa_all",
+     "process_pack": "flat_cut_composite",
+     "revision": "A",
+     "root": "SYN-DFA-ROOT"
+    },
+    "category": "overlap",
+    "description": "Interfering bracket and Enclosure housing overlap by 14.74 mm after op 50",
+    "finding_id": "DFA-001",
+    "gate": "ASM-09",
+    "id": "CR-DFA-001",
+    "issue_type": "design_for_assembly",
+    "labels": [
+     "dfa",
+     "overlap",
+     "asm-09",
+     "critical"
+    ],
+    "line_id": "L005",
+    "location_mm": [
+     -92.0,
+     0.9,
+     40.3
+    ],
+    "operation_seq": 50,
+    "part_number": "SYN-OVR",
+    "schema": "opentraveler.change_request/1",
+    "severity": "critical",
+    "source": "opentraveler",
+    "status": "open",
+    "suggested_fixes": [
+     {
+      "action": "Trim or add a 15.24 mm clearance cutout between Interfering bracket and Enclosure housing.",
+      "cost_impact": "low",
+      "cost_note": "CAD geometry fix required before cutting parts.",
+      "kind": "clearance_cutout",
+      "label": "Relieve interference overlap"
+     },
+     {
+      "action": "Cut matching cross-halving notches where Interfering bracket intersects Enclosure housing.",
+      "cost_impact": "low",
+      "cost_note": "Turns interference into a positive locating joint.",
+      "kind": "notch",
+      "label": "Add interlocking notch"
+     }
+    ],
+    "title": "[Overlaps] Interfering bracket overlaps Enclosure housing by 14.74 mm"
+   },
+   {
+    "affected_parts": [
+     "SYN-SCR",
+     "SYN-LID"
+    ],
+    "assembly": {
+     "id": "asm_dfa_all",
+     "process_pack": "flat_cut_composite",
+     "revision": "A",
+     "root": "SYN-DFA-ROOT"
+    },
+    "category": "blocked_path",
+    "description": "Captive screw M4 can't be lowered in at op 30: it hits Top lid at 38 % of the move (3.95 mm overlap); insert it before Top lid (op 20), or bring it in another way (another direction or waypoints)",
+    "finding_id": "DFA-002",
+    "gate": "ASM-10",
+    "id": "CR-DFA-002",
+    "issue_type": "design_for_assembly",
+    "labels": [
+     "dfa",
+     "blocked_path",
+     "asm-10",
+     "major"
+    ],
+    "line_id": "L003",
+    "location_mm": [
+     -2.7,
+     -1.2,
+     84.0
+    ],
+    "operation_seq": 30,
+    "part_number": "SYN-SCR",
+    "schema": "opentraveler.change_request/1",
+    "severity": "major",
+    "source": "opentraveler",
+    "status": "open",
+    "suggested_fixes": [
+     {
+      "action": "Install Captive screw M4 before Top lid (currently op 20) so the path stays open.",
+      "cost_impact": "none",
+      "cost_note": "No part-design cost; routing sequence change only.",
+      "kind": "resequence",
+      "label": "Re-sequence build order"
+     },
+     {
+      "action": "Replace the closed slot/window in Top lid with an open-top notch so Captive screw M4 drops in cleanly.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change on the blocking part.",
+      "kind": "notch",
+      "label": "Open window into a notch"
+     },
+     {
+      "action": "Add a chamfer or clearance cutout on Top lid along Captive screw M4's approach path.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change.",
+      "kind": "clearance_cutout",
+      "label": "Add insertion clearance relief"
+     }
+    ],
+    "title": "[Blocked paths] Captive screw M4 insertion path blocked by Top lid"
+   },
+   {
+    "affected_parts": [
+     "SYN-SCR",
+     "SYN-LID"
+    ],
+    "assembly": {
+     "id": "asm_dfa_all",
+     "process_pack": "flat_cut_composite",
+     "revision": "A",
+     "root": "SYN-DFA-ROOT"
+    },
+    "category": "no_access",
+    "description": "Op 30: no clear fastener access to Captive screw M4 (22 mm tool / 70x50 mm hand blocked by Top lid, Assembly bench)",
+    "finding_id": "DFA-003",
+    "gate": "ACCESS",
+    "id": "CR-DFA-003",
+    "issue_type": "design_for_assembly",
+    "labels": [
+     "dfa",
+     "no_access",
+     "access",
+     "major"
+    ],
+    "line_id": "L003",
+    "location_mm": [
+     0.0,
+     0.0,
+     15.0
+    ],
+    "operation_seq": 30,
+    "part_number": "SYN-SCR",
+    "schema": "opentraveler.change_request/1",
+    "severity": "major",
+    "source": "opentraveler",
+    "status": "open",
+    "suggested_fixes": [
+     {
+      "action": "Complete the fastener step on Captive screw M4 before installing Top lid, Assembly bench.",
+      "cost_impact": "none",
+      "cost_note": "No part-design cost; sequence change only.",
+      "kind": "resequence",
+      "label": "Re-sequence before closing"
+     },
+     {
+      "action": "Add a driver/tool clearance hole or scallop in Top lid, Assembly bench aligned with Captive screw M4.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD cutout change on the obstructing panel.",
+      "kind": "tool_access_cutout",
+      "label": "Tool access cutout"
+     },
+     {
+      "action": "Move Captive screw M4 to an accessible flange or switch to captive hardware installed in an earlier sub-step.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update.",
+      "kind": "pin_hole",
+      "label": "Relocate fastener / captive hardware"
+     }
+    ],
+    "title": "[No tool / hand access] No fastener access to Captive screw M4 (blocked by Top lid, Assembly bench)"
+   },
+   {
+    "affected_parts": [
+     "SYN-STR",
+     "SYN-RIBC"
+    ],
+    "assembly": {
+     "id": "asm_dfa_all",
+     "process_pack": "flat_cut_composite",
+     "revision": "A",
+     "root": "SYN-DFA-ROOT"
+    },
+    "category": "blocked_path",
+    "description": "Longitudinal stringer can't be lowered in at op 40: it hits Closed window rib at 71 % of the move (5 mm overlap); insert it before Closed window rib (op 10), or bring it in another way (another direction or waypoints)",
+    "finding_id": "DFA-004",
+    "gate": "ASM-10",
+    "id": "CR-DFA-004",
+    "issue_type": "design_for_assembly",
+    "labels": [
+     "dfa",
+     "blocked_path",
+     "asm-10",
+     "major"
+    ],
+    "line_id": "L007",
+    "location_mm": [
+     441.6,
+     -4.3,
+     90.0
+    ],
+    "operation_seq": 40,
+    "part_number": "SYN-STR",
+    "schema": "opentraveler.change_request/1",
+    "severity": "major",
+    "source": "opentraveler",
+    "status": "open",
+    "suggested_fixes": [
+     {
+      "action": "Install Longitudinal stringer before Closed window rib (currently op 10) so the path stays open.",
+      "cost_impact": "none",
+      "cost_note": "No part-design cost; routing sequence change only.",
+      "kind": "resequence",
+      "label": "Re-sequence build order"
+     },
+     {
+      "action": "Replace the closed slot/window in Closed window rib with an open-top notch so Longitudinal stringer drops in cleanly.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change on the blocking part.",
+      "kind": "notch",
+      "label": "Open window into a notch"
+     },
+     {
+      "action": "Add a chamfer or clearance cutout on Closed window rib along Longitudinal stringer's approach path.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change.",
+      "kind": "clearance_cutout",
+      "label": "Add insertion clearance relief"
+     }
+    ],
+    "title": "[Blocked paths] Longitudinal stringer insertion path blocked by Closed window rib"
+   },
+   {
+    "affected_parts": [
+     "SYN-OVR",
+     "SYN-BASE"
+    ],
+    "assembly": {
+     "id": "asm_dfa_all",
+     "process_pack": "flat_cut_composite",
+     "revision": "A",
+     "root": "SYN-DFA-ROOT"
+    },
+    "category": "blocked_path",
+    "description": "Interfering bracket can't be lowered in at op 50: it hits Enclosure housing at 0 % of the move (5 mm overlap); the sequence gives no approach, so it was lowered straight down: give its approach (another direction or waypoints) or insert it before Enclosure housing (op 10)",
+    "finding_id": "DFA-005",
+    "gate": "ASM-10",
+    "id": "CR-DFA-005",
+    "issue_type": "design_for_assembly",
+    "labels": [
+     "dfa",
+     "blocked_path",
+     "asm-10",
+     "major"
+    ],
+    "line_id": "L005",
+    "location_mm": [
+     -95.1,
+     13.2,
+     80.0
+    ],
+    "operation_seq": 50,
+    "part_number": "SYN-OVR",
+    "schema": "opentraveler.change_request/1",
+    "severity": "major",
+    "source": "opentraveler",
+    "status": "open",
+    "suggested_fixes": [
+     {
+      "action": "Install Interfering bracket before Enclosure housing (currently op 10) so the path stays open.",
+      "cost_impact": "none",
+      "cost_note": "No part-design cost; routing sequence change only.",
+      "kind": "resequence",
+      "label": "Re-sequence build order"
+     },
+     {
+      "action": "Replace the closed slot/window in Enclosure housing with an open-top notch so Interfering bracket drops in cleanly.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change on the blocking part.",
+      "kind": "notch",
+      "label": "Open window into a notch"
+     },
+     {
+      "action": "Add a chamfer or clearance cutout on Enclosure housing along Interfering bracket's approach path.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change.",
+      "kind": "clearance_cutout",
+      "label": "Add insertion clearance relief"
+     }
+    ],
+    "title": "[Blocked paths] Interfering bracket insertion path blocked by Enclosure housing"
+   },
+   {
+    "affected_parts": [
+     "SYN-OVR"
+    ],
+    "assembly": {
+     "id": "asm_dfa_all",
+     "process_pack": "flat_cut_composite",
+     "revision": "A",
+     "root": "SYN-DFA-ROOT"
+    },
+    "category": "no_locator",
+    "description": "Op 50 (Bond routed panel and bracket without fixture or locator) adds Interfering bracket with no locating method; add a positive feature or cut-file reference so the builder knows exactly where it seats.",
+    "finding_id": "DFA-006",
+    "gate": "ASM-11",
+    "id": "CR-DFA-006",
+    "issue_type": "design_for_assembly",
+    "labels": [
+     "dfa",
+     "no_locator",
+     "asm-11",
+     "major"
+    ],
+    "line_id": "L005",
+    "location_mm": [
+     -90.0,
+     0.0,
+     40.0
+    ],
+    "operation_seq": 50,
+    "part_number": "SYN-OVR",
+    "schema": "opentraveler.change_request/1",
+    "severity": "major",
+    "source": "opentraveler",
+    "status": "open",
+    "suggested_fixes": [
+     {
+      "action": "Add an engraved alignment line on the mating cut file showing where Interfering bracket seats.",
+      "cost_impact": "none",
+      "cost_note": "No added cost for routed parts (uses the existing CNC/laser cut file).",
+      "kind": "scribe_line",
+      "label": "Scribe / engrave line on cut file"
+     },
+     {
+      "action": "Add matching tab-and-slot features between Interfering bracket and its mating structure to lock X/Y position.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; self-locates without extra hardware.",
+      "kind": "tab_and_slot",
+      "label": "Tab and slot"
+     },
+     {
+      "action": "Add a locating notch on the supporting part so Interfering bracket drops to a positive stop.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update on supporting cut profile.",
+      "kind": "notch",
+      "label": "Locating notch"
+     },
+     {
+      "action": "Add two alignment pin / cleco holes (e.g. 3–4 mm) across Interfering bracket and its mating part.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; uses reusable dowel or cleco pins.",
+      "kind": "pin_hole",
+      "label": "Pin hole"
+     },
+     {
+      "action": "Cut a flat-cut placement template jig that registers Interfering bracket against an existing datum edge.",
+      "cost_impact": "medium",
+      "cost_note": "Flat-cut shop jig sheet, reusable across serials.",
+      "kind": "placement_template",
+      "label": "Placement template (flat-cut jig)"
+     }
+    ],
+    "title": "[No locator] Interfering bracket has no locating feature at op 50"
+   },
+   {
+    "affected_parts": [
+     "SYN-PNL"
+    ],
+    "assembly": {
+     "id": "asm_dfa_all",
+     "process_pack": "flat_cut_composite",
+     "revision": "A",
+     "root": "SYN-DFA-ROOT"
+    },
+    "category": "no_locator",
+    "description": "Op 50 (Bond routed panel and bracket without fixture or locator) adds Routed deck panel with no locating method; add a positive feature or cut-file reference so the builder knows exactly where it seats.",
+    "finding_id": "DFA-007",
+    "gate": "ASM-11",
+    "id": "CR-DFA-007",
+    "issue_type": "design_for_assembly",
+    "labels": [
+     "dfa",
+     "no_locator",
+     "asm-11",
+     "major"
+    ],
+    "line_id": "L004",
+    "location_mm": [
+     260.0,
+     0.0,
+     4.0
+    ],
+    "operation_seq": 50,
+    "part_number": "SYN-PNL",
+    "schema": "opentraveler.change_request/1",
+    "severity": "major",
+    "source": "opentraveler",
+    "status": "open",
+    "suggested_fixes": [
+     {
+      "action": "Add an engraved alignment line on the mating cut file showing where Routed deck panel seats.",
+      "cost_impact": "none",
+      "cost_note": "No added cost for routed parts (uses the existing CNC/laser cut file).",
+      "kind": "scribe_line",
+      "label": "Scribe / engrave line on cut file"
+     },
+     {
+      "action": "Add matching tab-and-slot features between Routed deck panel and its mating structure to lock X/Y position.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; self-locates without extra hardware.",
+      "kind": "tab_and_slot",
+      "label": "Tab and slot"
+     },
+     {
+      "action": "Add a locating notch on the supporting part so Routed deck panel drops to a positive stop.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update on supporting cut profile.",
+      "kind": "notch",
+      "label": "Locating notch"
+     },
+     {
+      "action": "Add two alignment pin / cleco holes (e.g. 3–4 mm) across Routed deck panel and its mating part.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; uses reusable dowel or cleco pins.",
+      "kind": "pin_hole",
+      "label": "Pin hole"
+     },
+     {
+      "action": "Cut a flat-cut placement template jig that registers Routed deck panel against an existing datum edge.",
+      "cost_impact": "medium",
+      "cost_note": "Flat-cut shop jig sheet, reusable across serials.",
+      "kind": "placement_template",
+      "label": "Placement template (flat-cut jig)"
+     }
+    ],
+    "title": "[No locator] Routed deck panel has no locating feature at op 50"
+   },
+   {
+    "affected_parts": [
+     "SYN-PNL"
+    ],
+    "assembly": {
+     "id": "asm_dfa_all",
+     "process_pack": "flat_cut_composite",
+     "revision": "A",
+     "root": "SYN-DFA-ROOT"
+    },
+    "category": "no_fixture_hold",
+    "description": "Op 50 (Bond routed panel and bracket without fixture or locator): Routed deck panel — bonded without a fixture.",
+    "finding_id": "DFA-008",
+    "gate": "ASM-12",
+    "id": "CR-DFA-008",
+    "issue_type": "design_for_assembly",
+    "labels": [
+     "dfa",
+     "no_fixture_hold",
+     "asm-12",
+     "major"
+    ],
+    "line_id": "L004",
+    "location_mm": [
+     260.0,
+     0.0,
+     4.0
+    ],
+    "operation_seq": 50,
+    "part_number": "SYN-PNL",
+    "schema": "opentraveler.change_request/1",
+    "severity": "major",
+    "source": "opentraveler",
+    "status": "open",
+    "suggested_fixes": [
+     {
+      "action": "Add a flat-cut placement template or cradle jig to support and clamp Routed deck panel during the op.",
+      "cost_impact": "medium",
+      "cost_note": "Reusable flat-cut shop fixture.",
+      "kind": "placement_template",
+      "label": "Placement template (flat-cut jig)"
+     },
+     {
+      "action": "Add interlocking tab-and-slot geometry on Routed deck panel so it stays registered without manual holding.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; reduces clamp/fixture count.",
+      "kind": "tab_and_slot",
+      "label": "Self-retaining tab and slot"
+     },
+     {
+      "action": "Add temporary pin or cleco holes so Routed deck panel is held mechanically until bonded or fastened.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; uses standard shop clecos/pins.",
+      "kind": "pin_hole",
+      "label": "Alignment / cleco pin hole"
+     }
+    ],
+    "title": "[Needs hold / fixture] Routed deck panel needs a hold/clamp with no fixture at op 50"
+   },
+   {
+    "affected_parts": [
+     "SYN-OVR"
+    ],
+    "assembly": {
+     "id": "asm_dfa_all",
+     "process_pack": "flat_cut_composite",
+     "revision": "A",
+     "root": "SYN-DFA-ROOT"
+    },
+    "category": "no_fixture_hold",
+    "description": "Op 50 (Bond routed panel and bracket without fixture or locator): Interfering bracket is marked held by hand/clamp with no active holding fixture; consider self-locating tabs, pin holes or a flat-cut jig.",
+    "finding_id": "DFA-009",
+    "gate": "ASM-08",
+    "id": "CR-DFA-009",
+    "issue_type": "design_for_assembly",
+    "labels": [
+     "dfa",
+     "no_fixture_hold",
+     "asm-08",
+     "minor"
+    ],
+    "line_id": "L005",
+    "location_mm": [
+     -90.0,
+     0.0,
+     40.0
+    ],
+    "operation_seq": 50,
+    "part_number": "SYN-OVR",
+    "schema": "opentraveler.change_request/1",
+    "severity": "minor",
+    "source": "opentraveler",
+    "status": "open",
+    "suggested_fixes": [
+     {
+      "action": "Add a flat-cut placement template or cradle jig to support and clamp Interfering bracket during the op.",
+      "cost_impact": "medium",
+      "cost_note": "Reusable flat-cut shop fixture.",
+      "kind": "placement_template",
+      "label": "Placement template (flat-cut jig)"
+     },
+     {
+      "action": "Add interlocking tab-and-slot geometry on Interfering bracket so it stays registered without manual holding.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; reduces clamp/fixture count.",
+      "kind": "tab_and_slot",
+      "label": "Self-retaining tab and slot"
+     },
+     {
+      "action": "Add temporary pin or cleco holes so Interfering bracket is held mechanically until bonded or fastened.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; uses standard shop clecos/pins.",
+      "kind": "pin_hole",
+      "label": "Alignment / cleco pin hole"
+     }
+    ],
+    "title": "[Needs hold / fixture] Interfering bracket relies on manual hold/clamp with no fixture at op 50"
+   }
+  ],
+  "counts": {
+   "blocked_path": 3,
+   "no_access": 1,
+   "no_fixture_hold": 2,
+   "no_locator": 2,
+   "overlap": 1,
+   "total": 9
+  },
+  "schema": "opentraveler.change_request_bundle/1",
+  "source": "opentraveler"
+ },
+ "report": {
+  "assembly_id": "asm_dfa_all",
+  "counts": {
+   "blocked_path": 3,
+   "no_access": 1,
+   "no_fixture_hold": 2,
+   "no_locator": 2,
+   "overlap": 1,
+   "total": 9
+  },
+  "findings": [
+   {
+    "category": "overlap",
+    "detail": "Interfering bracket and Enclosure housing overlap by 14.74 mm after op 50",
+    "gate": "ASM-09",
+    "id": "DFA-001",
+    "line": "L005",
+    "location_mm": [
+     -92.0,
+     0.9,
+     40.3
+    ],
+    "op": 50,
+    "other_part": "SYN-BASE",
+    "part_description": "Interfering bracket",
+    "part_number": "SYN-OVR",
+    "severity": "critical",
+    "suggested_fixes": [
+     {
+      "action": "Trim or add a 15.24 mm clearance cutout between Interfering bracket and Enclosure housing.",
+      "cost_impact": "low",
+      "cost_note": "CAD geometry fix required before cutting parts.",
+      "kind": "clearance_cutout",
+      "label": "Relieve interference overlap"
+     },
+     {
+      "action": "Cut matching cross-halving notches where Interfering bracket intersects Enclosure housing.",
+      "cost_impact": "low",
+      "cost_note": "Turns interference into a positive locating joint.",
+      "kind": "notch",
+      "label": "Add interlocking notch"
+     }
+    ],
+    "title": "Interfering bracket overlaps Enclosure housing by 14.74 mm"
+   },
+   {
+    "category": "blocked_path",
+    "detail": "Captive screw M4 can't be lowered in at op 30: it hits Top lid at 38 % of the move (3.95 mm overlap); insert it before Top lid (op 20), or bring it in another way (another direction or waypoints)",
+    "gate": "ASM-10",
+    "id": "DFA-002",
+    "line": "L003",
+    "location_mm": [
+     -2.7,
+     -1.2,
+     84.0
+    ],
+    "op": 30,
+    "other_part": "SYN-LID",
+    "part_description": "Captive screw M4",
+    "part_number": "SYN-SCR",
+    "severity": "major",
+    "suggested_fixes": [
+     {
+      "action": "Install Captive screw M4 before Top lid (currently op 20) so the path stays open.",
+      "cost_impact": "none",
+      "cost_note": "No part-design cost; routing sequence change only.",
+      "kind": "resequence",
+      "label": "Re-sequence build order"
+     },
+     {
+      "action": "Replace the closed slot/window in Top lid with an open-top notch so Captive screw M4 drops in cleanly.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change on the blocking part.",
+      "kind": "notch",
+      "label": "Open window into a notch"
+     },
+     {
+      "action": "Add a chamfer or clearance cutout on Top lid along Captive screw M4's approach path.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change.",
+      "kind": "clearance_cutout",
+      "label": "Add insertion clearance relief"
+     }
+    ],
+    "title": "Captive screw M4 insertion path blocked by Top lid"
+   },
+   {
+    "category": "no_access",
+    "detail": "Op 30: no clear fastener access to Captive screw M4 (22 mm tool / 70x50 mm hand blocked by Top lid, Assembly bench)",
+    "gate": "ACCESS",
+    "id": "DFA-003",
+    "line": "L003",
+    "location_mm": [
+     0.0,
+     0.0,
+     15.0
+    ],
+    "op": 30,
+    "other_part": "SYN-LID",
+    "part_description": "Captive screw M4",
+    "part_number": "SYN-SCR",
+    "severity": "major",
+    "suggested_fixes": [
+     {
+      "action": "Complete the fastener step on Captive screw M4 before installing Top lid, Assembly bench.",
+      "cost_impact": "none",
+      "cost_note": "No part-design cost; sequence change only.",
+      "kind": "resequence",
+      "label": "Re-sequence before closing"
+     },
+     {
+      "action": "Add a driver/tool clearance hole or scallop in Top lid, Assembly bench aligned with Captive screw M4.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD cutout change on the obstructing panel.",
+      "kind": "tool_access_cutout",
+      "label": "Tool access cutout"
+     },
+     {
+      "action": "Move Captive screw M4 to an accessible flange or switch to captive hardware installed in an earlier sub-step.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update.",
+      "kind": "pin_hole",
+      "label": "Relocate fastener / captive hardware"
+     }
+    ],
+    "title": "No fastener access to Captive screw M4 (blocked by Top lid, Assembly bench)"
+   },
+   {
+    "category": "blocked_path",
+    "detail": "Longitudinal stringer can't be lowered in at op 40: it hits Closed window rib at 71 % of the move (5 mm overlap); insert it before Closed window rib (op 10), or bring it in another way (another direction or waypoints)",
+    "gate": "ASM-10",
+    "id": "DFA-004",
+    "line": "L007",
+    "location_mm": [
+     441.6,
+     -4.3,
+     90.0
+    ],
+    "op": 40,
+    "other_part": "SYN-RIBC",
+    "part_description": "Longitudinal stringer",
+    "part_number": "SYN-STR",
+    "severity": "major",
+    "suggested_fixes": [
+     {
+      "action": "Install Longitudinal stringer before Closed window rib (currently op 10) so the path stays open.",
+      "cost_impact": "none",
+      "cost_note": "No part-design cost; routing sequence change only.",
+      "kind": "resequence",
+      "label": "Re-sequence build order"
+     },
+     {
+      "action": "Replace the closed slot/window in Closed window rib with an open-top notch so Longitudinal stringer drops in cleanly.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change on the blocking part.",
+      "kind": "notch",
+      "label": "Open window into a notch"
+     },
+     {
+      "action": "Add a chamfer or clearance cutout on Closed window rib along Longitudinal stringer's approach path.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change.",
+      "kind": "clearance_cutout",
+      "label": "Add insertion clearance relief"
+     }
+    ],
+    "title": "Longitudinal stringer insertion path blocked by Closed window rib"
+   },
+   {
+    "category": "blocked_path",
+    "detail": "Interfering bracket can't be lowered in at op 50: it hits Enclosure housing at 0 % of the move (5 mm overlap); the sequence gives no approach, so it was lowered straight down: give its approach (another direction or waypoints) or insert it before Enclosure housing (op 10)",
+    "gate": "ASM-10",
+    "id": "DFA-005",
+    "line": "L005",
+    "location_mm": [
+     -95.1,
+     13.2,
+     80.0
+    ],
+    "op": 50,
+    "other_part": "SYN-BASE",
+    "part_description": "Interfering bracket",
+    "part_number": "SYN-OVR",
+    "severity": "major",
+    "suggested_fixes": [
+     {
+      "action": "Install Interfering bracket before Enclosure housing (currently op 10) so the path stays open.",
+      "cost_impact": "none",
+      "cost_note": "No part-design cost; routing sequence change only.",
+      "kind": "resequence",
+      "label": "Re-sequence build order"
+     },
+     {
+      "action": "Replace the closed slot/window in Enclosure housing with an open-top notch so Interfering bracket drops in cleanly.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change on the blocking part.",
+      "kind": "notch",
+      "label": "Open window into a notch"
+     },
+     {
+      "action": "Add a chamfer or clearance cutout on Enclosure housing along Interfering bracket's approach path.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD profile change.",
+      "kind": "clearance_cutout",
+      "label": "Add insertion clearance relief"
+     }
+    ],
+    "title": "Interfering bracket insertion path blocked by Enclosure housing"
+   },
+   {
+    "category": "no_locator",
+    "detail": "Op 50 (Bond routed panel and bracket without fixture or locator) adds Interfering bracket with no locating method; add a positive feature or cut-file reference so the builder knows exactly where it seats.",
+    "gate": "ASM-11",
+    "id": "DFA-006",
+    "line": "L005",
+    "location_mm": [
+     -90.0,
+     0.0,
+     40.0
+    ],
+    "op": 50,
+    "other_part": null,
+    "part_description": "Interfering bracket",
+    "part_number": "SYN-OVR",
+    "severity": "major",
+    "suggested_fixes": [
+     {
+      "action": "Add an engraved alignment line on the mating cut file showing where Interfering bracket seats.",
+      "cost_impact": "none",
+      "cost_note": "No added cost for routed parts (uses the existing CNC/laser cut file).",
+      "kind": "scribe_line",
+      "label": "Scribe / engrave line on cut file"
+     },
+     {
+      "action": "Add matching tab-and-slot features between Interfering bracket and its mating structure to lock X/Y position.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; self-locates without extra hardware.",
+      "kind": "tab_and_slot",
+      "label": "Tab and slot"
+     },
+     {
+      "action": "Add a locating notch on the supporting part so Interfering bracket drops to a positive stop.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update on supporting cut profile.",
+      "kind": "notch",
+      "label": "Locating notch"
+     },
+     {
+      "action": "Add two alignment pin / cleco holes (e.g. 3–4 mm) across Interfering bracket and its mating part.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; uses reusable dowel or cleco pins.",
+      "kind": "pin_hole",
+      "label": "Pin hole"
+     },
+     {
+      "action": "Cut a flat-cut placement template jig that registers Interfering bracket against an existing datum edge.",
+      "cost_impact": "medium",
+      "cost_note": "Flat-cut shop jig sheet, reusable across serials.",
+      "kind": "placement_template",
+      "label": "Placement template (flat-cut jig)"
+     }
+    ],
+    "title": "Interfering bracket has no locating feature at op 50"
+   },
+   {
+    "category": "no_locator",
+    "detail": "Op 50 (Bond routed panel and bracket without fixture or locator) adds Routed deck panel with no locating method; add a positive feature or cut-file reference so the builder knows exactly where it seats.",
+    "gate": "ASM-11",
+    "id": "DFA-007",
+    "line": "L004",
+    "location_mm": [
+     260.0,
+     0.0,
+     4.0
+    ],
+    "op": 50,
+    "other_part": null,
+    "part_description": "Routed deck panel",
+    "part_number": "SYN-PNL",
+    "severity": "major",
+    "suggested_fixes": [
+     {
+      "action": "Add an engraved alignment line on the mating cut file showing where Routed deck panel seats.",
+      "cost_impact": "none",
+      "cost_note": "No added cost for routed parts (uses the existing CNC/laser cut file).",
+      "kind": "scribe_line",
+      "label": "Scribe / engrave line on cut file"
+     },
+     {
+      "action": "Add matching tab-and-slot features between Routed deck panel and its mating structure to lock X/Y position.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; self-locates without extra hardware.",
+      "kind": "tab_and_slot",
+      "label": "Tab and slot"
+     },
+     {
+      "action": "Add a locating notch on the supporting part so Routed deck panel drops to a positive stop.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update on supporting cut profile.",
+      "kind": "notch",
+      "label": "Locating notch"
+     },
+     {
+      "action": "Add two alignment pin / cleco holes (e.g. 3–4 mm) across Routed deck panel and its mating part.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; uses reusable dowel or cleco pins.",
+      "kind": "pin_hole",
+      "label": "Pin hole"
+     },
+     {
+      "action": "Cut a flat-cut placement template jig that registers Routed deck panel against an existing datum edge.",
+      "cost_impact": "medium",
+      "cost_note": "Flat-cut shop jig sheet, reusable across serials.",
+      "kind": "placement_template",
+      "label": "Placement template (flat-cut jig)"
+     }
+    ],
+    "title": "Routed deck panel has no locating feature at op 50"
+   },
+   {
+    "category": "no_fixture_hold",
+    "detail": "Op 50 (Bond routed panel and bracket without fixture or locator): Routed deck panel — bonded without a fixture.",
+    "gate": "ASM-12",
+    "id": "DFA-008",
+    "line": "L004",
+    "location_mm": [
+     260.0,
+     0.0,
+     4.0
+    ],
+    "op": 50,
+    "other_part": null,
+    "part_description": "Routed deck panel",
+    "part_number": "SYN-PNL",
+    "severity": "major",
+    "suggested_fixes": [
+     {
+      "action": "Add a flat-cut placement template or cradle jig to support and clamp Routed deck panel during the op.",
+      "cost_impact": "medium",
+      "cost_note": "Reusable flat-cut shop fixture.",
+      "kind": "placement_template",
+      "label": "Placement template (flat-cut jig)"
+     },
+     {
+      "action": "Add interlocking tab-and-slot geometry on Routed deck panel so it stays registered without manual holding.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; reduces clamp/fixture count.",
+      "kind": "tab_and_slot",
+      "label": "Self-retaining tab and slot"
+     },
+     {
+      "action": "Add temporary pin or cleco holes so Routed deck panel is held mechanically until bonded or fastened.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; uses standard shop clecos/pins.",
+      "kind": "pin_hole",
+      "label": "Alignment / cleco pin hole"
+     }
+    ],
+    "title": "Routed deck panel needs a hold/clamp with no fixture at op 50"
+   },
+   {
+    "category": "no_fixture_hold",
+    "detail": "Op 50 (Bond routed panel and bracket without fixture or locator): Interfering bracket is marked held by hand/clamp with no active holding fixture; consider self-locating tabs, pin holes or a flat-cut jig.",
+    "gate": "ASM-08",
+    "id": "DFA-009",
+    "line": "L005",
+    "location_mm": [
+     -90.0,
+     0.0,
+     40.0
+    ],
+    "op": 50,
+    "other_part": null,
+    "part_description": "Interfering bracket",
+    "part_number": "SYN-OVR",
+    "severity": "minor",
+    "suggested_fixes": [
+     {
+      "action": "Add a flat-cut placement template or cradle jig to support and clamp Interfering bracket during the op.",
+      "cost_impact": "medium",
+      "cost_note": "Reusable flat-cut shop fixture.",
+      "kind": "placement_template",
+      "label": "Placement template (flat-cut jig)"
+     },
+     {
+      "action": "Add interlocking tab-and-slot geometry on Interfering bracket so it stays registered without manual holding.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; reduces clamp/fixture count.",
+      "kind": "tab_and_slot",
+      "label": "Self-retaining tab and slot"
+     },
+     {
+      "action": "Add temporary pin or cleco holes so Interfering bracket is held mechanically until bonded or fastened.",
+      "cost_impact": "low",
+      "cost_note": "Low CAD update; uses standard shop clecos/pins.",
+      "kind": "pin_hole",
+      "label": "Alignment / cleco pin hole"
+     }
+    ],
+    "title": "Interfering bracket relies on manual hold/clamp with no fixture at op 50"
+   }
+  ],
+  "process_pack": "flat_cut_composite",
+  "revision": "A",
+  "root": "SYN-DFA-ROOT",
+  "schema_version": "opentraveler.dfa/1"
+ }
+}
