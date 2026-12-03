@@ -33,7 +33,7 @@
 .q-reason { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .q-reason label { font-size: 12px; font-weight: 600; color: var(--text-2); }
 .q-reason input { flex: 1 1 260px; min-width: 0; height: 30px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--panel); color: var(--text); }
-.q-reason input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 0; border-color: var(--accent); }
+.q-reason input:focus { outline: 2px solid var(--focus); outline-offset: 0; border-color: var(--accent); }
 
 .q-lines { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
 .q-all { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 600; cursor: pointer; }
@@ -71,15 +71,6 @@
   .q-keys { display: none; }
 }
 
-/* sample mode: start over */
-.appbar .reset-sample {
-  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; margin-left: 6px;
-  font: inherit; font-size: 11px; color: #c4ccd4; background: transparent; cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 4px;
-}
-.appbar .reset-sample:hover { color: var(--appbar-text); border-color: rgba(255, 255, 255, 0.4); background: rgba(255, 255, 255, 0.06); }
-.appbar .reset-sample.armed { color: #ffd9a8; border-color: #e0a050; background: rgba(224, 160, 80, 0.14); }
-@media (max-width: 760px) { .appbar .reset-sample:not(.armed) { font-size: 0; gap: 0; padding: 0 6px; } }
 
 /* Shop > Review rules */
 .rr-empty { padding: 14px 16px; font-size: 13px; }

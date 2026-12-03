@@ -49,6 +49,8 @@ own license file for the exact terms of the version you install.
 | three.js | MIT |
 | Vite, @vitejs/plugin-react (build only) | MIT |
 | TypeScript (build only) | Apache-2.0 |
+| @playwright/test (tests only) | Apache-2.0 |
+| @axe-core/playwright, axe-core (tests only: the contrast audit, `npm run a11y`; not distributed) | MPL-2.0 |
 
 ## Site (`site/`)
 

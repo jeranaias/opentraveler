@@ -45,7 +45,7 @@ table.grid.rl { table-layout: auto; min-width: 1080px; }
 .ops-card h2 { margin: 0; font-size: 14px; font-weight: 650; }
 .ops-card h3 { margin: 14px 0 6px; font-size: 12px; font-weight: 650; color: var(--text-2); }
 .ops-card .warn-box { margin: 12px 0 0; }
-.ops-card.disabled { opacity: 0.6; background: var(--panel-2); }
+.ops-card.disabled { background: var(--panel-2); color: var(--text-2); }
 .ops-card.disabled p { margin: 0; }
 .ops-actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .ops-env { font-size: 11.5px; }
@@ -79,4 +79,3 @@ table.grid.compact { table-layout: auto; }
 }
 
 /* header Name field (local mode): a name the API would refuse */
-.appbar .who.bad input { border-color: var(--err); box-shadow: 0 0 0 2px color-mix(in srgb, var(--err) 35%, transparent); }

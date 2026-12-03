@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { api } from "../api";
+import { MOCK, api } from "../api";
 import type { Vec3 } from "../types";
 import { ViewCube, type View } from "./ViewCube";
 import { cssVar as css, reducedMotion } from "./theme";
@@ -38,6 +38,8 @@ interface Ctx {
   floor: THREE.Group;
   grid: THREE.ShaderMaterial | null;
   key: THREE.DirectionalLight;
+  /** the theme's lighting (tokens --light-*), re-read when the theme changes */
+  light: () => void;
   arrow: THREE.Group;
   measure: THREE.Group;
   section: THREE.Plane;
@@ -256,7 +258,6 @@ export function Viewer(props: {
 
     const scene = new THREE.Scene();
     scene.environment = env;
-    scene.environmentIntensity = 0.9;
     const key = new THREE.DirectionalLight("#ffffff", 1.5);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -265,7 +266,9 @@ export function Viewer(props: {
     key.shadow.radius = 6;
     const rim = new THREE.DirectionalLight("#cfe0ff", 0.55);
     rim.position.set(-1, 0.6, -1.2);
-    scene.add(key, key.target, rim, new THREE.HemisphereLight("#ffffff", "#7c8896", 0.35));
+    const hemi = new THREE.HemisphereLight("#ffffff", "#7c8896", 0.35);
+    const ambient = new THREE.AmbientLight("#ffffff", 0);
+    scene.add(key, key.target, rim, hemi, ambient);
 
     const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 10000);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -280,10 +283,25 @@ export function Viewer(props: {
     const c: Ctx = {
       renderer, scene, camera, controls, holder, faces: new Map(), mats: new Map(),
       edges: new THREE.LineBasicMaterial({ color: css("--edge", "#2a323c"), transparent: true, opacity: 0.62 }),
-      modelQuat: new THREE.Quaternion(), floor, grid: null, key,
+      modelQuat: new THREE.Quaternion(), floor, grid: null, key, light: () => undefined,
       arrow, measure, section: new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0), sectionOn: false, anims: new Set(), needs: true, hold: false, raf: 0,
     };
     ctx.current = c;
+    // lighting and surface from theme tokens: the dark theme lights the part more evenly and
+    // less metallic, so its darkest face still stands off the dark viewport (WCAG 1.4.11, 3:1)
+    c.light = () => {
+      const n = (name: string, fb: number) => { const v = Number(css(name, String(fb))); return Number.isFinite(v) ? v : fb; };
+      key.intensity = n("--light-key", 1.5);
+      rim.intensity = n("--light-rim", 0.55);
+      hemi.intensity = n("--light-hemi", 0.35);
+      hemi.groundColor.set(css("--light-ground", "#7c8896"));
+      ambient.intensity = n("--light-ambient", 0);
+      scene.environmentIntensity = n("--light-env", 0.9);
+      for (const fm of c.mats.values()) { fm.mat.metalness = n("--model-metalness", 0.5); fm.mat.roughness = n("--model-roughness", 0.36); }
+      c.edges.opacity = n("--edge-opacity", 0.62);
+      c.needs = true;
+    };
+    c.light();
     controls.addEventListener("change", () => { c.needs = true; });
     controls.addEventListener("start", () => { c.anims.forEach((a) => (a as { cam?: boolean }).cam && c.anims.delete(a)); });
 
@@ -355,8 +373,21 @@ export function Viewer(props: {
     dom.addEventListener("pointerleave", onLeave);
 
     stageReady.current!.ok(c);
+    // sample-data builds only: the contrast audit (a11y/) draws the stage with the floor or the
+    // model hidden, to read the part's own pixels against the background
+    const w = window as unknown as { __otStage?: (show: { floor: boolean; model: boolean; edges?: boolean }) => Promise<void> };
+    if (MOCK) {
+      w.__otStage = (show) => new Promise((done) => {
+        floor.visible = show.floor;
+        holder.visible = show.model;
+        c.edges.visible = show.edges ?? true;
+        c.needs = true;
+        requestAnimationFrame(() => requestAnimationFrame(() => done()));
+      });
+    }
 
     return () => {
+      if (MOCK) delete w.__otStage;
       cancelAnimationFrame(c.raf);
       cancelAnimationFrame(moveRaf);
       ro.disconnect();
@@ -502,6 +533,7 @@ export function Viewer(props: {
         c.mats.set(mesh, { mat, face: f, from: base.clone(), to: base.clone(), fromO: 1, toO: 1, fromE: 0, toE: 0 });
         if (f != null) c.faces.set(f, [...(c.faces.get(f) ?? []), mesh]);
       }
+      c.light(); // the theme's surface on the new materials
       c.holder.clear();
       for (const o of old) o.traverse((x) => {
         const m = x as THREE.Mesh;
@@ -589,6 +621,7 @@ export function Viewer(props: {
       const c = ctx.current;
       if (!c || !c.faces.size) return;
       c.edges.color.set(css("--edge", "#2a323c"));
+      c.light();
       layoutStage(partBox());
       setThemeTick((n) => n + 1);
     };
