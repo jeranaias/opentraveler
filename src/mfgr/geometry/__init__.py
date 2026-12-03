@@ -43,7 +43,7 @@ from mfgr.model import PartGeometry
 
 log = logging.getLogger(__name__)
 
-__all__ = ["GeometryError", "analyze", "load_shape", "face_list"]
+__all__ = ["GeometryError", "analyze", "load_shape", "face_list", "prepare", "scaled_timeout"]
 
 DEFAULT_TIMEOUT_S = 120.0
 DEFAULT_MAX_BYTES = 200 * 1024 * 1024
@@ -68,6 +68,34 @@ def _check_file(step_path: str, max_bytes: int) -> None:
         raise GeometryError("not a STEP Part 21 file (missing ISO-10303-21 header)")
 
 
+#: models with more faces than this get a longer analysis timeout (faceted / mesh-derived solids)
+TIMEOUT_FREE_FACES = 2000
+TIMEOUT_S_PER_FACE = 0.02
+MAX_TIMEOUT_S = 900.0
+
+
+def face_estimate(step_path: str) -> int:
+    """Faces in a STEP file, counted from its text (no geometry kernel): ADVANCED_FACE and
+    FACE_SURFACE entities. 0 when the file cannot be read."""
+    n = 0
+    try:
+        with open(step_path, "rb") as fh:
+            for line in fh:
+                if b"FACE" in line:
+                    n += line.count(b"ADVANCED_FACE") + line.count(b"FACE_SURFACE")
+    except OSError as exc:
+        log.warning("face count of %s not read (%s)", step_path, exc)
+    return n
+
+
+def scaled_timeout(step_path: str, base: float) -> float:
+    """The analysis timeout for this file: ``base``, plus TIMEOUT_S_PER_FACE for each face
+    over TIMEOUT_FREE_FACES (a sewn triangle mesh of 15,000 faces needs minutes, not 120 s),
+    at most MAX_TIMEOUT_S."""
+    extra = max(0, face_estimate(step_path) - TIMEOUT_FREE_FACES) * TIMEOUT_S_PER_FACE
+    return min(base + extra, max(base, MAX_TIMEOUT_S))
+
+
 def _limits(mem_mb: int):
     def apply() -> None:  # POSIX only
         try:
@@ -90,6 +118,8 @@ def analyze(
     isolate: bool = True,
 ) -> PartGeometry:
     timeout = float(timeout_s or os.environ.get("MFGR_GEOMETRY_TIMEOUT_S", DEFAULT_TIMEOUT_S))
+    if not timeout_s:
+        timeout = scaled_timeout(step_path, timeout)
     max_bytes = int(os.environ.get("MFGR_GEOMETRY_MAX_BYTES", DEFAULT_MAX_BYTES))
     mem_mb = int(os.environ.get("MFGR_GEOMETRY_MEM_MB", DEFAULT_MEM_MB))
     step_path = os.path.abspath(step_path)
@@ -145,6 +175,50 @@ def analyze(
             log.debug("analysis result %s already removed", result_path)
         except OSError as exc:
             log.warning("analysis result %s not removed (%s)", result_path, exc)
+
+
+def prepare(step_path: str, out_dir: str, mode: str, thickness: float | None = None,
+            timeout_s: float | None = None) -> str:
+    """Prepare a model for a process family in the sandbox (mfgr.geometry._prep): ``fuse``
+    a stack of bodies into one panel, or ``thicken`` a surface shell into a solid of
+    ``thickness`` mm. Returns the prepared STEP path in ``out_dir``."""
+    step_path = os.path.abspath(step_path)
+    _check_file(step_path, int(os.environ.get("MFGR_GEOMETRY_MAX_BYTES", DEFAULT_MAX_BYTES)))
+    os.makedirs(out_dir, exist_ok=True)
+    out_step = os.path.join(os.path.abspath(out_dir), f"prepared_{mode}.step")
+    fd, result_path = tempfile.mkstemp(prefix=".prep-", suffix=".json", dir=out_dir)
+    os.close(fd)
+    src_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    env = dict(os.environ)
+    env["PYTHONPATH"] = src_root + os.pathsep + env.get("PYTHONPATH", "")
+    timeout = float(timeout_s or scaled_timeout(step_path, float(os.environ.get("MFGR_GEOMETRY_TIMEOUT_S",
+                                                                                   DEFAULT_TIMEOUT_S))))
+    args = [sys.executable, "-m", "mfgr.geometry._prep", mode, step_path, out_step, result_path]
+    if thickness is not None:
+        args.append(repr(float(thickness)))
+    try:
+        try:
+            proc = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout, env=env)
+        except subprocess.TimeoutExpired:
+            raise GeometryError(f"model preparation ({mode}) timed out after {timeout:.0f} s") from None
+        try:
+            with open(result_path, encoding="utf-8") as fh:
+                text = fh.read()
+            payload = json.loads(text) if text.strip() else None
+        except (OSError, ValueError):
+            payload = None
+        if payload is None:
+            tail = (proc.stderr or b"").decode(errors="replace").strip().splitlines()[-3:]
+            raise GeometryError(f"model preparation ({mode}) crashed (exit code {proc.returncode})"
+                                + (f": {' | '.join(tail)}" if tail else ""))
+        if not payload.get("ok"):
+            raise GeometryError(f"model preparation ({mode}) failed: {payload.get('error', 'unknown error')}")
+        return out_step
+    finally:
+        try:
+            os.remove(result_path)
+        except OSError as exc:
+            log.debug("prep result %s not removed (%s)", result_path, exc)
 
 
 def load_shape(step_path: str):

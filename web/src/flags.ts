@@ -58,6 +58,24 @@ export const ANSWER_FIELDS: { value: AnswerField; label: string }[] = [
   { value: "revision", label: "Revision" },
 ];
 
+/** A question only a shop change answers (a work center to add): it gets the Shop link, not a text box. */
+export function isShopQuestion(q: string): boolean {
+  return /^no (outside-processing )?work center for/i.test(q.trim());
+}
+
+/** The answer box's hint for a question: what to type, in the words the question uses. */
+export function answerPlaceholder(q: string, field: AnswerField, family?: string | null): string {
+  const s = q.toLowerCase();
+  if (field === "quantity") return "Lot size, pcs";
+  if (field === "finish") return /routes no|not specified/.test(s) ? "Finish, or 'none'" : "Finish as routed, e.g. clear anodize";
+  if (field === "revision") return "Revision letter";
+  if (field === "description") return "Part description";
+  if (family && family !== "machined") return "Material as the shop names it (sheet, laminate or print material)";
+  const m = s.match(/choose (?:the material|one of) \(?([^).]+)/);
+  if (m) { const first = m[1].split(",")[0].trim(); if (first) return `Material, e.g. ${first.toUpperCase()}`; }
+  return "Material as the shop names it";
+}
+
 /** Best guess of which part field answers a routing question. */
 export function questionField(q: string): AnswerField {
   const s = q.toLowerCase();

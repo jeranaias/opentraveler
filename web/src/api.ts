@@ -178,6 +178,9 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
       run_min: x.routing.operations.reduce((a, o) => a + o.run_min_per_part, 0),
       machine_min: x.routing.operations.reduce((a, o) => a + o.machine_min_per_part, 0),
       thumb: ((x as unknown as Record<string, unknown>).thumb as DraftSummary["thumb"]) ?? null,
+      project: x.part.project ?? null,
+      make_buy: x.part.make_buy ?? null,
+      family: x.routing.family ?? null,
     };
   }
   const part = (x.part ?? {}) as Record<string, unknown>;
@@ -195,6 +198,9 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
     drawing_checks_failed: num(x.drawing_checks_failed),
     updated_at: (x.updated_at ?? x.updated ?? x.created_at ?? null) as string | null,
     pending: null,
+    project: (x.project ?? part.project ?? null) as string | null,
+    make_buy: (x.make_buy ?? part.make_buy ?? null) as DraftSummary["make_buy"],
+    family: (x.family ?? null) as string | null,
   };
 }
 
@@ -225,9 +231,13 @@ const http: Api = {
     const pending = Array.isArray(body) ? [] : ((body as { pending?: Record<string, unknown>[] })?.pending ?? []);
     return [
       ...pending.map((p): DraftSummary => ({
-        id: String(p.id), part_number: String(p.filename ?? p.id), revision: "", description: "",
+        // the part number and description it was submitted with; the file name when the server is older
+        id: String(p.id), part_number: String(p.part_number || p.filename || p.id), revision: "",
+        description: String(p.description ?? ""),
         status: "drafted", flags: null, questions: null, updated_at: (p.created_at as string) ?? null,
-        pending: { state: String(p.state), error: (p.error as string | null) ?? null },
+        pending: { state: String(p.state), error: (p.error as string | null) ?? null,
+                   filename: (p.filename as string | null) ?? null },
+        project: (p.project as string | null) ?? null, make_buy: (p.make_buy as DraftSummary["make_buy"]) ?? null,
       })),
       ...(rows as Record<string, unknown>[]).map(summarize),
     ];

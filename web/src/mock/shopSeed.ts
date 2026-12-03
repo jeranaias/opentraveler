@@ -1800,7 +1800,12 @@ export const SHOP_SEED: ShopConfig = {
    "diameter_mm": 12.0,
    "carbon_item": null
   }
- ]
+ ],
+ "work_center_kinds": [],
+ "process_families": [],
+ "receiving_checks": null,
+ "receiving_mass_tol_pct": 5.0,
+ "title_block": null
 };
 
 export const SHOP_META: ShopMeta = {
@@ -1818,7 +1823,38 @@ export const SHOP_META: ShopMeta = {
   "cmm",
   "pack",
   "outside",
-  "press"
+  "press",
+  "router",
+  "edge_seal",
+  "pot",
+  "layup",
+  "cure",
+  "trim",
+  "print_fdm",
+  "wind",
+  "bench"
+ ],
+ "families": [
+  {
+   "id": "machined",
+   "name": "Machined / fabricated (milled, turned, sheet metal, weldment)"
+  },
+  {
+   "id": "routed_panel",
+   "name": "Routed panel (cut from a qualified sheet)"
+  },
+  {
+   "id": "printed",
+   "name": "3D printed (FDM)"
+  },
+  {
+   "id": "moulded_shell",
+   "name": "Moulded shell (laminated in a mould)"
+  },
+  {
+   "id": "wound_tube",
+   "name": "Filament-wound tube"
+  }
  ],
  "stock_forms": [
   "plate",

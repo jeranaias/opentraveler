@@ -99,7 +99,9 @@ def fix_for(text: str, shop: ShopConfig | None, wc_id: str | None = None) -> dic
         return fix("work_centers", "add", f"Add an outside work center for {what}", prefill=pre)
     m = re.search(r"No work center for ([^:]+):", t)
     if m:
-        return fix("work_centers", "add", f"Add a work center for {m.group(1).strip()}", prefill={})
+        k = re.search(r"of kind '([a-z0-9_]+)'", t)
+        pre = {"kind": k.group(1)} if k else {}
+        return fix("work_centers", "add", f"Add a work center for {m.group(1).strip()}", prefill=pre)
     if re.search(r"cannot be laser cut here|over the laser limit", t):
         w = _by_kind(shop, "laser")
         return fix("work_centers", "edit", f"Check the laser limits of {w.id if w else 'the laser'}",

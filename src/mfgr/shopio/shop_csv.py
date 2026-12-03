@@ -111,8 +111,10 @@ def parse_work_centers(src) -> tuple[list[WorkCenter], list[str]]:
             problems.append(f"line {i}: missing {', '.join(missing)}")
             continue
         kind = row["kind"].lower()
-        if kind not in KINDS:
-            problems.append(f"line {i}: kind {row['kind']!r} is not one of {', '.join(KINDS)}")
+        from mfgr.families import BUILTIN_KINDS
+
+        if kind not in KINDS and kind not in BUILTIN_KINDS:
+            problems.append(f"line {i}: kind {row['kind']!r} is not one of {', '.join([*KINDS, *BUILTIN_KINDS])}")
         if row["id"] in seen:
             problems.append(f"line {i}: duplicate work center id {row['id']!r}")
         seen.add(row["id"])
@@ -133,7 +135,7 @@ def parse_work_centers(src) -> tuple[list[WorkCenter], list[str]]:
         if kind in ("mill_3ax", "mill_5ax", "lathe") and "spindle_kw" not in phys:
             problems.append(f"line {i}: {row['id']} is a cutting machine; give spindle_kw "
                             "(the time model limits roughing by spindle power)")
-        if kind not in KINDS or env is None or None in (lab, mach, setup):
+        if (kind not in KINDS and kind not in BUILTIN_KINDS) or env is None or None in (lab, mach, setup):
             continue
         wcs.append(WorkCenter(id=row["id"], name=row["name"], process_id=row["process_id"],
                               process_name=row.get("process_name") or row["process_id"], kind=kind,  # type: ignore[arg-type]

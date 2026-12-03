@@ -18,6 +18,15 @@ import { missingOperations, reviewSummary } from "../decide";
 import { decisionCards } from "../resolve";
 import { DecideTab, type DecideActions, type DrawingChoice } from "./DecideTab";
 
+const FAMILY_LABEL: Record<string, string> = {
+  routed_panel: "Routed panel", printed: "Printed", moulded_shell: "Moulded shell", wound_tube: "Wound tube",
+};
+/** The chip for a non-machined process family (null for machined parts). */
+export function familyLabel(f?: string | null): string | null {
+  if (!f || f === "machined" || f === "buy") return null;
+  return FAMILY_LABEL[f] ?? f.replace(/_/g, " ");
+}
+
 type Tab = "decide" | "routing" | "inspection" | "drawing" | "questions" | "history";
 const TABS: { id: Tab; label: string }[] = [
   { id: "decide", label: "To decide" },
@@ -423,6 +432,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   if (!draft || !flags) return <ReviewSkeleton />;
 
   const p = draft.part;
+  const bought = p.make_buy === "buy" || draft.routing.family === "buy";
   const flaggedReal = flags.ops + flags.chars + flags.drawing;
   const approver = !props.me || props.me.roles.includes("approver");
   const independent = independenceBlock(draft, props.me && props.me.mode !== "local" ? props.me.user : props.reviewer);
@@ -531,7 +541,9 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 2L4 7l5 5" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" /></svg>
         </a>
         <div className="title">
-          <span className="pn"><span className="num">{p.part_number}</span><span className="rev-chip">rev {p.revision}</span><StatusChip s={draft.status} /></span>
+          <span className="pn"><span className="num">{p.part_number}</span><span className="rev-chip">rev {p.revision}</span><StatusChip s={draft.status} />
+            {bought && <span className="rev-chip bought-chip" title="Bought item: receiving inspection only, no routing or drawing is drafted">Bought</span>}
+            {!bought && familyLabel(draft.routing.family) && <span className="rev-chip" title="Process family the part was routed as">{familyLabel(draft.routing.family)}</span>}</span>
           <span className="sub" title={p.description}>{p.description}{p.material ? ` · ${p.material}` : ""}{p.quantity ? ` · lot ${p.quantity}` : ""}</span>
         </div>
         {draft.approved_by && <span className="muted approved-by">Approved by {draft.approved_by} · {fmtTime(draft.approved_at)}{draft.release_without_drawing ? " · without drawing" : ""}</span>}
@@ -634,7 +646,8 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         </div>
         <div className="right">
           <div className="tabs" role="tablist">
-            {TABS.map((t, i) => {
+            {TABS.filter((t) => !(bought && t.id === "drawing"))
+              .map((t) => (bought && t.id === "inspection" ? { ...t, label: "Receiving inspection" } : t)).map((t, i) => {
               const c = tabCount(t.id);
               return (
                 <button key={t.id} role="tab" aria-selected={tab === t.id} className={`tab${tab === t.id ? " active" : ""}`}
@@ -652,7 +665,10 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           )}
           {tab === "routing" && <RoutingTab {...tabProps} onPatch={async (s, p) => { await patchOp(s, p); }} onHoverFeature={setHoverFeature} />}
           {tab === "inspection" && <InspectionTab {...tabProps} onPatch={async (c, p) => { await patchChar(c, p); }} filter={charFilter} onFilter={setCharFilter} />}
-          {tab === "drawing" && (
+          {tab === "drawing" && bought && (
+            <div className="tabbody"><div className="muted">Bought item: no drawing is drafted. The receiving inspection is on the Receiving inspection tab.</div></div>
+          )}
+          {tab === "drawing" && !bought && (
             <DrawingTab draft={draft} selectedCharId={sel?.kind === "char" ? sel.id : null}
               hoverCharIds={hoverChars}
               onHoverChar={(cid) => setHovered(cid ? `char:${cid}` : null)}

@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import contextvars
+
 from .fmt import GENERAL_TOL_NAME
 from .sheet import BORDER, TEXT, Circle, Line, Poly, Rect, Sheet, Text, text_width
 
 TB_W = 180.0
 TB_H = 56.0
 MARGIN = 10.0
+EXTRA_ROW_H = 8.0
+#: extra title-block fields from the shop config [(label, value)] for the sheet being drawn
+#: (owner / IP holder, mass, variant, project): one more row on top of the block, up to 4 fields
+TITLE_EXTRA: contextvars.ContextVar[list] = contextvars.ContextVar("TITLE_EXTRA", default=[])
+
+
+def tb_height() -> float:
+    return TB_H + (EXTRA_ROW_H if TITLE_EXTRA.get() else 0.0)
 
 
 def frame_rect(sheet: Sheet) -> Rect:
@@ -16,7 +26,7 @@ def frame_rect(sheet: Sheet) -> Rect:
 
 def title_rect(sheet: Sheet) -> Rect:
     f = frame_rect(sheet)
-    return (f[2] - TB_W, f[1], f[2], f[1] + TB_H)
+    return (f[2] - TB_W, f[1], f[2], f[1] + tb_height())
 
 
 def _fit(s: str, size: float, maxw: float, bold: bool = False) -> float:
@@ -71,6 +81,14 @@ def draw_title_block(sheet: Sheet, *, part_number: str, revision: str, descripti
                            owner=own, kind="title"))
 
     box(x0, y0, x1, y1)
+    extra = list(TITLE_EXTRA.get())[:4]
+    if extra:
+        # the shop's extra fields: one row on top, the standard block below it unchanged
+        ytop = y1
+        y1 = y1 - EXTRA_ROW_H
+        w = TB_W / len(extra)
+        for i, (label, value) in enumerate(extra):
+            field(x0 + i * w, y1, x0 + (i + 1) * w, ytop, str(label).upper(), str(value), vsize=3.0)
     rows = [y0, y0 + 8, y0 + 16, y0 + 24, y0 + 34, y0 + 46, y1]
     # top: description (title)
     field(x0, rows[5], x1, rows[6], "TITLE", description.upper() or part_number, vsize=5.0, bold=True)

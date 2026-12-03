@@ -335,6 +335,8 @@ def rule_cmp04_decimals(ctx: Ctx) -> list[Violation]:
         u = t.s.upper()
         if t.region == "notes" and ("UNLESS" in u or "LINEAR" in u or "±" in u):
             continue  # the general tolerance block
+        if t.region == "notes" and re.search(r"\bMASS\b.*\bKG\b", u):
+            continue  # a mass in kg to the gram (1.250 KG) is a weight, not a coordinate
         if any(w in u for w in GDT_WORDS):
             continue  # a geometric tolerance value (0.003) is a zone, not a coordinate; TOL-08 covers the form
         if t.region == "sheet" and _boxed(t, ctx.sheet.segs):
@@ -1407,7 +1409,10 @@ def rule_tbn03_notes(ctx: Ctx) -> list[Violation]:
     out = []
     if not re.search(r"MILLIMET|\bINCH|DIMENSIONS (ARE )?IN\b|\bUNITS\b", allt):
         out.append(Violation("TBN-03", Severity.major, "units are not stated"))
-    if not re.search(r"BREAK.*EDGE|EDGE.*BREAK|DEBURR|BURRS?\b|SHARP EDGES", notes):
+    # the edge condition a composite or printed part states instead (a cut sandwich edge is
+    # sealed, a laminate edge trimmed, a print's supports removed): no burr to break there
+    if not re.search(r"BREAK.*EDGE|EDGE.*BREAK|DEBURR|BURRS?\b|SHARP EDGES|SEAL ALL CUT EDGES|TRIM EDGES CLEAN|"
+                     r"REMOVE ALL SUPPORT MATERIAL", notes):
         out.append(Violation("TBN-03", Severity.major, "no edge-break / deburr note"))
     meta = ctx.meta or {}
     mat = (meta.get("material") or "") + " " + (meta.get("finish") or "")
