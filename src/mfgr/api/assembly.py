@@ -128,6 +128,9 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         # item meshes as immutable content-addressed assets (fetched once, cached for good)
         sc["blobs"] = svc.blob_urls(d)
         sc["support"] = support_mod.scene_support(d)
+        from mfgr.assembly import collide
+
+        sc["steps"] = collide.scene_steps(d)
         return sc
 
     @r.get("/assemblies/{asm_id}/mesh/{pn}")

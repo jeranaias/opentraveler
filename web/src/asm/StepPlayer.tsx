@@ -12,13 +12,34 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { cssVar, isDark, reducedMotion } from "../components/theme";
 import { parseGlb } from "../three/glbClient";
 import { asmApi } from "./api";
-import { limitLabel, opParts, stepView } from "./logic";
+import { DEFAULT_DIR, limitLabel, opParts, stepCamera, stepView } from "./logic";
 import type { AssemblyView, Scene } from "./types";
 
 const NEW = ["#2f6fd6", "#e07b22", "#2e9e66", "#9b51c0", "#d63f59", "#1a9bb3"];
 const AMBER = "#f0b232";
 const FIXTURE = "#6b8cc0";
 const FLY_MS = 900;
+
+/** World-frame waypoints -> product frame (the work group is turned by R: world = R * product). */
+function toProduct(r: number[], p: number[]): THREE.Vector3 {
+  return new THREE.Vector3(r[0] * p[0] + r[3] * p[1] + r[6] * p[2], r[1] * p[0] + r[4] * p[1] + r[7] * p[2],
+    r[2] * p[0] + r[5] * p[1] + r[8] * p[2]);
+}
+
+/** The point at share k (0..1) of the move along a polyline. */
+function along(pts: THREE.Vector3[], k: number): THREE.Vector3 {
+  if (pts.length === 1) return pts[0].clone();
+  const seg = pts.slice(1).map((p, i) => p.distanceTo(pts[i]));
+  const total = seg.reduce((a, b) => a + b, 0) || 1;
+  let left = k * total;
+  for (let i = 0; i < seg.length; i++) {
+    if (left <= seg[i] || i === seg.length - 1) return pts[i].clone().lerp(pts[i + 1], seg[i] ? Math.min(1, left / seg[i]) : 1);
+    left -= seg[i];
+  }
+  return pts[pts.length - 1].clone();
+}
+
+/** The camera side for a step: the one it gives, else the side most parts come in from, else the default. */
 
 interface Props {
   view: AssemblyView;
@@ -178,6 +199,7 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
   const lastOwner = useRef<string | null>(null);
   const lastOrient = useRef<string | null>(null);
   const lastBox = useRef<THREE.Box3 | null>(null);
+  const lastDir = useRef<string>("");
   useEffect(() => {
     const c = ctx.current;
     if (!c || !sv || !loaded) return;
@@ -191,17 +213,51 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
     const lineColour = new Map<string, string>();
     const reduce = reducedMotion();
     const t0 = performance.now();
+    const st = scene.steps?.[String(sv.seq)];
+    const r = sv.rotation;
+    const errCol = cssVar("--err", dark ? "#f08a80" : "#b4362c");
+    const red = new THREE.MeshStandardMaterial({ color: errCol, roughness: 0.5, emissive: errCol, emissiveIntensity: 0.25 });
+    const locCol = cssVar("--accent", dark ? "#5ea2ff" : "#2f6fd6");
+    // collision on: parts that overlap, and what a blocked part hits, are red; a blocked part stops where it hits
+    const redKeys = new Set<string>();
+    const stopAt = new Map<string, number>();
+    for (const c of st?.clashes ?? []) {
+      if (c.allowed) continue;
+      redKeys.add(c.b);
+      if (c.kind === "path") stopAt.set(c.a, c.fraction ?? 0);
+      else redKeys.add(c.a);
+    }
+    const curOp = view.operations.find((o) => o.seq === sv.seq);
+    const consumedNow = new Set((curOp?.consumes ?? []).map((x) => x.line));
+    // the parts go in one move at a time, in the op's order (the order the insertion check swept them);
+    // lines that move with another go in with it
+    const moves: string[] = [];
+    for (const cn of curOp?.consumes ?? []) {
+      const lead = curOp?.move_with?.[cn.line] ?? cn.line;
+      if (!moves.includes(lead)) moves.push(lead);
+    }
+    const moveOf = (key: string) => Math.max(0, moves.indexOf(curOp?.move_with?.[key] ?? key));
+    const locBy = new Set<string>(Object.values(st?.locate ?? {}).flatMap((l) => l.by));
     for (const inst of scene.instances) {
       const state = sv.pieces.get(inst.id);
       if (!state) continue;
       const geo = c.geoms.get(inst.item);
       if (!geo) continue;
       let mat: THREE.Material = state === "worked" ? amber : grey;
+      const segs = inst.id.split("/");
+      const pathKey = segs.find((x) => st?.paths[x]);
+      // one colour (and one move) per consumed line: a sub-assembly goes in as a whole
+      const colKey = segs.find((x) => consumedNow.has(x)) ?? inst.line;
       if (state === "new") {
-        const col = lineColour.get(inst.line) ?? NEW[lineColour.size % NEW.length];
-        lineColour.set(inst.line, col);
+        const col = lineColour.get(colKey) ?? NEW[lineColour.size % NEW.length];
+        lineColour.set(colKey, col);
         mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.05 });
+      } else if (segs.some((x) => locBy.has(x))) {
+        // carries the locating feature of a part going in now
+        mat = new THREE.MeshStandardMaterial({ color: dark ? "#8b95a3" : "#c9ced6", roughness: 0.6, emissive: locCol, emissiveIntensity: 0.35 });
       }
+      const blocked = pathKey != null && stopAt.has(pathKey);
+      if (redKeys.has(inst.id) || blocked) mat = red;
       const g = new THREE.Group();
       g.add(new THREE.Mesh(geo, mat));
       g.add(new THREE.LineSegments(c.edges.get(inst.item)!, edgeMat));
@@ -209,18 +265,32 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
       const M = matrix(inst.matrix);
       g.matrix.copy(M);
       c.holder.add(g);
-      if (state === "new" && !reduce) {
-        const off = new THREE.Vector3(...(inst.approach as [number, number, number]));
-        const delay = (lineColour.size - 1) * 120;
+      if (state === "new") {
+        // along its real path from staging (or the plain approach offset when there is none); a blocked
+        // part stops where it would hit and stays there, red: the player never shows it passing through
+        const pts = pathKey ? st!.paths[pathKey].map((p) => toProduct(r, p))
+          : [new THREE.Vector3(...(inst.approach as [number, number, number])), new THREE.Vector3()];
+        const end = blocked ? stopAt.get(pathKey!)! : 1;
+        const delay = moveOf(colKey) * (FLY_MS * 1.4 + 150);
         const set = (k: number) => {
-          const e = 1 - Math.pow(1 - k, 3);
+          const e = 1 - Math.pow(1 - k, 2);
+          const o = along(pts, e * end);
           g.matrix.copy(M);
-          g.matrix.elements[12] += off.x * (1 - e);
-          g.matrix.elements[13] += off.y * (1 - e);
-          g.matrix.elements[14] += off.z * (1 - e);
+          g.matrix.elements[12] += o.x;
+          g.matrix.elements[13] += o.y;
+          g.matrix.elements[14] += o.z;
         };
-        set(0);
-        c.anims.add((t) => { const k = Math.min(1, Math.max(0, (t - t0 - delay) / FLY_MS)); set(k); return k < 1; });
+        set(reduce ? 1 : 0);
+        if (!reduce) {
+          // not on the bench until its turn: nothing hovers in the way of the moves before it
+          g.visible = delay === 0;
+          c.anims.add((t) => {
+            const k = Math.min(1, Math.max(0, (t - t0 - delay) / (FLY_MS * 1.4)));
+            g.visible = t - t0 >= delay;
+            set(k);
+            return k < 1;
+          });
+        }
       }
     }
     // the fixtures and build surfaces active at the step
@@ -235,9 +305,10 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
       if (!geo) continue;
       const M = fx?.matrix ? matrix(fx.matrix) : new THREE.Matrix4();
       const surface = !!fx?.surface;
-      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial(surface
-        ? { color: dark ? "#3a4656" : "#b9c3d0", roughness: 0.9, transparent: true, opacity: 0.85 }
-        : { color: FIXTURE, transparent: true, opacity: 0.3, depthWrite: false }));
+      const hit = redKeys.has(`fx:${f}`), loc = locBy.has(`fx:${f}`);
+      const m = new THREE.Mesh(geo, hit ? red : new THREE.MeshStandardMaterial(surface
+        ? { color: dark ? "#3a4656" : "#b9c3d0", roughness: 0.9, transparent: true, opacity: 0.85, ...(loc ? { emissive: locCol, emissiveIntensity: 0.3 } : {}) }
+        : { color: loc ? locCol : FIXTURE, transparent: true, opacity: loc ? 0.5 : 0.3, depthWrite: false }));
       m.matrixAutoUpdate = false;
       m.matrix.copy(M);
       c.holder.add(m);
@@ -248,8 +319,17 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
       const geo = c.geoms.get(inst.item);
       if (geo) shown.push({ geo, M: matrix(inst.matrix) });
     }
+    // the locating features' points (product frame), and where a clash is
+    const dot = (p: number[], col: string, rad: number) => {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(rad, 16, 12), new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: 0.9 }));
+      s.position.set(p[0], p[1], p[2]);
+      s.renderOrder = 10;
+      c.holder.add(s);
+    };
+    const markR = Math.max(3, (scene.size_mm || 1000) / 250);
+    for (const l of Object.values(st?.locate ?? {})) for (const p of l.at_mm) dot(p, locCol, markR);
+    for (const cl of st?.clashes ?? []) if (cl.at && !cl.allowed) dot(cl.at, errCol, markR * 1.2);
     // the op's orientation: turn the work (animated when it changes, as the shop turns it over)
-    const r = sv.rotation;
     const R = new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
     const q1 = new THREE.Quaternion().setFromRotationMatrix(R);
     const turned = lastOrient.current != null && lastOrient.current !== sv.orientation;
@@ -280,11 +360,14 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
       (grid.material as THREE.Material).opacity = 0.55;
       c.floor.add(grid);
       const grown = !lastBox.current || !lastBox.current.clone().expandByScalar(size.length() * 0.08).containsBox(box);
-      if (lastOwner.current !== sv.owner || turned || grown) {
+      const dir = stepCamera(st);
+      const side = dir.join(",") !== lastDir.current;
+      if (lastOwner.current !== sv.owner || turned || grown || side) {
         const first = lastOwner.current == null;
         lastOwner.current = sv.owner;
         lastBox.current = box.clone();
-        frame(c, box, !reduce && !first);
+        lastDir.current = dir.join(",");
+        frame(c, box, !reduce && !first, dir);
       }
     }
     c.needs = true;
@@ -313,6 +396,8 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
   const byLine = new Map(view.mbom.lines.map((l) => [l.id, l]));
   const wc = view.shop_work_centers.find((w) => w.id === op?.work_center_id);
   const parts = op ? opParts(op, view) : 0;
+  const stp = op ? scene.steps?.[String(op.seq)] : undefined;
+  const clashes = (stp?.clashes ?? []).filter((c) => !c.allowed);
 
   return (
     <div className="sp">
@@ -349,11 +434,18 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
                     <span className="sp-pn">{it?.description || ln?.child}
                       {by && <span className="sp-on faint">{by[0]?.startsWith("held") ? by.join(", ") : `on ${by.join(", ")}`}</span>}
                       {bad && <span className="sp-on bad" title={bad}>nothing holds it yet</span>}
+                      {stp?.locate[c.line] && <span className="sp-loc">{stp.locate[c.line].text}</span>}
                     </span>
                     <span className="faint num">{c.qty} {ln?.unit}</span></li>
                 );
               })}
             </ul>
+          )}
+          {clashes.length > 0 && (
+            <div className="sp-clash" role="alert">{clashes.map((c, i) => <div key={i}>{c.text}</div>)}</div>
+          )}
+          {stp && stp.method.length > 0 && (
+            <dl className="sp-method">{stp.method.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
           )}
           {op.inspection.length > 0 && (
             <div className="sp-ips">{op.inspection.map((ip) => <div key={ip.id}><b className="num">{ip.id}</b> {ip.characteristic} <span className="faint">[{limitLabel(ip)}]</span></div>)}</div>
@@ -391,7 +483,7 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
   );
 }
 
-function frame(c: Ctx, box: THREE.Box3, animate: boolean) {
+function frame(c: Ctx, box: THREE.Box3, animate: boolean, side: [number, number, number] = DEFAULT_DIR) {
   const centre = box.getCenter(new THREE.Vector3());
   const r = box.getSize(new THREE.Vector3()).length() / 2 || 100;
   const vfov = (c.camera.fov * Math.PI) / 180;
@@ -399,7 +491,7 @@ function frame(c: Ctx, box: THREE.Box3, animate: boolean) {
   // the step card covers the left: fit the part in the width beside it
   const hfov = 2 * Math.atan(Math.tan(vfov / 2) * c.camera.aspect * Math.max(0.3, (w - c.inset) / w));
   const dist = r / Math.sin(Math.min(vfov, hfov) / 2) * 1.18;
-  const dir = new THREE.Vector3(1, -1.25, 0.95).normalize();
+  const dir = new THREE.Vector3(...side).normalize();
   const to = centre.clone().add(dir.multiplyScalar(dist));
   c.camera.near = Math.max(0.5, dist / 200);
   c.camera.far = dist * 20;

@@ -105,6 +105,24 @@ def document(args: dict, progress: Progress) -> dict:
     return {"path": path}
 
 
+def collisions(args: dict, progress: Progress) -> dict:
+    """Interference and insertion paths (mfgr.assembly.collide.analyse), written to ``dest``."""
+    from mfgr.assembly import collide
+    from mfgr.assembly.model import AssemblyDraft
+
+    d = AssemblyDraft.model_validate_json(args["draft"])
+    progress("reading the meshes")
+    meshes = load_meshes(d, args["meshes_dir"])
+    progress(f"checking interference and insertion paths ({len(meshes)} meshes)")
+    c = collide.analyse(d, meshes, args.get("contacts_key", ""))
+    dest = Path(args["dest"])
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(".tmp")
+    tmp.write_text(c.model_dump_json(), encoding="utf-8")
+    tmp.replace(dest)
+    return {"path": str(dest), "clashes": len(c.clashes)}
+
+
 def contacts(args: dict, progress: Progress) -> dict:
     """What touches what (mfgr.assembly.support.compute_contacts), written to ``dest``."""
     from mfgr.assembly import support

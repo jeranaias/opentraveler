@@ -398,6 +398,29 @@ STEP_KINDS = {
 }
 
 
+def sequence_meta(data: bytes | str | dict) -> dict:
+    """The top level of a v3 sequence: ``schema``, ``tolerances`` and ``allow_overlap`` (empty
+    for a plain list of steps)."""
+    if isinstance(data, (bytes, str)):
+        data = json.loads(data.decode("utf-8-sig") if isinstance(data, bytes) else data)
+    if not isinstance(data, dict):
+        return {}
+    out: dict = {}
+    if data.get("schema"):
+        out["schema"] = str(data["schema"])
+    tol = data.get("tolerances") or {}
+    if not isinstance(tol, dict):
+        raise BomError("tolerances is an object of numbers (interference_mm, path_step_mm, path_clearance_mm)")
+    out["tolerances"] = {k: float(v) for k, v in tol.items()
+                         if k in ("interference_mm", "path_step_mm", "path_clearance_mm") and v is not None}
+    allow = data.get("allow_overlap") or []
+    for a in allow:
+        if not isinstance(a, dict) or not a.get("a") or not a.get("b") or not str(a.get("reason", "")).strip():
+            raise BomError("allow_overlap entries are {a, b, reason}: a known overlap needs its reason")
+    out["allow_overlap"] = [{"a": str(a["a"]), "b": str(a["b"]), "reason": str(a["reason"]).strip()} for a in allow]
+    return out
+
+
 def load_sequence(data: bytes | str | dict) -> list[dict]:
     if isinstance(data, (bytes, str)):
         data = json.loads(data.decode("utf-8-sig") if isinstance(data, bytes) else data)

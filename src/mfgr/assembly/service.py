@@ -253,8 +253,32 @@ class AssemblyService:
                         f"finding what touches what in {d.root}")
         return Contacts.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
 
+    def collisions(self, d: AssemblyDraft):
+        """Interference and insertion paths (mfgr.assembly.collide), from the meshes, the order
+        and the paths: kept on the draft, cached on disk by its key, computed in a worker."""
+        from . import collide
+        from .model import Collisions
+
+        key = collide.collisions_key(d, support_mod.contacts_key(d))
+        if d.collisions is not None and d.collisions.key == key:
+            return d.collisions
+        p = self.dir(d.id) / f"collisions_{key}.json"
+        if p.is_file():
+            try:
+                return Collisions.model_validate_json(p.read_text(encoding="utf-8"))
+            except ValueError as e:  # a cache file from an older format: recompute it below
+                log.info("collisions cache %s unreadable (%s); recomputing", p.name, e)
+        if not any(it.mesh for it in d.mbom.items.values()):
+            return None
+        res = self.work("collisions", {"draft": d.model_dump_json(exclude={"contacts", "collisions"}),
+                                       "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p),
+                                       "contacts_key": support_mod.contacts_key(d)},
+                        f"checking interference and insertion paths in {d.root}")
+        return Collisions.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
+
     def _refresh(self, d: AssemblyDraft, seeds: list[dict] | None) -> None:
         d.contacts = self.contacts(d)
+        d.collisions = self.collisions(d)
         draft_mod.refresh(d, self.shop(), self.bounds(d), seeds)
 
     def mesh_path(self, asm_id: str, pn: str) -> Path | None:
@@ -322,6 +346,7 @@ class AssemblyService:
         try:
             ebom = bom_io.load_bom(bom_bytes, bom_name)
             steps = bom_io.load_sequence(sequence) if sequence else None
+            meta = bom_io.sequence_meta(sequence) if sequence else {}
         except (bom_io.BomError, ValueError, KeyError) as e:
             raise AsmInvalid(str(e)) from None
         asm_id = "asm_" + uuid.uuid4().hex[:10]
@@ -358,6 +383,10 @@ class AssemblyService:
         d2.created_at = d.created_at
         d2.notes = notes + d2.notes
         d2.release_after = release_order(ebom, release_after)
+        if meta:
+            d2.tolerances, d2.allow_overlap = meta.get("tolerances", {}), meta.get("allow_overlap", [])
+            d2.sequence_schema = meta.get("schema")
+        d2.collisions = self.collisions(d2)
         draft_mod.refresh(d2, shop, bounds, seeds)
         self._save(d2, seeds)
         self.audit(asm_id, actor, "import", None, None,
@@ -373,6 +402,7 @@ class AssemblyService:
             d = self._editable(asm_id)
             try:
                 steps = bom_io.load_sequence(sequence) if sequence else None
+                meta = bom_io.sequence_meta(sequence) if sequence else {}
             except (bom_io.BomError, ValueError) as e:
                 raise AsmInvalid(str(e)) from None
             shop, bounds = self.shop(), self.bounds(d)
@@ -381,6 +411,8 @@ class AssemblyService:
                                  else (*draft_mod.propose_ops(d.mbom, shop, bounds, d.contacts), []))
             old = len(d.operations)
             d.operations, d.sequence_source, d.notes = ops, ("imported" if steps else "proposed"), notes
+            d.tolerances, d.allow_overlap = meta.get("tolerances", {}), meta.get("allow_overlap", [])
+            d.sequence_schema = meta.get("schema")
             draft_mod.fill_approach(d, bounds)
             draft_mod.assign_work_centres(d, shop)
             draft_mod.assign_partners(d)
@@ -443,7 +475,8 @@ class AssemblyService:
             return self._finish(d, who, f"mbom_{action}", ch.before, ch.after, reason)
 
     OP_FIELDS = {"title", "text", "kind", "work_center_id", "fixtures", "freehand", "fit_min_per_part", "fixed_min",
-                 "setup_min", "partner", "callouts", "inspection", "approach", "orientation", "held", "mounts"}
+                 "setup_min", "partner", "callouts", "inspection", "approach", "orientation", "held", "mounts",
+                 "paths", "locate", "method", "camera", "move_with"}
 
     def edit_op(self, asm_id: str, seq: int, changes: dict, who: str, reason: str | None) -> AssemblyDraft:
         with self._lock:
@@ -718,6 +751,36 @@ class AssemblyService:
             consumed = {c.line for o in d.operations for c in o.consumes}
             ln = next((x for x in lns if x.id not in consumed), lns[0])
             op.consumes.append(Consume(line=ln.id, qty=ln.qty))
+        elif code == "path_blocked":
+            _, seq, lid = ref.split(":", 2)
+            op = d.op(int(seq))
+            if op is None or not any(c.line == lid for c in op.consumes):
+                raise AsmInvalid(f"{ref} no longer exists")
+            if value.get("path") is not None:
+                try:
+                    pts = [[float(x) for x in p] for p in value["path"]]
+                    assert pts and all(len(p) == 3 for p in pts)
+                except (TypeError, ValueError, AssertionError):
+                    raise AsmInvalid("a path is a list of [x, y, z] offsets (mm, world frame) from the final "
+                                     "position, staging first") from None
+                if any(abs(x) > 1e-9 for x in pts[-1]):
+                    pts.append([0.0, 0.0, 0.0])
+                op.paths[lid] = pts
+                return
+            try:
+                to = d.op(int(value["op"]))
+            except (KeyError, TypeError, ValueError):
+                to = None
+            if to is None:
+                raise AsmInvalid("answer {\"op\": the op that fits it instead} or {\"path\": [[x, y, z], ...]}")
+            for c in list(op.consumes):
+                if c.line == lid:
+                    op.consumes.remove(c)
+                    to.consumes.append(c)
+                    for attr in ("approach", "paths", "locate"):
+                        m = getattr(op, attr)
+                        if lid in m:
+                            getattr(to, attr)[lid] = m.pop(lid)
         elif code in ("sequence_guess", "unclassified"):
             if not value.get("confirm"):
                 raise AsmInvalid("answer {\"confirm\": true}, or edit the routing")

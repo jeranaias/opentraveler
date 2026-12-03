@@ -75,6 +75,12 @@ export interface AsmOp {
   orientation?: string | null;
   /** line ids a person confirmed are held (clamp, hand) until fixed */
   held?: string[];
+  /** line id -> insertion path, world-frame offsets (mm) from the final position, staging first (ASM-10) */
+  paths?: Record<string, number[][]>;
+  /** line id -> how the builder locates it (ASM-11) */
+  /** line id -> the line it moves in with (one move, as one piece) */
+  move_with?: Record<string, string>;
+  locate?: Record<string, { method: string; features: string; by: string[]; at_mm: number[][]; text: string }>;
   source: string;
   reasons: string[];
 }
@@ -199,6 +205,33 @@ export interface SupportOp {
   rests_on: string[];
 }
 
+export interface SceneClash {
+  kind: "interference" | "path";
+  /** path: the line moving in; interference: an instance id */
+  a: string;
+  /** what it hits / overlaps: an instance id or "fx:<pn>" */
+  b: string;
+  depth_mm: number;
+  fraction?: number | null;
+  at?: number[] | null;
+  allowed?: string | null;
+  text: string;
+}
+
+/** Per op, for the player: insertion paths, locating, the method statement, the camera, clashes. */
+export interface SceneStep {
+  /** line id -> path (world frame, mm offsets from the final position, staging first) */
+  paths: Record<string, number[][]>;
+  /** lines whose path the sequence gives (the rest are lowered straight down) */
+  given: string[];
+  locate: Record<string, { method: string; text: string; by: string[]; at_mm: number[][] }>;
+  /** method statement rows: [label, text] */
+  method: [string, string][];
+  /** view direction from the work (world frame), or null for the default */
+  camera: number[] | null;
+  clashes: SceneClash[];
+}
+
 export interface Scene {
   size_mm: number;
   box: [number[], number[]];
@@ -208,6 +241,8 @@ export interface Scene {
   support?: { checked: boolean; ops: Record<string, SupportOp> };
   /** part number -> immutable mesh URL under /blobs (servers with the asset store) */
   blobs?: Record<string, string>;
+  /** per op: paths, locating, method statement, camera and clashes (ASM-09 .. 12) */
+  steps?: Record<string, SceneStep>;
   ops: { seq: number; title: string; kind: string; fixtures: string[]; works_on: string[]; partner?: string | null }[];
 }
 

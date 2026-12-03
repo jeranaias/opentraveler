@@ -11,7 +11,15 @@ check fails.
 * ASM-07 every op has a work centre;
 * ASM-08 every part is supported when it goes in: it touches something already installed or
   an active fixture, held against gravity in the op's orientation, and the work rests on a
-  fixture or build surface after every op (mfgr.assembly.support).
+  fixture or build surface after every op (mfgr.assembly.support);
+* ASM-09 no two installed solids, or a solid and an active fixture, overlap deeper than the
+  interference tolerance (mfgr.assembly.collide);
+* ASM-10 every part can move in along its insertion path without passing through a solid;
+* ASM-11 every part added names how the builder locates it (slot, notch, pin, mark, jig stop...);
+* ASM-12 each op's method statement covers how the parts are held, and a bond op's adhesive and cure.
+
+ASM-10 (for parts with no given path), ASM-11 and ASM-12 are required of a v3 sequence (one that
+gives paths, locating and method statements); for older sequences they are notes (info).
 """
 
 from __future__ import annotations
@@ -177,11 +185,121 @@ def check_work_centres(d: AssemblyDraft, shop: ShopConfig | None) -> CheckResult
                        refs=refs)
 
 
+def is_v3(d: AssemblyDraft) -> bool:
+    """The sequence states paths, locating and method statements (schema 3, or any of them given)."""
+    return bool((d.sequence_schema or "").endswith("/3")
+                or any(o.paths or o.locate or o.method for o in d.operations))
+
+
+def _added(d: AssemblyDraft, op) -> list[str]:
+    """Lines an op adds that a builder places: parts and sub-assemblies, not consumables."""
+    out = []
+    for c in op.consumes:
+        ln = d.mbom.line(c.line)
+        it = d.mbom.items.get(ln.child) if ln else None
+        if it is not None and it.kind in ("part", "buy", "assembly"):
+            out.append(c.line)
+    return out
+
+
+def _what(d: AssemblyDraft, lid: str) -> str:
+    ln = d.mbom.line(lid)
+    it = d.mbom.items.get(ln.child) if ln else None
+    return (it.description or it.part_number) if it else lid
+
+
+def check_interference(d: AssemblyDraft) -> CheckResult:
+    from .collide import interference_text
+
+    name = "No two solids overlap (interference)"
+    c = d.collisions
+    if c is None:
+        return CheckResult(id="ASM-09", name=name, ok=True, severity="info",
+                           findings=["no meshes: interference not checked"])
+    bad = [x for x in c.clashes if x.kind == "interference" and not x.allowed]
+    ok_ = [x for x in c.clashes if x.kind == "interference" and x.allowed]
+    f = [interference_text(d, x) for x in bad] + [interference_text(d, x) for x in ok_]
+    if c.unchecked:
+        f.append(f"{len(c.unchecked)} part instance(s) have no mesh and were not checked")
+    return CheckResult(id="ASM-09", name=name, ok=not bad, severity="critical" if bad else "info", findings=f,
+                       refs=[f"op:{x.op}:{x.a}" for x in bad])
+
+
+def check_paths(d: AssemblyDraft) -> CheckResult:
+    from .collide import path_question
+
+    name = "Every part can move in along its path"
+    c = d.collisions
+    if c is None:
+        return CheckResult(id="ASM-10", name=name, ok=True, severity="info",
+                           findings=["no meshes: insertion paths not checked"])
+    v3 = is_v3(d)
+    hits = [x for x in c.clashes if x.kind == "path"]
+    hard = [x for x in hits if not x.default_path or v3]
+    f = [path_question(d, x) for x in hits]
+    if v3:
+        no_path = [f"Op {o.seq}: {_what(d, lid)} has no approach path (lowered straight down)"
+                   for o in d.ordered_ops() for lid in _added(d, o) if lid not in o.paths
+                   and o.move_with.get(lid) not in o.paths]
+        f += no_path
+    return CheckResult(id="ASM-10", name=name, ok=not hard, severity="major" if hard else "info", findings=f,
+                       refs=[f"op:{x.op}:{x.a}" for x in hard])
+
+
+def check_locating(d: AssemblyDraft) -> CheckResult:
+    from .model import LOCATE_METHODS
+
+    name = "Every part says how the builder locates it"
+    f, refs = [], []
+    for o in d.ordered_ops():
+        for lid in _added(d, o):
+            loc = o.locate.get(lid)
+            if loc is None or loc.method not in LOCATE_METHODS:
+                f.append(f"Op {o.seq} adds {_what(d, lid)} with no locating method: say how the builder knows where "
+                         f"it goes ({', '.join(LOCATE_METHODS)})")
+                refs.append(f"op:{o.seq}:{lid}")
+    if not is_v3(d):
+        return CheckResult(id="ASM-11", name=name, ok=True, severity="info",
+                           findings=([f"{len(f)} part(s) have no locating method (not required of this sequence)"]
+                                     if f else []))
+    return CheckResult(id="ASM-11", name=name, ok=not f, severity="major", findings=f, refs=refs)
+
+
+def check_method(d: AssemblyDraft) -> CheckResult:
+    name = "Each op's method statement covers holding, bond and cure"
+    f, refs = [], []
+    for o in d.ordered_ops():
+        m = o.method
+        added = _added(d, o)
+        if added:
+            self_held = all((o.locate.get(x) and o.locate[x].method in ("pin", "hole")) or x in o.held
+                            or x in o.mounts for x in added)
+            if not (m and m.hold) and not self_held:
+                f.append(f"Op {o.seq} ({o.title}): say how the parts are held until fixed (clamps, pins, tape, a "
+                         "person holds them)")
+                refs.append(f"op:{o.seq}")
+        if o.kind == "bond":
+            if not (m and m.bond.get("adhesive")):
+                f.append(f"Op {o.seq} ({o.title}): name the adhesive, the bead and the open time")
+                refs.append(f"op:{o.seq}")
+            nxt = next((x for x in d.ordered_ops() if x.seq > o.seq), None)
+            cured = ((m and m.cure) or any(c.startswith("Cure ") for c in o.callouts)
+                     or (nxt is not None and nxt.kind == "cure"))
+            if not cured:
+                f.append(f"Op {o.seq} ({o.title}): give the cure (time and temperature)")
+                refs.append(f"op:{o.seq}")
+    v3 = is_v3(d)
+    return CheckResult(id="ASM-12", name=name, ok=not (f and v3), severity="minor" if v3 else "info",
+                       findings=f if v3 else ([f"{len(f)} method statement gap(s) (not required of this sequence)"]
+                                              if f else []), refs=refs if v3 else [])
+
+
 def run_checks(d: AssemblyDraft, shop: ShopConfig | None) -> list[CheckResult]:
     from .support import check_support
 
     return [check_consumed_once(d), check_quantities(d), check_subassembly_order(d), check_fixtures(d),
-            check_mass_cg(d), check_inspection(d), check_work_centres(d, shop), check_support(d)]
+            check_mass_cg(d), check_inspection(d), check_work_centres(d, shop), check_support(d),
+            check_interference(d), check_paths(d), check_locating(d), check_method(d)]
 
 
 def blocking(d: AssemblyDraft) -> list[CheckResult]:

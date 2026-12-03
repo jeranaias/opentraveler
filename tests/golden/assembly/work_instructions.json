@@ -136,11 +136,18 @@
   },
   {
    "callouts": [
+    "Torque Lock nut M12 to 40 N.m",
     "Torque Lock nut M12 to 40 N.m"
    ],
    "checks": [
     [
      "IP050-1",
+     "Torque Lock nut M12",
+     "torque wrench",
+     "40 ± 4 N.m"
+    ],
+    [
+     "IP050-2",
      "Torque Lock nut M12",
      "torque wrench",
      "40 ± 4 N.m"
@@ -167,7 +174,13 @@
     [
      3,
      "EX-NUT-903",
-     2.0,
+     1.0,
+     "ea"
+    ],
+    [
+     4,
+     "EX-NUT-903",
+     1.0,
      "ea"
     ]
    ],
@@ -175,9 +188,10 @@
     "adds": [
      1,
      2,
-     3
+     3,
+     4
     ],
-    "bodies": 3
+    "bodies": 4
    },
    "seq": 50,
    "text": "",
@@ -346,7 +360,7 @@
      4,
      6
     ],
-    "bodies": 17
+    "bodies": 19
    },
    "seq": 90,
    "text": "",
@@ -369,7 +383,7 @@
    "parts": [],
    "picture": {
     "adds": [],
-    "bodies": 17
+    "bodies": 19
    },
    "seq": 100,
    "text": "",

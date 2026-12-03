@@ -42,7 +42,8 @@ def test_indented_csv_builds_three_levels_with_repeated_occurrences():
     assert {pn for pn in b.items if b.is_assembly(pn)} == {"EX-CART-100", "EX-CHS-200", "EX-AXL-300", "EX-CTL-500"}
     axles = [ln for ln in b.lines if ln.child == "EX-AXL-300"]
     assert len(axles) == 2  # two occurrences, children defined once
-    assert len(b.children("EX-AXL-300")) == 3
+    assert len(b.children("EX-AXL-300")) == 4  # axle, wheel set, a lock nut at each end
+    assert b.units("EX-NUT-903") == 4
     assert b.units("EX-WHL-302") == 4  # 2 per axle x 2 axles
     assert b.items["EX-JIG-800"].kind == "fixture" and not b.parents_of("EX-JIG-800")  # fixtures are items only
 

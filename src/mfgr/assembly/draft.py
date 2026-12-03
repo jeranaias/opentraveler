@@ -473,6 +473,7 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
     seeds: list[dict] = []
     notes: list[str] = []
     seq = 10
+    orient_now: str | None = None
     for n, s in enumerate(steps, start=1):
         skind = str(s.get("kind", "place")).strip().lower()
         if skind in FABRICATION_KINDS:
@@ -484,6 +485,9 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
                    callouts=[str(c) for c in s.get("callouts", [])])
         qtys = s.get("qty") or {}
         app = s.get("approach") or {}
+        if s.get("orientation"):
+            orient_now = str(s["orientation"])
+        lines_of: dict[str, list[str]] = {}
         for ref in s["parts"]:
             cands = idx.get(ref.strip().lower(), [])
             if not cands:
@@ -504,6 +508,7 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
                     continue
                 q = min(left, float(want)) if want is not None else left
                 op.consumes.append(Consume(line=lid, qty=q))
+                lines_of.setdefault(ref, []).append(lid)
                 used[lid] = used.get(lid, 0.0) + q
                 vec = app.get(ref)
                 if vec is not None:
@@ -551,6 +556,42 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
                     op.mounts[x] = ons[0]
             if not ons:
                 seeds.append({"code": "unknown_part", "op": seq, "ref": str(on)})
+        # v3: insertion paths, locating methods, the method statement, the camera
+        place = s.get("place") or {}
+        if not isinstance(place, dict):
+            raise ValueError(f"step {n}: place is an object keyed by the parts of the step")
+        for ref, spec in place.items():
+            lids = lines_of.get(ref) or [x for x in idx.get(str(ref).strip().lower(), []) if x in mine]
+            if not lids:
+                notes.append(f"step {n}: place names {ref}, which this step does not add")
+                continue
+            # one spec for every line of the ref, or a list: one per line, in BOM order
+            specs = spec if isinstance(spec, list) else [spec] * len(lids)
+            if len(specs) != len(lids):
+                notes.append(f"step {n} {ref}: {len(specs)} place specs for {len(lids)} lines; matched in order")
+            for lid, sp in zip(lids, specs):
+                path, why = _path(sp, orient_now)
+                if why:
+                    notes.append(f"step {n} {ref}: {why}")
+                if path:
+                    op.paths[lid] = path
+                if sp.get("locate"):
+                    op.locate[lid] = _locate(sp["locate"], idx, n, ref, notes)
+            spec = specs[0] if specs else {}
+            lead = spec.get("with")
+            if lead:
+                leads = lines_of.get(lead) or [x for x in idx.get(str(lead).strip().lower(), []) if x in mine]
+                for lid in lids:
+                    if leads and leads[0] != lid:
+                        op.move_with[lid] = leads[0]
+                        if leads[0] in op.paths:
+                            op.paths[lid] = op.paths[leads[0]]
+        if s.get("method"):
+            from .model import MethodStatement
+
+            op.method = MethodStatement.model_validate(s["method"])
+        if s.get("camera"):
+            op.camera = dict(s["camera"])
         op.reasons.append(f"build step {n}")
         apply_times(op, bom, kinds, keep=True)
         ops.append(op)
@@ -695,6 +736,18 @@ def questions(d: AssemblyDraft, shop: ShopConfig | None, seeds: list[dict] | Non
             if first:
                 out.append(_q("unrested", f"op:{seq}", first, "Name the fixture or build surface (and place it) "
                               "that the work stands on from this op.", "fixture", fixtures))
+    # parts whose insertion path is blocked (ASM-10)
+    if d.collisions is not None:
+        from .checks import is_v3
+        from .collide import path_question
+
+        v3 = is_v3(d)
+        for c in d.collisions.clashes:
+            if c.kind == "path" and (v3 or not c.default_path):
+                out.append(_q("path_blocked", f"op:{c.op}:{c.a}", path_question(d, c),
+                              "Answer with the op that fits it instead (before what it hits), or give another "
+                              "path: waypoints from where it is staged to its place.", "op",
+                              [str(o.seq) for o in ops if o.seq != c.op]))
     # inspection points without a method or limit
     for op in ops:
         for ip in op.inspection:
@@ -784,6 +837,52 @@ def assign_partners(d: AssemblyDraft) -> None:
             last = op.partner
         elif last:
             op.partner = last
+
+
+
+def _path(spec: dict, orientation: str | None) -> tuple[list[list[float]], str | None]:
+    """A place spec's insertion path as world-frame offsets from the final position, staging
+    first, ending at the origin. ``approach: {dir, distance_mm}`` (the direction the part moves)
+    or ``path: [[x, y, z], ...]``; ``frame: "product"`` turns them by the orientation."""
+    pts: list[list[float]] = []
+    if spec.get("path"):
+        pts = [[float(x) for x in p] for p in spec["path"]]
+        if any(len(p) != 3 for p in pts):
+            return [], "path waypoints are [x, y, z] in mm"
+    elif spec.get("approach"):
+        a = spec["approach"]
+        v = np.asarray([float(x) for x in a.get("dir", [0, 0, -1])])
+        n = float(np.linalg.norm(v))
+        if n == 0:
+            return [], "approach dir is a non-zero vector"
+        dist = float(a.get("distance_mm", 100.0))
+        pts = [list(-v / n * dist)]
+    else:
+        return [], None
+    frame = (spec.get("frame") or (spec.get("approach") or {}).get("frame") or "world").lower()
+    if frame == "product":
+        from .support import normal_orientation, orientation_matrix
+
+        R = orientation_matrix(normal_orientation(orientation) or "upright")
+        pts = [list(R @ np.asarray(p)) for p in pts]
+    if not pts or any(abs(x) > 1e-9 for x in pts[-1]):
+        pts.append([0.0, 0.0, 0.0])
+    return [[round(float(x), 3) for x in p] for p in pts], None
+
+
+def _locate(loc: dict, idx: dict, n: int, ref: str, notes: list[str]):
+    from .model import LOCATE_METHODS, Locate
+
+    m = str(loc.get("method", "")).strip().lower()
+    if m not in LOCATE_METHODS:
+        notes.append(f"step {n} {ref}: locate method {m or '(none)'} is not one of {', '.join(LOCATE_METHODS)}")
+    by: list[str] = []
+    for r in loc.get("by") or []:
+        hits = idx.get(str(r).strip().lower(), [])
+        by += hits if hits else [f"fx:{r}"]
+    return Locate(method=m, features=str(loc.get("features") or ""), by=by,
+                  at_mm=[[float(x) for x in p] for p in (loc.get("at_mm") or [])], text=str(loc.get("text") or ""),
+                  datum=loc.get("datum"), distance_mm=loc.get("distance_mm"))
 
 
 def draft_assembly(asm_id: str, ebom: Bom, shop: ShopConfig | None, bounds: scene_mod.Bounds,
