@@ -13,6 +13,7 @@ answer, only a person answers.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import uuid
@@ -28,6 +29,8 @@ from . import mesh as mesh_mod
 from . import support as support_mod
 from .model import (AsmItem, AsmOp, AssemblyDraft, Bom, Consume, Decision, InspectionPoint, OpSignoff, SerialUnit,
                     approval_hash)
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS assemblies (
@@ -241,8 +244,8 @@ class AssemblyService:
         if p.is_file():
             try:
                 return Contacts.model_validate_json(p.read_text(encoding="utf-8"))
-            except ValueError:
-                pass
+            except ValueError as e:  # a cache file from an older format: recompute it below
+                log.info("contacts cache %s unreadable (%s); recomputing", p.name, e)
         if not any(it.mesh or (it.kind == "fixture" and it.box_mm) for it in d.mbom.items.values()):
             return None
         res = self.work("contacts", {"draft": d.model_dump_json(exclude={"contacts"}),
