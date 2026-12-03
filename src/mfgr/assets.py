@@ -202,6 +202,13 @@ def decimate(pos: np.ndarray, idx: np.ndarray, target: int) -> tuple[np.ndarray,
 
 # ---------- thumbnails ----------
 
+#: dark-theme thumbnail colour (the dark viewer's model colour) and its least-lit share
+DARK_THUMB_BASE = (201, 208, 216)
+DARK_SHADE_FLOOR = 0.55
+#: the dark card the thumbnail sits on (web/src/styles.css --panel, dark theme)
+DARK_CARD = (16, 21, 28)
+
+
 def render_thumb(pos: np.ndarray, idx: np.ndarray, dark: bool, size: tuple[int, int] = THUMB_SIZE) -> bytes:
     """A flat-shaded render (painter's algorithm, 2x supersampled), transparent background, WebP."""
     from PIL import Image, ImageDraw
@@ -234,8 +241,14 @@ def render_thumb(pos: np.ndarray, idx: np.ndarray, dark: bool, size: tuple[int, 
         key /= np.linalg.norm(key)
         lam = np.clip(fn @ key, 0, 1)
         hemi = 0.5 + 0.5 * fn[:, 1]
-        base = np.array([170, 179, 189]) if dark else np.array([196, 204, 214])
-        shade = 0.38 + 0.42 * lam + 0.22 * hemi
+        if dark:
+            # the dark card (the web theme's --panel): the least-lit face stays at 3:1 or more
+            # against it (WCAG non-text contrast), so a thin part never reads as a black shape
+            base = np.array(DARK_THUMB_BASE)
+            shade = DARK_SHADE_FLOOR + 0.30 * lam + 0.17 * hemi
+        else:
+            base = np.array([196, 204, 214])
+            shade = 0.38 + 0.42 * lam + 0.22 * hemi
         col = np.clip(base[None, :] * shade[:, None], 0, 255).astype(int)
         depth = z[idx].mean(axis=1)
         order = np.argsort(-depth)  # far first (z grows toward the camera)

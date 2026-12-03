@@ -101,3 +101,33 @@ def test_a_failed_render_is_marked_and_retried(tmp_path, monkeypatch):
     monkeypatch.undo()
     m = assets.build_assets(d, tmp_path / "out", tmp_path / "store")
     assert assets.THUMB_ERROR not in m and not assets.thumbs_missing(m)
+
+
+def _lum(c):
+    def ch(v):
+        v /= 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (ch(float(x)) for x in c[:3])
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def test_dark_thumbnail_of_a_thin_part_reads_on_the_dark_card():
+    """Every opaque pixel of a thin plate's dark thumbnail is at least 3:1 against the dark
+    card it sits on (thin parts used to come out near black)."""
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    # a 100 x 60 x 1.5 plate: mostly edge-on faces and a top face turned from the key light
+    x, y, z = 100.0, 1.5, 60.0
+    v = np.array([[a, b, c] for a in (0, x) for b in (0, y) for c in (0, z)], dtype=float)
+    t = np.array([(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6),
+                  (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)])
+    img = Image.open(io.BytesIO(assets.render_thumb(v, t, dark=True))).convert("RGBA")
+    px = np.asarray(img).reshape(-1, 4)
+    solid = px[px[:, 3] == 255]
+    assert len(solid) > 100
+    card = _lum(assets.DARK_CARD)
+    worst = min((_lum(c) + 0.05) / (card + 0.05) for c in np.unique(solid[:, :3], axis=0))
+    assert worst >= 3.0, worst
