@@ -1069,6 +1069,11 @@ class Service:
             st = self.approval_state(d)
             if st is not None and not st["valid"]:
                 raise Conflict(f"the signed approval no longer holds: {st['reason']}; approve again")
+            after = list(d.part.release_after or [])
+            waiting = sorted(set(after) - self.store.released_part_numbers(after))
+            if waiting:
+                raise Conflict("release order: release " + ", ".join(waiting) + f" first ({d.part.part_number} "
+                               "is released after them)")
             job_id = self.store.add_job(d.id, self.carbon.backend, user, target=self.carbon.target())
             self.store.audit(d.id, user, "release_requested", "status", d.status.value, "releasing")
             self.store.save_draft(d.model_copy(update={"status": DraftStatus.releasing}))

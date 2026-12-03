@@ -66,6 +66,17 @@ def now() -> str:
     return draft_mod.now()
 
 
+def release_order(bom, release_after: list[str] | None) -> list[str]:
+    """The part numbers released before this assembly: as given, with ``fixtures`` standing for every
+    fixture item in the BOM (the tools its routing uses)."""
+    out: list[str] = []
+    for pn in release_after or []:
+        pn = str(pn).strip()
+        names = sorted(p for p, it in bom.items.items() if it.kind == "fixture") if pn.lower() == "fixtures" else [pn]
+        out += [n for n in names if n and n not in out]
+    return out
+
+
 @dataclass
 class AssemblyService:
     store: object  # mfgr.api.store.Store
@@ -304,7 +315,7 @@ class AssemblyService:
     def create(self, bom_bytes: bytes, bom_name: str, actor: str, *, sequence: bytes | None = None,
                step: bytes | None = None, meshes: dict[str, bytes] | None = None, project: str | None = None,
                declared_mass_kg: float | None = None, declared_cg_mm: tuple[float, float, float] | None = None,
-               fixtures: list[dict] | None = None) -> AssemblyDraft:
+               fixtures: list[dict] | None = None, release_after: list[str] | None = None) -> AssemblyDraft:
         try:
             ebom = bom_io.load_bom(bom_bytes, bom_name)
             steps = bom_io.load_sequence(sequence) if sequence else None
@@ -343,6 +354,7 @@ class AssemblyService:
                                              placements_source=placements, contacts=contacts)
         d2.created_at = d.created_at
         d2.notes = notes + d2.notes
+        d2.release_after = release_order(ebom, release_after)
         draft_mod.refresh(d2, shop, bounds, seeds)
         self._save(d2, seeds)
         self.audit(asm_id, actor, "import", None, None,
@@ -742,6 +754,10 @@ class AssemblyService:
             probs = approval_problems(d)
             if probs:
                 raise AsmConflict("release refused: " + "; ".join(probs))
+            waiting = sorted(set(d.release_after) - self.store.released_part_numbers(d.release_after))
+            if waiting:
+                raise AsmConflict("release order: release " + ", ".join(waiting) + " first (this assembly is "
+                                  "released after them)")
             job = self.store.add_job(asm_id, backend_name, who, target=target)
             d.status = "releasing"
             self._save(d)

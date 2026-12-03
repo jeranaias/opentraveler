@@ -399,6 +399,15 @@ class Store:
         d["target"] = None if d.get("target") is None else json.loads(d["target"])
         return d
 
+    def released_part_numbers(self, part_numbers: list[str]) -> set[str]:
+        """Which of these part numbers have a released draft (any revision)."""
+        pns = sorted({p for p in part_numbers if p})
+        if not pns:
+            return set()
+        rows = self._q(f"SELECT DISTINCT part_number FROM drafts WHERE status='released' AND part_number IN "
+                       f"({','.join('?' * len(pns))})", tuple(pns))
+        return {r["part_number"] for r in rows}
+
     def last_release(self, draft_id: str) -> dict | None:
         """The latest release job of this draft that finished (done), with its result."""
         rows = self._q("SELECT * FROM jobs WHERE draft_id=? AND state='done' ORDER BY updated_at DESC LIMIT 1",

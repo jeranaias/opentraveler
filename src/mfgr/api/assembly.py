@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,7 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                      step: UploadFile | None = File(None), meshes_: list[UploadFile] = File(default=[], alias="meshes"),
                      project: str | None = Form(None), declared_mass_kg: float | None = Form(None),
                      declared_cg_mm: str | None = Form(None), fixtures: str | None = Form(None),
+                     release_after: str | None = Form(None),
                      user: str | None = Form(None), ident: Identity = Depends(auth.current_identity)):
         """An indented BOM (csv / xlsx / json), with an optional build sequence (json), an
         assembly STEP (placements), item meshes (stl / glb) and fixture items (json list)."""
@@ -109,7 +111,8 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
             except (ValueError, AssertionError):
                 raise HTTPException(422, "fixtures is a JSON list of items") from None
         d = guard(svc.create, bb, bom.filename or "bom.csv", who, sequence=seq, step=st, meshes=ms,
-                  project=project, declared_mass_kg=declared_mass_kg, declared_cg_mm=cg, fixtures=fx)
+                  project=project, declared_mass_kg=declared_mass_kg, declared_cg_mm=cg, fixtures=fx,
+                  release_after=[x for x in re.split(r"[;,\s]+", release_after or "") if x])
         return view(svc, d.id)
 
     @r.get("/assemblies/{asm_id}")

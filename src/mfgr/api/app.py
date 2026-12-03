@@ -341,6 +341,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                         customer: str | None = Form(None),
                         variant: str | None = Form(None),
                         print_spec: str | None = Form(None),
+                        release_after: str | None = Form(None),
                         meta: UploadFile | None = File(None),
                         user: str | None = Form(None),
                         ident: Identity = Depends(auth.current_identity)):
@@ -412,7 +413,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         part = PartInput(part_number=(part_number or Path(name).stem).strip(), revision=revision or "A",
                          description=description or "", material=material or None, quantity=qty,
                          finish=finish or None, step_path=str(dest.resolve()),
-                         requirements=reqs, notes=note_list, **item)
+                         requirements=reqs, notes=note_list,
+                         release_after=[x for x in re.split(r"[;,\s]+", release_after or "") if x], **item)
         if ident.mode == "local" and not ident.user and not (user or "").strip():
             ident = Identity(user="anonymous", roles=ident.roles, mode="local")
         who = auth.acting(ident, user, "an upload", REVIEWER)

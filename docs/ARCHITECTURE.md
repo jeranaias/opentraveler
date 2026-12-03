@@ -253,8 +253,10 @@ All routes are under `/api`. The main ones:
 | `PATCH /api/drafts/{id}/routing/operations/{seq}`, `/inspection/{char_id}` | Reviewer edits |
 | `POST /api/drafts/{id}/answers` | Answer questions (re-drafts) |
 | `POST /api/drafts/{id}/confirmations/{i}`, `POST /api/decisions/confirm` | Confirm one decision, or many |
+| `POST /api/drafts/{id}/questions/{i}/answer` | Answer a geometry or route question with a reason (audited, printed on the traveler) |
+| `POST /api/drafts/{id}/withdraw` | Take an unreleased draft out of review, with a reason (audited; never a released draft) |
 | `POST /api/drafts/{id}/approve` | Hash-bound approval |
-| `POST /api/drafts/{id}/release` | Queue a Carbon release (202, poll `GET /api/jobs/{id}`) |
+| `POST /api/drafts/{id}/release` | Queue a Carbon release (202, poll `GET /api/jobs/{id}`); an item that declares `release_after` waits for those part numbers to be released |
 | `GET /api/drafts/{id}/exports/{kind}` | Traveler PDF, AS9102 FAI, QIF 3 or quote ([exports.md](exports.md)) |
 | `GET/PUT /api/shop[/{section}]` | The shop file |
 | `GET /api/releases[.csv]` | The release register |

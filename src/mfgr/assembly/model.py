@@ -373,6 +373,9 @@ class AssemblyDraft(BaseModel):
     created_at: str = ""
     notes: list[str] = Field(default_factory=list)
     contacts: Contacts | None = None  # derived from the meshes: see mfgr.assembly.support
+    #: strict release order (opt-in): part numbers that must be released in the parts store first,
+    #: e.g. the fixtures the routing uses
+    release_after: list[str] = Field(default_factory=list)
 
     def op(self, seq: int) -> AsmOp | None:
         return next((o for o in self.operations if o.seq == seq), None)

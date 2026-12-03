@@ -227,6 +227,8 @@ class PartInput(BaseModel):
     customer: str | None = None  # the customer or owner of the part
     variant: str | None = None  # configuration / variant, printed in the title block when the shop asks
     print_spec: PrintSpec | None = None  # printed parts: the print settings the engineer states
+    #: strict release order (opt-in): part numbers released before this one (e.g. its fixtures)
+    release_after: list[str] = Field(default_factory=list)
 
 
 class WorkCenter(BaseModel):
@@ -661,7 +663,7 @@ _LATER_DEFAULTS = {
     "part": {"drawing_pdf": None, "make_buy": "make", "supplier": None, "mpn": None, "mass_kg": None,
              "receiving_checks": [], "process_family": None, "dxf_controlled": False, "dxf_file": None,
              "shell_thickness_mm": None, "project": None, "customer": None, "variant": None,
-             "print_spec": None},
+             "print_spec": None, "release_after": []},
     "routing": {"family": None, "print_spec": None},
     "inspection": {"kind": None},
     "drawing": {"required": True},
