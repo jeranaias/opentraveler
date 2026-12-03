@@ -230,6 +230,44 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
               bool(body.get("accept_proposal")))
         return view(svc, asm_id)
 
+    @r.get("/assemblies/{asm_id}/contacts")
+    def get_contacts(asm_id: str, orientation: str = "upright"):
+        from mfgr.assembly import propose as propose_mod
+
+        d = guard(svc.get, asm_id)
+        try:
+            return propose_mod.contact_graph(d, orientation)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+
+    @r.post("/assemblies/{asm_id}/propose")
+    def run_proposer(asm_id: str, body: dict[str, Any] = Body(default={}),
+                     ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "running the deterministic proposer")
+        guard(svc.propose_plan, asm_id, who, body.get("reason"))
+        return view(svc, asm_id)
+
+    @r.post("/assemblies/{asm_id}/suggestions/confirm-all")
+    def confirm_all_suggestions(asm_id: str, body: dict[str, Any] = Body(default={}),
+                                ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "confirming proposer suggestions")
+        guard(svc.confirm_all_suggestions, asm_id, who, body.get("reason"))
+        return view(svc, asm_id)
+
+    @r.post("/assemblies/{asm_id}/suggestions/{sid:path}/confirm")
+    def confirm_suggestion(asm_id: str, sid: str, body: dict[str, Any] = Body(default={}),
+                           ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "confirming a suggestion")
+        guard(svc.confirm_suggestion, asm_id, sid, who, body.get("reason"))
+        return view(svc, asm_id)
+
+    @r.post("/assemblies/{asm_id}/suggestions/{sid:path}/reject")
+    def reject_suggestion(asm_id: str, sid: str, body: dict[str, Any] = Body(...),
+                          ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "rejecting a suggestion")
+        guard(svc.reject_suggestion, asm_id, sid, who, str(body.get("reason") or ""))
+        return view(svc, asm_id)
+
     @r.post("/assemblies/{asm_id}/waivers")
     def add_waiver(asm_id: str, body: dict[str, Any] = Body(...), ident: Identity = Depends(auth.current_identity)):
         who = _who(ident, body.get("user"), "waiving a release gate", APPROVER)

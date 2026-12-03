@@ -33,6 +33,10 @@ export interface AsmApi {
   deleteOp(id: string, seq: number, reason: string): Promise<AssemblyView>;
   moveConsume(id: string, line: string, to: number, reason?: string): Promise<AssemblyView>;
   redraft(id: string, sequence: File | null, reason: string): Promise<AssemblyView>;
+  propose(id: string, reason?: string): Promise<AssemblyView>;
+  confirmSuggestion(id: string, sid: string, reason?: string): Promise<AssemblyView>;
+  confirmAllSuggestions(id: string, reason?: string): Promise<AssemblyView>;
+  rejectSuggestion(id: string, sid: string, reason: string): Promise<AssemblyView>;
   answer(id: string, qid: string, value: Record<string, unknown> | null, reason?: string, acceptProposal?: boolean): Promise<AssemblyView>;
   waiveGate(id: string, gate: string, reason: string, opts?: { ref?: string | null; op?: number | null }): Promise<AssemblyView>;
   revokeWaiver(id: string, waiverId: string, reason: string): Promise<AssemblyView>;
@@ -101,6 +105,18 @@ const http: AsmApi = {
     fd.append("reason", reason);
     fd.append("user", getUser());
     return (await req(`/assemblies/${enc(id)}/sequence`, { method: "POST", body: fd })) as AssemblyView;
+  },
+  async propose(id, reason) {
+    return (await req(`/assemblies/${enc(id)}/propose`, post({ reason }))) as AssemblyView;
+  },
+  async confirmSuggestion(id, sid, reason) {
+    return (await req(`/assemblies/${enc(id)}/suggestions/${sid}/confirm`, post({ reason }))) as AssemblyView;
+  },
+  async confirmAllSuggestions(id, reason) {
+    return (await req(`/assemblies/${enc(id)}/suggestions/confirm-all`, post({ reason }))) as AssemblyView;
+  },
+  async rejectSuggestion(id, sid, reason) {
+    return (await req(`/assemblies/${enc(id)}/suggestions/${sid}/reject`, post({ reason }))) as AssemblyView;
   },
   async answer(id, qid, value, reason, acceptProposal) {
     return (await req(`/assemblies/${enc(id)}/questions/${qid}/answer`, post({ value, reason, accept_proposal: !!acceptProposal }))) as AssemblyView;

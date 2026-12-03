@@ -151,6 +151,33 @@ export const asmMock: AsmApi = {
     audit("redraft_sequence", "operations", null, { ops: st.view.operations.length, source: "imported" }, reason);
     return done(st.view);
   },
+  async propose() { throw new ApiError(409, "The deterministic proposer needs the server with the real meshes."); },
+  async confirmSuggestion(id, sid, reason) {
+    const v = find(id);
+    const s = (v.suggestions ?? []).find((x) => x.id === sid);
+    if (!s) throw new ApiError(422, `no suggestion ${sid}`);
+    edited(v);
+    s.status = "confirmed"; s.confirmed_by = getUser(); s.confirmed_at = now();
+    audit("confirm_suggestion", sid, null, { status: "confirmed" }, reason);
+    return done(v);
+  },
+  async confirmAllSuggestions(id, reason) {
+    const v = find(id);
+    edited(v);
+    for (const s of v.suggestions ?? []) if (s.status === "suggested") { s.status = "confirmed"; s.confirmed_by = getUser(); s.confirmed_at = now(); }
+    audit("confirm_suggestions", null, null, { status: "confirmed" }, reason);
+    return done(v);
+  },
+  async rejectSuggestion(id, sid, reason) {
+    needReason(reason, "rejecting a suggestion");
+    const v = find(id);
+    const s = (v.suggestions ?? []).find((x) => x.id === sid);
+    if (!s) throw new ApiError(422, `no suggestion ${sid}`);
+    edited(v);
+    s.status = "rejected"; s.confirmed_by = getUser(); s.confirmed_at = now();
+    audit("reject_suggestion", sid, null, { status: "rejected" }, reason);
+    return done(v);
+  },
   async answer(id, qid, value, reason, acceptProposal) {
     const v = find(id);
     const q = v.questions.find((x) => x.id === qid);

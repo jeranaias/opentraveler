@@ -61,6 +61,11 @@
 .asm-crow.info .dot { background: var(--text-3); }
 .asm-wrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; padding: 4px 0; border-top: 1px solid var(--line); }
 .asm-wrow:first-of-type { border-top: 0; }
+.asm-sugs-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.asm-srow { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+.asm-srow:first-of-type { border-top: 0; }
+.asm-smain { flex: 1; min-width: 0; }
+.asm-sacts { display: flex; gap: 4px; flex: none; }
 .asm-crow .num { color: var(--text-3); width: 52px; flex: none; }
 .asm-crow .faint { overflow: hidden; text-overflow: ellipsis; }
 .asm-answered { font-size: 12px; }

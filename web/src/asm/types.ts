@@ -110,6 +110,31 @@ export interface CheckResult {
   waivers?: string[];
 }
 
+export interface Suggestion {
+  id: string;
+  kind: "sequence" | "orientation" | "path" | "locate" | "method";
+  op?: number | null;
+  line?: string | null;
+  summary: string;
+  value: Record<string, unknown>;
+  reason: string;
+  confidence: "high" | "medium" | "low";
+  status: "suggested" | "confirmed" | "rejected";
+  confirmed_by?: string | null;
+  confirmed_at?: string | null;
+}
+
+export interface AccessResult {
+  op: number;
+  line: string;
+  kind: "fastener" | "bond" | "hand";
+  ok: boolean;
+  target_mm: number[];
+  direction?: number[] | null;
+  blocked_by: string[];
+  detail: string;
+}
+
 export interface GateWaiver {
   id: string;
   gate: string;
@@ -197,6 +222,8 @@ export interface AssemblyView {
   approval_valid: boolean;
   process_pack?: string | null;
   waivers?: GateWaiver[];
+  suggestions?: Suggestion[];
+  access_checks?: AccessResult[];
   release_summary?: ReleaseSummary;
   release?: { backend: string; by: string; at: string; result?: Record<string, unknown> | null } | null;
   shop_work_centers: { id: string; name: string; kind: string }[];
@@ -262,6 +289,9 @@ export interface SceneStep {
   paths: Record<string, number[][]>;
   /** lines whose path the sequence gives (the rest are lowered straight down) */
   given: string[];
+  /** lines whose path or locating method is an unconfirmed proposer suggestion */
+  suggested_paths?: string[];
+  suggested_locates?: string[];
   locate: Record<string, { method: string; text: string; by: string[]; at_mm: number[][] }>;
   /** method statement rows: [label, text] */
   method: [string, string][];

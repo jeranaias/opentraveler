@@ -93,10 +93,12 @@ export function blocking(checks: CheckResult[]): CheckResult[] {
 }
 
 /** Why approval is refused, or null. */
-export function approveBlock(v: Pick<AssemblyView, "questions" | "checks" | "status">): string | null {
+export function approveBlock(v: Pick<AssemblyView, "questions" | "checks" | "status" | "suggestions">): string | null {
   if (v.status !== "drafted" && v.status !== "in_review") return `Assembly is ${v.status}`;
   const open = v.questions.filter((q) => q.status !== "answered").length;
   if (open) return `${open} open question${open > 1 ? "s" : ""} to answer first`;
+  const pending = (v.suggestions ?? []).filter((s) => s.status === "suggested").length;
+  if (pending) return `${pending} proposer suggestion${pending > 1 ? "s" : ""} to confirm first`;
   const b = blocking(v.checks);
   if (b.length) return `${b.length} check${b.length > 1 ? "s" : ""} failing: ${b.map((c) => c.id).join(", ")}`;
   return null;

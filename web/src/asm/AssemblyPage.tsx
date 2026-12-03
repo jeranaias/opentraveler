@@ -103,8 +103,9 @@ export function AssemblyPage({ id, me, toast }: Props) {
   const block = approveBlock(v);
   const approver = !me || me.mode === "local" || me.roles.includes("approver");
   const openQ = v.questions.filter((q) => q.status !== "answered");
+  const pendingSug = (v.suggestions ?? []).filter((s) => s.status === "suggested");
   const failing = blocking(v.checks);
-  const count = (t: Tab) => (t === "decide" ? openQ.length + failing.length : 0);
+  const count = (t: Tab) => (t === "decide" ? openQ.length + pendingSug.length + failing.length : 0);
 
   return (
     <div className="review asm-page">
@@ -241,16 +242,45 @@ const WAIVABLE_GATES = new Set(["ASM-08", "ASM-09", "ASM-10", "ASM-11", "ASM-12"
 function DecideTab({ v, act, block, approver, setAsk }: { v: AssemblyView; act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean>; block: string | null; approver: boolean; setAsk: (a: Ask) => void }) {
   const open = v.questions.filter((q) => q.status !== "answered");
   const answered = v.questions.filter((q) => q.status === "answered");
+  const pendingSugs = (v.suggestions ?? []).filter((s) => s.status === "suggested");
   const failing = blocking(v.checks);
   const minor = v.checks.filter((c) => !c.ok && !failing.includes(c));
   const waivers = v.waivers ?? [];
   const editable = v.status === "drafted" || v.status === "in_review" || v.status === "approved";
   return (
     <div className="asm-decide">
-      {open.length === 0 && failing.length === 0 && (
+      {open.length === 0 && pendingSugs.length === 0 && failing.length === 0 && (
         <div className="dc-empty"><b>Nothing to decide.</b> <span className="muted">{block ? block : v.status === "drafted" || v.status === "in_review" ? "Every check passes: review the routing and approve." : `Assembly is ${v.status}.`}</span></div>
       )}
       {open.map((q) => <QuestionCard key={q.id} q={q} v={v} act={act} />)}
+      {pendingSugs.length > 0 && (
+        <div className="asm-checks asm-sugs">
+          <div className="asm-sugs-h">
+            <span className="ar-k">Suggested by proposer ({pendingSugs.length}) — confirm before release</span>
+            {editable && (
+              <button className="btn small primary" onClick={() => void act(async () => (await asmApi()).confirmAllSuggestions(v.id), `Confirmed ${pendingSugs.length} suggestion(s)`)}>Confirm all</button>
+            )}
+          </div>
+          {pendingSugs.map((s) => (
+            <div key={s.id} className="asm-srow">
+              <span className="chip accent">{s.kind}</span>
+              <div className="asm-smain">
+                <div><b>{s.summary}</b> <span className="rchip">{s.confidence}</span></div>
+                {s.reason && <div className="faint">{s.reason}</div>}
+              </div>
+              {editable && (
+                <div className="asm-sacts">
+                  <button className="btn small primary" onClick={() => void act(async () => (await asmApi()).confirmSuggestion(v.id, s.id), "Suggestion confirmed")}>Confirm</button>
+                  <button className="btn small" onClick={() => setAsk({
+                    title: `Reject suggestion`, label: "Reason (clears the guessed value on the op)", confirm: "Reject",
+                    run: (reason) => act(async () => (await asmApi()).rejectSuggestion(v.id, s.id, reason), "Suggestion rejected"),
+                  })}>Reject</button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       {failing.map((c) => (
         <div key={c.id} className="dcard asm-check bad">
           <div className="dc-h">
@@ -491,15 +521,21 @@ function RoutingTab({ v, seq, onSeq, act, setAsk }: { v: AssemblyView; seq: numb
         <span className="faint">{v.sequence_source === "imported" ? "Seeded from the shop's build sequence." : "Order drafted by rule: structure before skins, inner before outer, bonded before mechanical, test before closure."}</span>
         <span className="spacer" />
         {editable && (
-          <label className="btn small" title="Re-draft the routing from the shop's build-sequence JSON">
-            Import build sequence…
-            <input type="file" accept=".json" hidden onChange={(e) => {
-              const f = e.target.files?.[0] ?? null;
-              e.target.value = "";
-              if (f) setAsk({ title: "Re-draft the routing", label: "Reason (replaces the drafted routing)", confirm: "Re-draft",
-                run: (reason) => act(async () => (await asmApi()).redraft(v.id, f, reason), "Routing re-drafted") });
-            }} />
-          </label>
+          <>
+            <button className="btn small" title="Run the deterministic geometry proposer (contact graph, sequence, paths, locators)" onClick={() => setAsk({
+              title: "Propose build plan", label: "Note (optional)", confirm: "Propose plan", optional: true,
+              run: (reason) => act(async () => (await asmApi()).propose(v.id, reason || undefined), "Plan proposed — review suggestions"),
+            })}>Propose plan</button>
+            <label className="btn small" title="Re-draft the routing from the shop's build-sequence JSON">
+              Import build sequence…
+              <input type="file" accept=".json" hidden onChange={(e) => {
+                const f = e.target.files?.[0] ?? null;
+                e.target.value = "";
+                if (f) setAsk({ title: "Re-draft the routing", label: "Reason (replaces the drafted routing)", confirm: "Re-draft",
+                  run: (reason) => act(async () => (await asmApi()).redraft(v.id, f, reason), "Routing re-drafted") });
+              }} />
+            </label>
+          </>
         )}
       </div>
       <ol className="asm-ops">

@@ -434,7 +434,13 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
                     <span className="sp-pn">{it?.description || ln?.child}
                       {by && <span className="sp-on faint">{by[0]?.startsWith("held") ? by.join(", ") : `on ${by.join(", ")}`}</span>}
                       {bad && <span className="sp-on bad" title={bad}>nothing holds it yet</span>}
-                      {stp?.locate[c.line] && <span className="sp-loc">{stp.locate[c.line].text}</span>}
+                      {stp?.locate[c.line] && (
+                        <span className="sp-loc">
+                          {stp.locate[c.line].text}
+                          {stp.suggested_locates?.includes(c.line) && <span className="rchip">suggested</span>}
+                        </span>
+                      )}
+                      {stp?.suggested_paths?.includes(c.line) && <span className="sp-loc">Path: <span className="rchip">suggested</span></span>}
                     </span>
                     <span className="faint num">{c.qty} {ln?.unit}</span></li>
                 );
