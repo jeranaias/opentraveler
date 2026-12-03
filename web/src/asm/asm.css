@@ -71,6 +71,23 @@
 .asm-answered { font-size: 12px; }
 .asm-answered summary { cursor: pointer; color: var(--text-2); }
 
+/* dfa */
+.asm-dfa { display: flex; flex-direction: column; gap: 10px; background: var(--panel-2); min-height: 100%; }
+.dfa-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.dfa-kpi { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border: 1px solid var(--field-line, var(--line-strong)); border-radius: var(--r-lg); background: var(--panel); color: var(--text); cursor: pointer; text-align: left; transition: border-color var(--ease), background-color var(--ease); }
+.dfa-kpi:hover { background: var(--panel-3); }
+.dfa-kpi.on { border-color: var(--accent); background: var(--accent-bg); }
+.dfa-kl { font-size: 11px; color: var(--text-3); font-weight: 600; line-height: 1.25; }
+.dfa-kpi b { font-size: 18px; font-weight: 650; line-height: 1.2; color: var(--text); }
+.dfa-kpi.has b { color: var(--warn); }
+.dfa-kpi.on .dfa-kl, .dfa-kpi.on b { color: var(--accent); }
+.dfa-list { display: flex; flex-direction: column; gap: 8px; }
+.dfa-card.sev-critical { border-left-color: var(--err); }
+.dfa-card.sev-major { border-left-color: var(--warn); }
+.dfa-fixes { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text-2); }
+.dfa-fixes li { line-height: 1.4; }
+.dfa-fixes b { color: var(--text); font-weight: 600; }
+
 /* structure */
 .asm-tree td { height: 34px; white-space: nowrap; text-overflow: ellipsis; }
 .asm-tree tr.asm-row td { font-weight: 600; }

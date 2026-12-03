@@ -16,7 +16,7 @@ const OUT = process.env.A11Y_RESULTS ?? "test-results/a11y-results.jsonl";
 const SHOTS = process.env.A11Y_SHOTS; // a folder: dark-mode screenshots of each screen (local only)
 const TABS = ["To decide", "Routing", "Inspection", "Drawing", "Part", "History"];
 const ASM = "asm_5a3b1e0c9d"; // the mock's sample assembly (src/mock/asm/sample.json)
-const ASM_TABS = ["decide", "structure", "routing", "kits", "wi", "drawing", "travelers", "history"];
+const ASM_TABS = ["decide", "dfa", "structure", "routing", "kits", "wi", "drawing", "travelers", "history"];
 const SHOP = ["work_centers", "materials", "finishes", "tools", "drafting", "time_history", "review_rules", "history"];
 
 const FIELD = "var(--field-line, var(--line-strong))";

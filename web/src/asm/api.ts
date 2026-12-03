@@ -16,7 +16,8 @@ export interface ImportFields {
 }
 
 export type OutputName = "drawing.pdf" | `drawing-${number}.svg` | `drawing-${number}.dxf` | "instructions.html"
-  | "instructions.pdf" | "kits.html" | "kits.pdf" | `traveler-${string}.html` | `traveler-${string}.pdf` | "ebom.csv" | "mbom.csv";
+  | "instructions.pdf" | "kits.html" | "kits.pdf" | "dfa.html" | "dfa.pdf" | "dfa-change-requests.json"
+  | `traveler-${string}.html` | `traveler-${string}.pdf` | "ebom.csv" | "mbom.csv";
 
 export interface AsmApi {
   list(): Promise<AsmSummary[]>;
@@ -47,6 +48,8 @@ export interface AsmApi {
   signoff(id: string, serial: string, seq: number, status: string, values: Record<string, string>, ncr?: string): Promise<AssemblyView>;
   /** a URL for a document, or null where the sample has none */
   outputUrl(id: string, name: OutputName): string | null;
+  /** URL for one DFA finding's Datum-importable change-request JSON, or null in mock mode */
+  dfaChangeRequestUrl(id: string, findingId: string): string | null;
   /** inline text of a document (the drawing SVG, the kits page) */
   outputText(id: string, name: OutputName): Promise<string>;
 }
@@ -137,6 +140,7 @@ const http: AsmApi = {
     return (await req(`/assemblies/${enc(id)}/serials/${enc(serial)}/ops/${seq}`, post({ status, values, ncr: ncr || null }))) as AssemblyView;
   },
   outputUrl(id, name) { return `${BASE}/assemblies/${enc(id)}/outputs/${name}`; },
+  dfaChangeRequestUrl(id, findingId) { return `${BASE}/assemblies/${enc(id)}/dfa/change-requests/${enc(findingId)}`; },
   async outputText(id, name) {
     const r = await fetch(`${BASE}/assemblies/${enc(id)}/outputs/${name}`);
     if (!r.ok) throw new ApiError(r.status, `${r.status}: ${name}`);

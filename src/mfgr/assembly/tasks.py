@@ -78,6 +78,16 @@ def build_document(d, kind: str, dest: str | Path, meshes_dir: str | Path, shop,
         dest.write_text(docs_mod.kits_html(d, shop), encoding="utf-8")
     elif kind == "kits.pdf":
         docs_mod.kits_pdf(d, dest, shop)
+    elif kind == "dfa.html":
+        from mfgr.assembly import dfa as dfa_mod
+
+        rep = dfa_mod.analyse_dfa(d, shop=shop)
+        dest.write_text(dfa_mod.dfa_html(d, rep, shop), encoding="utf-8")
+    elif kind == "dfa.pdf":
+        from mfgr.assembly import dfa as dfa_mod
+
+        rep = dfa_mod.analyse_dfa(d, shop=shop)
+        dfa_mod.dfa_pdf(d, rep, dest, shop)
     elif kind == "traveler.pdf":
         unit = next((s for s in d.serials if s.serial == serial), None)
         if unit is None:

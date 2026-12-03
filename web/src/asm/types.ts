@@ -167,6 +167,42 @@ export interface ReleaseSummary {
   waivers: GateWaiver[];
 }
 
+export type DfaCategory = "overlap" | "blocked_path" | "no_access" | "no_locator" | "no_fixture_hold";
+
+export interface DfaFix {
+  kind: string;
+  label: string;
+  action: string;
+  cost_impact: "none" | "low" | "medium";
+  cost_note: string;
+}
+
+export interface DfaFinding {
+  id: string;
+  category: DfaCategory;
+  severity: "critical" | "major" | "minor";
+  gate: string;
+  op: number;
+  line?: string | null;
+  part_number?: string | null;
+  part_description: string;
+  other_part?: string | null;
+  title: string;
+  detail: string;
+  location_mm?: number[] | null;
+  suggested_fixes: DfaFix[];
+}
+
+export interface DfaReport {
+  schema_version: string;
+  assembly_id: string;
+  root: string;
+  revision: string;
+  process_pack: string;
+  counts: Record<string, number>;
+  findings: DfaFinding[];
+}
+
 export interface WcHours { setup_min: number; run_min: number; labour_min: number; ops: number[]; kind: string; name: string; hours: number; labour_hours: number }
 
 export interface Rollup {
@@ -225,6 +261,7 @@ export interface AssemblyView {
   suggestions?: Suggestion[];
   access_checks?: AccessResult[];
   release_summary?: ReleaseSummary;
+  dfa?: DfaReport;
   release?: { backend: string; by: string; at: string; result?: Record<string, unknown> | null } | null;
   shop_work_centers: { id: string; name: string; kind: string }[];
 }

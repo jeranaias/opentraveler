@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
 from mfgr.assembly import checks as checks_mod
+from mfgr.assembly import dfa as dfa_mod
 from mfgr.assembly import docs as docs_mod
 from mfgr.assembly import mbom as mbom_mod
 from mfgr.assembly import scene as scene_mod
@@ -44,6 +45,7 @@ def view(svc: AssemblyService, asm_id: str) -> dict:
     shop = svc.shop()
     out["shop_work_centers"] = [{"id": w.id, "name": w.name, "kind": w.kind} for w in (shop.work_centers if shop else [])]
     out["release_summary"] = checks_mod.release_summary(d, shop)
+    out["dfa"] = dfa_mod.analyse_dfa(d, shop=shop).model_dump(mode="json")
     from mfgr.assembly.rollup import rollup
     out["rollup"] = d.rollup or rollup(d, shop, svc.bounds(d))
     return out
@@ -154,6 +156,29 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
     @r.get("/assemblies/{asm_id}/kits")
     def get_kits(asm_id: str):
         return kits(guard(svc.get, asm_id))
+
+    @r.get("/assemblies/{asm_id}/dfa")
+    def get_dfa(asm_id: str):
+        d = guard(svc.get, asm_id)
+        return dfa_mod.analyse_dfa(d, shop=svc.shop()).model_dump(mode="json")
+
+    @r.get("/assemblies/{asm_id}/dfa/change-requests")
+    def get_dfa_change_requests(asm_id: str):
+        d = guard(svc.get, asm_id)
+        rep = dfa_mod.analyse_dfa(d, shop=svc.shop())
+        payload = json.dumps(dfa_mod.change_requests(rep), indent=2)
+        return Response(payload, media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{d.root}_dfa_change_requests.json"'})
+
+    @r.get("/assemblies/{asm_id}/dfa/change-requests/{finding_id}")
+    def get_dfa_change_request_one(asm_id: str, finding_id: str):
+        d = guard(svc.get, asm_id)
+        rep = dfa_mod.analyse_dfa(d, shop=svc.shop())
+        cr = dfa_mod.change_request_for(rep, finding_id)
+        if cr is None:
+            raise HTTPException(404, f"no DFA finding {finding_id}")
+        return Response(json.dumps(cr, indent=2), media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{d.root}_{cr["id"]}.json"'})
 
     @r.post("/assemblies/{asm_id}/mbom/{action}")
     def mbom_edit(asm_id: str, action: str, body: dict[str, Any] = Body(...),
@@ -357,16 +382,20 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                 raise HTTPException(404, f"no sheet {n}")
             media = {"svg": "image/svg+xml", "dxf": "application/dxf"}.get(ext, "application/octet-stream")
             return FileResponse(files[0], media_type=media)
-        if name in ("instructions.html", "kits.html"):
+        if name in ("instructions.html", "kits.html", "dfa.html"):
             p = out / f"{name.split('.')[0]}_{k}.html"
             if not p.is_file():
                 doc(name, p)
             return HTMLResponse(p.read_text(encoding="utf-8"))
-        if name in ("instructions.pdf", "kits.pdf"):
+        if name in ("instructions.pdf", "kits.pdf", "dfa.pdf"):
             p = out / f"{name.split('.')[0]}_{k}.pdf"
             if not p.is_file():
                 doc(name, p)
             return FileResponse(p, media_type="application/pdf", filename=f"{d.root}_{name}")
+        if name == "dfa-change-requests.json":
+            rep = dfa_mod.analyse_dfa(d, shop=shop)
+            return Response(json.dumps(dfa_mod.change_requests(rep), indent=2), media_type="application/json",
+                            headers={"Content-Disposition": f'attachment; filename="{d.root}_dfa_change_requests.json"'})
         if name.startswith("traveler-"):
             sn, _, ext = name[len("traveler-"):].rpartition(".")
             unit = next((s for s in d.serials if s.serial == sn), None)

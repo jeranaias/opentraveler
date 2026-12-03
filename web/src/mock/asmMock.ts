@@ -303,6 +303,7 @@ export const asmMock: AsmApi = {
   outputUrl(_id, name: OutputName) {
     return name === "drawing-4.svg" ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(drawingSvg)}` : null;
   },
+  dfaChangeRequestUrl(_id, _findingId) { return null; },
   async outputText(_id, name) {
     await wait(120);
     if (name.endsWith(".svg")) return drawingSvg;

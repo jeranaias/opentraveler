@@ -12,14 +12,14 @@ import type { DraftStatus, Me } from "../types";
 import { asmApi, type OutputName } from "./api";
 import { approveBlock, blocking, consumedBy, historyDetail, kitsByPartner, limitLabel, money, moveOp, opMinutes, opParts } from "./logic";
 import { StepPlayer } from "./StepPlayer";
-import type { AsmQuestion, AssemblyView, HistoryRow, Scene } from "./types";
+import type { AsmQuestion, AssemblyView, DfaCategory, HistoryRow, Scene } from "./types";
 import "./asm.css";
 
-type Tab = "decide" | "structure" | "routing" | "kits" | "wi" | "drawing" | "travelers" | "history";
+type Tab = "decide" | "dfa" | "structure" | "routing" | "kits" | "wi" | "drawing" | "travelers" | "history";
 const TABS: { id: Tab; label: string }[] = [
-  { id: "decide", label: "To decide" }, { id: "structure", label: "Structure" }, { id: "routing", label: "Routing" },
-  { id: "kits", label: "Kits" }, { id: "wi", label: "Work instructions" }, { id: "drawing", label: "Drawing" },
-  { id: "travelers", label: "Travelers" }, { id: "history", label: "History" },
+  { id: "decide", label: "To decide" }, { id: "dfa", label: "DFA" }, { id: "structure", label: "Structure" },
+  { id: "routing", label: "Routing" }, { id: "kits", label: "Kits" }, { id: "wi", label: "Work instructions" },
+  { id: "drawing", label: "Drawing" }, { id: "travelers", label: "Travelers" }, { id: "history", label: "History" },
 ];
 
 const KIND_LABEL: Record<string, string> = { bench: "Bench", bond: "Bond", cure: "Cure", paint: "Paint", kit_out: "Kit-out", test: "Test", inspect: "Inspect" };
@@ -105,7 +105,8 @@ export function AssemblyPage({ id, me, toast }: Props) {
   const openQ = v.questions.filter((q) => q.status !== "answered");
   const pendingSug = (v.suggestions ?? []).filter((s) => s.status === "suggested");
   const failing = blocking(v.checks);
-  const count = (t: Tab) => (t === "decide" ? openQ.length + pendingSug.length + failing.length : 0);
+  const dfaCount = v.dfa?.counts?.total ?? v.dfa?.findings?.length ?? 0;
+  const count = (t: Tab) => (t === "decide" ? openQ.length + pendingSug.length + failing.length : t === "dfa" ? dfaCount : 0);
 
   return (
     <div className="review asm-page">
@@ -186,6 +187,7 @@ export function AssemblyPage({ id, me, toast }: Props) {
           </div>
           <div className="tabbody asm-body">
             {tab === "decide" && <DecideTab v={v} act={act} block={block} approver={approver} setAsk={setAsk} />}
+            {tab === "dfa" && <DfaTab v={v} onOp={(s) => { setSeq(s); }} />}
             {tab === "structure" && <StructureTab v={v} act={act} setAsk={setAsk} onOp={(s) => { setSeq(s); }} />}
             {tab === "routing" && <RoutingTab v={v} seq={seq} onSeq={setSeq} act={act} setAsk={setAsk} />}
             {tab === "kits" && <KitsTab v={v} />}
@@ -424,6 +426,100 @@ function QuestionCard({ q, v, act }: { q: AsmQuestion; v: AssemblyView; act: (f:
         {control}
         <input className="reason-in grow" placeholder="Reason (recorded with the answer)" value={reason} onChange={(e) => setReason(e.target.value)} />
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Design for assembly (DFA)
+
+const DFA_CATS: { id: DfaCategory; label: string }[] = [
+  { id: "overlap", label: "Overlaps" },
+  { id: "blocked_path", label: "Blocked paths" },
+  { id: "no_access", label: "No access" },
+  { id: "no_locator", label: "No locator" },
+  { id: "no_fixture_hold", label: "Needs hold / fixture" },
+];
+
+function DfaTab({ v, onOp }: { v: AssemblyView; onOp: (s: number) => void }) {
+  const [catFilter, setCatFilter] = useState<DfaCategory | "all">("all");
+  const [crBase, setCrBase] = useState<((fid: string) => string | null) | null>(null);
+  useEffect(() => {
+    let off = false;
+    void (async () => {
+      const a = await asmApi();
+      if (!off) setCrBase(() => (fid: string) => a.dfaChangeRequestUrl(v.id, fid));
+    })();
+    return () => { off = true; };
+  }, [v.id]);
+
+  const dfa = v.dfa ?? {
+    schema_version: "opentraveler.dfa/1", assembly_id: v.id, root: v.root, revision: v.revision,
+    process_pack: v.process_pack ?? "default",
+    counts: { overlap: 0, blocked_path: 0, no_access: 0, no_locator: 0, no_fixture_hold: 0, total: 0 },
+    findings: [],
+  };
+  const findings = catFilter === "all" ? dfa.findings : dfa.findings.filter((f) => f.category === catFilter);
+
+  return (
+    <div className="asm-dfa">
+      <Docs v={v} items={[["dfa.pdf", "DFA Report (PDF)"], ["dfa.html", "HTML"], ["dfa-change-requests.json", "Change requests (JSON)"]]} />
+      <div className="dfa-kpis" role="group" aria-label="DFA finding categories">
+        {DFA_CATS.map((c) => {
+          const n = dfa.counts[c.id] ?? 0;
+          const on = catFilter === c.id;
+          return (
+            <button key={c.id} type="button" className={`dfa-kpi${on ? " on" : ""}${n > 0 ? " has" : ""}`}
+              onClick={() => setCatFilter(on ? "all" : c.id)}>
+              <span className="dfa-kl">{c.label}</span>
+              <b className="num">{n}</b>
+            </button>
+          );
+        })}
+      </div>
+      {findings.length === 0 ? (
+        <div className="dc-empty">
+          <b>{dfa.findings.length === 0 ? "No design-for-assembly issues." : "No findings in this category."}</b>{" "}
+          <span className="muted">
+            {dfa.findings.length === 0
+              ? "Every part has a positive locator, clear insertion path, access envelope and support."
+              : "Click the active filter tile to show all categories."}
+          </span>
+        </div>
+      ) : (
+        <div className="dfa-list">
+          {findings.map((f) => {
+            const crUrl = crBase ? crBase(f.id) : null;
+            return (
+              <article key={f.id} className={`dcard dfa-card sev-${f.severity}`}>
+                <div className="dc-h">
+                  <span className={`chip ${f.severity === "critical" ? "err" : f.severity === "major" ? "warn" : "neutral"}`}>{f.gate}</span>
+                  <span className="num">{f.id}</span>
+                  <b>{f.title}</b>
+                  <span className="spacer" />
+                  <button type="button" className="linkbtn num" onClick={() => onOp(f.op)}>Op {f.op}</button>
+                  {crUrl && <a className="btn small" href={crUrl} download={`${v.root}_CR-${f.id}.json`}>Change request JSON</a>}
+                </div>
+                <div className="muted dc-note">
+                  {f.detail}
+                  {f.location_mm && <span className="num"> · at ({f.location_mm.map((x) => x.toFixed(0)).join(", ")}) mm</span>}
+                </div>
+                {f.suggested_fixes.length > 0 && (
+                  <ul className="dfa-fixes">
+                    {f.suggested_fixes.map((fx, i) => (
+                      <li key={i}>
+                        <b>{fx.label}</b>{" "}
+                        <span className={`chip ${fx.cost_impact === "none" ? "ok" : fx.cost_impact === "low" ? "accent" : "warn"}`}>{fx.cost_impact} cost</span>{" "}
+                        <span>{fx.action}</span>
+                        {fx.cost_note && <span className="faint"> ({fx.cost_note})</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
