@@ -495,10 +495,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     def releasing() -> int:
         """Releases in flight (parts and assemblies): the web polls fast while any run."""
         n = svc.store._q("SELECT COUNT(*) AS n FROM drafts WHERE status='releasing'")[0]["n"]
-        try:
+        if svc.store._q("SELECT name FROM sqlite_master WHERE type='table' AND name='assemblies'"):
             n += svc.store._q("SELECT COUNT(*) AS n FROM assemblies WHERE status='releasing'")[0]["n"]
-        except Exception:  # noqa: BLE001 - no assemblies table yet
-            pass
         return int(n)
 
     @r.get("/queue")
