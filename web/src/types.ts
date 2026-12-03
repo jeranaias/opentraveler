@@ -163,7 +163,7 @@ export interface Drawing {
   required?: boolean;
 }
 
-export type DraftStatus = "drafted" | "in_review" | "approved" | "releasing" | "released" | "failed";
+export type DraftStatus = "drafted" | "in_review" | "approved" | "releasing" | "released" | "failed" | "withdrawn";
 
 export interface Draft {
   id: string;

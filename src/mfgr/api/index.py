@@ -56,7 +56,7 @@ COLUMNS = ("id", "root_id", "revision", "status", "part_number", "part_revision"
            "gate_pending", "assets", "search", "created_at", "updated_at", "indexed_at", "version")
 
 STATUS_GROUPS = {"review": ("drafted", "in_review"), "approved": ("approved", "releasing"),
-                 "released": ("released",), "failed": ("failed",)}
+                 "released": ("released",), "failed": ("failed",), "withdrawn": ("withdrawn",)}
 
 SORTS = {
     # name: (column, direction, tie-break direction)
@@ -234,6 +234,8 @@ class DraftIndex:
             group = STATUS_GROUPS.get(status, (status,))
             where.append(f"status IN ({','.join('?' * len(group))})")
             args += list(group)
+        elif not status:  # the default list leaves withdrawn drafts out ("all" or "withdrawn" shows them)
+            where.append("status != 'withdrawn'")
         if project:
             where.append("COALESCE(project, '') = ?")
             args.append(project)

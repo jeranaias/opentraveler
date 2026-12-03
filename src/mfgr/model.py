@@ -623,6 +623,7 @@ class DraftStatus(str, Enum):
     releasing = "releasing"
     released = "released"
     failed = "failed"
+    withdrawn = "withdrawn"  # an unreleased draft taken out of review (audited); never a released one
 
 
 class Draft(BaseModel):

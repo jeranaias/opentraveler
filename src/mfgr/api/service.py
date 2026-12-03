@@ -525,6 +525,8 @@ class Service:
             raise Conflict(f"draft {draft_id} was superseded by {meta['superseded_by'][-1]}; edit that one")
         if d.status == DraftStatus.releasing:
             raise Conflict("draft is being released; wait for the release job to finish")
+        if d.status == DraftStatus.withdrawn:
+            raise Conflict(f"draft {draft_id} was withdrawn; upload the part again to draft it anew")
         if d.status == DraftStatus.released:
             return self.store.new_revision(d, actor)
         if d.status == DraftStatus.approved or (d.status == DraftStatus.failed and d.approved_by):
@@ -533,6 +535,30 @@ class Service:
             self.store.clear_approval(d.id)
             d = d.model_copy(update={"approved_by": None, "approved_at": None, "approval_sha256": None})
         return d.model_copy(update={"status": DraftStatus.in_review})
+
+    def withdraw(self, draft_id: str, actor, reason: str | None) -> Draft:
+        """Take an unreleased draft out of review (a duplicate upload, a part no longer wanted).
+        Audited with its reason; an approval it had is revoked. A released (or releasing) draft is
+        never withdrawn: what reached the ERP stays on record, and a change is a new revision."""
+        why = clean_reason(reason)
+        if not why or len(why) < 10:
+            raise Invalid("withdrawing a draft needs a reason (at least 10 characters)")
+        with self._acting(actor) as who, self._lock, self.store.tx():
+            d = self.store.get_draft(draft_id)
+            if d.status in (DraftStatus.released, DraftStatus.releasing) or self.store.last_release(draft_id):
+                raise Conflict("a released draft is never withdrawn; change it in a new revision")
+            if d.status == DraftStatus.withdrawn:
+                return d
+            if d.approved_by:
+                self.store.audit(d.id, who, "approval_revoked", "approved_by", d.approved_by, None,
+                                 reason="draft withdrawn")
+                self.store.clear_approval(d.id)
+                d = d.model_copy(update={"approved_by": None, "approved_at": None, "approval_sha256": None})
+            old = d.status.value
+            d = d.model_copy(update={"status": DraftStatus.withdrawn})
+            self.store.audit(d.id, who, "withdraw", "status", old, DraftStatus.withdrawn.value, reason=why)
+            self.store.save_draft(d)
+            return d
 
     def _copy_files(self, src_id: str, dst_id: str) -> None:
         src, dst = self.draft_dir(src_id), self.draft_dir(dst_id)

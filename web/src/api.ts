@@ -132,6 +132,8 @@ export interface Api {
   confirmConfirmation(id: string, index: number, reason: string): Promise<Draft>;
   /** answer a geometry or route question (`question:<index>`) with a reason; printed on the traveler */
   answerQuestion(id: string, index: number, reason: string): Promise<Draft>;
+  /** take an unreleased draft out of review, with a reason (never a released one) */
+  withdraw(id: string, reason: string): Promise<Draft>;
   /** the shop's own drawing PDF, released in place of the generated sheet; null removes it */
   attachDrawing(id: string, file: File | null): Promise<Draft>;
   /** a URL that opens the attached shop drawing */
@@ -420,6 +422,10 @@ const http: Api = {
   async confirmConfirmation(id, index, reason) {
     await req(`/drafts/${enc(id)}/confirmations/${index}`, json("POST", { reason }));
     return this.getDraft(id);
+  },
+  async withdraw(id, reason) {
+    const b = await req(`/drafts/${enc(id)}/withdraw`, json("POST", { reason }));
+    return isDraft(b) ? absAssets(b) : this.getDraft(id);
   },
   async answerQuestion(id, index, reason) {
     const b = await req(`/drafts/${enc(id)}/questions/${index}/answer`, json("POST", { reason }));

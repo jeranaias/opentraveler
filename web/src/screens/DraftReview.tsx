@@ -559,6 +559,13 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           </button>
         )}
         <button className="btn ghost kbd-help" title="Keyboard shortcuts (?)" onClick={() => setDialog("keys")}><kbd>?</kbd></button>
+        {(draft.status === "drafted" || draft.status === "in_review" || draft.status === "approved") && (
+          <button className="btn ghost" title="Take this unreleased draft out of review (a duplicate, a part no longer wanted); audited with your reason"
+            disabled={locked} onClick={() => {
+              const why = window.prompt("Withdraw this draft? It leaves the review list and takes no more edits. Reason (at least 10 characters):");
+              if (why && why.trim().length >= 10) void run(async () => (await api()).withdraw(id, why.trim()));
+            }}>Withdraw…</button>
+        )}
         {(draft.status === "drafted" || draft.status === "in_review") && (
           <span className="tip" data-tip={approveBlock ?? undefined}>
             <button ref={approveBtn} className="btn primary" disabled={!!approveBlock}

@@ -606,6 +606,13 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         d = svc.approve(draft_id, who, accept, body.reason, without_drawing=body.without_drawing)
         return view(d.id)
 
+    @r.post("/drafts/{draft_id}/withdraw")
+    def withdraw(draft_id: str, body: dict | None = Body(None), ident: Identity = Depends(auth.current_identity)):
+        b = dict(body or {})
+        who = auth.acting(ident, b.get("user"), "withdrawing a draft", REVIEWER)
+        d = svc.withdraw(draft_id, who, b.get("reason"))
+        return view(d.id)
+
     @r.post("/drafts/{draft_id}/release", status_code=202)
     def release(draft_id: str, background: BackgroundTasks,
                 body: UserBody | None = None,

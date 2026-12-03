@@ -673,6 +673,19 @@ export const mockApi: Api = {
     return view(d);
   },
 
+  async withdraw(id, reason) {
+    await wait(120);
+    need("reviewer", "withdrawing a draft");
+    const d = get(id);
+    if (d.status === "released" || d.status === "releasing") throw err(409, "a released draft is never withdrawn; change it in a new revision");
+    if ((reason ?? "").trim().length < 10) throw err(422, "withdrawing a draft needs a reason (at least 10 characters)");
+    const at = now();
+    log(d.id, who(), "withdraw", "status", d.status, "withdrawn", at, reason.trim());
+    d.status = "withdrawn";
+    d.approved_by = null; d.approved_at = null;
+    return view(d);
+  },
+
   async answerQuestion(id, index, reason) {
     await wait(120);
     need("reviewer", "answering a question");
