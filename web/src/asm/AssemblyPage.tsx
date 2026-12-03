@@ -2,11 +2,12 @@
 // (To decide · Structure · Routing · Kits · Work instructions · Drawing · Travelers · History)
 // and the roll-ups (hours by work centre, cost, critical-path lead time, mass and CG).
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../api";
 import { StatusChip } from "../components/Chips";
 import { Dialog } from "../components/Dialog";
 import { fmtTime } from "../format";
+import { pokeQueue, useStoreVersion } from "../live";
 import type { DraftStatus, Me } from "../types";
 import { asmApi, type OutputName } from "./api";
 import { approveBlock, blocking, consumedBy, historyDetail, kitsByPartner, limitLabel, money, moveOp, opMinutes, opParts } from "./logic";
@@ -45,6 +46,39 @@ export function AssemblyPage({ id, me, toast }: Props) {
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }, [id]);
   useEffect(() => { void load(); }, [load]);
+
+  // the app's one /queue poller: when the store version moves (a release finished, another
+  // reviewer changed something), fetch the view again; the scene only when the content changed
+  const version = useStoreVersion();
+  const seen = useRef<number | null>(null);
+  const prevStatus = useRef<string | null>(null);
+  useEffect(() => {
+    if (version == null) return;
+    if (seen.current == null) { seen.current = version; return; }
+    if (version === seen.current) return;
+    seen.current = version;
+    void (async () => {
+      try {
+        const a = await asmApi();
+        const view = await a.get(id);
+        setV((cur) => {
+          if (cur && JSON.stringify(cur) === JSON.stringify(view)) return cur;
+          if (!cur || JSON.stringify(cur.mbom) !== JSON.stringify(view.mbom)) void a.scene(id).then(setScene).catch(() => {});
+          return view;
+        });
+      } catch { /* the next version change tries again */ }
+    })();
+  }, [version, id]);
+  useEffect(() => {
+    if (!v) return;
+    const was = prevStatus.current;
+    prevStatus.current = v.status;
+    // done: it went through "releasing", or finished before the first refetch saw that
+    if (v.status === "releasing" || !(was === "releasing" || (was === "approved" && releasing))) return;
+    setReleasing(false);
+    if (v.status === "released") toast("Released");
+    else toast("Release did not finish: the reason is in History", true);
+  }, [v, toast, releasing]);
 
   /** run a change; the view it returns replaces the page's, and the scene follows */
   const act = useCallback(async (f: () => Promise<AssemblyView | unknown>, ok?: string) => {
@@ -97,25 +131,23 @@ export function AssemblyPage({ id, me, toast }: Props) {
           <span className="tip" data-tip={!approver ? "Release needs the approver role" : undefined}>
             <button className="btn primary" disabled={!approver || releasing} onClick={async () => {
               setReleasing(true);
-              await act(async () => {
+              // the release runs on the server; the /queue poller polls fast while it does and
+              // the page refetches when it ends (see the version effect above)
+              const ok = await act(async () => {
                 const a = await asmApi();
-                const { job_id } = await a.release(id);
-                for (let i = 0; i < 60; i++) {
-                  const j = await a.job(job_id);
-                  if (j.state === "done" || j.state === "failed") {
-                    if (j.state === "failed") throw new Error(j.error || "release failed");
-                    break;
-                  }
-                  await new Promise((r) => setTimeout(r, 500));
-                }
+                await a.release(id);
+                pokeQueue();
                 return a.get(id);
-              }, "Released");
-              setReleasing(false);
+              });
+              if (!ok) setReleasing(false);
             }}>{releasing ? "Releasing…" : "Release to Carbon"}</button>
           </span>
         )}
       </div>
 
+      {v.status === "releasing" && (
+        <div className="review-state"><div className="rs-row"><b>Releasing</b> to {v.release?.backend === "mock" ? "the mock Carbon" : "Carbon"}: writing the make methods, then reading them back</div></div>
+      )}
       {(v.status === "released" || v.status === "approved") && (
         <div className="review-state">
           {v.status === "approved" && <div className="rs-row ok"><b>Approved</b> by {v.approved_by} on {fmtTime(v.approved_at)} <span className="faint num">· content {v.approval_sha256?.slice(0, 12)}</span></div>}

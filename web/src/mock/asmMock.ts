@@ -78,7 +78,7 @@ export const asmMock: AsmApi = {
   },
   async get(id) { await wait(150); return clone(find(id)); },
   async scene(id) { find(id); return clone(st.scene); },
-  async mesh(_id, pn) {
+  async mesh(_id, pn, _blob) {
     const url = MESHES[`./asm/meshes/${pn}.glb`];
     if (!url) throw new ApiError(404, `no mesh for ${pn}`);
     return (await fetch(url)).arrayBuffer();

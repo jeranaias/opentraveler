@@ -108,6 +108,8 @@ export interface QueueState {
   queue: { queued: number; running: number; done: number; failed: number };
   workers: Record<string, unknown> | null;
   version: number;
+  /** releases in flight (parts and assemblies) */
+  releasing?: number;
 }
 
 export interface Api {

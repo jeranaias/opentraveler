@@ -6,9 +6,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { cssVar, isDark, reducedMotion } from "../components/theme";
+import { parseGlb } from "../three/glbClient";
 import { asmApi } from "./api";
 import { limitLabel, opParts, ownerPieces, stepView } from "./logic";
 import type { AssemblyView, Scene } from "./types";
@@ -136,18 +136,28 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
       await Promise.all([...want].map(async (pn) => {
         if (c.geoms.has(pn)) return;
         try {
-          const g = await new GLTFLoader().parseAsync(await a.mesh(view.id, pn), "");
+          // parsed (and its feature edges found) in the GLB worker, off the main thread
+          const p = await parseGlb(await a.mesh(view.id, pn, scene.blobs?.[pn]), 28);
           const geos: THREE.BufferGeometry[] = [];
-          g.scene.updateMatrixWorld(true);
-          g.scene.traverse((o) => {
-            const m = o as THREE.Mesh;
-            if (m.isMesh) geos.push(m.geometry.clone().applyMatrix4(m.matrixWorld));
-          });
+          const edges: THREE.BufferGeometry[] = [];
+          const m4 = new THREE.Matrix4();
+          for (const pm of p.meshes) {
+            m4.fromArray(pm.matrix);
+            const g = new THREE.BufferGeometry();
+            g.setAttribute("position", new THREE.BufferAttribute(pm.position, 3));
+            if (pm.index) g.setIndex(new THREE.BufferAttribute(pm.index, 1));
+            geos.push(g.applyMatrix4(m4));
+            if (pm.edges) {
+              const e = new THREE.BufferGeometry();
+              e.setAttribute("position", new THREE.BufferAttribute(pm.edges, 3));
+              edges.push(e.applyMatrix4(m4));
+            }
+          }
           if (!geos.length) return;
           const geo = geos.length === 1 ? geos[0] : mergeGeoms(geos);
           geo.computeVertexNormals();
           c.geoms.set(pn, geo);
-          c.edges.set(pn, new THREE.EdgesGeometry(geo, 28));
+          c.edges.set(pn, edges.length === 1 ? edges[0] : edges.length ? mergeLines(edges) : new THREE.EdgesGeometry(geo, 28));
         } catch { miss.push(pn); }
       }));
       if (!off) { setMissing(miss); setLoaded((n) => n + 1); }
@@ -337,6 +347,16 @@ function frame(c: Ctx, box: THREE.Box3, animate: boolean) {
     c.controls.target.lerpVectors(t0c, centre, e);
     return k < 1;
   });
+}
+
+function mergeLines(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const parts = geos.map((g) => g.getAttribute("position").array as Float32Array);
+  const out = new Float32Array(parts.reduce((n, a) => n + a.length, 0));
+  let o = 0;
+  for (const a of parts) { out.set(a, o); o += a.length; }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(out, 3));
+  return g;
 }
 
 function mergeGeoms(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {

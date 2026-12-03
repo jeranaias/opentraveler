@@ -175,6 +175,8 @@ export interface Scene {
   box: [number[], number[]];
   instances: SceneInstance[];
   fixtures: Record<string, { mesh: boolean; label: string }>;
+  /** part number -> immutable mesh URL under /blobs (servers with the asset store) */
+  blobs?: Record<string, string>;
   ops: { seq: number; title: string; kind: string; fixtures: string[]; works_on: string[]; partner?: string | null }[];
 }
 

@@ -167,3 +167,52 @@ def test_mcp_assembly_tools_propose_only_and_refuse_release(ctx, tmp_path):
         call("release_assembly", asm_id=aid)
     job = call("release_assembly", asm_id=aid, human_approved=True)
     assert client.get(f"/jobs/{job['job_id']}").json()["state"] == "done"
+
+
+def test_assemblies_run_through_the_worker_pool_and_serve_meshes_as_blobs(tmp_path):
+    """With the job runner on, mesh conversion and documents run in worker processes; the
+    scene hands out immutable /blobs URLs; every save moves the /queue store version."""
+    from mfgr.jobs.pool import PoolConfig
+
+    files = example.write(tmp_path / "ex")
+    shop = example.shop()
+    svc = Service(store=Store(tmp_path / "db.sqlite3"), data_dir=tmp_path / "data",
+                  stages=fake_stages(shop=lambda: shop), carbon=CarbonConfig(backend="mock"),
+                  backend_factory=lambda cfg: InMemoryBackend(), release_impl=basic_release,
+                  drawing_checker=passing_checker, use_pool=True, job_tasks="pool_fakes",
+                  pool_config=PoolConfig(workers=1, interactive_workers=1, timeout_s=120, mem_mb=0, max_jobs=50,
+                                         priority="below_normal", idle_stop_s=300))
+    with TestClient(create_app(svc, web_dist=False)) as client:
+        v0 = client.get("/queue", headers=U).json()["version"]
+        d = _import(client, files)
+        stats = client.get("/queue", headers=U).json()["workers"]
+        assert stats["completed"] >= 1, stats  # the meshes were read in a worker
+        assert client.get("/queue", headers=U).json()["version"] > v0
+        sc = client.get(f"/assemblies/{d['id']}/scene").json()
+        url = sc["blobs"]["EX-RAIL-201"]
+        assert url.startswith("/blobs/") and url.endswith(".glb")
+        r = client.get(url)
+        assert r.status_code == 200 and r.content[:4] == b"glTF"
+        assert "immutable" in r.headers["cache-control"]
+        r = client.get(f"/assemblies/{d['id']}/mesh/EX-RAIL-201.glb", follow_redirects=False)
+        assert r.status_code == 307
+        done = stats["completed"]
+        r = client.get(f"/assemblies/{d['id']}/outputs/kits.pdf")
+        assert r.status_code == 200 and r.content[:4] == b"%PDF"
+        assert client.get("/queue", headers=U).json()["workers"]["completed"] > done  # built in a worker
+        assert client.get("/queue", headers=U).json()["releasing"] == 0
+
+
+def test_a_release_cut_off_by_a_restart_goes_back_to_approved(tmp_path):
+    from mfgr.assembly.service import AssemblyService
+
+    st = Store(tmp_path / "db.sqlite3")
+    svc = AssemblyService(store=st, data_dir=tmp_path / "data", shop_fn=example.shop)
+    files = example.write(tmp_path / "ex")
+    d = svc.create(files["bom"].read_bytes(), "bom.csv", "j.engineer", sequence=files["sequence"].read_bytes())
+    svc.approve(d.id, "j.engineer", None)
+    svc.start_release(d.id, "j.engineer")
+    assert svc.get(d.id).status == "releasing"
+    again = AssemblyService(store=st, data_dir=tmp_path / "data", shop_fn=example.shop)
+    assert again.get(d.id).status == "approved"
+    assert again.history(d.id)[-1]["action"] == "release_failed"

@@ -13,14 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
 from mfgr.assembly import docs as docs_mod
-from mfgr.assembly import drawing as drawing_mod
 from mfgr.assembly import mbom as mbom_mod
-from mfgr.assembly import mesh as mesh_mod
 from mfgr.assembly import scene as scene_mod
 from mfgr.assembly.bom_io import to_rows
 from mfgr.assembly.draft import kits
@@ -28,16 +26,6 @@ from mfgr.assembly.model import approval_hash
 from mfgr.assembly.service import AsmConflict, AsmInvalid, AsmNotFound, AssemblyService
 
 MAX_BYTES = 200 * 1024 * 1024
-
-
-def meshes(svc: AssemblyService, asm_id: str) -> dict[str, mesh_mod.Mesh]:
-    d = svc.get(asm_id)
-    out = {}
-    for pn in d.mbom.items:
-        p = svc.mesh_path(asm_id, pn)
-        if p is not None:
-            out[pn] = mesh_mod.read_glb(p)
-    return out
 
 
 def view(svc: AssemblyService, asm_id: str) -> dict:
@@ -133,6 +121,8 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         sc = scene_mod.scene(d, svc.bounds(d))
         sc["ops"] = [{"seq": o.seq, "title": o.title, "kind": o.kind, "fixtures": o.fixtures, "works_on": o.works_on,
                       "partner": o.partner} for o in d.ordered_ops()]
+        # item meshes as immutable content-addressed assets (fetched once, cached for good)
+        sc["blobs"] = svc.blob_urls(d)
         return sc
 
     @r.get("/assemblies/{asm_id}/mesh/{pn}")
@@ -141,6 +131,9 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         p = guard(svc.mesh_path, asm_id, pn)
         if p is None:
             raise HTTPException(404, f"no mesh for {pn}")
+        url = svc.blob_urls(svc.get(asm_id)).get(pn)
+        if url:  # the immutable copy under /blobs (relative: the API root is the router's prefix)
+            return RedirectResponse(f"../../..{url}", status_code=307)
         return FileResponse(p, media_type="model/gltf-binary")
 
     @r.get("/assemblies/{asm_id}/history")
@@ -274,12 +267,18 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         shop = svc.shop()
         k = _key(d)
         mark = None if d.status in ("approved", "released") else "DRAFT"
+
+        def doc(kind: str, dest: Path, **kw) -> None:
+            """Build a document in a worker process (the request waits; a crash fails only it)."""
+            guard(svc.work, "document", {"draft": d.model_dump_json(), "kind": kind, "dest": str(dest),
+                                         "meshes_dir": str(svc.dir(asm_id) / "meshes"),
+                                         "shop": shop.model_dump_json() if shop is not None else None, **kw},
+                  f"building {kind} for {d.root}")
         if name.startswith("drawing"):
             tag = f"{k}{'x' if exploded else 'i'}"
             folder = out / f"drawing_{tag}"
             if not (folder / "assembly_drawing.pdf").is_file():
-                drawing_mod.write_drawings(d, meshes(svc, asm_id), folder, shop, exploded=exploded,
-                                           date=(d.approved_at or d.created_at)[:10], watermark=mark)
+                doc("drawing", folder, exploded=exploded, watermark=mark)
             if name == "drawing.pdf":
                 return FileResponse(folder / "assembly_drawing.pdf", media_type="application/pdf",
                                     filename=f"{d.root}_assembly_drawing.pdf")
@@ -296,17 +295,12 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         if name in ("instructions.html", "kits.html"):
             p = out / f"{name.split('.')[0]}_{k}.html"
             if not p.is_file():
-                text = docs_mod.booklet_html(d, meshes(svc, asm_id), shop) if name.startswith("instr") \
-                    else docs_mod.kits_html(d, shop)
-                p.write_text(text, encoding="utf-8")
+                doc(name, p)
             return HTMLResponse(p.read_text(encoding="utf-8"))
         if name in ("instructions.pdf", "kits.pdf"):
             p = out / f"{name.split('.')[0]}_{k}.pdf"
             if not p.is_file():
-                if name.startswith("instr"):
-                    docs_mod.booklet_pdf(d, meshes(svc, asm_id), p, shop)
-                else:
-                    docs_mod.kits_pdf(d, p, shop)
+                doc(name, p)
             return FileResponse(p, media_type="application/pdf", filename=f"{d.root}_{name}")
         if name.startswith("traveler-"):
             sn, _, ext = name[len("traveler-"):].rpartition(".")
@@ -317,7 +311,7 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                 return HTMLResponse(docs_mod.traveler_html(d, unit, shop))
             if ext == "pdf":
                 p = out / f"traveler_{sn}.pdf"
-                docs_mod.traveler_pdf(d, unit, p, shop)
+                doc("traveler.pdf", p, serial=sn)
                 return FileResponse(p, media_type="application/pdf", filename=f"{d.root}_SN{sn}_traveler.pdf")
         if name in ("ebom.csv", "mbom.csv"):
             import csv

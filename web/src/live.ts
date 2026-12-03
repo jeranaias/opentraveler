@@ -1,4 +1,4 @@
-// The progress channel: GET /queue polled every 2 s while uploads draft, every 15 s otherwise,
+// The progress channel: GET /queue polled every 2 s while uploads draft or releases run, every 15 s otherwise,
 // paused while the tab is hidden. Screens subscribe and refetch what they show when the
 // store version moves. One poller for the whole app, however many screens listen.
 
@@ -17,7 +17,7 @@ export const IDLE_MS = 15000;
 
 /** Poll interval for a queue state: fast while anything is queued or running. */
 export function pollMs(q: QueueState | null): number {
-  return q && q.queue.queued + q.queue.running > 0 ? BUSY_MS : IDLE_MS;
+  return q && q.queue.queued + q.queue.running + (q.releasing ?? 0) > 0 ? BUSY_MS : IDLE_MS;
 }
 
 async function tick() {

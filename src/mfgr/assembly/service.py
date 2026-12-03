@@ -38,9 +38,13 @@ CREATE TABLE IF NOT EXISTS assemblies (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+INSERT OR IGNORE INTO kv (key, value) VALUES ('version', 0);
 """
 
-VIEWER_MAX_FACES = 60000
+#: work in a worker process is given this long before the request fails
+POOL_TIMEOUT_S = 900.0
+
 
 
 class AsmNotFound(KeyError):
@@ -66,13 +70,72 @@ class AssemblyService:
     store: object  # mfgr.api.store.Store
     data_dir: Path
     shop_fn: object = None  # () -> ShopConfig | None
+    #: () -> the API's job runner (mfgr.api.runner.JobRunner) or None: heavy work (meshes,
+    #: documents) then runs in its worker processes instead of this one
+    runner_fn: object = None
     _lock: threading.RLock = field(default_factory=threading.RLock)
     _bounds: dict = field(default_factory=dict)
+    _blobs: dict = field(default_factory=dict)
 
     def __post_init__(self):
         self.data_dir = Path(self.data_dir)
         with self.store._lock:
             self.store._db.executescript(SCHEMA)
+        # a release cut off by a restart did not finish: back to approved, and said so
+        for r in self.store._q("SELECT id FROM assemblies WHERE status='releasing'"):
+            d = self.get(r["id"])
+            d.status = "approved"
+            self._save(d)
+            self.audit(d.id, "system", "release_failed", "status", "releasing", "approved",
+                       "the server restarted during the release; release it again")
+
+    # ------------------------------------------------------------ worker processes
+
+    def work(self, name: str, args: dict, label: str) -> dict:
+        """Run ``mfgr.assembly.tasks.<name>`` in the job runner's pool (interactive lane, the
+        request waits), or here when there is no runner. A worker crash or timeout is an
+        AsmInvalid for this request; the server carries on."""
+        runner = self.runner_fn() if self.runner_fn else None
+        if runner is None:
+            from . import tasks
+
+            return getattr(tasks, name)(args, lambda s: None)
+        from mfgr.jobs.pool import Task, TaskFailed
+
+        fut = runner.pool.submit(Task(f"mfgr.assembly.tasks:{name}", args, timeout_s=POOL_TIMEOUT_S,
+                                      interactive=True, label=label))
+        try:
+            return fut.result()
+        except TaskFailed as e:
+            raise AsmInvalid(f"{label}: {e}") from None
+
+    @property
+    def assets_dir(self) -> Path:
+        return self.data_dir / "assets"
+
+    def blob_urls(self, d: AssemblyDraft) -> dict[str, str]:
+        """{part number: "/blobs/<sha256>.glb"}: each item mesh as an immutable,
+        content-addressed asset (served by the API's /blobs route, cached for good)."""
+        from mfgr.assets import publish
+
+        out: dict[str, str] = {}
+        base = self.dir(d.id) / "meshes"
+        for pn, it in d.mbom.items.items():
+            if not it.mesh:
+                continue
+            p = base / Path(it.mesh).name
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            key = (str(p), st.st_mtime_ns, st.st_size)
+            name = self._blobs.get(key)
+            if name is None:
+                with self._lock:  # publish's temp name is per process: one publisher at a time
+                    name = self._blobs.get(key) or publish(p, self.assets_dir)
+                    self._blobs[key] = name
+            out[pn] = f"/blobs/{name}"
+        return out
 
     # ------------------------------------------------------------ storage
 
@@ -113,6 +176,8 @@ class AssemblyService:
             else:
                 self.store._db.execute("UPDATE assemblies SET status=?, data=?, seeds=?, updated_at=? WHERE id=?",
                                        (d.status, d.model_dump_json(), json.dumps(seeds), now(), d.id))
+            # the store version /queue reports: open pages refetch when it moves
+            self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
 
     def list(self) -> list[dict]:
         out = []
@@ -171,6 +236,7 @@ class AssemblyService:
         tmp = base / "_in"
         tmp.mkdir(exist_ok=True)
         matched = 0
+        jobs: list[dict] = []
         for pn, it in bom.items.items():
             if it.kind == "assembly":
                 continue
@@ -188,19 +254,18 @@ class AssemblyService:
                 bom.items[pn] = it.model_copy(update={"mesh": None})
                 continue
             fname, data = src
-            p = tmp / Path(fname).name
+            p = tmp / f"{len(jobs):04d}_{Path(fname).name}"
             p.write_bytes(data)
-            try:
-                m = mesh_mod.read_mesh(p)
-            except (ValueError, OSError) as e:
-                notes.append(f"{pn}: {fname} is not a readable mesh ({e})")
-                bom.items[pn] = it.model_copy(update={"mesh": None})
-                continue
-            m = mesh_mod.decimate(m, VIEWER_MAX_FACES)
-            out = f"{_safe(pn)}.glb"
-            mesh_mod.write_glb(m, base / out)
-            bom.items[pn] = it.model_copy(update={"mesh": out})
-            matched += 1
+            jobs.append({"pn": pn, "src": str(p), "dest": str(base / f"{_safe(pn)}.glb")})
+        if jobs:
+            res = self.work("meshes", {"jobs": jobs}, f"reading {len(jobs)} item meshes")
+            for pn, msg in res["errors"].items():
+                src_name = next(Path(j["src"]).name.split("_", 1)[1] for j in jobs if j["pn"] == pn)
+                notes.append(f"{pn}: {src_name} is not a readable mesh ({msg})")
+                bom.items[pn] = bom.items[pn].model_copy(update={"mesh": None})
+            for pn, name in res["meshes"].items():
+                bom.items[pn] = bom.items[pn].model_copy(update={"mesh": name})
+            matched = len(res["meshes"])
         for p in tmp.iterdir():
             p.unlink()
         tmp.rmdir()

@@ -2,7 +2,7 @@
 // (MBOM edits, reorders, deletes) and returns the assembly view. In mock mode
 // (VITE_MOCK=1) the same interface runs on the sample cart in src/mock/asm/.
 
-import { ApiError, BASE, MOCK, getUser } from "../api";
+import { ApiError, BASE, MOCK, apiUrl, getUser } from "../api";
 import { guardApproverName } from "../names";
 import type { AsmSummary, AssemblyView, HistoryRow, Scene } from "./types";
 
@@ -22,7 +22,8 @@ export interface AsmApi {
   list(): Promise<AsmSummary[]>;
   get(id: string): Promise<AssemblyView>;
   scene(id: string): Promise<Scene>;
-  mesh(id: string, pn: string): Promise<ArrayBuffer>;
+  /** an item mesh: from its immutable /blobs URL when the scene gives one (browser-cached), else by part number */
+  mesh(id: string, pn: string, blob?: string): Promise<ArrayBuffer>;
   history(id: string): Promise<HistoryRow[]>;
   importBom(f: ImportFields): Promise<AssemblyView>;
   mbom(id: string, action: string, body: Record<string, unknown>, reason: string): Promise<AssemblyView>;
@@ -69,8 +70,8 @@ const http: AsmApi = {
   async list() { return (await req("/assemblies")) as AsmSummary[]; },
   async get(id) { return (await req(`/assemblies/${enc(id)}`)) as AssemblyView; },
   async scene(id) { return (await req(`/assemblies/${enc(id)}/scene`)) as Scene; },
-  async mesh(id, pn) {
-    const r = await fetch(`${BASE}/assemblies/${enc(id)}/mesh/${enc(pn)}.glb`);
+  async mesh(id, pn, blob) {
+    const r = await fetch(blob ? apiUrl(blob) : `${BASE}/assemblies/${enc(id)}/mesh/${enc(pn)}.glb`);
     if (!r.ok) throw new ApiError(r.status, `no mesh for ${pn}`);
     return r.arrayBuffer();
   },
