@@ -129,7 +129,6 @@ const PREFIX: Record<string, string> = {
   quad_motor_mount: "MOUNT", welded_bracket: "FRAME", spindle_shaft: "SHAFT", pump_hub: "HUB",
 };
 const PROJECTS = ["Project A", "Project B", "Project C", "Project D", "Project E"];
-const SYNTH_STATUS: DraftStatus[] = ["drafted", "drafted", "drafted", "in_review", "drafted", "in_review", "approved", "released", "released", "drafted"];
 const STAGES = ["queued", "analysing the model", "routing", "sectioning", "drawing the sheet", "making thumbnails"];
 const JOBS_T0 = Date.now();
 
@@ -141,7 +140,7 @@ const synth = new Map<string, Synth>();
     const f = heroFolders[i % heroFolders.length];
     const pfx = PREFIX[f] ?? "PART";
     const s: Synth = { id: `s-${i}`, folder: f, part_number: `${pfx}-${String(i).padStart(4, "0")}`,
-      description: `Synthetic ${pfx.toLowerCase()} ${i}`, status: SYNTH_STATUS[i % SYNTH_STATUS.length],
+      description: `Synthetic ${pfx.toLowerCase()} ${i}`, status: "drafted",
       project: PROJECTS[i % PROJECTS.length], at: new Date(t0 - i * 7 * 60000).toISOString() };
     synth.set(s.id, s);
     updated.set(s.id, s.at);
@@ -158,16 +157,13 @@ function materialize(s: Synth): Draft {
   d.status = s.status;
   d.approved_by = null;
   d.approved_at = null;
-  if (s.status === "approved" || s.status === "released") {
-    d.approved_by = "sample approver";
-    d.approved_at = s.at;
-    d.approval = { approved_by: "sample approver", approved_at: s.at, content_sha256: "0".repeat(64), accepted: [] };
-  }
   folder.set(d.id, s.folder);
   drafts.set(d.id, d);
   log(d.id, "system", "drafted", null, null, `${d.geometry.source_file} (synthetic copy)`, s.at);
   return d;
 }
+
+/* End of seed. Below: list rows, filters and queries (they name every status). */
 
 /** Each sample part's list row as first drafted (the synthetic rows copy it). */
 const heroRows = new Map<string, DraftSummary>();

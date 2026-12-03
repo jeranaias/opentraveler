@@ -31,7 +31,8 @@ def test_sample_draft_starts_drafted(path):
 def _seed_block() -> str:
     src = (WEB / "mockApi.ts").read_text(encoding="utf-8")
     start = src.index("/** Seed:")
-    return src[start:src.index("const RELEASE_STEPS", start)]
+    end = src.find("/* End of seed.", start)
+    return src[start:end if end >= 0 else src.index("const RELEASE_STEPS", start)]
 
 
 def test_mock_seed_logs_only_the_drafted_event():
