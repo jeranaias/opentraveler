@@ -347,7 +347,7 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
                 return (
                   <li key={c.line}><span className="num find">{ln?.find}</span>
                     <span className="sp-pn">{it?.description || ln?.child}
-                      {by && <span className="sp-on faint">on {by.join(", ")}</span>}
+                      {by && <span className="sp-on faint">{by[0]?.startsWith("held") ? by.join(", ") : `on ${by.join(", ")}`}</span>}
                       {bad && <span className="sp-on bad" title={bad}>nothing holds it yet</span>}
                     </span>
                     <span className="faint num">{c.qty} {ln?.unit}</span></li>
