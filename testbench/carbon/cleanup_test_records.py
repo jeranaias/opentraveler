@@ -143,9 +143,12 @@ def delete(b, p: dict) -> dict:
         if tools:  # a Tool item's "tool" row is keyed by its readable id (no foreign key to cascade)
             b._q('DELETE FROM "tool" WHERE "id" = ANY(%s) AND "companyId" = %s', (tools, b.company_id))
         if parts:
+            # assembly BOM lines point at their child items (RESTRICT): drop them before the items
+            b._q('DELETE FROM "methodMaterial" WHERE "itemId" = ANY(%s) AND "companyId" = %s', (parts, b.company_id))
             b._q('DELETE FROM "item" WHERE "id" = ANY(%s) AND "companyId" = %s', (parts, b.company_id))
             readable = sorted({i["readableId"] for i in p["items"] if i["type"] != "Material"})
-            b._q('DELETE FROM "part" WHERE "id" = ANY(%s) AND "companyId" = %s', (readable, b.company_id))
+            for side in ("part", "consumable", "fixture"):
+                b._q(f'DELETE FROM "{side}" WHERE "id" = ANY(%s) AND "companyId" = %s', (readable, b.company_id))
         if mats:
             b._q('DELETE FROM "item" WHERE "id" = ANY(%s) AND "companyId" = %s', (mats, b.company_id))
         if p["suppliers"]:

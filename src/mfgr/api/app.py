@@ -492,17 +492,25 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         out["version"] = _version()
         return out
 
+    def releasing() -> int:
+        """Releases in flight (parts and assemblies): the web polls fast while any run."""
+        n = svc.store._q("SELECT COUNT(*) AS n FROM drafts WHERE status='releasing'")[0]["n"]
+        if svc.store._q("SELECT name FROM sqlite_master WHERE type='table' AND name='assemblies'"):
+            n += svc.store._q("SELECT COUNT(*) AS n FROM assemblies WHERE status='releasing'")[0]["n"]
+        return int(n)
+
     @r.get("/queue")
     def queue_status():
         """The job runner: workers (alive, busy, what each is doing and for how long, crashes,
         timeouts), the queue by state, and the change ``version``. Cheap: poll it."""
         if svc.runner is None:
             subs = {r["state"]: r["n"] for r in svc.store._q("SELECT state, COUNT(*) AS n FROM submissions GROUP BY state")}
-            return {"runner": False, "queue": {"queued": subs.get("pending", 0), "running": subs.get("running", 0),
+            return {"runner": False, "releasing": releasing(),
+                    "queue": {"queued": subs.get("pending", 0), "running": subs.get("running", 0),
                                                "done": subs.get("done", 0), "failed": subs.get("failed", 0)},
                     "workers": None, "version": _version()}
         st = svc.runner.status()
-        return {"runner": True, **st}
+        return {"runner": True, **st, "releasing": releasing()}
 
     @r.get("/drafts/{draft_id}")
     def get_draft(draft_id: str):
@@ -700,7 +708,14 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     if dec.apply not in svc.after_draft:
         svc.after_draft.append(dec.apply)
     # decisions first: its /shop/review-rules must win over the shop router's /shop/{section}
-    for router in (open_r, r, decisions_api.router(svc), shop_api.router(svc), ops.ops_router(svc)):
+    from mfgr.api import assembly as assembly_api
+    from mfgr.assembly.service import AssemblyService
+
+    asm_svc = AssemblyService(store=svc.store, data_dir=svc.data_dir, shop_fn=svc._shop_or_none,
+                              runner_fn=lambda: svc.runner)
+    app.state.assemblies = asm_svc
+    asm_r = assembly_api.router(asm_svc, lambda: svc.backend_factory(svc.carbon), svc.carbon.backend)
+    for router in (open_r, r, decisions_api.router(svc), shop_api.router(svc), ops.ops_router(svc), asm_r):
         app.include_router(router)
         app.include_router(router, prefix="/api", include_in_schema=False)
 

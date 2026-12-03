@@ -562,3 +562,36 @@ def test_documents_attach_to_the_item(backend, tmp_path, monkeypatch):
     assert len(docs) == 4
     r2 = _release(d, backend)
     assert r2.ok and r2.carbon_make_method_id == r.carbon_make_method_id
+
+
+def test_assembly_release_writes_bom_lines_and_fixtures_with_a_clean_read_back(backend):
+    """The synthetic cart, renamed to this run's part numbers: one make method per built
+    assembly, BOM lines tied to the op that consumes them, fixtures on their ops; a second
+    release rolls the versions and still reads back clean."""
+    from mfgr.assembly import bom_io, draft as D, example, release as R
+    from mfgr.assembly.model import approval_hash as asm_hash
+
+    pre = f"TB-{RUN}-A"
+    ebom = bom_io.load_bom(example.bom_csv().replace("EX-", pre).encode(), "bom.csv")
+    seq = json.loads(json.dumps(example.sequence()).replace("EX-", pre))
+    shop = example.shop()
+    d, seeds = D.draft_assembly("asm_tb", ebom, shop, {}, steps=bom_io.load_sequence(seq))
+    D.refresh(d, shop, {}, seeds)
+    for q in d.questions:
+        q.status = "answered"
+    d.status, d.approved_by, d.approved_at = "approved", "tb-approver", "2026-01-01T00:00:00+00:00"
+    d.approval_sha256 = asm_hash(d)
+    for _ in range(2):
+        r = R.release(d, backend, shop)
+        assert r.ok, r.error
+        assert r.readback_diff == []
+    root = d.mbom.root
+    bb = backend.read_back_bom(r.items[root])
+    assert len(bb["materials"]) == len(d.mbom.direct_lines(root))
+    assert all(m["operation_seq"] is not None for m in bb["materials"])
+    fixtures = {s: fs for a in r.methods for s, fs in backend.read_back_bom(r.items[a])["tools"].items()}
+    assert fixtures, "the example's bonding fixture is on its op"
+    with backend.tx():
+        n = backend._one('SELECT count(*) AS n FROM "makeMethod" WHERE "itemId" = %s AND "status" = \'Active\'',
+                         (r.items[root],))["n"]
+    assert n == 1

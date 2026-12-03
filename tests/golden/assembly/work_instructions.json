@@ -1,0 +1,374 @@
+{
+ "steps": [
+  {
+   "callouts": [],
+   "checks": [],
+   "fixtures": [
+    "EX-JIG-800"
+   ],
+   "kind": "bench",
+   "partner": "Frame cell",
+   "parts": [
+    [
+     1,
+     "EX-RAIL-201",
+     2.0,
+     "ea"
+    ],
+    [
+     2,
+     "EX-XMB-202",
+     3.0,
+     "ea"
+    ]
+   ],
+   "picture": {
+    "adds": [
+     1,
+     2
+    ],
+    "bodies": 3
+   },
+   "seq": 10,
+   "text": "",
+   "title": "Lay the rails and cross members on the jig",
+   "work_center": "ASM-BENCH"
+  },
+  {
+   "callouts": [],
+   "checks": [
+    [
+     "IP020-1",
+     "Deck flat to the frame",
+     "feeler gauge",
+     "0 +0.5 / -0 mm"
+    ],
+    [
+     "IP020-2",
+     "Bond line: continuous squeeze-out, no voids at the edges",
+     "visual",
+     "continuous fillet, no voids"
+    ]
+   ],
+   "fixtures": [
+    "EX-JIG-800"
+   ],
+   "kind": "bond",
+   "partner": "Frame cell",
+   "parts": [
+    [
+     3,
+     "EX-DECK-203",
+     1.0,
+     "ea"
+    ],
+    [
+     4,
+     "EX-ADH-901",
+     40.0,
+     "g"
+    ]
+   ],
+   "picture": {
+    "adds": [
+     3
+    ],
+    "bodies": 4
+   },
+   "seq": 20,
+   "text": "Abrade and clean both faces; bead along every member; weight the panel down.",
+   "title": "Bond the deck panel to the frame",
+   "work_center": "ASM-BOND"
+  },
+  {
+   "callouts": [
+    "Cure 120 min"
+   ],
+   "checks": [],
+   "fixtures": [
+    "EX-JIG-800"
+   ],
+   "kind": "cure",
+   "partner": "Frame cell",
+   "parts": [],
+   "picture": {
+    "adds": [],
+    "bodies": 4
+   },
+   "seq": 30,
+   "text": "",
+   "title": "Cure the deck bond",
+   "work_center": "ASM-OVEN"
+  },
+  {
+   "callouts": [
+    "Torque Screw M5 x 12 to 4 N.m"
+   ],
+   "checks": [
+    [
+     "IP040-1",
+     "Torque Screw M5 x 12",
+     "torque wrench",
+     "4 ± 0.4 N.m"
+    ]
+   ],
+   "fixtures": [],
+   "kind": "bench",
+   "partner": "Frame cell",
+   "parts": [
+    [
+     5,
+     "EX-SCR-902",
+     12.0,
+     "ea"
+    ]
+   ],
+   "picture": {
+    "adds": [
+     5
+    ],
+    "bodies": 4
+   },
+   "seq": 40,
+   "text": "",
+   "title": "Screw the deck to the cross members",
+   "work_center": "ASM-BENCH"
+  },
+  {
+   "callouts": [
+    "Torque Lock nut M12 to 40 N.m"
+   ],
+   "checks": [
+    [
+     "IP050-1",
+     "Torque Lock nut M12",
+     "torque wrench",
+     "40 ± 4 N.m"
+    ]
+   ],
+   "fixtures": [],
+   "kind": "bench",
+   "partner": "Frame cell",
+   "parts": [
+    [
+     1,
+     "EX-AXLE-301",
+     1.0,
+     "ea"
+    ],
+    [
+     2,
+     "EX-WHL-302",
+     2.0,
+     "ea"
+    ],
+    [
+     3,
+     "EX-NUT-903",
+     2.0,
+     "ea"
+    ]
+   ],
+   "picture": {
+    "adds": [
+     1,
+     2,
+     3
+    ],
+    "bodies": 3
+   },
+   "seq": 50,
+   "text": "",
+   "title": "Fit the wheels to the axle",
+   "work_center": "ASM-BENCH"
+  },
+  {
+   "callouts": [],
+   "checks": [],
+   "fixtures": [],
+   "kind": "kit_out",
+   "partner": "Kit-out cell",
+   "parts": [
+    [
+     1,
+     "EX-BOX-501",
+     1.0,
+     "ea"
+    ],
+    [
+     2,
+     "EX-PCB-502",
+     1.0,
+     "ea"
+    ],
+    [
+     3,
+     "EX-BAT-503",
+     1.0,
+     "ea"
+    ],
+    [
+     4,
+     "EX-HRN-504",
+     1.0,
+     "ea"
+    ],
+    [
+     6,
+     "EX-TIE-904",
+     6.0,
+     "ea"
+    ]
+   ],
+   "picture": {
+    "adds": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "bodies": 4
+   },
+   "seq": 60,
+   "text": "",
+   "title": "Build the control box",
+   "work_center": "ASM-KIT"
+  },
+  {
+   "callouts": [],
+   "checks": [
+    [
+     "IP070-1",
+     "Controller boots and reads the battery",
+     "test procedure",
+     "pass"
+    ]
+   ],
+   "fixtures": [],
+   "kind": "test",
+   "partner": "Kit-out cell",
+   "parts": [],
+   "picture": {
+    "adds": [],
+    "bodies": 4
+   },
+   "seq": 70,
+   "text": "",
+   "title": "Power-on test of the control box",
+   "work_center": "ASM-TEST"
+  },
+  {
+   "callouts": [],
+   "checks": [],
+   "fixtures": [],
+   "kind": "bench",
+   "partner": "Kit-out cell",
+   "parts": [
+    [
+     5,
+     "EX-LID-505",
+     1.0,
+     "ea"
+    ]
+   ],
+   "picture": {
+    "adds": [
+     5
+    ],
+    "bodies": 5
+   },
+   "seq": 80,
+   "text": "",
+   "title": "Close the control box",
+   "work_center": "ASM-BENCH"
+  },
+  {
+   "callouts": [
+    "Torque Screw M5 x 12 to 4 N.m"
+   ],
+   "checks": [
+    [
+     "IP090-1",
+     "Torque Screw M5 x 12",
+     "torque wrench",
+     "4 ± 0.4 N.m"
+    ]
+   ],
+   "fixtures": [],
+   "kind": "bench",
+   "partner": "Kit-out cell",
+   "parts": [
+    [
+     1,
+     "EX-CHS-200",
+     1.0,
+     "ea"
+    ],
+    [
+     2,
+     "EX-AXL-300",
+     1.0,
+     "ea"
+    ],
+    [
+     3,
+     "EX-AXL-300",
+     1.0,
+     "ea"
+    ],
+    [
+     4,
+     "EX-HDL-400",
+     1.0,
+     "ea"
+    ],
+    [
+     5,
+     "EX-CTL-500",
+     1.0,
+     "ea"
+    ],
+    [
+     6,
+     "EX-SCR-902",
+     8.0,
+     "ea"
+    ]
+   ],
+   "picture": {
+    "adds": [
+     4,
+     6
+    ],
+    "bodies": 17
+   },
+   "seq": 90,
+   "text": "",
+   "title": "Mount the axles, handle and control box on the chassis",
+   "work_center": "ASM-BENCH"
+  },
+  {
+   "callouts": [],
+   "checks": [
+    [
+     "IP100-1",
+     "Product mass (against the roll-up) and CG",
+     "scales / CG rig",
+     "15.75 ± 0.47 kg"
+    ]
+   ],
+   "fixtures": [],
+   "kind": "inspect",
+   "partner": "Kit-out cell",
+   "parts": [],
+   "picture": {
+    "adds": [],
+    "bodies": 17
+   },
+   "seq": 100,
+   "text": "",
+   "title": "Final inspection: weigh and check CG (Example cart)",
+   "work_center": "INSP-01"
+  }
+ ]
+}

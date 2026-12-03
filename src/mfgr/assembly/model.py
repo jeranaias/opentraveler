@@ -1,0 +1,396 @@
+"""The assembly data model. Units: mm, minutes, kg. Part numbers are the item keys; BOM
+line ids (``L001``) and question ids (``<code>:<ref>``) are stable, so a line keeps its id
+from the EBOM import through the MBOM edits, the routing, the kits and the ERP release.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+#: what an item is in an assembly
+ItemKind = Literal["assembly", "part", "buy", "consumable", "fixture"]
+
+#: how a consumable is kitted (and counted in the ERP)
+ConsumableBasis = Literal["each", "weight", "length", "volume", "area"]
+
+#: units a BOM line may be counted in, by basis
+UNITS: dict[str, tuple[str, ...]] = {
+    "each": ("ea",),
+    "weight": ("g", "kg"),
+    "length": ("mm", "m"),
+    "volume": ("ml", "l"),
+    "area": ("m2",),
+}
+
+ASSEMBLY_FAMILY = "assembly"
+
+
+class AsmItem(BaseModel):
+    """An item of the product: an assembly, a made part, a bought item, a consumable or a
+    fixture. An assembly has no STEP of its own: its geometry is its children, placed."""
+
+    part_number: str
+    revision: str = "A"
+    description: str = ""
+    kind: ItemKind = "part"
+    make_buy: Literal["make", "buy"] = "make"
+    family: str | None = None  # "assembly", a process family, or None
+    unit: str = "ea"  # how the item is counted (consumables: g, kg, m, ml ...)
+    consumable_basis: ConsumableBasis | None = None  # consumables: kitted by weight, length ...
+    mass_kg: float | None = None  # per unit (per ea, per kg of a consumable == 1)
+    cg_mm: tuple[float, float, float] | None = None  # in the item's own frame
+    mesh: str | None = None  # file name of the item's mesh (glb) in the assembly's folder
+    supplier: str | None = None
+    mpn: str | None = None
+    unit_cost: float | None = None  # per unit, shop currency
+    lead_days: float | None = None  # bought items: supplier lead; made parts: make lead
+    draft_id: str | None = None  # the part's own OpenTraveler draft, when it has one
+    partner: str | None = None  # who builds or fits it (a partner shop, a cell)
+    location: str | None = None  # stores location for the pick list
+    cure_min: float | None = None  # adhesives and sealants: cure / dwell time
+    torque_nm: float | None = None  # fasteners: the installation torque
+    fixture_for: list[str] = Field(default_factory=list)  # fixtures: the assemblies built on it
+    tags: list[str] = Field(default_factory=list)  # structure, skin, inner, outer, bonded, mechanical ...
+    notes: str | None = None
+    origin: Literal["ebom", "mbom"] = "ebom"  # mbom: added for the build (a build sub-assembly, a fixture)
+
+
+class BomLine(BaseModel):
+    """One parent -> child line of the indented BOM."""
+
+    id: str  # "L001": stable across EBOM, MBOM, routing and release
+    parent: str
+    child: str
+    find: int  # find number on the parent's parts list and balloons
+    qty: float = 1.0
+    unit: str = "ea"
+    placement: list[float] | None = None  # 4x4 row-major transform, child frame -> parent frame, mm
+    ref_des: str | None = None
+    notes: str | None = None
+    phantom: bool = False  # MBOM: the child is not built on its own; its children go into the parent
+    origin: Literal["ebom", "mbom"] = "ebom"
+
+
+class Bom(BaseModel):
+    root: str
+    items: dict[str, AsmItem]
+    lines: list[BomLine] = Field(default_factory=list)
+
+    # ---- navigation ----
+    def children(self, parent: str) -> list[BomLine]:
+        return sorted((ln for ln in self.lines if ln.parent == parent), key=lambda ln: (ln.find, ln.id))
+
+    def line(self, line_id: str) -> BomLine | None:
+        return next((ln for ln in self.lines if ln.id == line_id), None)
+
+    def parents_of(self, child: str) -> list[BomLine]:
+        return [ln for ln in self.lines if ln.child == child]
+
+    def is_assembly(self, pn: str) -> bool:
+        it = self.items.get(pn)
+        return bool(it and it.kind == "assembly")
+
+    def assemblies(self) -> list[str]:
+        """Every assembly reachable from the root, deepest first (build order)."""
+        depth: dict[str, int] = {}
+
+        def walk(pn: str, d: int, seen: tuple[str, ...]) -> None:
+            if pn in seen:
+                return
+            if self.is_assembly(pn):
+                depth[pn] = max(depth.get(pn, 0), d)
+                for ln in self.children(pn):
+                    walk(ln.child, d + 1, seen + (pn,))
+
+        walk(self.root, 0, ())
+        return sorted(depth, key=lambda p: (-depth[p], p))
+
+    def built_assemblies(self) -> list[str]:
+        """Assemblies that are built on their own (not phantom anywhere), deepest first."""
+        phantom = {ln.child for ln in self.lines if ln.phantom}
+        return [a for a in self.assemblies() if a == self.root or a not in phantom]
+
+    def consumable_lines(self) -> list[BomLine]:
+        """The lines an assembly op consumes: every line under a built assembly, with a phantom
+        line replaced by its children's lines (recursively)."""
+        out: list[BomLine] = []
+        for a in self.built_assemblies():
+            out += self.direct_lines(a)
+        return out
+
+    def direct_lines(self, assembly: str) -> list[BomLine]:
+        """The lines consumed into ``assembly`` itself: its children, phantoms expanded."""
+        out: list[BomLine] = []
+
+        def walk(pn: str, seen: tuple[str, ...]) -> None:
+            for ln in self.children(pn):
+                if ln.phantom and self.is_assembly(ln.child) and ln.child not in seen:
+                    walk(ln.child, seen + (ln.child,))
+                else:
+                    out.append(ln)
+
+        walk(assembly, (assembly,))
+        return out
+
+    def owner(self, line: BomLine) -> str:
+        """The built assembly a line is consumed into (its parent, or the nearest non-phantom
+        ancestor when the parent is phantom)."""
+        pn = line.parent
+        seen = set()
+        while pn != self.root and pn not in seen:
+            seen.add(pn)
+            up = self.parents_of(pn)
+            if not up or not any(u.phantom for u in up):
+                return pn
+            pn = up[0].parent
+        return pn
+
+    def units(self, pn: str, _seen: tuple[str, ...] = ()) -> float:
+        """How many of ``pn`` one product holds (line quantities multiplied down the tree)."""
+        if pn == self.root:
+            return 1.0
+        if pn in _seen:
+            return 0.0
+        return sum(ln.qty * self.units(ln.parent, _seen + (pn,)) for ln in self.parents_of(pn))
+
+    def next_find(self, parent: str) -> int:
+        return max((ln.find for ln in self.children(parent)), default=0) + 1
+
+    def next_line_id(self) -> str:
+        n = max((int(ln.id[1:]) for ln in self.lines if ln.id[1:].isdigit()), default=0) + 1
+        return f"L{n:03d}"
+
+
+class MbomChange(BaseModel):
+    """One logged MBOM edit: what changed and why."""
+
+    seq: int
+    at: str
+    by: str
+    action: Literal["regroup", "phantom", "unphantom", "add", "remove", "qty", "move", "item"]
+    target: str  # line id or part number
+    before: dict | None = None
+    after: dict | None = None
+    reason: str
+
+
+class Consume(BaseModel):
+    line: str  # MBOM line id
+    qty: float
+
+
+class InspectionPoint(BaseModel):
+    """A characteristic checked at an assembly step; it feeds the traveler sign-off."""
+
+    id: str  # "IP030-1"
+    characteristic: str  # "Bond-line thickness, spar to rib"
+    kind: Literal["bond_line", "torque", "alignment", "mass_cg", "function", "visual", "dimension", "other"] = "other"
+    method: str | None = None  # gauge or procedure
+    nominal: float | None = None
+    plus: float | None = None
+    minus: float | None = None
+    unit: str | None = None  # mm, N.m, kg, deg ...
+    limit_text: str | None = None  # an attribute limit: "no voids", "moves freely"
+
+    def has_limit(self) -> bool:
+        return bool(self.limit_text) or (self.nominal is not None and self.plus is not None
+                                         and self.minus is not None)
+
+    def limit_label(self) -> str:
+        if self.nominal is not None and self.plus is not None and self.minus is not None:
+            u = f" {self.unit}" if self.unit else ""
+            if abs(self.plus - self.minus) < 1e-12:
+                return f"{self.nominal:g} ± {self.plus:g}{u}"
+            return f"{self.nominal:g} +{self.plus:g} / -{self.minus:g}{u}"
+        return self.limit_text or ""
+
+    def within(self, value: str) -> bool | None:
+        """None: an attribute (a person judges it); else whether the value is inside the limits."""
+        if self.nominal is None or self.plus is None or self.minus is None:
+            return None
+        try:
+            v = float(str(value).strip())
+        except ValueError:
+            return False
+        return self.nominal - self.minus - 1e-9 <= v <= self.nominal + self.plus + 1e-9
+
+
+class AsmOp(BaseModel):
+    """An assembly operation: which children go in, where, with what, how long."""
+
+    seq: int
+    title: str
+    text: str = ""
+    kind: str = "bench"  # work-centre kind: bench, bond, cure, paint, kit_out, test, inspect
+    work_center_id: str = ""
+    consumes: list[Consume] = Field(default_factory=list)
+    works_on: list[str] = Field(default_factory=list)  # line ids already in, worked on again (bend, trim)
+    fixtures: list[str] = Field(default_factory=list)  # fixture item part numbers
+    freehand: bool = False  # the reviewer confirmed no fixture is needed
+    fit_min_per_part: float = 0.0
+    fixed_min: float = 0.0  # cure / dwell / test cycle, per assembly
+    setup_min: float = 0.0
+    labour_share: float = 1.0  # share of the fixed time a person attends
+    inspection: list[InspectionPoint] = Field(default_factory=list)
+    partner: str | None = None
+    callouts: list[str] = Field(default_factory=list)  # torque, cure, sealant notes
+    approach: dict[str, list[float]] = Field(default_factory=dict)  # line id -> explode offset (mm)
+    source: Literal["sequence", "proposed", "engineer"] = "proposed"
+    reasons: list[str] = Field(default_factory=list)  # why the drafter chose what it did
+
+    def parts_count(self, bom: Bom) -> float:
+        """Pieces fitted (consumables do not count toward fit time)."""
+        n = 0.0
+        for c in self.consumes:
+            ln = bom.line(c.line)
+            it = bom.items.get(ln.child) if ln else None
+            if it is not None and it.kind != "consumable":
+                n += c.qty if (ln and ln.unit == "ea") else 1
+        return n
+
+    def run_min(self, bom: Bom) -> float:
+        return self.fit_min_per_part * self.parts_count(bom) + self.fixed_min
+
+    def labour_min(self, bom: Bom) -> float:
+        return self.fit_min_per_part * self.parts_count(bom) + self.fixed_min * self.labour_share
+
+
+class Decision(BaseModel):
+    """A person's answer to a question (or an agent's proposal awaiting one)."""
+
+    value: dict
+    by: str
+    at: str
+    reason: str | None = None
+
+
+class AsmQuestion(BaseModel):
+    id: str  # "<code>:<ref>", stable across re-drafts
+    code: str
+    ref: str  # "op:30", "line:L012", "item:PN", "kind:bond", "asm:PN"
+    text: str
+    hint: str = ""
+    answer_kind: str = "confirm"  # what an answer carries: fixture | cure_min | op | work_center | limit | confirm
+    options: list[str] = Field(default_factory=list)
+    status: Literal["open", "proposed", "answered"] = "open"
+    proposal: Decision | None = None
+    answer: Decision | None = None
+
+
+class CheckResult(BaseModel):
+    id: str  # "ASM-01"
+    name: str
+    ok: bool
+    severity: Literal["critical", "major", "minor", "info"] = "major"
+    findings: list[str] = Field(default_factory=list)
+    refs: list[str] = Field(default_factory=list)
+
+
+class OpSignoff(BaseModel):
+    status: Literal["open", "done", "ncr"] = "open"
+    by: str | None = None
+    at: str | None = None
+    values: dict[str, str] = Field(default_factory=dict)  # inspection point id -> measured value
+    out_of_limit: list[str] = Field(default_factory=list)
+    ncr: str | None = None  # nonconformance report reference
+    note: str | None = None
+
+
+class SerialUnit(BaseModel):
+    serial: str
+    mbom_sha256: str  # the approved content the unit is built to
+    created_at: str
+    created_by: str
+    ops: dict[str, OpSignoff] = Field(default_factory=dict)  # str(seq) -> sign-off
+
+    def done(self) -> int:
+        return sum(1 for s in self.ops.values() if s.status == "done")
+
+
+AsmStatus = Literal["drafted", "in_review", "approved", "releasing", "released", "failed"]
+
+
+class AssemblyDraft(BaseModel):
+    id: str
+    root: str
+    revision: str = "A"
+    project: str | None = None
+    ebom: Bom
+    mbom: Bom
+    changes: list[MbomChange] = Field(default_factory=list)
+    operations: list[AsmOp] = Field(default_factory=list)
+    questions: list[AsmQuestion] = Field(default_factory=list)
+    decisions: dict[str, Decision] = Field(default_factory=dict)  # question id -> the person's answer
+    proposals: dict[str, Decision] = Field(default_factory=dict)  # question id -> an agent's proposal
+    checks: list[CheckResult] = Field(default_factory=list)
+    rollup: dict = Field(default_factory=dict)
+    sequence_source: Literal["imported", "proposed"] = "proposed"
+    placements_source: Literal["bom", "step", "none"] = "none"
+    declared_mass_kg: float | None = None
+    declared_cg_mm: tuple[float, float, float] | None = None
+    mass_tol_pct: float = 3.0
+    cg_tol_mm: float = 10.0
+    status: AsmStatus = "drafted"
+    approved_by: str | None = None
+    approved_at: str | None = None
+    approval_sha256: str | None = None
+    serials: list[SerialUnit] = Field(default_factory=list)
+    created_at: str = ""
+    notes: list[str] = Field(default_factory=list)
+
+    def op(self, seq: int) -> AsmOp | None:
+        return next((o for o in self.operations if o.seq == seq), None)
+
+    def ordered_ops(self) -> list[AsmOp]:
+        return sorted(self.operations, key=lambda o: o.seq)
+
+    def open_questions(self) -> list[AsmQuestion]:
+        return [q for q in self.questions if q.status != "answered"]
+
+
+#: what an approver signs: the build content (MBOM, routing, declared values); not the status,
+#: approval, serials, derived roll-ups or the question list (decisions are in it)
+_SIGNED = ("root", "revision", "mbom", "operations", "decisions", "declared_mass_kg", "declared_cg_mm")
+
+
+def approval_hash(d: AssemblyDraft) -> str:
+    body = d.model_dump(mode="json", include=set(_SIGNED))
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def approval_problems(d: AssemblyDraft) -> list[str]:
+    from mfgr.model import approver_problem
+
+    out: list[str] = []
+    bad = approver_problem(d.approved_by)
+    if bad:
+        out.append(bad)
+    if not d.approved_at:
+        out.append("no approval time")
+    if not d.approval_sha256:
+        out.append("no signed content hash")
+    elif d.approval_sha256 != approval_hash(d):
+        out.append("content changed after it was approved (signed hash does not match); approve again")
+    return out
+
+
+def mat4_identity() -> list[float]:
+    return [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
+
+
+def mat4_mul(a: list[float], b: list[float]) -> list[float]:
+    return [sum(a[r * 4 + k] * b[k * 4 + c] for k in range(4)) for r in range(4) for c in range(4)]
+
+
+def mat4_apply(m: list[float], p: tuple[float, float, float]) -> tuple[float, float, float]:
+    x, y, z = p
+    return (m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7],
+            m[8] * x + m[9] * y + m[10] * z + m[11])
+
+
+def mat4_translate(x: float, y: float, z: float) -> list[float]:
+    return [1.0, 0, 0, x, 0, 1.0, 0, y, 0, 0, 1.0, z, 0, 0, 0, 1.0]

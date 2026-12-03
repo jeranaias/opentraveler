@@ -138,9 +138,14 @@ def kinds(shop: ShopConfig | None) -> dict[str, WorkCenterKind]:
     return out
 
 
+#: assembly work-center kinds (mfgr.assembly.draft.ASSEMBLY_KINDS holds their time models)
+ASSEMBLY_KIND_IDS = ("bench", "bond", "cure", "paint", "kit_out", "test", "inspect")
+
+
 def all_kind_ids(shop: ShopConfig | None) -> list[str]:
-    """Every work-center kind a shop may use: the machining kinds, then the family kinds."""
-    return list(dict.fromkeys([*BUILTIN_WC_KINDS, *kinds(shop)]))
+    """Every work-center kind a shop may use: the machining kinds, the family kinds, then the
+    assembly kinds."""
+    return list(dict.fromkeys([*BUILTIN_WC_KINDS, *kinds(shop), *ASSEMBLY_KIND_IDS]))
 
 
 # ---------------------------------------------------------------- detection

@@ -59,6 +59,10 @@ class Poly:
     fill: bool = False
     owner: str | None = None
     tag: dict | None = None
+    # a shaded face of a rendered view (assembly drawings): filled with this colour, outlined
+    # only when ``stroke``; the DXF leaves these out (they only hide what lies behind)
+    fill_rgb: tuple[float, float, float] | None = None
+    stroke: bool = True
 
 
 @dataclass

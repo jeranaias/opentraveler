@@ -1,0 +1,785 @@
+"""Storage and state changes for assemblies, used by the API (and by scripts).
+
+Assembly drafts live in the same SQLite file as the part drafts (table ``assemblies``) and
+share its append-only audit trail, keyed by the assembly id. Files (meshes as GLB, the
+inputs, the drawings and documents) live in ``<data>/assemblies/<id>/``.
+
+Rules: every MBOM and routing edit is audited with who, when and why; an edit to an
+approved assembly voids the approval; approval needs a person, no open question and no
+failing critical or major check; release needs a valid approval; an agent may propose an
+answer, only a person answers.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from mfgr.model import ShopConfig, approver_problem
+
+from . import bom_io, checks as checks_mod, draft as draft_mod, mbom as mbom_mod
+from . import mesh as mesh_mod
+from .model import (AsmItem, AsmOp, AssemblyDraft, Bom, Consume, Decision, InspectionPoint, OpSignoff, SerialUnit,
+                    approval_hash)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS assemblies (
+    id TEXT PRIMARY KEY,
+    root TEXT NOT NULL,
+    status TEXT NOT NULL,
+    data TEXT NOT NULL,
+    seeds TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+INSERT OR IGNORE INTO kv (key, value) VALUES ('version', 0);
+"""
+
+#: work in a worker process is given this long before the request fails
+POOL_TIMEOUT_S = 900.0
+
+
+
+class AsmNotFound(KeyError):
+    pass
+
+
+class AsmConflict(Exception):
+    def __init__(self, message: str, detail=None):
+        super().__init__(message)
+        self.detail = detail if detail is not None else message
+
+
+class AsmInvalid(ValueError):
+    pass
+
+
+def now() -> str:
+    return draft_mod.now()
+
+
+@dataclass
+class AssemblyService:
+    store: object  # mfgr.api.store.Store
+    data_dir: Path
+    shop_fn: object = None  # () -> ShopConfig | None
+    #: () -> the API's job runner (mfgr.api.runner.JobRunner) or None: heavy work (meshes,
+    #: documents) then runs in its worker processes instead of this one
+    runner_fn: object = None
+    _lock: threading.RLock = field(default_factory=threading.RLock)
+    _bounds: dict = field(default_factory=dict)
+    _blobs: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        self.data_dir = Path(self.data_dir)
+        with self.store._lock:
+            self.store._db.executescript(SCHEMA)
+        # a release cut off by a restart did not finish: back to approved, and said so
+        for r in self.store._q("SELECT id FROM assemblies WHERE status='releasing'"):
+            d = self.get(r["id"])
+            d.status = "approved"
+            self._save(d)
+            self.audit(d.id, "system", "release_failed", "status", "releasing", "approved",
+                       "the server restarted during the release; release it again")
+
+    # ------------------------------------------------------------ worker processes
+
+    def work(self, name: str, args: dict, label: str) -> dict:
+        """Run ``mfgr.assembly.tasks.<name>`` in the job runner's pool (interactive lane, the
+        request waits), or here when there is no runner. A worker crash or timeout is an
+        AsmInvalid for this request; the server carries on."""
+        runner = self.runner_fn() if self.runner_fn else None
+        if runner is None:
+            from . import tasks
+
+            return getattr(tasks, name)(args, lambda s: None)
+        from mfgr.jobs.pool import Task, TaskFailed
+
+        fut = runner.pool.submit(Task(f"mfgr.assembly.tasks:{name}", args, timeout_s=POOL_TIMEOUT_S,
+                                      interactive=True, label=label))
+        try:
+            return fut.result()
+        except TaskFailed as e:
+            raise AsmInvalid(f"{label}: {e}") from None
+
+    @property
+    def assets_dir(self) -> Path:
+        return self.data_dir / "assets"
+
+    def blob_urls(self, d: AssemblyDraft) -> dict[str, str]:
+        """{part number: "/blobs/<sha256>.glb"}: each item mesh as an immutable,
+        content-addressed asset (served by the API's /blobs route, cached for good)."""
+        from mfgr.assets import publish
+
+        out: dict[str, str] = {}
+        base = self.dir(d.id) / "meshes"
+        for pn, it in d.mbom.items.items():
+            if not it.mesh:
+                continue
+            p = base / Path(it.mesh).name
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            key = (str(p), st.st_mtime_ns, st.st_size)
+            name = self._blobs.get(key)
+            if name is None:
+                with self._lock:  # publish's temp name is per process: one publisher at a time
+                    name = self._blobs.get(key) or publish(p, self.assets_dir)
+                    self._blobs[key] = name
+            out[pn] = f"/blobs/{name}"
+        return out
+
+    # ------------------------------------------------------------ storage
+
+    def shop(self) -> ShopConfig | None:
+        try:
+            return self.shop_fn() if self.shop_fn else None
+        except Exception:  # noqa: BLE001 - a missing shop file drafts without work centres
+            return None
+
+    def dir(self, asm_id: str) -> Path:
+        if not re.fullmatch(r"asm_[0-9a-f]{6,32}", asm_id):
+            raise AsmNotFound(asm_id)
+        p = self.data_dir / "assemblies" / asm_id
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def _row(self, asm_id: str):
+        rows = self.store._q("SELECT data, seeds FROM assemblies WHERE id=?", (asm_id,))
+        if not rows:
+            raise AsmNotFound(asm_id)
+        return rows[0]
+
+    def get(self, asm_id: str) -> AssemblyDraft:
+        return AssemblyDraft.model_validate_json(self._row(asm_id)["data"])
+
+    def seeds(self, asm_id: str) -> list[dict]:
+        return json.loads(self._row(asm_id)["seeds"])
+
+    def _save(self, d: AssemblyDraft, seeds: list[dict] | None = None, insert: bool = False) -> None:
+        with self.store._lock:
+            if insert:
+                self.store._db.execute(
+                    "INSERT INTO assemblies (id, root, status, data, seeds, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+                    (d.id, d.root, d.status, d.model_dump_json(), json.dumps(seeds or []), now(), now()))
+            elif seeds is None:
+                self.store._db.execute("UPDATE assemblies SET status=?, data=?, updated_at=? WHERE id=?",
+                                       (d.status, d.model_dump_json(), now(), d.id))
+            else:
+                self.store._db.execute("UPDATE assemblies SET status=?, data=?, seeds=?, updated_at=? WHERE id=?",
+                                       (d.status, d.model_dump_json(), json.dumps(seeds), now(), d.id))
+            # the store version /queue reports: open pages refetch when it moves
+            self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
+
+    def list(self) -> list[dict]:
+        out = []
+        for r in self.store._q("SELECT id, data, updated_at FROM assemblies ORDER BY created_at DESC"):
+            d = AssemblyDraft.model_validate_json(r["data"])
+            out.append({"id": d.id, "root": d.root, "revision": d.revision,
+                        "description": d.mbom.items[d.root].description, "project": d.project, "status": d.status,
+                        "open_questions": len(d.open_questions()),
+                        "checks_failed": len(checks_mod.blocking(d)), "ops": len(d.operations),
+                        "parts": len(d.mbom.lines), "serials": len(d.serials), "updated_at": r["updated_at"],
+                        "sequence_source": d.sequence_source})
+        return out
+
+    def audit(self, asm_id: str, who: str, action: str, field_: str | None = None, old=None, new=None,
+              reason: str | None = None) -> None:
+        self.store.audit(asm_id, who, action, field_, old, new, reason=reason)
+
+    def history(self, asm_id: str) -> list[dict]:
+        self.get(asm_id)
+        return self.store.audit_trail(asm_id)
+
+    # ------------------------------------------------------------ geometry
+
+    def bounds(self, d: AssemblyDraft) -> dict:
+        key = d.id
+        cached = self._bounds.get(key)
+        names = tuple(sorted((pn, it.mesh or "") for pn, it in d.mbom.items.items()))
+        if cached and cached[0] == names:
+            return cached[1]
+        out = {}
+        base = self.dir(d.id) / "meshes"
+        for pn, it in d.mbom.items.items():
+            if it.mesh and (base / it.mesh).is_file():
+                m = mesh_mod.read_glb(base / it.mesh)
+                if len(m.v):
+                    out[pn] = m.bounds
+        self._bounds[key] = (names, out)
+        return out
+
+    def mesh_path(self, asm_id: str, pn: str) -> Path | None:
+        d = self.get(asm_id)
+        it = d.mbom.items.get(pn)
+        if it is None or not it.mesh:
+            return None
+        p = self.dir(asm_id) / "meshes" / Path(it.mesh).name
+        return p if p.is_file() else None
+
+    def _store_meshes(self, asm_id: str, bom: Bom, files: dict[str, bytes]) -> list[str]:
+        """Meshes matched to items by the BOM's mesh column, or by file stem == part number /
+        description. Stored as GLB (decimated for the viewer). Returns notes."""
+        base = self.dir(asm_id) / "meshes"
+        base.mkdir(parents=True, exist_ok=True)
+        notes: list[str] = []
+        by_name = {Path(n).name.lower(): b for n, b in files.items()}
+        by_stem = {Path(n).stem.lower(): (n, b) for n, b in files.items()}
+        tmp = base / "_in"
+        tmp.mkdir(exist_ok=True)
+        matched = 0
+        jobs: list[dict] = []
+        for pn, it in bom.items.items():
+            if it.kind == "assembly":
+                continue
+            src = None
+            if it.mesh and Path(it.mesh).name.lower() in by_name:
+                src = (Path(it.mesh).name, by_name[Path(it.mesh).name.lower()])
+            else:
+                for k in (pn.lower(), _slug(it.description)):
+                    if k and k in by_stem:
+                        src = by_stem[k]
+                        break
+            if src is None:
+                if it.mesh:
+                    notes.append(f"{pn}: mesh {it.mesh} was not uploaded")
+                bom.items[pn] = it.model_copy(update={"mesh": None})
+                continue
+            fname, data = src
+            p = tmp / f"{len(jobs):04d}_{Path(fname).name}"
+            p.write_bytes(data)
+            jobs.append({"pn": pn, "src": str(p), "dest": str(base / f"{_safe(pn)}.glb")})
+        if jobs:
+            res = self.work("meshes", {"jobs": jobs}, f"reading {len(jobs)} item meshes")
+            for pn, msg in res["errors"].items():
+                src_name = next(Path(j["src"]).name.split("_", 1)[1] for j in jobs if j["pn"] == pn)
+                notes.append(f"{pn}: {src_name} is not a readable mesh ({msg})")
+                bom.items[pn] = bom.items[pn].model_copy(update={"mesh": None})
+            for pn, name in res["meshes"].items():
+                bom.items[pn] = bom.items[pn].model_copy(update={"mesh": name})
+            matched = len(res["meshes"])
+        for p in tmp.iterdir():
+            p.unlink()
+        tmp.rmdir()
+        if files:
+            notes.append(f"{matched} item mesh(es) stored")
+        return notes
+
+    # ------------------------------------------------------------ create
+
+    def create(self, bom_bytes: bytes, bom_name: str, actor: str, *, sequence: bytes | None = None,
+               step: bytes | None = None, meshes: dict[str, bytes] | None = None, project: str | None = None,
+               declared_mass_kg: float | None = None, declared_cg_mm: tuple[float, float, float] | None = None,
+               fixtures: list[dict] | None = None) -> AssemblyDraft:
+        try:
+            ebom = bom_io.load_bom(bom_bytes, bom_name)
+            steps = bom_io.load_sequence(sequence) if sequence else None
+        except (bom_io.BomError, ValueError, KeyError) as e:
+            raise AsmInvalid(str(e)) from None
+        asm_id = "asm_" + uuid.uuid4().hex[:10]
+        base = self.dir(asm_id)
+        (base / "inputs").mkdir(exist_ok=True)
+        (base / "inputs" / Path(bom_name).name).write_bytes(bom_bytes)
+        if sequence:
+            (base / "inputs" / "sequence.json").write_bytes(sequence)
+        for f in fixtures or []:
+            it = AsmItem.model_validate({**f, "kind": "fixture", "make_buy": f.get("make_buy", "make")})
+            ebom.items.setdefault(it.part_number, it)
+        notes = self._store_meshes(asm_id, ebom, meshes or {})
+        placements = "bom" if any(ln.placement for ln in ebom.lines) else "none"
+        if step:
+            p = base / "inputs" / "assembly.step"
+            p.write_bytes(step)
+            try:
+                n, more = bom_io.apply_placements(ebom, bom_io.placements_from_step(p))
+            except bom_io.BomError as e:
+                raise AsmInvalid(str(e)) from None
+            notes += [f"{n} placement(s) read from the assembly STEP"] + more
+            placements = "step"
+        shop = self.shop()
+        d, seeds = draft_mod.draft_assembly(asm_id, ebom, shop, {}, steps=steps, project=project,
+                                            declared_mass_kg=declared_mass_kg, declared_cg_mm=declared_cg_mm,
+                                            placements_source=placements)
+        self._save(d, seeds, insert=True)
+        # now the meshes are in place: draft again with geometry (inner / outer, explode offsets)
+        bounds = self.bounds(d)
+        d2, seeds = draft_mod.draft_assembly(asm_id, ebom, shop, bounds, steps=steps, project=project,
+                                             declared_mass_kg=declared_mass_kg, declared_cg_mm=declared_cg_mm,
+                                             placements_source=placements)
+        d2.created_at = d.created_at
+        d2.notes = notes + d2.notes
+        draft_mod.refresh(d2, shop, bounds, seeds)
+        self._save(d2, seeds)
+        self.audit(asm_id, actor, "import", None, None,
+                   {"bom": bom_name, "items": len(ebom.items), "lines": len(ebom.lines), "sequence": bool(sequence),
+                    "step": bool(step), "meshes": len(meshes or {}), "ops": len(d2.operations)})
+        return d2
+
+    def redraft_sequence(self, asm_id: str, actor: str, sequence: bytes | None, reason: str) -> AssemblyDraft:
+        """Replace the routing with one drafted from a new sequence (or a proposed order)."""
+        if not (reason or "").strip():
+            raise AsmInvalid("re-drafting the routing needs a reason")
+        with self._lock:
+            d = self._editable(asm_id)
+            try:
+                steps = bom_io.load_sequence(sequence) if sequence else None
+            except (bom_io.BomError, ValueError) as e:
+                raise AsmInvalid(str(e)) from None
+            shop, bounds = self.shop(), self.bounds(d)
+            ops, seeds, notes = (draft_mod.ops_from_sequence(d.mbom, steps, shop, bounds) if steps
+                                 else (*draft_mod.propose_ops(d.mbom, shop, bounds), []))
+            old = len(d.operations)
+            d.operations, d.sequence_source, d.notes = ops, ("imported" if steps else "proposed"), notes
+            draft_mod.assign_work_centres(d, shop)
+            draft_mod.assign_partners(d)
+            self._finish(d, actor, "redraft_routing", None, {"ops_before": old, "ops": len(ops)}, reason, seeds)
+            if sequence:
+                (self.dir(asm_id) / "inputs" / "sequence.json").write_bytes(sequence)
+            return d
+
+    # ------------------------------------------------------------ edits
+
+    def _editable(self, asm_id: str) -> AssemblyDraft:
+        d = self.get(asm_id)
+        if d.status in ("releasing", "released"):
+            raise AsmConflict(f"{asm_id} is {d.status}; it cannot change (import it again for a new revision)")
+        return d
+
+    def _finish(self, d: AssemblyDraft, who: str, action: str, old, new, reason: str | None,
+                seeds: list[dict] | None = None) -> AssemblyDraft:
+        if d.status == "approved":
+            d.status, d.approved_by, d.approved_at, d.approval_sha256 = "in_review", None, None, None
+            self.audit(d.id, who, "approval_void", "status", "approved", "in_review",
+                       f"content changed after approval ({action})")
+        elif d.status == "drafted":
+            d.status = "in_review"
+        sd = self.seeds(d.id) if seeds is None else seeds
+        draft_mod.refresh(d, self.shop(), self.bounds(d), sd)
+        self._save(d, seeds)
+        self.audit(d.id, who, action, None, old, new, reason)
+        return d
+
+    def mbom_edit(self, asm_id: str, action: str, body: dict, who: str, reason: str) -> AssemblyDraft:
+        with self._lock:
+            d = self._editable(asm_id)
+            at = now()
+            try:
+                if action == "regroup":
+                    ch = mbom_mod.regroup(d, list(body["lines"]), str(body["part_number"]),
+                                          str(body.get("description", "")), who, at, reason)
+                elif action == "phantom":
+                    ch = mbom_mod.set_phantom(d, str(body["line"]), bool(body.get("on", True)), who, at, reason)
+                elif action == "add":
+                    it = d.mbom.items.get(str(body.get("part_number"))) or AsmItem.model_validate(body["item"])
+                    ch = mbom_mod.add_line(d, str(body["parent"]), it, float(body["qty"]),
+                                           str(body.get("unit") or it.unit), who, at, reason, body.get("notes"))
+                elif action == "add_item":
+                    ch = mbom_mod.add_item(d, AsmItem.model_validate(body["item"]), who, at, reason)
+                elif action == "item":
+                    ch = mbom_mod.edit_item(d, str(body["part_number"]), dict(body["changes"]), who, at, reason)
+                elif action == "remove":
+                    ch = mbom_mod.remove_line(d, str(body["line"]), who, at, reason)
+                elif action == "qty":
+                    ch = mbom_mod.set_qty(d, str(body["line"]), float(body["qty"]), who, at, reason)
+                elif action == "move":
+                    ch = mbom_mod.move_line(d, str(body["line"]), str(body["parent"]), who, at, reason)
+                else:
+                    raise AsmInvalid(f"MBOM edits are regroup, phantom, add, add_item, item, remove, qty, move; "
+                                     f"not {action!r}")
+            except (mbom_mod.MbomError, KeyError, TypeError, ValueError) as e:
+                raise AsmInvalid(str(e) if not isinstance(e, KeyError) else f"missing field {e}") from None
+            return self._finish(d, who, f"mbom_{action}", ch.before, ch.after, reason)
+
+    OP_FIELDS = {"title", "text", "kind", "work_center_id", "fixtures", "freehand", "fit_min_per_part", "fixed_min",
+                 "setup_min", "partner", "callouts", "inspection", "approach"}
+
+    def edit_op(self, asm_id: str, seq: int, changes: dict, who: str, reason: str | None) -> AssemblyDraft:
+        with self._lock:
+            d = self._editable(asm_id)
+            op = d.op(seq)
+            if op is None:
+                raise AsmInvalid(f"no op {seq}")
+            bad = set(changes) - self.OP_FIELDS
+            if bad:
+                raise AsmInvalid(f"op fields {', '.join(sorted(bad))} cannot be edited")
+            before = {k: getattr(op, k) for k in changes}
+            before = json.loads(json.dumps(before, default=lambda o: o.model_dump() if hasattr(o, "model_dump")
+                                           else str(o)))
+            upd = dict(changes)
+            if "inspection" in upd:
+                upd["inspection"] = [InspectionPoint.model_validate(x) for x in upd["inspection"]]
+            try:
+                new = AsmOp.model_validate({**op.model_dump(), **{k: (v if k != "inspection" else
+                                                                       [x.model_dump() for x in v])
+                                                                   for k, v in upd.items()}})
+            except ValueError as e:
+                raise AsmInvalid(str(e)) from None
+            new.source = "engineer"
+            d.operations = [new if o.seq == seq else o for o in d.operations]
+            return self._finish(d, who, "edit_op", {"seq": seq, **before}, {"seq": seq, **changes}, reason)
+
+    def reorder(self, asm_id: str, order: list[int], who: str, reason: str) -> AssemblyDraft:
+        """Put the ops in ``order`` (every op seq once) and renumber 10, 20, 30 ..."""
+        if not (reason or "").strip():
+            raise AsmInvalid("reordering ops needs a reason")
+        with self._lock:
+            d = self._editable(asm_id)
+            have = sorted(o.seq for o in d.operations)
+            if sorted(order) != have:
+                raise AsmInvalid("order must list every op seq exactly once")
+            by = {o.seq: o for o in d.operations}
+            ops = []
+            for i, s in enumerate(order, start=1):
+                o = by[s].model_copy(deep=True)
+                o.seq = i * 10
+                ops.append(o)
+            d.operations = ops
+            return self._finish(d, who, "reorder_ops", {"order": have}, {"order": order}, reason)
+
+    def move_consume(self, asm_id: str, line: str, to_seq: int, who: str, reason: str | None,
+                     qty: float | None = None) -> AssemblyDraft:
+        """Consume a line (or ``qty`` of it) at op ``to_seq`` instead of where it is now."""
+        with self._lock:
+            d = self._editable(asm_id)
+            ln = d.mbom.line(line)
+            target = d.op(to_seq)
+            if ln is None or target is None:
+                raise AsmInvalid(f"no line {line}" if ln is None else f"no op {to_seq}")
+            taken = qty if qty is not None else ln.qty
+            frm = []
+            appr = None
+            for op in d.operations:
+                for c in list(op.consumes):
+                    if c.line == line and op.seq != to_seq:
+                        frm.append(op.seq)
+                        op.consumes.remove(c)
+                        appr = op.approach.pop(line, appr)
+            have = next((c for c in target.consumes if c.line == line), None)
+            if have:
+                have.qty = taken
+            else:
+                target.consumes.append(Consume(line=line, qty=taken))
+            if appr is not None:
+                target.approach[line] = appr
+            return self._finish(d, who, "move_consume", {"line": line, "from": frm}, {"line": line, "to": to_seq,
+                                                                                      "qty": taken}, reason)
+
+    def add_op(self, asm_id: str, after: int | None, title: str, kind: str, who: str, reason: str | None) -> AssemblyDraft:
+        with self._lock:
+            d = self._editable(asm_id)
+            ops = d.ordered_ops()
+            idx = len(ops) if after is None else next((i + 1 for i, o in enumerate(ops) if o.seq == after), len(ops))
+            op = AsmOp(seq=0, title=title.strip() or "New op", kind=kind, source="engineer")
+            draft_mod.apply_times(op, d.mbom, draft_mod.asm_kinds(self.shop()))
+            ops.insert(idx, op)
+            for i, o in enumerate(ops, start=1):
+                o.seq = i * 10
+            d.operations = ops
+            return self._finish(d, who, "add_op", None, {"seq": op.seq, "title": op.title, "kind": kind}, reason)
+
+    def delete_op(self, asm_id: str, seq: int, who: str, reason: str) -> AssemblyDraft:
+        if not (reason or "").strip():
+            raise AsmInvalid("deleting an op needs a reason")
+        with self._lock:
+            d = self._editable(asm_id)
+            op = d.op(seq)
+            if op is None:
+                raise AsmInvalid(f"no op {seq}")
+            if op.consumes:
+                raise AsmInvalid(f"op {seq} consumes {len(op.consumes)} line(s); move them first")
+            d.operations = [o for o in d.operations if o.seq != seq]
+            return self._finish(d, who, "delete_op", op.model_dump(mode="json"), None, reason)
+
+    def set_declared(self, asm_id: str, who: str, reason: str, mass_kg: float | None = None,
+                     cg_mm: list[float] | None = None) -> AssemblyDraft:
+        with self._lock:
+            d = self._editable(asm_id)
+            before = {"mass_kg": d.declared_mass_kg, "cg_mm": d.declared_cg_mm}
+            d.declared_mass_kg = mass_kg
+            d.declared_cg_mm = tuple(cg_mm) if cg_mm else None
+            for op in d.operations:  # the weigh point follows the declared value
+                for ip in op.inspection:
+                    if ip.kind == "mass_cg":
+                        ip.nominal = ip.plus = ip.minus = None
+            return self._finish(d, who, "declared_mass", before, {"mass_kg": mass_kg, "cg_mm": cg_mm}, reason)
+
+    # ------------------------------------------------------------ questions
+
+    def _question(self, d: AssemblyDraft, qid: str):
+        q = next((q for q in d.questions if q.id == qid), None)
+        if q is None:
+            raise AsmInvalid(f"no question {qid}")
+        return q
+
+    def propose(self, asm_id: str, qid: str, value: dict, who: str, reason: str | None) -> AssemblyDraft:
+        """An agent (or a reviewer) proposes an answer; nothing changes until a person answers."""
+        with self._lock:
+            d = self._editable(asm_id)
+            q = self._question(d, qid)
+            if q.status == "answered":
+                raise AsmConflict(f"{qid} is already answered")
+            d.proposals[qid] = Decision(value=value, by=who, at=now(), reason=reason)
+            draft_mod.refresh(d, self.shop(), self.bounds(d), self.seeds(asm_id))
+            self._save(d)
+            self.audit(asm_id, who, "propose_answer", qid, None, value, reason)
+            return d
+
+    def answer(self, asm_id: str, qid: str, value: dict | None, who: str, reason: str | None,
+               accept_proposal: bool = False) -> AssemblyDraft:
+        """A person answers (or accepts the proposal as it stands). The answer is applied to
+        the content where it changes it (a fixture, a cure time, an op for a part)."""
+        with self._lock:
+            d = self._editable(asm_id)
+            q = self._question(d, qid)
+            if accept_proposal:
+                prop = d.proposals.get(qid)
+                if prop is None:
+                    raise AsmInvalid(f"{qid} has no proposal to accept")
+                value = prop.value
+                reason = reason or prop.reason
+            if not isinstance(value, dict) or not value:
+                raise AsmInvalid("an answer is an object, e.g. {\"confirm\": true}")
+            self._apply_answer(d, q, value, who, reason)
+            dec = Decision(value=value, by=who, at=now(), reason=reason)
+            d.decisions[qid] = dec
+            d.proposals.pop(qid, None)
+            d.questions = [draft_mod.answered_question(x, dec) if x.id == qid else x for x in d.questions]
+            return self._finish(d, who, "answer", qid, value, reason)
+
+    def _apply_answer(self, d: AssemblyDraft, q, value: dict, who: str, reason: str | None) -> None:
+        code, ref = q.code, q.ref
+        at = now()
+        why = reason or f"answer to {q.id}"
+        if code == "no_fixture":
+            op = d.op(int(ref.split(":")[1]))
+            if op is None:
+                raise AsmInvalid(f"{ref} no longer exists")
+            if value.get("freehand"):
+                op.freehand = True
+                return
+            pn = str(value.get("fixture") or "").strip()
+            if not pn:
+                raise AsmInvalid("answer {\"fixture\": part number} or {\"freehand\": true}")
+            if pn not in d.mbom.items:
+                mbom_mod.add_item(d, AsmItem(part_number=pn, description=str(value.get("description") or pn),
+                                             kind="fixture", origin="mbom"), who, at, why)
+            elif d.mbom.items[pn].kind != "fixture":
+                raise AsmInvalid(f"{pn} is not a fixture item")
+            if pn not in op.fixtures:
+                op.fixtures.append(pn)
+        elif code == "cure_time":
+            try:
+                mins = float(value["cure_min"])
+            except (KeyError, TypeError, ValueError):
+                raise AsmInvalid("answer {\"cure_min\": minutes}") from None
+            if mins <= 0:
+                raise AsmInvalid("a cure time is above zero")
+            kind, key = ref.split(":", 1)
+            if kind == "item":
+                mbom_mod.edit_item(d, key, {"cure_min": mins}, who, at, why)
+                for o in d.operations:
+                    if o.kind == "cure" and o.fixed_min <= 0:
+                        o.fixed_min = mins
+                        o.callouts.append(f"Cure {mins:g} min")
+            else:
+                op = d.op(int(key))
+                if op is None:
+                    raise AsmInvalid(f"{ref} no longer exists")
+                op.fixed_min = mins
+                op.callouts.append(f"Cure {mins:g} min")
+        elif code == "never_consumed":
+            lid = ref.split(":", 1)[1]
+            if value.get("remove"):
+                mbom_mod.remove_line(d, lid, who, at, why)
+                return
+            try:
+                seq = int(value["op"])
+            except (KeyError, TypeError, ValueError):
+                raise AsmInvalid("answer {\"op\": seq} or {\"remove\": true}") from None
+            op, ln = d.op(seq), d.mbom.line(lid)
+            if op is None or ln is None:
+                raise AsmInvalid(f"no op {seq}" if op is None else f"no line {lid}")
+            op.consumes.append(Consume(line=lid, qty=ln.qty))
+        elif code == "work_center":
+            wc = str(value.get("work_center_id") or "")
+            shop = self.shop()
+            if not shop or not any(w.id == wc for w in shop.work_centers):
+                raise AsmInvalid(f"{wc!r} is not a work centre of the shop")
+            kind = ref.split(":", 1)[1]
+            for o in d.operations:
+                if o.kind == kind and not o.work_center_id:
+                    o.work_center_id = wc
+        elif code == "inspection_limit":
+            ipid = ref.split(":", 1)[1]
+            ip = next((p for o in d.operations for p in o.inspection if p.id == ipid), None)
+            if ip is None:
+                raise AsmInvalid(f"{ref} no longer exists")
+            for k in ("method", "nominal", "plus", "minus", "unit", "limit_text"):
+                if k in value:
+                    setattr(ip, k, value[k])
+            if not ip.method or not ip.has_limit():
+                raise AsmInvalid("the point still has no method or no limit")
+        elif code == "unknown_part":
+            if value.get("ignore"):
+                return
+            pn = str(value.get("part_number") or "")
+            seq = int(ref.split(":")[1])
+            op = d.op(seq)
+            lns = [ln for ln in d.mbom.consumable_lines() if ln.child == pn]
+            if op is None or not lns:
+                raise AsmInvalid(f"{pn!r} is not a consumable line of the MBOM")
+            consumed = {c.line for o in d.operations for c in o.consumes}
+            ln = next((x for x in lns if x.id not in consumed), lns[0])
+            op.consumes.append(Consume(line=ln.id, qty=ln.qty))
+        elif code in ("sequence_guess", "unclassified"):
+            if not value.get("confirm"):
+                raise AsmInvalid("answer {\"confirm\": true}, or edit the routing")
+
+    # ------------------------------------------------------------ approval / release
+
+    def approve(self, asm_id: str, who: str, reason: str | None) -> AssemblyDraft:
+        with self._lock:
+            d = self.get(asm_id)
+            if d.status in ("releasing", "released"):
+                raise AsmConflict(f"{asm_id} is already {d.status}")
+            bad = approver_problem(who)
+            if bad:
+                raise AsmConflict(f"approval refused: {bad}")
+            draft_mod.refresh(d, self.shop(), self.bounds(d), self.seeds(asm_id))
+            openq = d.open_questions()
+            if openq:
+                raise AsmConflict(f"approval refused: {len(openq)} open question(s)",
+                                  {"questions": [q.id for q in openq]})
+            blk = checks_mod.blocking(d)
+            if blk:
+                raise AsmConflict(f"approval refused: {', '.join(c.id for c in blk)} failing",
+                                  {"checks": [c.model_dump() for c in blk]})
+            d.status, d.approved_by, d.approved_at = "approved", who, now()
+            d.approval_sha256 = approval_hash(d)
+            self._save(d)
+            self.audit(asm_id, who, "approve", "status", "in_review", "approved", reason)
+            return d
+
+    def start_release(self, asm_id: str, who: str, backend_name: str = "mock", target: dict | None = None) -> str:
+        from .model import approval_problems
+
+        with self._lock:
+            d = self.get(asm_id)
+            if d.status != "approved":
+                raise AsmConflict(f"only an approved assembly is released; {asm_id} is {d.status}")
+            probs = approval_problems(d)
+            if probs:
+                raise AsmConflict("release refused: " + "; ".join(probs))
+            job = self.store.add_job(asm_id, backend_name, who, target=target)
+            d.status = "releasing"
+            self._save(d)
+            self.audit(asm_id, who, "release_requested", "status", "approved", "releasing")
+            return job
+
+    def run_release(self, job_id: str, backend) -> dict:
+        from .release import AssemblyRelease, release as do_release
+
+        job = self.store.get_job(job_id)
+        asm_id = job["draft_id"]
+        self.store.set_job(job_id, "running")
+        d = self.get(asm_id)
+        try:
+            res = do_release(d, backend, self.shop())
+        except Exception as e:  # noqa: BLE001 - reported on the job
+            res = AssemblyRelease(assembly_id=asm_id, ok=False, error=f"{type(e).__name__}: {e}")
+        with self._lock:
+            d = self.get(asm_id)
+            d.status = "released" if res.ok else "approved"
+            self._save(d)
+            self.store.set_job(job_id, "done" if res.ok else "failed", res.model_dump(mode="json"), res.error)
+            self.audit(asm_id, "system", "released" if res.ok else "release_failed", "status", "releasing",
+                       d.status, None if res.ok else res.error)
+        return {"job_id": job_id, "result": res.model_dump(mode="json")}
+
+    def release(self, asm_id: str, who: str, backend, backend_name: str = "mock") -> dict:
+        """Start and run a release in one call (scripts and tests)."""
+        return self.run_release(self.start_release(asm_id, who, backend_name), backend)
+
+    def last_release(self, asm_id: str) -> dict | None:
+        return self.store.last_release(asm_id)
+
+    # ------------------------------------------------------------ serials and travelers
+
+    def add_serials(self, asm_id: str, who: str, serials: list[str] | None = None, count: int | None = None) -> AssemblyDraft:
+        with self._lock:
+            d = self.get(asm_id)
+            if d.status not in ("approved", "released"):
+                raise AsmConflict("serials are made from an approved MBOM")
+            have = {s.serial for s in d.serials}
+            if not serials:
+                n = max(1, int(count or 1))
+                start = max([int(s) for s in have if s.isdigit()] or [0]) + 1
+                serials = [f"{i:03d}" for i in range(start, start + n)]
+            new = []
+            for sn in serials:
+                sn = str(sn).strip()
+                if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", sn) or sn in have:
+                    raise AsmInvalid(f"serial {sn!r} is not valid or already exists")
+                d.serials.append(SerialUnit(serial=sn, mbom_sha256=d.approval_sha256 or "", created_at=now(),
+                                            created_by=who,
+                                            ops={str(o.seq): OpSignoff() for o in d.ordered_ops()}))
+                new.append(sn)
+            self._save(d)
+            self.audit(asm_id, who, "serials", None, None, {"serials": new})
+            return d
+
+    def signoff(self, asm_id: str, serial: str, seq: int, who: str, status: str, values: dict | None = None,
+                ncr: str | None = None, note: str | None = None) -> AssemblyDraft:
+        with self._lock:
+            d = self.get(asm_id)
+            unit = next((s for s in d.serials if s.serial == serial), None)
+            op = d.op(seq)
+            if unit is None or op is None:
+                raise AsmInvalid(f"no serial {serial}" if unit is None else f"no op {seq}")
+            if status not in ("open", "done", "ncr"):
+                raise AsmInvalid("status is open, done or ncr")
+            if unit.mbom_sha256 and d.approval_sha256 and unit.mbom_sha256 != d.approval_sha256:
+                raise AsmConflict(f"serial {serial} was built to an earlier approval; its traveler is closed")
+            values = {str(k): str(v) for k, v in (values or {}).items()}
+            ips = {ip.id: ip for ip in op.inspection}
+            unknown = set(values) - set(ips)
+            if unknown:
+                raise AsmInvalid(f"op {seq} has no inspection point {', '.join(sorted(unknown))}")
+            out = [k for k, v in values.items() if ips[k].within(v) is False]
+            if status == "done":
+                missing = [k for k, ip in ips.items() if ip.nominal is not None and not values.get(k)]
+                if missing:
+                    raise AsmInvalid(f"op {seq}: record {', '.join(missing)} before signing off")
+                if out and not ncr:
+                    raise AsmInvalid(f"op {seq}: {', '.join(out)} out of limit; raise an NCR and give its number")
+                prior = [o.seq for o in d.ordered_ops() if o.seq < seq
+                         and unit.ops.get(str(o.seq), OpSignoff()).status == "open"]
+                if prior:
+                    raise AsmInvalid(f"op {seq}: ops {', '.join(map(str, prior))} are not signed off yet")
+            before = unit.ops.get(str(seq), OpSignoff()).model_dump()
+            unit.ops[str(seq)] = OpSignoff(status=status, by=who if status != "open" else None,
+                                           at=now() if status != "open" else None, values=values, out_of_limit=out,
+                                           ncr=ncr, note=note)
+            self._save(d)
+            self.audit(asm_id, who, "signoff", f"{serial}:{seq}", before, unit.ops[str(seq)].model_dump(), note)
+            return d
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", (s or "").lower()).strip("_")
+
+
+def _safe(pn: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", pn)
+
+
+def mesh_bounds_array(b) -> list:
+    return [np.asarray(b[0]).tolist(), np.asarray(b[1]).tolist()]

@@ -1,0 +1,183 @@
+// Shapes of the assembly API (src/mfgr/api/assembly.py, src/mfgr/assembly/model.py).
+
+export type AsmKind = "assembly" | "part" | "buy" | "consumable" | "fixture";
+export type AsmStatus = "drafted" | "in_review" | "approved" | "releasing" | "released" | "failed";
+
+export interface AsmItem {
+  part_number: string;
+  revision: string;
+  description: string;
+  kind: AsmKind;
+  make_buy: "make" | "buy";
+  unit: string;
+  consumable_basis?: string | null;
+  mass_kg?: number | null;
+  cg_mm?: number[] | null;
+  mesh?: string | null;
+  supplier?: string | null;
+  unit_cost?: number | null;
+  lead_days?: number | null;
+  partner?: string | null;
+  location?: string | null;
+  cure_min?: number | null;
+  torque_nm?: number | null;
+  fixture_for?: string[];
+  origin?: string;
+}
+
+export interface BomLine {
+  id: string;
+  parent: string;
+  child: string;
+  find: number;
+  qty: number;
+  unit: string;
+  placement?: number[] | null;
+  ref_des?: string | null;
+  notes?: string | null;
+  phantom: boolean;
+  origin?: string;
+}
+
+export interface Bom { root: string; items: Record<string, AsmItem>; lines: BomLine[] }
+
+export interface InspectionPoint {
+  id: string;
+  characteristic: string;
+  kind: string;
+  method?: string | null;
+  nominal?: number | null;
+  plus?: number | null;
+  minus?: number | null;
+  unit?: string | null;
+  limit_text?: string | null;
+}
+
+export interface AsmOp {
+  seq: number;
+  title: string;
+  text: string;
+  kind: string;
+  work_center_id: string;
+  consumes: { line: string; qty: number }[];
+  works_on: string[];
+  fixtures: string[];
+  freehand: boolean;
+  fit_min_per_part: number;
+  fixed_min: number;
+  setup_min: number;
+  labour_share: number;
+  inspection: InspectionPoint[];
+  partner?: string | null;
+  callouts: string[];
+  approach: Record<string, number[]>;
+  source: string;
+  reasons: string[];
+}
+
+export interface AsmQuestion {
+  id: string;
+  code: string;
+  ref: string;
+  text: string;
+  hint?: string | null;
+  answer_kind: string;
+  options: string[];
+  status: "open" | "proposed" | "answered";
+  proposal?: { value: Record<string, unknown>; by: string; at: string; reason?: string | null } | null;
+  answer?: { value: Record<string, unknown>; by: string; at: string; reason?: string | null } | null;
+}
+
+export interface CheckResult {
+  id: string;
+  name: string;
+  ok: boolean;
+  severity: "critical" | "major" | "minor" | "info";
+  findings: string[];
+  refs: string[];
+}
+
+export interface WcHours { setup_min: number; run_min: number; labour_min: number; ops: number[]; kind: string; name: string; hours: number; labour_hours: number }
+
+export interface Rollup {
+  hours: Record<string, WcHours>;
+  total_hours: number;
+  labour_hours: number;
+  cost: { parts: number; labour: number; consumables: number; total: number; unpriced: string[] };
+  lead: { material_days: number; material_item?: string | null; build_hours: number; critical_path: string[]; total_days: number };
+  mass: { kg: number; cg_mm: number[] | null; missing: string[] };
+  counts: { items: number; lines: number; ops: number; sub_assemblies: number };
+}
+
+export interface KitRow { line: string; find: number; part_number: string; revision: string; description: string; qty: number; unit: string; kind: string; location: string; basis?: string | null; mesh?: boolean }
+export interface Kit { seq: number; title: string; kind: string; work_center_id: string; partner?: string | null; rows: KitRow[]; fixtures: { part_number: string; description: string }[] }
+
+export interface DiffRow { change: "added" | "removed" | "changed" | "item"; line?: string; parent?: string; child?: string; qty?: number; unit?: string; reason: string; before?: unknown; after?: unknown; part_number?: string }
+
+export interface BomRow { level: number; find: number | ""; part_number: string; description: string; qty: number; unit: string; kind: AsmKind; line: string; phantom?: boolean; origin?: string }
+
+export interface OpSignoff { status: "open" | "done" | "ncr"; by?: string | null; at?: string | null; values: Record<string, string>; out_of_limit: string[]; ncr?: string | null; note?: string | null }
+export interface SerialUnit { serial: string; mbom_sha256: string; created_at: string; created_by: string; ops: Record<string, OpSignoff> }
+
+export interface MbomChange { seq: number; at: string; by: string; action: string; target: string; before?: unknown; after?: unknown; reason: string }
+
+export interface AssemblyView {
+  id: string;
+  root: string;
+  revision: string;
+  project?: string | null;
+  ebom: Bom;
+  mbom: Bom;
+  changes: MbomChange[];
+  operations: AsmOp[];
+  questions: AsmQuestion[];
+  checks: CheckResult[];
+  rollup: Rollup;
+  sequence_source: string;
+  placements_source: string;
+  declared_mass_kg?: number | null;
+  declared_cg_mm?: number[] | null;
+  mass_tol_pct: number;
+  cg_tol_mm: number;
+  status: AsmStatus;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  approval_sha256?: string | null;
+  serials: SerialUnit[];
+  created_at: string;
+  notes: string[];
+  bom_rows: { ebom: BomRow[]; mbom: BomRow[] };
+  diff: DiffRow[];
+  kits: Kit[];
+  approval_valid: boolean;
+  release?: { backend: string; by: string; at: string; result?: Record<string, unknown> | null } | null;
+  shop_work_centers: { id: string; name: string; kind: string }[];
+}
+
+export interface AsmSummary { id: string; root: string; revision: string; description: string; status: AsmStatus; ops: number; parts: number; serials: number; open_questions: number; checks_failed: number; updated_at: string; project?: string | null; sequence_source: string }
+
+export interface SceneInstance {
+  id: string;
+  item: string;
+  line: string;
+  matrix: number[];
+  step: number | null;
+  approach: number[];
+  mesh: boolean;
+  kind: string;
+  partner?: string | null;
+  label: string;
+  find: number;
+}
+
+export interface Scene {
+  size_mm: number;
+  box: [number[], number[]];
+  instances: SceneInstance[];
+  fixtures: Record<string, { mesh: boolean; label: string }>;
+  /** part number -> immutable mesh URL under /blobs (servers with the asset store) */
+  blobs?: Record<string, string>;
+  ops: { seq: number; title: string; kind: string; fixtures: string[]; works_on: string[]; partner?: string | null }[];
+}
+
+export interface HistoryRow { seq: number; at: string; actor: string; action: string; field?: string | null; old?: unknown; new?: unknown; reason?: string | null }

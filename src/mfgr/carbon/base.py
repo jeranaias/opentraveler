@@ -45,3 +45,25 @@ class CarbonBackend(ABC):
     @abstractmethod
     def read_back(self, item_id: str) -> dict:
         """Read the released records back, normalized to compare with the draft."""
+
+    # ---- assemblies (optional: a backend without them refuses an assembly release) ----
+
+    def upsert_item(self, item: dict) -> str:
+        """Create or find an item by (part_number, revision). ``item``: part_number, revision,
+        description, type (Part | Consumable | Fixture), replenishment (Make | Buy), unit.
+        Returns the Carbon item id."""
+        raise NotImplementedError(f"{type(self).__name__} cannot release assemblies yet")
+
+    def replace_bom(self, make_method_id: str, lines: list[dict]) -> list[str]:
+        """Make the method's BOM lines (methodMaterial) exactly equal to ``lines``: item_id,
+        quantity, unit, method_type (Make to Order | Pull from Inventory), operation_seq (the op
+        that consumes it, or None), find. Returns the line ids in order."""
+        raise NotImplementedError(f"{type(self).__name__} cannot release assemblies yet")
+
+    def replace_op_tools(self, make_method_id: str, tools: dict[int, list[str]]) -> None:
+        """The fixtures / tools each operation uses: {op seq: [item id, ...]}."""
+        raise NotImplementedError(f"{type(self).__name__} cannot release assemblies yet")
+
+    def read_back_bom(self, item_id: str) -> dict:
+        """The active make method's BOM lines and op tools: {"materials": [...], "tools": {seq: [...]}}."""
+        raise NotImplementedError(f"{type(self).__name__} cannot release assemblies yet")
