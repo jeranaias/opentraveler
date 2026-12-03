@@ -54,10 +54,18 @@ class Body:
     pts: np.ndarray = field(init=False)
     tri: np.ndarray = field(init=False)
     _tree: object = field(default=None, init=False, repr=False)
+    _planes: tuple[np.ndarray, np.ndarray] | None = field(default=None, init=False, repr=False)
+    _planes_checked: bool = field(default=False, init=False, repr=False)
     pieces: list = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.lo, self.hi = self.v.min(axis=0), self.v.max(axis=0)
+
+    def convex_planes(self) -> tuple[np.ndarray, np.ndarray] | None:
+        if not self._planes_checked:
+            self._planes = _convex_planes(self.v, self.f)
+            self._planes_checked = True
+        return self._planes
 
     def sample(self, spacing: float, seed: int) -> None:
         self.pts, self.tri = _samples(self.v, self.f, spacing, seed)
@@ -100,6 +108,46 @@ def _components(f: np.ndarray, nv: int) -> list[np.ndarray]:
     return [np.nonzero(fl == k)[0] for k in np.unique(fl)]
 
 
+def _convex_planes(v: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """For a closed, outward-oriented convex polyhedron, return deduplicated outward unit face
+    normals and plane offsets ``(N, D)`` such that ``x`` is inside iff ``x @ N.T < D``.
+    Returns None for non-convex, open, inverted, or very large meshes."""
+    if len(f) < 4 or len(f) > 512 or len(v) < 4:
+        return None
+    # Verify closed manifold (every directed edge matched by its opposite)
+    e0 = np.concatenate([f[:, 0], f[:, 1], f[:, 2]])
+    e1 = np.concatenate([f[:, 1], f[:, 2], f[:, 0]])
+    nv = len(v)
+    fwd = np.sort(e0.astype(np.int64) * nv + e1.astype(np.int64))
+    rev = np.sort(e1.astype(np.int64) * nv + e0.astype(np.int64))
+    if not np.array_equal(fwd, rev):
+        return None
+    v0, v1, v2 = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+    if float(np.einsum("ij,ij->i", v0, np.cross(v1, v2)).sum()) <= 1e-6:
+        return None
+    fn = np.cross(v1 - v0, v2 - v0)
+    ln = np.linalg.norm(fn, axis=1)
+    if np.any(ln < 1e-9):
+        return None
+    fn = fn / ln[:, None]
+    d = np.einsum("ij,ij->i", fn, v0)
+    if float((v @ fn.T - d[None, :]).max()) > 1e-3:
+        return None
+    # Deduplicate coplanar face planes
+    keep_n: list[np.ndarray] = []
+    keep_d: list[float] = []
+    for n_i, d_i in zip(fn, d):
+        dup = False
+        for kn, kd in zip(keep_n, keep_d):
+            if float(n_i @ kn) > 0.9999 and abs(float(d_i) - kd) < 1e-3:
+                dup = True
+                break
+        if not dup:
+            keep_n.append(n_i)
+            keep_d.append(float(d_i))
+    return np.asarray(keep_n, float), np.asarray(keep_d, float)
+
+
 def winding(p: np.ndarray, v: np.ndarray, f: np.ndarray) -> np.ndarray:
     """Generalized winding number of each point (about 1 inside a closed mesh, 0 outside)."""
     if len(p) == 0 or len(f) == 0:
@@ -110,8 +158,12 @@ def winding(p: np.ndarray, v: np.ndarray, f: np.ndarray) -> np.ndarray:
     for s in range(0, len(p), chunk):
         q = p[s:s + chunk, None, :]
         a, b, c = a0[None] - q, b0[None] - q, c0[None] - q
-        la, lb, lc = (np.linalg.norm(x, axis=2) for x in (a, b, c))
-        det = np.einsum("ijk,ijk->ij", a, np.cross(b, c))
+        la = np.sqrt(np.einsum("ijk,ijk->ij", a, a))
+        lb = np.sqrt(np.einsum("ijk,ijk->ij", b, b))
+        lc = np.sqrt(np.einsum("ijk,ijk->ij", c, c))
+        det = (a[..., 0] * (b[..., 1] * c[..., 2] - b[..., 2] * c[..., 1])
+               + a[..., 1] * (b[..., 2] * c[..., 0] - b[..., 0] * c[..., 2])
+               + a[..., 2] * (b[..., 0] * c[..., 1] - b[..., 1] * c[..., 0]))
         den = (la * lb * lc + np.einsum("ijk,ijk->ij", a, b) * lc + np.einsum("ijk,ijk->ij", b, c) * la
                + np.einsum("ijk,ijk->ij", c, a) * lb)
         out[s:s + chunk] = np.arctan2(det, den).sum(axis=1) / (2 * math.pi)
@@ -156,19 +208,29 @@ def _inside_depth(p: np.ndarray, b: Body, tol: float) -> tuple[float, np.ndarray
     if not m.any():
         return 0.0, None
     q = p[m]
-    d = surface_distance(q, b)
-    deep = d > tol
-    if not deep.any():
+    planes = b.convex_planes()
+    if planes is not None:
+        pn, pd = planes
+        depth = (pd[None, :] - q @ pn.T).min(axis=1)
+        i = int(np.argmax(depth))
+        if depth[i] > tol:
+            return float(depth[i]), q[i]
         return 0.0, None
-    q, d = q[deep], d[deep]
-    # deepest first: the first point found inside is the depth (most points never need the test)
-    order = np.argsort(-d)
-    for s in range(0, len(order), 256):
-        idx = order[s:s + 256]
-        inside = winding(q[idx], b.v, b.f) > INSIDE
-        if inside.any():
-            i = idx[int(np.argmax(inside))]
-            return float(d[i]), q[i]
+    # Non-convex piece: every sample in b.pts lies on b's surface, so exact_dist <= nn1;
+    # any point with nn1 <= tol cannot be deeper than tol.
+    nn, _ = b.tree.query(q, k=1)
+    cand = nn > tol
+    if not cand.any():
+        return 0.0, None
+    q = q[cand]
+    inside = winding(q, b.v, b.f) > INSIDE
+    if not inside.any():
+        return 0.0, None
+    q_in = q[inside]
+    d = surface_distance(q_in, b)
+    i = int(np.argmax(d))
+    if d[i] > tol:
+        return float(d[i]), q_in[i]
     return 0.0, None
 
 
@@ -331,20 +393,26 @@ def analyse(d: AssemblyDraft, meshes: dict, contacts_key: str = "") -> Collision
             for ln in lines:
                 used_paths[ln] = path
             obstacles = fx + have + placed_now
+            pts_prod = np.asarray([R.T @ np.asarray(p, float) for p in path], float)
+            s_lo = blo + pts_prod.min(axis=0) - (tol + clear)
+            s_hi = bhi + pts_prod.max(axis=0) + (tol + clear)
+            near_obs = [o for o in obstacles
+                        if not (np.any(bodies[o].hi < s_lo) or np.any(bodies[o].lo > s_hi))]
             hit = None
-            for frac, off in _stations(path, R, step):
-                for k in keys:
-                    for o in obstacles:
-                        if _allowed(d, k, o):
-                            continue
-                        dep, at = overlap(bodies[k], bodies[o], tol + clear, shift=off)
-                        if dep > 0:
-                            hit = (frac, k, o, dep, at)
+            if near_obs:
+                for frac, off in _stations(path, R, step):
+                    for k in keys:
+                        for o in near_obs:
+                            if _allowed(d, k, o):
+                                continue
+                            dep, at = overlap(bodies[k], bodies[o], tol + clear, shift=off)
+                            if dep > 0:
+                                hit = (frac, k, o, dep, at)
+                                break
+                        if hit:
                             break
                     if hit:
                         break
-                if hit:
-                    break
             if hit:
                 frac, k, o, dep, at = hit
                 out.clashes.append(Clash(kind="path", op=op.seq, a=lead, b=o, depth_mm=round(dep, 2),
@@ -444,6 +512,10 @@ def scene_steps(d: AssemblyDraft) -> dict[str, dict]:
         s = str(op.seq)
         paths = {k: v for k, v in (used.get(s) or {}).items()}
         paths.update(op.paths)
+        sug_paths = sorted({x.line for x in d.suggestions if x.status == "suggested" and x.kind == "path"
+                            and x.op == op.seq and x.line})
+        sug_locs = sorted({x.line for x in d.suggestions if x.status == "suggested" and x.kind == "locate"
+                           and x.op == op.seq and x.line})
         cam = None
         if op.camera:
             side = op.camera.get("side")
@@ -455,7 +527,8 @@ def scene_steps(d: AssemblyDraft) -> dict[str, dict]:
             text = path_question(d, c) if c.kind == "path" else interference_text(d, c)
             clashes.append({"kind": c.kind, "a": c.a, "b": c.b, "depth_mm": c.depth_mm, "fraction": c.fraction,
                             "at": c.at, "allowed": c.allowed, "text": text})
-        out[s] = {"paths": paths, "given": sorted(op.paths),
+        out[s] = {"paths": paths, "given": sorted(op.paths), "suggested_paths": sug_paths,
+                  "suggested_locates": sug_locs,
                   "locate": {k: {"method": v.method, "text": v.sentence(), "by": v.by, "at_mm": v.at_mm}
                              for k, v in op.locate.items()},
                   "method": [list(r) for r in (op.method.rows() if op.method else [])],

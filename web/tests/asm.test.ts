@@ -44,6 +44,16 @@ test("approval is blocked by open questions, then by failing checks", () => {
   assert.equal(approveBlock(v), null);
   v.checks[0].ok = false;
   assert.match(approveBlock(v) ?? "", /ASM-01/);
+  // a waived or warn rigor gate no longer blocks approval, while pending suggestions do
+  v.checks[0].ok = true;
+  v.checks.push({ id: "ASM-10", name: "Path", ok: false, severity: "major", findings: ["blocked"], refs: ["op:10"], mode: "block", waived: false, waivers: [] });
+  assert.match(approveBlock(v) ?? "", /ASM-10/);
+  v.checks[v.checks.length - 1].waived = true;
+  assert.equal(approveBlock(v), null);
+  v.suggestions = [{ id: "sug:path:10:L001", kind: "path", op: 10, line: "L001", summary: "path", value: {}, reason: "clear", confidence: "high", status: "suggested" }];
+  assert.match(approveBlock(v) ?? "", /proposer suggestion/);
+  v.suggestions[0].status = "confirmed";
+  assert.equal(approveBlock(v), null);
   v.status = "released";
   assert.match(approveBlock(v) ?? "", /released/);
 });

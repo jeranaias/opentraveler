@@ -151,6 +151,33 @@ export const asmMock: AsmApi = {
     audit("redraft_sequence", "operations", null, { ops: st.view.operations.length, source: "imported" }, reason);
     return done(st.view);
   },
+  async propose() { throw new ApiError(409, "The deterministic proposer needs the server with the real meshes."); },
+  async confirmSuggestion(id, sid, reason) {
+    const v = find(id);
+    const s = (v.suggestions ?? []).find((x) => x.id === sid);
+    if (!s) throw new ApiError(422, `no suggestion ${sid}`);
+    edited(v);
+    s.status = "confirmed"; s.confirmed_by = getUser(); s.confirmed_at = now();
+    audit("confirm_suggestion", sid, null, { status: "confirmed" }, reason);
+    return done(v);
+  },
+  async confirmAllSuggestions(id, reason) {
+    const v = find(id);
+    edited(v);
+    for (const s of v.suggestions ?? []) if (s.status === "suggested") { s.status = "confirmed"; s.confirmed_by = getUser(); s.confirmed_at = now(); }
+    audit("confirm_suggestions", null, null, { status: "confirmed" }, reason);
+    return done(v);
+  },
+  async rejectSuggestion(id, sid, reason) {
+    needReason(reason, "rejecting a suggestion");
+    const v = find(id);
+    const s = (v.suggestions ?? []).find((x) => x.id === sid);
+    if (!s) throw new ApiError(422, `no suggestion ${sid}`);
+    edited(v);
+    s.status = "rejected"; s.confirmed_by = getUser(); s.confirmed_at = now();
+    audit("reject_suggestion", sid, null, { status: "rejected" }, reason);
+    return done(v);
+  },
   async answer(id, qid, value, reason, acceptProposal) {
     const v = find(id);
     const q = v.questions.find((x) => x.id === qid);
@@ -175,6 +202,41 @@ export const asmMock: AsmApi = {
       }
     }
     audit("answer", qid, null, val, reason);
+    return done(v);
+  },
+  async waiveGate(id, gate, reason, opts) {
+    guardApproverName();
+    needReason(reason, "a gate waiver");
+    const v = find(id);
+    edited(v);
+    const list = v.waivers ?? (v.waivers = []);
+    const wid = `W${String(list.length + 1).padStart(3, "0")}`;
+    const w = { id: wid, gate, ref: opts?.ref ?? null, op: opts?.op ?? null, reason, by: getUser(), at: now() };
+    list.push(w);
+    for (const c of v.checks) {
+      if (c.id === gate) {
+        c.waivers = [...(c.waivers ?? []), wid];
+        if (!c.ok) c.waived = true;
+      }
+    }
+    audit("waive_gate", gate, null, w, reason);
+    return done(v);
+  },
+  async revokeWaiver(id, waiverId, reason) {
+    guardApproverName();
+    needReason(reason, "revoking a waiver");
+    const v = find(id);
+    edited(v);
+    const old = (v.waivers ?? []).find((x) => x.id === waiverId);
+    if (!old) throw new ApiError(422, `no waiver ${waiverId}`);
+    v.waivers = (v.waivers ?? []).filter((x) => x.id !== waiverId);
+    for (const c of v.checks) {
+      if (c.id === old.gate) {
+        c.waivers = (c.waivers ?? []).filter((x) => x !== waiverId);
+        if (!c.ok && c.waivers.length === 0) c.waived = false;
+      }
+    }
+    audit("revoke_waiver", old.gate, old, null, reason);
     return done(v);
   },
   async approve(id, reason) {
@@ -215,7 +277,7 @@ export const asmMock: AsmApi = {
     audit("serials", null, null, { serials }, null);
     return done(v);
   },
-  async signoff(id, serial, seq, status, values, ncr) {
+  async signoff(id, serial, seq, status, values, ncr, actualMin) {
     const v = find(id);
     const unit = v.serials.find((s) => s.serial === serial);
     const op = v.operations.find((o) => o.seq === seq);
@@ -234,13 +296,14 @@ export const asmMock: AsmApi = {
       const prior = v.operations.filter((o) => o.seq < seq && (unit.ops[String(o.seq)]?.status ?? "open") === "open").map((o) => o.seq);
       if (prior.length) throw new ApiError(422, `op ${seq}: ops ${prior.join(", ")} are not signed off yet`);
     }
-    unit.ops[String(seq)] = { status: status as "open" | "done" | "ncr", by: status !== "open" ? getUser() : null, at: status !== "open" ? now() : null, values, out_of_limit: out, ncr: ncr || null };
+    unit.ops[String(seq)] = { status: status as "open" | "done" | "ncr", by: status !== "open" ? getUser() : null, at: status !== "open" ? now() : null, actual_min: status !== "open" ? (actualMin ?? null) : null, values, out_of_limit: out, ncr: ncr || null };
     audit("signoff", `${serial}:${seq}`, null, unit.ops[String(seq)], null);
     return done(v);
   },
   outputUrl(_id, name: OutputName) {
     return name === "drawing-4.svg" ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(drawingSvg)}` : null;
   },
+  dfaChangeRequestUrl(_id, _findingId) { return null; },
   async outputText(_id, name) {
     await wait(120);
     if (name.endsWith(".svg")) return drawingSvg;

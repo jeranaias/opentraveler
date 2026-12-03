@@ -105,6 +105,102 @@ export interface CheckResult {
   severity: "critical" | "major" | "minor" | "info";
   findings: string[];
   refs: string[];
+  mode?: "block" | "warn";
+  waived?: boolean;
+  waivers?: string[];
+}
+
+export interface Suggestion {
+  id: string;
+  kind: "sequence" | "orientation" | "path" | "locate" | "method";
+  op?: number | null;
+  line?: string | null;
+  summary: string;
+  value: Record<string, unknown>;
+  reason: string;
+  confidence: "high" | "medium" | "low";
+  status: "suggested" | "confirmed" | "rejected";
+  confirmed_by?: string | null;
+  confirmed_at?: string | null;
+}
+
+export interface AccessResult {
+  op: number;
+  line: string;
+  kind: "fastener" | "bond" | "hand";
+  ok: boolean;
+  target_mm: number[];
+  direction?: number[] | null;
+  blocked_by: string[];
+  detail: string;
+}
+
+export interface GateWaiver {
+  id: string;
+  gate: string;
+  ref?: string | null;
+  op?: number | null;
+  reason: string;
+  by: string;
+  at: string;
+}
+
+export interface ReleaseGateStatus {
+  id: string;
+  name: string;
+  status: "passed" | "waived" | "warn" | "blocked";
+  mode: "block" | "warn";
+  severity: string;
+  findings_count: number;
+  waivers: Omit<GateWaiver, "gate">[];
+  waived_by: string[];
+}
+
+export interface ReleaseSummary {
+  process_pack: string;
+  ready: boolean;
+  gates: ReleaseGateStatus[];
+  gates_passed: string[];
+  gates_waived: string[];
+  gates_warned: string[];
+  gates_blocked: string[];
+  waivers: GateWaiver[];
+}
+
+export type DfaCategory = "overlap" | "blocked_path" | "no_access" | "no_locator" | "no_fixture_hold";
+
+export interface DfaFix {
+  kind: string;
+  label: string;
+  action: string;
+  cost_impact: "none" | "low" | "medium";
+  cost_note: string;
+}
+
+export interface DfaFinding {
+  id: string;
+  category: DfaCategory;
+  severity: "critical" | "major" | "minor";
+  gate: string;
+  op: number;
+  line?: string | null;
+  part_number?: string | null;
+  part_description: string;
+  other_part?: string | null;
+  title: string;
+  detail: string;
+  location_mm?: number[] | null;
+  suggested_fixes: DfaFix[];
+}
+
+export interface DfaReport {
+  schema_version: string;
+  assembly_id: string;
+  root: string;
+  revision: string;
+  process_pack: string;
+  counts: Record<string, number>;
+  findings: DfaFinding[];
 }
 
 export interface WcHours { setup_min: number; run_min: number; labour_min: number; ops: number[]; kind: string; name: string; hours: number; labour_hours: number }
@@ -126,7 +222,7 @@ export interface DiffRow { change: "added" | "removed" | "changed" | "item"; lin
 
 export interface BomRow { level: number; find: number | ""; part_number: string; description: string; qty: number; unit: string; kind: AsmKind; line: string; phantom?: boolean; origin?: string }
 
-export interface OpSignoff { status: "open" | "done" | "ncr"; by?: string | null; at?: string | null; values: Record<string, string>; out_of_limit: string[]; ncr?: string | null; note?: string | null }
+export interface OpSignoff { status: "open" | "done" | "ncr"; by?: string | null; at?: string | null; actual_min?: number | null; values: Record<string, string>; out_of_limit: string[]; ncr?: string | null; note?: string | null }
 export interface SerialUnit { serial: string; mbom_sha256: string; created_at: string; created_by: string; ops: Record<string, OpSignoff> }
 
 export interface MbomChange { seq: number; at: string; by: string; action: string; target: string; before?: unknown; after?: unknown; reason: string }
@@ -160,6 +256,12 @@ export interface AssemblyView {
   diff: DiffRow[];
   kits: Kit[];
   approval_valid: boolean;
+  process_pack?: string | null;
+  waivers?: GateWaiver[];
+  suggestions?: Suggestion[];
+  access_checks?: AccessResult[];
+  release_summary?: ReleaseSummary;
+  dfa?: DfaReport;
   release?: { backend: string; by: string; at: string; result?: Record<string, unknown> | null } | null;
   shop_work_centers: { id: string; name: string; kind: string }[];
 }
@@ -224,6 +326,9 @@ export interface SceneStep {
   paths: Record<string, number[][]>;
   /** lines whose path the sequence gives (the rest are lowered straight down) */
   given: string[];
+  /** lines whose path or locating method is an unconfirmed proposer suggestion */
+  suggested_paths?: string[];
+  suggested_locates?: string[];
   locate: Record<string, { method: string; text: string; by: string[]; at_mm: number[][] }>;
   /** method statement rows: [label, text] */
   method: [string, string][];

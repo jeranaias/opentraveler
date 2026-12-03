@@ -159,6 +159,7 @@ Module-by-module state and measured results: [docs/STATUS.md](docs/STATUS.md). E
 
 | Area | What is wanted | Where |
 |---|---|---|
+| Assemblies | Rigorous assembly release gates (ASM-08..12), deterministic proposer, DFA report with change-request export, builder-view work instructions and traveler actuals; next: starter process packs, floor-actual learning and optional AI drafting tools | [assembly rigor](docs/ASSEMBLY_RIGOR.md) · [sequence schema](docs/assembly-sequence.md) |
 | Accuracy | Cut the 951 testbench escapes, one issue per category: plate thickness read as body size (383), weld gaps read as pockets (308), step heights (153), keyway depth (103), PCD rounding, datum placement | [`accuracy`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3Aaccuracy) · [#95-#100](https://github.com/jeranaias/opentraveler/issues/95) |
 | Drawings | Templates per part family (turned, prismatic, casting, sheet metal, weldment), far-side and auxiliary views, inch mode on the sheet, dimension-graph closure, global placement, linter gaps | [`drawings`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3Adrawings) · [#73-#90](https://github.com/jeranaias/opentraveler/issues/73) · [architecture](docs/drawing-architecture.md#community-work-items) |
 | Shop data | Material aliases, testbench generator finishes, compose settings | [`good first issue`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3A%22good+first+issue%22) |

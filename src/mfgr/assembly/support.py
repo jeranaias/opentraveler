@@ -92,7 +92,7 @@ def contacts_key(d: AssemblyDraft) -> str:
                   for i in scene_mod.instances(bom)],
             "f": [(pn, it.placement, it.box_mm, it.mesh) for pn, it in sorted(bom.items.items())
                   if it.kind == "fixture"],
-            "t": TOL_MM}
+            "t": TOL_MM, "v": 2}
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -165,9 +165,10 @@ def point_triangle_distance(p: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.n
 
 
 def _near(pa: np.ndarray, vb: np.ndarray, fb: np.ndarray, sb: np.ndarray, tb: np.ndarray, reach: float,
-          tol: float) -> tuple[np.ndarray, np.ndarray]:
+          tol: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Points of pa within tol of body b's surface (exact, against the faces of the nearest
-    samples of b), and their distances."""
+    samples of b), their distances, the matched face index on body b, and the boolean hit mask
+    into pa."""
     from scipy.spatial import cKDTree
 
     k = min(6, len(sb))
@@ -176,8 +177,9 @@ def _near(pa: np.ndarray, vb: np.ndarray, fb: np.ndarray, sb: np.ndarray, tb: np
         dist, j = dist[:, None], j[:, None]
     cand = np.isfinite(dist[:, 0])
     if not cand.any():
-        return pa[:0], dist[:0, 0]
+        return pa[:0], dist[:0, 0], np.zeros(0, dtype=np.int64), np.zeros(len(pa), dtype=bool)
     best = np.full(len(pa), np.inf)
+    best_fi = np.full(len(pa), -1, dtype=np.int64)
     for col in range(k):
         ok = cand & np.isfinite(dist[:, col])
         if not ok.any():
@@ -190,9 +192,50 @@ def _near(pa: np.ndarray, vb: np.ndarray, fb: np.ndarray, sb: np.ndarray, tb: np
             tri = fb[fi[has]]
             dd[has] = point_triangle_distance(pa[idx[has]], vb[tri[:, 0]], vb[tri[:, 1]], vb[tri[:, 2]])
         dd[~has] = dist[ok, col][~has]
-        best[idx] = np.minimum(best[idx], dd)
+        better = dd < best[idx]
+        if better.any():
+            win = idx[better]
+            best[win] = dd[better]
+            best_fi[win] = fi[better]
     hit = best <= tol
-    return pa[hit], best[hit]
+    return pa[hit], best[hit], best_fi[hit], hit
+
+
+def _face_normals(v: np.ndarray, f: np.ndarray) -> np.ndarray:
+    """Outward unit normal per triangle (m, 3)."""
+    if len(f) == 0:
+        return np.zeros((0, 3))
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    ln = np.linalg.norm(n, axis=1, keepdims=True)
+    return n / np.where(ln == 0, 1.0, ln)
+
+
+def _cluster_normals(normals: np.ndarray, max_out: int = 8) -> list[tuple[float, float, float]]:
+    """Distinct unit face normals clustered within ~18 deg, strongest (most hits) first."""
+    if len(normals) == 0:
+        return []
+    clusters: list[list] = []  # [sum_vec, count]
+    for n in normals:
+        ln = float(np.linalg.norm(n))
+        if ln < 1e-6:
+            continue
+        u = n / ln
+        placed = False
+        for c in clusters:
+            cu = c[0] / float(np.linalg.norm(c[0]))
+            if float(cu @ u) >= 0.95:
+                c[0] = c[0] + u
+                c[1] += 1
+                placed = True
+                break
+        if not placed:
+            clusters.append([u.copy(), 1])
+    clusters.sort(key=lambda c: -c[1])
+    out: list[tuple[float, float, float]] = []
+    for vec, _ in clusters[:max_out]:
+        u = vec / float(np.linalg.norm(vec))
+        out.append((round(float(u[0]), 3), round(float(u[1]), 3), round(float(u[2]), 3)))
+    return out
 
 
 def compute_contacts(d: AssemblyDraft, meshes: dict, tol_mm: float = TOL_MM) -> Contacts:
@@ -223,11 +266,12 @@ def compute_contacts(d: AssemblyDraft, meshes: dict, tol_mm: float = TOL_MM) -> 
     hi_all = np.max([v.max(axis=0) for v, _ in bodies.values()], axis=0)
     spacing = float(np.clip(np.max(hi_all - lo_all) / 300.0, 2.0, 20.0))
     keys = sorted(bodies)
-    pts, tris, boxes = {}, {}, {}
+    pts, tris, boxes, fnorms = {}, {}, {}, {}
     for i, k in enumerate(keys):
         v, f = bodies[k]
         pts[k], tris[k] = _samples(v, f, spacing, seed=i + 1)
         boxes[k] = (v.min(axis=0), v.max(axis=0))
+        fnorms[k] = _face_normals(v, f)
         out.boxes[k] = (tuple(float(x) for x in boxes[k][0]), tuple(float(x) for x in boxes[k][1]))
     for i, a in enumerate(keys):
         alo, ahi = boxes[a]
@@ -238,6 +282,8 @@ def compute_contacts(d: AssemblyDraft, meshes: dict, tol_mm: float = TOL_MM) -> 
             if np.any(alo > bhi + tol_mm) or np.any(blo > ahi + tol_mm):
                 continue
             near, gaps = [], []
+            opp_normals: dict[str, list[np.ndarray]] = {a: [], b: []}
+            raw_normals: dict[str, list[np.ndarray]] = {a: [], b: []}
             for x, y, ylo, yhi in ((a, b, blo, bhi), (b, a, alo, ahi)):
                 inbox = np.all((pts[x] >= ylo - tol_mm) & (pts[x] <= yhi + tol_mm), axis=1)
                 py = np.all((pts[y] >= np.minimum(alo, blo) - spacing * 4) & (pts[y] <= np.maximum(ahi, bhi)
@@ -246,16 +292,38 @@ def compute_contacts(d: AssemblyDraft, meshes: dict, tol_mm: float = TOL_MM) -> 
                     continue
                 vy, fy = bodies[y]
                 reach = tol_mm + 2.5 * max(spacing, _spacing_of(pts[y], tris[y], vy, fy))
-                p, dd = _near(pts[x][inbox], vy, fy, pts[y][py], tris[y][py], reach, tol_mm)
+                p, dd, fi_y, hit_mask = _near(pts[x][inbox], vy, fy, pts[y][py], tris[y][py], reach, tol_mm)
                 if len(p):
                     near.append(p)
                     gaps.append(float(dd.min()))
+                    # Use interior face samples (not corner vertices shared by 3 orthogonal faces)
+                    # and keep genuinely opposing mating face normals (n_x · n_y <= -0.5)
+                    inbox_idx = np.nonzero(inbox)[0][hit_mask]
+                    is_interior = inbox_idx >= len(bodies[x][0])
+                    fi_x = tris[x][inbox_idx]
+                    valid = is_interior & (fi_x >= 0) & (fi_y >= 0)
+                    if valid.any():
+                        nx_v = fnorms[x][fi_x[valid]]
+                        ny_v = fnorms[y][fi_y[valid]]
+                        dots = np.einsum("ij,ij->i", nx_v, ny_v)
+                        opp = dots <= -0.5
+                        if opp.any():
+                            opp_normals[x].append(nx_v[opp])
+                            opp_normals[y].append(ny_v[opp])
+                    valid_y = fi_y >= 0
+                    if valid_y.any():
+                        raw_normals[y].append(fnorms[y][fi_y[valid_y]])
             if not near:
                 continue
             allp = np.vstack(near)
+            na_src = opp_normals[a] or raw_normals[a]
+            nb_src = opp_normals[b] or raw_normals[b]
+            na = _cluster_normals(np.vstack(na_src)) if na_src else []
+            nb = _cluster_normals(np.vstack(nb_src)) if nb_src else []
             out.pairs.append(Contact(a=a, b=b, gap_mm=round(min(gaps), 2),
                                      patch=(tuple(round(float(x), 2) for x in allp.min(axis=0)),
-                                            tuple(round(float(x), 2) for x in allp.max(axis=0)))))
+                                            tuple(round(float(x), 2) for x in allp.max(axis=0))),
+                                     normals_a=na, normals_b=nb))
     return out
 
 
@@ -304,6 +372,8 @@ class _Graph:
     inst_of: dict[str, list[str]]  # line id -> instance ids under it
     adj: dict[str, dict[str, tuple[np.ndarray, np.ndarray]]]  # instance / fixture key -> {other: patch}
     boxes: dict[str, tuple[np.ndarray, np.ndarray]]
+    #: (body_key, other_key) -> (normals on body_key, normals on other_key) at the contact
+    normals: dict[tuple[str, str], tuple[list[np.ndarray], list[np.ndarray]]] = field(default_factory=dict)
 
     def body_box(self, key: str) -> tuple[np.ndarray, np.ndarray] | None:
         ks = [key] if key.startswith("fx:") else self.inst_of.get(key, [])
@@ -324,6 +394,19 @@ class _Graph:
                     hi = p[1] if hi is None else np.maximum(hi, p[1])
         return None if lo is None else (lo, hi)
 
+    def contact_normals(self, a: str, b: str) -> tuple[list[np.ndarray], list[np.ndarray]]:
+        """Outward face normals (on a, on b) across all touching instances of a and b."""
+        ia = [a] if a.startswith("fx:") else self.inst_of.get(a, [])
+        ib = set([b] if b.startswith("fx:") else self.inst_of.get(b, []))
+        na, nb = [], []
+        for x in ia:
+            for y in ib:
+                got = self.normals.get((x, y))
+                if got:
+                    na.extend(got[0])
+                    nb.extend(got[1])
+        return na, nb
+
 
 def _graph(d: AssemblyDraft) -> _Graph | None:
     c = d.contacts
@@ -336,12 +419,17 @@ def _graph(d: AssemblyDraft) -> _Graph | None:
         for lid in iid.split("/"):
             inst_of.setdefault(lid, []).append(iid)
     adj: dict[str, dict] = {}
+    normals: dict[tuple[str, str], tuple[list[np.ndarray], list[np.ndarray]]] = {}
     for p in c.pairs:
         patch = (np.asarray(p.patch[0]), np.asarray(p.patch[1]))
         adj.setdefault(p.a, {})[p.b] = patch
         adj.setdefault(p.b, {})[p.a] = patch
+        na = [np.asarray(v, float) for v in p.normals_a]
+        nb = [np.asarray(v, float) for v in p.normals_b]
+        normals[(p.a, p.b)] = (na, nb)
+        normals[(p.b, p.a)] = (nb, na)
     boxes = {k: (np.asarray(v[0]), np.asarray(v[1])) for k, v in c.boxes.items()}
-    return _Graph(inst_of=inst_of, adj=adj, boxes=boxes)
+    return _Graph(inst_of=inst_of, adj=adj, boxes=boxes, normals=normals)
 
 
 def _z(R: np.ndarray, box: tuple[np.ndarray, np.ndarray]) -> tuple[float, float]:
@@ -352,11 +440,32 @@ def _z(R: np.ndarray, box: tuple[np.ndarray, np.ndarray]) -> tuple[float, float]
     return float(h.min()), float(h.max())
 
 
-def holds(R: np.ndarray, patch, body_box, tol: float) -> bool:
-    """A touch holds a body against gravity unless it is only above the body's middle."""
+def holds(R: np.ndarray, patch, body_box, tol: float,
+          normals_body: list[np.ndarray] | None = None,
+          normals_supporter: list[np.ndarray] | None = None) -> bool:
+    """Whether a contact holds ``body_box`` against gravity (-Z in shop frame R).
+    Uses face normals when present: the supporter offers an upward-facing surface (or the body
+    rests on a downward-facing surface) and the contact is not purely above the body's midline.
+    Falls back to contact height when normals are absent."""
     plo, _ = _z(R, patch)
     blo, bhi = _z(R, body_box)
-    return plo <= (blo + bhi) / 2 + tol
+    if plo > (blo + bhi) / 2 + tol:
+        return False
+    if normals_supporter or normals_body:
+        up_sup = any(float((R @ n)[2]) >= 0.25 for n in (normals_supporter or ()))
+        dn_body = any(float((R @ n)[2]) <= -0.25 for n in (normals_body or ()))
+        return up_sup or dn_body
+    return True
+
+
+def rests_on_pair(g: _Graph, body: str, supporter: str, R: np.ndarray, tol: float) -> bool:
+    """True when ``body`` rests on ``supporter`` under gravity in orientation ``R``."""
+    p = g.touch(body, supporter)
+    bb = g.body_box(body)
+    if p is None or bb is None:
+        return False
+    na, nb = g.contact_normals(body, supporter)
+    return holds(R, p, bb, tol, na, nb)
 
 
 @dataclass
@@ -421,7 +530,7 @@ def analyse(d: AssemblyDraft) -> SupportReport:
             changed = False
             for lid in list(pending):
                 bb = g.body_box(lid)
-                by = [x for x in support_set if (p := g.touch(lid, x)) is not None and holds(R, p, bb, tol)]
+                by = [x for x in support_set if rests_on_pair(g, lid, x, R, tol)]
                 mount = op.mounts.get(lid)
                 if not by and mount and _in(g, mount, support_set) and _gap(bb, g.body_box(mount)) <= MOUNT_GAP_MM:
                     res.supported_by[lid] = [f"{_label(bom, mount)} (mount not modelled)"]
@@ -512,8 +621,7 @@ def rests_on(g: _Graph, have: list[str], fixtures: list[str], R: np.ndarray, tol
     for f in fixtures:
         fk = fixture_key(f)
         for lid in have:
-            p = g.touch(lid, fk)
-            if p is not None and holds(R, p, g.body_box(lid), tol):
+            if rests_on_pair(g, lid, fk, R, tol):
                 out.append(f)
                 break
     return out
@@ -543,7 +651,7 @@ def order_by_support(bodies: list[str], rank: dict[str, tuple], g: _Graph, base:
         ok = []
         for b in left:
             bb = g.body_box(b)
-            if bb is None or any((p := g.touch(b, x)) is not None and holds(R, p, bb, tol) for x in support):
+            if bb is None or any(rests_on_pair(g, b, x, R, tol) for x in support):
                 ok.append(b)
         if ok:
             pick = min(ok, key=lambda b: rank[b])

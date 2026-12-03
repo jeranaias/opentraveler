@@ -157,22 +157,35 @@ def test_method_statement_gaps_on_a_bond_op():
             "fixtures": ["JIG-B"], "method": {"hold": "clamps"}}
     d = drafted(seq([ribs_step(), bond]))
     r = check(d, "ASM-12")
-    assert not r.ok and r.severity == "minor"
+    assert not r.ok and r.severity == "major" and r.mode == "block"
     assert any("name the adhesive" in f for f in r.findings) and any("give the cure" in f for f in r.findings)
     bond["method"] = {"hold": "clamps", "bond": {"adhesive": "epoxy paste", "bead": "3 mm", "open_time_min": 20},
                       "cure": {"min": 240, "temp_c": 23}}
     assert check(drafted(seq([ribs_step(), bond])), "ASM-12").ok
 
 
-def test_older_sequences_get_notes_not_failures():
+def test_legacy_sequences_block_by_default_and_warn_when_shop_configures_process_pack():
+    from mfgr.model import AssemblyGatePolicy
+
     old = {"steps": [{"title": "Ribs", "kind": "place", "parts": ["RIB-N", "RIB-C"], "fixtures": ["JIG-B"]},
                      {"title": "Stringer", "kind": "place", "parts": ["STR-1"]}]}
     d = drafted(old)
     assert not checks.is_v3(d)
-    # the straight-down default still shows the stringer cannot be lowered past the closing rib
+    # ASM-10, ASM-11, ASM-12 are blocking by default even on sequences without schema 3
     assert any(c.kind == "path" and c.default_path for c in d.collisions.clashes)
     for cid in ("ASM-10", "ASM-11", "ASM-12"):
-        assert check(d, cid).ok, check(d, cid)
+        r = check(d, cid)
+        assert not r.ok and r.severity == "major" and r.mode == "block", r
+    # a shop config may downgrade specific gates to "warn" for a process pack
+    shop = example.shop()
+    shop.assembly_gates = [AssemblyGatePolicy(process_pack="legacy_pack",
+                                              gates={"ASM-10": "warn", "ASM-11": "warn", "ASM-12": "warn"})]
+    d.process_pack = "legacy_pack"
+    d.checks = checks.run_checks(d, shop)
+    for cid in ("ASM-10", "ASM-11", "ASM-12"):
+        r = check(d, cid)
+        assert not r.ok and r.mode == "warn" and r.severity == "minor", r
+    assert not [c for c in checks.blocking(d) if c.id in ("ASM-10", "ASM-11", "ASM-12")]
 
 
 def test_allow_overlap_needs_a_reason():

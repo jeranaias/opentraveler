@@ -27,8 +27,8 @@ from mfgr.model import ShopConfig, approver_problem
 from . import bom_io, checks as checks_mod, draft as draft_mod, mbom as mbom_mod
 from . import mesh as mesh_mod
 from . import support as support_mod
-from .model import (AsmItem, AsmOp, AssemblyDraft, Bom, Consume, Decision, InspectionPoint, OpSignoff, SerialUnit,
-                    approval_hash)
+from .model import (AsmItem, AsmOp, AssemblyDraft, Bom, Consume, Decision, GateWaiver, InspectionPoint, OpSignoff,
+                    SerialUnit, approval_hash)
 
 log = logging.getLogger(__name__)
 
@@ -276,10 +276,22 @@ class AssemblyService:
                         f"checking interference and insertion paths in {d.root}")
         return Collisions.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
 
+    def _load_meshes(self, d: AssemblyDraft) -> dict:
+        from . import tasks
+
+        return tasks.load_meshes(d, self.dir(d.id) / "meshes")
+
     def _refresh(self, d: AssemblyDraft, seeds: list[dict] | None) -> None:
+        from . import propose as propose_mod
+
         d.contacts = self.contacts(d)
         d.collisions = self.collisions(d)
-        draft_mod.refresh(d, self.shop(), self.bounds(d), seeds)
+        shop = self.shop()
+        if any(it.mesh for it in d.mbom.items.values()):
+            d.access_checks = propose_mod.check_access(d, self._load_meshes(d), shop)
+        else:
+            d.access_checks = []
+        draft_mod.refresh(d, shop, self.bounds(d), seeds)
 
     def mesh_path(self, asm_id: str, pn: str) -> Path | None:
         d = self.get(asm_id)
@@ -342,7 +354,8 @@ class AssemblyService:
     def create(self, bom_bytes: bytes, bom_name: str, actor: str, *, sequence: bytes | None = None,
                step: bytes | None = None, meshes: dict[str, bytes] | None = None, project: str | None = None,
                declared_mass_kg: float | None = None, declared_cg_mm: tuple[float, float, float] | None = None,
-               fixtures: list[dict] | None = None, release_after: list[str] | None = None) -> AssemblyDraft:
+               fixtures: list[dict] | None = None, release_after: list[str] | None = None,
+               process_pack: str | None = None) -> AssemblyDraft:
         try:
             ebom = bom_io.load_bom(bom_bytes, bom_name)
             steps = bom_io.load_sequence(sequence) if sequence else None
@@ -374,18 +387,32 @@ class AssemblyService:
                                             declared_mass_kg=declared_mass_kg, declared_cg_mm=declared_cg_mm,
                                             placements_source=placements)
         self._save(d, seeds, insert=True)
-        # now the meshes are in place: draft again with geometry (what touches what, explode offsets)
+        # now the meshes are in place: draft again with geometry (contacts, sequence/paths/locators/access)
         bounds = self.bounds(d)
         contacts = self.contacts(d)
+        loaded = self._load_meshes(d) if any(it.mesh for it in ebom.items.values()) else {}
         d2, seeds = draft_mod.draft_assembly(asm_id, ebom, shop, bounds, steps=steps, project=project,
                                              declared_mass_kg=declared_mass_kg, declared_cg_mm=declared_cg_mm,
                                              placements_source=placements, contacts=contacts)
         d2.created_at = d.created_at
         d2.notes = notes + d2.notes
         d2.release_after = release_order(ebom, release_after)
+        d2.process_pack = (process_pack or meta.get("process_pack") or "").strip() or None
         if meta:
             d2.tolerances, d2.allow_overlap = meta.get("tolerances", {}), meta.get("allow_overlap", [])
             d2.sequence_schema = meta.get("schema")
+        from . import propose as propose_mod
+
+        if steps is None and loaded:
+            ops_p, sugs_p, acc_p, seeds = propose_mod.propose_assembly(d2, loaded, shop, contacts)
+            d2.operations = ops_p
+            d2.suggestions = sugs_p
+            d2.access_checks = acc_p
+            draft_mod.fill_approach(d2, bounds)
+            draft_mod.assign_work_centres(d2, shop)
+            draft_mod.assign_partners(d2)
+        elif loaded:
+            d2.access_checks = propose_mod.check_access(d2, loaded, shop)
         d2.collisions = self.collisions(d2)
         draft_mod.refresh(d2, shop, bounds, seeds)
         self._save(d2, seeds)
@@ -407,9 +434,23 @@ class AssemblyService:
                 raise AsmInvalid(str(e)) from None
             shop, bounds = self.shop(), self.bounds(d)
             d.contacts = self.contacts(d)
-            ops, seeds, notes = (draft_mod.ops_from_sequence(d.mbom, steps, shop, bounds) if steps
-                                 else (*draft_mod.propose_ops(d.mbom, shop, bounds, d.contacts), []))
             old = len(d.operations)
+            if steps:
+                ops, seeds, notes = draft_mod.ops_from_sequence(d.mbom, steps, shop, bounds)
+                d.suggestions = []
+            else:
+                loaded = self._load_meshes(d)
+                if loaded:
+                    from . import propose as propose_mod
+
+                    ops, sugs, acc, seeds = propose_mod.propose_assembly(d, loaded, shop, d.contacts)
+                    d.suggestions = sugs
+                    d.access_checks = acc
+                    notes = []
+                else:
+                    ops, seeds = draft_mod.propose_ops(d.mbom, shop, bounds, d.contacts)
+                    d.suggestions = []
+                    notes = []
             d.operations, d.sequence_source, d.notes = ops, ("imported" if steps else "proposed"), notes
             d.tolerances, d.allow_overlap = meta.get("tolerances", {}), meta.get("allow_overlap", [])
             d.sequence_schema = meta.get("schema")
@@ -506,6 +547,14 @@ class AssemblyService:
                 raise AsmInvalid(str(e)) from None
             new.source = "engineer"
             d.operations = [new if o.seq == seq else o for o in d.operations]
+            # manual edits to paths / locate / method confirm matching proposer suggestions on that op
+            t_now = now()
+            for s in d.suggestions:
+                if s.status == "suggested" and s.op == seq:
+                    if (s.kind == "path" and "paths" in changes) or (s.kind == "locate" and "locate" in changes) \
+                            or (s.kind == "method" and "method" in changes) \
+                            or (s.kind == "orientation" and "orientation" in changes):
+                        s.status, s.confirmed_by, s.confirmed_at = "confirmed", who, t_now
             return self._finish(d, who, "edit_op", {"seq": seq, **before}, {"seq": seq, **changes}, reason)
 
     def reorder(self, asm_id: str, order: list[int], who: str, reason: str) -> AssemblyDraft:
@@ -785,6 +834,132 @@ class AssemblyService:
             if not value.get("confirm"):
                 raise AsmInvalid("answer {\"confirm\": true}, or edit the routing")
 
+    # ------------------------------------------------------------ deterministic proposer & suggestions
+
+    def propose_plan(self, asm_id: str, who: str, reason: str | None = None) -> AssemblyDraft:
+        """Run the deterministic proposer (contact graph, sequence search, insertion path search,
+        geometric locator detection, access check) and mark all guesses as suggestions."""
+        from . import propose as propose_mod
+
+        with self._lock:
+            d = self._editable(asm_id)
+            shop, bounds = self.shop(), self.bounds(d)
+            d.contacts = self.contacts(d)
+            loaded = self._load_meshes(d)
+            ops, sugs, acc, seeds = propose_mod.propose_assembly(d, loaded, shop, d.contacts)
+            old = len(d.operations)
+            d.operations = ops
+            d.sequence_source = "proposed"
+            d.suggestions = sugs
+            d.access_checks = acc
+            draft_mod.fill_approach(d, bounds)
+            draft_mod.assign_work_centres(d, shop)
+            draft_mod.assign_partners(d)
+            return self._finish(d, who, "propose_plan", {"ops_before": old},
+                                {"ops": len(ops), "suggestions": len(sugs)},
+                                reason or "deterministic proposer run", seeds)
+
+    def confirm_suggestion(self, asm_id: str, suggestion_id: str, who: str,
+                           reason: str | None = None) -> AssemblyDraft:
+        """A person confirms one proposer suggestion (audited)."""
+        with self._lock:
+            d = self._editable(asm_id)
+            sug = next((s for s in d.suggestions if s.id == suggestion_id), None)
+            if sug is None:
+                raise AsmInvalid(f"no suggestion {suggestion_id}")
+            if sug.status == "confirmed":
+                return d
+            sug.status, sug.confirmed_by, sug.confirmed_at = "confirmed", who, now()
+            return self._finish(d, who, "confirm_suggestion", {"id": suggestion_id, "status": "suggested"},
+                                {"id": suggestion_id, "status": "confirmed"}, reason or sug.summary)
+
+    def confirm_all_suggestions(self, asm_id: str, who: str, reason: str | None = None) -> AssemblyDraft:
+        """A person confirms every pending proposer suggestion on the assembly (audited)."""
+        with self._lock:
+            d = self._editable(asm_id)
+            pending = [s for s in d.suggestions if s.status == "suggested"]
+            if not pending:
+                return d
+            at = now()
+            for s in pending:
+                s.status, s.confirmed_by, s.confirmed_at = "confirmed", who, at
+            return self._finish(d, who, "confirm_suggestions", {"pending": len(pending)},
+                                {"confirmed": [s.id for s in pending]},
+                                reason or f"confirmed {len(pending)} proposer suggestion(s)")
+
+    def reject_suggestion(self, asm_id: str, suggestion_id: str, who: str, reason: str) -> AssemblyDraft:
+        """A person rejects one proposer suggestion: clears its guessed value from the op so a
+        person supplies their own (or waives the gate)."""
+        why = (reason or "").strip()
+        if len(why) < 3:
+            raise AsmInvalid("rejecting a suggestion needs a reason")
+        with self._lock:
+            d = self._editable(asm_id)
+            sug = next((s for s in d.suggestions if s.id == suggestion_id), None)
+            if sug is None:
+                raise AsmInvalid(f"no suggestion {suggestion_id}")
+            sug.status, sug.confirmed_by, sug.confirmed_at = "rejected", who, now()
+            op = d.op(sug.op) if sug.op is not None else None
+            if op is not None:
+                if sug.kind == "path" and sug.line:
+                    op.paths.pop(sug.line, None)
+                elif sug.kind == "locate" and sug.line:
+                    op.locate.pop(sug.line, None)
+                elif sug.kind == "method":
+                    op.method = None
+            return self._finish(d, who, "reject_suggestion", {"id": suggestion_id, "kind": sug.kind},
+                                {"id": suggestion_id, "status": "rejected"}, why)
+
+    # ------------------------------------------------------------ waivers
+
+    def waive_gate(self, asm_id: str, gate: str, reason: str, who: str, *, ref: str | None = None,
+                   op: int | None = None) -> AssemblyDraft:
+        """Record a named, reasoned waiver on a release gate (ASM-08..ASM-12). Audited, voids any
+        prior approval, and prints on the traveler and work instructions for that step."""
+        bad = approver_problem(who)
+        if not bad and (who or "").strip().lower() in ("system", "auto", "bot", "agent", "anonymous"):
+            bad = f"{who!r} is not a named person"
+        if bad:
+            raise AsmConflict(f"waiver refused: {bad}")
+        why = (reason or "").strip()
+        if len(why) < 3:
+            raise AsmInvalid("a gate waiver needs a reason (at least 3 characters)")
+        gate_id = (gate or "").strip().upper()
+        if gate_id not in checks_mod.WAIVABLE_GATES:
+            raise AsmInvalid(f"only release gates {', '.join(checks_mod.WAIVABLE_GATES)} can be waived (not {gate_id!r})")
+        with self._lock:
+            d = self._editable(asm_id)
+            clean_ref = (ref or "").strip() or None
+            op_seq = op
+            if op_seq is None and clean_ref and clean_ref.startswith("op:"):
+                parts = clean_ref.split(":")
+                if len(parts) >= 2 and parts[1].isdigit():
+                    op_seq = int(parts[1])
+            if op_seq is not None and d.op(op_seq) is None:
+                raise AsmInvalid(f"no op {op_seq}")
+            if clean_ref is None and op_seq is not None:
+                clean_ref = f"op:{op_seq}"
+            n = max((int(w.id[1:]) for w in d.waivers if w.id.startswith("W") and w.id[1:].isdigit()), default=0) + 1
+            waiver = GateWaiver(id=f"W{n:03d}", gate=gate_id, ref=clean_ref, op=op_seq, reason=why, by=who, at=now())
+            d.waivers.append(waiver)
+            return self._finish(d, who, "waive_gate", None, waiver.model_dump(mode="json"), why)
+
+    def revoke_waiver(self, asm_id: str, waiver_id: str, reason: str, who: str) -> AssemblyDraft:
+        """Remove an existing gate waiver (audited, voids prior approval)."""
+        bad = approver_problem(who)
+        if bad:
+            raise AsmConflict(f"revoking a waiver refused: {bad}")
+        why = (reason or "").strip()
+        if len(why) < 3:
+            raise AsmInvalid("revoking a waiver needs a reason")
+        with self._lock:
+            d = self._editable(asm_id)
+            old = next((w for w in d.waivers if w.id == waiver_id), None)
+            if old is None:
+                raise AsmInvalid(f"no waiver {waiver_id}")
+            d.waivers = [w for w in d.waivers if w.id != waiver_id]
+            return self._finish(d, who, "revoke_waiver", old.model_dump(mode="json"), None, why)
+
     # ------------------------------------------------------------ approval / release
 
     def approve(self, asm_id: str, who: str, reason: str | None) -> AssemblyDraft:
@@ -800,6 +975,10 @@ class AssemblyService:
             if openq:
                 raise AsmConflict(f"approval refused: {len(openq)} open question(s)",
                                   {"questions": [q.id for q in openq]})
+            pending_sugs = [s for s in d.suggestions if s.status == "suggested"]
+            if pending_sugs:
+                raise AsmConflict(f"approval refused: {len(pending_sugs)} unconfirmed proposer suggestion(s)",
+                                  {"suggestions": [s.id for s in pending_sugs]})
             blk = checks_mod.blocking(d)
             if blk:
                 raise AsmConflict(f"approval refused: {', '.join(c.id for c in blk)} failing",
@@ -820,6 +999,10 @@ class AssemblyService:
             probs = approval_problems(d)
             if probs:
                 raise AsmConflict("release refused: " + "; ".join(probs))
+            blk = checks_mod.blocking(d)
+            if blk:
+                raise AsmConflict(f"release refused: {', '.join(c.id for c in blk)} failing",
+                                  {"checks": [c.model_dump() for c in blk]})
             waiting = sorted(set(d.release_after) - self.store.released_part_numbers(d.release_after))
             if waiting:
                 raise AsmConflict("release order: release " + ", ".join(waiting) + " first (this assembly is "
@@ -883,7 +1066,14 @@ class AssemblyService:
             return d
 
     def signoff(self, asm_id: str, serial: str, seq: int, who: str, status: str, values: dict | None = None,
-                ncr: str | None = None, note: str | None = None) -> AssemblyDraft:
+                ncr: str | None = None, note: str | None = None, actual_min: float | None = None) -> AssemblyDraft:
+        if actual_min is not None:
+            try:
+                actual_min = round(float(actual_min), 2)
+            except (TypeError, ValueError):
+                raise AsmInvalid("actual_min must be a non-negative number") from None
+            if actual_min < 0:
+                raise AsmInvalid("actual_min must be non-negative")
         with self._lock:
             d = self.get(asm_id)
             unit = next((s for s in d.serials if s.serial == serial), None)
@@ -912,8 +1102,9 @@ class AssemblyService:
                     raise AsmInvalid(f"op {seq}: ops {', '.join(map(str, prior))} are not signed off yet")
             before = unit.ops.get(str(seq), OpSignoff()).model_dump()
             unit.ops[str(seq)] = OpSignoff(status=status, by=who if status != "open" else None,
-                                           at=now() if status != "open" else None, values=values, out_of_limit=out,
-                                           ncr=ncr, note=note)
+                                           at=now() if status != "open" else None,
+                                           actual_min=actual_min if status != "open" else None,
+                                           values=values, out_of_limit=out, ncr=ncr, note=note)
             self._save(d)
             self.audit(asm_id, who, "signoff", f"{serial}:{seq}", before, unit.ops[str(seq)].model_dump(), note)
             return d

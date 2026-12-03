@@ -374,12 +374,16 @@ class AsmQuestion(BaseModel):
 
 class Contact(BaseModel):
     """Two bodies that touch (within the tolerance), from the placed meshes. Bodies: an
-    instance id ("L001/L004") or a fixture ("fx:<part number>")."""
+    instance id ("L001/L004") or a fixture ("fx:<part number>"). Face normals distinguish
+    "touches" from "rests on" under gravity and seed insertion-path / locator search."""
 
     a: str
     b: str
     gap_mm: float
     patch: tuple[tuple[float, float, float], tuple[float, float, float]]  # box of the touching points, product frame
+    #: distinct outward unit normals (product frame) of a's touching faces and b's touching faces
+    normals_a: list[tuple[float, float, float]] = Field(default_factory=list)
+    normals_b: list[tuple[float, float, float]] = Field(default_factory=list)
 
 
 class Contacts(BaseModel):
@@ -417,6 +421,36 @@ class Collisions(BaseModel):
     paths: dict[str, dict[str, list[list[float]]]] = Field(default_factory=dict)  # op -> line -> path used
 
 
+class AccessResult(BaseModel):
+    """Whether a configurable hand and tool envelope reaches a bond or fastener area along a clear line."""
+
+    op: int
+    line: str
+    kind: Literal["fastener", "bond", "hand"]
+    ok: bool
+    target_mm: tuple[float, float, float]
+    direction: tuple[float, float, float] | None = None  # clear access unit vector (product frame)
+    blocked_by: list[str] = Field(default_factory=list)
+    detail: str = ""
+
+
+class Suggestion(BaseModel):
+    """Something the deterministic proposer guessed (sequence, orientation, path, locator, method).
+    Shown clearly as a suggestion; a person confirms or rejects it before release."""
+
+    id: str
+    kind: Literal["sequence", "orientation", "path", "locate", "method"]
+    op: int | None = None
+    line: str | None = None
+    summary: str
+    value: dict = Field(default_factory=dict)
+    reason: str = ""
+    confidence: Literal["high", "medium", "low"] = "medium"
+    status: Literal["suggested", "confirmed", "rejected"] = "suggested"
+    confirmed_by: str | None = None
+    confirmed_at: str | None = None
+
+
 class CheckResult(BaseModel):
     id: str  # "ASM-01"
     name: str
@@ -424,12 +458,29 @@ class CheckResult(BaseModel):
     severity: Literal["critical", "major", "minor", "info"] = "major"
     findings: list[str] = Field(default_factory=list)
     refs: list[str] = Field(default_factory=list)
+    mode: Literal["block", "warn"] = "block"  # effective shop policy for this gate
+    waived: bool = False  # True when all failing findings are covered by a named waiver
+    waivers: list[str] = Field(default_factory=list)  # waiver ids on this gate
+
+
+class GateWaiver(BaseModel):
+    """A named, reasoned waiver of a release gate (ASM-08..ASM-12), audited and printed on the
+    traveler and work instructions for the affected step."""
+
+    id: str  # "W001"
+    gate: str  # "ASM-08" .. "ASM-12"
+    ref: str | None = None  # optional scope: "op:20", "op:20:L004", or None (whole gate)
+    op: int | None = None  # op seq this waiver applies to (None = assembly-wide)
+    reason: str
+    by: str
+    at: str
 
 
 class OpSignoff(BaseModel):
     status: Literal["open", "done", "ncr"] = "open"
     by: str | None = None
     at: str | None = None
+    actual_min: float | None = None  # shop-floor actual time recorded for this op (minutes)
     values: dict[str, str] = Field(default_factory=dict)  # inspection point id -> measured value
     out_of_limit: list[str] = Field(default_factory=list)
     ncr: str | None = None  # nonconformance report reference
@@ -488,6 +539,14 @@ class AssemblyDraft(BaseModel):
     #: strict release order (opt-in): part numbers that must be released in the parts store first,
     #: e.g. the fixtures the routing uses
     release_after: list[str] = Field(default_factory=list)
+    #: process pack id for shop gate overrides and access defaults (e.g. flat_cut_composite, sheet_metal)
+    process_pack: str | None = None
+    #: named, reasoned waivers on ASM-08..ASM-12 (audited, signed, printed on traveler & work instructions)
+    waivers: list[GateWaiver] = Field(default_factory=list)
+    #: deterministic proposer guesses awaiting human confirmation
+    suggestions: list[Suggestion] = Field(default_factory=list)
+    #: hand & tool access envelope checks for bond and fastener areas
+    access_checks: list[AccessResult] = Field(default_factory=list)
 
     def op(self, seq: int) -> AsmOp | None:
         return next((o for o in self.operations if o.seq == seq), None)
@@ -502,11 +561,11 @@ class AssemblyDraft(BaseModel):
 #: what an approver signs: the build content (MBOM, routing, declared values); not the status,
 #: approval, serials, derived roll-ups or the question list (decisions are in it)
 _SIGNED = ("root", "revision", "mbom", "operations", "decisions", "declared_mass_kg", "declared_cg_mm",
-           "allow_overlap", "tolerances")
+           "allow_overlap", "tolerances", "waivers", "process_pack", "suggestions")
 #: fields added after assemblies were first signed: left out of the hash while at their default,
 #: so an existing approval keeps its signature
 _LATER_OP = {"paths": {}, "locate": {}, "method": None, "camera": None, "move_with": {}}
-_LATER_TOP = {"allow_overlap": [], "tolerances": {}}
+_LATER_TOP = {"allow_overlap": [], "tolerances": {}, "waivers": [], "process_pack": None, "suggestions": []}
 
 
 def approval_hash(d: AssemblyDraft) -> str:

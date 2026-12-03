@@ -96,6 +96,8 @@ export interface ShopConfig {
   review_rules?: ReviewRule[];
   /** the shop's fixture defaults for flips on a machined profile and 3+2 setups */
   workholding?: WorkholdingRule[];
+  /** per-process-pack assembly gate overrides (ASM-08..12, mfgr.model.AssemblyGatePolicy) */
+  assembly_gates?: AssemblyGatePolicy[];
 }
 
 /** "Always accept this kind": one kind of review decision accepted on every draft. */
@@ -114,6 +116,14 @@ export interface WorkholdingRule {
   fixture: string;
   work_center_id: string | null;
   max_part_mm: number | null;
+}
+
+export interface AssemblyGatePolicy {
+  process_pack: string;
+  gates: Record<string, "block" | "warn">;
+  hand_envelope_mm?: [number, number, number] | null;
+  tool_diameter_mm?: number | null;
+  tool_reach_mm?: number | null;
 }
 
 export type Section = "work_centers" | "materials" | "processes" | "finishes" | "tools" | "drafting" | "general";

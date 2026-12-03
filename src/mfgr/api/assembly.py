@@ -18,6 +18,8 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
+from mfgr.assembly import checks as checks_mod
+from mfgr.assembly import dfa as dfa_mod
 from mfgr.assembly import docs as docs_mod
 from mfgr.assembly import mbom as mbom_mod
 from mfgr.assembly import scene as scene_mod
@@ -42,6 +44,8 @@ def view(svc: AssemblyService, asm_id: str) -> dict:
                                            "at": job["updated_at"], "result": job.get("result")}
     shop = svc.shop()
     out["shop_work_centers"] = [{"id": w.id, "name": w.name, "kind": w.kind} for w in (shop.work_centers if shop else [])]
+    out["release_summary"] = checks_mod.release_summary(d, shop)
+    out["dfa"] = dfa_mod.analyse_dfa(d, shop=shop).model_dump(mode="json")
     from mfgr.assembly.rollup import rollup
     out["rollup"] = d.rollup or rollup(d, shop, svc.bounds(d))
     return out
@@ -73,7 +77,7 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                      step: UploadFile | None = File(None), meshes_: list[UploadFile] = File(default=[], alias="meshes"),
                      project: str | None = Form(None), declared_mass_kg: float | None = Form(None),
                      declared_cg_mm: str | None = Form(None), fixtures: str | None = Form(None),
-                     release_after: str | None = Form(None),
+                     release_after: str | None = Form(None), process_pack: str | None = Form(None),
                      user: str | None = Form(None), ident: Identity = Depends(auth.current_identity)):
         """An indented BOM (csv / xlsx / json), with an optional build sequence (json), an
         assembly STEP (placements), item meshes (stl / glb) and fixture items (json list)."""
@@ -112,7 +116,8 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                 raise HTTPException(422, "fixtures is a JSON list of items") from None
         d = guard(svc.create, bb, bom.filename or "bom.csv", who, sequence=seq, step=st, meshes=ms,
                   project=project, declared_mass_kg=declared_mass_kg, declared_cg_mm=cg, fixtures=fx,
-                  release_after=[x for x in re.split(r"[;,\s]+", release_after or "") if x])
+                  release_after=[x for x in re.split(r"[;,\s]+", release_after or "") if x],
+                  process_pack=process_pack)
         return view(svc, d.id)
 
     @r.get("/assemblies/{asm_id}")
@@ -151,6 +156,29 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
     @r.get("/assemblies/{asm_id}/kits")
     def get_kits(asm_id: str):
         return kits(guard(svc.get, asm_id))
+
+    @r.get("/assemblies/{asm_id}/dfa")
+    def get_dfa(asm_id: str):
+        d = guard(svc.get, asm_id)
+        return dfa_mod.analyse_dfa(d, shop=svc.shop()).model_dump(mode="json")
+
+    @r.get("/assemblies/{asm_id}/dfa/change-requests")
+    def get_dfa_change_requests(asm_id: str):
+        d = guard(svc.get, asm_id)
+        rep = dfa_mod.analyse_dfa(d, shop=svc.shop())
+        payload = json.dumps(dfa_mod.change_requests(rep), indent=2)
+        return Response(payload, media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{d.root}_dfa_change_requests.json"'})
+
+    @r.get("/assemblies/{asm_id}/dfa/change-requests/{finding_id}")
+    def get_dfa_change_request_one(asm_id: str, finding_id: str):
+        d = guard(svc.get, asm_id)
+        rep = dfa_mod.analyse_dfa(d, shop=svc.shop())
+        cr = dfa_mod.change_request_for(rep, finding_id)
+        if cr is None:
+            raise HTTPException(404, f"no DFA finding {finding_id}")
+        return Response(json.dumps(cr, indent=2), media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{d.root}_{cr["id"]}.json"'})
 
     @r.post("/assemblies/{asm_id}/mbom/{action}")
     def mbom_edit(asm_id: str, action: str, body: dict[str, Any] = Body(...),
@@ -227,6 +255,60 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
               bool(body.get("accept_proposal")))
         return view(svc, asm_id)
 
+    @r.get("/assemblies/{asm_id}/contacts")
+    def get_contacts(asm_id: str, orientation: str = "upright"):
+        from mfgr.assembly import propose as propose_mod
+
+        d = guard(svc.get, asm_id)
+        try:
+            return propose_mod.contact_graph(d, orientation)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+
+    @r.post("/assemblies/{asm_id}/propose")
+    def run_proposer(asm_id: str, body: dict[str, Any] = Body(default={}),
+                     ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "running the deterministic proposer")
+        guard(svc.propose_plan, asm_id, who, body.get("reason"))
+        return view(svc, asm_id)
+
+    @r.post("/assemblies/{asm_id}/suggestions/confirm-all")
+    def confirm_all_suggestions(asm_id: str, body: dict[str, Any] = Body(default={}),
+                                ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "confirming proposer suggestions")
+        guard(svc.confirm_all_suggestions, asm_id, who, body.get("reason"))
+        return view(svc, asm_id)
+
+    @r.post("/assemblies/{asm_id}/suggestions/{sid:path}/confirm")
+    def confirm_suggestion(asm_id: str, sid: str, body: dict[str, Any] = Body(default={}),
+                           ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "confirming a suggestion")
+        guard(svc.confirm_suggestion, asm_id, sid, who, body.get("reason"))
+        return view(svc, asm_id)
+
+    @r.post("/assemblies/{asm_id}/suggestions/{sid:path}/reject")
+    def reject_suggestion(asm_id: str, sid: str, body: dict[str, Any] = Body(...),
+                          ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "rejecting a suggestion")
+        guard(svc.reject_suggestion, asm_id, sid, who, str(body.get("reason") or ""))
+        return view(svc, asm_id)
+
+    @r.post("/assemblies/{asm_id}/waivers")
+    def add_waiver(asm_id: str, body: dict[str, Any] = Body(...), ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "waiving a release gate", APPROVER)
+        op_val = body.get("op")
+        op_seq = int(op_val) if op_val is not None and str(op_val).strip() != "" else None
+        guard(svc.waive_gate, asm_id, str(body.get("gate") or ""), str(body.get("reason") or ""), who,
+              ref=body.get("ref"), op=op_seq)
+        return view(svc, asm_id)
+
+    @r.delete("/assemblies/{asm_id}/waivers/{waiver_id}")
+    def delete_waiver(asm_id: str, waiver_id: str, body: dict[str, Any] = Body(default={}),
+                      ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "revoking a gate waiver", APPROVER)
+        guard(svc.revoke_waiver, asm_id, waiver_id, str(body.get("reason") or ""), who)
+        return view(svc, asm_id)
+
     @r.post("/assemblies/{asm_id}/approve")
     def approve(asm_id: str, body: dict[str, Any] = Body(default={}), ident: Identity = Depends(auth.current_identity)):
         who = _who(ident, body.get("user"), "approval", APPROVER)
@@ -251,8 +333,11 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
     def signoff(asm_id: str, serial: str, seq: int, body: dict[str, Any] = Body(...),
                 ident: Identity = Depends(auth.current_identity)):
         who = _who(ident, body.get("user"), "a traveler sign-off")
+        act = body.get("actual_min")
+        if act is not None and str(act).strip() == "":
+            act = None
         guard(svc.signoff, asm_id, serial, seq, who, str(body.get("status") or "done"), body.get("values"),
-              body.get("ncr"), body.get("note"))
+              body.get("ncr"), body.get("note"), actual_min=act)
         return view(svc, asm_id)
 
     # ---------- documents ----------
@@ -300,16 +385,20 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                 raise HTTPException(404, f"no sheet {n}")
             media = {"svg": "image/svg+xml", "dxf": "application/dxf"}.get(ext, "application/octet-stream")
             return FileResponse(files[0], media_type=media)
-        if name in ("instructions.html", "kits.html"):
+        if name in ("instructions.html", "kits.html", "dfa.html"):
             p = out / f"{name.split('.')[0]}_{k}.html"
             if not p.is_file():
                 doc(name, p)
             return HTMLResponse(p.read_text(encoding="utf-8"))
-        if name in ("instructions.pdf", "kits.pdf"):
+        if name in ("instructions.pdf", "kits.pdf", "dfa.pdf"):
             p = out / f"{name.split('.')[0]}_{k}.pdf"
             if not p.is_file():
                 doc(name, p)
             return FileResponse(p, media_type="application/pdf", filename=f"{d.root}_{name}")
+        if name == "dfa-change-requests.json":
+            rep = dfa_mod.analyse_dfa(d, shop=shop)
+            return Response(json.dumps(dfa_mod.change_requests(rep), indent=2), media_type="application/json",
+                            headers={"Content-Disposition": f'attachment; filename="{d.root}_dfa_change_requests.json"'})
         if name.startswith("traveler-"):
             sn, _, ext = name[len("traveler-"):].rpartition(".")
             unit = next((s for s in d.serials if s.serial == sn), None)

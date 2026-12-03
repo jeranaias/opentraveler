@@ -72,8 +72,27 @@ def feature_edges(m: Mesh) -> list[tuple[int, int, int]]:
     return out
 
 
-def project_pts(p: np.ndarray) -> np.ndarray:
-    return np.stack([p @ RIGHT, p @ UP], axis=-1)
+def camera_basis(view_dir: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Orthonormal ``(view_dir, right, up)`` camera frame (world +Z up); defaults to isometric."""
+    if view_dir is None:
+        return VIEW_DIR, RIGHT, UP
+    v = np.asarray(view_dir, dtype=float)
+    n = float(np.linalg.norm(v))
+    if n < 1e-9:
+        return VIEW_DIR, RIGHT, UP
+    v = v / n
+    z = np.array([0.0, 0.0, 1.0])
+    if abs(float(v @ z)) > 0.98:
+        z = np.array([0.0, 1.0, 0.0])
+    r = np.cross(z, v)
+    r = r / float(np.linalg.norm(r))
+    u = np.cross(v, r)
+    return v, r, u
+
+
+def project_pts(p: np.ndarray, view_dir: np.ndarray | None = None) -> np.ndarray:
+    _, right, up = camera_basis(view_dir)
+    return np.stack([p @ right, p @ up], axis=-1)
 
 
 def _subdivide(tri: np.ndarray, idx: np.ndarray, lmax: float, cap: int = 6000) -> tuple[np.ndarray, np.ndarray]:
@@ -136,9 +155,17 @@ LAST_ANCHORS: dict[int, tuple[float, float]] = {}
 
 
 def render(bodies: list[Body], max_faces_per_body: int = 2500, resolution: int = 1400,
-           anchors: dict | None = None) -> list[Item2D]:
+           anchors: dict | None = None, view_dir: np.ndarray | None = None) -> list[Item2D]:
     """Faces sorted far to near (painter's), then only the visible parts of the feature and
     silhouette edges, tested against a depth buffer of every face. View units are model mm."""
+    vdir, right, up = camera_basis(view_dir)
+    # key light slightly above and right of the camera so the builder's side is always well lit
+    light = (0.55 * vdir + 0.25 * right + 0.80 * up) if view_dir is not None else LIGHT
+    light = light / max(float(np.linalg.norm(light)), 1e-9)
+
+    def _proj(pts: np.ndarray) -> np.ndarray:
+        return np.stack([pts @ right, pts @ up], axis=-1)
+
     faces: list[Item2D] = []
     meshes = [(bi, b, decimate(b.mesh, max_faces_per_body)) for bi, b in enumerate(bodies)]
     meshes = [(bi, b, m) for bi, b, m in meshes if len(m.f)]
@@ -153,18 +180,18 @@ def render(bodies: list[Body], max_faces_per_body: int = 2500, resolution: int =
         n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
         ln = np.linalg.norm(n, axis=1, keepdims=True)
         n = n / np.where(ln == 0, 1, ln)
-        facing = n @ VIEW_DIR
+        facing = n @ vdir
         two_sided = b.style.alpha < 1.0
-        k = (0.62 + 0.38 * np.abs(n @ LIGHT)) if b.style.shade else np.ones(len(tri))
+        k = (0.62 + 0.38 * np.abs(n @ light)) if b.style.shade else np.ones(len(tri))
         rgb = np.minimum(1.0, np.outer(k, np.asarray(b.style.rgb)))
-        p2 = project_pts(tri)
-        dz = tri @ VIEW_DIR
+        p2 = _proj(tri)
+        dz = tri @ vdir
         area = np.abs((p2[:, 1, 0] - p2[:, 0, 0]) * (p2[:, 2, 1] - p2[:, 0, 1])
                       - (p2[:, 2, 0] - p2[:, 0, 0]) * (p2[:, 1, 1] - p2[:, 0, 1]))
         show = (area > 1e-9) & ((facing >= -1e-6) | two_sided)
         sel = np.nonzero(show)[0]
         sub, sid = _subdivide(tri[sel], sel, lmax, cap=max(cap, len(sel)))
-        sp2, sdz = project_pts(sub), (sub @ VIEW_DIR).mean(axis=1)
+        sp2, sdz = _proj(sub), (sub @ vdir).mean(axis=1)
         for q, dd, fi in zip(sp2.tolist(), sdz.tolist(), sid.tolist()):
             faces.append(Item2D("tri", [tuple(x) for x in q], tuple(rgb[fi]), dd, alpha=b.style.alpha))
         if b.style.alpha >= 1.0:  # see-through bodies hide nothing
@@ -186,7 +213,8 @@ def render(bodies: list[Body], max_faces_per_body: int = 2500, resolution: int =
     faces.sort(key=lambda it: it.depth)
     t2 = np.concatenate(all_t2) if all_t2 else np.zeros((0, 3, 2))
     d3 = np.concatenate(all_dz) if all_dz else np.zeros((0, 3))
-    pts = np.concatenate([t2.reshape(-1, 2)] + [project_pts(np.asarray(s_)) for s_ in segs[:1]]) if len(t2) else         np.zeros((1, 2))
+    pts = np.concatenate([t2.reshape(-1, 2)] + [_proj(np.asarray(s_)) for s_ in segs[:1]]) if len(t2) else \
+        np.zeros((1, 2))
     lo, hi = pts.min(axis=0), pts.max(axis=0)
     span = float(max(hi - lo)) or 1.0
     px = span / resolution
@@ -217,12 +245,12 @@ def render(bodies: list[Body], max_faces_per_body: int = 2500, resolution: int =
     eps = max(2.5 * px, 0.004 * dspan)
     edges_out: list[Item2D] = []
     for (a, c), st in zip(segs, seg_style):
-        pa, pc = project_pts(a), project_pts(c)
+        pa, pc = _proj(a), _proj(c)
         L = float(np.linalg.norm(pc - pa))
         n = max(2, int(L / px) + 1)
         t = np.linspace(0.0, 1.0, n)
         q2 = pa + (pc - pa) * t[:, None]
-        qd = float(a @ VIEW_DIR) + (float(c @ VIEW_DIR) - float(a @ VIEW_DIR)) * t
+        qd = float(a @ vdir) + (float(c @ vdir) - float(a @ vdir)) * t
         ix = np.clip(((q2[:, 0] - lo[0]) / px).astype(int), 0, shape[1] - 1)
         iy = np.clip(((q2[:, 1] - lo[1]) / px).astype(int), 0, shape[0] - 1)
         # a sample is visible when nothing in its pixel (or a neighbour: edges sit on borders) is nearer

@@ -92,6 +92,7 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
   const [loaded, setLoaded] = useState(0);
   const [missing, setMissing] = useState<string[]>([]);
   const [playing, setPlaying] = useState(false);
+  const [replay, setReplay] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const ops = useMemo(() => [...view.operations].sort((a, b) => a.seq - b.seq), [view.operations]);
   const idx = Math.max(0, ops.findIndex((o) => o.seq === seq));
@@ -371,7 +372,7 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
       }
     }
     c.needs = true;
-  }, [sv, loaded, scene, view]);
+  }, [sv, loaded, scene, view, replay]);
 
   // ---------- play ----------
   useEffect(() => {
@@ -398,6 +399,7 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
   const parts = op ? opParts(op, view) : 0;
   const stp = op ? scene.steps?.[String(op.seq)] : undefined;
   const clashes = (stp?.clashes ?? []).filter((c) => !c.allowed);
+  const opWaivers = op ? (view.waivers ?? []).filter((w) => w.op === op.seq || (w.op == null && !w.ref)) : [];
 
   return (
     <div className="sp">
@@ -415,10 +417,16 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
           </div>
           {op.text && <div className="sp-text">{op.text}</div>}
           {op.callouts.map((c, i) => <div key={i} className="sp-call">{c}</div>)}
-          {sv && (sv.orientation !== "upright" || op.kind === "flip") && (
-            <div className="sp-orient" title="How the work sits for this op: support is judged against gravity in it">
+          {opWaivers.map((w) => (
+            <div key={w.id} className="sp-waiver" role="note">
+              <b>Waiver {w.id} ({w.gate}):</b> {w.reason} <span className="faint">— {w.by}</span>
+            </div>
+          ))}
+          {sv && (
+            <div className={`sp-orient${sv.orientation !== "upright" || op.kind === "flip" ? " turned" : ""}`}
+              title="How the work sits for this op: support is judged against gravity in it">
               <svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><path d="M5.5 1v8M2.5 6.5l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
-              {op.kind === "flip" ? `Turn to: ${sv.orientationLabel}` : sv.orientationLabel}
+              {op.kind === "flip" ? `Turn to: ${sv.orientationLabel}` : `Orientation: ${sv.orientationLabel}`}
             </div>
           )}
           {sv && sv.fixtures.length > 0 && <div className="sp-fx">{sv.restsOn.length ? "Rests on" : "Fixture"}: {(sv.restsOn.length ? sv.restsOn : sv.fixtures.map((f) => view.mbom.items[f]?.description || f)).join(", ")}</div>}
@@ -434,7 +442,13 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
                     <span className="sp-pn">{it?.description || ln?.child}
                       {by && <span className="sp-on faint">{by[0]?.startsWith("held") ? by.join(", ") : `on ${by.join(", ")}`}</span>}
                       {bad && <span className="sp-on bad" title={bad}>nothing holds it yet</span>}
-                      {stp?.locate[c.line] && <span className="sp-loc">{stp.locate[c.line].text}</span>}
+                      {stp?.locate[c.line] && (
+                        <span className="sp-loc">
+                          {stp.locate[c.line].text}
+                          {stp.suggested_locates?.includes(c.line) && <span className="rchip">suggested</span>}
+                        </span>
+                      )}
+                      {stp?.suggested_paths?.includes(c.line) && <span className="sp-loc">Path: <span className="rchip">suggested</span></span>}
                     </span>
                     <span className="faint num">{c.qty} {ln?.unit}</span></li>
                 );
@@ -468,6 +482,9 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
             ? <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 2.5v7M8.5 2.5v7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
             : <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 2.2v7.6L10 6z" fill="currentColor" /></svg>}
           {playing ? "Pause" : "Play build"}
+        </button>
+        <button className="btn small icon tool" title="Replay this step" onClick={() => setReplay((r) => r + 1)}>
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M9.5 6a3.5 3.5 0 1 1-1-2.45M9.5 2v2.2H7.3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
         <button className="btn small icon tool" title="Next step (→)" disabled={idx >= ops.length - 1} onClick={() => onStep(ops[idx + 1].seq)}>
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>

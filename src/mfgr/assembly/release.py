@@ -27,6 +27,7 @@ class AssemblyRelease(BaseModel):
     calls: int = 0
     readback_diff: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    release_summary: dict = Field(default_factory=dict)
     error: str | None = None
 
 
@@ -85,15 +86,24 @@ def plan(d: AssemblyDraft, shop: ShopConfig | None) -> dict:
 
 
 def release(d: AssemblyDraft, backend, shop: ShopConfig | None) -> AssemblyRelease:
+    from . import checks as checks_mod
+
     problems = approval_problems(d)
     if problems:
         return AssemblyRelease(assembly_id=d.id, ok=False, error="approval: " + "; ".join(problems))
-    res = AssemblyRelease(assembly_id=d.id, ok=False)
-    try:
-        if shop is None:
-            from mfgr.pipeline import load_shop
+    if shop is None:
+        from mfgr.pipeline import load_shop
 
-            shop = load_shop()
+        shop = load_shop()
+    current = checks_mod.run_checks(d, shop)
+    d_chk = d.model_copy(update={"checks": current})
+    summary = checks_mod.release_summary(d_chk, shop)
+    blk = checks_mod.blocking(d_chk)
+    if blk:
+        return AssemblyRelease(assembly_id=d.id, ok=False, release_summary=summary,
+                               error="release gates failing: " + ", ".join(c.id for c in blk))
+    res = AssemblyRelease(assembly_id=d.id, ok=False, release_summary=summary)
+    try:
         p = plan(d, shop)
         wc_map = backend.ensure_shop(shop); res.calls += 1
         for pn in p["items"]:

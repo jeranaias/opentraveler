@@ -16,7 +16,8 @@ export interface ImportFields {
 }
 
 export type OutputName = "drawing.pdf" | `drawing-${number}.svg` | `drawing-${number}.dxf` | "instructions.html"
-  | "instructions.pdf" | "kits.html" | "kits.pdf" | `traveler-${string}.html` | `traveler-${string}.pdf` | "ebom.csv" | "mbom.csv";
+  | "instructions.pdf" | "kits.html" | "kits.pdf" | "dfa.html" | "dfa.pdf" | "dfa-change-requests.json"
+  | `traveler-${string}.html` | `traveler-${string}.pdf` | "ebom.csv" | "mbom.csv";
 
 export interface AsmApi {
   list(): Promise<AsmSummary[]>;
@@ -33,14 +34,22 @@ export interface AsmApi {
   deleteOp(id: string, seq: number, reason: string): Promise<AssemblyView>;
   moveConsume(id: string, line: string, to: number, reason?: string): Promise<AssemblyView>;
   redraft(id: string, sequence: File | null, reason: string): Promise<AssemblyView>;
+  propose(id: string, reason?: string): Promise<AssemblyView>;
+  confirmSuggestion(id: string, sid: string, reason?: string): Promise<AssemblyView>;
+  confirmAllSuggestions(id: string, reason?: string): Promise<AssemblyView>;
+  rejectSuggestion(id: string, sid: string, reason: string): Promise<AssemblyView>;
   answer(id: string, qid: string, value: Record<string, unknown> | null, reason?: string, acceptProposal?: boolean): Promise<AssemblyView>;
+  waiveGate(id: string, gate: string, reason: string, opts?: { ref?: string | null; op?: number | null }): Promise<AssemblyView>;
+  revokeWaiver(id: string, waiverId: string, reason: string): Promise<AssemblyView>;
   approve(id: string, reason?: string): Promise<AssemblyView>;
   release(id: string): Promise<{ job_id: string }>;
   job(jobId: string): Promise<{ state: string; result?: Record<string, unknown> | null; error?: string | null }>;
   addSerials(id: string, serials: string[]): Promise<AssemblyView>;
-  signoff(id: string, serial: string, seq: number, status: string, values: Record<string, string>, ncr?: string): Promise<AssemblyView>;
+  signoff(id: string, serial: string, seq: number, status: string, values: Record<string, string>, ncr?: string, actualMin?: number | null): Promise<AssemblyView>;
   /** a URL for a document, or null where the sample has none */
   outputUrl(id: string, name: OutputName): string | null;
+  /** URL for one DFA finding's Datum-importable change-request JSON, or null in mock mode */
+  dfaChangeRequestUrl(id: string, findingId: string): string | null;
   /** inline text of a document (the drawing SVG, the kits page) */
   outputText(id: string, name: OutputName): Promise<string>;
 }
@@ -100,17 +109,38 @@ const http: AsmApi = {
     fd.append("user", getUser());
     return (await req(`/assemblies/${enc(id)}/sequence`, { method: "POST", body: fd })) as AssemblyView;
   },
+  async propose(id, reason) {
+    return (await req(`/assemblies/${enc(id)}/propose`, post({ reason }))) as AssemblyView;
+  },
+  async confirmSuggestion(id, sid, reason) {
+    return (await req(`/assemblies/${enc(id)}/suggestions/${sid}/confirm`, post({ reason }))) as AssemblyView;
+  },
+  async confirmAllSuggestions(id, reason) {
+    return (await req(`/assemblies/${enc(id)}/suggestions/confirm-all`, post({ reason }))) as AssemblyView;
+  },
+  async rejectSuggestion(id, sid, reason) {
+    return (await req(`/assemblies/${enc(id)}/suggestions/${sid}/reject`, post({ reason }))) as AssemblyView;
+  },
   async answer(id, qid, value, reason, acceptProposal) {
     return (await req(`/assemblies/${enc(id)}/questions/${qid}/answer`, post({ value, reason, accept_proposal: !!acceptProposal }))) as AssemblyView;
+  },
+  async waiveGate(id, gate, reason, opts) {
+    guardApproverName();
+    return (await req(`/assemblies/${enc(id)}/waivers`, post({ gate, reason, ref: opts?.ref ?? null, op: opts?.op ?? null }))) as AssemblyView;
+  },
+  async revokeWaiver(id, waiverId, reason) {
+    guardApproverName();
+    return (await req(`/assemblies/${enc(id)}/waivers/${enc(waiverId)}`, post({ reason }, "DELETE"))) as AssemblyView;
   },
   async approve(id, reason) { guardApproverName(); return (await req(`/assemblies/${enc(id)}/approve`, post({ reason }))) as AssemblyView; },
   async release(id) { const b = (await req(`/assemblies/${enc(id)}/release`, post({}))) as { job_id: string }; return { job_id: b.job_id }; },
   async job(jobId) { return (await req(`/jobs/${enc(jobId)}`)) as { state: string; result?: Record<string, unknown> | null; error?: string | null }; },
   async addSerials(id, serials) { return (await req(`/assemblies/${enc(id)}/serials`, post({ serials }))) as AssemblyView; },
-  async signoff(id, serial, seq, status, values, ncr) {
-    return (await req(`/assemblies/${enc(id)}/serials/${enc(serial)}/ops/${seq}`, post({ status, values, ncr: ncr || null }))) as AssemblyView;
+  async signoff(id, serial, seq, status, values, ncr, actualMin) {
+    return (await req(`/assemblies/${enc(id)}/serials/${enc(serial)}/ops/${seq}`, post({ status, values, ncr: ncr || null, actual_min: actualMin ?? null }))) as AssemblyView;
   },
   outputUrl(id, name) { return `${BASE}/assemblies/${enc(id)}/outputs/${name}`; },
+  dfaChangeRequestUrl(id, findingId) { return `${BASE}/assemblies/${enc(id)}/dfa/change-requests/${enc(findingId)}`; },
   async outputText(id, name) {
     const r = await fetch(`${BASE}/assemblies/${enc(id)}/outputs/${name}`);
     if (!r.ok) throw new ApiError(r.status, `${r.status}: ${name}`);

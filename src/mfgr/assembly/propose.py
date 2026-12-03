@@ -1,0 +1,1533 @@
+"""Deterministic assembly proposer (no AI): contact graph with face normals, sequence search
+with orientation flips, shortest-clear insertion path search (with 2-3 waypoint fallback),
+geometric locator detection (slots, notches, tabs, holes, pins, jig stops) and configurable
+hand/tool access checks.
+
+Everything the proposer guesses is returned as a ``Suggestion`` (status ``suggested``) so a
+person reviews and confirms it; release stays blocked until every suggestion is confirmed and
+all release gates pass (or are waived by name).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+
+import numpy as np
+
+from mfgr.model import ShopConfig
+
+from . import checks as checks_mod
+from . import collide
+from . import draft as draft_mod
+from . import mesh as mesh_mod
+from . import scene as scene_mod
+from . import support as sup
+from .model import (AccessResult, AsmItem, AsmOp, AssemblyDraft, Consume, InspectionPoint,
+                    Locate, MethodStatement, Suggestion)
+
+#: default hand and tool envelope for access checks (mm), configurable per shop process pack or tolerances
+DEFAULT_TOOL_DIA_MM = 22.0
+DEFAULT_TOOL_REACH_MM = 120.0
+DEFAULT_HAND_MM: tuple[float, float, float] = (70.0, 50.0, 80.0)
+
+#: words/tags identifying mounts & hardpoints that go before what attaches to them
+_MOUNT_WORDS = ("mount", "hardpoint", "hard point", "standoff", "captive", "clinch", "nutplate",
+                "grommet", "bushing", "insert", "boss", "anchor", "bracket", "rail", "rib",
+                "bulkhead", "spar", "frame", "base", "chassis", "deck", "top")
+_MOUNT_TAGS = ("mount", "hardpoint", "hard_point", "captive", "grommet", "base")
+#: closing parts that trap inner parts if fitted early
+_CLOSING_WORDS = ("closing", "lid", "cover", "skin", "fairing", "shell", "cowl", "hatch",
+                  "door", "closure", "canopy", "radome", "cap", "access panel")
+_CLOSING_TAGS = ("closure", "closing", "skin", "outer", "cover", "lid")
+#: finish items installed last
+_FINISH_WORDS = ("paint", "primer", "decal", "label", "stencil", "placard", "coating",
+                 "protective film", "trim", "finish")
+_FINISH_TAGS = ("finish", "paint", "decal", "label")
+#: fasteners checked by tool access
+_FASTENER_WORDS = ("screw", "bolt", "nut", "fastener", "rivet", "captive", "clinch", "stud")
+_FASTENER_TAGS = ("fastener", "hardware", "captive")
+
+
+@dataclass(frozen=True)
+class AccessEnvelope:
+    tool_diameter_mm: float = DEFAULT_TOOL_DIA_MM
+    tool_reach_mm: float = DEFAULT_TOOL_REACH_MM
+    hand_mm: tuple[float, float, float] = DEFAULT_HAND_MM
+
+
+def access_envelope(d: AssemblyDraft, shop: ShopConfig | None = None) -> AccessEnvelope:
+    """Resolve the hand/tool access envelope from shop process-pack policy and draft tolerances."""
+    pol = checks_mod.gate_policy(d, shop)
+    dia = float(d.tolerances.get("tool_diameter_mm",
+                                 pol.tool_diameter_mm if pol and pol.tool_diameter_mm else DEFAULT_TOOL_DIA_MM))
+    reach = float(d.tolerances.get("tool_reach_mm",
+                                   pol.tool_reach_mm if pol and pol.tool_reach_mm else DEFAULT_TOOL_REACH_MM))
+    hand = tuple(pol.hand_envelope_mm) if pol and pol.hand_envelope_mm else DEFAULT_HAND_MM
+    if "hand_clearance_mm" in d.tolerances:
+        hc = float(d.tolerances["hand_clearance_mm"])
+        hand = (hc, hc, hc)
+    return AccessEnvelope(tool_diameter_mm=dia, tool_reach_mm=reach, hand_mm=hand)
+
+
+# ---------------------------------------------------------------- contact graph
+
+def contact_graph(d: AssemblyDraft, orientation: str = "upright") -> dict:
+    """Contact graph for an assembly in ``orientation``:
+    * ``touches``: body -> bodies within contact tolerance (mesh proximity);
+    * ``rests_on``: body -> bodies that support it against gravity (face normals under ``R``);
+    * ``normals``: ``"a|b"`` -> outward contact face normals on ``a`` and ``b``."""
+    g = sup._graph(d)
+    if g is None:
+        return {"orientation": orientation, "touches": {}, "rests_on": {}, "normals": {}}
+    R = sup.orientation_matrix(orientation)
+    tol = d.contacts.tol_mm if d.contacts else sup.TOL_MM
+    touches: dict[str, list[str]] = {}
+    rests: dict[str, list[str]] = {}
+    normals: dict[str, dict] = {}
+    keys = sorted(g.boxes)
+    for a in keys:
+        ts = sorted(g.adj.get(a, {}))
+        touches[a] = ts
+        rs = [b for b in ts if sup.rests_on_pair(g, a, b, R, tol)]
+        rests[a] = rs
+    for p in (d.contacts.pairs if d.contacts else []):
+        normals[f"{p.a}|{p.b}"] = {"a": [list(v) for v in p.normals_a], "b": [list(v) for v in p.normals_b]}
+    return {"orientation": orientation, "touches": touches, "rests_on": rests, "normals": normals}
+
+
+# ---------------------------------------------------------------- geometric feature extraction
+
+def _piece_features(piece: collide.Body) -> tuple[list[dict], list[dict]]:
+    """Detect cylindrical holes (inward normals) and pins/shafts (outward normals) on one
+    connected mesh piece, using numpy + scipy only."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    v, f = piece.v, piece.f
+    if len(f) < 6:
+        return [], []
+    a0, b0, c0 = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+    cross = np.cross(b0 - a0, c0 - a0)
+    area = 0.5 * np.linalg.norm(cross, axis=1)
+    good = area > 1e-6
+    if not good.any():
+        return [], []
+    fn = cross / np.where(area[:, None] > 1e-6, 2.0 * area[:, None], 1.0)
+    fc = (a0 + b0 + c0) / 3.0
+
+    # face-to-face adjacency through shared edges (for splitting cylindrical bands cleanly)
+    holes: list[dict] = []
+    pins: list[dict] = []
+    cand_axes = [np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0])]
+    for ax in cand_axes:
+        perp = good & (np.abs(fn @ ax) < 0.12)
+        idx = np.nonzero(perp)[0]
+        if len(idx) < 6:
+            continue
+        # connect perpendicular faces that share at least one vertex
+        sub_f = f[idx]
+        # vertex -> local face indices
+        v2f: dict[int, list[int]] = {}
+        for li, tri in enumerate(sub_f.tolist()):
+            for vi in tri:
+                v2f.setdefault(vi, []).append(li)
+        rows, cols = [], []
+        for flist in v2f.values():
+            if len(flist) > 1:
+                first = flist[0]
+                for other in flist[1:]:
+                    rows.append(first)
+                    cols.append(other)
+        n_sub = len(idx)
+        if rows:
+            mat = coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(n_sub, n_sub))
+            nc, labels = connected_components(mat, directed=False)
+        else:
+            nc, labels = n_sub, np.arange(n_sub)
+        # orthogonal basis (u1, u2) perpendicular to ax
+        ref = np.array([0.0, 0.0, 1.0]) if abs(ax[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+        u1 = np.cross(ax, ref)
+        u1 = u1 / float(np.linalg.norm(u1))
+        u2 = np.cross(ax, u1)
+        for cid in range(nc):
+            c_local = idx[labels == cid]
+            if len(c_local) < 6:
+                continue
+            cn = fn[c_local]
+            # count distinct normal angles around ax (a rectangular box has only 4; cylinders/hexes have >= 6)
+            angs = np.arctan2(cn @ u2, cn @ u1)
+            bins = np.unique(np.round(angs / (math.pi / 12.0)).astype(int) % 24)
+            if len(bins) < 6:
+                continue
+            # check angular coverage spans > 180 degrees (max gap < pi)
+            sa = np.sort(angs)
+            gaps = np.diff(np.concatenate([sa, [sa[0] + 2 * math.pi]]))
+            if float(gaps.max()) > math.pi + 0.25:
+                continue
+            cc = fc[c_local]
+            verts_used = np.unique(f[c_local])
+            v_pts = v[verts_used]
+            # center of the cylindrical ring in the plane perpendicular to ax (box midpoint of ring verts)
+            p1, p2 = v_pts @ u1, v_pts @ u2
+            c1, c2 = 0.5 * (float(p1.min()) + float(p1.max())), 0.5 * (float(p2.min()) + float(p2.max()))
+            ca = float((v_pts @ ax).mean())
+            length = float(np.ptp(v_pts @ ax))
+            center = c1 * u1 + c2 * u2 + ca * ax
+            radial = cc - center
+            radial = radial - (radial @ ax)[:, None] * ax[None, :]
+            rad_len = np.linalg.norm(radial, axis=1)
+            r_med = float(np.median(rad_len))
+            if r_med < 0.5:
+                continue
+            # radius consistency: allow hex prisms (~15% variation) and circular cylinders (<5%)
+            if float(np.std(rad_len)) / r_med > 0.22:
+                continue
+            rad_unit = radial / np.where(rad_len[:, None] > 1e-6, rad_len[:, None], 1.0)
+            dots = np.einsum("ij,ij->i", cn, rad_unit)
+            mean_dot = float(dots.mean())
+            rec = {"axis": [round(float(x), 4) for x in ax],
+                   "center": [round(float(x), 2) for x in center],
+                   "radius_mm": round(r_med, 2),
+                   "length_mm": round(length, 2)}
+            if mean_dot < -0.45:
+                holes.append(rec)
+            elif mean_dot > 0.45:
+                pins.append(rec)
+    return holes, pins
+
+
+def detect_mesh_features(body: collide.Body) -> dict:
+    """Extract cylindrical holes/bores, pins/shafts, and candidate feature axes from a Body."""
+    holes, pins = [], []
+    for p in (body.pieces or [body]):
+        h, pn = _piece_features(p)
+        holes.extend(h)
+        pins.extend(pn)
+    axes: list[np.ndarray] = []
+    for item in holes + pins:
+        u = np.asarray(item["axis"], float)
+        if not any(abs(float(u @ e)) > 0.98 for e in axes):
+            axes.append(u)
+    return {"holes": holes, "pins": pins, "axes": axes}
+
+
+def _features_of(key: str, bodies: dict[str, collide.Body], cache: dict[str, dict]) -> dict:
+    if key not in cache:
+        b = bodies.get(key)
+        cache[key] = detect_mesh_features(b) if b is not None else {"holes": [], "pins": [], "axes": []}
+    return cache[key]
+
+
+# ---------------------------------------------------------------- insertion direction search
+
+def _dedup_dirs(vecs: list[np.ndarray], cos_tol: float = 0.988) -> list[np.ndarray]:
+    out: list[np.ndarray] = []
+    for v in vecs:
+        n = float(np.linalg.norm(v))
+        if n < 1e-6:
+            continue
+        u = v / n
+        if not any(float(u @ e) >= cos_tol for e in out):
+            out.append(u)
+    return out
+
+
+def _box_corners(lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])], float)
+
+
+def _ortho_overlap(alo: np.ndarray, ahi: np.ndarray, blo: np.ndarray, bhi: np.ndarray,
+                   u: np.ndarray, pad: float) -> bool:
+    """True when two AABBs overlap when projected onto the plane perpendicular to unit vector ``u``."""
+    ref = np.array([0.0, 0.0, 1.0]) if abs(u[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    e1 = np.cross(u, ref)
+    e1 = e1 / float(np.linalg.norm(e1))
+    e2 = np.cross(u, e1)
+    ca = _box_corners(alo, ahi)
+    cb = _box_corners(blo, bhi)
+    for e in (e1, e2):
+        pa, pb = ca @ e, cb @ e
+        if float(pa.max()) + pad < float(pb.min()) or float(pb.max()) + pad < float(pa.min()):
+            return False
+    return True
+
+
+def _staging_distance(keys: list[str], bodies: dict[str, collide.Body], obstacles: list[str],
+                      u: np.ndarray, shift: np.ndarray | None = None, margin: float = 35.0) -> float:
+    """Distance along product-frame escape unit vector ``u`` from ``shift`` (default origin)
+    so the moving bodies clear every obstacle in the ray's corridor."""
+    s = np.zeros(3) if shift is None else shift
+    blo = np.min([bodies[k].lo for k in keys], axis=0) + s
+    bhi = np.max([bodies[k].hi for k in keys], axis=0) + s
+    pc = _box_corners(blo, bhi) @ u
+    pmin, pmax = float(pc.min()), float(pc.max())
+    need = max(collide.MIN_LIFT_MM, collide.LIFT * (pmax - pmin))
+    for o in obstacles:
+        ob = bodies.get(o)
+        if ob is None:
+            continue
+        if not _ortho_overlap(blo, bhi, ob.lo, ob.hi, u, pad=5.0):
+            continue
+        oc = _box_corners(ob.lo, ob.hi) @ u
+        omax = float(oc.max())
+        if omax > pmin - 1.0:
+            need = max(need, (omax - pmin) + margin)
+    return round(float(need), 1)
+
+
+def _segment_clear(keys: list[str], bodies: dict[str, collide.Body], obstacles: list[str],
+                   start_prod: np.ndarray, end_prod: np.ndarray, d: AssemblyDraft,
+                   tol: float, step: float, clear: float, include_end: bool = False) -> tuple[bool, str | None]:
+    """Sweep moving ``keys`` along product-frame segment ``start_prod -> end_prod``.
+    Pre-filters obstacles against the swept AABB and checks stations nearest the target first
+    (where collisions almost always occur) for instant early rejection."""
+    delta = end_prod - start_prod
+    L = float(np.linalg.norm(delta))
+    if L < 1e-6:
+        return True, None
+    # pre-filter obstacles whose AABB overlaps the swept volume of keys
+    klo = np.min([bodies[k].lo for k in keys], axis=0)
+    khi = np.max([bodies[k].hi for k in keys], axis=0)
+    s_lo = klo + np.minimum(start_prod, end_prod) - (tol + clear)
+    s_hi = khi + np.maximum(start_prod, end_prod) + (tol + clear)
+    near_obs = [o for o in obstacles
+                if not (np.any(bodies[o].hi < s_lo) or np.any(bodies[o].lo > s_hi))]
+    if not near_obs:
+        return True, None
+    # fast check at staging/start point first
+    for k in keys:
+        for o in near_obs:
+            if collide._allowed(d, k, o):
+                continue
+            dep, _ = collide.overlap(bodies[k], bodies[o], tol + clear, shift=start_prod)
+            if dep > 0:
+                return False, o
+    n = max(1, int(math.ceil(L / step)))
+    # check nearest to end_prod first (blockers are usually close to the mating seat), coarse stride then fine
+    ks_all = list(range(n, 0, -1)) if include_end else list(range(n - 1, 0, -1))
+    stride = max(1, n // 8)
+    ordered = ks_all[::stride] + [i for idx, i in enumerate(ks_all) if idx % stride != 0]
+    for i in ordered:
+        off = start_prod + (i / n) * delta
+        for k in keys:
+            for o in near_obs:
+                if collide._allowed(d, k, o):
+                    continue
+                dep, _ = collide.overlap(bodies[k], bodies[o], tol + clear, shift=off)
+                if dep > 0:
+                    return False, o
+    return True, None
+
+
+def _dir_label(u_world: np.ndarray) -> str:
+    """Human-readable label for a world-frame escape direction (where the part comes FROM)."""
+    ax = int(np.argmax(np.abs(u_world)))
+    if abs(u_world[ax]) > 0.85:
+        return {(2, 1): "from above (-Z)", (2, -1): "from below (+Z)",
+                (0, 1): "from +X", (0, -1): "from -X",
+                (1, 1): "from +Y", (1, -1): "from -Y"}[(ax, 1 if u_world[ax] > 0 else -1)]
+    return f"along [{u_world[0]:+.2f}, {u_world[1]:+.2f}, {u_world[2]:+.2f}]"
+
+
+def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstacles: list[str],
+                        R: np.ndarray, d: AssemblyDraft, contacts=None, *,
+                        tol: float | None = None, step: float | None = None, clear: float | None = None,
+                        features_cache: dict[str, dict] | None = None,
+                        allow_waypoints: bool = True) -> dict:
+    """Search for the shortest clear insertion path for ``keys`` against ``obstacles``.
+    Tries:
+    1. Straight paths along: straight down (world +Z), mating-face normals, nearest slot/hole/bore axes,
+       main world axes (±X, ±Y, -Z) and elevated diagonals; keeps the shortest clear path.
+    2. 2-waypoint fallback ([stage, mid, [0,0,0]]) and 3-waypoint fallback ([stage, mid2, mid1, [0,0,0]])
+       when no straight path is clear.
+    Returns world-frame waypoints ending at [0, 0, 0]."""
+    tol = collide.INTERFERENCE_MM if tol is None else tol
+    step = collide.PATH_STEP_MM if step is None else step
+    clear = 0.0 if clear is None else clear
+    fcache = features_cache if features_cache is not None else {}
+    obs = [o for o in obstacles if o in bodies and o not in keys]
+    if not keys or not all(k in bodies for k in keys):
+        return {"clear": True, "path": [[0.0, 0.0, 80.0], [0.0, 0.0, 0.0]], "kind": "straight",
+                "length_mm": 80.0, "reason": "no mesh; default straight-down approach", "blocked_by": None}
+    if not obs:
+        blo = np.min([bodies[k].lo for k in keys], axis=0)
+        bhi = np.max([bodies[k].hi for k in keys], axis=0)
+        p = collide.default_path(blo, bhi, R)
+        return {"clear": True, "path": p, "kind": "straight", "length_mm": float(p[0][2]),
+                "reason": "no obstacles; lowered straight down", "blocked_by": None}
+
+    # 1. Gather candidate escape directions (product frame: final -> staging)
+    cands: list[tuple[np.ndarray, str]] = []
+    # world +Z (lowered straight down)
+    cands.append((R.T @ np.array([0.0, 0.0, 1.0]), "straight down"))
+    # mating-face normals from contacts (obstacle outward normal points away from obstacle toward part)
+    touching_obs: set[str] = set()
+    if contacts is not None:
+        key_set = set(keys)
+        obs_set = set(obs)
+        for pair in contacts.pairs:
+            if pair.a in key_set and pair.b in obs_set:
+                touching_obs.add(pair.b)
+                for n in pair.normals_b:
+                    cands.append((np.asarray(n, float), "mating-face normal"))
+            elif pair.b in key_set and pair.a in obs_set:
+                touching_obs.add(pair.a)
+                for n in pair.normals_a:
+                    cands.append((np.asarray(n, float), "mating-face normal"))
+    # slot / hole / pin axes from the moving part and from touching obstacles
+    for k in list(keys) + sorted(touching_obs):
+        ft = _features_of(k, bodies, fcache)
+        for ax in ft["axes"]:
+            cands.append((ax, "hole/bore axis"))
+            cands.append((-ax, "hole/bore axis"))
+    # main world axes (±X, ±Y, -Z)
+    for wv, lbl in (([1.0, 0.0, 0.0], "main axis"), ([-1.0, 0.0, 0.0], "main axis"),
+                    ([0.0, 1.0, 0.0], "main axis"), ([0.0, -1.0, 0.0], "main axis"),
+                    ([0.0, 0.0, -1.0], "main axis"),
+                    ([0.707, 0.0, 0.707], "diagonal"), ([-0.707, 0.0, 0.707], "diagonal"),
+                    ([0.0, 0.707, 0.707], "diagonal"), ([0.0, -0.707, 0.707], "diagonal")):
+        cands.append((R.T @ np.asarray(wv, float), lbl))
+
+    # Deduplicate keeping first source label
+    unique: list[tuple[np.ndarray, str]] = []
+    for vec, src in cands:
+        n = float(np.linalg.norm(vec))
+        if n < 1e-6:
+            continue
+        u = vec / n
+        if not any(float(u @ e) >= 0.988 for e, _ in unique):
+            unique.append((u, src))
+
+    # Evaluate shortest candidate straight paths first and branch-and-bound once a clear path is found
+    ranked = []
+    for u, src in unique:
+        dist = _staging_distance(keys, bodies, obs, u)
+        uw = R @ u
+        from_below = 1 if uw[2] < -0.25 else 0
+        eff_len = dist - (15.0 if uw[2] > 0.95 else 0.0)
+        ranked.append(((from_below, eff_len, dist), dist, u, src))
+    ranked.sort(key=lambda x: x[0])
+
+    best_straight = None  # (score_tuple, dist, u, src)
+    first_blocker: str | None = None
+    for score, dist, u, src in ranked:
+        if best_straight is not None and score >= best_straight[0]:
+            break  # every remaining candidate is strictly worse than our best clear path
+        ok, blk = _segment_clear(keys, bodies, obs, dist * u, np.zeros(3), d, tol, step, clear)
+        if not ok:
+            first_blocker = first_blocker or blk
+            continue
+        best_straight = (score, dist, u, src)
+        break  # sorted in exact score order -> first clear candidate IS the optimal shortest clear path!
+
+    if best_straight is not None:
+        _, dist, u, src = best_straight
+        uw = R @ (dist * u)
+        pts = [[round(float(x), 1) for x in uw], [0.0, 0.0, 0.0]]
+        return {"clear": True, "path": pts, "kind": "straight", "length_mm": round(dist, 1),
+                "reason": f"shortest clear straight path ({src}, {_dir_label(R @ u)}, {dist:g} mm)",
+                "blocked_by": None}
+
+    if not allow_waypoints:
+        blo = np.min([bodies[k].lo for k in keys], axis=0)
+        bhi = np.max([bodies[k].hi for k in keys], axis=0)
+        fallback = collide.default_path(blo, bhi, R)
+        return {"clear": False, "path": fallback, "kind": "blocked", "length_mm": float(fallback[0][2]),
+                "reason": "no clear straight path found", "blocked_by": first_blocker}
+
+    # 2. Fallback: 2-waypoint path search [stage, mid, [0, 0, 0]] (screen coarsely, verify at full step)
+    wstep = max(step * 3.0, 15.0)
+    main_w = [R.T @ np.asarray(v, float) for v in ([0, 0, 1], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, -1])]
+    local_dirs = _dedup_dirs([u for u, _ in unique[:4]] + main_w)[:8]
+    all_lo = np.min([bodies[k].lo for k in obs + keys], axis=0)
+    all_hi = np.max([bodies[k].hi for k in obs + keys], axis=0)
+    span = float(np.max(all_hi - all_lo)) or 200.0
+    local_steps = [s for s in (25.0, 65.0, 130.0) if s <= max(120.0, 0.8 * span)]
+    clear_mids: list[tuple[float, np.ndarray, np.ndarray]] = []  # (s1, mid1, d1)
+    for d1 in local_dirs:
+        for s1 in local_steps:
+            mid1 = s1 * d1
+            ok, _ = _segment_clear(keys, bodies, obs, mid1, np.zeros(3), d, tol, wstep, clear)
+            if ok:
+                clear_mids.append((s1, mid1, d1))
+            else:
+                break  # farther along the same ray hits the same obstacle
+
+    best_2wp = None  # (score, total_len, stage, mid1)
+    escape_dirs = _dedup_dirs(main_w + [u for u, _ in unique[:3]])[:6]
+    for s1, mid1, d1 in clear_mids:
+        for d2 in escape_dirs:
+            if abs(float(d1 @ d2)) > 0.92:
+                continue
+            d_esc = _staging_distance(keys, bodies, obs, d2, shift=mid1)
+            stage = mid1 + d_esc * d2
+            ok, _ = _segment_clear(keys, bodies, obs, stage, mid1, d, tol, wstep, clear, include_end=False)
+            if ok:
+                total = s1 + d_esc
+                uw = R @ d2
+                score = (1 if uw[2] < -0.25 else 0, total)
+                if best_2wp is None or score < best_2wp[0]:
+                    # verify winner at exact path step
+                    ok1, _ = _segment_clear(keys, bodies, obs, mid1, np.zeros(3), d, tol, step, clear)
+                    ok2, _ = _segment_clear(keys, bodies, obs, stage, mid1, d, tol, step, clear) if ok1 else (False, None)
+                    if ok1 and ok2:
+                        best_2wp = (score, total, stage, mid1)
+
+    if best_2wp is not None:
+        _, total, stage, mid1 = best_2wp
+        pts = [[round(float(x), 1) for x in (R @ stage)],
+               [round(float(x), 1) for x in (R @ mid1)],
+               [0.0, 0.0, 0.0]]
+        return {"clear": True, "path": pts, "kind": "2_waypoint", "length_mm": round(total, 1),
+                "reason": f"clear 2-waypoint path ({total:.0f} mm)", "blocked_by": None}
+
+    # 3. Fallback: 3-waypoint path search [stage, mid2, mid1, [0, 0, 0]]
+    best_3wp = None
+    seeds_by_dir: dict[int, tuple[float, np.ndarray, np.ndarray]] = {}
+    for item in clear_mids:
+        for k_dir, dd in enumerate(local_dirs):
+            if float(item[2] @ dd) > 0.99:
+                cur = seeds_by_dir.get(k_dir)
+                if cur is None or item[0] > cur[0]:
+                    seeds_by_dir[k_dir] = item
+                break
+    for s1, mid1, d1 in list(seeds_by_dir.values())[:5]:
+        for d2 in escape_dirs[:5]:
+            if abs(float(d1 @ d2)) > 0.92:
+                continue
+            for s2 in local_steps[:2]:
+                mid2 = mid1 + s2 * d2
+                ok2, _ = _segment_clear(keys, bodies, obs, mid2, mid1, d, tol, wstep, clear)
+                if not ok2:
+                    break
+                for d3 in escape_dirs[:5]:
+                    if abs(float(d2 @ d3)) > 0.92:
+                        continue
+                    d_esc = _staging_distance(keys, bodies, obs, d3, shift=mid2)
+                    stage = mid2 + d_esc * d3
+                    ok3, _ = _segment_clear(keys, bodies, obs, stage, mid2, d, tol, wstep, clear)
+                    if ok3:
+                        total = s1 + s2 + d_esc
+                        uw = R @ d3
+                        score = (1 if uw[2] < -0.25 else 0, total)
+                        if best_3wp is None or score < best_3wp[0]:
+                            v1, _ = _segment_clear(keys, bodies, obs, mid1, np.zeros(3), d, tol, step, clear)
+                            v2, _ = _segment_clear(keys, bodies, obs, mid2, mid1, d, tol, step, clear) if v1 else (False, None)
+                            v3, _ = _segment_clear(keys, bodies, obs, stage, mid2, d, tol, step, clear) if v2 else (False, None)
+                            if v1 and v2 and v3:
+                                best_3wp = (score, total, stage, mid2, mid1)
+
+    if best_3wp is not None:
+        _, total, stage, mid2, mid1 = best_3wp
+        pts = [[round(float(x), 1) for x in (R @ stage)],
+               [round(float(x), 1) for x in (R @ mid2)],
+               [round(float(x), 1) for x in (R @ mid1)],
+               [0.0, 0.0, 0.0]]
+        return {"clear": True, "path": pts, "kind": "3_waypoint", "length_mm": round(total, 1),
+                "reason": f"clear 3-waypoint path ({total:.0f} mm)", "blocked_by": None}
+
+    # Blocked from every searched path
+    blo = np.min([bodies[k].lo for k in keys], axis=0)
+    bhi = np.max([bodies[k].hi for k in keys], axis=0)
+    fallback = collide.default_path(blo, bhi, R)
+    return {"clear": False, "path": fallback, "kind": "blocked", "length_mm": float(fallback[0][2]),
+            "reason": "no clear straight or 2-3 waypoint path found", "blocked_by": first_blocker}
+
+
+# ---------------------------------------------------------------- geometric locator detection
+
+def _coaxial(a: dict, b: dict) -> bool:
+    ua, ub = np.asarray(a["axis"], float), np.asarray(b["axis"], float)
+    if abs(float(ua @ ub)) < 0.95:
+        return False
+    ca, cb = np.asarray(a["center"], float), np.asarray(b["center"], float)
+    diff = ca - cb
+    perp = diff - float(diff @ ua) * ua
+    tol = max(3.5, 0.45 * max(float(a["radius_mm"]), float(b["radius_mm"])))
+    return float(np.linalg.norm(perp)) <= tol
+
+
+def _opposing_pair(normals: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray] | None:
+    for i, a in enumerate(normals):
+        for b in normals[i + 1:]:
+            if float(a @ b) <= -0.92:
+                return a, b
+    return None
+
+
+def _perpendicular_normals(normals: list[np.ndarray], axis: np.ndarray) -> list[np.ndarray]:
+    return [n for n in normals if abs(float(n @ axis)) < 0.2]
+
+
+def _by_ref(key: str) -> str:
+    return key if key.startswith("fx:") else key.split("/")[-1]
+
+
+def _obs_label(d: AssemblyDraft, key: str) -> str:
+    return sup._label(d.mbom, _by_ref(key))
+
+
+def detect_locators(line_id: str, keys: list[str], bodies: dict[str, collide.Body],
+                    obstacles: list[str], d: AssemblyDraft, contacts=None, *,
+                    features_cache: dict[str, dict] | None = None) -> dict | None:
+    """Detect geometric locating features pairing ``keys`` with installed ``obstacles`` (parts or
+    active fixtures): matched holes, pins/bores, slots, notches, tabs, jig stops, or multi-face
+    mating corners. Returns None when only a single flat face touches (under-constrained)."""
+    if contacts is None or not keys:
+        return None
+    fcache = features_cache if features_cache is not None else {}
+    key_set = set(keys)
+    obs_set = set(o for o in obstacles if o in bodies and o not in key_set)
+    # collect touching obstacle pairs with patch and normals
+    touch_info: dict[str, dict] = {}
+    for pair in contacts.pairs:
+        if pair.a in key_set and pair.b in obs_set:
+            ok = pair.b
+            na = [np.asarray(v, float) for v in pair.normals_a]
+            nb = [np.asarray(v, float) for v in pair.normals_b]
+        elif pair.b in key_set and pair.a in obs_set:
+            ok = pair.a
+            na = [np.asarray(v, float) for v in pair.normals_b]
+            nb = [np.asarray(v, float) for v in pair.normals_a]
+        else:
+            continue
+        p_mid = (np.asarray(pair.patch[0], float) + np.asarray(pair.patch[1], float)) / 2.0
+        rec = touch_info.setdefault(ok, {"na": [], "nb": [], "pts": []})
+        rec["na"].extend(na)
+        rec["nb"].extend(nb)
+        rec["pts"].append(p_mid)
+
+    # Also check nearby obstacles for coaxial holes/pins (e.g. a fastener passing through a bore with radial clearance)
+    alo = np.min([bodies[k].lo for k in keys], axis=0)
+    ahi = np.max([bodies[k].hi for k in keys], axis=0)
+    near_obs = set(touch_info)
+    for o in obs_set:
+        ob = bodies[o]
+        if not (np.any(alo > ob.hi + 6.0) or np.any(ob.lo > ahi + 6.0)):
+            near_obs.add(o)
+
+    part_holes: list[dict] = []
+    part_pins: list[dict] = []
+    for k in keys:
+        ft = _features_of(k, bodies, fcache)
+        part_holes.extend(ft["holes"])
+        part_pins.extend(ft["pins"])
+
+    # 1. Coaxial hole / pin pairings (strongest cylindrical locators)
+    matched_holes_by: list[str] = []
+    matched_hole_pts: list[list[float]] = []
+    pin_into_hole_by: list[str] = []
+    pin_into_hole_pts: list[list[float]] = []
+    hole_over_pin_by: list[str] = []
+    hole_over_pin_pts: list[list[float]] = []
+    for o in sorted(near_obs):
+        ft_o = _features_of(o, bodies, fcache)
+        # hole on part <-> hole on obstacle (matched fastener / dowel holes)
+        for ha in part_holes:
+            for hb in ft_o["holes"]:
+                if _coaxial(ha, hb):
+                    matched_holes_by.append(o)
+                    matched_hole_pts.append(ha["center"])
+                    break
+        # pin/shaft on part -> hole/bore on obstacle (axle in wheel bore, screw in nut, cable in grommet)
+        for pa in part_pins:
+            for hb in ft_o["holes"]:
+                if _coaxial(pa, hb) and pa["radius_mm"] <= hb["radius_mm"] + 2.5:
+                    pin_into_hole_by.append(o)
+                    pin_into_hole_pts.append(hb["center"])
+                    break
+        # hole/bore on part -> pin/shaft on obstacle (wheel/nut onto axle, PCB over standoff)
+        for ha in part_holes:
+            for pb in ft_o["pins"]:
+                if _coaxial(ha, pb) and pb["radius_mm"] <= ha["radius_mm"] + 2.5:
+                    hole_over_pin_by.append(o)
+                    hole_over_pin_pts.append(pb["center"])
+                    break
+
+    if pin_into_hole_by:
+        by_refs = list(dict.fromkeys(_by_ref(o) for o in pin_into_hole_by))
+        labels = ", ".join(dict.fromkeys(_obs_label(d, o) for o in pin_into_hole_by))
+        n_h = len(pin_into_hole_pts)
+        return {
+            "locate": Locate(
+                method="hole",
+                features=f"{n_h} bore{'s' if n_h > 1 else ''} in {labels}",
+                by=by_refs,
+                at_mm=pin_into_hole_pts[:8],
+                text="insert coaxially through the bore(s) until seated",
+            ),
+            "confidence": "high",
+            "reason": f"detected coaxial pin/shaft pairing with {n_h} bore(s) on {labels}",
+        }
+
+    if hole_over_pin_by:
+        by_refs = list(dict.fromkeys(_by_ref(o) for o in hole_over_pin_by))
+        labels = ", ".join(dict.fromkeys(_obs_label(d, o) for o in hole_over_pin_by))
+        n_p = len(hole_over_pin_pts)
+        return {
+            "locate": Locate(
+                method="pin",
+                features=f"{n_p} pin/shaft feature{'s' if n_p > 1 else ''} on {labels}",
+                by=by_refs,
+                at_mm=hole_over_pin_pts[:8],
+                text="fit over the pin/shaft until seated",
+            ),
+            "confidence": "high",
+            "reason": f"detected bore-over-pin pairing on {labels}",
+        }
+
+    if matched_holes_by:
+        by_refs = list(dict.fromkeys(_by_ref(o) for o in matched_holes_by))
+        labels = ", ".join(dict.fromkeys(_obs_label(d, o) for o in matched_holes_by))
+        n_m = len(matched_hole_pts)
+        return {
+            "locate": Locate(
+                method="hole",
+                features=f"{n_m} matched hole{'s' if n_m > 1 else ''} on {labels}",
+                by=by_refs,
+                at_mm=matched_hole_pts[:8],
+                text="align the matched holes and seat flush",
+            ),
+            "confidence": "high",
+            "reason": f"detected {n_m} coaxial hole pair(s) with {labels}",
+        }
+
+    # bump contacts_key check not needed here; check inward cavity walls for slots/notches
+    # 2. Slots, notches and tabs (opposing parallel walls bracketing the part or part straddling obstacle)
+    notch_obs: list[str] = []
+    slot_obs: list[str] = []
+    jig_stop_obs: list[str] = []
+    feat_pts: list[list[float]] = []
+    for o, info in sorted(touch_info.items()):
+        nb = _dedup_dirs(info["nb"], cos_tol=0.95)
+        na = _dedup_dirs(info["na"], cos_tol=0.95)
+        opp_b = _opposing_pair(nb)
+        opp_a = _opposing_pair(na)
+        pts = [[round(float(x), 1) for x in p] for p in info["pts"]]
+        if opp_b is not None:
+            perp_b = _perpendicular_normals(nb, opp_b[0])
+            has_both_flr_ceil = _opposing_pair(perp_b) is not None
+            if o.startswith("fx:"):
+                jig_stop_obs.append(o)
+                feat_pts.extend(pts)
+            elif has_both_flr_ceil:
+                slot_obs.append(o)
+                feat_pts.extend(pts)
+            elif len(perp_b) >= 1:
+                notch_obs.append(o)
+                feat_pts.extend(pts)
+            else:
+                slot_obs.append(o)
+                feat_pts.extend(pts)
+        elif opp_a is not None and len(nb) >= 2:
+            # part straddles obstacle only if obstacle also presents opposing/multiple mating faces
+            if o.startswith("fx:"):
+                jig_stop_obs.append(o)
+            else:
+                slot_obs.append(o)
+            feat_pts.extend(pts)
+        elif o.startswith("fx:") and len(nb) >= 2:
+            # fixture touches part on >= 2 distinct non-parallel faces -> seat + stop
+            if any(abs(float(nb[0] @ other)) < 0.7 for other in nb[1:]):
+                jig_stop_obs.append(o)
+                feat_pts.extend(pts)
+
+    if notch_obs:
+        by_refs = list(dict.fromkeys(_by_ref(o) for o in notch_obs))
+        labels = ", ".join(dict.fromkeys(_obs_label(d, o) for o in notch_obs))
+        n_n = len(notch_obs)
+        return {
+            "locate": Locate(
+                method="notch",
+                features=f"{n_n} notch{'es' if n_n > 1 else ''} in {labels}",
+                by=by_refs,
+                at_mm=feat_pts[:8],
+                text="seat fully onto the notch floor(s)",
+            ),
+            "confidence": "high",
+            "reason": f"detected 3-sided notch geometry (opposing walls + floor) on {labels}",
+        }
+
+    if slot_obs:
+        by_refs = list(dict.fromkeys(_by_ref(o) for o in slot_obs))
+        labels = ", ".join(dict.fromkeys(_obs_label(d, o) for o in slot_obs))
+        n_s = len(slot_obs)
+        return {
+            "locate": Locate(
+                method="slot",
+                features=f"{n_s} slot{'s' if n_s > 1 else ''} in {labels}",
+                by=by_refs,
+                at_mm=feat_pts[:8],
+                text="slide into the slot(s) until fully engaged",
+            ),
+            "confidence": "high",
+            "reason": f"detected opposing slot/tab walls on {labels}",
+        }
+
+    if jig_stop_obs:
+        by_refs = list(dict.fromkeys(_by_ref(o) for o in jig_stop_obs))
+        labels = ", ".join(dict.fromkeys(_obs_label(d, o) for o in jig_stop_obs))
+        return {
+            "locate": Locate(
+                method="jig_stop",
+                features=f"seat and stop on {labels}",
+                by=by_refs,
+                at_mm=feat_pts[:8],
+                text="seat firmly against the fixture stops",
+            ),
+            "confidence": "high",
+            "reason": f"detected multi-face fixture seat/stop contact on {labels}",
+        }
+
+    # 3. Multi-face corner mate across installed parts (>= 2 non-parallel face directions)
+    all_nb: list[np.ndarray] = []
+    part_obs: list[str] = []
+    all_pts: list[list[float]] = []
+    for o, info in sorted(touch_info.items()):
+        if o.startswith("fx:"):
+            continue
+        part_obs.append(o)
+        all_nb.extend(info["nb"])
+        all_pts.extend([[round(float(x), 1) for x in p] for p in info["pts"]])
+    uniq_nb = _dedup_dirs(all_nb, cos_tol=0.92)
+    # require >= 2 non-parallel (not just opposite) directions to constrain >= 2 axes
+    has_corner = any(abs(float(a @ b)) < 0.7 for i, a in enumerate(uniq_nb) for b in uniq_nb[i + 1:])
+    if has_corner and part_obs:
+        by_refs = list(dict.fromkeys(_by_ref(o) for o in part_obs))
+        labels = ", ".join(dict.fromkeys(_obs_label(d, o) for o in part_obs))
+        return {
+            "locate": Locate(
+                method="mate",
+                features=f"mating corner against {labels}",
+                by=by_refs,
+                at_mm=all_pts[:8],
+                text="register flush against the mating faces",
+            ),
+            "confidence": "medium",
+            "reason": f"detected multi-axis mating contact ({len(uniq_nb)} face directions) against {labels}",
+        }
+
+    # Single flat face only (or no contact) -> under-constrained: do NOT fabricate a locator
+    return None
+
+
+# ---------------------------------------------------------------- access check
+
+def _tool_and_hand_bodies(target: np.ndarray, u: np.ndarray, stand_off: float,
+                          env: AccessEnvelope) -> tuple[collide.Body, collide.Body]:
+    """Build real cylinder (tool shaft) and box (hand clearance) meshes along unit ray ``u``
+    starting at ``target + stand_off * u``."""
+    # orthonormal frame with local Z along u
+    ref = np.array([0.0, 0.0, 1.0]) if abs(u[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    e1 = np.cross(u, ref)
+    e1 = e1 / float(np.linalg.norm(e1))
+    e2 = np.cross(u, e1)
+    rot = np.column_stack([e1, e2, u])
+
+    def _place(m: mesh_mod.Mesh, center: np.ndarray, name: str) -> collide.Body:
+        v = m.v @ rot.T + center
+        b = collide.Body(name, v, m.f.copy())
+        b.sample(max(3.0, env.tool_diameter_mm / 3.0), seed=17)
+        return b
+
+    t_center = target + (stand_off + env.tool_reach_mm / 2.0) * u
+    tool_mesh = mesh_mod.cylinder(env.tool_diameter_mm / 2.0, env.tool_reach_mm, "z", n=12)
+    h_w, h_d, h_l = env.hand_mm
+    h_center = target + (stand_off + env.tool_reach_mm + h_l / 2.0) * u
+    hand_mesh = mesh_mod.box(h_w, h_d, h_l)
+    return _place(tool_mesh, t_center, "_tool"), _place(hand_mesh, h_center, "_hand")
+
+
+def _is_fastener_item(it: AsmItem) -> bool:
+    tags = [t.lower() for t in it.tags]
+    if it.torque_nm is not None or any(t in _FASTENER_TAGS for t in tags):
+        return True
+    return draft_mod._has(f"{it.description} {it.part_number}", _FASTENER_WORDS)
+
+
+def check_access(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = None, *,
+                 bodies: dict[str, collide.Body] | None = None,
+                 env: AccessEnvelope | None = None) -> list[AccessResult]:
+    """Check whether a configurable hand and tool envelope reaches every fastener and bond
+    area along a clear line at the op where it is worked on."""
+    if not meshes and bodies is None:
+        return []
+    env = env or access_envelope(d, shop)
+    if bodies is None:
+        bodies, _ = collide._bodies(d, meshes)
+        if not bodies:
+            return []
+        lo = np.min([b.lo for b in bodies.values()], axis=0)
+        hi = np.max([b.hi for b in bodies.values()], axis=0)
+        spacing = float(np.clip(np.max(hi - lo) / 400.0, collide.SPACING_MM, 10.0))
+        for i, k in enumerate(sorted(bodies)):
+            bodies[k].sample(spacing, seed=i + 1)
+
+    under: dict[str, list[str]] = {}
+    for k in bodies:
+        if not k.startswith("fx:"):
+            for lid in k.split("/"):
+                under.setdefault(lid, []).append(k)
+
+    owners = sup.op_owners(d)
+    installed: dict[str, list[str]] = {}
+    active: dict[str, list[str]] = {}
+    orient: dict[str, str] = {}
+    results: list[AccessResult] = []
+    tol = float(d.tolerances.get("interference_mm", collide.INTERFERENCE_MM))
+
+    for op in d.ordered_ops():
+        ctx = owners[op.seq]
+        try:
+            name = sup.normal_orientation(op.orientation) or orient.get(ctx, "upright")
+        except ValueError:
+            name = orient.get(ctx, "upright")
+        orient[ctx] = name
+        R = sup.orientation_matrix(name)
+        if op.fixtures:
+            active[ctx] = list(op.fixtures)
+        fx = [sup.fixture_key(f) for f in active.get(ctx, []) if sup.fixture_key(f) in bodies]
+        have = installed.setdefault(ctx, [])
+        obstacles = fx + have
+        placed_now: list[str] = []
+
+        # check each consumed line that is a fastener or bonded part in sequential op order
+        for c in op.consumes:
+            ln = d.mbom.line(c.line)
+            it = d.mbom.items.get(ln.child) if ln else None
+            if it is None or it.kind in ("consumable", "fixture"):
+                continue
+            lkeys = [k for k in under.get(c.line, []) if k in bodies]
+            if not lkeys:
+                continue
+            is_fast = _is_fastener_item(it)
+            is_bond = op.kind == "bond"
+            if not (is_fast or is_bond):
+                placed_now.extend(k for k in lkeys if k not in placed_now)
+                continue
+            kind: str = "fastener" if is_fast else "bond"
+            # check every disconnected piece of a fastener set (e.g. 4 screws in one merged mesh)
+            target_pieces = [p for k in lkeys for p in bodies[k].pieces] if is_fast else [bodies[lkeys[0]]]
+            other_obs = [o for o in obstacles + placed_now if o not in lkeys]
+            # Candidate access directions pointing OUT from target (excluding downward through the floor)
+            cand_w: list[np.ndarray] = []
+            if c.line in op.paths and len(op.paths[c.line]) >= 2:
+                v_app = np.asarray(op.paths[c.line][-2], float) - np.asarray(op.paths[c.line][-1], float)
+                if float(np.linalg.norm(v_app)) > 1e-6:
+                    cand_w.append(v_app / float(np.linalg.norm(v_app)))
+            for wv in ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]):
+                cand_w.append(np.asarray(wv, float))
+            cand_prod = _dedup_dirs([R.T @ w for w in cand_w if w[2] >= -0.25])
+
+            all_ok = True
+            best_dir: np.ndarray | None = None
+            worst_target = np.zeros(3)
+            blockers: list[str] = []
+            for piece in target_pieces:
+                ctr = 0.5 * (piece.lo + piece.hi)
+                ext = piece.hi - piece.lo
+                piece_ok = False
+                piece_blockers: list[str] = []
+                for u in cand_prod:
+                    half_along = 0.5 * float(np.abs(u) @ ext)
+                    stand_off = half_along + 3.0
+                    tool_b, hand_b = _tool_and_hand_bodies(ctr, u, stand_off, env)
+                    hit_obs = None
+                    for o in other_obs:
+                        ob = bodies[o]
+                        dt, _ = collide.overlap(tool_b, ob, tol)
+                        if dt > 0:
+                            hit_obs = o
+                            break
+                        dh, _ = collide.overlap(hand_b, ob, tol)
+                        if dh > 0:
+                            hit_obs = o
+                            break
+                    if hit_obs is None:
+                        piece_ok = True
+                        if best_dir is None:
+                            best_dir = u
+                        break
+                    piece_blockers.append(hit_obs)
+                if not piece_ok:
+                    all_ok = False
+                    worst_target = ctr
+                    blockers.extend(piece_blockers)
+            if all_ok:
+                ctr0 = 0.5 * (target_pieces[0].lo + target_pieces[0].hi)
+                results.append(AccessResult(
+                    op=op.seq, line=c.line, kind=kind, ok=True,
+                    target_mm=tuple(round(float(x), 1) for x in ctr0),
+                    direction=tuple(round(float(x), 3) for x in best_dir) if best_dir is not None else None,
+                    detail=f"clear {kind} access ({env.tool_diameter_mm:g} mm tool x {env.tool_reach_mm:g} mm reach)",
+                ))
+            else:
+                uniq_blk = list(dict.fromkeys(blockers))
+                blk_names = ", ".join(dict.fromkeys(_obs_label(d, b) for b in uniq_blk[:3]))
+                results.append(AccessResult(
+                    op=op.seq, line=c.line, kind=kind, ok=False,
+                    target_mm=tuple(round(float(x), 1) for x in worst_target),
+                    blocked_by=uniq_blk,
+                    detail=(f"Op {op.seq}: no clear {kind} access to {sup._label(d.mbom, c.line)} "
+                            f"({env.tool_diameter_mm:g} mm tool / {env.hand_mm[0]:g}x{env.hand_mm[1]:g} mm hand "
+                            f"blocked by {blk_names})"),
+                ))
+            placed_now.extend(k for k in lkeys if k not in placed_now)
+        have += [k for k in placed_now if k not in have]
+        for c in op.consumes:
+            for sub_ctx, keys_sub in list(installed.items()):
+                if sub_ctx != ctx and any(c.line in k.split("/") for k in keys_sub):
+                    have += [k for k in keys_sub if k not in have]
+    return results
+
+
+# ---------------------------------------------------------------- sequence search & full proposer
+
+def _has_word(text: str, words: tuple[str, ...]) -> bool:
+    """Whole-word match (never matches 'closure' inside 'enclosure')."""
+    t = " " + re.sub(r"[^a-z0-9]+", " ", text.lower()) + " "
+    return any(f" {w} " in t or f" {w}s " in t for w in words)
+
+
+def _proposer_bucket(cat: str, it: AsmItem) -> int:
+    """Extended deterministic priority bucket:
+    0 = base/mount/hardpoint, 1 = structure, 2 = bonded, 3 = mechanical/fasteners,
+    4 = electrical/harness, 5 = closure (lids, covers, skins, closing ribs),
+    6 = heavy bought items (>= HEAVY_KG), 7 = moving/running gear, 8 = finish (paint, decals)."""
+    tags = [t.lower() for t in it.tags]
+    text = f"{it.description} {it.part_number}"
+    if any(t in _FINISH_TAGS for t in tags) or (not tags and _has_word(text, _FINISH_WORDS)):
+        return 8
+    if any(t in draft_mod._LATE_TAGS for t in tags) or (not tags and draft_mod._has(text, draft_mod._LATE_WORDS)):
+        return 7
+    if any(t in _CLOSING_TAGS for t in tags) or (
+        not any(t in ("structure", "base", "mount") for t in tags) and _has_word(text, _CLOSING_WORDS)
+    ):
+        return 5
+    if it.kind == "buy" and (it.mass_kg or 0) >= draft_mod.HEAVY_KG and cat in ("mechanical", "electrical"):
+        return 6
+    if any(t in _MOUNT_TAGS for t in tags) or (cat == "structure" and _has_word(text, _MOUNT_WORDS)):
+        return 0
+    if cat == "mechanical" and it.torque_nm is None and not _has_word(text, ("screw", "bolt")) and _has_word(
+        text, ("captive", "clinch", "nutplate", "grommet", "standoff", "insert")
+    ):
+        return 0
+    return {"structure": 1, "bonded": 2, "mechanical": 3, "electrical": 4, "closure": 5}.get(cat, 3)
+
+
+_PBUCKET_META = (
+    ("structure", "Fit the base and mounts"),
+    ("structure", "Fit the structure"),
+    ("bonded", "Bond"),
+    ("mechanical", "Fit the mechanical parts"),
+    ("electrical", "Install and connect"),
+    ("closure", "Close up"),
+    ("mechanical", "Mount the heavy equipment"),
+    ("mechanical", "Fit the moving parts and running gear"),
+    ("paint", "Apply finish and markings"),
+)
+_PBUCKET_KIND = {
+    "structure": "bench", "bonded": "bond", "mechanical": "bench",
+    "electrical": "kit_out", "closure": "bench", "paint": "paint",
+}
+
+_SEARCH_ORIENTATIONS = ("upright", "inverted", "x_up", "-x_up", "y_up", "-y_up")
+
+
+def _blocks_remaining(cand: str, remaining: list[str], installed_keys: list[str],
+                      under: dict[str, list[str]], bodies: dict[str, collide.Body],
+                      R: np.ndarray, d: AssemblyDraft, g: sup._Graph, tol: float, step: float,
+                      fcache: dict[str, dict]) -> bool:
+    """True when placing ``cand`` now would leave some remaining part that touches ``cand``
+    with NO clear straight insertion path (lookahead trap detection)."""
+    cand_keys = under.get(cand, [])
+    if not cand_keys:
+        return False
+    obs_with = installed_keys + cand_keys
+    fast_step = max(step * 2.5, 15.0)
+    for other in remaining:
+        if other == cand:
+            continue
+        if g.touch(cand, other) is None:
+            continue
+        okeys = under.get(other, [])
+        if not okeys:
+            continue
+        res_after = find_insertion_path(okeys, bodies, obs_with, R, d, d.contacts,
+                                        tol=tol, step=fast_step, features_cache=fcache, allow_waypoints=False)
+        if not res_after["clear"]:
+            res_before = find_insertion_path(okeys, bodies, installed_keys, R, d, d.contacts,
+                                             tol=tol, step=fast_step, features_cache=fcache, allow_waypoints=False)
+            if res_before["clear"]:
+                return True
+    return False
+
+
+def _search_asm_sequence(asm: str, geo: list[str], rank: dict[str, tuple], bucket: dict[str, int],
+                         g: sup._Graph, base_options: list[list[str]], fixtures: dict[str, AsmItem],
+                         bodies: dict[str, collide.Body], under: dict[str, list[str]],
+                         d: AssemblyDraft, tol: float, step: float,
+                         fcache: dict[str, dict]) -> tuple[str, list[str], list[tuple[str, str, list[str]]], set[str]]:
+    """Deterministic sequence search for one assembly.
+    Returns (initial_orientation, initial_fixtures, segments, unsupported_set) where each segment
+    is (orientation, reason, [line_ids]) — multiple segments occur when a mid-build flip is needed."""
+    # Pick best initial (base_fixtures, orientation) minimizing unsupported parts (upright preferred)
+    best_init = None
+    for base in base_options:
+        for orient in ("upright", "inverted"):
+            order, lost = sup.order_by_support(geo, rank, g, base, sup.orientation_matrix(orient), tol)
+            other = any(fixtures[f].fixture_for and asm not in fixtures[f].fixture_for for f in base)
+            surface = all("surface" in [t.lower() for t in fixtures[f].tags] for f in base)
+            score = (len(lost), orient != "upright", other, not surface)
+            if best_init is None or score < best_init[0]:
+                best_init = (score, orient, base)
+    # If upright/inverted still leave parts unsupported, try side orientations too
+    if best_init is not None and best_init[0][0] > 0:
+        for base in base_options:
+            for orient in ("x_up", "-x_up", "y_up", "-y_up"):
+                order, lost = sup.order_by_support(geo, rank, g, base, sup.orientation_matrix(orient), tol)
+                other = any(fixtures[f].fixture_for and asm not in fixtures[f].fixture_for for f in base)
+                surface = all("surface" in [t.lower() for t in fixtures[f].tags] for f in base)
+                score = (len(lost), True, other, not surface)
+                if score < best_init[0]:
+                    best_init = (score, orient, base)
+
+    init_orient, init_base = best_init[1], list(best_init[2])
+    cur_orient = init_orient
+    cur_base = list(init_base)
+    R = sup.orientation_matrix(cur_orient)
+    left = list(geo)
+    installed_lids: list[str] = []
+    support_set = [sup.fixture_key(f) for f in cur_base if sup.fixture_key(f) in g.boxes]
+    installed_keys = list(support_set)
+    segments: list[tuple[str, str, list[str]]] = [(cur_orient, "initial orientation", [])]
+    lost_all: set[str] = set()
+
+    while left:
+        ready = [b for b in left if any(sup.rests_on_pair(g, b, x, R, tol) for x in support_set)]
+        # If nothing is supported in the current orientation, try a mid-build orientation flip!
+        if not ready and installed_lids:
+            flipped = None
+            for alt_o in _SEARCH_ORIENTATIONS:
+                if alt_o == cur_orient:
+                    continue
+                R_alt = sup.orientation_matrix(alt_o)
+                # find a fixture/surface the installed work rests on in alt_o (or keep active)
+                onto = [pn for pn, f in fixtures.items()
+                        if f.placement is not None and sup.rests_on(g, installed_lids, [pn], R_alt, tol)]
+                sup_alt = [sup.fixture_key(f) for f in onto if sup.fixture_key(f) in g.boxes] + installed_lids
+                ready_alt = [b for b in left if any(sup.rests_on_pair(g, b, x, R_alt, tol) for x in sup_alt)]
+                if ready_alt:
+                    score_f = (not bool(onto), -len(ready_alt), alt_o != "upright")
+                    if flipped is None or score_f < flipped[0]:
+                        flipped = (score_f, alt_o, onto, sup_alt, ready_alt)
+            if flipped is not None:
+                _, cur_orient, cur_base, support_set, ready = flipped
+                R = sup.orientation_matrix(cur_orient)
+                installed_keys = [sup.fixture_key(f) for f in cur_base if sup.fixture_key(f) in bodies] + [
+                    k for lid in installed_lids for k in under.get(lid, [])
+                ]
+                segments.append((cur_orient, f"flipped to {cur_orient} to support remaining parts", []))
+
+        pool = ready if ready else left
+        base_fx = [sup.fixture_key(f) for f in cur_base if sup.fixture_key(f) in g.boxes]
+        # Prefer parts resting directly on the base fixture/surface before parts stacked on top of them
+        # within the same priority bucket (so e.g. both floor axles go down before the chassis sits across them).
+        pool_sorted = sorted(
+            pool,
+            key=lambda b: (bucket[b], 0 if any(sup.rests_on_pair(g, b, fxk, R, tol) for fxk in base_fx) else 1, rank[b]),
+        )
+        pick = None
+        if bodies and len(pool_sorted) > 1:
+            # Prefer a candidate that has a clear path AND does not trap another remaining part
+            for cand in pool_sorted:
+                ckeys = under.get(cand, [])
+                if not ckeys:
+                    pick = cand
+                    break
+                res_p = find_insertion_path(ckeys, bodies, installed_keys, R, d, d.contacts,
+                                            tol=tol, step=max(step * 2.5, 15.0), features_cache=fcache,
+                                            allow_waypoints=False)
+                if not res_p["clear"]:
+                    continue
+                if bucket[cand] >= 5 and any(bucket[o] < 5 for o in pool_sorted if o != cand):
+                    continue
+                if _blocks_remaining(cand, left, installed_keys, under, bodies, R, d, g, tol, step, fcache):
+                    continue
+                pick = cand
+                break
+        if pick is None:
+            pick = pool_sorted[0]
+            if not ready:
+                lost_all.add(pick)
+        segments[-1][2].append(pick)
+        installed_lids.append(pick)
+        support_set.append(pick)
+        installed_keys.extend(k for k in under.get(pick, []) if k not in installed_keys)
+        left.remove(pick)
+
+    return init_orient, init_base, [s for s in segments if s[2]], lost_all
+
+
+def _draft_method_for_op(op: AsmOp, d: AssemblyDraft, geom_locates: dict[str, Locate]) -> MethodStatement:
+    """Draft a suggested MethodStatement from fixtures, detected locators and BOM consumables."""
+    bom = d.mbom
+    fx_desc = ", ".join(bom.items[f].description or f for f in op.fixtures if f in bom.items)
+    added = [c.line for c in op.consumes
+             if (ln := bom.line(c.line)) is not None and bom.items[ln.child].kind in ("part", "buy", "assembly")]
+    loc_bits = [f"{sup._label(bom, lid)}: {loc.features}" for lid, loc in geom_locates.items() if loc.features]
+    self_held = bool(added) and all((geom_locates.get(x) and geom_locates[x].method in ("pin", "hole")) for x in added)
+    if op.kind == "flip":
+        hold = ""
+        safety = "two-person lift if over 15 kg; confirm work rests securely after turning"
+    elif op.kind == "cure":
+        hold = ""
+        safety = ""
+    elif not added:
+        hold = ""
+        safety = ""
+    elif self_held:
+        hold = "retained by pins/fasteners; torque or secure before moving"
+        safety = ""
+    elif fx_desc:
+        hold = f"held on {fx_desc}; clamp or weight until fixed"
+        safety = ""
+    else:
+        hold = "hold or clamp in position until fixed (confirm holding method)"
+        safety = ""
+    bond_dict: dict[str, str | float | int | None] = {}
+    cure_dict: dict[str, str | float | int | None] = {}
+    if op.kind == "bond":
+        for c in op.consumes:
+            ln = bom.line(c.line)
+            it = bom.items.get(ln.child) if ln else None
+            if it is not None and draft_mod.is_adhesive(it):
+                bond_dict = {"adhesive": f"{it.description or it.part_number} ({it.part_number})",
+                             "bead": "continuous bead along mating faces", "open_time_min": 20}
+                if it.cure_min:
+                    cure_dict = {"min": it.cure_min, "temp_c": 23}
+                break
+        safety = safety or "nitrile gloves and ventilation"
+    elif op.kind == "cure" and op.fixed_min > 0:
+        cure_dict = {"min": op.fixed_min, "temp_c": 23}
+    tools: list[str] = []
+    if op.kind == "bond":
+        tools = ["abrasive pad", "solvent wipe", "dispensing gun", "clamps"]
+    elif op.kind == "kit_out":
+        tools = ["hand tools", "cable-tie gun"]
+    elif any((ln := bom.line(c.line)) and bom.items[ln.child].torque_nm for c in op.consumes):
+        tools = ["torque driver / wrench"]
+    return MethodStatement(
+        tools=tools, fixture=fx_desc, locate="; ".join(loc_bits[:4]), hold=hold,
+        bond=bond_dict, cure=cure_dict, safety=safety,
+    )
+
+
+def propose_assembly(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = None,
+                     contacts=None) -> tuple[list[AsmOp], list[Suggestion], list[AccessResult], list[dict]]:
+    """Run the full deterministic proposer on ``d.mbom`` + ``meshes``:
+    1. Compute/reuse face-normal contact graph and sampled mesh bodies.
+    2. Search build sequence per assembly (mounts before dependents, inside before closing,
+       heavy bought late, finish last, orientation flips when unsupported).
+    3. Search shortest clear insertion path per part (straight, then 2-3 waypoint fallback).
+    4. Detect geometric locators per part (holes, pins, notches, slots, jig stops, mating corners).
+    5. Draft suggested method statements and run hand/tool access checks.
+    6. Record every guess as a ``Suggestion(status="suggested")`` for human confirmation.
+    """
+    bom = d.mbom
+    bounds = {pn: m.bounds for pn, m in meshes.items() if len(m.v)}
+    if contacts is None and meshes:
+        contacts = sup.compute_contacts(d, meshes)
+    probe = AssemblyDraft(id=d.id, root=bom.root, ebom=d.ebom, mbom=bom, contacts=contacts,
+                          tolerances=dict(d.tolerances), allow_overlap=list(d.allow_overlap),
+                          process_pack=d.process_pack)
+    g = sup._graph(probe) if contacts is not None else None
+    tol = float(d.tolerances.get("interference_mm", collide.INTERFERENCE_MM))
+    step = float(d.tolerances.get("path_step_mm", collide.PATH_STEP_MM))
+    clear = float(d.tolerances.get("path_clearance_mm", 0.0))
+    sup_tol = contacts.tol_mm if contacts is not None else sup.TOL_MM
+
+    bodies: dict[str, collide.Body] = {}
+    if meshes:
+        bodies, _ = collide._bodies(probe, meshes)
+        if bodies:
+            lo = np.min([b.lo for b in bodies.values()], axis=0)
+            hi = np.max([b.hi for b in bodies.values()], axis=0)
+            spacing = float(np.clip(np.max(hi - lo) / 400.0, collide.SPACING_MM, 10.0))
+            for i, k in enumerate(sorted(bodies)):
+                bodies[k].sample(spacing, seed=i + 1)
+
+    under: dict[str, list[str]] = {}
+    for k in bodies:
+        if not k.startswith("fx:"):
+            for lid in k.split("/"):
+                under.setdefault(lid, []).append(k)
+
+    fcache: dict[str, dict] = {}
+    kinds = draft_mod.asm_kinds(shop)
+    dist = draft_mod._centre_dist(bom, bounds)
+    pb = scene_mod.product_box(bom, bounds)
+    size = float(np.max(pb[1] - pb[0])) if pb is not None else 1000.0
+    fixtures = {pn: it for pn, it in bom.items.items() if it.kind == "fixture"}
+
+    ops: list[AsmOp] = []
+    suggestions: list[Suggestion] = []
+    guesses: list[dict] = []
+    seq = 10
+
+    for asm in bom.built_assemblies():
+        lines = bom.direct_lines(asm)
+        cats: dict[str, str] = {}
+        consumables: list[str] = []
+        unclassified: list[str] = []
+        adhesive = any(draft_mod.is_adhesive(bom.items[ln.child]) for ln in lines)
+        for ln in lines:
+            it = bom.items[ln.child]
+            if it.kind == "fixture":
+                continue
+            cat, _why = draft_mod.classify(it)
+            if cat == "consumable":
+                consumables.append(ln.id)
+                continue
+            if cat is None:
+                unclassified.append(ln.id)
+                cat = "mechanical"
+            if cat == "structure" and adhesive and (it.family in draft_mod._BONDED_FAMILIES or "bonded" in it.tags):
+                cat = "bonded"
+            cats[ln.id] = cat
+        if unclassified:
+            guesses.append({"code": "unclassified", "asm": asm, "lines": unclassified})
+        bucket = {x: _proposer_bucket(c, bom.items[bom.line(x).child]) for x, c in cats.items()}
+        rank = {x: (bucket[x], dist.get(x, 0.5), bom.line(x).find) for x in cats}
+        asm_fix = [pn for pn, f in fixtures.items() if asm in f.fixture_for]
+        desc = bom.items[asm].description or asm
+        first_seq = seq
+        final_orient = "upright"
+
+        if g is not None and any(g.body_box(x) is not None for x in cats):
+            geo = [x for x in cats if g.body_box(x) is not None]
+            non_geo = sorted((x for x in cats if x not in geo), key=lambda x: rank[x])
+            bases = [asm_fix] if asm_fix else (
+                [[pn] for pn, f in fixtures.items() if f.placement is not None and sup.fixture_key(pn) in g.boxes]
+                + [[]])
+            init_orient, init_base, segments, _lost = _search_asm_sequence(
+                asm, geo, rank, bucket, g, bases, fixtures, bodies, under, probe, tol, step, fcache)
+            if not asm_fix and init_base:
+                asm_fix = list(init_base)
+            if non_geo:
+                if segments:
+                    segments[-1] = (segments[-1][0], segments[-1][1], segments[-1][2] + non_geo)
+                else:
+                    segments = [(init_orient, "rule order", non_geo)]
+            how = "contact graph and collision-aware sequence search"
+        else:
+            order = sorted(cats, key=lambda x: rank[x])
+            init_orient = "upright"
+            segments = [("upright", "rule order", order)] if order else []
+            how = "rule order"
+
+        electrical_done = False
+        cur_orient = "upright"
+        for seg_idx, (seg_orient, seg_why, seg_lids) in enumerate(segments):
+            if seg_idx > 0 and seg_orient != cur_orient:
+                # mid-build orientation flip
+                onto = [pn for pn, f in fixtures.items()
+                        if f.placement is not None and g is not None
+                        and sup.rests_on(g, [c.line for o in ops if o.seq >= first_seq for c in o.consumes],
+                                         [pn], sup.orientation_matrix(seg_orient), sup_tol)]
+                flip_op = AsmOp(
+                    seq=seq, title=f"Turn {desc} ({sup.ORIENTATION_LABEL.get(seg_orient, seg_orient).lower()})",
+                    kind="flip", orientation=seg_orient, fixtures=onto or list(asm_fix), source="proposed",
+                    reasons=[seg_why],
+                )
+                ops.append(flip_op)
+                suggestions.append(Suggestion(
+                    id=f"sug:orient:{seq}", kind="orientation", op=seq,
+                    summary=f"Op {seq}: flip {desc} to {seg_orient}",
+                    value={"orientation": seg_orient, "fixtures": flip_op.fixtures},
+                    reason=seg_why, confidence="high",
+                ))
+                seq += 10
+                cur_orient = seg_orient
+            elif seg_idx == 0:
+                cur_orient = seg_orient
+
+            # Group segment lines into runs (split on bucket transitions except mount+structure together
+            # when neither is closure, keeping MAX_LINES_PER_OP)
+            runs: list[tuple[int, list[str]]] = []
+            for x in seg_lids:
+                bx = bucket[x]
+                fam = 0 if bx in (0, 1) else bx
+                prev_fam = (0 if runs[-1][0] in (0, 1) else runs[-1][0]) if runs else -1
+                if runs and prev_fam == fam and len(runs[-1][1]) < draft_mod.MAX_LINES_PER_OP:
+                    runs[-1][1].append(x)
+                else:
+                    runs.append((bx, [x]))
+
+            counts: dict[int, int] = {}
+            for b, _ in runs:
+                counts[b] = counts.get(b, 0) + 1
+            seen: dict[int, int] = {}
+            for b, chunk in runs:
+                phase, label = _PBUCKET_META[b]
+                if b == 5 and not electrical_done and any(bucket[x] == 4 for x in cats):
+                    ops.append(AsmOp(seq=seq, title=f"Function test before closing: {desc}", kind="test",
+                                     source="proposed", reasons=["test points before closure"],
+                                     inspection=[InspectionPoint(id="", characteristic="Function check of the installed "
+                                                                                      "equipment", kind="function",
+                                                                 method="test procedure", limit_text="pass")]))
+                    seq += 10
+                    electrical_done = True
+                seen[b] = seen.get(b, 0) + 1
+                title = f"{label}: {desc}" + (f" ({seen[b]} of {counts[b]})" if counts[b] > 1 else "")
+                op = AsmOp(seq=seq, title=title, kind=_PBUCKET_KIND[phase],
+                           consumes=[Consume(line=x, qty=bom.line(x).qty) for x in chunk],
+                           fixtures=list(asm_fix), source="proposed",
+                           reasons=[f"{phase} ({how})"])
+                if g is None:
+                    op.approach = {x: draft_mod._approach(bom, bounds, x, size) for x in chunk}
+                if seq == first_seq and cur_orient != "upright":
+                    op.orientation = cur_orient
+                    op.reasons.append(f"built {cur_orient}: fewer parts need holding")
+                    suggestions.append(Suggestion(
+                        id=f"sug:orient:{seq}", kind="orientation", op=seq,
+                        summary=f"Op {seq}: build {desc} {cur_orient}",
+                        value={"orientation": cur_orient, "fixtures": list(asm_fix)},
+                        reason="minimizes unsupported parts under gravity", confidence="high",
+                    ))
+                op.text = draft_mod._op_text(op, bom)
+                ops.append(op)
+                seq += 10
+                if phase == "bonded":
+                    ops.append(AsmOp(seq=seq, title=f"Cure the bond: {desc}", kind="cure", source="proposed",
+                                     fixtures=list(asm_fix), reasons=["a bond is followed by its cure"]))
+                    seq += 10
+            final_orient = cur_orient
+
+        own_ops = [o for o in ops if o.seq >= first_seq]
+        if not own_ops:
+            ops.append(AsmOp(seq=seq, title=f"Assemble: {desc}", kind="bench",
+                             source="proposed", reasons=["no classified children"]))
+            seq += 10
+            own_ops = ops[-1:]
+        if final_orient != "upright" and g is not None:
+            up = sup.orientation_matrix("upright")
+            geo_in = [x for x in cats if g.body_box(x) is not None]
+            onto = [pn for pn, f in fixtures.items() if f.placement is not None
+                    and sup.rests_on(g, geo_in, [pn], up, sup_tol)]
+            ops.append(AsmOp(seq=seq, title=f"Turn the {desc} upright", kind="flip", orientation="upright",
+                             fixtures=onto, source="proposed",
+                             reasons=[f"built {final_orient}; upright for what follows"]))
+            suggestions.append(Suggestion(
+                id=f"sug:orient:{seq}", kind="orientation", op=seq,
+                summary=f"Op {seq}: turn {desc} upright onto {', '.join(onto) or 'bench'}",
+                value={"orientation": "upright", "fixtures": onto},
+                reason=f"return from {final_orient} to upright", confidence="high",
+            ))
+            seq += 10
+        guesses.append({"code": "sequence_guess", "asm": asm, "ops": [o.seq for o in own_ops]})
+        suggestions.append(Suggestion(
+            id=f"sug:seq:{asm}", kind="sequence", op=own_ops[0].seq,
+            summary=f"Build sequence for {desc} ({len(own_ops)} ops)",
+            value={"assembly": asm, "ops": [o.seq for o in own_ops]},
+            reason=how, confidence="medium",
+        ))
+        for lid in consumables:
+            it = bom.items[bom.line(lid).child]
+            target = draft_mod._consumable_target(it, own_ops)
+            target.consumes.append(Consume(line=lid, qty=bom.line(lid).qty))
+            target.reasons.append(f"{it.part_number} consumed here (drafted)")
+
+    root = bom.root
+    final = AsmOp(seq=seq, title=f"Final inspection: weigh and check CG ({bom.items[root].description or root})",
+                  kind="inspect", source="proposed", reasons=["every product ends with a weigh and CG check"],
+                  inspection=[InspectionPoint(id="", characteristic="Product mass and CG", kind="mass_cg",
+                                              method="scales / CG rig")])
+    ops.append(final)
+    draft_mod._bond_cures(ops, bom)
+    for op in ops:
+        draft_mod.apply_times(op, bom, kinds)
+
+    # Now walk ops in exact build order to search insertion paths, detect geometric locators,
+    # draft method statements and run access checks on the real meshes
+    probe_ops = probe.model_copy(update={"operations": ops})
+    owners = sup.op_owners(probe_ops)
+    installed: dict[str, list[str]] = {}
+    active: dict[str, list[str]] = {}
+    orient_ctx: dict[str, str] = {}
+
+    for op in sorted(ops, key=lambda o: o.seq):
+        ctx = owners[op.seq]
+        try:
+            oname = sup.normal_orientation(op.orientation) or orient_ctx.get(ctx, "upright")
+        except ValueError:
+            oname = orient_ctx.get(ctx, "upright")
+        orient_ctx[ctx] = oname
+        R = sup.orientation_matrix(oname)
+        if op.fixtures:
+            active[ctx] = list(op.fixtures)
+        fx = [sup.fixture_key(f) for f in active.get(ctx, []) if sup.fixture_key(f) in bodies]
+        have = installed.setdefault(ctx, [])
+        placed_now: list[str] = []
+        geom_locates: dict[str, Locate] = {}
+
+        if bodies:
+            for c in op.consumes:
+                ln = bom.line(c.line)
+                it = bom.items.get(ln.child) if ln else None
+                if it is None or it.kind in ("consumable", "fixture"):
+                    continue
+                lkeys = [k for k in under.get(c.line, []) if k not in have and k not in placed_now]
+                if not lkeys:
+                    continue
+                obstacles = fx + have + placed_now
+                # 1. Insertion direction search (straight, then 2-3 waypoint fallback)
+                pres = find_insertion_path(lkeys, bodies, obstacles, R, probe_ops, contacts,
+                                           tol=tol, step=step, clear=clear, features_cache=fcache)
+                if pres["clear"]:
+                    op.paths[c.line] = pres["path"]
+                    suggestions.append(Suggestion(
+                        id=f"sug:path:{op.seq}:{c.line}", kind="path", op=op.seq, line=c.line,
+                        summary=f"Op {op.seq} {sup._label(bom, c.line)}: {pres['kind']} insertion ({pres['length_mm']:g} mm)",
+                        value={"path": pres["path"], "kind": pres["kind"], "length_mm": pres["length_mm"]},
+                        reason=pres["reason"], confidence="high" if pres["kind"] == "straight" else "medium",
+                    ))
+                # 2. Geometric locator detection
+                loc_res = detect_locators(c.line, lkeys, bodies, obstacles, probe_ops, contacts,
+                                          features_cache=fcache)
+                if loc_res is not None:
+                    loc = loc_res["locate"]
+                    op.locate[c.line] = loc
+                    geom_locates[c.line] = loc
+                    suggestions.append(Suggestion(
+                        id=f"sug:locate:{op.seq}:{c.line}", kind="locate", op=op.seq, line=c.line,
+                        summary=f"Op {op.seq} {sup._label(bom, c.line)}: {loc.sentence()}",
+                        value=loc.model_dump(mode="json"),
+                        reason=loc_res["reason"], confidence=loc_res["confidence"],
+                    ))
+                placed_now.extend(lkeys)
+
+        # 3. Draft suggested method statement for ops that add parts or bond/cure/flip
+        if op.consumes or op.kind in ("bond", "cure", "flip"):
+            ms = _draft_method_for_op(op, probe_ops, geom_locates)
+            if ms.rows():
+                op.method = ms
+                suggestions.append(Suggestion(
+                    id=f"sug:method:{op.seq}", kind="method", op=op.seq,
+                    summary=f"Op {op.seq} ({op.title}): drafted method statement",
+                    value=ms.model_dump(mode="json"),
+                    reason="drafted from fixtures, detected locators and consumables",
+                    confidence="medium",
+                ))
+
+        have.extend(placed_now)
+        for c in op.consumes:
+            for sub_ctx, keys_sub in list(installed.items()):
+                if sub_ctx != ctx and any(c.line in k.split("/") for k in keys_sub):
+                    have.extend(k for k in keys_sub if k not in have)
+
+    probe_ops = probe.model_copy(update={"operations": ops})
+    acc = check_access(probe_ops, meshes, shop, bodies=bodies) if bodies else []
+    return ops, suggestions, acc, guesses

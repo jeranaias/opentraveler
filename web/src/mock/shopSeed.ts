@@ -1806,7 +1806,8 @@ export const SHOP_SEED: ShopConfig = {
  "receiving_checks": null,
  "receiving_mass_tol_pct": 5.0,
  "title_block": null,
- "printing": null
+ "printing": null,
+ "assembly_gates": []
 };
 
 export const SHOP_META: ShopMeta = {

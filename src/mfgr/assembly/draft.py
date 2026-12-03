@@ -721,30 +721,38 @@ def questions(d: AssemblyDraft, shop: ShopConfig | None, seeds: list[dict] | Non
                           "Pick the op that fits it, or remove it from the MBOM with a reason.", "op",
                           [str(o.seq) for o in ops]))
     # parts nothing holds when they go in, and work resting on nothing (ASM-08)
+    from .checks import waiver_covers_question
     from .support import analyse
 
     rep = analyse(d)
     fixtures = [pn for pn, it in bom.items.items() if it.kind == "fixture"]
     for seq, r in rep.ops.items():
         for lid, msg in r.unsupported.items():
-            out.append(_q("unsupported", f"op:{seq}:{lid}", msg,
+            qref = f"op:{seq}:{lid}"
+            if waiver_covers_question(d, "unsupported", qref, shop):
+                continue
+            out.append(_q("unsupported", qref, msg,
                           "Answer with a fixture that holds it, the op that should fit it (after its mount), or "
                           "confirm it is held (clamp, tape, hand) until it is fixed.", "support",
                           fixtures))
         if not r.resting:
+            qref = f"op:{seq}"
+            if waiver_covers_question(d, "unrested", qref, shop):
+                continue
             first = next((m for m in rep.findings if m.startswith(f"After op {seq} ")), None)
             if first:
-                out.append(_q("unrested", f"op:{seq}", first, "Name the fixture or build surface (and place it) "
+                out.append(_q("unrested", qref, first, "Name the fixture or build surface (and place it) "
                               "that the work stands on from this op.", "fixture", fixtures))
     # parts whose insertion path is blocked (ASM-10)
     if d.collisions is not None:
-        from .checks import is_v3
         from .collide import path_question
 
-        v3 = is_v3(d)
         for c in d.collisions.clashes:
-            if c.kind == "path" and (v3 or not c.default_path):
-                out.append(_q("path_blocked", f"op:{c.op}:{c.a}", path_question(d, c),
+            if c.kind == "path":
+                qref = f"op:{c.op}:{c.a}"
+                if waiver_covers_question(d, "path_blocked", qref, shop):
+                    continue
+                out.append(_q("path_blocked", qref, path_question(d, c),
                               "Answer with the op that fits it instead (before what it hits), or give another "
                               "path: waypoints from where it is staged to its place.", "op",
                               [str(o.seq) for o in ops if o.seq != c.op]))

@@ -1,5 +1,6 @@
-"""Assembly checks. Each returns one CheckResult; release refuses while a critical or major
-check fails.
+"""Assembly checks. Each returns one CheckResult; release refuses while a blocking check
+fails unless it is covered by a named, reasoned waiver (or configured as ``warn`` for the
+assembly's process pack in ShopConfig.assembly_gates).
 
 * ASM-01 every MBOM child is consumed by exactly one op (or its line is phantom; a
   consumable may be split across ops);
@@ -18,15 +19,28 @@ check fails.
 * ASM-11 every part added names how the builder locates it (slot, notch, pin, mark, jig stop...);
 * ASM-12 each op's method statement covers how the parts are held, and a bond op's adhesive and cure.
 
-ASM-10 (for parts with no given path), ASM-11 and ASM-12 are required of a v3 sequence (one that
-gives paths, locating and method statements); for older sequences they are notes (info).
+ASM-08..12 are blocking for release by default, whether the plan was written by a person, by the
+built-in proposer or by an AI agent.
 """
 
 from __future__ import annotations
 
-from mfgr.model import ShopConfig
+from typing import Literal
 
-from .model import AssemblyDraft, CheckResult
+from mfgr.model import ASSEMBLY_GATES, AssemblyGatePolicy, ShopConfig
+
+from .model import AssemblyDraft, CheckResult, GateWaiver
+
+#: release gates enforced by default; a shop config may set any of these to "warn" per process pack
+RIGOR_GATES: tuple[str, ...] = ASSEMBLY_GATES
+#: gates a named approver may waive with a reason (BOM accounting checks ASM-01..03 cannot be waived)
+WAIVABLE_GATES: tuple[str, ...] = RIGOR_GATES
+#: question codes directly produced by a rigor gate (suppressed when that gate is waived or warn)
+GATE_QUESTION_CODES: dict[str, str] = {
+    "unsupported": "ASM-08",
+    "unrested": "ASM-08",
+    "path_blocked": "ASM-10",
+}
 
 
 def _consumed(d: AssemblyDraft) -> dict[str, list[tuple[int, float]]]:
@@ -233,17 +247,15 @@ def check_paths(d: AssemblyDraft) -> CheckResult:
     if c is None:
         return CheckResult(id="ASM-10", name=name, ok=True, severity="info",
                            findings=["no meshes: insertion paths not checked"])
-    v3 = is_v3(d)
     hits = [x for x in c.clashes if x.kind == "path"]
-    hard = [x for x in hits if not x.default_path or v3]
     f = [path_question(d, x) for x in hits]
-    if v3:
+    if is_v3(d):
         no_path = [f"Op {o.seq}: {_what(d, lid)} has no approach path (lowered straight down)"
                    for o in d.ordered_ops() for lid in _added(d, o) if lid not in o.paths
                    and o.move_with.get(lid) not in o.paths]
         f += no_path
-    return CheckResult(id="ASM-10", name=name, ok=not hard, severity="major" if hard else "info", findings=f,
-                       refs=[f"op:{x.op}:{x.a}" for x in hard])
+    return CheckResult(id="ASM-10", name=name, ok=not hits, severity="major" if hits else "info", findings=f,
+                       refs=[f"op:{x.op}:{x.a}" for x in hits])
 
 
 def check_locating(d: AssemblyDraft) -> CheckResult:
@@ -258,10 +270,6 @@ def check_locating(d: AssemblyDraft) -> CheckResult:
                 f.append(f"Op {o.seq} adds {_what(d, lid)} with no locating method: say how the builder knows where "
                          f"it goes ({', '.join(LOCATE_METHODS)})")
                 refs.append(f"op:{o.seq}:{lid}")
-    if not is_v3(d):
-        return CheckResult(id="ASM-11", name=name, ok=True, severity="info",
-                           findings=([f"{len(f)} part(s) have no locating method (not required of this sequence)"]
-                                     if f else []))
     return CheckResult(id="ASM-11", name=name, ok=not f, severity="major", findings=f, refs=refs)
 
 
@@ -288,19 +296,137 @@ def check_method(d: AssemblyDraft) -> CheckResult:
             if not cured:
                 f.append(f"Op {o.seq} ({o.title}): give the cure (time and temperature)")
                 refs.append(f"op:{o.seq}")
-    v3 = is_v3(d)
-    return CheckResult(id="ASM-12", name=name, ok=not (f and v3), severity="minor" if v3 else "info",
-                       findings=f if v3 else ([f"{len(f)} method statement gap(s) (not required of this sequence)"]
-                                              if f else []), refs=refs if v3 else [])
+    return CheckResult(id="ASM-12", name=name, ok=not f, severity="major", findings=f, refs=refs)
+
+
+def effective_process_pack(d: AssemblyDraft) -> str:
+    """The process pack key used to look up shop gate overrides (``default`` when unset)."""
+    return (d.process_pack or "").strip().lower() or "default"
+
+
+def gate_policy(d: AssemblyDraft, shop: ShopConfig | None) -> AssemblyGatePolicy | None:
+    """Matching ShopConfig.assembly_gates entry for this assembly's process pack (or default)."""
+    if shop is None or not shop.assembly_gates:
+        return None
+    pack = effective_process_pack(d)
+    by = {p.process_pack.strip().lower(): p for p in shop.assembly_gates}
+    return by.get(pack) or by.get("default")
+
+
+def gate_mode(gate_id: str, d: AssemblyDraft, shop: ShopConfig | None) -> Literal["block", "warn"]:
+    """Effective mode for a gate: ``block`` by default; a shop config may set ASM-08..12 to
+    ``warn`` per process pack (exact pack beats ``default``)."""
+    if gate_id not in RIGOR_GATES or shop is None or not shop.assembly_gates:
+        return "block"
+    pack = effective_process_pack(d)
+    by = {p.process_pack.strip().lower(): p for p in shop.assembly_gates}
+    for key in (pack, "default") if pack != "default" else ("default",):
+        pol = by.get(key)
+        if pol is not None and gate_id in pol.gates:
+            return pol.gates[gate_id]
+    return "block"
+
+
+def waiver_matches_ref(w: GateWaiver, ref: str) -> bool:
+    """True when waiver ``w`` covers check/question reference ``ref``."""
+    if w.ref is None and w.op is None:
+        return True
+    if w.ref is not None and (ref == w.ref or ref.startswith(w.ref + ":")):
+        return True
+    if w.op is not None and (ref == f"op:{w.op}" or ref.startswith(f"op:{w.op}:")):
+        return True
+    return False
+
+
+def waiver_covers_question(d: AssemblyDraft, code: str, ref: str, shop: ShopConfig | None) -> bool:
+    """True when a gate-generated question is suppressed by a shop ``warn`` policy or a named waiver."""
+    gate = GATE_QUESTION_CODES.get(code)
+    if gate is None:
+        return False
+    if gate_mode(gate, d, shop) == "warn":
+        return True
+    return any(w.gate == gate and waiver_matches_ref(w, ref) for w in d.waivers)
+
+
+def waivers_for_op(d: AssemblyDraft, seq: int) -> list[GateWaiver]:
+    """Waivers that apply to op ``seq`` (explicit op/ref waivers, plus any whole-gate waiver whose
+    gate has a finding at this op)."""
+    out: list[GateWaiver] = []
+    prefix = f"op:{seq}"
+    failed_gates = {c.id for c in d.checks if not c.ok and any(
+        r == prefix or r.startswith(prefix + ":") for r in c.refs)}
+    for w in d.waivers:
+        if w.op == seq or (w.ref is not None and (w.ref == prefix or w.ref.startswith(prefix + ":"))):
+            out.append(w)
+        elif w.op is None and w.ref is None and w.gate in failed_gates:
+            out.append(w)
+    return out
+
+
+def _apply_policy_and_waivers(results: list[CheckResult], d: AssemblyDraft,
+                              shop: ShopConfig | None) -> list[CheckResult]:
+    for c in results:
+        mode = gate_mode(c.id, d, shop)
+        c.mode = mode
+        if mode == "warn" and c.id in RIGOR_GATES and not c.ok:
+            c.severity = "minor"
+        matching = [w for w in d.waivers if w.gate == c.id]
+        c.waivers = [w.id for w in matching]
+        if not c.ok and matching:
+            if c.refs:
+                c.waived = all(any(waiver_matches_ref(w, r) for w in matching) for r in c.refs)
+            else:
+                c.waived = any(w.ref is None and w.op is None for w in matching)
+    return results
 
 
 def run_checks(d: AssemblyDraft, shop: ShopConfig | None) -> list[CheckResult]:
     from .support import check_support
 
-    return [check_consumed_once(d), check_quantities(d), check_subassembly_order(d), check_fixtures(d),
-            check_mass_cg(d), check_inspection(d), check_work_centres(d, shop), check_support(d),
-            check_interference(d), check_paths(d), check_locating(d), check_method(d)]
+    results = [check_consumed_once(d), check_quantities(d), check_subassembly_order(d), check_fixtures(d),
+               check_mass_cg(d), check_inspection(d), check_work_centres(d, shop), check_support(d),
+               check_interference(d), check_paths(d), check_locating(d), check_method(d)]
+    return _apply_policy_and_waivers(results, d, shop)
 
 
 def blocking(d: AssemblyDraft) -> list[CheckResult]:
-    return [c for c in d.checks if not c.ok and c.severity in ("critical", "major")]
+    return [c for c in d.checks if not c.ok and c.mode != "warn" and not c.waived
+            and c.severity in ("critical", "major")]
+
+
+def release_summary(d: AssemblyDraft, shop: ShopConfig | None = None) -> dict:
+    """Release gate summary: gates passed, gates warned, active waivers and who waived them."""
+    checks = d.checks or run_checks(d, shop)
+    waiver_by_id = {w.id: w for w in d.waivers}
+    gates = []
+    for c in checks:
+        wlist = [waiver_by_id[wid] for wid in c.waivers if wid in waiver_by_id]
+        if c.ok:
+            status = "passed"
+        elif c.waived:
+            status = "waived"
+        elif c.mode == "warn" or c.severity in ("minor", "info"):
+            status = "warn"
+        else:
+            status = "blocked"
+        gates.append({
+            "id": c.id,
+            "name": c.name,
+            "status": status,
+            "mode": c.mode,
+            "severity": c.severity,
+            "findings_count": len(c.findings),
+            "waivers": [{"id": w.id, "op": w.op, "ref": w.ref, "reason": w.reason, "by": w.by, "at": w.at}
+                        for w in wlist],
+            "waived_by": list(dict.fromkeys(w.by for w in wlist)),
+        })
+    return {
+        "process_pack": effective_process_pack(d),
+        "ready": not any(g["status"] == "blocked" for g in gates),
+        "gates": gates,
+        "gates_passed": [g["id"] for g in gates if g["status"] == "passed"],
+        "gates_waived": [g["id"] for g in gates if g["status"] == "waived"],
+        "gates_warned": [g["id"] for g in gates if g["status"] == "warn"],
+        "gates_blocked": [g["id"] for g in gates if g["status"] == "blocked"],
+        "waivers": [w.model_dump(mode="json") for w in d.waivers],
+    }
