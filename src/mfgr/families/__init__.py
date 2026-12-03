@@ -12,7 +12,9 @@ Built-in families (the shop may override any of them, or add its own, in
 * ``machined``: the machining rules (the default; envelope limits apply);
 * ``routed_panel``: cut from a qualified sheet per DXF, seal edges, pot inserts, inspect.
   A multi-body sandwich (skin / core / skin) is one panel;
-* ``printed``: FDM printing, support removal, inspect;
+* ``printed``: print (FDM, SLS or MJF) to a stated print spec, support removal, annealing and
+  inserts when the spec asks, a proof-load test for a structural part, inspect
+  (mfgr.families.printing);
 * ``moulded_shell``: lay-up, cure, trim, inspect, with wall-thickness and tap-test checks;
   a shell modelled as a surface is accepted with a declared thickness;
 * ``wound_tube``: filament winding on a mandrel, cure, cut to length, inspect.
@@ -51,6 +53,11 @@ BUILTIN_KINDS: dict[str, WorkCenterKind] = {k.id: k for k in (
     WorkCenterKind(id="wind", name="Filament winding", time_model="per_area", base_min=15.0, rate=30.0,
                    setup_min=30.0, labour_share=0.5),
     WorkCenterKind(id="bench", name="Bench work", time_model="fixed", base_min=5.0, setup_min=0.0),
+    WorkCenterKind(id="anneal", name="Annealing", time_model="fixed", base_min=120.0, setup_min=10.0,
+                   labour_share=0.05),
+    WorkCenterKind(id="insert", name="Insert fitting", time_model="per_count", base_min=1.0, rate=1.5,
+                   setup_min=5.0),
+    WorkCenterKind(id="proof_test", name="Proof-load test", time_model="fixed", base_min=20.0, setup_min=15.0),
 )}
 
 #: a family kind with no work center of its own may run at one of these (in order); an
@@ -65,9 +72,13 @@ FALLBACK: dict[str, tuple[str, ...]] = {
     "cure": ("outside",),
     "print_fdm": ("outside",),
     "wind": ("outside",),
+    "anneal": ("cure", "outside"),
+    "insert": ("pot", "bench", "press"),
+    "proof_test": ("inspect", "bench", "outside"),
 }
 _OUTSIDE_WORDS = {"layup": ("lay-up", "layup", "laminat", "composite"), "cure": ("cure", "oven", "autoclave"),
-                  "print_fdm": ("print", "fdm", "additive"), "wind": ("wind", "filament")}
+                  "print_fdm": ("print", "fdm", "additive"), "wind": ("wind", "filament"),
+                  "anneal": ("anneal", "oven", "heat treat"), "proof_test": ("test", "lab")}
 
 # ---------------------------------------------------------------- families
 
@@ -91,9 +102,12 @@ BUILTIN_FAMILIES: dict[str, ProcessFamily] = {f.id: f for f in (
         material_keywords=["sandwich", "core", "gfrp", "cfrp", "g10", "fr4", "fr-4", "skin", "honeycomb",
                            "pvc foam", "laminate sheet"]),
     ProcessFamily(
-        id="printed", name="3D printed (FDM)",
-        steps=[FamilyStep(kind="print_fdm", description="Print (FDM){material}{mass}", makes="all"),
-               FamilyStep(kind="bench", description="Remove supports and clean up"),
+        id="printed", name="3D printed (FDM, SLS, MJF)",
+        steps=[FamilyStep(kind="print_fdm", description="Print ({process}){material}{mass}{settings}", makes="all"),
+               FamilyStep(kind="bench", description="{cleanup}"),
+               FamilyStep(kind="anneal", description="{anneal}", when="anneal"),
+               FamilyStep(kind="insert", description="Fit inserts in {inserts} hole(s)", when="inserts"),
+               FamilyStep(kind="proof_test", description="{proof}", when="structural"),
                _INSPECT, _PACK],
         material_keywords=["fdm", "printed", "petg", "pla", "asa", "abs", "pa12", "pa-12", "nylon", "pa6-cf",
                            "tpu"]),

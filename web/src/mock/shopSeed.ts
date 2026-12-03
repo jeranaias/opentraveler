@@ -1805,7 +1805,8 @@ export const SHOP_SEED: ShopConfig = {
  "process_families": [],
  "receiving_checks": null,
  "receiving_mass_tol_pct": 5.0,
- "title_block": null
+ "title_block": null,
+ "printing": null
 };
 
 export const SHOP_META: ShopMeta = {
@@ -1832,7 +1833,10 @@ export const SHOP_META: ShopMeta = {
   "trim",
   "print_fdm",
   "wind",
-  "bench"
+  "bench",
+  "anneal",
+  "insert",
+  "proof_test"
  ],
  "families": [
   {
@@ -1845,7 +1849,7 @@ export const SHOP_META: ShopMeta = {
   },
   {
    "id": "printed",
-   "name": "3D printed (FDM)"
+   "name": "3D printed (FDM, SLS, MJF)"
   },
   {
    "id": "moulded_shell",

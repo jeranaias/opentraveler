@@ -146,6 +146,18 @@ def item_fields(meta: dict, **form) -> dict:
                 out["receiving_checks"] = [str(x).strip() for x in got if str(x).strip()]
             except ValueError:
                 out["receiving_checks"] = [ln.strip() for ln in str(rc).splitlines() if ln.strip()]
+    ps = form.get("print_spec")
+    ps = ps if ps not in (None, "") else meta.get("print", meta.get("print_spec"))
+    if ps not in (None, ""):
+        from pydantic import ValidationError
+
+        from mfgr.model import PrintSpec
+
+        try:
+            spec = PrintSpec.model_validate(json.loads(ps) if isinstance(ps, str) else ps)
+        except (ValueError, ValidationError) as e:
+            raise HTTPException(422, f"print_spec: {str(e).splitlines()[0]}") from None
+        out["print_spec"] = spec.model_copy(update={"sources": {}})
     return out
 
 
@@ -328,6 +340,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                         project: str | None = Form(None),
                         customer: str | None = Form(None),
                         variant: str | None = Form(None),
+                        print_spec: str | None = Form(None),
                         meta: UploadFile | None = File(None),
                         user: str | None = Form(None),
                         ident: Identity = Depends(auth.current_identity)):
@@ -339,7 +352,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         `mpn`, `mass_kg`, `receiving_checks` (JSON list or one per line), `process_family`
         (machined, routed_panel, printed, moulded_shell, wound_tube or a shop family; empty ==
         detected), `dxf_controlled` (true: the outline is the cut file's), `dxf_file`,
-        `shell_thickness_mm`, `project`, `customer`, `variant`."""
+        `shell_thickness_mm`, `project`, `customer`, `variant`, `print_spec` (a printed part's
+        print settings as JSON; the meta file's `print` block)."""
         name = file.filename or "part.step"
         if Path(name).suffix.lower() not in STEP_SUFFIXES:
             raise HTTPException(422, "upload a STEP file (.step or .stp)")
@@ -358,7 +372,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         item = item_fields(meta_obj or {}, make_buy=make_buy, supplier=supplier, mpn=mpn, mass_kg=mass_kg,
                            receiving_checks=receiving_checks, process_family=process_family,
                            dxf_controlled=dxf_controlled, dxf_file=dxf_file, shell_thickness_mm=shell_thickness_mm,
-                           project=project, customer=customer, variant=variant)
+                           project=project, customer=customer, variant=variant, print_spec=print_spec)
         if item.get("process_family"):
             from mfgr.families import catalogue
 
@@ -672,13 +686,14 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     @r.get("/drafts/{draft_id}/exports/{kind}")
     def get_export(draft_id: str, kind: str, units: str = "mm", user: str | None = None,
                    ident: Identity = Depends(auth.current_identity)):
-        """fai (AS9102 Forms 1-3 .xlsx), traveler (.pdf), qif (QIF 3 .qif), quote (.csv).
+        """fai (AS9102 Forms 1-3 .xlsx), traveler (.pdf), qif (QIF 3 .qif), quote (.csv), print
+        (a printed part's STL, 3MF per build plate and plates.json, zipped).
         Unapproved drafts export with a NOT APPROVED stamp, superseded ones with SUPERSEDED.
         Every export is written to the audit trail (who, units, file hash) and the documents
         carry who printed them and when."""
         from mfgr.exports import PrintInfo, export_all, file_sha256
 
-        kinds = {"fai": "fai_xlsx", "traveler": "traveler", "qif": "qif", "quote": "quote"}
+        kinds = {"fai": "fai_xlsx", "traveler": "traveler", "qif": "qif", "quote": "quote", "print": "print"}
         if kind not in kinds:
             raise HTTPException(404, f"exports are {', '.join(kinds)}")
         if units not in ("mm", "in"):
@@ -688,6 +703,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         shop = svc._shop_or_none()
         if kind == "quote" and shop is None:
             raise HTTPException(409, "quote needs a shop config")
+        if kind == "print" and d.routing.print_spec is None:
+            raise HTTPException(409, "print files are for printed parts")
         who = ident.user or ((user or "").strip() if ident.mode == "local" else "") or "unnamed (local mode)"
         sup = svc.store.draft_meta(draft_id)["superseded_by"]
         at = now()
@@ -701,7 +718,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                          "status": d.status.value, "superseded_by": printed.superseded_by},
                         at=at, auth=ident.stamp())
         media = {".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                 ".pdf": "application/pdf", ".qif": "application/xml", ".csv": "text/csv"}
+                 ".pdf": "application/pdf", ".qif": "application/xml", ".csv": "text/csv", ".zip": "application/zip"}
         return FileResponse(p, media_type=media.get(p.suffix, "application/octet-stream"), filename=p.name)
 
     dec = decisions_api.Decisions(svc)

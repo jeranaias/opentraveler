@@ -64,6 +64,12 @@ uv run ruff check src tests scripts examples web/scripts
 cd web && npm run typecheck && npm run build:mock && npm test
 ```
 
+The review UI also has a contrast audit: `cd web && npm run a11y` builds the sample-data app
+and checks every screen in the light and dark themes against WCAG AA (axe-core for text,
+plus the app's own checks for field borders, focus rings, the drawing sheet and the 3D
+part against its background). It fails on any finding, so a colour change that makes
+something hard to read is caught before review.
+
 CI splits the suite into three shards by recorded run time (`scripts/ci_shards.py`,
 `.test_durations`). Tests marked `soak` (the long Carbon fault-injection soak, about 17
 minutes) are left out of the shards and run in their own job. That job runs on pushes to

@@ -354,13 +354,29 @@ class JobRunner:
         fut.add_done_callback(lambda f: self._io.submit(done, f))
 
     def derive_missing(self) -> int:
-        """Queue ``derive`` jobs for drafts with no assets or no checker verdict yet."""
+        """Queue ``derive`` jobs for drafts with no assets, failed or missing thumbnails, or no
+        checker verdict yet."""
         n = 0
-        for r in self.svc.store._q("SELECT id FROM draft_index WHERE assets IS NULL OR assets = '{}'"
-                                   " OR gate_pending = 1 ORDER BY updated_at DESC"):
-            self.enqueue_derive(r["id"])
+        for did in missing_derive_ids(self.svc.store):
+            self.enqueue_derive(did)
             n += 1
         return n
+
+
+def missing_derive_ids(store) -> list[str]:
+    """Drafts a derive pass should run for, newest first: no assets at all, no checker verdict,
+    or thumbnails that failed (or are missing beside a published model: mfgr.assets.thumbs_missing)."""
+    from mfgr.assets import thumbs_missing
+
+    out = []
+    for r in store._q("SELECT id, assets, gate_pending FROM draft_index ORDER BY updated_at DESC"):
+        try:
+            m = json.loads(r["assets"]) if r["assets"] else {}
+        except ValueError:
+            m = {}
+        if not m or r["gate_pending"] == 1 or thumbs_missing(m):
+            out.append(r["id"])
+    return out
 
 
 class _PC:

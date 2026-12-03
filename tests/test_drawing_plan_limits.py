@@ -64,6 +64,7 @@ def _draft(name: str, tmp: Path):
     return geo, plan, dwg
 
 
+@pytest.mark.timeout(900)  # same heavy hero parts as the true-position test below
 @pytest.mark.parametrize("name", PARTS)
 def test_sheet_limits_equal_plan_limits(tmp_path, name):
     geo, plan, dwg = _draft(name, tmp_path)

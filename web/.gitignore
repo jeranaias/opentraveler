@@ -2,4 +2,5 @@ node_modules/
 dist/
 *.tsbuildinfo
 dist-perf/
+dist-a11y/
 test-results/

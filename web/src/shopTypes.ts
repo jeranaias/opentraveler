@@ -82,6 +82,7 @@ export interface ShopConfig {
   receiving_checks?: string[] | null;
   receiving_mass_tol_pct?: number;
   title_block?: Record<string, unknown> | null;
+  printing?: Record<string, unknown> | null;  // printers, plates and per-material print defaults (mfgr.families.printing)
   work_centers: WorkCenter[];
   materials: Material[];
   rules: string[];

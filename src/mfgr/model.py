@@ -137,6 +137,64 @@ class Requirement(BaseModel):
     source: Literal["engineer", "drawing", "pmi"] = "engineer"
 
 
+class PrintSpec(BaseModel):
+    """How a printed part is made (mfgr.families.printing). Every field is optional: on a
+    part's input it is what the engineer states; on a routing it is the resolved spec, each
+    field's origin in ``sources`` (part, shop default, built-in default or drafted)."""
+
+    printer: str | None = None  # printer id or class ("P-1", "large-format FDM")
+    process: Literal["FDM", "SLS", "MJF"] | None = None
+    material: str | None = None  # print material ("PETG", "PA12-CF"); None == the part's material
+    grade: str | None = None  # material grade or brand line
+    nozzle_mm: float | None = None  # FDM only
+    layer_mm: float | None = None
+    walls: int | None = None  # perimeters (FDM)
+    top_layers: int | None = None
+    bottom_layers: int | None = None
+    infill_pct: float | None = None
+    infill_pattern: str | None = None  # gyroid, grid, rectilinear ...
+    # build orientation: the model axis that points up on the plate ("+z", "-x", ...)
+    orientation: Literal["+x", "-x", "+y", "-y", "+z", "-z"] | None = None
+    supports: str | None = None  # "none", "build plate only", "everywhere", "tree"
+    post: list[str] = Field(default_factory=list)  # post-processing: "anneal 80 C 2 h", "heat-set inserts"
+    structural: bool | None = None  # None == inferred (material, declared load)
+    # the main load: a model axis ("x", "-z") or a direction vector, and its size in newtons
+    load_direction: str | tuple[float, float, float] | None = None
+    load_n: float | None = None
+    slicer_min: float | None = None  # slicer-reported print time per part, minutes
+    sources: dict[str, str] = Field(default_factory=dict)  # resolved spec: field -> where it came from
+
+
+class Printer(BaseModel):
+    """A printer (or printer class) the shop runs: its process and build plate."""
+
+    id: str
+    name: str = ""
+    process: Literal["FDM", "SLS", "MJF"] = "FDM"
+    plate_mm: tuple[float, float] = (250.0, 250.0)  # usable build plate, x by y
+    max_height_mm: float | None = None
+    nozzle_mm: float | None = None  # the nozzle fitted (FDM)
+
+
+class PrintDefault(BaseModel):
+    """The shop's print settings for a material: used for every field a part leaves out."""
+
+    material: str  # the word the part's material names ("PETG", "PA12-CF")
+    density_g_cm3: float | None = None  # for mass-based print times when the material is not in the shop list
+    spec: PrintSpec = Field(default_factory=PrintSpec)
+
+
+class PrintShop(BaseModel):
+    """The shop's printing setup: printers and plates, per-material defaults, and the
+    structural test rules (proof factor, lot sampling)."""
+
+    printers: list[Printer] = Field(default_factory=list)
+    defaults: list[PrintDefault] = Field(default_factory=list)
+    plate_spacing_mm: float = 5.0  # gap between parts nested on one plate
+    proof_factor: float = 1.5  # proof load = factor x the declared design load
+    sample_every: int = 25  # structural parts: one proof test per this many parts of a lot (plus the first)
+
+
 class PartInput(BaseModel):
     part_number: str
     revision: str = "A"
@@ -168,6 +226,7 @@ class PartInput(BaseModel):
     project: str | None = None  # the project / programme the part belongs to
     customer: str | None = None  # the customer or owner of the part
     variant: str | None = None  # configuration / variant, printed in the title block when the shop asks
+    print_spec: PrintSpec | None = None  # printed parts: the print settings the engineer states
 
 
 class WorkCenter(BaseModel):
@@ -220,7 +279,8 @@ class FamilyStep(BaseModel):
     # which recognised features the step makes: all of them, the holes only, or none
     makes: Literal["all", "holes", "none"] = "none"
     # holes: only when the part has holes; inserts: only when the print calls for inserts
-    when: Literal["always", "holes", "inserts", "dxf"] = "always"
+    # anneal: the print spec asks for annealing; structural: a load-bearing printed part
+    when: Literal["always", "holes", "inserts", "dxf", "anneal", "structural"] = "always"
 
 
 class FamilyCheck(BaseModel):
@@ -390,6 +450,7 @@ class ShopConfig(BaseModel):
     receiving_checks: list[str] | None = None
     receiving_mass_tol_pct: float = 5.0  # mass check band on bought items, +/- percent
     title_block: TitleBlockOptions | None = None
+    printing: PrintShop | None = None  # printers, plates and per-material print defaults
 
 
 # ---------- drafts ----------
@@ -438,6 +499,7 @@ class Routing(BaseModel):
     confirmations: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)  # draft-level facts, no decision
     alternatives: list[RoutingAlternative] = Field(default_factory=list)  # setup plans priced (chosen first)
+    print_spec: PrintSpec | None = None  # printed parts: the resolved print settings, with their sources
 
 
 class SamplingRule(BaseModel):
@@ -584,8 +646,9 @@ APPROVAL_FIELDS = {"status", "approved_by", "approved_at", "approval_sha256", "e
 _LATER_DEFAULTS = {
     "part": {"drawing_pdf": None, "make_buy": "make", "supplier": None, "mpn": None, "mass_kg": None,
              "receiving_checks": [], "process_family": None, "dxf_controlled": False, "dxf_file": None,
-             "shell_thickness_mm": None, "project": None, "customer": None, "variant": None},
-    "routing": {"family": None},
+             "shell_thickness_mm": None, "project": None, "customer": None, "variant": None,
+             "print_spec": None},
+    "routing": {"family": None, "print_spec": None},
     "inspection": {"kind": None},
     "drawing": {"required": True},
 }

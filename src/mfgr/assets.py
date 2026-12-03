@@ -202,6 +202,13 @@ def decimate(pos: np.ndarray, idx: np.ndarray, target: int) -> tuple[np.ndarray,
 
 # ---------- thumbnails ----------
 
+#: dark-theme thumbnail colour (the dark viewer's model colour) and its least-lit share
+DARK_THUMB_BASE = (201, 208, 216)
+DARK_SHADE_FLOOR = 0.55
+#: the dark card the thumbnail sits on (web/src/styles.css --panel, dark theme)
+DARK_CARD = (16, 21, 28)
+
+
 def render_thumb(pos: np.ndarray, idx: np.ndarray, dark: bool, size: tuple[int, int] = THUMB_SIZE) -> bytes:
     """A flat-shaded render (painter's algorithm, 2x supersampled), transparent background, WebP."""
     from PIL import Image, ImageDraw
@@ -234,8 +241,14 @@ def render_thumb(pos: np.ndarray, idx: np.ndarray, dark: bool, size: tuple[int, 
         key /= np.linalg.norm(key)
         lam = np.clip(fn @ key, 0, 1)
         hemi = 0.5 + 0.5 * fn[:, 1]
-        base = np.array([170, 179, 189]) if dark else np.array([196, 204, 214])
-        shade = 0.38 + 0.42 * lam + 0.22 * hemi
+        if dark:
+            # the dark card (the web theme's --panel): the least-lit face stays at 3:1 or more
+            # against it (WCAG non-text contrast), so a thin part never reads as a black shape
+            base = np.array(DARK_THUMB_BASE)
+            shade = DARK_SHADE_FLOOR + 0.30 * lam + 0.17 * hemi
+        else:
+            base = np.array([196, 204, 214])
+            shade = 0.38 + 0.42 * lam + 0.22 * hemi
         col = np.clip(base[None, :] * shade[:, None], 0, 255).astype(int)
         depth = z[idx].mean(axis=1)
         order = np.argsort(-depth)  # far first (z grows toward the camera)
@@ -274,7 +287,7 @@ def publish(src: str | Path, assets_dir: str | Path) -> str:
     dest = cas_path(assets_dir, name)
     if not dest.is_file():
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(dest.name + f".{os.getpid()}.tmp")
+        tmp = _tmp_for(dest)
         shutil.copyfile(src, tmp)
         try:
             os.replace(tmp, dest)
@@ -288,10 +301,33 @@ def publish_bytes(data: bytes, ext: str, assets_dir: str | Path) -> str:
     dest = cas_path(assets_dir, name)
     if not dest.is_file():
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(dest.name + f".{os.getpid()}.tmp")
+        tmp = _tmp_for(dest)
         tmp.write_bytes(data)
-        os.replace(tmp, dest)
+        try:
+            os.replace(tmp, dest)
+        except OSError:  # another worker published the same bytes at the same moment (Windows: access denied)
+            tmp.unlink(missing_ok=True)
+            if not dest.is_file():
+                raise
     return name
+
+
+def _tmp_for(dest: Path) -> Path:
+    """A temporary name no other writer uses: two threads of one process publishing the same
+    bytes (mirrored twin parts render identical thumbnails) must not share a file."""
+    import threading
+
+    return dest.with_name(dest.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
+
+
+#: manifest key set when a thumbnail could not be rendered: the derive pass tries it again
+THUMB_ERROR = "thumb_error"
+
+
+def thumbs_missing(manifest: dict | None) -> bool:
+    """A draft whose thumbnails failed, or whose model was published without them."""
+    m = manifest or {}
+    return THUMB_ERROR in m or ("glb" in m and not ("thumb_light" in m and "thumb_dark" in m))
 
 
 def _sheet_files(d) -> dict[str, Path]:
@@ -328,8 +364,9 @@ def build_assets(d, out_dir: str | Path, assets_dir: str | Path) -> dict[str, st
                     data = render_thumb(tp, ti, dark)
                     (out_dir / f"thumb-{'dark' if dark else 'light'}.webp").write_bytes(data)
                     manifest["thumb_dark" if dark else "thumb_light"] = publish_bytes(data, ".webp", assets_dir)
-        except Exception as exc:  # noqa: BLE001 - a part without a thumbnail still shows
+        except Exception as exc:  # noqa: BLE001 - a part without a thumbnail still shows; retried later
             log.warning("assets for %s: model not rendered (%s: %s)", d.id, type(exc).__name__, exc)
+            manifest[THUMB_ERROR] = type(exc).__name__
     for kind, p in _sheet_files(d).items():
         try:
             manifest[kind] = publish(p, assets_dir)

@@ -223,10 +223,12 @@ def draft_family_plan(part: PartInput, geo: PartGeometry, routing: Routing, fami
         chars = _tool_sizes(chars, geo, family)
     elif family == "routed_panel":
         chars = _one_round_size(chars, geo)
-    elif family == "printed":
+    elif family == "printed" or routing.print_spec is not None:
         # a print is made from the model file itself: its sizes and positions are the file's,
         # as a routed panel's are the cut file's (inspected, no "enter the print value" question)
         chars = [_without(c, ROUND_VALUE) for c in chars]
+    if routing.print_spec is not None:
+        extra += _print_rows(part, routing, insp, shop)
     # rows no feature ties to an operation (overall size of a laminate whose shape is the
     # mould's) are made by the step that gives the part its shape
     shaping = next((o.seq for o in routing.operations if o.feature_ids), None)
@@ -243,8 +245,42 @@ def draft_family_plan(part: PartInput, geo: PartGeometry, routing: Routing, fami
         if any(abs(x - t_panel) <= 0.02 for x in named):
             chars = [_without(c, ROUND_VALUE) if c.measure and c.measure.what == "overall"
                      and abs(c.nominal - t_panel) <= 0.02 else c for c in chars]
-    plan = plan.model_copy(update={"characteristics": chars + extra, "kind": "first_article"})
+    notes = list(plan.notes)
+    if routing.print_spec is not None and routing.print_spec.structural:
+        from mfgr.families.printing import printing
+
+        n = max(1, printing(shop).sample_every)
+        notes.append(f"Lot sampling (structural print): the first part of every lot is tested, then 1 part in every "
+                     f"{n}; a failed test holds the lot")
+    plan = plan.model_copy(update={"characteristics": chars + extra, "kind": "first_article", "notes": notes})
     return _renumber(plan, routing)
+
+
+def _print_rows(part: PartInput, routing: Routing, insp: int | None, shop: ShopConfig | None) -> list[Characteristic]:
+    """A printed part's own checks: layer quality, the recorded mass when none is declared,
+    and for a structural part the first-article test with its lot sampling."""
+    from mfgr.families.printing import printing, proof_op
+
+    sp = routing.print_spec
+    assert sp is not None
+    rows = [_row("X", "Layers fused: no layer separation, gaps between walls or under-extrusion", gauge="visual 10x",
+                 seq=insp)]
+    if not part.mass_kg:
+        rows.append(_row("X", "Mass: record per part (no declared mass)", unit="kg", gauge="scale", seq=insp,
+                         what="mass", quantity="size"))
+    if sp.structural:
+        op = next((o for o in routing.operations if o.description.startswith("First-article")), None)
+        seq = op.seq if op is not None else insp
+        n = max(1, printing(shop).sample_every)
+        text = proof_op(routing) or ""
+        m = re.search(r"(\d+(?:\.\d+)?) N along (\S+)", text)
+        if m:
+            desc = f"Proof load {m.group(1)} N along {m.group(2)}, 60 s: no cracks, no layer separation"
+        else:
+            desc = "Coupon across the layers (Z): break load recorded"
+        c = _row("X", desc, gauge="load frame" if m else "tensile tester", seq=seq, critical=True)
+        rows.append(c.model_copy(update={"sampling": SamplingRule(kind="every_n", n=n)}))
+    return rows
 
 
 # ---------------------------------------------------------------- bought items

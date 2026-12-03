@@ -5,7 +5,10 @@ barcode of the part number and revision, blanks for job number and due date),
 the operation list with setup, run per part and lot hours, and sign-off
 columns (operator, date, qty good, qty scrap). Then the in-process checks
 grouped by operation: characteristic number as ballooned on the drawing,
-requirement in mm or inches, gauge, sampling and a result box.
+requirement in mm or inches, gauge, sampling and a result box. A printed part
+adds a print record: the print settings with their sources, and sign-off
+blanks per print (printer ID, spool / lot, plate position, actual print time,
+mass).
 
 A draft that is not approved prints with a red NOT APPROVED watermark on every
 page and the reason in the header: a traveler is only for the floor once a
@@ -46,6 +49,38 @@ def traveler_rows(d: Draft, shop: ShopConfig | None = None) -> list[list[str]]:
                      f"{op.setup_min:.1f}", f"{max(op.run_min_per_part, op.machine_min_per_part):.2f}",
                      "-" if lh is None else f"{lh:.2f}", checks, "", "", "", ""])
     return rows
+
+
+#: what the operator records for every print of a printed part
+PRINT_SIGNOFF = ("Printer ID", "Spool / lot", "Plate position", "Actual print time (min)", "Mass (g)", "By / date")
+
+
+def print_record_rows(d: Draft) -> list[list[str]]:
+    """The print settings of a printed part as (setting, value, source) rows; empty for
+    any other part (testable without a PDF)."""
+    from mfgr.families.printing import setting_pairs
+
+    sp = d.routing.print_spec
+    if sp is None:
+        return []
+    key = {"Printer": "printer", "Process": "process", "Material": "material", "Nozzle": "nozzle_mm",
+           "Layer height": "layer_mm", "Walls": "walls", "Top / bottom layers": "top_layers", "Infill": "infill_pct",
+           "Build orientation": "orientation", "Supports": "supports", "Post-processing": "post"}
+    rows = [[k, v, sp.sources.get(key.get(k, ""), "")] for k, v in setting_pairs(sp)]
+    if sp.structural:
+        from mfgr.families.printing import load_name
+
+        load = (f"{sp.load_n:g} N " if sp.load_n else "") + (f"along {load_name(sp.load_direction)}"
+                                                           if sp.load_direction is not None else "direction not stated")
+        rows.append(["Structural", load, sp.sources.get("structural", "")])
+    if sp.slicer_min:
+        rows.append(["Slicer time per part", f"{sp.slicer_min:.0f} min", sp.sources.get("slicer_min", "")])
+    return rows
+
+
+def sampling_text(kind: str, n: int | None) -> str:
+    return {"all": "100%", "first_last": "first + last"}.get(kind) or (
+        f"first + 1 in {n}" if kind == "every_n" and n else kind)
 
 
 def control_text(d: Draft, printed: PrintInfo | None = None, content_sha256: str | None = None) -> dict:
@@ -155,7 +190,7 @@ def write_traveler(d: Draft, path: str | Path, shop: ShopConfig | None = None, u
                 req = U.requirement(c, units).text()
             except U.UnitsError:
                 req = U.requirement(c, "mm").text() + " (mm: zone too small for inch rounding)"
-            samp = {"all": "100%", "first_last": "first + last"}.get(c.sampling.kind, c.sampling.kind)
+            samp = sampling_text(c.sampling.kind, c.sampling.n)
             if c.critical:
                 style.append(("BACKGROUND", (0, len(chk)), (-1, len(chk)), colors.Color(1, 0.95, 0.8)))
             chk.append(["-" if seq is None else str(seq), nums[c.id], Paragraph(c.description, small), req,
@@ -165,5 +200,20 @@ def write_traveler(d: Draft, path: str | Path, shop: ShopConfig | None = None, u
                                                   26 * mm, 20 * mm])
         ct.setStyle(TableStyle(style))
         story += [Spacer(1, 5 * mm), Paragraph("<b>Checks by operation</b>", styles["Heading4"]), ct]
+    prec = print_record_rows(d)
+    if prec:
+        st = Table([["Setting", "Value", "Source"]] + [[a, Paragraph(b, small), c] for a, b, c in prec],
+                   colWidths=[40 * mm, 110 * mm, 70 * mm])
+        st.setStyle(TableStyle([("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 7.5),
+                                ("FONT", (0, 1), (-1, -1), "Helvetica", 7.5),
+                                ("BACKGROUND", (0, 0), (-1, 0), colors.Color(0.88, 0.88, 0.88)),
+                                ("GRID", (0, 0), (-1, -1), 0.3, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        so = Table([list(PRINT_SIGNOFF)] + [[""] * len(PRINT_SIGNOFF) for _ in range(6)],
+                   colWidths=[34 * mm, 40 * mm, 30 * mm, 40 * mm, 26 * mm, 50 * mm], rowHeights=[None] + [7 * mm] * 6)
+        so.setStyle(TableStyle([("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 7.5),
+                                ("BACKGROUND", (0, 0), (-1, 0), colors.Color(0.88, 0.88, 0.88)),
+                                ("GRID", (0, 0), (-1, -1), 0.3, colors.grey)]))
+        story += [Spacer(1, 5 * mm), Paragraph("<b>Print record</b>", styles["Heading4"]), st, Spacer(1, 3 * mm),
+                  Paragraph("Record every print (one row per print or plate):", small), so]
     doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
     return p

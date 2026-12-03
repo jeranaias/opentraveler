@@ -4,6 +4,7 @@
     traveler.write_traveler                       shop-floor traveler PDF
     qif.write_qif                                 QIF 3 characteristics XML
     quote.write_quote_csv                         cost per part at several quantities
+    printfiles.write_print_files                  printed parts: STL, 3MF per build plate, plates.json
 
 All exports read only the contract types (``Draft``, ``ShopConfig``). Values in
 inches are converted from the model's millimetres with the inward-rounding rule
@@ -20,9 +21,11 @@ from mfgr.model import Draft, ShopConfig
 
 from ._common import PrintInfo
 
-__all__ = ["KINDS", "PrintInfo", "export_all", "file_sha256", "main"]
+__all__ = ["EXTRA_KINDS", "KINDS", "PrintInfo", "export_all", "file_sha256", "main"]
 
 KINDS = ("fai_xlsx", "fai_csv", "traveler", "qif", "quote")
+#: on request only (they read the model): a printed part's print files, zipped
+EXTRA_KINDS = ("print",)
 
 
 def export_all(d: Draft, out_dir: str | Path, shop: ShopConfig | None = None, units: str = "mm",
@@ -47,6 +50,18 @@ def export_all(d: Draft, out_dir: str | Path, shop: ShopConfig | None = None, un
         res["qif"] = [qif.write_qif(d, out / f"{base}.qif")]
     if "quote" in kinds and shop is not None:
         res["quote"] = [quote.write_quote_csv(d, shop, out / f"{base}_quote.csv")]
+    if "print" in kinds and d.routing.print_spec is not None:
+        import zipfile
+
+        from .printfiles import write_print_files
+
+        files = write_print_files([d], out / f"{base}_print", shop)
+        zp = out / f"{base}_print.zip"
+        with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
+            for paths in files.values():
+                for f in paths:
+                    z.write(f, f.name)
+        res["print"] = [zp]
     return res
 
 

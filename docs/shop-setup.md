@@ -106,7 +106,39 @@ Below that, ops stay flagged with "only N history rows at this work center".
 - **Carbon:** export the job operations of completed jobs with their recorded setup and production time, per operation. Name the columns as above, and use the item's readable id as `part_number`. Check the report on your own instance: column names differ between Carbon versions, and this project does not copy Carbon code.
 - **Other ERPs:** use the labor-ticket or job-cost-by-operation report. Sum the setup tickets and divide the run tickets by the good quantity.
 
-## 5. Keep it current
+## 5. Printing (optional): `printing` in the shop config
+
+Printed parts (`process_family: printed`, or a print material such as PETG, ASA or PA12-CF)
+are drafted to a full print spec. It covers printer, process (FDM, SLS or MJF), material and
+grade, nozzle, layer height, walls, top and bottom layers, infill, build orientation, supports
+and post-processing. Each field comes from the part's own `print` block first, then from the
+shop's default for the material, then from a built-in starting point (which the approver
+confirms once). The build orientation, when not stated, is drafted lying flat. A question is
+asked only when something structural is missing.
+
+```json
+"printing": {
+  "printers": [{"id": "FDM-01", "process": "FDM", "plate_mm": [250, 250], "max_height_mm": 250, "nozzle_mm": 0.4}],
+  "defaults": [{"material": "PETG", "density_g_cm3": 1.27,
+                "spec": {"process": "FDM", "nozzle_mm": 0.4, "layer_mm": 0.2, "walls": 3, "top_layers": 4,
+                         "bottom_layers": 4, "infill_pct": 25, "infill_pattern": "gyroid", "supports": "build plate only"}}],
+  "plate_spacing_mm": 5, "proof_factor": 1.5, "sample_every": 25
+}
+```
+
+Structural prints come from `structural: true`, a carbon-fibre filled nylon, or a declared load.
+They need a stated load direction, which is checked against the build orientation: a load
+across the layers (Z-tension) is raised. They also get a first-article proof-load test at
+`proof_factor` × the design load, then 1 part in every `sample_every`. Without a design load
+they get a coupon test instead.
+
+Slicer times: put a "print time per part" file at `MFGR_PRINT_TIMES` (or
+`$MFGR_DATA_DIR/print_times.csv` / `.json`). Columns are `part_number`, an optional
+`revision`, `print_time` (`1h 32m`, `01:32:10` or minutes) and an optional `parts` (copies
+covered by the time). The print step then uses that time instead of the per-mass estimate. See
+`examples/printed/` for a worked example.
+
+## 6. Keep it current
 
 - Re-export the actuals monthly and re-run the import. It appends; de-duplicate by keeping one export per period.
 - When a machine changes (new spindle, new fixture system), change its row. Its old history still calibrates the ratio until there are enough new rows.

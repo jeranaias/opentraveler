@@ -1,4 +1,4 @@
-# Exports: FAI forms, traveler, QIF, quote
+# Exports: FAI forms, traveler, QIF, quote, print files
 
 All exports read an existing draft. They compute nothing new: every number on them comes from the draft and the shop config. Add `?units=in` for inches (limits converted and rounded inward; see [units-imperial.md](units-imperial.md)).
 
@@ -8,6 +8,7 @@ All exports read an existing draft. They compute nothing new: every number on th
 | Shop-floor traveler | `GET /drafts/{id}/exports/traveler` | `<PN>_rev<R>_traveler.pdf` | reportlab (BSD) |
 | QIF 3 characteristics | `GET /drafts/{id}/exports/qif` | `<PN>_rev<R>.qif` | stdlib |
 | Quote sheet | `GET /drafts/{id}/exports/quote` | `<PN>_rev<R>_quote.csv` | stdlib |
+| Print files (printed parts) | `GET /drafts/{id}/exports/print` | `<PN>_rev<R>_print.zip` (STL, `plate_NN.3mf`, `plates.json`) | stdlib (+ build123d to mesh) |
 
 From the command line, on a `draft.json` that the pipeline wrote:
 
@@ -55,6 +56,20 @@ The traveler has a header, an operation table and a checks table:
 - **Header:** part, revision, material, finish, stock, lot quantity, a Code 128 barcode of `PN|REV`, and blanks for the job number and due date.
 - **Operation table:** op, work center, description (outside ops say "PO required"), setup, run per part, lot hours = (setup + qty × max(run, machine)) / 60, and the balloon numbers checked at the op. Sign-off columns for operator, date, qty good and qty scrap.
 - **Checks by operation:** requirement, gauge, sampling (KEY rows highlighted) and result boxes.
+- **Print record (printed parts):** every print setting with where it came from (the part, the shop default, a built-in starting point, or drafted), then one sign-off row per print: printer ID, spool / lot, plate position, actual print time and mass.
+
+## Print files
+
+For printed parts only (`routing.print_spec` is set):
+- **STL**, one per part, turned so that its build-orientation axis points up, resting on the plate and centred.
+- **Plates**: parts that share the plate-level settings go on the same plate. Those settings are process, material and grade, nozzle, layer height and printer. Each part's lot quantity is placed as copies with a simple 2D shelf nest of the oriented footprints. The plate size comes from the shop's `printing.printers` (default 250 × 250 mm) and the gap from `printing.plate_spacing_mm`. A part bigger than the plate is listed in `plates.json`, never squeezed onto it.
+- **3MF**, one per plate, written to the open 3MF Core Specification with the standard library. Each part is one object, with its settings as namespaced object metadata (`ot:layer_mm`, `ot:walls`, `ot:infill_pct` ...). Each copy is a build item at its nested position. A slicer that ignores the metadata still loads the geometry and the layout.
+
+Several parts at once:
+
+```sh
+python -m mfgr.exports.printfiles out/drafts/<a>/draft.json out/drafts/<b>/draft.json --out plates/ --shop shop.json
+```
 
 ## QIF 3
 
