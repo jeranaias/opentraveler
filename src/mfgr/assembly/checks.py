@@ -8,7 +8,10 @@ check fails.
 * ASM-04 fixtures the ops name exist as fixture items; bond ops have one or are free-hand;
 * ASM-05 the mass and CG roll-up matches the declared value within tolerance;
 * ASM-06 every inspection point has a method and a limit;
-* ASM-07 every op has a work centre.
+* ASM-07 every op has a work centre;
+* ASM-08 every part is supported when it goes in: it touches something already installed or
+  an active fixture, held against gravity in the op's orientation, and the work rests on a
+  fixture or build surface after every op (mfgr.assembly.support).
 """
 
 from __future__ import annotations
@@ -175,8 +178,10 @@ def check_work_centres(d: AssemblyDraft, shop: ShopConfig | None) -> CheckResult
 
 
 def run_checks(d: AssemblyDraft, shop: ShopConfig | None) -> list[CheckResult]:
+    from .support import check_support
+
     return [check_consumed_once(d), check_quantities(d), check_subassembly_order(d), check_fixtures(d),
-            check_mass_cg(d), check_inspection(d), check_work_centres(d, shop)]
+            check_mass_cg(d), check_inspection(d), check_work_centres(d, shop), check_support(d)]
 
 
 def blocking(d: AssemblyDraft) -> list[CheckResult]:

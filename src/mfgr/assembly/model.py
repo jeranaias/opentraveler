@@ -54,6 +54,10 @@ class AsmItem(BaseModel):
     cure_min: float | None = None  # adhesives and sealants: cure / dwell time
     torque_nm: float | None = None  # fasteners: the installation torque
     fixture_for: list[str] = Field(default_factory=list)  # fixtures: the assemblies built on it
+    #: fixtures and build surfaces: where it stands, fixture frame -> product frame (4x4 row-major, mm),
+    #: and its size when it has no mesh (a block centred in x and y, from z = 0 up)
+    placement: list[float] | None = None
+    box_mm: tuple[float, float, float] | None = None
     tags: list[str] = Field(default_factory=list)  # structure, skin, inner, outer, bonded, mechanical ...
     notes: str | None = None
     origin: Literal["ebom", "mbom"] = "ebom"  # mbom: added for the build (a build sub-assembly, a fixture)
@@ -239,6 +243,10 @@ class AsmOp(BaseModel):
     partner: str | None = None
     callouts: list[str] = Field(default_factory=list)  # torque, cure, sealant notes
     approach: dict[str, list[float]] = Field(default_factory=dict)  # line id -> explode offset (mm)
+    #: how the assembly sits for this op (support is judged against gravity in it): upright,
+    #: inverted, x_up, -x_up, y_up, -y_up; None keeps the previous op's
+    orientation: str | None = None
+    held: list[str] = Field(default_factory=list)  # line ids a person confirmed are held (clamp, hand) until fixed
     source: Literal["sequence", "proposed", "engineer"] = "proposed"
     reasons: list[str] = Field(default_factory=list)  # why the drafter chose what it did
 
@@ -279,6 +287,26 @@ class AsmQuestion(BaseModel):
     status: Literal["open", "proposed", "answered"] = "open"
     proposal: Decision | None = None
     answer: Decision | None = None
+
+
+class Contact(BaseModel):
+    """Two bodies that touch (within the tolerance), from the placed meshes. Bodies: an
+    instance id ("L001/L004") or a fixture ("fx:<part number>")."""
+
+    a: str
+    b: str
+    gap_mm: float
+    patch: tuple[tuple[float, float, float], tuple[float, float, float]]  # box of the touching points, product frame
+
+
+class Contacts(BaseModel):
+    """What touches what, for the support check (ASM-08), the proposed order and the step
+    player. Derived from the meshes and placements; ``key`` says which."""
+
+    key: str
+    tol_mm: float
+    boxes: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]] = Field(default_factory=dict)
+    pairs: list[Contact] = Field(default_factory=list)
 
 
 class CheckResult(BaseModel):
@@ -341,6 +369,7 @@ class AssemblyDraft(BaseModel):
     serials: list[SerialUnit] = Field(default_factory=list)
     created_at: str = ""
     notes: list[str] = Field(default_factory=list)
+    contacts: Contacts | None = None  # derived from the meshes: see mfgr.assembly.support
 
     def op(self, seq: int) -> AsmOp | None:
         return next((o for o in self.operations if o.seq == seq), None)

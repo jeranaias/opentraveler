@@ -79,3 +79,20 @@ test("history detail drops empty fields and the repeated who and when", () => {
   assert.equal(historyDetail(null), "");
   assert.equal(historyDetail("x"), "x");
 });
+
+test("the step view carries what holds each part, the active fixtures and the orientation", () => {
+  const v = S.sequenced, sc = S.sequenced_scene;
+  const ops = [...v.operations].sort((a, b) => a.seq - b.seq);
+  const lay = stepView(v, sc, ops[0].seq);
+  assert.deepEqual(lay.fixtures, ["EX-JIG-800"]);
+  assert.equal(lay.orientation, "upright");
+  assert.equal(lay.rotation.length, 9);
+  assert.ok(Object.values(lay.supportedBy).some((by) => by.includes("Chassis bonding jig")));
+  assert.deepEqual(lay.unsupported, {});
+  // an op that lists no fixture keeps the one before it (the work did not move)
+  const screw = ops.find((o) => o.title.startsWith("Screw the deck"))!;
+  assert.deepEqual(screw.fixtures, []);
+  assert.deepEqual(stepView(v, sc, screw.seq).fixtures, ["EX-JIG-800"]);
+  // the finished cart rests on the floor
+  assert.deepEqual(stepView(v, sc, ops[ops.length - 1].seq).restsOn, ["Shop floor"]);
+});

@@ -1,0 +1,554 @@
+"""Physical support: a part may only be added where something already holds it.
+
+ASM-08: every body an op adds (a part, or a built sub-assembly as one body) must touch,
+within the contact tolerance, a body already installed in the same assembly, or a fixture
+or build surface active at that op, and the touch must hold it against gravity in the op's
+orientation (a part that only touches something above it would fall). After every op the
+work must rest on an active fixture or build surface. A person can confirm a part is held
+(clamp, tape, hand) until it is fixed.
+
+Contacts come from the placed meshes: surface samples of every body, compared with a k-d
+tree, then the exact distance from each nearby sample to the other body's faces. Two bodies
+touch when some point of one is within the tolerance of the other's surface (or inside
+it: a tab in a slot). The check is about what holds what, not about fit. Fixtures with a placement take part like parts (their mesh, or a
+block of ``box_mm``); a fixture without a placement is taken to hold every part of the ops
+that list it.
+
+Orientation: the product frame has +Z up when the assembly is upright. An op may set
+``orientation``: upright, inverted (rolled 180 degrees about X), or ``<axis>_up`` naming the
+product axis that points up (x_up, -x_up, y_up, -y_up, z_up, -z_up). An op without one keeps
+the previous op's (per assembly). Gravity is world -Z.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from . import scene as scene_mod
+from .model import AssemblyDraft, Bom, CheckResult, Contact, Contacts
+
+#: contact tolerance (mm) on top of the sample spacing
+TOL_MM = 1.5
+#: most surface samples per body
+MAX_SAMPLES = 20000
+
+ORIENTATIONS: dict[str, np.ndarray] = {}
+
+
+def _rx(deg: float) -> np.ndarray:
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]], dtype=float)
+
+
+def _ry(deg: float) -> np.ndarray:
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]], dtype=float)
+
+
+ORIENTATIONS.update({
+    "upright": np.eye(3), "z_up": np.eye(3), "inverted": _rx(180), "-z_up": _rx(180),
+    "x_up": _ry(-90), "-x_up": _ry(90), "y_up": _rx(90), "-y_up": _rx(-90),
+})
+ORIENTATION_LABEL = {"upright": "Upright", "z_up": "Upright", "inverted": "Inverted", "-z_up": "Inverted",
+                     "x_up": "On end (+X up)", "-x_up": "On end (-X up)", "y_up": "On its side (+Y up)",
+                     "-y_up": "On its side (-Y up)"}
+
+
+def orientation_matrix(name: str | None) -> np.ndarray:
+    """Product frame -> shop frame rotation for an orientation name (ValueError if unknown)."""
+    key = (name or "upright").strip().lower().replace(" ", "_")
+    if key not in ORIENTATIONS:
+        raise ValueError(f"orientation {name!r} is not one of {', '.join(sorted(ORIENTATIONS))}")
+    return ORIENTATIONS[key]
+
+
+def normal_orientation(name: str | None) -> str | None:
+    if name is None or not str(name).strip():
+        return None
+    key = str(name).strip().lower().replace(" ", "_")
+    orientation_matrix(key)
+    return {"z_up": "upright", "-z_up": "inverted"}.get(key, key)
+
+
+# ---------------------------------------------------------------- bodies and contacts
+
+def fixture_key(pn: str) -> str:
+    return f"fx:{pn}"
+
+
+def contacts_key(d: AssemblyDraft) -> str:
+    """Changes when a placement, a mesh or a fixture placement changes."""
+    bom = d.mbom
+    body = {"i": [(i.id, i.item, [round(x, 4) for x in i.matrix], bom.items[i.item].mesh)
+                  for i in scene_mod.instances(bom)],
+            "f": [(pn, it.placement, it.box_mm, it.mesh) for pn, it in sorted(bom.items.items())
+                  if it.kind == "fixture"],
+            "t": TOL_MM}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def _box_mesh(size: tuple[float, float, float]):
+    from . import mesh as mesh_mod
+
+    return mesh_mod.box(size[0], size[1], size[2], center=(0.0, 0.0, size[2] / 2))
+
+
+def _samples(v: np.ndarray, f: np.ndarray, spacing: float, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Vertices plus area-weighted surface samples about ``spacing`` apart, and for each the
+    index of a face it lies on (for the exact distance)."""
+    if len(f) == 0:
+        return v, np.full(len(v), -1)
+    vt = np.full(len(v), -1)
+    for k in range(3):
+        vt[f[:, k]] = np.arange(len(f))
+    a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+    area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    total = float(area.sum())
+    if total <= 0:
+        return v, vt
+    s = max(spacing, math.sqrt(total / MAX_SAMPLES))
+    n = np.floor(area / (s * s)).astype(int)
+    frac = area / (s * s) - n
+    rng = np.random.default_rng(seed)
+    n += (rng.random(len(n)) < frac).astype(int)
+    idx = np.repeat(np.arange(len(f)), n)
+    if len(idx) == 0:
+        return v, vt
+    r1, r2 = rng.random(len(idx)), rng.random(len(idx))
+    flip = r1 + r2 > 1
+    r1[flip], r2[flip] = 1 - r1[flip], 1 - r2[flip]
+    pts = a[idx] + r1[:, None] * (b[idx] - a[idx]) + r2[:, None] * (c[idx] - a[idx])
+    return np.vstack([v, pts]), np.concatenate([vt, idx])
+
+
+def point_triangle_distance(p: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
+    """Distance from each point to its triangle (all arrays (n, 3)); Ericson's closest point."""
+    ab, ac, ap = b - a, c - a, p - a
+    d1, d2 = np.einsum("ij,ij->i", ab, ap), np.einsum("ij,ij->i", ac, ap)
+    bp = p - b
+    d3, d4 = np.einsum("ij,ij->i", ab, bp), np.einsum("ij,ij->i", ac, bp)
+    cp = p - c
+    d5, d6 = np.einsum("ij,ij->i", ab, cp), np.einsum("ij,ij->i", ac, cp)
+    va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+    q = np.empty_like(p)
+    done = np.zeros(len(p), dtype=bool)
+
+    def put(mask, val):
+        m = mask & ~done
+        q[m] = val[m]
+        done[m] = True
+
+    put((d1 <= 0) & (d2 <= 0), a)
+    put((d3 >= 0) & (d4 <= d3), b)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        v = d1 / (d1 - d3)
+        put((vc <= 0) & (d1 >= 0) & (d3 <= 0), a + v[:, None] * ab)
+        put((d6 >= 0) & (d5 <= d6), c)
+        w = d2 / (d2 - d6)
+        put((vb <= 0) & (d2 >= 0) & (d6 <= 0), a + w[:, None] * ac)
+        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        put((va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0), b + w[:, None] * (c - b))
+        den = va + vb + vc
+        v, w = vb / den, vc / den
+        rest = a + v[:, None] * ab + w[:, None] * ac
+    put(np.ones(len(p), dtype=bool), rest)
+    return np.linalg.norm(p - q, axis=1)
+
+
+def _near(pa: np.ndarray, vb: np.ndarray, fb: np.ndarray, sb: np.ndarray, tb: np.ndarray, reach: float,
+          tol: float) -> tuple[np.ndarray, np.ndarray]:
+    """Points of pa within tol of body b's surface (exact, against the faces of the nearest
+    samples of b), and their distances."""
+    from scipy.spatial import cKDTree
+
+    k = min(6, len(sb))
+    dist, j = cKDTree(sb).query(pa, k=k, distance_upper_bound=reach)
+    if k == 1:
+        dist, j = dist[:, None], j[:, None]
+    cand = np.isfinite(dist[:, 0])
+    if not cand.any():
+        return pa[:0], dist[:0, 0]
+    best = np.full(len(pa), np.inf)
+    for col in range(k):
+        ok = cand & np.isfinite(dist[:, col])
+        if not ok.any():
+            continue
+        fi = tb[j[ok, col]]
+        has = fi >= 0
+        idx = np.nonzero(ok)[0]
+        dd = np.full(len(idx), np.inf)
+        if has.any():
+            tri = fb[fi[has]]
+            dd[has] = point_triangle_distance(pa[idx[has]], vb[tri[:, 0]], vb[tri[:, 1]], vb[tri[:, 2]])
+        dd[~has] = dist[ok, col][~has]
+        best[idx] = np.minimum(best[idx], dd)
+    hit = best <= tol
+    return pa[hit], best[hit]
+
+
+def compute_contacts(d: AssemblyDraft, meshes: dict, tol_mm: float = TOL_MM) -> Contacts:
+    """Contacts between every placed body: instances with a mesh, and fixtures with a placement
+    (mesh or ``box_mm``). ``meshes``: part number -> mfgr.assembly.mesh.Mesh (item frame)."""
+    bom = d.mbom
+    bodies: dict[str, tuple[np.ndarray, np.ndarray]] = {}  # key -> (vertices, faces) product frame
+    for inst in scene_mod.instances(bom):
+        m = meshes.get(inst.item)
+        if m is None or len(m.v) == 0:
+            continue
+        t = m.transformed(inst.matrix)
+        bodies[inst.id] = (t.v, t.f)
+    for pn, it in bom.items.items():
+        if it.kind != "fixture" or it.placement is None:
+            continue
+        m = meshes.get(pn) if it.mesh else None
+        if m is None and it.box_mm:
+            m = _box_mesh(it.box_mm)
+        if m is None or len(m.v) == 0:
+            continue
+        t = m.transformed(it.placement)
+        bodies[fixture_key(pn)] = (t.v, t.f)
+    out = Contacts(key=contacts_key(d), tol_mm=tol_mm)
+    if not bodies:
+        return out
+    lo_all = np.min([v.min(axis=0) for v, _ in bodies.values()], axis=0)
+    hi_all = np.max([v.max(axis=0) for v, _ in bodies.values()], axis=0)
+    spacing = float(np.clip(np.max(hi_all - lo_all) / 300.0, 2.0, 20.0))
+    keys = sorted(bodies)
+    pts, tris, boxes = {}, {}, {}
+    for i, k in enumerate(keys):
+        v, f = bodies[k]
+        pts[k], tris[k] = _samples(v, f, spacing, seed=i + 1)
+        boxes[k] = (v.min(axis=0), v.max(axis=0))
+        out.boxes[k] = (tuple(float(x) for x in boxes[k][0]), tuple(float(x) for x in boxes[k][1]))
+    for i, a in enumerate(keys):
+        alo, ahi = boxes[a]
+        for b in keys[i + 1:]:
+            if a.startswith("fx:") and b.startswith("fx:"):
+                continue
+            blo, bhi = boxes[b]
+            if np.any(alo > bhi + tol_mm) or np.any(blo > ahi + tol_mm):
+                continue
+            near, gaps = [], []
+            for x, y, ylo, yhi in ((a, b, blo, bhi), (b, a, alo, ahi)):
+                inbox = np.all((pts[x] >= ylo - tol_mm) & (pts[x] <= yhi + tol_mm), axis=1)
+                py = np.all((pts[y] >= np.minimum(alo, blo) - spacing * 4) & (pts[y] <= np.maximum(ahi, bhi)
+                                                                                + spacing * 4), axis=1)
+                if not inbox.any() or not py.any():
+                    continue
+                vy, fy = bodies[y]
+                reach = tol_mm + 2.5 * max(spacing, _spacing_of(pts[y], tris[y], vy, fy))
+                p, dd = _near(pts[x][inbox], vy, fy, pts[y][py], tris[y][py], reach, tol_mm)
+                if len(p):
+                    near.append(p)
+                    gaps.append(float(dd.min()))
+            if not near:
+                continue
+            allp = np.vstack(near)
+            out.pairs.append(Contact(a=a, b=b, gap_mm=round(min(gaps), 2),
+                                     patch=(tuple(round(float(x), 2) for x in allp.min(axis=0)),
+                                            tuple(round(float(x), 2) for x in allp.max(axis=0)))))
+    return out
+
+
+def _spacing_of(p: np.ndarray, t: np.ndarray, v: np.ndarray, f: np.ndarray) -> float:
+    """The sample spacing a body was sampled at (its area over its samples)."""
+    if len(f) == 0 or len(p) == 0:
+        return 0.0
+    a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+    area = float(0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1).sum())
+    return math.sqrt(area / max(1, len(p) - len(v)))
+
+
+# ---------------------------------------------------------------- the analysis
+
+def op_owners(d: AssemblyDraft) -> dict[int, str]:
+    """op seq -> the built assembly it works in (its parts' owner; an op with no parts: the
+    assembly of the op before it)."""
+    bom = d.mbom
+    out: dict[int, str] = {}
+    last = bom.root
+    for op in d.ordered_ops():
+        own = None
+        for lid in [c.line for c in op.consumes] + list(op.works_on):
+            ln = bom.line(lid)
+            if ln is not None:
+                own = bom.owner(ln)
+                break
+        out[op.seq] = own or last
+        last = out[op.seq]
+    return out
+
+
+def _label(bom: Bom, key: str) -> str:
+    if key.startswith("fx:"):
+        it = bom.items.get(key[3:])
+        return (it.description or it.part_number) if it else key[3:]
+    ln = bom.line(key)
+    it = bom.items.get(ln.child) if ln else None
+    return (it.description or it.part_number) if it else key
+
+
+@dataclass
+class _Graph:
+    """Contacts lifted from instances to bodies (a consumed line: the instances under it)."""
+
+    inst_of: dict[str, list[str]]  # line id -> instance ids under it
+    adj: dict[str, dict[str, tuple[np.ndarray, np.ndarray]]]  # instance / fixture key -> {other: patch}
+    boxes: dict[str, tuple[np.ndarray, np.ndarray]]
+
+    def body_box(self, key: str) -> tuple[np.ndarray, np.ndarray] | None:
+        ks = [key] if key.startswith("fx:") else self.inst_of.get(key, [])
+        bs = [self.boxes[k] for k in ks if k in self.boxes]
+        if not bs:
+            return None
+        return np.min([b[0] for b in bs], axis=0), np.max([b[1] for b in bs], axis=0)
+
+    def touch(self, a: str, b: str) -> tuple[np.ndarray, np.ndarray] | None:
+        """The patch where body a touches body b, or None."""
+        ia = [a] if a.startswith("fx:") else self.inst_of.get(a, [])
+        ib = set([b] if b.startswith("fx:") else self.inst_of.get(b, []))
+        lo, hi = None, None
+        for x in ia:
+            for y, p in self.adj.get(x, {}).items():
+                if y in ib:
+                    lo = p[0] if lo is None else np.minimum(lo, p[0])
+                    hi = p[1] if hi is None else np.maximum(hi, p[1])
+        return None if lo is None else (lo, hi)
+
+
+def _graph(d: AssemblyDraft) -> _Graph | None:
+    c = d.contacts
+    if c is None or not c.boxes:
+        return None
+    inst_of: dict[str, list[str]] = {}
+    for iid in c.boxes:
+        if iid.startswith("fx:"):
+            continue
+        for lid in iid.split("/"):
+            inst_of.setdefault(lid, []).append(iid)
+    adj: dict[str, dict] = {}
+    for p in c.pairs:
+        patch = (np.asarray(p.patch[0]), np.asarray(p.patch[1]))
+        adj.setdefault(p.a, {})[p.b] = patch
+        adj.setdefault(p.b, {})[p.a] = patch
+    boxes = {k: (np.asarray(v[0]), np.asarray(v[1])) for k, v in c.boxes.items()}
+    return _Graph(inst_of=inst_of, adj=adj, boxes=boxes)
+
+
+def _z(R: np.ndarray, box: tuple[np.ndarray, np.ndarray]) -> tuple[float, float]:
+    """(lowest, highest) height of a product-frame box in the shop frame."""
+    lo, hi = box
+    corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    h = corners @ R[2]
+    return float(h.min()), float(h.max())
+
+
+def holds(R: np.ndarray, patch, body_box, tol: float) -> bool:
+    """A touch holds a body against gravity unless it is only above the body's middle."""
+    plo, _ = _z(R, patch)
+    blo, bhi = _z(R, body_box)
+    return plo <= (blo + bhi) / 2 + tol
+
+
+@dataclass
+class OpSupport:
+    seq: int
+    context: str
+    orientation: str
+    fixtures: list[str]  # active fixtures (listed, or carried from the op before)
+    supported_by: dict[str, list[str]] = field(default_factory=dict)  # line -> supporter labels
+    unsupported: dict[str, str] = field(default_factory=dict)  # line -> plain message
+    resting: bool = True  # the work rests on an active fixture after the op
+    rests_on: list[str] = field(default_factory=list)
+
+
+@dataclass
+class SupportReport:
+    ops: dict[int, OpSupport]
+    findings: list[str]
+    refs: list[str]
+    checked: bool
+
+
+def analyse(d: AssemblyDraft) -> SupportReport:
+    bom = d.mbom
+    g = _graph(d)
+    owners = op_owners(d)
+    tol = d.contacts.tol_mm if d.contacts else TOL_MM
+    ops: dict[int, OpSupport] = {}
+    findings: list[str] = []
+    refs: list[str] = []
+    installed: dict[str, list[str]] = {}
+    active: dict[str, list[str]] = {}
+    orient: dict[str, str] = {}
+    first_install: dict[str, int] = {}
+    for op in d.ordered_ops():
+        for c in op.consumes:
+            first_install.setdefault(c.line, op.seq)
+    ungrounded_from: dict[str, int | None] = {}
+    for op in d.ordered_ops():
+        ctx = owners[op.seq]
+        try:
+            name = normal_orientation(op.orientation) or orient.get(ctx, "upright")
+        except ValueError:
+            name = orient.get(ctx, "upright")
+        orient[ctx] = name
+        R = orientation_matrix(name)
+        if op.fixtures:
+            active[ctx] = list(op.fixtures)
+        act = active.get(ctx, [])
+        res = OpSupport(seq=op.seq, context=ctx, orientation=name, fixtures=list(act))
+        ops[op.seq] = res
+        if g is None:
+            continue
+        placed_fx = [f for f in act if fixture_key(f) in g.boxes]
+        holds_all = [f for f in act if f in bom.items and bom.items[f].placement is None]
+        have = installed.setdefault(ctx, [])
+        new = [c.line for c in op.consumes if g.body_box(c.line) is not None]
+        support_set = [fixture_key(f) for f in placed_fx] + list(have)
+        pending = list(new)
+        changed = True
+        while pending and changed:
+            changed = False
+            for lid in list(pending):
+                bb = g.body_box(lid)
+                by = [x for x in support_set if (p := g.touch(lid, x)) is not None and holds(R, p, bb, tol)]
+                if by or holds_all or lid in op.held:
+                    res.supported_by[lid] = (list(dict.fromkeys(_label(bom, x) for x in by))
+                                             or [_label(bom, f) for f in holds_all]
+                                             or ["held in place (confirmed)"])
+                    support_set.append(lid)
+                    pending.remove(lid)
+                    changed = True
+        for lid in pending:
+            bb = g.body_box(lid)
+            what = _label(bom, lid)
+            above = [x for x in support_set if g.touch(lid, x) is not None]
+            later = sorted({first_install[x] for x in g_candidates(g, lid, bom, ctx)
+                            if first_install.get(x, 0) > op.seq})
+            if above:
+                msg = (f"Op {op.seq} adds {what} but it only touches {_label(bom, above[0])} from above "
+                       f"({ORIENTATION_LABEL.get(name, name).lower()}): it would fall. Build it in another "
+                       "orientation, hold it in a fixture, or confirm it is held until it is fixed")
+            elif later:
+                msg = (f"Op {op.seq} adds {what} but nothing it touches is installed yet (what holds it goes in at "
+                       f"op {later[0]}): install its mount first or add a fixture")
+            else:
+                msg = (f"Op {op.seq} adds {what} but nothing it touches is installed yet: install its mount first "
+                       "or add a fixture")
+            res.unsupported[lid] = msg
+            findings.append(msg)
+            refs.append(f"op:{op.seq}:{lid}")
+        have += new
+        # the work rests on something
+        if have and not holds_all and not (set(op.held) & set(new)):  # a held part: someone holds the work
+            on = rests_on(g, have, placed_fx, R, tol)
+            res.rests_on = [_label(bom, fixture_key(f)) for f in on]
+            res.resting = bool(on)
+        if not res.resting:
+            if ungrounded_from.get(ctx) is None:
+                ungrounded_from[ctx] = op.seq
+                desc = bom.items[ctx].description or ctx
+                msg = (f"After op {op.seq} the {desc} rests on nothing ({ORIENTATION_LABEL.get(name, name).lower()}):"
+                       " name the cradle, board or stand it sits on")
+                findings.append(msg)
+                refs.append(f"op:{op.seq}")
+        else:
+            ungrounded_from[ctx] = None
+    return SupportReport(ops=ops, findings=findings, refs=refs, checked=g is not None)
+
+
+def g_candidates(g: _Graph, lid: str, bom: Bom, ctx: str) -> list[str]:
+    """Lines of the same assembly that touch this body (installed or not)."""
+    out = []
+    for ln in bom.direct_lines(ctx):
+        if ln.id != lid and g.body_box(ln.id) is not None and g.touch(lid, ln.id) is not None:
+            out.append(ln.id)
+    return out
+
+
+def rests_on(g: _Graph, have: list[str], fixtures: list[str], R: np.ndarray, tol: float) -> list[str]:
+    """The active fixtures the installed work rests on (some body touches it from below)."""
+    out = []
+    for f in fixtures:
+        fk = fixture_key(f)
+        for lid in have:
+            p = g.touch(lid, fk)
+            if p is not None and holds(R, p, g.body_box(lid), tol):
+                out.append(f)
+                break
+    return out
+
+
+def check_support(d: AssemblyDraft, report: SupportReport | None = None) -> CheckResult:
+    r = report or analyse(d)
+    name = "Every part is supported when it goes in"
+    if not r.checked:
+        return CheckResult(id="ASM-08", name=name, ok=True, severity="info",
+                           findings=["no meshes or placements: support not checked"])
+    return CheckResult(id="ASM-08", name=name, ok=not r.findings, severity="major", findings=r.findings,
+                       refs=r.refs)
+
+
+# ---------------------------------------------------------------- order by support
+
+def order_by_support(bodies: list[str], rank: dict[str, tuple], g: _Graph, base: list[str], R: np.ndarray,
+                     tol: float) -> tuple[list[str], set[str]]:
+    """Build up from the base fixtures through the contact graph: at each step the lowest-rank
+    body that something installed holds. Returns (order, the bodies that had no support)."""
+    left = [b for b in bodies]
+    order: list[str] = []
+    lost: set[str] = set()
+    support = [fixture_key(f) for f in base if fixture_key(f) in g.boxes]
+    while left:
+        ok = []
+        for b in left:
+            bb = g.body_box(b)
+            if bb is None or any((p := g.touch(b, x)) is not None and holds(R, p, bb, tol) for x in support):
+                ok.append(b)
+        if ok:
+            pick = min(ok, key=lambda b: rank[b])
+        else:
+            pick = min(left, key=lambda b: rank[b])
+            lost.add(pick)
+        order.append(pick)
+        support.append(pick)
+        left.remove(pick)
+    return order, lost
+
+
+def approach_vector(g: _Graph, lid: str, supporters: list[str], R: np.ndarray, size: float) -> list[float]:
+    """Where a body comes in from (product frame, mm): away from what holds it, never up from
+    below the floor."""
+    bb = g.body_box(lid)
+    if bb is None:
+        return [0.0, 0.0, round(0.3 * size, 1)]
+    c = (bb[0] + bb[1]) / 2
+    pc = [((p[0] + p[1]) / 2) for x in supporters if (p := g.touch(lid, x)) is not None]
+    w = R @ (c - np.mean(pc, axis=0)) if pc else np.array([0.0, 0.0, 1.0])
+    n = float(np.linalg.norm(w))
+    w = w / n if n > 1e-6 else np.array([0.0, 0.0, 1.0])
+    if w[2] < 0.3:  # come in from above or the side, as a person brings a part to the work
+        w = w + np.array([0.0, 0.0, 0.6 - w[2]])
+        w = w / float(np.linalg.norm(w))
+    v = R.T @ (w * 0.25 * size)
+    return [round(float(x), 1) for x in v]
+
+
+def scene_support(d: AssemblyDraft) -> dict:
+    """Per op, for the step player: the orientation (label and the 3x3 rotation, row-major),
+    the active fixtures, what holds each new part, what fails and what the work rests on."""
+    r = analyse(d)
+    out = {}
+    for seq, o in r.ops.items():
+        out[str(seq)] = {"context": o.context, "orientation": o.orientation,
+                         "orientation_label": ORIENTATION_LABEL.get(o.orientation, o.orientation),
+                         "rotation": [round(float(x), 6) for x in orientation_matrix(o.orientation).ravel()],
+                         "fixtures": o.fixtures, "supported_by": o.supported_by, "unsupported": o.unsupported,
+                         "resting": o.resting, "rests_on": o.rests_on}
+    return {"checked": r.checked, "ops": out}

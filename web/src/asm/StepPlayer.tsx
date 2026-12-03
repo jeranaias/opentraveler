@@ -1,7 +1,9 @@
 // 3D work-instruction player: one step per op. Parts fitted earlier are grey, parts added
-// at the step are coloured and fly in from their explode positions, parts worked on again
-// are amber, fixtures are see-through. The camera frames the sub-assembly the op builds.
-// Item meshes are shared: each GLB is loaded once and instanced per BOM occurrence.
+// at the step are coloured and fly in from the side away from what holds them, parts worked
+// on again are amber. The fixtures and build surfaces active at the step are drawn (jigs
+// see-through), the work is turned to the op's orientation (gravity is down the screen's
+// floor grid) and the camera frames the work area. The card says what holds each new part.
+// Item meshes are shared: each GLB is parsed once in a worker and instanced per occurrence.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
@@ -10,7 +12,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { cssVar, isDark, reducedMotion } from "../components/theme";
 import { parseGlb } from "../three/glbClient";
 import { asmApi } from "./api";
-import { limitLabel, opParts, ownerPieces, stepView } from "./logic";
+import { limitLabel, opParts, stepView } from "./logic";
 import type { AssemblyView, Scene } from "./types";
 
 const NEW = ["#2f6fd6", "#e07b22", "#2e9e66", "#9b51c0", "#d63f59", "#1a9bb3"];
@@ -32,7 +34,10 @@ interface Ctx {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
+  /** turned to the op's orientation (product frame -> shop frame) */
+  work: THREE.Group;
   holder: THREE.Group;
+  floor: THREE.Group;
   geoms: Map<string, THREE.BufferGeometry>;
   edges: Map<string, THREE.BufferGeometry>;
   anims: Set<(t: number) => boolean>;
@@ -91,9 +96,12 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.16;
+    const work = new THREE.Group();
     const holder = new THREE.Group();
-    sc.add(holder);
-    const c: Ctx = { renderer, scene: sc, camera, controls, holder, geoms: new Map(), edges: new Map(), anims: new Set(), needs: true, raf: 0, inset: 0 };
+    const floor = new THREE.Group();
+    work.add(holder);
+    sc.add(work, floor);
+    const c: Ctx = { renderer, scene: sc, camera, controls, work, holder, floor, geoms: new Map(), edges: new Map(), anims: new Set(), needs: true, raf: 0, inset: 0 };
     ctx.current = c;
     controls.addEventListener("change", () => { c.needs = true; });
     const loop = (t: number) => {
@@ -168,6 +176,8 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
   // ---------- step ----------
   const sv = useMemo(() => (op ? stepView(view, scene, op.seq) : null), [view, scene, op]);
   const lastOwner = useRef<string | null>(null);
+  const lastOrient = useRef<string | null>(null);
+  const lastBox = useRef<THREE.Box3 | null>(null);
   useEffect(() => {
     const c = ctx.current;
     if (!c || !sv || !loaded) return;
@@ -213,24 +223,65 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
         c.anims.add((t) => { const k = Math.min(1, Math.max(0, (t - t0 - delay) / FLY_MS)); set(k); return k < 1; });
       }
     }
+    // the fixtures and build surfaces active at the step
+    const shown: { geo: THREE.BufferGeometry; M: THREE.Matrix4 }[] = [];
     for (const f of sv.fixtures) {
-      const geo = c.geoms.get(f);
-      if (!geo) continue;
-      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: FIXTURE, transparent: true, opacity: 0.28, depthWrite: false }));
-      c.holder.add(m);
-    }
-    // frame the sub-assembly the op builds (when it changes, or first time)
-    if (lastOwner.current !== sv.owner) {
-      const first = lastOwner.current == null;
-      lastOwner.current = sv.owner;
-      const box = new THREE.Box3();
-      for (const inst of ownerPieces(view, scene, sv.owner)) {
-        const geo = c.geoms.get(inst.item);
-        if (!geo) continue;
-        if (!geo.boundingBox) geo.computeBoundingBox();
-        box.union(geo.boundingBox!.clone().applyMatrix4(matrix(inst.matrix)));
+      const fx = scene.fixtures[f];
+      let geo = c.geoms.get(f);
+      if (!geo && fx?.box_mm && fx.matrix) {
+        const [x, y, z] = fx.box_mm;
+        geo = new THREE.BoxGeometry(x, y, z).translate(0, 0, z / 2);
       }
-      if (!box.isEmpty()) frame(c, box, !reduce && !first);
+      if (!geo) continue;
+      const M = fx?.matrix ? matrix(fx.matrix) : new THREE.Matrix4();
+      const surface = !!fx?.surface;
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial(surface
+        ? { color: dark ? "#3a4656" : "#b9c3d0", roughness: 0.9, transparent: true, opacity: 0.85 }
+        : { color: FIXTURE, transparent: true, opacity: 0.3, depthWrite: false }));
+      m.matrixAutoUpdate = false;
+      m.matrix.copy(M);
+      c.holder.add(m);
+      shown.push({ geo, M });
+    }
+    for (const inst of scene.instances) {
+      if (!sv.pieces.has(inst.id)) continue;
+      const geo = c.geoms.get(inst.item);
+      if (geo) shown.push({ geo, M: matrix(inst.matrix) });
+    }
+    // the op's orientation: turn the work (animated when it changes, as the shop turns it over)
+    const r = sv.rotation;
+    const R = new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
+    const q1 = new THREE.Quaternion().setFromRotationMatrix(R);
+    const turned = lastOrient.current != null && lastOrient.current !== sv.orientation;
+    if (turned && !reduce) {
+      const q0 = c.work.quaternion.clone(), ts = performance.now();
+      c.anims.add((t) => { const k = Math.min(1, (t - ts) / 800); c.work.quaternion.slerpQuaternions(q0, q1, 1 - Math.pow(1 - k, 3)); return k < 1; });
+    } else c.work.quaternion.copy(q1);
+    lastOrient.current = sv.orientation;
+    // the work area in the shop frame: the floor grid under it, and the camera on it
+    const box = new THREE.Box3();
+    for (const { geo, M } of shown) {
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      box.union(geo.boundingBox!.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(R, M)));
+    }
+    c.floor.clear();
+    if (!box.isEmpty()) {
+      const size = box.getSize(new THREE.Vector3());
+      const span = Math.max(size.x, size.y) * 1.6 || 1000;
+      const grid = new THREE.GridHelper(span, 16, dark ? "#4a5565" : "#b6bfcb", dark ? "#2c343f" : "#dde2e8");
+      grid.rotation.x = Math.PI / 2;
+      const ctr = box.getCenter(new THREE.Vector3());
+      grid.position.set(ctr.x, ctr.y, box.min.z - 0.5);
+      (grid.material as THREE.Material).transparent = true;
+      (grid.material as THREE.Material).opacity = 0.55;
+      c.floor.add(grid);
+      const grown = !lastBox.current || !lastBox.current.clone().expandByScalar(size.length() * 0.08).containsBox(box);
+      if (lastOwner.current !== sv.owner || turned || grown) {
+        const first = lastOwner.current == null;
+        lastOwner.current = sv.owner;
+        lastBox.current = box.clone();
+        frame(c, box, !reduce && !first);
+      }
     }
     c.needs = true;
   }, [sv, loaded, scene, view]);
@@ -275,13 +326,28 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
           </div>
           {op.text && <div className="sp-text">{op.text}</div>}
           {op.callouts.map((c, i) => <div key={i} className="sp-call">{c}</div>)}
-          {op.fixtures.length > 0 && <div className="sp-fx">Fixture: {op.fixtures.map((f) => view.mbom.items[f]?.description || f).join(", ")}</div>}
+          {sv && (sv.orientation !== "upright" || op.kind === "flip") && (
+            <div className="sp-orient" title="How the work sits for this op: support is judged against gravity in it">
+              <svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><path d="M5.5 1v8M2.5 6.5l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              {op.kind === "flip" ? `Turn to: ${sv.orientationLabel}` : sv.orientationLabel}
+            </div>
+          )}
+          {sv && sv.fixtures.length > 0 && <div className="sp-fx">{sv.restsOn.length ? "Rests on" : "Fixture"}: {(sv.restsOn.length ? sv.restsOn : sv.fixtures.map((f) => view.mbom.items[f]?.description || f)).join(", ")}</div>}
           {op.consumes.length > 0 && (
             <ul className="sp-parts">
               {op.consumes.map((c) => {
                 const ln = byLine.get(c.line);
                 const it = ln ? view.mbom.items[ln.child] : undefined;
-                return <li key={c.line}><span className="num find">{ln?.find}</span>{it?.description || ln?.child}<span className="faint num">{c.qty} {ln?.unit}</span></li>;
+                const by = sv?.supportedBy[c.line];
+                const bad = sv?.unsupported[c.line];
+                return (
+                  <li key={c.line}><span className="num find">{ln?.find}</span>
+                    <span className="sp-pn">{it?.description || ln?.child}
+                      {by && <span className="sp-on faint">on {by.join(", ")}</span>}
+                      {bad && <span className="sp-on bad" title={bad}>nothing holds it yet</span>}
+                    </span>
+                    <span className="faint num">{c.qty} {ln?.unit}</span></li>
+                );
               })}
             </ul>
           )}

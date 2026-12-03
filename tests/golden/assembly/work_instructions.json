@@ -146,20 +146,22 @@
      "40 ± 4 N.m"
     ]
    ],
-   "fixtures": [],
+   "fixtures": [
+    "EX-FLOOR-830"
+   ],
    "kind": "bench",
    "partner": "Frame cell",
    "parts": [
     [
-     1,
-     "EX-AXLE-301",
-     1.0,
-     "ea"
-    ],
-    [
      2,
      "EX-WHL-302",
      2.0,
+     "ea"
+    ],
+    [
+     1,
+     "EX-AXLE-301",
+     1.0,
      "ea"
     ],
     [
@@ -185,7 +187,9 @@
   {
    "callouts": [],
    "checks": [],
-   "fixtures": [],
+   "fixtures": [
+    "EX-MAT-820"
+   ],
    "kind": "kit_out",
    "partner": "Kit-out cell",
    "parts": [
@@ -294,16 +298,12 @@
      "4 ± 0.4 N.m"
     ]
    ],
-   "fixtures": [],
+   "fixtures": [
+    "EX-FLOOR-830"
+   ],
    "kind": "bench",
    "partner": "Kit-out cell",
    "parts": [
-    [
-     1,
-     "EX-CHS-200",
-     1.0,
-     "ea"
-    ],
     [
      2,
      "EX-AXL-300",
@@ -313,6 +313,12 @@
     [
      3,
      "EX-AXL-300",
+     1.0,
+     "ea"
+    ],
+    [
+     1,
+     "EX-CHS-200",
      1.0,
      "ea"
     ],

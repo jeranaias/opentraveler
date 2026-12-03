@@ -67,6 +67,7 @@ _ALIASES = {
     "cure_min": ("curemin", "cure", "curetime"),
     "torque_nm": ("torquenm", "torque"),
     "fixture_for": ("fixturefor", "usedfor"),
+    "box_mm": ("boxmm", "fixturebox"),
     "tags": ("tags", "category", "categories"),
     "mesh": ("mesh", "meshfile", "model", "glb", "stl"),
     "placement": ("placement", "matrix", "transform"),
@@ -223,7 +224,18 @@ def from_rows(rows: list[dict[str, Any]]) -> Bom:
             stack.append((lvl, it.part_number))
             continue
         if it.kind == "fixture":
-            continue  # a fixture is an item the ops use, never a consumed line
+            # a fixture is an item the ops use, never a consumed line; its placement (x, y, z or a
+            # 4x4) is where it stands in the product frame, and box_mm its size without a mesh
+            pl = _placement(r, i)
+            upd: dict[str, Any] = {"placement": pl} if pl is not None else {}
+            if r.get("box_mm"):
+                vals = [float(x) for x in re.split(r"[\s;,x]+", str(r["box_mm"]).strip()) if x]
+                if len(vals) != 3:
+                    raise BomError(f"row {i}: box_mm is three sizes, e.g. 1200 600 20")
+                upd["box_mm"] = tuple(vals)
+            if upd:
+                items[it.part_number] = items[it.part_number].model_copy(update=upd)
+            continue
         qty = _num(r.get("qty"), "qty", i)
         find = _num(r.get("find"), "find number", i)
         finds[parent] = int(find) if find is not None else finds.get(parent, 0) + 1
@@ -376,6 +388,7 @@ STEP_KINDS = {
     "cure": "cure", "paint": "paint", "finish": "paint",
     "install": "kit_out", "kit": "kit_out", "kit_out": "kit_out", "wire": "kit_out", "kit-out": "kit_out",
     "test": "test", "function": "test", "inspect": "inspect", "weigh": "inspect",
+    "flip": "flip", "rotate": "flip", "turn": "flip",
 }
 
 

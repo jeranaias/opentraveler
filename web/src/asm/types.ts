@@ -71,6 +71,10 @@ export interface AsmOp {
   partner?: string | null;
   callouts: string[];
   approach: Record<string, number[]>;
+  /** how the work sits for the op (upright, inverted, x_up ...); null keeps the previous op's */
+  orientation?: string | null;
+  /** line ids a person confirmed are held (clamp, hand) until fixed */
+  held?: string[];
   source: string;
   reasons: string[];
 }
@@ -170,11 +174,38 @@ export interface SceneInstance {
   find: number;
 }
 
+export interface SceneFixture {
+  mesh: boolean;
+  label: string;
+  /** where it stands, fixture frame -> product frame (4x4 row-major); null: not placed */
+  matrix?: number[] | null;
+  /** a block this size (centred in x and y, from z = 0 up) when it has no mesh */
+  box_mm?: number[] | null;
+  /** a build surface (floor, bench top, board) rather than a jig */
+  surface?: boolean;
+}
+
+export interface SupportOp {
+  context: string;
+  orientation: string;
+  orientation_label: string;
+  /** product frame -> shop frame rotation, 3 x 3 row-major (gravity is shop -Z) */
+  rotation: number[];
+  /** active fixtures: listed on the op, or carried from the op before */
+  fixtures: string[];
+  supported_by: Record<string, string[]>;
+  unsupported: Record<string, string>;
+  resting: boolean;
+  rests_on: string[];
+}
+
 export interface Scene {
   size_mm: number;
   box: [number[], number[]];
   instances: SceneInstance[];
-  fixtures: Record<string, { mesh: boolean; label: string }>;
+  fixtures: Record<string, SceneFixture>;
+  /** physical support per op (ASM-08): orientation, active fixtures, what holds each new part */
+  support?: { checked: boolean; ops: Record<string, SupportOp> };
   /** part number -> immutable mesh URL under /blobs (servers with the asset store) */
   blobs?: Record<string, string>;
   ops: { seq: number; title: string; kind: string; fixtures: string[]; works_on: string[]; partner?: string | null }[];

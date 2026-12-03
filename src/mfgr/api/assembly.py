@@ -20,6 +20,7 @@ from mfgr.api.auth import APPROVER, REVIEWER, Identity
 from mfgr.assembly import docs as docs_mod
 from mfgr.assembly import mbom as mbom_mod
 from mfgr.assembly import scene as scene_mod
+from mfgr.assembly import support as support_mod
 from mfgr.assembly.bom_io import to_rows
 from mfgr.assembly.draft import kits
 from mfgr.assembly.model import approval_hash
@@ -123,6 +124,7 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                       "partner": o.partner} for o in d.ordered_ops()]
         # item meshes as immutable content-addressed assets (fetched once, cached for good)
         sc["blobs"] = svc.blob_urls(d)
+        sc["support"] = support_mod.scene_support(d)
         return sc
 
     @r.get("/assemblies/{asm_id}/mesh/{pn}")

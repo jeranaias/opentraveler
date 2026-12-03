@@ -103,3 +103,21 @@ def document(args: dict, progress: Progress) -> dict:
     path = build_document(d, args["kind"], args["dest"], args["meshes_dir"], shop, exploded=args.get("exploded", True),
                           watermark=args.get("watermark"), serial=args.get("serial"), progress=progress)
     return {"path": path}
+
+
+def contacts(args: dict, progress: Progress) -> dict:
+    """What touches what (mfgr.assembly.support.compute_contacts), written to ``dest``."""
+    from mfgr.assembly import support
+    from mfgr.assembly.model import AssemblyDraft
+
+    d = AssemblyDraft.model_validate_json(args["draft"])
+    progress("reading the meshes")
+    meshes = load_meshes(d, args["meshes_dir"])
+    progress(f"finding what touches what ({len(meshes)} meshes)")
+    c = support.compute_contacts(d, meshes)
+    dest = Path(args["dest"])
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(".tmp")
+    tmp.write_text(c.model_dump_json(), encoding="utf-8")
+    tmp.replace(dest)
+    return {"path": str(dest), "pairs": len(c.pairs)}

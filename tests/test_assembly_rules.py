@@ -323,7 +323,7 @@ def test_scene_places_every_occurrence():
     axles = [i for i in inst if i.item == "EX-AXLE-301"]
     assert len(axles) == 2
     xs = sorted(round(i.matrix[3]) for i in axles)
-    assert xs == [-380, 380]
+    assert xs == [-450, 450]
 
 
 def test_glb_round_trip_welds_vertices(tmp_path):

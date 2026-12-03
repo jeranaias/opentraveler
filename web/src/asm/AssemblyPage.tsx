@@ -295,7 +295,25 @@ function QuestionCard({ q, v, act }: { q: AsmQuestion; v: AssemblyView; act: (f:
       <input className="reason-in" placeholder="Fixture part number" value={val} onChange={(e) => setVal(e.target.value)} list={`fx-${q.id}`} />
       <datalist id={`fx-${q.id}`}>{q.options.map((o) => <option key={o} value={o} />)}</datalist>
       <button className="btn primary small" disabled={!val.trim()} onClick={() => void send({ fixture: val.trim() })}>Add fixture</button>
-      <button className="btn small" onClick={() => void send({ freehand: true })}>Free-hand</button>
+      {q.code === "no_fixture" && <button className="btn small" onClick={() => void send({ freehand: true })}>Free-hand</button>}
+    </>;
+  } else if (q.answer_kind === "support") {
+    // a part nothing holds when it goes in: a fixture that holds it, a later op, or held by hand
+    const at = Number(q.ref.split(":")[1]);
+    control = <>
+      <select className="select" value={val} onChange={(e) => setVal(e.target.value)}>
+        <option value="">Fit it at a later opâ€¦</option>
+        {ops.filter((o) => o.seq > at).map((o) => <option key={o.seq} value={o.seq}>Op {o.seq} Â· {o.title}</option>)}
+      </select>
+      <button className="btn primary small" disabled={!val} onClick={() => void send({ op: Number(val) })}>Move it</button>
+      {q.options.length > 0 && (
+        <select className="select" value={extra.fx ?? ""} onChange={(e) => setExtra({ ...extra, fx: e.target.value })}>
+          <option value="">or a fixture that holds itâ€¦</option>
+          {q.options.map((o) => <option key={o} value={o}>{v.mbom.items[o]?.description || o}</option>)}
+        </select>
+      )}
+      {extra.fx && <button className="btn small" onClick={() => void send({ fixture: extra.fx })}>Add fixture</button>}
+      <button className="btn small" disabled={!reason.trim()} title="Someone or a clamp holds it until it is fixed (needs a reason)" onClick={() => void send({ held: true })}>Held until fixed</button>
     </>;
   } else if (q.answer_kind === "cure_min") {
     control = <>

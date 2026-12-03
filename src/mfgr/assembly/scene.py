@@ -117,5 +117,7 @@ def scene(d: AssemblyDraft, bounds: Bounds) -> dict:
                       "label": it.description or it.part_number, "find": inst.line.find})
     return {"size_mm": size, "box": None if pb is None else [pb[0].tolist(), pb[1].tolist()],
             "instances": insts,
-            "fixtures": {pn: {"mesh": bool(it.mesh), "label": it.description or pn}
+            "fixtures": {pn: {"mesh": bool(it.mesh), "label": it.description or pn, "matrix": it.placement,
+                              "box_mm": list(it.box_mm) if it.box_mm else None,
+                              "surface": "surface" in [t.lower() for t in it.tags]}
                          for pn, it in d.mbom.items.items() if it.kind == "fixture"}}

@@ -56,27 +56,34 @@ ROWS: list[tuple[int, str, str, float, str, str, dict]] = [
     (2, "EX-TIE-904", "Cable tie", 6, "ea", "consumable", {"consumable_basis": "each", "unit_cost": 0.05}),
     (1, "EX-SCR-902", "Screw M5 x 12", 8, "ea", "buy", {}),
     (1, "EX-JIG-800", "Chassis bonding jig", 1, "ea", "fixture", {"fixture_for": "EX-CHS-200"}),
+    (1, "EX-FLOOR-830", "Shop floor", 1, "ea", "fixture", {"fixture_for": "EX-AXL-300", "tags": "surface",
+                                                          "box_mm": "1600 1000 20"}),
+    (1, "EX-MAT-820", "Kit-out bench mat", 1, "ea", "fixture", {"fixture_for": "EX-CTL-500", "tags": "surface",
+                                                               "box_mm": "400 300 10"}),
 ]
 
 #: placements (translation, mm) per (parent, child, occurrence)
 PLACE: dict[tuple[str, str, int], tuple[float, float, float]] = {
     (ROOT, "EX-CHS-200", 0): (0, 0, 0),
-    (ROOT, "EX-AXL-300", 0): (-380, 0, 100),
-    (ROOT, "EX-AXL-300", 1): (380, 0, 100),
+    (ROOT, "EX-AXL-300", 0): (-450, 0, 118),
+    (ROOT, "EX-AXL-300", 1): (450, 0, 118),
     (ROOT, "EX-HDL-400", 0): (0, 0, 0),
     (ROOT, "EX-CTL-500", 0): (200, 0, 180),
     ("EX-CHS-200", "EX-RAIL-201", 0): (0, -280, 150),
     ("EX-CHS-200", "EX-XMB-202", 0): (0, 0, 150),
     ("EX-CHS-200", "EX-DECK-203", 0): (0, 0, 175),
     ("EX-CHS-200", "EX-SCR-902", 0): (450, 0, 186),
-    (ROOT, "EX-SCR-902", 0): (-520, 200, 186),
+    (ROOT, "EX-SCR-902", 0): (-460, 250, 186),
+    (ROOT, "EX-JIG-800", 0): (0, 0, 0),
+    (ROOT, "EX-FLOOR-830", 0): (0, 0, -2),
+    (ROOT, "EX-MAT-820", 0): (200, 0, 170),
     ("EX-AXL-300", "EX-AXLE-301", 0): (0, 0, 0),
     ("EX-AXL-300", "EX-WHL-302", 0): (0, -340, 0),
     ("EX-CTL-500", "EX-BOX-501", 0): (0, 0, 0),
-    ("EX-CTL-500", "EX-PCB-502", 0): (-30, 0, 20),
-    ("EX-CTL-500", "EX-BAT-503", 0): (50, 0, 30),
-    ("EX-CTL-500", "EX-HRN-504", 0): (10, 40, 25),
-    ("EX-CTL-500", "EX-LID-505", 0): (0, 0, 105),
+    ("EX-CTL-500", "EX-PCB-502", 0): (-30, 0, 8),
+    ("EX-CTL-500", "EX-BAT-503", 0): (50, 0, 26),
+    ("EX-CTL-500", "EX-HRN-504", 0): (10, 40, 10),
+    ("EX-CTL-500", "EX-LID-505", 0): (0, 0, 103),
 }
 
 
@@ -86,13 +93,13 @@ def meshes() -> dict[str, M.Mesh]:
     rails = M.merge([M.box(1000, 40, 40, (0, 0, 0)), M.box(1000, 40, 40, (0, 560, 0))])
     xm = M.merge([M.box(40, 520, 40, (x, 0, 0)) for x in (-450, 0, 450)])
     wheel = M.merge([M.cylinder(100, 50, "y", (0, 0, 0), n=32), M.cylinder(100, 50, "y", (0, 680, 0), n=32)])
-    handle = M.merge([M.cylinder(14, 700, "z", (-520, -200, 530)), M.cylinder(14, 700, "z", (-520, 200, 530)),
-                      M.cylinder(14, 428, "y", (-520, 0, 880))])
+    handle = M.merge([M.cylinder(14, 700, "z", (-480, -200, 530)), M.cylinder(14, 700, "z", (-480, 200, 530)),
+                      M.cylinder(14, 428, "y", (-480, 0, 880))])
     return {
         "EX-RAIL-201": rails,
         "EX-XMB-202": xm,
         "EX-DECK-203": M.box(1000, 600, 10),
-        "EX-AXLE-301": M.cylinder(12, 760, "y", n=24),
+        "EX-AXLE-301": M.cylinder(12, 800, "y", n=24),
         "EX-WHL-302": wheel,
         "EX-NUT-903": M.merge([M.cylinder(12, 12, "y", (0, -392, 0), n=6), M.cylinder(12, 12, "y", (0, 392, 0), n=6)]),
         "EX-HDL-400": handle,
@@ -135,7 +142,8 @@ def bom_rows() -> list[dict]:
 def bom_csv() -> str:
     rows = bom_rows()
     cols = ["level", "part_number", "description", "qty", "unit", "kind", "family", "consumable_basis", "mass_kg",
-            "unit_cost", "lead_days", "supplier", "cure_min", "torque_nm", "tags", "fixture_for", "mesh", "x", "y", "z"]
+            "unit_cost", "lead_days", "supplier", "cure_min", "torque_nm", "tags", "fixture_for", "box_mm", "mesh",
+            "x", "y", "z"]
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore", lineterminator="\n")
     w.writeheader()
@@ -161,16 +169,16 @@ def sequence() -> dict:
         {"title": "Screw the deck to the cross members", "kind": "fasten", "partner": "Frame cell",
          "parts": ["EX-SCR-902"], "qty": {"EX-SCR-902": 12}},
         {"title": "Fit the wheels to the axle", "kind": "place", "partner": "Frame cell",
-         "parts": ["EX-AXLE-301", "EX-WHL-302", "EX-NUT-903"], "freehand": True},
+         "parts": ["EX-WHL-302", "EX-AXLE-301", "EX-NUT-903"], "fixtures": ["EX-FLOOR-830"]},
         {"title": "Build the control box", "kind": "install", "partner": "Kit-out cell",
-         "parts": ["EX-BOX-501", "EX-PCB-502", "EX-BAT-503", "EX-HRN-504", "EX-TIE-904"]},
+         "parts": ["EX-BOX-501", "EX-PCB-502", "EX-BAT-503", "EX-HRN-504", "EX-TIE-904"], "fixtures": ["EX-MAT-820"]},
         {"title": "Power-on test of the control box", "kind": "test", "partner": "Kit-out cell", "parts": [],
          "inspection": [{"characteristic": "Controller boots and reads the battery", "kind": "function",
                          "method": "test procedure", "limit": "pass"}]},
         {"title": "Close the control box", "kind": "place", "partner": "Kit-out cell", "parts": ["EX-LID-505"]},
         {"title": "Mount the axles, handle and control box on the chassis", "kind": "place",
-         "partner": "Kit-out cell", "parts": ["EX-CHS-200", "EX-AXL-300", "EX-HDL-400", "EX-CTL-500", "EX-SCR-902"],
-         "freehand": True},
+         "partner": "Kit-out cell", "parts": ["EX-AXL-300", "EX-CHS-200", "EX-HDL-400", "EX-CTL-500", "EX-SCR-902"],
+         "fixtures": ["EX-FLOOR-830"]},
     ]}
 
 
@@ -209,3 +217,76 @@ def write(out: str | Path) -> dict[str, Path]:
 
 if __name__ == "__main__":
     print(write(sys.argv[1] if len(sys.argv) > 1 else "out/example_cart"))
+
+
+# ---------------------------------------------------------------- a table, built inverted
+
+TABLE = "EX-TABLE-600"
+
+#: a small table built the way a shop builds one: top face down on a padded board, the aprons
+#: and legs onto its underside, the feet on, then turned over onto the floor. Product frame:
+#: +Z up when the table stands; the top is 800 x 500 x 20 at 700 - 720 mm.
+TABLE_ROWS: list[tuple[int, str, str, float, str, str, dict]] = [
+    (0, TABLE, "Example table", 1, "ea", "assembly", {}),
+    (1, "EX-TOP-610", "Table top", 1, "ea", "part", {"mass_kg": 6.0, "tags": "structure"}),
+    (1, "EX-APR-620", "Apron", 4, "ea", "part", {"mass_kg": 0.6, "tags": "structure"}),
+    (1, "EX-LEG-630", "Leg", 4, "ea", "part", {"mass_kg": 0.9, "tags": "structure"}),
+    (1, "EX-FOOT-640", "Foot pad", 4, "ea", "buy", {"mass_kg": 0.02, "tags": "mechanical"}),
+    (1, "EX-BOARD-660", "Padded build board", 1, "ea", "fixture", {"fixture_for": TABLE, "box_mm": "1000 700 20"}),
+    (1, "EX-FLOOR-670", "Shop floor", 1, "ea", "fixture", {"tags": "surface", "box_mm": "1400 1000 20"}),
+]
+
+TABLE_PLACE: dict[str, tuple[float, float, float]] = {
+    "EX-TOP-610": (0, 0, 0), "EX-APR-620": (0, 0, 0), "EX-LEG-630": (0, 0, 0), "EX-FOOT-640": (0, 0, 0),
+    "EX-BOARD-660": (0, 0, 720), "EX-FLOOR-670": (0, 0, -20),
+}
+
+
+def table_meshes() -> dict[str, M.Mesh]:
+    corners = [(x, y) for x in (-360, 360) for y in (-210, 210)]
+    return {
+        "EX-TOP-610": M.box(800, 500, 20, (0, 0, 710)),
+        "EX-APR-620": M.merge([M.box(680, 20, 80, (0, -230, 660)), M.box(680, 20, 80, (0, 230, 660)),
+                               M.box(20, 400, 80, (-370, 0, 660)), M.box(20, 400, 80, (370, 0, 660))]),
+        "EX-LEG-630": M.merge([M.box(40, 40, 680, (x, y, 360)) for x, y in corners]),
+        "EX-FOOT-640": M.merge([M.cylinder(20, 20, "z", (x, y, 10), n=16) for x, y in corners]),
+    }
+
+
+def table_bom_csv() -> str:
+    cols = ["level", "part_number", "description", "qty", "unit", "kind", "mass_kg", "tags", "fixture_for", "box_mm",
+            "mesh", "x", "y", "z"]
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore", lineterminator="\n")
+    w.writeheader()
+    for lvl, pn, desc, qty, unit, kind, extra in TABLE_ROWS:
+        row = {"level": lvl, "part_number": pn, "description": desc, "qty": qty, "unit": unit, "kind": kind, **extra}
+        if lvl:
+            row["x"], row["y"], row["z"] = TABLE_PLACE[pn]
+        if pn in table_meshes():
+            row["mesh"] = f"{pn}.glb"
+        w.writerow(row)
+    return buf.getvalue()
+
+
+def table_sequence() -> dict:
+    """Inverted on the board, then turned upright onto the floor."""
+    return {"steps": [
+        {"title": "Lay the top face down on the padded board", "kind": "place", "orientation": "inverted",
+         "parts": ["EX-TOP-610"], "fixtures": ["EX-BOARD-660"]},
+        {"title": "Screw the aprons to the underside of the top", "kind": "fasten", "parts": ["EX-APR-620"]},
+        {"title": "Fit the legs into the apron corners", "kind": "fasten", "parts": ["EX-LEG-630"]},
+        {"title": "Press the foot pads onto the legs", "kind": "place", "parts": ["EX-FOOT-640"]},
+        {"title": "Turn the table over onto its feet", "kind": "flip", "orientation": "upright", "parts": [],
+         "fixtures": ["EX-FLOOR-670"]},
+    ]}
+
+
+def write_table(out: str | Path) -> dict[str, Path]:
+    out = Path(out)
+    (out / "meshes").mkdir(parents=True, exist_ok=True)
+    (out / "bom.csv").write_text(table_bom_csv(), encoding="utf-8")
+    (out / "sequence.json").write_text(json.dumps(table_sequence(), indent=1), encoding="utf-8")
+    for pn, m in table_meshes().items():
+        M.write_glb(m, out / "meshes" / f"{pn}.glb")
+    return {"bom": out / "bom.csv", "sequence": out / "sequence.json", "meshes": out / "meshes"}

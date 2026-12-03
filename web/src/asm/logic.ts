@@ -35,8 +35,19 @@ export interface StepView {
   owner: string;
   /** instance id -> how it is drawn at this step; instances not listed are hidden */
   pieces: Map<string, PieceState>;
+  /** the fixtures active at the step (listed, or carried from the op before) */
   fixtures: string[];
+  /** product -> shop rotation (3 x 3 row-major) and its name */
+  rotation: number[];
+  orientation: string;
+  orientationLabel: string;
+  /** line -> what holds it when it goes in; line -> why nothing does */
+  supportedBy: Record<string, string[]>;
+  unsupported: Record<string, string>;
+  restsOn: string[];
 }
+
+const IDENTITY3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 /** What the player shows at op ``seq``: the sub-assembly the op builds (its first occurrence),
  * parts fitted earlier grey, parts added now coloured, parts worked on amber. */
@@ -53,7 +64,13 @@ export function stepView(v: Pick<AssemblyView, "mbom" | "operations">, scene: Sc
     if (inst.step === seq) pieces.set(inst.id, "new");
     else pieces.set(inst.id, works.has(inst.line) || inst.id.split("/").some((x) => works.has(x)) ? "worked" : "done");
   }
-  return { seq, owner, pieces, fixtures: op?.fixtures ?? [] };
+  const sup = scene.support?.ops[String(seq)];
+  return {
+    seq, owner, pieces, fixtures: sup?.fixtures ?? op?.fixtures ?? [],
+    rotation: sup?.rotation ?? IDENTITY3, orientation: sup?.orientation ?? "upright",
+    orientationLabel: sup?.orientation_label ?? "Upright", supportedBy: sup?.supported_by ?? {},
+    unsupported: sup?.unsupported ?? {}, restsOn: sup?.rests_on ?? [],
+  };
 }
 
 /** The finished pieces of a sub-assembly (for framing the camera on it). */
