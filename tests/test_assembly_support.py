@@ -201,3 +201,25 @@ def test_sequence_orientation_and_flip_are_read():
     ops, _seeds, notes = draft_mod.ops_from_sequence(bom, steps, None, {})
     assert ops[0].orientation == "inverted" and ops[4].orientation == "upright" and ops[4].kind == "flip"
     assert not notes
+
+
+def test_a_declared_mount_holds_a_part_with_a_small_gap():
+    """A bracket that is not modelled: the part sits a few mm off its mount, and the sequence says so."""
+    bom = _bom({"lower": (0, 0, 0), "upper": (0, 0, 105)}, FLOOR)  # 5 mm gap: no contact
+    meshes = {"lower": CUBE, "upper": CUBE}
+    bare = _draft(bom, _ops(["L001"], ["L002"]), meshes)
+    assert not support.check_support(bare).ok
+    ops = _ops(["L001"], ["L002"])
+    ops[1].mounts = {"L002": "L001"}
+    d = _draft(bom, ops, meshes)
+    assert support.check_support(d).ok, support.check_support(d).findings
+    assert support.analyse(d).ops[20].supported_by == {"L002": ["Lower (mount not modelled)"]}
+    early = _ops(["L002"], ["L001"])  # the mount is not in yet
+    early[0].mounts = {"L002": "L001"}
+    f = support.check_support(_draft(bom, early, meshes)).findings
+    assert f and "not in yet" in f[0], f
+    far = _bom({"lower": (0, 0, 0), "upper": (0, 0, 100 + support.MOUNT_GAP_MM + 50)}, FLOOR)
+    ops = _ops(["L001"], ["L002"])
+    ops[1].mounts = {"L002": "L001"}
+    f = support.check_support(_draft(far, ops, meshes)).findings
+    assert f and "mm apart" in f[0], f

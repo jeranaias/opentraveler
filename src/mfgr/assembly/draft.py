@@ -543,6 +543,14 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
         # parts the step says are held (clamped, taped) until fixed: their lines in this op
         mine = {c.line for c in op.consumes}
         op.held = [x for ref in (s.get("held") or []) for x in idx.get(str(ref).strip().lower(), []) if x in mine]
+        # parts fixed to another by hardware the model does not show: {part: the part it is on}
+        for ref, on in (s.get("mounts") or {}).items():
+            ons = idx.get(str(on).strip().lower(), [])
+            for x in idx.get(str(ref).strip().lower(), []):
+                if x in mine and ons:
+                    op.mounts[x] = ons[0]
+            if not ons:
+                seeds.append({"code": "unknown_part", "op": seq, "ref": str(on)})
         op.reasons.append(f"build step {n}")
         apply_times(op, bom, kinds, keep=True)
         ops.append(op)

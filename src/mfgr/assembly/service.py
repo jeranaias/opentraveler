@@ -428,7 +428,7 @@ class AssemblyService:
             return self._finish(d, who, f"mbom_{action}", ch.before, ch.after, reason)
 
     OP_FIELDS = {"title", "text", "kind", "work_center_id", "fixtures", "freehand", "fit_min_per_part", "fixed_min",
-                 "setup_min", "partner", "callouts", "inspection", "approach", "orientation", "held"}
+                 "setup_min", "partner", "callouts", "inspection", "approach", "orientation", "held", "mounts"}
 
     def edit_op(self, asm_id: str, seq: int, changes: dict, who: str, reason: str | None) -> AssemblyDraft:
         with self._lock:

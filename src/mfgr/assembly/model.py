@@ -247,6 +247,9 @@ class AsmOp(BaseModel):
     #: inverted, x_up, -x_up, y_up, -y_up; None keeps the previous op's
     orientation: str | None = None
     held: list[str] = Field(default_factory=list)  # line ids a person confirmed are held (clamp, hand) until fixed
+    #: line id -> the line it is fixed to by hardware the model does not show (standoffs, a
+    #: bracket, rails, hook-and-loop): support by declaration, still checked for order and distance
+    mounts: dict[str, str] = Field(default_factory=dict)
     source: Literal["sequence", "proposed", "engineer"] = "proposed"
     reasons: list[str] = Field(default_factory=list)  # why the drafter chose what it did
 

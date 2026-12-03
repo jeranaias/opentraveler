@@ -5,7 +5,9 @@ within the contact tolerance, a body already installed in the same assembly, or 
 or build surface active at that op, and the touch must hold it against gravity in the op's
 orientation (a part that only touches something above it would fall). After every op the
 work must rest on an active fixture or build surface. A person can confirm a part is held
-(clamp, tape, hand) until it is fixed.
+(clamp, tape, hand) until it is fixed. A step can declare that a part is fixed to another by
+hardware the model does not show (standoffs, a bracket, rails): that counts as support when
+the mount is already in and within MOUNT_GAP_MM of the part.
 
 Contacts come from the placed meshes: surface samples of every body, compared with a k-d
 tree, then the exact distance from each nearby sample to the other body's faces. Two bodies
@@ -36,6 +38,8 @@ from .model import AssemblyDraft, Bom, CheckResult, Contact, Contacts
 TOL_MM = 1.5
 #: most surface samples per body
 MAX_SAMPLES = 20000
+#: a declared mount (hardware the model does not show) must be at most this far away (mm)
+MOUNT_GAP_MM = 120.0
 
 ORIENTATIONS: dict[str, np.ndarray] = {}
 
@@ -418,6 +422,13 @@ def analyse(d: AssemblyDraft) -> SupportReport:
             for lid in list(pending):
                 bb = g.body_box(lid)
                 by = [x for x in support_set if (p := g.touch(lid, x)) is not None and holds(R, p, bb, tol)]
+                mount = op.mounts.get(lid)
+                if not by and mount and _in(g, mount, support_set) and _gap(bb, g.body_box(mount)) <= MOUNT_GAP_MM:
+                    res.supported_by[lid] = [f"{_label(bom, mount)} (mount not modelled)"]
+                    support_set.append(lid)
+                    pending.remove(lid)
+                    changed = True
+                    continue
                 if by or holds_all or lid in op.held:
                     res.supported_by[lid] = (list(dict.fromkeys(_label(bom, x) for x in by))
                                              or [_label(bom, f) for f in holds_all]
@@ -431,7 +442,14 @@ def analyse(d: AssemblyDraft) -> SupportReport:
             above = [x for x in support_set if g.touch(lid, x) is not None]
             later = sorted({first_install[x] for x in g_candidates(g, lid, bom, ctx)
                             if first_install.get(x, 0) > op.seq})
-            if above:
+            mount = op.mounts.get(lid)
+            if mount and not _in(g, mount, support_set):
+                msg = (f"Op {op.seq} adds {what} on {_label(bom, mount)}, which is not in yet: fit "
+                       f"{_label(bom, mount)} first")
+            elif mount:
+                msg = (f"Op {op.seq} declares {what} mounted on {_label(bom, mount)}, but they are "
+                       f"{_gap(bb, g.body_box(mount)):.0f} mm apart (at most {MOUNT_GAP_MM:g})")
+            elif above:
                 msg = (f"Op {op.seq} adds {what} but it only touches {_label(bom, above[0])} from above "
                        f"({ORIENTATION_LABEL.get(name, name).lower()}): it would fall. Build it in another "
                        "orientation, hold it in a fixture, or confirm it is held until it is fixed")
@@ -461,6 +479,22 @@ def analyse(d: AssemblyDraft) -> SupportReport:
         else:
             ungrounded_from[ctx] = None
     return SupportReport(ops=ops, findings=findings, refs=refs, checked=g is not None)
+
+
+def _in(g: _Graph, line: str, installed: list[str]) -> bool:
+    """A line is in: installed itself, or inside an installed sub-assembly."""
+    if line in installed:
+        return True
+    mine = set(g.inst_of.get(line, []))
+    return bool(mine) and any(mine & set(g.inst_of.get(x, [])) for x in installed if not x.startswith("fx:"))
+
+
+def _gap(a, b) -> float:
+    """Distance between two boxes (0 when they overlap)."""
+    if a is None or b is None:
+        return math.inf
+    d = np.maximum(0.0, np.maximum(a[0] - b[1], b[0] - a[1]))
+    return float(np.linalg.norm(d))
 
 
 def g_candidates(g: _Graph, lid: str, bom: Bom, ctx: str) -> list[str]:

@@ -224,7 +224,7 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
       }
     }
     // the fixtures and build surfaces active at the step
-    const shown: { geo: THREE.BufferGeometry; M: THREE.Matrix4 }[] = [];
+    const shown: { geo: THREE.BufferGeometry; M: THREE.Matrix4; surface?: boolean }[] = [];
     for (const f of sv.fixtures) {
       const fx = scene.fixtures[f];
       let geo = c.geoms.get(f);
@@ -241,7 +241,7 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
       m.matrixAutoUpdate = false;
       m.matrix.copy(M);
       c.holder.add(m);
-      shown.push({ geo, M });
+      shown.push({ geo, M, surface });
     }
     for (const inst of scene.instances) {
       if (!sv.pieces.has(inst.id)) continue;
@@ -259,11 +259,15 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
     } else c.work.quaternion.copy(q1);
     lastOrient.current = sv.orientation;
     // the work area in the shop frame: the floor grid under it, and the camera on it
-    const box = new THREE.Box3();
-    for (const { geo, M } of shown) {
+    // (a build surface sets the floor but is not framed: it is much bigger than the work)
+    const box = new THREE.Box3(), all = new THREE.Box3();
+    for (const { geo, M, surface } of shown) {
       if (!geo.boundingBox) geo.computeBoundingBox();
-      box.union(geo.boundingBox!.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(R, M)));
+      const b = geo.boundingBox!.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(R, M));
+      all.union(b);
+      if (!surface) box.union(b);
     }
+    if (box.isEmpty()) box.copy(all);
     c.floor.clear();
     if (!box.isEmpty()) {
       const size = box.getSize(new THREE.Vector3());
@@ -271,7 +275,7 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
       const grid = new THREE.GridHelper(span, 16, dark ? "#4a5565" : "#b6bfcb", dark ? "#2c343f" : "#dde2e8");
       grid.rotation.x = Math.PI / 2;
       const ctr = box.getCenter(new THREE.Vector3());
-      grid.position.set(ctr.x, ctr.y, box.min.z - 0.5);
+      grid.position.set(ctr.x, ctr.y, all.min.z - 0.5);
       (grid.material as THREE.Material).transparent = true;
       (grid.material as THREE.Material).opacity = 0.55;
       c.floor.add(grid);
