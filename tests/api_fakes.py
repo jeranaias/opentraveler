@@ -157,7 +157,10 @@ def make_client(tmp_path: Path, backend: CarbonBackend | None = None, stages=Non
                   backend_factory=lambda cfg: backend,
                   # the Carbon module may ship its own release(); pin the local sequence so the
                   # fake backend's behaviour is what the tests assert
-                  release_impl=basic_release, drawing_checker=checker)
+                  release_impl=basic_release, drawing_checker=checker,
+                  # drafting inline, as these tests assert right after the upload; the job
+                  # runner (worker processes) has its own tests
+                  use_pool=False)
     client = TestClient(create_app(svc, web_dist=False))
     return client, svc, backend
 

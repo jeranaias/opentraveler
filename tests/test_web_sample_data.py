@@ -37,7 +37,8 @@ def _seed_block() -> str:
 def test_mock_seed_logs_only_the_drafted_event():
     block = _seed_block()
     actions = re.findall(r'log\([^,]+,\s*"[^"]*",\s*"([^"]+)"', block)
-    assert actions == ["drafted"], actions
+    # sample drafts and their synthetic copies (large-list previews) log only "drafted"
+    assert actions and set(actions) == {"drafted"}, actions
     for word in SEEDED:
         assert not re.search(rf'"{word}"', block), f"seed block mentions {word!r}"
     assert not re.search(r"status\s*=\s*\"(?!drafted)", block)
