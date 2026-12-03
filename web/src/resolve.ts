@@ -274,7 +274,8 @@ export function drawingProblems(d: Draft): { problems: string[]; asks: string[] 
   add(count(/do not fit the sheet/i) && !gate.checks_failed.includes("fits_sheet") ? 1 : 0, "The views do not fit the sheet", "The views do not fit the sheet");
   const c = gate.checker;
   if (c.ok === false) out.push(`Drawing check found ${c.critical ?? 0} critical, ${c.major ?? 0} major and ${c.minor ?? 0} minor problems`);
-  if (c.ok == null && !out.length) out.push("The sheet has not been checked yet");
+  if (c.ok == null && c.pending && !out.length) out.push("Checking the sheet…");
+  else if (c.ok == null && !out.length) out.push("The sheet has not been checked yet");
   const asks = reasons.filter((r) => /tap drill/i.test(r)).map((r) => {
     const m = /(Ø|�)?([\d.]+) is the (M[\d.]+) tap drill size/.exec(r);
     return m ? `A Ø${m[2]} hole is the ${m[3]} tap-drill size. If it is tapped, name the thread on the print data.` : plain(r);

@@ -196,12 +196,18 @@ export interface Draft {
   release_without_drawing?: boolean;
   /** processes open questions ask for that the routing has no operation for */
   missing_operations?: string[];
+  /** content-addressed files (immutable): URLs like /blobs/<sha256>.<ext>, already prefixed with the API root */
+  assets?: DraftAssets;
   /** the last successful release: the target system's ids */
   release?: ReleaseRecord | null;
 }
 
 /** The checker gate on a drawing sheet: 0 critical, 0 major, at most 2 minor. ok null: not checked. */
-export interface CheckerVerdict { ok: boolean | null; critical?: number; major?: number; minor?: number; error?: string }
+export interface CheckerVerdict { ok: boolean | null; critical?: number; major?: number; minor?: number; error?: string;
+  /** the sheet checker has not answered yet (the verdict is coming, not a failure) */
+  pending?: boolean; note?: string }
+
+export interface DraftAssets { glb?: string; glb_lod?: string; thumb_light?: string; thumb_dark?: string; svg?: string; svg_draft?: string; pdf?: string; pdf_draft?: string; dxf?: string }
 
 export interface DrawingGate {
   /** the generated sheet's own checks that failed (the generator's problem: release without it) */
@@ -315,7 +321,11 @@ export interface DraftSummary {
   drawing_checks_failed?: number | null;
   updated_at: string | null;
   /** set for an upload that is still being drafted (or failed drafting) */
-  pending: { state: string; error: string | null; filename?: string | null } | null;
+  pending: { state: string; error: string | null; filename?: string | null; stage?: string | null } | null;
+  /** the sheet checker verdict is not in yet */
+  gate_pending?: boolean;
+  /** the low-detail model (one mesh) shown while the full model loads */
+  glb_lod?: string | null;
   project?: string | null;
   make_buy?: "make" | "buy" | null;
   family?: string | null;

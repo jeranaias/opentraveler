@@ -169,12 +169,36 @@ def lint_drawing(d: Draft) -> dict:
         return {"ok": None, "error": f"{type(e).__name__}: {e}"}
 
 
+_files_hash_memo: dict[tuple, str] = {}
+
+
+def _stat_key(p: str | None) -> tuple:
+    if not p:
+        return ("",)
+    try:
+        st = os.stat(p)
+        return (p, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (p, None)
+
+
 def drawing_files_hash(d: Draft) -> str:
-    """Digest of the drawing files on disk (svg, pdf, dxf): the sheet the approver looked at."""
-    h = hashlib.sha256()
+    """Digest of the drawing files on disk (svg, pdf, dxf): the sheet the approver looked at.
+    Remembered by the files' paths, sizes and modification times (no re-read per view)."""
     paths = [d.drawing.svg_path, d.drawing.pdf_path, d.drawing.dxf_path]
     if d.part.drawing_pdf:
         paths.append(d.part.drawing_pdf)
+    key = tuple(_stat_key(p) for p in paths)
+    got = _files_hash_memo.get(key)
+    if got is None:
+        if len(_files_hash_memo) > 4096:
+            _files_hash_memo.clear()
+        got = _files_hash_memo[key] = _drawing_files_hash(paths)
+    return got
+
+
+def _drawing_files_hash(paths: list) -> str:
+    h = hashlib.sha256()
     for p in paths:
         h.update((Path(p).name if p else "").encode())
         try:
@@ -324,6 +348,15 @@ class Service:
     #: called with a draft id after the pipeline (re-)drafts it: the shop's review rules
     #: (mfgr.api.decisions) apply here, so a new or re-drafted draft gets them too
     after_draft: list = field(default_factory=list)
+    #: run drafting in the supervised worker pool (mfgr.jobs): None = when the stages are the
+    #: default ones and MFGR_WORKERS > 0. Starts with ``startup()``; without it work runs inline.
+    use_pool: bool | None = None
+    #: the pool's settings (mfgr.jobs.pool.PoolConfig; None = from the environment)
+    pool_config: Any = None
+    #: the module whose handlers the workers run (tests point it at fakes)
+    job_tasks: str = "mfgr.jobs.tasks"
+    #: the job runner, once started (mfgr.api.runner.JobRunner)
+    runner: Any = field(default=None, init=False, repr=False)
 
     def _after_draft(self, draft_id: str) -> None:
         for fn in self.after_draft:
@@ -353,6 +386,54 @@ class Service:
             self.stages = self.stages.with_(shop=self.shop_file.load)
         if self.stages.history is pipeline.load_history:
             self.stages = self.stages.with_(history=self._history)
+        # the precomputed list rows (mfgr.api.index), refreshed on every draft write
+        from mfgr.api.index import DraftIndex
+
+        self.index = DraftIndex(self.store, self.index_counts, self._manifest)
+        self.store.listeners.append(self.index.refresh)
+
+    def _manifest(self, draft_id: str) -> dict | None:
+        fresh = self.runner.fresh_manifest(draft_id) if self.runner is not None else None
+        return fresh if fresh is not None else self.index.manifest(draft_id)
+
+    def _pool_wanted(self) -> bool:
+        if self.use_pool is not None:
+            return self.use_pool
+        d = pipeline.DEFAULT_STAGES
+        default = all(getattr(self.stages, k) is getattr(d, k)
+                      for k in ("analyze", "draft_routing", "draft_plan", "draft_drawing"))
+        try:
+            n = int(os.environ.get("MFGR_WORKERS", "2") or 0)
+        except ValueError:
+            n = 2
+        return default and n > 0
+
+    # ---------- review state (the API's views and the index rows) ----------
+
+    def review_state(self, d: Draft, wait: bool | None = True) -> dict:
+        """Status as it truly stands (an approval whose signature no longer matches the draft or its
+        drawing files is void: back to in review), the drawing gate, and the open decisions, with
+        the drawing counted as one while its checks fail or the checker gate is unmet. ``wait=False``
+        never runs the checker on this thread (a pending verdict is reported and the check
+        scheduled); ``wait=None`` only reads a verdict already in."""
+        st = self.approval_state(d)
+        stale = d.status.value == "approved" and st is not None and not st["valid"]
+        status = "in_review" if stale else d.status.value
+        gate = self.drawing_gate(d, wait=wait)
+        dec = open_decisions(d, gate, status)
+        return {"status": status, "stale": stale, "gate": gate, "decisions": dec,
+                "without_drawing": bool(st and st["valid"] and st.get("without_drawing"))}
+
+    def index_counts(self, d: Draft) -> dict:
+        """The work left on a draft, for its index row (never waits for the checker)."""
+        rs = self.review_state(d, wait=None)
+        dec = rs["decisions"]
+        pending = bool((rs["gate"].get("checker") or {}).get("pending"))
+        if pending and self.runner is not None:  # checked in the background, at bulk priority
+            self.runner.enqueue_derive(d.id, priority=0)
+        return {"status": rs["status"], "decision_count": dec["count"], "flag_count": dec["flagged"],
+                "question_count": len(d.routing.questions),
+                "drawing_checks_failed": len(rs["gate"]["checks_failed"]), "gate_pending": pending}
 
     def _history(self) -> list[dict] | None:
         from mfgr.shopio.history_csv import load_history
@@ -383,12 +464,25 @@ class Service:
         return d / safe
 
     def startup(self) -> None:
-        self.store.fail_stale()
-        for row in self.store.list_drafts():
-            if row["status"] == DraftStatus.releasing.value:
-                d = self.store.get_draft(row["id"])
-                self.store.save_draft(d.model_copy(update={"status": DraftStatus.failed}))
-                self.store.audit(d.id, "system", "release_failed", "status", "releasing", "failed")
+        pooled = self._pool_wanted()
+        self.store.fail_stale(submissions=not pooled)
+        for row in self.store._q("SELECT id FROM drafts WHERE status=?", (DraftStatus.releasing.value,)):
+            d = self.store.get_draft(row["id"])
+            self.store.save_draft(d.model_copy(update={"status": DraftStatus.failed}))
+            self.store.audit(d.id, "system", "release_failed", "status", "releasing", "failed")
+        if pooled and self.runner is None:
+            from mfgr.api.runner import JobRunner
+            from mfgr.jobs.pool import PoolConfig
+
+            self.runner = JobRunner(self, self.pool_config or PoolConfig(), tasks=self.job_tasks)
+            self.runner.start()
+        runner = self.runner
+        self.index.start_backfill(after=(lambda: runner.derive_missing()) if runner is not None else None)
+
+    def shutdown(self) -> None:
+        if self.runner is not None:
+            self.runner.stop()
+            self.runner = None
 
     # ---------- drafting ----------
 
@@ -557,7 +651,10 @@ class Service:
 
     def _redraw(self, d: Draft, actor: str) -> Draft:
         try:
-            drawing = pipeline.redraw(d, self.draft_dir(d.id), self.stages)
+            if self.runner is not None:  # in a worker process: a crash fails this edit, not the server
+                drawing = self.runner.redraw(d)
+            else:
+                drawing = pipeline.redraw(d, self.draft_dir(d.id), self.stages)
         except Exception as e:  # noqa: BLE001 - keep the old drawing, flag it
             conf = d.drawing.confidence.model_copy(update={
                 "ready": False, "reasons": [f"drawing not regenerated after inspection edit: {e}"]})
@@ -602,10 +699,7 @@ class Service:
             if changed:
                 before = len(flags(d))
                 prev = self._pipeline_values(d)
-                try:
-                    new = pipeline.redraft(d, self.draft_dir(d.id), self.stages)
-                except pipeline.PipelineError as e:
-                    raise Conflict(f"re-draft failed: {e}") from e
+                new = self.redraft_draft(d)
                 new = new.model_copy(update={"status": DraftStatus.in_review})
                 new, carried, merges = carry_review(d, new, prev, who, at)
                 if carried["char"]:
@@ -634,6 +728,21 @@ class Service:
             self._after_draft(d.id)
             d = self.store.get_draft(d.id)
         return d
+
+    def redraft_draft(self, d: Draft) -> Draft:
+        """Routing, inspection and drawing again for ``d`` (in a worker when the pool runs)."""
+        try:
+            if self.runner is not None:
+                return self.runner.redraft(d)
+            return pipeline.redraft(d, self.draft_dir(d.id), self.stages)
+        except pipeline.PipelineError as e:
+            raise Conflict(f"re-draft failed: {e}") from e
+        except Exception as e:
+            from mfgr.jobs.pool import TaskFailed
+
+            if isinstance(e, TaskFailed):
+                raise Conflict(f"re-draft failed: {e}") from e
+            raise
 
     def attach_drawing(self, draft_id: str, data: bytes, filename: str, actor) -> Draft:
         """The shop's own drawing PDF, released in place of the generated sheet. Empty ``data``
@@ -681,7 +790,7 @@ class Service:
 
     # ---------- approval ----------
 
-    def drawing_gate(self, d: Draft) -> dict:
+    def drawing_gate(self, d: Draft, wait: bool | None = True) -> dict:
         """What stands between this drawing and approval: its own checks (must all pass), then the
         checker gate (or an explicit release without the drawing). A bought item needs no drawing:
         its gate is open (``not_required``)."""
@@ -695,14 +804,42 @@ class Service:
             stamp = svg.stat().st_mtime_ns if d.drawing.svg_path else 0
         except OSError:
             stamp = 0
-        key = (d.id, str(svg), stamp, content_hash(d))
-        checker = self._gate_cache.get(key)
-        if checker is None:
-            if len(self._gate_cache) > 256:
-                self._gate_cache.clear()
-            checker = self._gate_cache[key] = self.drawing_checker(d)
+        if self.drawing_checker is lint_drawing:
+            checker = self._lint_verdict(d, wait)
+        else:
+            key = (d.id, str(svg), stamp, content_hash(d))
+            checker = self._gate_cache.get(key)
+            if checker is None:
+                if len(self._gate_cache) > 256:
+                    self._gate_cache.clear()
+                checker = self._gate_cache[key] = self.drawing_checker(d)
         attached = Path(d.part.drawing_pdf).name if has_own_drawing(d) else None
         return {"checks_failed": failed, "checker": checker, "attached": attached}
+
+    def _lint_verdict(self, d: Draft, wait: bool | None) -> dict:
+        """The checker gate's verdict on the sheet, kept in the store by what it depends on (the
+        sheet's bytes, plan, drawing record and geometry). With the job runner the checker runs
+        in a worker: ``wait`` waits for it, else the verdict is reported pending and the index
+        row is refreshed when it is in."""
+        from mfgr.api.runner import gate_key
+
+        key = gate_key(d)
+        got = self.index.gate_get(key)
+        if got is not None:
+            return got
+        if self.runner is not None:
+            if not wait:
+                if wait is False:
+                    self.runner.gate_later(d, key)
+                return {"ok": None, "pending": True, "note": "the sheet is being checked"}
+            try:
+                res = self.runner.gate_now(d)
+            except Exception as e:  # noqa: BLE001 - an unchecked sheet is reported, never passed
+                return {"ok": None, "error": f"the checker did not finish: {e}"}
+        else:
+            res = lint_drawing(d)
+        self.index.gate_put(key, res)
+        return res
 
     def approval_state(self, d: Draft) -> dict | None:
         """Whether the approval the draft carries still holds: the signed content hash and the

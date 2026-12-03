@@ -778,3 +778,21 @@ td.why { font-size: 12px; color: var(--text-2); }
   .split.wide-right { grid-template-columns: 1fr; }
   .dc-why-t { white-space: normal; }
 }
+
+/* ---------------- virtualized parts grid ---------------- */
+.vgrid-wrap { position: relative; contain: layout style; transition: opacity 150ms ease; }
+.vgrid-wrap.stale { opacity: 0.55; }
+.cards.vgrid { position: absolute; left: 0; right: 0; top: 0; will-change: transform; }
+.vgrid .pcard { height: var(--card-h); min-height: 0; animation: none; }
+.vgrid .pcard.enter { animation: cardin 420ms cubic-bezier(.2, .7, .3, 1) both; }
+.vgrid .pc-body { overflow: hidden; min-height: 0; }
+.vgrid .pc-stats { margin-top: auto; }
+.vgrid .drop-card { min-height: 0; }
+.pc-media img.thumb { transition: transform 380ms cubic-bezier(.2, .7, .3, 1), opacity 180ms ease; }
+.thumb.loading { opacity: 0; }
+.route-loading { padding-top: 40px; }
+/* the sheet gets its own layer only while it moves (re-rasterized crisp when the gesture settles) */
+.drawing.moving .sheet { will-change: transform; }
+.drawing.moving .sheet * { transition: none !important; }
+.vgrid .pc-flags { backdrop-filter: none; background: color-mix(in srgb, var(--panel) 96%, transparent); }
+.vgrid .pc-flags.has { background: color-mix(in srgb, var(--warn-bg) 97%, transparent); }

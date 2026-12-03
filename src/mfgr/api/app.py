@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,7 +24,7 @@ from typing import Any
 
 from fastapi import (APIRouter, BackgroundTasks, Body, Depends, FastAPI, File, Form, HTTPException,
                      Request, UploadFile)
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -32,10 +33,11 @@ from mfgr.api import auth, ops
 from mfgr.api import decisions as decisions_api
 from mfgr.api import shop as shop_api
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
-from mfgr.api.service import (Conflict, Invalid, Service, flags, missing_operations, open_decisions,
-                               pending_merges)
+from mfgr.api.service import (Conflict, Invalid, Service, flags, missing_operations, pending_merges)
+from mfgr.api.index import SORTS, search_text
 from mfgr.api.store import FrozenDraft, NotFound, Store, now
-from mfgr.model import Draft, PartInput
+from mfgr.assets import cas_path
+from mfgr.model import PartInput
 
 STEP_SUFFIXES = {".step", ".stp"}
 MAX_META_BYTES = 1024 * 1024
@@ -149,7 +151,38 @@ def item_fields(meta: dict, **form) -> dict:
 
 MAX_UPLOAD_BYTES = int(os.environ.get("MFGR_MAX_UPLOAD_MB", "200")) * 1024 * 1024
 MEDIA = {".glb": "model/gltf-binary", ".svg": "image/svg+xml", ".pdf": "application/pdf",
-         ".dxf": "image/vnd.dxf", ".json": "application/json"}
+         ".dxf": "image/vnd.dxf", ".json": "application/json", ".webp": "image/webp", ".png": "image/png"}
+ASSET_NAME = re.compile(r"[0-9a-f]{64}\.(glb|svg|pdf|dxf|webp|png)")
+
+
+def asset_urls(manifest: dict | None) -> dict:
+    """The asset manifest of a draft as URLs under /blobs (relative to the API root)."""
+    return {k: f"/blobs/{v}" for k, v in (manifest or {}).items() if isinstance(v, str) and ASSET_NAME.fullmatch(v)}
+
+
+LIST_FIELDS = ("id", "root_id", "revision", "status", "part_number", "part_revision", "description", "project",
+               "customer", "make_buy", "family", "created_at", "updated_at", "decision_count", "flag_count",
+               "question_count", "drawing_checks_failed", "material", "quantity", "finish", "ops", "chars",
+               "setup_min", "run_min", "machine_min")
+
+
+def list_row(r: dict) -> dict:
+    """An index row as the parts list sends it: the old list fields, the facts the cards show,
+    and thumbnail / preview URLs when the worker has made them."""
+    out = {k: r.get(k) for k in LIST_FIELDS}
+    out["gate_pending"] = bool(r.get("gate_pending"))
+    try:
+        man = json.loads(r.get("assets") or "{}")
+    except ValueError:
+        man = {}
+    urls = asset_urls(man)
+    out["thumb"] = ({"light": urls["thumb_light"], "dark": urls.get("thumb_dark", urls["thumb_light"])}
+                    if "thumb_light" in urls else None)
+    out["glb_lod"] = urls.get("glb_lod")
+    for k in ("decision_count", "flag_count", "drawing_checks_failed"):
+        if r.get("version", 1) == 0:  # basic backfill row: not counted yet
+            out[k] = None
+    return out
 FILE_KINDS = {"glb", "svg", "pdf", "dxf"}
 
 
@@ -213,7 +246,10 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         svc.startup()
-        yield
+        try:
+            yield
+        finally:
+            svc.shutdown()
 
     app = FastAPI(title="OpenTraveler", version="0.1.0", lifespan=lifespan)
     app.state.service = svc
@@ -221,29 +257,12 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     # every other route needs an identity in proxy mode (no-op in local mode)
     r = APIRouter(dependencies=[Depends(auth.current_identity)])
 
-    def review_state(d: Draft) -> dict:
-        """Status as it truly stands (an approval whose signature no longer matches the draft or its
-        drawing files is void: back to in review), the drawing gate, and the open decisions, with
-        the drawing counted as one while its checks fail or the checker gate is unmet."""
-        st = svc.approval_state(d)
-        stale = d.status.value == "approved" and st is not None and not st["valid"]
-        status = "in_review" if stale else d.status.value
-        gate = svc.drawing_gate(d)
-        dec = open_decisions(d, gate, status)
-        return {"status": status, "stale": stale, "gate": gate, "decisions": dec,
-                "without_drawing": bool(st and st["valid"] and st.get("without_drawing"))}
-
-    def list_counts(d: Draft) -> dict:
-        """Work left on a draft, for the parts list: distinct decisions, flagged lines, questions."""
-        rs = review_state(d)
-        dec = rs["decisions"]
-        return {"status": rs["status"], "decision_count": dec["count"], "flag_count": dec["flagged"],
-                "question_count": len(d.routing.questions),
-                "drawing_checks_failed": len(rs["gate"]["checks_failed"])}
-
-    def view(draft_id: str) -> dict:
+    def view(draft_id: str, wait: bool = True) -> dict:
+        """The draft as the review page shows it. ``wait=False`` (a plain GET) never runs the
+        sheet checker on the request: a verdict not yet in is reported pending."""
         d = svc.store.get_draft(draft_id)
-        rs = review_state(d)
+        rs = svc.review_state(d, wait=wait)
+        svc.index.heal(d, rs["status"])  # files changed on disk behind the store: the list row follows
         out = d.model_dump(mode="json")
         out["flags"] = flags(d)
         shop_api.annotate_view(svc, out, d)  # shop_fix on flags, shop_findings (Shop page links)
@@ -269,6 +288,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         # separation of duties (G047): who authored this revision, when the policy is on
         out["independent_approval"] = svc.independent_approval
         out["authors"] = sorted(svc.authors(draft_id)) if svc.independent_approval else []
+        out["assets"] = asset_urls(svc.index.manifest(draft_id))
         return out
 
     # ---------- health ----------
@@ -384,7 +404,10 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         who = auth.acting(ident, user, "an upload", REVIEWER)
         svc.store.add_submission(sub_id, name, {"part_number": part.part_number, "description": part.description,
                                                 "project": part.project, "make_buy": part.make_buy})
-        background.add_task(svc.run_submission, sub_id, part, who)
+        if svc.runner is not None:  # the supervised worker pool, from the persistent queue
+            svc.runner.submit_draft(sub_id, part, who)
+        else:
+            background.add_task(svc.run_submission, sub_id, part, who)
         return {"draft_id": sub_id, "state": "pending", "status_url": f"/parts/{sub_id}"}
 
     @r.get("/parts/{sub_id}")
@@ -397,23 +420,94 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     # ---------- drafts ----------
 
     @r.get("/drafts")
-    def list_drafts(project: str | None = None):
-        """Every draft (newest first) with the work left on it, and the uploads still drafting or
-        failed (with the part number and description they were submitted with). ``project``
-        keeps one project's drafts; the list carries every project name for the filter."""
-        pending = [{"id": s["id"], "state": s["state"], "filename": s["filename"], "error": s["error"],
-                    "created_at": s["created_at"], **(s.get("part") or {})} for s in svc.store.open_submissions()]
-        rows = svc.store.list_drafts(counts=list_counts)
-        projects = sorted({r.get("project") for r in rows if r.get("project")})
-        if project:
-            rows = [r for r in rows if (r.get("project") or "") == project]
-            pending = [p for p in pending if (p.get("project") or "") == project]
-        return {"drafts": rows, "pending": pending, "projects": projects}
+    def list_drafts(project: str | None = None, limit: int | None = None, cursor: str | None = None,
+                    sort: str = "updated", status: str | None = None, q: str | None = None,
+                    make_buy: str | None = None, family: str | None = None, pending_limit: int = 200):
+        """Drafts with the work left on each, read from the precomputed index (mfgr.api.index),
+        and the uploads still drafting or failed (with the part number and description they were
+        submitted with, and the stage they are at).
+
+        Without ``limit`` every matching draft is returned. With it, one page: pass the returned
+        ``next_cursor`` as ``cursor`` for the next (uploads come with the first page only).
+        ``sort``: updated (default), part, flags, created. Filters: ``status`` (all, review,
+        approved, released, failed or a status), ``project``, ``make_buy``, ``family``, and ``q``
+        (words that must all appear in the part number, description, material, project or
+        customer). ``version`` changes whenever anything listed changes (see /queue)."""
+        if limit is not None and not 1 <= limit <= 1000:
+            raise HTTPException(422, "limit is 1 to 1000")
+        if sort not in SORTS:
+            raise HTTPException(422, f"sort is one of {', '.join(SORTS)}")
+        try:
+            page = svc.index.page(limit=limit, cursor=cursor, sort=sort, status=status, project=project, q=q,
+                                  make_buy=make_buy, family=family)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        out: dict[str, Any] = {"drafts": [list_row(r) for r in page["rows"]], "next_cursor": page["next_cursor"],
+                               "total": page["total"], "projects": svc.index.projects(),
+                               "version": _version()}
+        if not cursor:
+            out["pending"], out["pending_total"] = pending_rows(project, q, pending_limit,
+                                                                show=status in (None, "", "all", "review", "failed"))
+        else:
+            out["pending"], out["pending_total"] = [], None
+        return out
+
+    def _version() -> int:
+        rows = svc.store._q("SELECT value FROM kv WHERE key='version'")
+        return int(rows[0]["value"]) if rows else 0
+
+    def pending_rows(project: str | None, q: str | None, limit: int, show: bool = True) -> tuple[list, int]:
+        if not show:
+            return [], 0
+        rows = svc.store._q(
+            "SELECT * FROM submissions WHERE state != 'done' ORDER BY CASE state WHEN 'running' THEN 0"
+            " WHEN 'failed' THEN 1 ELSE 2 END, created_at DESC")
+        out = []
+        for r in rows:
+            s = svc.store._sub_row(r)
+            p = {"id": s["id"], "state": s["state"], "filename": s["filename"], "error": s["error"],
+                 "created_at": s["created_at"], **(s.get("part") or {})}
+            if project and (p.get("project") or "") != project:
+                continue
+            if q and not all(w in search_text(p.get("part_number"), p.get("description"), p.get("project"),
+                                              p.get("filename")) for w in q.lower().split()):
+                continue
+            out.append(p)
+        total = len(out)
+        out = out[:max(0, limit)]
+        if svc.runner is not None and out:
+            stages = svc.runner.queue.stages([p["id"] for p in out])
+            for p in out:
+                if p["id"] in stages:
+                    p["stage"] = stages[p["id"]]
+        return out, total
+
+    @r.get("/drafts/summary")
+    def drafts_summary(project: str | None = None):
+        """Counts for the page header and filters, from the index: drafts by status, open
+        decisions on open drafts (``exact`` false while some are not counted yet), uploads in
+        flight, project names, and the change ``version``."""
+        out = svc.index.summary(project)
+        _, out["pending"] = pending_rows(project, None, 0)
+        out["version"] = _version()
+        return out
+
+    @r.get("/queue")
+    def queue_status():
+        """The job runner: workers (alive, busy, what each is doing and for how long, crashes,
+        timeouts), the queue by state, and the change ``version``. Cheap: poll it."""
+        if svc.runner is None:
+            subs = {r["state"]: r["n"] for r in svc.store._q("SELECT state, COUNT(*) AS n FROM submissions GROUP BY state")}
+            return {"runner": False, "queue": {"queued": subs.get("pending", 0), "running": subs.get("running", 0),
+                                               "done": subs.get("done", 0), "failed": subs.get("failed", 0)},
+                    "workers": None, "version": _version()}
+        st = svc.runner.status()
+        return {"runner": True, **st}
 
     @r.get("/drafts/{draft_id}")
     def get_draft(draft_id: str):
         try:
-            return view(draft_id)
+            return view(draft_id, wait=False)
         except NotFound:
             sub = svc.store.get_submission(draft_id)
             if sub is None:
@@ -509,10 +603,27 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     def get_job(job_id: str):
         return svc.store.get_job(job_id)
 
+    # ---------- assets (content-addressed, immutable) ----------
+
+    @open_r.get("/blobs/{name}")
+    def get_asset(name: str, request: Request):
+        """A thumbnail, preview mesh, model or sheet by the SHA-256 of its bytes: the bytes behind
+        a name never change, so it is cached for a year (no auth: the name is unguessable)."""
+        if not ASSET_NAME.fullmatch(name):
+            raise HTTPException(404, "not an asset name")
+        etag = f'"{name.split(".")[0]}"'
+        headers = {"ETag": etag, "Cache-Control": "public, max-age=31536000, immutable"}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        p = cas_path(svc.data_dir / "assets", name)
+        if not p.is_file():
+            raise HTTPException(404, "asset not found")
+        return FileResponse(p, media_type=MEDIA.get(p.suffix.lower(), "application/octet-stream"), headers=headers)
+
     # ---------- files ----------
 
     @r.get("/files/{draft_id}/{name}")
-    def get_file(draft_id: str, name: str):
+    def get_file(draft_id: str, name: str, request: Request):
         d = svc.store.get_draft(draft_id)
         base = svc.draft_dir(draft_id).resolve()
         kind = name.lower().rsplit(".", 1)[-1]
@@ -537,8 +648,15 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         for c in cands:
             p = (base / Path(c).name).resolve()
             if p.parent == base and p.is_file():
+                # revalidated by a strong validator of the bytes (a redraw rewrites the file)
+                st = p.stat()
+                etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+                headers = {"ETag": etag, "Cache-Control": "no-cache"}
+                if request.headers.get("if-none-match") == etag:
+                    return Response(status_code=304, headers=headers)
                 return FileResponse(p, media_type=MEDIA.get(p.suffix.lower(), "application/octet-stream"),
-                                    filename=p.name if p.suffix.lower() in (".pdf", ".dxf") else None)
+                                    filename=p.name if p.suffix.lower() in (".pdf", ".dxf") else None,
+                                    headers=headers)
         raise HTTPException(404, f"{name} not found for draft {draft_id}")
 
     # ---------- exports ----------

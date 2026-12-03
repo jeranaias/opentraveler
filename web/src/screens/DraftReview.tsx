@@ -602,6 +602,8 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           <Viewer
             draftId={draft.id}
             glbName={draft.geometry.glb_path ? fileName(draft.geometry.glb_path) : null}
+            glbUrl={draft.assets?.glb ?? null}
+            lodUrl={draft.assets?.glb_lod ?? null}
             highlight={featureFaces.length ? featureFaces : hovered ? hoverFaces : faces}
             frame={faces}
             frameAxis={frameAxis}

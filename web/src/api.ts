@@ -55,8 +55,70 @@ export interface PrintRequirement {
   note?: string | null;
 }
 
+export type ListSort = "updated" | "part" | "flags" | "created";
+export type ListStatus = "all" | "review" | "approved" | "released" | "failed";
+
+/** GET /drafts?limit=... : one page, filtered, searched and sorted by the server. */
+export interface ListQuery {
+  limit: number;
+  /** opaque keyset cursor from the previous page (tied to the sort) */
+  cursor?: string | null;
+  sort?: ListSort;
+  status?: ListStatus;
+  project?: string;
+  q?: string;
+  make_buy?: "make" | "buy";
+  family?: string;
+  signal?: AbortSignal;
+}
+
+export interface DraftPage {
+  rows: DraftSummary[];
+  /** uploads still drafting or failed (first page only) */
+  pending: DraftSummary[];
+  next_cursor: string | null;
+  /** rows matching the filters */
+  total: number;
+  projects: string[];
+  version: number;
+  pending_total: number | null;
+}
+
+/** GET /drafts/summary: the header stats without listing every draft. */
+export interface DraftsSummary {
+  total: number;
+  by_status: Record<string, number>;
+  review: number;
+  approved: number;
+  releasing: number;
+  released: number;
+  failed: number;
+  decisions: number;
+  /** every open draft reported its decision count (else some counts are flagged lines) */
+  exact: boolean;
+  gate_pending: number;
+  projects: string[];
+  pending: number;
+  version: number;
+}
+
+/** GET /queue: the drafting workers. Cheap; polled as the progress channel. */
+export interface QueueState {
+  runner: boolean;
+  queue: { queued: number; running: number; done: number; failed: number };
+  workers: Record<string, unknown> | null;
+  version: number;
+}
+
 export interface Api {
+  /** Every draft (legacy, unpaged). Prefer listPage + summary. */
   listDrafts(): Promise<DraftSummary[]>;
+  listPage(q: ListQuery): Promise<DraftPage>;
+  summary(project?: string, signal?: AbortSignal): Promise<DraftsSummary>;
+  queue(signal?: AbortSignal): Promise<QueueState>;
+  /** an asset URL from Draft.assets (immutable blob) */
+  getAsset(url: string, kind: "binary", signal?: AbortSignal): Promise<ArrayBuffer>;
+  getAsset(url: string, kind: "text", signal?: AbortSignal): Promise<string>;
   /** Throws DraftPending while the upload is still being drafted. */
   getDraft(id: string): Promise<Draft>;
   uploadPart(f: UploadFields): Promise<{ id: string | null }>;
@@ -224,27 +286,101 @@ export function normalizeJob(id: string, x: Record<string, unknown>): JobState {
 
 const enc = encodeURIComponent;
 
+/** Blob and file URLs from the API are relative to the API root. */
+export function apiUrl(u: string): string;
+export function apiUrl(u: string | null | undefined): string | null;
+export function apiUrl(u: string | null | undefined): string | null {
+  if (!u) return null;
+  return u.startsWith("/") && !u.startsWith(BASE + "/") ? BASE + u : u;
+}
+
+const thumbOf = (t: unknown): DraftSummary["thumb"] => {
+  const x = t as { light?: string; dark?: string } | null | undefined;
+  return x?.light ? { light: apiUrl(x.light), dark: apiUrl(x.dark ?? x.light) } : null;
+};
+
+/** One row of GET /drafts?limit=..., with the API-relative URLs made absolute. */
+export function rowOf(x: Record<string, unknown>): DraftSummary {
+  const s = summarize(x);
+  const num = (v: unknown) => (v == null ? null : Number(v));
+  return {
+    ...s, thumb: thumbOf(x.thumb), glb_lod: apiUrl(x.glb_lod as string | null), gate_pending: !!x.gate_pending,
+    material: (x.material as string | null) ?? null, quantity: num(x.quantity), ops: num(x.ops), chars: num(x.chars),
+    setup_min: num(x.setup_min), run_min: num(x.run_min), machine_min: num(x.machine_min),
+  };
+}
+
+/** An upload still drafting (or failed), as a card. */
+export function pendingRow(p: Record<string, unknown>): DraftSummary {
+  return {
+    // the part number and description it was submitted with; the file name when the server is older
+    id: String(p.id), part_number: String(p.part_number || p.filename || p.id), revision: "",
+    description: String(p.description ?? ""),
+    status: "drafted", flags: null, questions: null, updated_at: (p.created_at as string) ?? null,
+    pending: { state: String(p.state), error: (p.error as string | null) ?? null,
+               filename: (p.filename as string | null) ?? null, stage: (p.stage as string | null) ?? null },
+    project: (p.project as string | null) ?? null, make_buy: (p.make_buy as DraftSummary["make_buy"]) ?? null,
+  };
+}
+
+function absAssets(d: Draft): Draft {
+  const a = (d as { assets?: Record<string, string> }).assets;
+  if (!a) return d;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(a)) if (v) out[k] = apiUrl(v);
+  return { ...d, assets: out };
+}
+
+function listParams(q: ListQuery): string {
+  const p = new URLSearchParams({ limit: String(q.limit) });
+  if (q.cursor) p.set("cursor", q.cursor);
+  if (q.sort) p.set("sort", q.sort);
+  if (q.status && q.status !== "all") p.set("status", q.status);
+  if (q.project) p.set("project", q.project);
+  if (q.q?.trim()) p.set("q", q.q.trim());
+  if (q.make_buy) p.set("make_buy", q.make_buy);
+  if (q.family) p.set("family", q.family);
+  return p.toString();
+}
+
 const http: Api = {
   async listDrafts() {
     const body = await req("/drafts");
     const rows = Array.isArray(body) ? body : ((body as { drafts?: unknown[] })?.drafts ?? []);
     const pending = Array.isArray(body) ? [] : ((body as { pending?: Record<string, unknown>[] })?.pending ?? []);
-    return [
-      ...pending.map((p): DraftSummary => ({
-        // the part number and description it was submitted with; the file name when the server is older
-        id: String(p.id), part_number: String(p.part_number || p.filename || p.id), revision: "",
-        description: String(p.description ?? ""),
-        status: "drafted", flags: null, questions: null, updated_at: (p.created_at as string) ?? null,
-        pending: { state: String(p.state), error: (p.error as string | null) ?? null,
-                   filename: (p.filename as string | null) ?? null },
-        project: (p.project as string | null) ?? null, make_buy: (p.make_buy as DraftSummary["make_buy"]) ?? null,
-      })),
-      ...(rows as Record<string, unknown>[]).map(summarize),
-    ];
+    return [...pending.map(pendingRow), ...(rows as Record<string, unknown>[]).map(summarize)];
+  },
+  async listPage(q) {
+    const b = (await req(`/drafts?${listParams(q)}`, { signal: q.signal })) as Record<string, unknown>;
+    const rows = ((b.drafts ?? []) as Record<string, unknown>[]).map(rowOf);
+    return {
+      rows, pending: ((b.pending ?? []) as Record<string, unknown>[]).map(pendingRow),
+      next_cursor: (b.next_cursor as string | null) ?? null, total: Number(b.total ?? rows.length),
+      projects: (b.projects as string[] | undefined) ?? [], version: Number(b.version ?? 0),
+      pending_total: b.pending_total == null ? null : Number(b.pending_total),
+    };
+  },
+  async summary(project, signal) {
+    const b = (await req(`/drafts/summary${project ? `?project=${enc(project)}` : ""}`, { signal })) as Partial<DraftsSummary>;
+    return {
+      total: b.total ?? 0, by_status: b.by_status ?? {}, review: b.review ?? 0, approved: b.approved ?? 0, releasing: b.releasing ?? 0,
+      released: b.released ?? 0, failed: b.failed ?? 0, decisions: b.decisions ?? 0, exact: b.exact ?? true,
+      gate_pending: b.gate_pending ?? 0, projects: b.projects ?? [], pending: Number(b.pending ?? 0), version: b.version ?? 0,
+    };
+  },
+  async queue(signal) {
+    const b = (await req("/queue", { signal })) as Partial<QueueState>;
+    return { runner: !!b.runner, queue: { queued: 0, running: 0, done: 0, failed: 0, ...(b.queue ?? {}) },
+      workers: b.workers ?? null, version: Number(b.version ?? 0) };
+  },
+  async getAsset(url: string, kind: "binary" | "text", signal?: AbortSignal) {
+    const r = await fetch(apiUrl(url), { signal });
+    if (!r.ok) throw new ApiError(r.status, `${r.status}: ${url}`);
+    return (kind === "binary" ? r.arrayBuffer() : r.text()) as never;
   },
   async getDraft(id) {
     const { status, body } = await reqRaw(`/drafts/${enc(id)}`);
-    if (isDraft(body)) return body;
+    if (isDraft(body)) return absAssets(body);
     const b = (body ?? {}) as { state?: string; error?: string | null };
     if (status === 202 || b.state) throw new DraftPending(b.state ?? "pending", b.error ?? null);
     throw new ApiError(status, "unexpected draft response");
@@ -267,15 +403,15 @@ const http: Api = {
   },
   async patchOperation(id, seq, patch) {
     const b = await req(`/drafts/${enc(id)}/routing/operations/${seq}`, json("PATCH", patch));
-    return isDraft(b) ? b : this.getDraft(id);
+    return isDraft(b) ? absAssets(b) : this.getDraft(id);
   },
   async patchCharacteristic(id, charId, patch) {
     const b = await req(`/drafts/${enc(id)}/inspection/${enc(charId)}`, json("PATCH", patch));
-    return isDraft(b) ? b : this.getDraft(id);
+    return isDraft(b) ? absAssets(b) : this.getDraft(id);
   },
   async answer(id, answers) {
     const b = await req(`/drafts/${enc(id)}/answers`, json("POST", { answers }));
-    return isDraft(b) ? b : this.getDraft(id);
+    return isDraft(b) ? absAssets(b) : this.getDraft(id);
   },
   async confirmConfirmation(id, index, reason) {
     await req(`/drafts/${enc(id)}/confirmations/${index}`, json("POST", { reason }));
@@ -284,13 +420,13 @@ const http: Api = {
   async attachDrawing(id, file) {
     if (!file) {
       const b = await req(`/drafts/${enc(id)}/drawing/attachment`, json("DELETE", {}));
-      return isDraft(b) ? b : this.getDraft(id);
+      return isDraft(b) ? absAssets(b) : this.getDraft(id);
     }
     const fd = new FormData();
     fd.append("file", file, file.name);
     fd.append("user", currentUser);
     const b = await req(`/drafts/${enc(id)}/drawing/attachment`, { method: "POST", body: fd });
-    return isDraft(b) ? b : this.getDraft(id);
+    return isDraft(b) ? absAssets(b) : this.getDraft(id);
   },
   attachedDrawingUrl(id) {
     return `${BASE}/files/${enc(id)}/shop_drawing.pdf`;
@@ -314,7 +450,7 @@ const http: Api = {
     guardApproverName();
     const b = await req(`/drafts/${enc(id)}/approve`, json("POST", {
       accept, ...(reason ? { reason } : {}), ...(withoutDrawing ? { without_drawing: true } : {}) }));
-    return isDraft(b) ? b : this.getDraft(id);
+    return isDraft(b) ? absAssets(b) : this.getDraft(id);
   },
   async release(id) {
     const b = (await req(`/drafts/${enc(id)}/release`, json("POST", {}))) as { job_id: string };

@@ -5,7 +5,7 @@ import { ConfidenceChip } from "../components/Chips";
 import { fmtTol } from "../format";
 import { reducedMotion } from "../components/theme";
 import { charName, drawingProblems } from "../resolve";
-import { drawingNotReady } from "../decide";
+import { drawingGate, drawingNotReady } from "../decide";
 import { CharValue } from "./DecideTab";
 
 /** Parse the drawing SVG, strip anything executable, and tag balloons. */
@@ -151,14 +151,38 @@ export function DrawingTab(props: {
 }) {
   const { draft } = props;
   const name = fileName(draft.drawing.svg_path);
+  const svgUrl = draft.assets?.svg ?? null;
   const wrap = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   const [aspect, setAspect] = useState(420 / 297);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [err, setErr] = useState("");
-  const [view, setView] = useState({ s: 0.5, x: 0, y: 0 });
-  const [dragging, setDragging] = useState(false);
+  // pan and zoom live in a ref and reach the DOM in one requestAnimationFrame write: no React
+  // render per wheel or pointer event
+  const view = useRef({ s: 0.5, x: 0, y: 0 });
+  const pct = useRef<HTMLSpanElement>(null);
+  const raf = useRef(0);
+  const idle = useRef(0);
   const fitted = useRef(false);
+  const paint = useCallback(() => {
+    raf.current = 0;
+    const v = view.current;
+    if (sheet.current) sheet.current.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.s})`;
+    if (pct.current) pct.current.textContent = `${Math.round(v.s * 100)}%`;
+  }, []);
+  /** Set the view; `moving` keeps the sheet on its own layer until the gesture settles. */
+  const setView = useCallback((next: (v: { s: number; x: number; y: number }) => { s: number; x: number; y: number }, moving = true) => {
+    view.current = next(view.current);
+    if (!moving) { cancelAnimationFrame(raf.current); paint(); }
+    else if (!raf.current) raf.current = requestAnimationFrame(paint);
+    const w = wrap.current;
+    if (moving && w) {
+      w.classList.add("moving");
+      window.clearTimeout(idle.current);
+      idle.current = window.setTimeout(() => w.classList.remove("moving"), 160);
+    }
+  }, [paint]);
+  useEffect(() => () => { cancelAnimationFrame(raf.current); window.clearTimeout(idle.current); }, []);
 
   const balloonToChar = useMemo(() => {
     const m = new Map<string, string>();
@@ -175,7 +199,8 @@ export function DrawingTab(props: {
     fitted.current = false;
     (async () => {
       try {
-        const text = await (await api()).getFile(draft.id, name, "text");
+        const a = await api();
+        const text = svgUrl ? await a.getAsset(svgUrl, "text") : await a.getFile(draft.id, name, "text");
         const p = prepareSvg(text);
         if (cancelled) return;
         if (!p) throw new Error("not an SVG");
@@ -190,15 +215,15 @@ export function DrawingTab(props: {
       }
     })();
     return () => { cancelled = true; };
-  }, [draft.id, name]);
+  }, [draft.id, name, svgUrl]);
 
   const fit = useCallback(() => {
     const el = wrap.current;
     if (!el) return;
     const w = el.clientWidth - 24, h = el.clientHeight - 24;
     const s = Math.min(w / SHEET_W, h / (SHEET_W / aspect));
-    setView({ s, x: (el.clientWidth - SHEET_W * s) / 2, y: (el.clientHeight - (SHEET_W / aspect) * s) / 2 });
-  }, [aspect]);
+    setView(() => ({ s, x: (el.clientWidth - SHEET_W * s) / 2, y: (el.clientHeight - (SHEET_W / aspect) * s) / 2 }), false);
+  }, [aspect, setView]);
 
   useLayoutEffect(() => {
     if (state === "ready" && !fitted.current) { fit(); fitted.current = true; }
@@ -233,24 +258,24 @@ export function DrawingTab(props: {
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, []);
+  }, [setView]);
 
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest("button")) return;
-    drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
+    drag.current = { x: e.clientX, y: e.clientY, vx: view.current.x, vy: view.current.y, moved: false };
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
-    if (!d.moved && Math.hypot(dx, dy) > 3) { d.moved = true; setDragging(true); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }
+    if (!d.moved && Math.hypot(dx, dy) > 3) { d.moved = true; wrap.current?.classList.add("dragging"); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }
     if (d.moved) setView((v) => ({ ...v, x: d.vx + dx, y: d.vy + dy }));
   };
   const onPointerUp = (e: React.PointerEvent) => {
     const d = drag.current;
     drag.current = null;
-    setDragging(false);
+    wrap.current?.classList.remove("dragging");
     if (d && !d.moved) {
       const g = (e.target as Element).closest?.("[data-balloon]");
       if (g) {
@@ -276,7 +301,7 @@ export function DrawingTab(props: {
       <div className="tabbody drawing-split">
         <div
           ref={wrap}
-          className={`drawing${dragging ? " dragging" : ""}`}
+          className="drawing"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -289,7 +314,6 @@ export function DrawingTab(props: {
             className="sheet"
             style={{
               width: SHEET_W, height: SHEET_W / aspect,
-              transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})`,
               visibility: state === "ready" ? "visible" : "hidden",
             }}
           />
@@ -299,7 +323,7 @@ export function DrawingTab(props: {
             <button className="btn small icon" title="Zoom in" onClick={() => zoom(1.25)}>+</button>
             <button className="btn small icon" title="Zoom out" onClick={() => zoom(0.8)}>−</button>
             <button className="btn small" title="Fit sheet (double-click)" onClick={fit}>Fit</button>
-            <span className="chip neutral num" style={{ alignSelf: "center" }}>{Math.round(view.s * 100)}%</span>
+            <span ref={pct} className="chip neutral num" style={{ alignSelf: "center" }}>50%</span>
           </div>
           {sel && (
             <div className="drawing-sel">
@@ -319,7 +343,9 @@ export function DrawingTab(props: {
         <span>Views: {d.views.join(", ")}</span>
         <span>{d.dimensions.filter((x) => x.balloon != null).length} balloons</span>
         {own ? <span>Released drawing: the shop's own PDF {own.split(/[\\/]/).pop()}</span>
-          : notReady ? (
+          : notReady && drawingGate(draft).checker.pending && !drawingGate(draft).checks_failed.length ? (
+            <span className="faint" title={drawingGate(draft).checker.note ?? "The sheet checker has not answered yet"}>Checking the sheet…</span>
+          ) : notReady ? (
             <span className="tf-warn" title={drawingProblems(draft).problems.join("; ")}>
               Not ready (generator issue){props.onDecide && <> · <button className="linkbtn" onClick={props.onDecide}>choose how to release</button></>}
             </span>

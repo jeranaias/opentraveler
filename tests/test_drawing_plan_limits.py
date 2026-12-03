@@ -76,6 +76,7 @@ def test_sheet_limits_equal_plan_limits(tmp_path, name):
     assert tol01(lint(dwg.svg_path, meta={"tolerances": bad}, drawing=dwg, geometry=geo))
 
 
+@pytest.mark.timeout(900)  # the heavy hero parts (spindle_shaft ~440 s on a loaded runner)
 @pytest.mark.parametrize("name", PARTS)
 def test_plan_true_positions_are_frames(tmp_path, name):
     """A true-position row of the plan is a feature control frame with its zone and

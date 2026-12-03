@@ -31,7 +31,6 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
 
-from mfgr import pipeline
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
 from mfgr.api.service import Conflict, Invalid, Service, carry_review, clean_reason, flags
@@ -207,10 +206,7 @@ class ShopApi:
             d = svc._editable(draft_id, who)
             before = flags(d)
             prev = svc._pipeline_values(d)
-            try:
-                new = pipeline.redraft(d, svc.draft_dir(d.id), svc.stages)
-            except pipeline.PipelineError as e:
-                raise Conflict(f"re-draft failed: {e}") from e
+            new = svc.redraft_draft(d)  # in a worker when the job runner is on
             at = now()
             new = new.model_copy(update={"status": DraftStatus.in_review})
             new, carried, merges = carry_review(d, new, prev, who, at)

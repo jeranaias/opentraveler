@@ -120,6 +120,12 @@ class Store:
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        #: called with each draft after it is inserted or saved (the service's index refresh)
+        self.listeners: list[Callable[[Draft], None]] = []
+        # reads outside a transaction go through a per-thread connection (WAL: readers never wait
+        # for a writer), so a long write never stalls a list or a detail view
+        self._local = threading.local()
+        self._readers: list[sqlite3.Connection] = []
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
@@ -138,6 +144,14 @@ class Store:
             self._db.execute("ALTER TABLE submissions ADD COLUMN part TEXT")
 
     def close(self) -> None:
+        for c in self._readers:
+            try:
+                c.close()
+            except sqlite3.Error as exc:
+                import logging
+
+                logging.getLogger(__name__).debug("reader connection not closed: %s", exc)
+        self._readers.clear()
         self._db.close()
 
     # ---------- transactions ----------
@@ -160,7 +174,21 @@ class Store:
 
         return _Tx()
 
+    def _reader(self) -> sqlite3.Connection:
+        c = getattr(self._local, "db", None)
+        if c is None:
+            c = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA query_only=ON")
+            self._local.db = c
+            with self._lock:
+                self._readers.append(c)
+        return c
+
     def _q(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
+        # this thread inside a transaction (or holding the lock) reads its own uncommitted writes
+        if self.path != ":memory:" and not self._lock._is_owned():  # type: ignore[attr-defined]
+            return self._reader().execute(sql, args).fetchall()
         with self._lock:
             return self._db.execute(sql, args).fetchall()
 
@@ -175,6 +203,16 @@ class Store:
                 " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 (draft.id, root_id or draft.id, revision, parent_id, draft.status.value,
                  draft.part.part_number, draft.model_dump_json(), t, t))
+            self._notify(draft)
+
+    def _notify(self, draft: Draft) -> None:
+        for fn in self.listeners:
+            try:
+                fn(draft)
+            except Exception:  # noqa: BLE001 - a listener never fails the write
+                import logging
+
+                logging.getLogger(__name__).exception("draft listener failed for %s", draft.id)
 
     def save_draft(self, draft: Draft, *, allow_frozen: bool = False) -> None:
         """Overwrite a draft. Refused once the stored row is released (frozen)."""
@@ -186,6 +224,7 @@ class Store:
                 raise FrozenDraft(f"draft {draft.id} is released and frozen")
             self._db.execute("UPDATE drafts SET status=?, data=?, updated_at=? WHERE id=?",
                              (draft.status.value, draft.model_dump_json(), now(), draft.id))
+            self._notify(draft)
 
     def get_draft(self, draft_id: str) -> Draft:
         rows = self._q("SELECT data FROM drafts WHERE id=?", (draft_id,))
@@ -389,10 +428,13 @@ class Store:
         return [{"user": r["actor"], "last_at": r["last_at"], "actions": r["n"],
                  "auth": None if r["auth"] is None else json.loads(r["auth"])} for r in rows]
 
-    def fail_stale(self) -> None:
-        """On startup: work that was in flight when the process died cannot finish."""
+    def fail_stale(self, submissions: bool = True) -> None:
+        """On startup: work that was in flight when the process died cannot finish. With the job
+        runner, uploads are resumed from its queue instead (``submissions=False``)."""
         with self._lock:
             self._db.execute("UPDATE jobs SET state='failed', error='server restarted during release',"
                              " updated_at=? WHERE state IN ('queued','running')", (now(),))
+            if not submissions:
+                return
             self._db.execute("UPDATE submissions SET state='failed', error='server restarted while"
                              " drafting', updated_at=? WHERE state IN ('pending','running')", (now(),))
