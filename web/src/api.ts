@@ -19,7 +19,7 @@
 import type {
   AcceptItem, AuditRow, CharacteristicPatch, Draft, DraftSummary, JobState, Me, OperationPatch, ReleaseResult,
 } from "./types";
-import { countFlags, type AnswerField } from "./flags";
+import { countFlags, openQuestions, type AnswerField } from "./flags";
 import { openDecisions } from "./decide";
 import { guardApproverName } from "./names";
 import type { ReviewRule } from "./shopTypes";
@@ -130,6 +130,8 @@ export interface Api {
   answer(id: string, answers: Answers): Promise<Draft>;
   /** confirm one draft confirmation (`confirm:<index>`) before approval */
   confirmConfirmation(id: string, index: number, reason: string): Promise<Draft>;
+  /** answer a geometry or route question (`question:<index>`) with a reason; printed on the traveler */
+  answerQuestion(id: string, index: number, reason: string): Promise<Draft>;
   /** the shop's own drawing PDF, released in place of the generated sheet; null removes it */
   attachDrawing(id: string, file: File | null): Promise<Draft>;
   /** a URL that opens the attached shop drawing */
@@ -228,7 +230,7 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
       status: x.status,
       flags: f.ops + f.chars + f.drawing,
       decisions: openDecisions(x).count,
-      questions: x.routing.questions.length,
+      questions: openQuestions(x).length,
       drawing_checks_failed: x.drawing_gate?.checks_failed.length ?? null,
       updated_at: ((x as unknown as Record<string, unknown>).updated_at as string | undefined) ?? lastEditTime(x),
       pending: null,
@@ -418,6 +420,10 @@ const http: Api = {
   async confirmConfirmation(id, index, reason) {
     await req(`/drafts/${enc(id)}/confirmations/${index}`, json("POST", { reason }));
     return this.getDraft(id);
+  },
+  async answerQuestion(id, index, reason) {
+    const b = await req(`/drafts/${enc(id)}/questions/${index}/answer`, json("POST", { reason }));
+    return this.getDraft((b as { draft_id?: string }).draft_id ?? id);
   },
   async attachDrawing(id, file) {
     if (!file) {

@@ -41,7 +41,8 @@ from mfgr.api.auth import Identity
 from mfgr.api.carbon import CarbonConfig, basic_release, make_backend, release_fn
 from mfgr.api.store import ACTING_AUTH, NotFound, Store, content_hash, now
 from mfgr.carbon.base import CarbonBackend
-from mfgr.model import Confidence, Draft, DraftStatus, PartInput, ReleaseResult, approver_problem
+from mfgr.model import (Confidence, Draft, DraftStatus, PartInput, ReleaseResult, answered_questions,
+                        approver_problem, open_questions)
 
 log = logging.getLogger(__name__)
 
@@ -146,6 +147,16 @@ def confirmed_confirmations(d: Draft) -> dict[str, dict]:
     """Draft confirmations already confirmed before approval (by a person, or by a shop review
     rule), by their text: {text: {by, at, reason, rule?}}. Stored in the draft's edits."""
     return {e["text"]: e for e in d.edits if e.get("kind") == "confirmation" and e.get("text")}
+
+
+#: routing questions no part field can answer (what the geometry shows, or the route itself):
+#: a reviewer answers them with a reason, recorded in the edits and printed on the traveler
+_REASONED = re.compile(r"^(geometry:|the part may not be one machined body|no work center for )", re.I)
+
+
+def reasoned_question(q: str) -> bool:
+    """True for a geometry or route question answered with a reason (not by a part field)."""
+    return bool(_REASONED.match(q.strip()))
 
 
 def open_confirmations(d: Draft) -> list[tuple[int, str]]:
@@ -306,7 +317,10 @@ def open_decisions(d: Draft, gate: dict | None = None, status: str | None = None
     openDecisions in web/src/decide.ts plus the drawing term the web view adds."""
     lines = _flagged_lines(d)
     questions, absorbed = [], set()
+    answered = answered_questions(d)
     for i, q in enumerate(d.routing.questions):
+        if q in answered:
+            continue
         clears = [ref for ref, rs in lines if rs and all(question_covers(q, r) for r in rs)]
         touches = [ref for ref, rs in lines if ref not in clears and any(question_covers(q, r) for r in rs)]
         questions.append({"index": i, "text": q, "clears": clears, "touches": touches})
@@ -432,7 +446,7 @@ class Service:
         if pending and self.runner is not None:  # checked in the background, at bulk priority
             self.runner.enqueue_derive(d.id, priority=0)
         return {"status": rs["status"], "decision_count": dec["count"], "flag_count": dec["flagged"],
-                "question_count": len(d.routing.questions),
+                "question_count": len(open_questions(d)),
                 "drawing_checks_failed": len(rs["gate"]["checks_failed"]), "gate_pending": pending}
 
     def _history(self) -> list[dict] | None:
@@ -1207,9 +1221,13 @@ def flags(d: Draft) -> list[dict]:
             {"field": m["field"], "before": m["before"], "engineer": m["engineer"],
              "redrafted": m["redrafted"]})
     out: list[dict] = []
+    answered = answered_questions(d)
     for q_i, q in enumerate(d.routing.questions):
+        if q in answered:  # answered with a reason: shown on the traveler, not a flag
+            continue
         out.append({"ref": f"question:{q_i}", "kind": "question", "label": q, "reasons": [q],
-                    "acceptable": False, "confirm_each": False})
+                    "acceptable": False, "confirm_each": False,
+                    **({"answer_with_reason": True} if reasoned_question(q) else {})})
     # one confirmation for many lines (general tolerances, +/- locations, no shop history)
     for c_i, c in open_confirmations(d):
         out.append({"ref": f"confirm:{c_i}", "kind": "confirmation", "label": c, "reasons": [c],

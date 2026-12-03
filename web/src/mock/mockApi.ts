@@ -17,7 +17,7 @@
 import type { Api, DraftsSummary, ListQuery } from "../api";
 import { ApiError, DraftPending, getUser, normalizeJob, pendingRow, summarize } from "../api";
 import type { AcceptItem, ApprovalVoid, AuditRow, Confidence, Draft, DraftStatus, DraftSummary, JobState, Me, Merge, ReleaseRecord } from "../types";
-import { acceptableRefs, draftConfirmations, needsConfirm, pendingMerges, questionField, reasonOk } from "../flags";
+import { acceptableRefs, draftConfirmations, needsConfirm, openQuestions, pendingMerges, questionField, reasonOk, reasonedQuestion } from "../flags";
 import { drawingBlock, drawingGate, hasOperationFor, manualOpQuestion, missingOperations, openDecisions } from "../decide";
 import { DRAFTED_AT, HERO, draftId, heroDraft, heroFiles, heroFolders, heroRedraft } from "./sample";
 import { guardApproverName } from "../names";
@@ -673,6 +673,21 @@ export const mockApi: Api = {
     return view(d);
   },
 
+  async answerQuestion(id, index, reason) {
+    await wait(120);
+    need("reviewer", "answering a question");
+    const d = get(id);
+    const text = d.routing.questions[index];
+    if (text === undefined) throw err(404, `not found: question ${index}`);
+    if (!reasonedQuestion(text)) throw err(422, "this question is answered by a part field, not by a reason");
+    if ((reason ?? "").trim().length < 10) throw err(422, "answering a question needs a reason the reviewer can read (at least 10 characters)");
+    editable(d, who());
+    const at = now();
+    d.edits.push({ kind: "question_answer", text, by: who(), at, reason: reason.trim() });
+    log(d.id, who(), "question_answered", `routing.questions[${index}]`, text, null, at, reason.trim());
+    return view(d);
+  },
+
   async attachDrawing(id, file) {
     await wait(260);
     need("reviewer", "attaching a drawing");
@@ -825,7 +840,7 @@ export const mockApi: Api = {
     const refs = [...acceptableRefs(d), ...merged];
     const unknown = [...items.keys()].filter((r) => !refs.includes(r));
     if (unknown.length) throw err(422, `accepted refs are not flagged lines: ${unknown.join(", ")}`);
-    if (d.routing.questions.length) throw err(409, "draft has open questions; answer them first");
+    if (openQuestions(d).length) throw err(409, "draft has open questions; answer them first");
     const open = refs.filter((r) => !items.has(r) || merged.has(r));
     if (open.length) throw err(409, `draft has flagged lines; edit them or accept them explicitly (${open.join(", ")})`);
     const shared = reasonOk(reason) ? reason!.trim() : null;

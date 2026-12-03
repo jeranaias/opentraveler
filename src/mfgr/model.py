@@ -639,6 +639,19 @@ class Draft(BaseModel):
     edits: list[dict] = Field(default_factory=list)  # every reviewer edit, kept as training data
 
 
+def answered_questions(d: Draft) -> dict[str, dict]:
+    """Routing questions a reviewer answered with a reason, by their text: {text: {by, at, reason}}.
+    Kept in the edits by text, so a re-draft that asks the same question keeps the answer and a
+    changed question is asked again."""
+    return {e["text"]: e for e in d.edits if e.get("kind") == "question_answer" and e.get("text")}
+
+
+def open_questions(d: Draft) -> list[str]:
+    """Routing questions not yet answered with a reason (a part-field answer re-drafts them away)."""
+    done = answered_questions(d)
+    return [q for q in d.routing.questions if q not in done]
+
+
 APPROVAL_FIELDS = {"status", "approved_by", "approved_at", "approval_sha256", "edits"}
 
 #: fields added after drafts were first signed, with their defaults: left out of the hash

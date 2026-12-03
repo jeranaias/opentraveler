@@ -679,7 +679,8 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           )}
           {tab === "questions" && (
             <QuestionsTab draft={draft} locked={locked}
-              onAnswer={answer} focus={qFocus} />
+              onAnswer={answer} focus={qFocus}
+              onReason={(index, reason) => run(async () => (await api()).answerQuestion(id, index, reason))} />
           )}
           {tab === "history" && <HistoryTab draft={draft} />}
         </div>

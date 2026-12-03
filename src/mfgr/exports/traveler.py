@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mfgr.model import Draft, ShopConfig
+from mfgr.model import Draft, ShopConfig, answered_questions
 
 from . import units as U
 from ._common import PrintInfo, approval_stamp, char_number, is_outside, wc_name
@@ -81,6 +81,14 @@ def print_record_rows(d: Draft) -> list[list[str]]:
 def sampling_text(kind: str, n: int | None) -> str:
     return {"all": "100%", "first_last": "first + last"}.get(kind) or (
         f"first + 1 in {n}" if kind == "every_n" and n else kind)
+
+
+def answered_rows(d: Draft) -> list[list[str]]:
+    """Questions answered with a reason (geometry, route): question, reason, by and date. The floor
+    sees what the reviewer decided the model or route does not show."""
+    done = answered_questions(d)
+    return [[q, done[q].get("reason") or "", done[q].get("by") or "", str(done[q].get("at") or "")[:10]]
+            for q in d.routing.questions if q in done]
 
 
 def control_text(d: Draft, printed: PrintInfo | None = None, content_sha256: str | None = None) -> dict:
@@ -215,5 +223,15 @@ def write_traveler(d: Draft, path: str | Path, shop: ShopConfig | None = None, u
                                 ("GRID", (0, 0), (-1, -1), 0.3, colors.grey)]))
         story += [Spacer(1, 5 * mm), Paragraph("<b>Print record</b>", styles["Heading4"]), st, Spacer(1, 3 * mm),
                   Paragraph("Record every print (one row per print or plate):", small), so]
+    ans = answered_rows(d)
+    if ans:
+        at = Table([["Question", "Answered with reason", "By", "Date"]]
+                   + [[Paragraph(q, small), Paragraph(r, small), by, day] for q, r, by, day in ans],
+                   repeatRows=1, colWidths=[95 * mm, 110 * mm, 30 * mm, 22 * mm])
+        at.setStyle(TableStyle([("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 7.5),
+                                ("FONT", (0, 1), (-1, -1), "Helvetica", 7.5),
+                                ("BACKGROUND", (0, 0), (-1, 0), colors.Color(0.88, 0.88, 0.88)),
+                                ("GRID", (0, 0), (-1, -1), 0.3, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        story += [Spacer(1, 5 * mm), Paragraph("<b>Questions answered at review</b>", styles["Heading4"]), at]
     doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
     return p

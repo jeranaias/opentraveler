@@ -18,7 +18,7 @@ import threading
 from typing import Any, Callable
 
 from mfgr.api.store import Store, now
-from mfgr.model import Draft
+from mfgr.model import Draft, open_questions
 
 log = logging.getLogger(__name__)
 
@@ -118,7 +118,7 @@ class DraftIndex:
             "part_revision": p.revision, "description": p.description or "", "material": p.material,
             "quantity": p.quantity, "finish": p.finish, "project": p.project, "customer": p.customer,
             "make_buy": p.make_buy or "make", "family": d.routing.family,
-            "decision_count": dec, "flag_count": flag, "question_count": len(d.routing.questions),
+            "decision_count": dec, "flag_count": flag, "question_count": len(open_questions(d)),
             "drawing_checks_failed": c.get("drawing_checks_failed"),
             "work": dec if dec is not None else (flag if flag is not None else -1),
             "ops": len(ops), "chars": len(d.inspection.characteristics),

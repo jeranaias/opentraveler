@@ -32,7 +32,7 @@ from mfgr.carbon import mapping as carbon_mapping
 from mfgr.carbon.mapping import (DRAWING_FLAG, STOCK_FLAG, CarbonMapping, approval_record,
                                  mapping_fingerprint, stock_spec, stock_tag, with_shop)
 from mfgr.carbon.queue import CARBON_TIME_DP, diff_readback
-from mfgr.model import Draft, DraftStatus, ReleaseResult, ShopConfig, approval_problems
+from mfgr.model import Draft, DraftStatus, ReleaseResult, ShopConfig, approval_problems, open_questions
 
 RELEASABLE = {DraftStatus.approved, DraftStatus.releasing, DraftStatus.released}
 
@@ -127,8 +127,8 @@ def preflight(draft: Draft, shop: ShopConfig | None) -> list[str]:
     if draft.status not in RELEASABLE and not retry:
         errs.append(f"draft status is {draft.status.value}; only an approved draft is released")
     errs += [f"approval: {e}" for e in approval_problems(draft)]
-    if draft.routing.questions:
-        errs.append("routing has open questions: " + "; ".join(draft.routing.questions))
+    if open_questions(draft):
+        errs.append("routing has open questions: " + "; ".join(open_questions(draft)))
     if not draft.routing.operations:
         errs.append("routing has no operations")
     if (draft.routing.part_number, draft.routing.revision) != (draft.part.part_number, draft.part.revision):
