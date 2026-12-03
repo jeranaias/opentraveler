@@ -464,10 +464,10 @@ def analyse(d: AssemblyDraft) -> SupportReport:
             refs.append(f"op:{op.seq}:{lid}")
         have += new
         # the work rests on something
-        if have and not holds_all and not (set(op.held) & set(new)):  # a held part: someone holds the work
+        if have and not holds_all:
             on = rests_on(g, have, placed_fx, R, tol)
             res.rests_on = [_label(bom, fixture_key(f)) for f in on]
-            res.resting = bool(on)
+            res.resting = bool(on) or bool(set(op.held) & set(new))  # a held part: someone holds the work
         if not res.resting:
             if ungrounded_from.get(ctx) is None:
                 ungrounded_from[ctx] = op.seq

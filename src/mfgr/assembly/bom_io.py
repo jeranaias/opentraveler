@@ -134,6 +134,14 @@ def _placement(r: dict, row: int) -> list[float] | None:
     return None
 
 
+def _names(v) -> list[str]:
+    """A list cell: "a; b | c" from a CSV, or a JSON list."""
+    if v is None:
+        return []
+    parts = v if isinstance(v, (list, tuple)) else re.split(r"[;|,]", str(v))
+    return [str(x).strip() for x in parts if str(x).strip()]
+
+
 def _item_from(r: dict, row: int) -> AsmItem:
     pn = str(r["part_number"]).strip().lstrip(".").strip()
     kind = str(r.get("kind", "")).strip().lower() or None
@@ -160,9 +168,7 @@ def _item_from(r: dict, row: int) -> AsmItem:
     cg = None
     if all(k in r for k in ("cg_x", "cg_y", "cg_z")):
         cg = tuple(float(_num(r[k], k, row)) for k in ("cg_x", "cg_y", "cg_z"))
-    tags = r.get("tags")
-    if isinstance(tags, str):
-        tags = [t.strip().lower() for t in re.split(r"[;|,]", tags) if t.strip()]
+    tags = [t.lower() for t in _names(r.get("tags"))]
     it = AsmItem(
         part_number=pn, revision=str(r.get("revision", "A")), description=str(r.get("description", "")),
         kind=kind or "part", make_buy="buy" if (kind in ("buy", "consumable") or mb == "buy") else "make",
@@ -173,7 +179,7 @@ def _item_from(r: dict, row: int) -> AsmItem:
         lead_days=_num(r.get("lead_days"), "lead days", row), partner=r.get("partner"),
         location=r.get("location"), cure_min=_num(r.get("cure_min"), "cure time", row),
         torque_nm=_num(r.get("torque_nm"), "torque", row),
-        fixture_for=[x.strip() for x in re.split(r"[;|,]", str(r.get("fixture_for", ""))) if x.strip()],
+        fixture_for=_names(r.get("fixture_for")),
         tags=list(tags or []), draft_id=r.get("draft_id"))
     return it
 

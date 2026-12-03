@@ -223,3 +223,13 @@ def test_a_declared_mount_holds_a_part_with_a_small_gap():
     ops[1].mounts = {"L002": "L001"}
     f = support.check_support(_draft(far, ops, meshes)).findings
     assert f and "mm apart" in f[0], f
+
+
+def test_json_bom_list_cells_for_fixture_for_and_tags():
+    bom = bom_io.from_json([
+        {"level": 0, "part_number": "ROOT", "kind": "assembly"},
+        {"level": 1, "part_number": "A", "qty": 1, "tags": ["Structure", "late"]},
+        {"level": 1, "part_number": "JIG", "kind": "fixture", "fixture_for": ["ROOT", "A"]},
+    ])
+    assert bom.items["JIG"].fixture_for == ["ROOT", "A"]
+    assert bom.items["A"].tags == ["structure", "late"]
