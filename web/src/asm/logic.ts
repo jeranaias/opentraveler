@@ -89,7 +89,7 @@ export function consumedBy(ops: AsmOp[]): Map<string, number> {
 }
 
 export function blocking(checks: CheckResult[]): CheckResult[] {
-  return checks.filter((c) => !c.ok && (c.severity === "critical" || c.severity === "major"));
+  return checks.filter((c) => !c.ok && c.mode !== "warn" && !c.waived && (c.severity === "critical" || c.severity === "major"));
 }
 
 /** Why approval is refused, or null. */

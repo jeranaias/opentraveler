@@ -34,6 +34,8 @@ export interface AsmApi {
   moveConsume(id: string, line: string, to: number, reason?: string): Promise<AssemblyView>;
   redraft(id: string, sequence: File | null, reason: string): Promise<AssemblyView>;
   answer(id: string, qid: string, value: Record<string, unknown> | null, reason?: string, acceptProposal?: boolean): Promise<AssemblyView>;
+  waiveGate(id: string, gate: string, reason: string, opts?: { ref?: string | null; op?: number | null }): Promise<AssemblyView>;
+  revokeWaiver(id: string, waiverId: string, reason: string): Promise<AssemblyView>;
   approve(id: string, reason?: string): Promise<AssemblyView>;
   release(id: string): Promise<{ job_id: string }>;
   job(jobId: string): Promise<{ state: string; result?: Record<string, unknown> | null; error?: string | null }>;
@@ -102,6 +104,14 @@ const http: AsmApi = {
   },
   async answer(id, qid, value, reason, acceptProposal) {
     return (await req(`/assemblies/${enc(id)}/questions/${qid}/answer`, post({ value, reason, accept_proposal: !!acceptProposal }))) as AssemblyView;
+  },
+  async waiveGate(id, gate, reason, opts) {
+    guardApproverName();
+    return (await req(`/assemblies/${enc(id)}/waivers`, post({ gate, reason, ref: opts?.ref ?? null, op: opts?.op ?? null }))) as AssemblyView;
+  },
+  async revokeWaiver(id, waiverId, reason) {
+    guardApproverName();
+    return (await req(`/assemblies/${enc(id)}/waivers/${enc(waiverId)}`, post({ reason }, "DELETE"))) as AssemblyView;
   },
   async approve(id, reason) { guardApproverName(); return (await req(`/assemblies/${enc(id)}/approve`, post({ reason }))) as AssemblyView; },
   async release(id) { const b = (await req(`/assemblies/${enc(id)}/release`, post({}))) as { job_id: string }; return { job_id: b.job_id }; },

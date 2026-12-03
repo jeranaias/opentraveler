@@ -427,6 +427,22 @@ class ReviewRule(BaseModel):
     reason: str | None = None
 
 
+#: assembly release gates (ASM-08..ASM-12) configurable per process pack (block by default)
+ASSEMBLY_GATES = ("ASM-08", "ASM-09", "ASM-10", "ASM-11", "ASM-12")
+GateMode = Literal["block", "warn"]
+
+
+class AssemblyGatePolicy(BaseModel):
+    """Per-process-pack assembly gate overrides and access envelope settings.
+    Any gate not listed stays ``block`` (blocking for release unless waived)."""
+
+    process_pack: str = "default"
+    gates: dict[str, GateMode] = Field(default_factory=dict)
+    hand_envelope_mm: tuple[float, float, float] | None = None
+    tool_diameter_mm: float | None = None
+    tool_reach_mm: float | None = None
+
+
 class ShopConfig(BaseModel):
     """The shop: work centers, materials, rules and drafting defaults. Every work center's
     kind must be a built-in kind, a declared WorkCenterKind or a built-in family kind."""
@@ -453,6 +469,7 @@ class ShopConfig(BaseModel):
     receiving_mass_tol_pct: float = 5.0  # mass check band on bought items, +/- percent
     title_block: TitleBlockOptions | None = None
     printing: PrintShop | None = None  # printers, plates and per-material print defaults
+    assembly_gates: list[AssemblyGatePolicy] = Field(default_factory=list)  # ASM-08..12 per process pack
 
 
 # ---------- drafts ----------

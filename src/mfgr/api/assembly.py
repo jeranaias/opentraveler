@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
+from mfgr.assembly import checks as checks_mod
 from mfgr.assembly import docs as docs_mod
 from mfgr.assembly import mbom as mbom_mod
 from mfgr.assembly import scene as scene_mod
@@ -42,6 +43,7 @@ def view(svc: AssemblyService, asm_id: str) -> dict:
                                            "at": job["updated_at"], "result": job.get("result")}
     shop = svc.shop()
     out["shop_work_centers"] = [{"id": w.id, "name": w.name, "kind": w.kind} for w in (shop.work_centers if shop else [])]
+    out["release_summary"] = checks_mod.release_summary(d, shop)
     from mfgr.assembly.rollup import rollup
     out["rollup"] = d.rollup or rollup(d, shop, svc.bounds(d))
     return out
@@ -73,7 +75,7 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                      step: UploadFile | None = File(None), meshes_: list[UploadFile] = File(default=[], alias="meshes"),
                      project: str | None = Form(None), declared_mass_kg: float | None = Form(None),
                      declared_cg_mm: str | None = Form(None), fixtures: str | None = Form(None),
-                     release_after: str | None = Form(None),
+                     release_after: str | None = Form(None), process_pack: str | None = Form(None),
                      user: str | None = Form(None), ident: Identity = Depends(auth.current_identity)):
         """An indented BOM (csv / xlsx / json), with an optional build sequence (json), an
         assembly STEP (placements), item meshes (stl / glb) and fixture items (json list)."""
@@ -112,7 +114,8 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                 raise HTTPException(422, "fixtures is a JSON list of items") from None
         d = guard(svc.create, bb, bom.filename or "bom.csv", who, sequence=seq, step=st, meshes=ms,
                   project=project, declared_mass_kg=declared_mass_kg, declared_cg_mm=cg, fixtures=fx,
-                  release_after=[x for x in re.split(r"[;,\s]+", release_after or "") if x])
+                  release_after=[x for x in re.split(r"[;,\s]+", release_after or "") if x],
+                  process_pack=process_pack)
         return view(svc, d.id)
 
     @r.get("/assemblies/{asm_id}")
@@ -225,6 +228,22 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         who = _who(ident, body.get("user"), "an answer")
         guard(svc.answer, asm_id, qid, body.get("value"), who, body.get("reason"),
               bool(body.get("accept_proposal")))
+        return view(svc, asm_id)
+
+    @r.post("/assemblies/{asm_id}/waivers")
+    def add_waiver(asm_id: str, body: dict[str, Any] = Body(...), ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "waiving a release gate", APPROVER)
+        op_val = body.get("op")
+        op_seq = int(op_val) if op_val is not None and str(op_val).strip() != "" else None
+        guard(svc.waive_gate, asm_id, str(body.get("gate") or ""), str(body.get("reason") or ""), who,
+              ref=body.get("ref"), op=op_seq)
+        return view(svc, asm_id)
+
+    @r.delete("/assemblies/{asm_id}/waivers/{waiver_id}")
+    def delete_waiver(asm_id: str, waiver_id: str, body: dict[str, Any] = Body(default={}),
+                      ident: Identity = Depends(auth.current_identity)):
+        who = _who(ident, body.get("user"), "revoking a gate waiver", APPROVER)
+        guard(svc.revoke_waiver, asm_id, waiver_id, str(body.get("reason") or ""), who)
         return view(svc, asm_id)
 
     @r.post("/assemblies/{asm_id}/approve")

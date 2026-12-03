@@ -424,6 +424,22 @@ class CheckResult(BaseModel):
     severity: Literal["critical", "major", "minor", "info"] = "major"
     findings: list[str] = Field(default_factory=list)
     refs: list[str] = Field(default_factory=list)
+    mode: Literal["block", "warn"] = "block"  # effective shop policy for this gate
+    waived: bool = False  # True when all failing findings are covered by a named waiver
+    waivers: list[str] = Field(default_factory=list)  # waiver ids on this gate
+
+
+class GateWaiver(BaseModel):
+    """A named, reasoned waiver of a release gate (ASM-08..ASM-12), audited and printed on the
+    traveler and work instructions for the affected step."""
+
+    id: str  # "W001"
+    gate: str  # "ASM-08" .. "ASM-12"
+    ref: str | None = None  # optional scope: "op:20", "op:20:L004", or None (whole gate)
+    op: int | None = None  # op seq this waiver applies to (None = assembly-wide)
+    reason: str
+    by: str
+    at: str
 
 
 class OpSignoff(BaseModel):
@@ -488,6 +504,10 @@ class AssemblyDraft(BaseModel):
     #: strict release order (opt-in): part numbers that must be released in the parts store first,
     #: e.g. the fixtures the routing uses
     release_after: list[str] = Field(default_factory=list)
+    #: process pack id for shop gate overrides and access defaults (e.g. flat_cut_composite, sheet_metal)
+    process_pack: str | None = None
+    #: named, reasoned waivers on ASM-08..ASM-12 (audited, signed, printed on traveler & work instructions)
+    waivers: list[GateWaiver] = Field(default_factory=list)
 
     def op(self, seq: int) -> AsmOp | None:
         return next((o for o in self.operations if o.seq == seq), None)
@@ -502,11 +522,11 @@ class AssemblyDraft(BaseModel):
 #: what an approver signs: the build content (MBOM, routing, declared values); not the status,
 #: approval, serials, derived roll-ups or the question list (decisions are in it)
 _SIGNED = ("root", "revision", "mbom", "operations", "decisions", "declared_mass_kg", "declared_cg_mm",
-           "allow_overlap", "tolerances")
+           "allow_overlap", "tolerances", "waivers", "process_pack")
 #: fields added after assemblies were first signed: left out of the hash while at their default,
 #: so an existing approval keeps its signature
 _LATER_OP = {"paths": {}, "locate": {}, "method": None, "camera": None, "move_with": {}}
-_LATER_TOP = {"allow_overlap": [], "tolerances": {}}
+_LATER_TOP = {"allow_overlap": [], "tolerances": {}, "waivers": [], "process_pack": None}
 
 
 def approval_hash(d: AssemblyDraft) -> str:

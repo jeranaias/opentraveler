@@ -57,7 +57,10 @@
 .asm-crow { display: flex; align-items: center; gap: 8px; font-size: 12.5px; white-space: nowrap; overflow: hidden; }
 .asm-crow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
 .asm-crow.bad .dot { background: var(--err); }
+.asm-crow.waived .dot { background: var(--warn); }
 .asm-crow.info .dot { background: var(--text-3); }
+.asm-wrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; padding: 4px 0; border-top: 1px solid var(--line); }
+.asm-wrow:first-of-type { border-top: 0; }
 .asm-crow .num { color: var(--text-3); width: 52px; flex: none; }
 .asm-crow .faint { overflow: hidden; text-overflow: ellipsis; }
 .asm-answered { font-size: 12px; }

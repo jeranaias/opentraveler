@@ -105,6 +105,41 @@ export interface CheckResult {
   severity: "critical" | "major" | "minor" | "info";
   findings: string[];
   refs: string[];
+  mode?: "block" | "warn";
+  waived?: boolean;
+  waivers?: string[];
+}
+
+export interface GateWaiver {
+  id: string;
+  gate: string;
+  ref?: string | null;
+  op?: number | null;
+  reason: string;
+  by: string;
+  at: string;
+}
+
+export interface ReleaseGateStatus {
+  id: string;
+  name: string;
+  status: "passed" | "waived" | "warn" | "blocked";
+  mode: "block" | "warn";
+  severity: string;
+  findings_count: number;
+  waivers: Omit<GateWaiver, "gate">[];
+  waived_by: string[];
+}
+
+export interface ReleaseSummary {
+  process_pack: string;
+  ready: boolean;
+  gates: ReleaseGateStatus[];
+  gates_passed: string[];
+  gates_waived: string[];
+  gates_warned: string[];
+  gates_blocked: string[];
+  waivers: GateWaiver[];
 }
 
 export interface WcHours { setup_min: number; run_min: number; labour_min: number; ops: number[]; kind: string; name: string; hours: number; labour_hours: number }
@@ -160,6 +195,9 @@ export interface AssemblyView {
   diff: DiffRow[];
   kits: Kit[];
   approval_valid: boolean;
+  process_pack?: string | null;
+  waivers?: GateWaiver[];
+  release_summary?: ReleaseSummary;
   release?: { backend: string; by: string; at: string; result?: Record<string, unknown> | null } | null;
   shop_work_centers: { id: string; name: string; kind: string }[];
 }

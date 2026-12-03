@@ -408,6 +408,8 @@ def sequence_meta(data: bytes | str | dict) -> dict:
     out: dict = {}
     if data.get("schema"):
         out["schema"] = str(data["schema"])
+    if data.get("process_pack"):
+        out["process_pack"] = str(data["process_pack"]).strip()
     tol = data.get("tolerances") or {}
     if not isinstance(tol, dict):
         raise BomError("tolerances is an object of numbers (interference_mm, path_step_mm, path_clearance_mm)")

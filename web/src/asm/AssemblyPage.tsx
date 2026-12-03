@@ -155,6 +155,15 @@ export function AssemblyPage({ id, me, toast }: Props) {
             <div className="rs-row ok"><b>Released</b> {v.release.backend === "mock" ? "to the mock Carbon" : "to Carbon"} by {v.release.by} on {fmtTime(v.release.at)}
               <span className="faint"> · {Object.keys((v.release.result?.methods as Record<string, string>) ?? {}).length} make methods · read-back {((v.release.result?.readback_diff as string[]) ?? []).length ? "differs" : "clean"}</span></div>
           )}
+          {v.release_summary && (
+            <div className="rs-row">
+              <b>Release gates</b>: <span className="num">{v.release_summary.gates_passed.length}</span> passed
+              {v.release_summary.gates_waived.length > 0 && (
+                <> · <span className="chip warn">{v.release_summary.gates_waived.length} waived</span> <span className="faint">({v.release_summary.waivers.map((w) => `${w.gate} by ${w.by}`).join(", ")})</span></>
+              )}
+              {v.release_summary.gates_warned.length > 0 && <> · <span className="faint">{v.release_summary.gates_warned.length} warn</span></>}
+            </div>
+          )}
         </div>
       )}
 
@@ -175,7 +184,7 @@ export function AssemblyPage({ id, me, toast }: Props) {
             })}
           </div>
           <div className="tabbody asm-body">
-            {tab === "decide" && <DecideTab v={v} act={act} block={block} />}
+            {tab === "decide" && <DecideTab v={v} act={act} block={block} approver={approver} setAsk={setAsk} />}
             {tab === "structure" && <StructureTab v={v} act={act} setAsk={setAsk} onOp={(s) => { setSeq(s); }} />}
             {tab === "routing" && <RoutingTab v={v} seq={seq} onSeq={setSeq} act={act} setAsk={setAsk} />}
             {tab === "kits" && <KitsTab v={v} />}
@@ -227,11 +236,15 @@ function Rollups({ v }: { v: AssemblyView }) {
 
 // ---------------------------------------------------------------- To decide
 
-function DecideTab({ v, act, block }: { v: AssemblyView; act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean>; block: string | null }) {
+const WAIVABLE_GATES = new Set(["ASM-08", "ASM-09", "ASM-10", "ASM-11", "ASM-12"]);
+
+function DecideTab({ v, act, block, approver, setAsk }: { v: AssemblyView; act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean>; block: string | null; approver: boolean; setAsk: (a: Ask) => void }) {
   const open = v.questions.filter((q) => q.status !== "answered");
   const answered = v.questions.filter((q) => q.status === "answered");
   const failing = blocking(v.checks);
   const minor = v.checks.filter((c) => !c.ok && !failing.includes(c));
+  const waivers = v.waivers ?? [];
+  const editable = v.status === "drafted" || v.status === "in_review" || v.status === "approved";
   return (
     <div className="asm-decide">
       {open.length === 0 && failing.length === 0 && (
@@ -240,15 +253,45 @@ function DecideTab({ v, act, block }: { v: AssemblyView; act: (f: () => Promise<
       {open.map((q) => <QuestionCard key={q.id} q={q} v={v} act={act} />)}
       {failing.map((c) => (
         <div key={c.id} className="dcard asm-check bad">
-          <div className="dc-h"><span className="chip err">{c.id}</span><b>{c.name}</b></div>
+          <div className="dc-h">
+            <span className="chip err">{c.id}</span><b>{c.name}</b>
+            <span className="spacer" />
+            {editable && approver && WAIVABLE_GATES.has(c.id) && (
+              <button className="btn small" onClick={() => setAsk({
+                title: `Waive ${c.id}`, label: "Reason (printed on the traveler and work instructions)", confirm: "Record waiver",
+                run: (reason) => act(async () => (await asmApi()).waiveGate(v.id, c.id, reason), `Waiver recorded on ${c.id}`),
+              })}>Waive gate…</button>
+            )}
+          </div>
           <ul>{c.findings.map((f, i) => <li key={i}>{f}</li>)}</ul>
         </div>
       ))}
+      {waivers.length > 0 && (
+        <div className="asm-checks asm-waivers">
+          <div className="ar-k">Release gate waivers ({waivers.length})</div>
+          {waivers.map((w) => (
+            <div key={w.id} className="asm-wrow">
+              <span className="chip warn">{w.gate}</span>
+              <span className="num">{w.id}</span>
+              <span>{w.op != null ? `Op ${w.op}: ` : ""}{w.reason}</span>
+              <span className="faint">by <b>{w.by}</b> · {fmtTime(w.at)}</span>
+              {editable && approver && (
+                <button className="linkbtn" onClick={() => setAsk({
+                  title: `Revoke waiver ${w.id}`, label: "Reason for revoking", confirm: "Revoke",
+                  run: (reason) => act(async () => (await asmApi()).revokeWaiver(v.id, w.id, reason), `Waiver ${w.id} revoked`),
+                })}>Revoke</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="asm-checks">
-        <div className="ar-k">Checks</div>
+        <div className="ar-k">Checks{v.process_pack ? ` · pack: ${v.process_pack}` : ""}</div>
         {v.checks.map((c) => (
-          <div key={c.id} className={`asm-crow${c.ok ? " ok" : minor.includes(c) ? " info" : " bad"}`} title={c.findings.join("\n")}>
+          <div key={c.id} className={`asm-crow${c.ok ? " ok" : c.waived ? " waived" : minor.includes(c) ? " info" : " bad"}`} title={c.findings.join("\n")}>
             <span className="dot" /><span className="num">{c.id}</span><span>{c.name}</span>
+            {c.waived && <span className="chip warn">waived</span>}
+            {!c.ok && !c.waived && c.mode === "warn" && <span className="rchip">warn</span>}
             {!c.ok && c.findings[0] && <span className="faint">· {c.findings[0]}</span>}
           </div>
         ))}

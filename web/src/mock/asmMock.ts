@@ -177,6 +177,41 @@ export const asmMock: AsmApi = {
     audit("answer", qid, null, val, reason);
     return done(v);
   },
+  async waiveGate(id, gate, reason, opts) {
+    guardApproverName();
+    needReason(reason, "a gate waiver");
+    const v = find(id);
+    edited(v);
+    const list = v.waivers ?? (v.waivers = []);
+    const wid = `W${String(list.length + 1).padStart(3, "0")}`;
+    const w = { id: wid, gate, ref: opts?.ref ?? null, op: opts?.op ?? null, reason, by: getUser(), at: now() };
+    list.push(w);
+    for (const c of v.checks) {
+      if (c.id === gate) {
+        c.waivers = [...(c.waivers ?? []), wid];
+        if (!c.ok) c.waived = true;
+      }
+    }
+    audit("waive_gate", gate, null, w, reason);
+    return done(v);
+  },
+  async revokeWaiver(id, waiverId, reason) {
+    guardApproverName();
+    needReason(reason, "revoking a waiver");
+    const v = find(id);
+    edited(v);
+    const old = (v.waivers ?? []).find((x) => x.id === waiverId);
+    if (!old) throw new ApiError(422, `no waiver ${waiverId}`);
+    v.waivers = (v.waivers ?? []).filter((x) => x.id !== waiverId);
+    for (const c of v.checks) {
+      if (c.id === old.gate) {
+        c.waivers = (c.waivers ?? []).filter((x) => x !== waiverId);
+        if (!c.ok && c.waivers.length === 0) c.waived = false;
+      }
+    }
+    audit("revoke_waiver", old.gate, old, null, reason);
+    return done(v);
+  },
   async approve(id, reason) {
     guardApproverName();
     const v = find(id);

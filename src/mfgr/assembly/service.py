@@ -27,8 +27,8 @@ from mfgr.model import ShopConfig, approver_problem
 from . import bom_io, checks as checks_mod, draft as draft_mod, mbom as mbom_mod
 from . import mesh as mesh_mod
 from . import support as support_mod
-from .model import (AsmItem, AsmOp, AssemblyDraft, Bom, Consume, Decision, InspectionPoint, OpSignoff, SerialUnit,
-                    approval_hash)
+from .model import (AsmItem, AsmOp, AssemblyDraft, Bom, Consume, Decision, GateWaiver, InspectionPoint, OpSignoff,
+                    SerialUnit, approval_hash)
 
 log = logging.getLogger(__name__)
 
@@ -342,7 +342,8 @@ class AssemblyService:
     def create(self, bom_bytes: bytes, bom_name: str, actor: str, *, sequence: bytes | None = None,
                step: bytes | None = None, meshes: dict[str, bytes] | None = None, project: str | None = None,
                declared_mass_kg: float | None = None, declared_cg_mm: tuple[float, float, float] | None = None,
-               fixtures: list[dict] | None = None, release_after: list[str] | None = None) -> AssemblyDraft:
+               fixtures: list[dict] | None = None, release_after: list[str] | None = None,
+               process_pack: str | None = None) -> AssemblyDraft:
         try:
             ebom = bom_io.load_bom(bom_bytes, bom_name)
             steps = bom_io.load_sequence(sequence) if sequence else None
@@ -383,6 +384,7 @@ class AssemblyService:
         d2.created_at = d.created_at
         d2.notes = notes + d2.notes
         d2.release_after = release_order(ebom, release_after)
+        d2.process_pack = (process_pack or meta.get("process_pack") or "").strip() or None
         if meta:
             d2.tolerances, d2.allow_overlap = meta.get("tolerances", {}), meta.get("allow_overlap", [])
             d2.sequence_schema = meta.get("schema")
@@ -785,6 +787,56 @@ class AssemblyService:
             if not value.get("confirm"):
                 raise AsmInvalid("answer {\"confirm\": true}, or edit the routing")
 
+    # ------------------------------------------------------------ waivers
+
+    def waive_gate(self, asm_id: str, gate: str, reason: str, who: str, *, ref: str | None = None,
+                   op: int | None = None) -> AssemblyDraft:
+        """Record a named, reasoned waiver on a release gate (ASM-08..ASM-12). Audited, voids any
+        prior approval, and prints on the traveler and work instructions for that step."""
+        bad = approver_problem(who)
+        if not bad and (who or "").strip().lower() in ("system", "auto", "bot", "agent", "anonymous"):
+            bad = f"{who!r} is not a named person"
+        if bad:
+            raise AsmConflict(f"waiver refused: {bad}")
+        why = (reason or "").strip()
+        if len(why) < 3:
+            raise AsmInvalid("a gate waiver needs a reason (at least 3 characters)")
+        gate_id = (gate or "").strip().upper()
+        if gate_id not in checks_mod.WAIVABLE_GATES:
+            raise AsmInvalid(f"only release gates {', '.join(checks_mod.WAIVABLE_GATES)} can be waived (not {gate_id!r})")
+        with self._lock:
+            d = self._editable(asm_id)
+            clean_ref = (ref or "").strip() or None
+            op_seq = op
+            if op_seq is None and clean_ref and clean_ref.startswith("op:"):
+                parts = clean_ref.split(":")
+                if len(parts) >= 2 and parts[1].isdigit():
+                    op_seq = int(parts[1])
+            if op_seq is not None and d.op(op_seq) is None:
+                raise AsmInvalid(f"no op {op_seq}")
+            if clean_ref is None and op_seq is not None:
+                clean_ref = f"op:{op_seq}"
+            n = max((int(w.id[1:]) for w in d.waivers if w.id.startswith("W") and w.id[1:].isdigit()), default=0) + 1
+            waiver = GateWaiver(id=f"W{n:03d}", gate=gate_id, ref=clean_ref, op=op_seq, reason=why, by=who, at=now())
+            d.waivers.append(waiver)
+            return self._finish(d, who, "waive_gate", None, waiver.model_dump(mode="json"), why)
+
+    def revoke_waiver(self, asm_id: str, waiver_id: str, reason: str, who: str) -> AssemblyDraft:
+        """Remove an existing gate waiver (audited, voids prior approval)."""
+        bad = approver_problem(who)
+        if bad:
+            raise AsmConflict(f"revoking a waiver refused: {bad}")
+        why = (reason or "").strip()
+        if len(why) < 3:
+            raise AsmInvalid("revoking a waiver needs a reason")
+        with self._lock:
+            d = self._editable(asm_id)
+            old = next((w for w in d.waivers if w.id == waiver_id), None)
+            if old is None:
+                raise AsmInvalid(f"no waiver {waiver_id}")
+            d.waivers = [w for w in d.waivers if w.id != waiver_id]
+            return self._finish(d, who, "revoke_waiver", old.model_dump(mode="json"), None, why)
+
     # ------------------------------------------------------------ approval / release
 
     def approve(self, asm_id: str, who: str, reason: str | None) -> AssemblyDraft:
@@ -820,6 +872,10 @@ class AssemblyService:
             probs = approval_problems(d)
             if probs:
                 raise AsmConflict("release refused: " + "; ".join(probs))
+            blk = checks_mod.blocking(d)
+            if blk:
+                raise AsmConflict(f"release refused: {', '.join(c.id for c in blk)} failing",
+                                  {"checks": [c.model_dump() for c in blk]})
             waiting = sorted(set(d.release_after) - self.store.released_part_numbers(d.release_after))
             if waiting:
                 raise AsmConflict("release order: release " + ", ".join(waiting) + " first (this assembly is "
