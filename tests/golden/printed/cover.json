@@ -1,0 +1,301 @@
+{
+ "drawing": {
+  "part_number": "EX-PRT-102",
+  "revision": "A",
+  "sheet": "C",
+  "views": [
+   "front",
+   "top",
+   "right",
+   "iso"
+  ],
+  "characteristics": [
+   {
+    "id": "C001",
+    "description": "Overall size X 100.00"
+   },
+   {
+    "id": "C002",
+    "description": "Overall size Y 60.00"
+   },
+   {
+    "id": "C003",
+    "description": "Overall size Z 20.00"
+   },
+   {
+    "id": "C004",
+    "description": "Sheet thickness 2"
+   },
+   {
+    "id": "C005",
+    "description": "F001..F004 4X hole dia 3.40"
+   },
+   {
+    "id": "C006",
+    "description": "F001..F004 4X through hole pitch X 84"
+   },
+   {
+    "id": "C007",
+    "description": "F001..F004 4X through hole pitch Y 44"
+   },
+   {
+    "id": "C008",
+    "description": "F001..F004 4X through hole first of field position X 8.00 from the left end face"
+   },
+   {
+    "id": "C009",
+    "description": "F001..F004 4X through hole first of field position Y 8.00 from the front face"
+   },
+   {
+    "id": "C010",
+    "description": "Layers fused: no layer separation, gaps between walls or under-extrusion"
+   },
+   {
+    "id": "C011",
+    "description": "Mass: record per part (no declared mass)"
+   }
+  ],
+  "dimensions": [
+   {
+    "characteristic": "C001",
+    "balloon": 1,
+    "view": "front",
+    "text": "100"
+   },
+   {
+    "characteristic": "C002",
+    "balloon": 6,
+    "view": "top",
+    "text": "60"
+   },
+   {
+    "characteristic": "C003",
+    "balloon": 2,
+    "view": "front",
+    "text": "20"
+   },
+   {
+    "characteristic": "C004",
+    "balloon": 8,
+    "view": "top",
+    "text": "2"
+   },
+   {
+    "characteristic": "C005",
+    "balloon": 9,
+    "view": "top",
+    "text": "4X Ø3.4 THRU"
+   },
+   {
+    "characteristic": "C006",
+    "balloon": 4,
+    "view": "top",
+    "text": "84"
+   },
+   {
+    "characteristic": "C007",
+    "balloon": 5,
+    "view": "top",
+    "text": "44"
+   },
+   {
+    "characteristic": "C008",
+    "balloon": 3,
+    "view": "top",
+    "text": "8"
+   },
+   {
+    "characteristic": "C009",
+    "balloon": 7,
+    "view": "top",
+    "text": "8"
+   },
+   {
+    "characteristic": "C010",
+    "balloon": 10,
+    "view": "notes",
+    "text": "LAYERS FUSED: NO LAYER SEPARATION, GAPS BETWEEN WALLS OR UNDER-EXTRUSION"
+   },
+   {
+    "characteristic": "C011",
+    "balloon": 11,
+    "view": "notes",
+    "text": "MASS: RECORD PER PART (NO DECLARED MASS)"
+   },
+   {
+    "characteristic": null,
+    "balloon": null,
+    "view": "top",
+    "text": "(52)"
+   },
+   {
+    "characteristic": null,
+    "balloon": null,
+    "view": "top",
+    "text": "(92)"
+   }
+  ]
+ },
+ "traveler": {
+  "operations": [
+   [
+    "10",
+    "FDM-01\nEnclosed FDM printer",
+    "Print (FDM, FDM-01) in ASA, about 25 g: 0.4 nozzle, 0.20 layer, 3 walls, 4 top / 4 bottom, 20% grid infill, +Z up, supports build plate only",
+    "10.0",
+    "65.00",
+    "13.17"
+   ],
+   [
+    "20",
+    "DEBURR-01\nDeburr bench",
+    "Remove supports and clean up",
+    "3.0",
+    "5.00",
+    "1.05"
+   ],
+   [
+    "30",
+    "INSP-01\nInspection bench, granite 1200 x 900",
+    "Final inspection",
+    "14.0",
+    "1.70",
+    "0.57"
+   ],
+   [
+    "40",
+    "PACK-01\nPack and ship",
+    "Pack",
+    "5.0",
+    "0.51",
+    "0.19"
+   ]
+  ],
+  "print_record": [
+   [
+    "Printer",
+    "FDM-01",
+    "shop printer"
+   ],
+   [
+    "Process",
+    "FDM",
+    "shop default (ASA)"
+   ],
+   [
+    "Material",
+    "ASA",
+    "part material"
+   ],
+   [
+    "Nozzle",
+    "0.4 mm",
+    "shop default (ASA)"
+   ],
+   [
+    "Layer height",
+    "0.20 mm",
+    "shop default (ASA)"
+   ],
+   [
+    "Walls",
+    "3",
+    "shop default (ASA)"
+   ],
+   [
+    "Top / bottom layers",
+    "4 / 4",
+    "shop default (ASA)"
+   ],
+   [
+    "Infill",
+    "20% grid",
+    "shop default (ASA)"
+   ],
+   [
+    "Build orientation",
+    "+Z up",
+    "drafted (lies flat, smallest size up)"
+   ],
+   [
+    "Supports",
+    "build plate only",
+    "shop default (ASA)"
+   ],
+   [
+    "Slicer time per part",
+    "65 min",
+    "slicer times file"
+   ]
+  ],
+  "signoff": [
+   "Printer ID",
+   "Spool / lot",
+   "Plate position",
+   "Actual print time (min)",
+   "Mass (g)",
+   "By / date"
+  ],
+  "checks": [
+   [
+    10,
+    "Overall size X 100.00",
+    "first + last"
+   ],
+   [
+    10,
+    "Overall size Y 60.00",
+    "first + last"
+   ],
+   [
+    10,
+    "Overall size Z 20.00",
+    "first + last"
+   ],
+   [
+    10,
+    "Sheet thickness 2",
+    "first + last"
+   ],
+   [
+    10,
+    "F001..F004 4X hole dia 3.40",
+    "first + last"
+   ],
+   [
+    10,
+    "F001..F004 4X through hole pitch X 84",
+    "first + last"
+   ],
+   [
+    10,
+    "F001..F004 4X through hole pitch Y 44",
+    "first + last"
+   ],
+   [
+    10,
+    "F001..F004 4X through hole first of field position X 8.00 from the left end face",
+    "first + last"
+   ],
+   [
+    10,
+    "F001..F004 4X through hole first of field position Y 8.00 from the front face",
+    "first + last"
+   ],
+   [
+    30,
+    "Layers fused: no layer separation, gaps between walls or under-extrusion",
+    "first + last"
+   ],
+   [
+    30,
+    "Mass: record per part (no declared mass)",
+    "first + last"
+   ]
+  ]
+ },
+ "questions": [],
+ "confirmations": [
+  "Process-family times: 1 operation time(s) come from the shop's time model per work-center kind (bench: fixed), with no shop history behind them: confirm the times, or load the shop's job history"
+ ]
+}

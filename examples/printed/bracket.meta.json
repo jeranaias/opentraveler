@@ -1,0 +1,22 @@
+{
+  "part_number": "EX-PRT-101",
+  "revision": "A",
+  "description": "Printed angle bracket, carries a side load on the upright",
+  "material": "PA12-CF",
+  "quantity": 40,
+  "process_family": "printed",
+  "mass_kg": 0.026,
+  "notes": [],
+  "print": {
+    "printer": "FDM-01",
+    "grade": "carbon-fibre filled, dried",
+    "walls": 5,
+    "infill_pct": 50,
+    "infill_pattern": "gyroid",
+    "orientation": "+y",
+    "supports": "none",
+    "post": ["anneal 80 C for 4 h, slow cool", "heat-set inserts M4 x2 in the base holes"],
+    "load_direction": "x",
+    "load_n": 300
+  }
+}

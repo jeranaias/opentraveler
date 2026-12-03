@@ -29,6 +29,7 @@ from mfgr.model import (
     InspectionPlan,
     PartGeometry,
     PartInput,
+    PrintSpec,
     Requirement,
     Routing,
     ShopConfig,
@@ -104,10 +105,31 @@ def part_from_meta(meta: dict, step_path: str) -> PartInput:
                         minus=float(t.get("minus", 0.0)), unit=t.get("unit", "mm"), critical=bool(t.get("critical")),
                         note=t.get("note"))
             for t in meta.get("tolerances", []) if t.get("nominal") is not None]
+    extra = {}
+    if isinstance(meta.get("print"), dict):  # a printed part's print spec (mfgr.families.printing)
+        extra["print_spec"] = PrintSpec.model_validate(meta["print"])
+    for k in ("process_family", "mass_kg"):
+        if meta.get(k) not in (None, ""):
+            extra[k] = meta[k]
     return PartInput(part_number=meta["part_number"], revision=meta.get("revision", "A"),
                      description=meta.get("description", ""), material=meta.get("material"),
                      quantity=meta.get("quantity"), finish=meta.get("finish"), step_path=str(step_path),
-                     requirements=reqs, notes=[str(n) for n in meta.get("notes", [])])
+                     requirements=reqs, notes=[str(n) for n in meta.get("notes", [])], **extra)
+
+
+def load_print_times() -> dict | None:
+    """Imported slicer times (mfgr.families.slicer_times), or None. A file that cannot be
+    read is logged and left out: the per-mass estimate stands, and says it is an estimate."""
+    from mfgr.families.slicer_times import SlicerTimesError, configured_path, load_configured
+
+    try:
+        return load_configured()
+    except (OSError, ValueError, SlicerTimesError) as e:
+        import logging
+
+        logging.getLogger(__name__).warning("print times file %s not read (%s); per-mass estimates used",
+                                            configured_path(), e)
+        return None
 
 
 def load_shop() -> ShopConfig:
@@ -239,7 +261,7 @@ def redraw(draft: Draft, out_dir: str | os.PathLike, stages: Stages | None = Non
     if fac is not None:
         _save(out, "drawing", fac)
         return fac
-    sheet_part, step = drawing_inputs(draft.part, draft.geometry)
+    sheet_part, step = drawing_inputs(draft.part, draft.geometry, draft.routing)
     try:
         shop = st.shop()
     except Exception:  # noqa: BLE001 - the sheet is redrawn without the shop's extras, and the log says so
@@ -288,12 +310,17 @@ def layer_stack_note(geo: PartGeometry) -> str | None:
     return "PANEL LAYERS PER MODEL: " + " / ".join(f"{t} {n}" for t, n in zip(ts, names))
 
 
-def drawing_inputs(part: PartInput, geo: PartGeometry) -> tuple[PartInput, str]:
-    """The part as the sheet prints it (a DXF-controlled outline adds its note) and the model
-    the sheet is drawn from (the prepared one: a fused panel or a thickened shell)."""
+def drawing_inputs(part: PartInput, geo: PartGeometry, routing: Routing | None = None) -> tuple[PartInput, str]:
+    """The part as the sheet prints it (a DXF-controlled outline adds its note; a printed
+    part its print-settings block) and the model the sheet is drawn from (the prepared one:
+    a fused panel or a thickened shell)."""
     from mfgr.families.plans import outline_note
 
     notes = list(part.notes)
+    if routing is not None and routing.print_spec is not None:
+        from mfgr.families.printing import print_note
+
+        notes.append(print_note(routing))
     stack = layer_stack_note(geo)
     if stack:
         notes.append(stack)
@@ -358,11 +385,11 @@ def _finish(part: PartInput, geo: PartGeometry, out: Path, st: Stages, draft_id:
             _save(out, "drawing", drawing)
         elif not families.is_machined(family, shop):
             geo = family_geometry(geo, family)
-            routing = _call("routing", draft_family_routing, part, geo, shop, family, why)
+            routing = _call("routing", draft_family_routing, part, geo, shop, family, why, load_print_times())
             _save(out, "routing", routing)
             plan = _call("inspection", draft_family_plan, part, geo, routing, family, shop)
             _save(out, "inspection", plan)
-            sheet_part, step = drawing_inputs(part, geo)
+            sheet_part, step = drawing_inputs(part, geo, routing)
             drawing = faceted_drawing(part, geo) or _call("drawing", st.draft_drawing, sheet_part, step, geo, plan,
                                                           str(out))
             _save(out, "drawing", drawing)

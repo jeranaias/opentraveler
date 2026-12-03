@@ -1,0 +1,417 @@
+{
+ "drawing": {
+  "part_number": "EX-PRT-101",
+  "revision": "A",
+  "sheet": "C",
+  "views": [
+   "front",
+   "top",
+   "right",
+   "iso"
+  ],
+  "characteristics": [
+   {
+    "id": "C001",
+    "description": "Overall size X 80.00"
+   },
+   {
+    "id": "C002",
+    "description": "Overall size Y 40.00"
+   },
+   {
+    "id": "C003",
+    "description": "Overall size Z 50.00"
+   },
+   {
+    "id": "C004",
+    "description": "Body size X 8.00 (between body faces)"
+   },
+   {
+    "id": "C005",
+    "description": "Body size Z 6.00 (between body faces)"
+   },
+   {
+    "id": "C006",
+    "description": "F001 hole dia 6.50"
+   },
+   {
+    "id": "C007",
+    "description": "F001 through hole position Y 20.00 from the front face"
+   },
+   {
+    "id": "C008",
+    "description": "F001 through hole position Z 35.00 from the bottom face"
+   },
+   {
+    "id": "C009",
+    "description": "F002..F003 2X hole dia 5.60"
+   },
+   {
+    "id": "C010",
+    "description": "F002..F003 2X through hole pitch X 30"
+   },
+   {
+    "id": "C011",
+    "description": "F002..F003 2X through hole first of field position X 35.00 from the left end face"
+   },
+   {
+    "id": "C012",
+    "description": "F002..F003 2X through hole first of field position Y 20.00 from the front face"
+   },
+   {
+    "id": "C013",
+    "description": "F004 step height"
+   },
+   {
+    "id": "C014",
+    "description": "Mass 0.026 kg"
+   },
+   {
+    "id": "C015",
+    "description": "Layers fused: no layer separation, gaps between walls or under-extrusion"
+   },
+   {
+    "id": "C016",
+    "description": "Proof load 450 N along X, 60 s: no cracks, no layer separation"
+   }
+  ],
+  "dimensions": [
+   {
+    "characteristic": "C001",
+    "balloon": 4,
+    "view": "top",
+    "text": "80"
+   },
+   {
+    "characteristic": "C002",
+    "balloon": 7,
+    "view": "top",
+    "text": "40"
+   },
+   {
+    "characteristic": "C003",
+    "balloon": 2,
+    "view": "front",
+    "text": "50"
+   },
+   {
+    "characteristic": "C004",
+    "balloon": 1,
+    "view": "front",
+    "text": "8"
+   },
+   {
+    "characteristic": "C005",
+    "balloon": 3,
+    "view": "front",
+    "text": "6"
+   },
+   {
+    "characteristic": "C006",
+    "balloon": 13,
+    "view": "right",
+    "text": "Ø6.5 THRU"
+   },
+   {
+    "characteristic": "C007",
+    "balloon": 10,
+    "view": "right",
+    "text": "20"
+   },
+   {
+    "characteristic": "C008",
+    "balloon": 12,
+    "view": "right",
+    "text": "35"
+   },
+   {
+    "characteristic": "C009",
+    "balloon": 9,
+    "view": "top",
+    "text": "2X Ø5.6 THRU"
+   },
+   {
+    "characteristic": "C010",
+    "balloon": 6,
+    "view": "top",
+    "text": "30"
+   },
+   {
+    "characteristic": "C011",
+    "balloon": 5,
+    "view": "top",
+    "text": "35"
+   },
+   {
+    "characteristic": "C012",
+    "balloon": 8,
+    "view": "top",
+    "text": "20"
+   },
+   {
+    "characteristic": "C013",
+    "balloon": 11,
+    "view": "right",
+    "text": "44"
+   },
+   {
+    "characteristic": "C014",
+    "balloon": 14,
+    "view": "notes",
+    "text": "MASS 0.026 KG (0.0013)"
+   },
+   {
+    "characteristic": "C015",
+    "balloon": 15,
+    "view": "notes",
+    "text": "LAYERS FUSED: NO LAYER SEPARATION, GAPS BETWEEN WALLS OR UNDER-EXTRUSION"
+   },
+   {
+    "characteristic": "C016",
+    "balloon": 16,
+    "view": "notes",
+    "text": "PROOF LOAD 450 N ALONG X, 60 S: NO CRACKS, NO LAYER SEPARATION"
+   },
+   {
+    "characteristic": null,
+    "balloon": null,
+    "view": "right",
+    "text": "(40)"
+   },
+   {
+    "characteristic": null,
+    "balloon": null,
+    "view": "top",
+    "text": "(65)"
+   },
+   {
+    "characteristic": null,
+    "balloon": null,
+    "view": "top",
+    "text": "0"
+   }
+  ]
+ },
+ "traveler": {
+  "operations": [
+   [
+    "10",
+    "FDM-01\nEnclosed FDM printer",
+    "Print (FDM, FDM-01) in PA12-CF (carbon-fibre filled, dried), about 26 g: 0.4 nozzle, 0.15 layer, 5 walls, 5 top / 5 bottom, 50% gyroid infill, +Y up, supports none",
+    "10.0",
+    "72.00",
+    "48.17"
+   ],
+   [
+    "20",
+    "DEBURR-01\nDeburr bench",
+    "Remove the brim and clean up (no supports)",
+    "3.0",
+    "5.00",
+    "3.38"
+   ],
+   [
+    "30",
+    "OSP-HT\nOutside: heat treat",
+    "anneal 80 C for 4 h, slow cool [OUTSIDE: PO required]",
+    "10.0",
+    "120.00",
+    "80.17"
+   ],
+   [
+    "40",
+    "PRESS-01\nHardware insertion press (self-clinching fasteners)",
+    "Fit inserts in 2 hole(s)",
+    "5.0",
+    "4.00",
+    "2.75"
+   ],
+   [
+    "50",
+    "INSP-01\nInspection bench, granite 1200 x 900",
+    "First-article proof-load test: 450 N along X (1.5 x the 300 N design load), hold 60 s: no cracks, no layer separation, no permanent set; then 1 part in every 20 of each lot",
+    "15.0",
+    "1.00",
+    "0.92"
+   ],
+   [
+    "60",
+    "INSP-01\nInspection bench, granite 1200 x 900",
+    "Final inspection",
+    "14.0",
+    "1.70",
+    "1.37"
+   ],
+   [
+    "70",
+    "PACK-01\nPack and ship",
+    "Pack",
+    "5.0",
+    "0.51",
+    "0.43"
+   ]
+  ],
+  "print_record": [
+   [
+    "Printer",
+    "FDM-01",
+    "part"
+   ],
+   [
+    "Process",
+    "FDM",
+    "shop default (PA12-CF)"
+   ],
+   [
+    "Material",
+    "PA12-CF (carbon-fibre filled, dried)",
+    "part material"
+   ],
+   [
+    "Nozzle",
+    "0.4 mm",
+    "shop default (PA12-CF)"
+   ],
+   [
+    "Layer height",
+    "0.15 mm",
+    "shop default (PA12-CF)"
+   ],
+   [
+    "Walls",
+    "5",
+    "part"
+   ],
+   [
+    "Top / bottom layers",
+    "5 / 5",
+    "shop default (PA12-CF)"
+   ],
+   [
+    "Infill",
+    "50% gyroid",
+    "part"
+   ],
+   [
+    "Build orientation",
+    "+Y up",
+    "part"
+   ],
+   [
+    "Supports",
+    "none",
+    "part"
+   ],
+   [
+    "Post-processing",
+    "anneal 80 C for 4 h, slow cool; heat-set inserts M4 x2 in the base holes",
+    "part"
+   ],
+   [
+    "Structural",
+    "300 N along X",
+    "carbon-fibre filled material (PA12-CF)"
+   ],
+   [
+    "Slicer time per part",
+    "72 min",
+    "slicer times file"
+   ]
+  ],
+  "signoff": [
+   "Printer ID",
+   "Spool / lot",
+   "Plate position",
+   "Actual print time (min)",
+   "Mass (g)",
+   "By / date"
+  ],
+  "checks": [
+   [
+    10,
+    "Overall size X 80.00",
+    "first + last"
+   ],
+   [
+    10,
+    "Overall size Y 40.00",
+    "first + last"
+   ],
+   [
+    10,
+    "Overall size Z 50.00",
+    "first + last"
+   ],
+   [
+    10,
+    "Body size X 8.00 (between body faces)",
+    "first + last"
+   ],
+   [
+    10,
+    "Body size Z 6.00 (between body faces)",
+    "first + last"
+   ],
+   [
+    10,
+    "F001 hole dia 6.50",
+    "first + last"
+   ],
+   [
+    10,
+    "F001 through hole position Y 20.00 from the front face",
+    "first + last"
+   ],
+   [
+    10,
+    "F001 through hole position Z 35.00 from the bottom face",
+    "first + last"
+   ],
+   [
+    10,
+    "F002..F003 2X hole dia 5.60",
+    "first + last"
+   ],
+   [
+    10,
+    "F002..F003 2X through hole pitch X 30",
+    "first + last"
+   ],
+   [
+    10,
+    "F002..F003 2X through hole first of field position X 35.00 from the left end face",
+    "first + last"
+   ],
+   [
+    10,
+    "F002..F003 2X through hole first of field position Y 20.00 from the front face",
+    "first + last"
+   ],
+   [
+    10,
+    "F004 step height",
+    "first + last"
+   ],
+   [
+    60,
+    "Mass 0.026 kg",
+    "first + last"
+   ],
+   [
+    60,
+    "Layers fused: no layer separation, gaps between walls or under-extrusion",
+    "first + last"
+   ],
+   [
+    50,
+    "Proof load 450 N along X, 60 s: no cracks, no layer separation",
+    "first + 1 in 20"
+   ]
+  ]
+ },
+ "questions": [],
+ "confirmations": [
+  "Structural printed part: top layers come from the material default, not the part: confirm they carry the load",
+  "Process-family times: 4 operation time(s) come from the shop's time model per work-center kind (bench: fixed, anneal: fixed, insert: per count, proof_test: fixed), with no shop history behind them: confirm the times, or load the shop's job history"
+ ]
+}
