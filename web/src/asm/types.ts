@@ -222,7 +222,7 @@ export interface DiffRow { change: "added" | "removed" | "changed" | "item"; lin
 
 export interface BomRow { level: number; find: number | ""; part_number: string; description: string; qty: number; unit: string; kind: AsmKind; line: string; phantom?: boolean; origin?: string }
 
-export interface OpSignoff { status: "open" | "done" | "ncr"; by?: string | null; at?: string | null; values: Record<string, string>; out_of_limit: string[]; ncr?: string | null; note?: string | null }
+export interface OpSignoff { status: "open" | "done" | "ncr"; by?: string | null; at?: string | null; actual_min?: number | null; values: Record<string, string>; out_of_limit: string[]; ncr?: string | null; note?: string | null }
 export interface SerialUnit { serial: string; mbom_sha256: string; created_at: string; created_by: string; ops: Record<string, OpSignoff> }
 
 export interface MbomChange { seq: number; at: string; by: string; action: string; target: string; before?: unknown; after?: unknown; reason: string }

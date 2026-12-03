@@ -333,8 +333,11 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
     def signoff(asm_id: str, serial: str, seq: int, body: dict[str, Any] = Body(...),
                 ident: Identity = Depends(auth.current_identity)):
         who = _who(ident, body.get("user"), "a traveler sign-off")
+        act = body.get("actual_min")
+        if act is not None and str(act).strip() == "":
+            act = None
         guard(svc.signoff, asm_id, serial, seq, who, str(body.get("status") or "done"), body.get("values"),
-              body.get("ncr"), body.get("note"))
+              body.get("ncr"), body.get("note"), actual_min=act)
         return view(svc, asm_id)
 
     # ---------- documents ----------

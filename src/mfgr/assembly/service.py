@@ -1066,7 +1066,14 @@ class AssemblyService:
             return d
 
     def signoff(self, asm_id: str, serial: str, seq: int, who: str, status: str, values: dict | None = None,
-                ncr: str | None = None, note: str | None = None) -> AssemblyDraft:
+                ncr: str | None = None, note: str | None = None, actual_min: float | None = None) -> AssemblyDraft:
+        if actual_min is not None:
+            try:
+                actual_min = round(float(actual_min), 2)
+            except (TypeError, ValueError):
+                raise AsmInvalid("actual_min must be a non-negative number") from None
+            if actual_min < 0:
+                raise AsmInvalid("actual_min must be non-negative")
         with self._lock:
             d = self.get(asm_id)
             unit = next((s for s in d.serials if s.serial == serial), None)
@@ -1095,8 +1102,9 @@ class AssemblyService:
                     raise AsmInvalid(f"op {seq}: ops {', '.join(map(str, prior))} are not signed off yet")
             before = unit.ops.get(str(seq), OpSignoff()).model_dump()
             unit.ops[str(seq)] = OpSignoff(status=status, by=who if status != "open" else None,
-                                           at=now() if status != "open" else None, values=values, out_of_limit=out,
-                                           ncr=ncr, note=note)
+                                           at=now() if status != "open" else None,
+                                           actual_min=actual_min if status != "open" else None,
+                                           values=values, out_of_limit=out, ncr=ncr, note=note)
             self._save(d)
             self.audit(asm_id, who, "signoff", f"{serial}:{seq}", before, unit.ops[str(seq)].model_dump(), note)
             return d

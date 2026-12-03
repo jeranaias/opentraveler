@@ -277,7 +277,7 @@ export const asmMock: AsmApi = {
     audit("serials", null, null, { serials }, null);
     return done(v);
   },
-  async signoff(id, serial, seq, status, values, ncr) {
+  async signoff(id, serial, seq, status, values, ncr, actualMin) {
     const v = find(id);
     const unit = v.serials.find((s) => s.serial === serial);
     const op = v.operations.find((o) => o.seq === seq);
@@ -296,7 +296,7 @@ export const asmMock: AsmApi = {
       const prior = v.operations.filter((o) => o.seq < seq && (unit.ops[String(o.seq)]?.status ?? "open") === "open").map((o) => o.seq);
       if (prior.length) throw new ApiError(422, `op ${seq}: ops ${prior.join(", ")} are not signed off yet`);
     }
-    unit.ops[String(seq)] = { status: status as "open" | "done" | "ncr", by: status !== "open" ? getUser() : null, at: status !== "open" ? now() : null, values, out_of_limit: out, ncr: ncr || null };
+    unit.ops[String(seq)] = { status: status as "open" | "done" | "ncr", by: status !== "open" ? getUser() : null, at: status !== "open" ? now() : null, actual_min: status !== "open" ? (actualMin ?? null) : null, values, out_of_limit: out, ncr: ncr || null };
     audit("signoff", `${serial}:${seq}`, null, unit.ops[String(seq)], null);
     return done(v);
   },

@@ -480,6 +480,7 @@ class OpSignoff(BaseModel):
     status: Literal["open", "done", "ncr"] = "open"
     by: str | None = None
     at: str | None = None
+    actual_min: float | None = None  # shop-floor actual time recorded for this op (minutes)
     values: dict[str, str] = Field(default_factory=dict)  # inspection point id -> measured value
     out_of_limit: list[str] = Field(default_factory=list)
     ncr: str | None = None  # nonconformance report reference

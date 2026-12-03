@@ -193,8 +193,10 @@
 .sp-dot:hover { transform: scaleY(1.4); }
 .viewer-msg.err { color: var(--err); }
 
-.sp-orient { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 2px 8px; border-radius: 999px;
-  font-size: 12px; font-weight: 600; color: var(--warn, #c98a12); background: color-mix(in srgb, var(--warn, #c98a12) 14%, transparent); }
+.sp-orient { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 600; color: var(--text-2); background: var(--panel-2); border: 1px solid var(--line); align-self: flex-start; }
+.sp-orient.turned { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-line); }
+.sp-waiver { background: var(--err-bg); border: 1px solid color-mix(in srgb, var(--err) 40%, transparent); color: var(--err); border-radius: 6px; padding: 4px 8px; font-size: 11.5px; }
 .sp-pn { display: flex; flex-direction: column; min-width: 0; }
 .sp-on { font-size: 11px; line-height: 1.3; }
 .sp-on.bad { color: var(--bad, #d64545); font-weight: 600; }

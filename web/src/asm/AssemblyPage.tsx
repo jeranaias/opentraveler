@@ -807,10 +807,14 @@ function TravelersTab({ v, act }: { v: AssemblyView; act: (f: () => Promise<unkn
   const [sn, setSn] = useState(() => String(v.serials.length + 1).padStart(3, "0"));
   const [vals, setVals] = useState<Record<string, string>>({});
   const [ncr, setNcr] = useState<Record<number, string>>({});
+  const [actual, setActual] = useState<Record<number, string>>({});
   const unit = v.serials.find((s) => s.serial === sel) ?? null;
   const ops = [...v.operations].sort((a, b) => a.seq - b.seq);
   const canMake = v.status === "approved" || v.status === "released";
   const next = unit ? ops.find((o) => (unit.ops[String(o.seq)]?.status ?? "open") === "open") : undefined;
+  const totPlan = ops.reduce((s, o) => s + opMinutes(o, opParts(o, v)), 0);
+  const totActual = unit ? Object.values(unit.ops).reduce((s, o) => s + (o.actual_min ?? 0), 0) : 0;
+  const hasActual = unit ? Object.values(unit.ops).some((o) => o.actual_min != null) : false;
   return (
     <div className="asm-trav">
       <div className="toolbar">
@@ -827,15 +831,16 @@ function TravelersTab({ v, act }: { v: AssemblyView; act: (f: () => Promise<unkn
         <>
           <div className="asm-docs">
             <Docs v={v} items={[[`traveler-${unit.serial}.html`, "Traveler (tablet view)"], [`traveler-${unit.serial}.pdf`, "Print"]]} />
-            <span className="faint num">Built to approval {unit.mbom_sha256.slice(0, 12)} · {Object.values(unit.ops).filter((o) => o.status === "done").length}/{ops.length} signed</span>
+            <span className="faint num">Built to approval {unit.mbom_sha256.slice(0, 12)} · {Object.values(unit.ops).filter((o) => o.status === "done").length}/{ops.length} signed · {hasActual ? `actual ${totActual.toFixed(0)} / ${totPlan.toFixed(0)} min` : `planned ${totPlan.toFixed(0)} min`}</span>
           </div>
           <table className="grid asm-tr">
-            <colgroup><col style={{ width: 56 }} /><col /><col style={{ width: "36%" }} /><col style={{ width: 150 }} /></colgroup>
-            <thead><tr><th>Op</th><th>Step</th><th>Checks (measured)</th><th>Sign-off</th></tr></thead>
+            <colgroup><col style={{ width: 52 }} /><col /><col style={{ width: "30%" }} /><col style={{ width: 100 }} /><col style={{ width: 155 }} /></colgroup>
+            <thead><tr><th>Op</th><th>Step</th><th>Checks (measured)</th><th>Actual / Plan</th><th>Sign-off</th></tr></thead>
             <tbody>
               {ops.map((o) => {
                 const so = unit.ops[String(o.seq)];
                 const isNext = next?.seq === o.seq;
+                const plan = opMinutes(o, opParts(o, v));
                 return (
                   <tr key={o.seq} className={`${so?.status === "done" ? "done" : ""}${isNext ? " next" : ""}`}>
                     <td className="num">{o.seq}</td>
@@ -856,6 +861,13 @@ function TravelersTab({ v, act }: { v: AssemblyView; act: (f: () => Promise<unkn
                         );
                       })}
                     </td>
+                    <td className="num">
+                      {so?.status === "done"
+                        ? <>{so.actual_min != null ? <b>{so.actual_min}</b> : "—"} <span className="faint">/ {plan.toFixed(0)}m</span></>
+                        : isNext
+                          ? <input className="reason-in num" style={{ width: 72 }} inputMode="decimal" placeholder={`${plan.toFixed(0)} min`} aria-label={`Op ${o.seq} actual minutes`} value={actual[o.seq] ?? ""} onChange={(e) => setActual({ ...actual, [o.seq]: e.target.value })} />
+                          : <span className="faint">— / {plan.toFixed(0)}m</span>}
+                    </td>
                     <td>
                       {so?.status === "done" ? <span className="signer"><b>{so.by}</b><span className="faint">{fmtTime(so.at)}</span>{so.ncr && <span className="chip warn">NCR {so.ncr}</span>}</span>
                         : isNext ? (
@@ -864,7 +876,9 @@ function TravelersTab({ v, act }: { v: AssemblyView; act: (f: () => Promise<unkn
                             <button className="btn small primary" onClick={() => {
                               const values: Record<string, string> = {};
                               for (const ip of o.inspection) { const x = vals[`${o.seq}:${ip.id}`]; if (x) values[ip.id] = x; }
-                              void act(async () => (await asmApi()).signoff(v.id, unit.serial, o.seq, "done", values, ncr[o.seq]), `Op ${o.seq} signed off`);
+                              const rawAct = (actual[o.seq] ?? "").trim();
+                              const actMin = rawAct !== "" ? Number(rawAct) : null;
+                              void act(async () => (await asmApi()).signoff(v.id, unit.serial, o.seq, "done", values, ncr[o.seq], actMin), `Op ${o.seq} signed off`);
                             }}>Sign off</button>
                           </div>
                         ) : <span className="faint">open</span>}

@@ -117,27 +117,86 @@ def finished_bodies(d: AssemblyDraft, meshes: dict[str, Mesh], seq: int | None =
     return out
 
 
+def _op_orientation(d: AssemblyDraft, seq: int) -> tuple[str, str, np.ndarray]:
+    """Return ``(orientation_name, label, 3x3 rotation matrix)`` active at op ``seq``."""
+    from . import support as sup
+
+    owners = sup.op_owners(d)
+    orient_by_ctx: dict[str, str] = {}
+    name = "upright"
+    for o in d.ordered_ops():
+        ctx = owners.get(o.seq, d.root)
+        try:
+            cur = sup.normal_orientation(o.orientation) or orient_by_ctx.get(ctx, "upright")
+        except ValueError:
+            cur = orient_by_ctx.get(ctx, "upright")
+        orient_by_ctx[ctx] = cur
+        if o.seq == seq:
+            name = cur
+            break
+    return name, sup.ORIENTATION_LABEL.get(name, name), sup.orientation_matrix(name)
+
+
+def step_view_dir(d: AssemblyDraft, seq: int) -> np.ndarray:
+    """Builder's-side camera direction (world frame, from the work toward the eye) for op ``seq``."""
+    from . import collide
+
+    op = d.op(seq)
+    if op is not None and op.camera:
+        side = op.camera.get("side")
+        if side and str(side).lower() in collide.SIDES:
+            return np.asarray(collide.SIDES[str(side).lower()], dtype=float)
+        frm = op.camera.get("from")
+        if frm and len(frm) == 3:
+            return np.asarray(frm, dtype=float)
+    if op is not None and op.paths:
+        sx, sy = 0.0, 0.0
+        for pts in op.paths.values():
+            if pts and len(pts[0]) == 3:
+                n = float(np.hypot(pts[0][0], pts[0][1]))
+                if n > 1.0:
+                    sx += pts[0][0] / n
+                    sy += pts[0][1] / n
+        hn = float(np.hypot(sx, sy))
+        if hn >= 0.5:
+            return np.array([sx / hn + 0.35 * (sy / hn), sy / hn - 0.35 * (sx / hn), 0.9], dtype=float)
+    return np.array([1.0, -1.25, 0.95], dtype=float)
+
+
+def _orient_bodies(bodies: list[R.Body], rot: np.ndarray) -> list[R.Body]:
+    if np.allclose(rot, np.eye(3)):
+        return bodies
+    M = np.eye(4)
+    M[:3, :3] = rot
+    m_list = M.reshape(-1).tolist()
+    return [R.Body(b.mesh.transformed(m_list), b.style, key=b.key) for b in bodies]
+
+
 def step_svg(d: AssemblyDraft, seq: int, meshes: dict[str, Mesh], width: int = 620, height: int = 420) -> str:
     bodies, arrows = step_bodies(d, seq, meshes)
     if not bodies:
         return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" '
                 f'height="{height}"><text x="50%" y="50%" text-anchor="middle" fill="#98a2b3" '
                 'font-family="Helvetica" font-size="14">No models for this step</text></svg>')
+    _, _, rot = _op_orientation(d, seq)
+    vdir = step_view_dir(d, seq)
+    obodies = _orient_bodies(bodies, rot)
+    ofin = _orient_bodies(finished_bodies(d, meshes, seq), rot)
     anchors: dict[int, tuple[float, float]] = {}
-    items = R.render(bodies, max_faces_per_body=1500, resolution=900, anchors=anchors)
-    fit_items = R.render(finished_bodies(d, meshes, seq) + bodies, max_faces_per_body=200, resolution=200)
+    items = R.render(obodies, max_faces_per_body=1500, resolution=900, anchors=anchors, view_dir=vdir)
+    fit_items = R.render(ofin + obodies, max_faces_per_body=200, resolution=200, view_dir=vdir)
     finds = {ln.id: ln.find for ln in d.mbom.lines}
     labels, seen = [], set()
-    for bi, b in enumerate(bodies):
+    for bi, b in enumerate(obodies):
         if bi in anchors and b.key in finds and b.key not in seen and any(a[2] == b.key for a in arrows):
             seen.add(b.key)
             labels.append((anchors[bi][0], anchors[bi][1], str(finds[b.key])))
     svg = R.to_svg(items, width, height, pad=16, labels=labels, fit_items=fit_items)
-    # arrows from where a new part is drawn to where it goes
+    # arrows from where a new part is drawn to where it goes (in the oriented world frame)
     s, dx, dy = R.fit(fit_items, (0, 0, width, height), 16)
     marks = []
     for a, b, _ in arrows:
-        pa, pb = R.project_pts(np.asarray([a, b]))
+        pa, pb = R.project_pts(np.asarray([rot @ np.asarray(a), rot @ np.asarray(b)]), view_dir=vdir)
         x1, y1 = pa[0] * s + dx, height - (pa[1] * s + dy)
         x2, y2 = pb[0] * s + dx, height - (pb[1] * s + dy)
         if abs(x2 - x1) + abs(y2 - y1) < 6:
@@ -155,6 +214,11 @@ def step_svg(d: AssemblyDraft, seq: int, meshes: dict[str, Mesh], width: int = 6
 
 def op_rows(d: AssemblyDraft, seq: int) -> list[dict]:
     op = d.op(seq)
+    kit_by_line = {}
+    for k in kits_of(d):
+        if k["seq"] == seq:
+            kit_by_line = {r["line"]: r for r in k["rows"]}
+            break
     out = []
     for c in op.consumes if op else []:
         ln = d.mbom.line(c.line)
@@ -162,8 +226,11 @@ def op_rows(d: AssemblyDraft, seq: int) -> list[dict]:
             continue
         it = d.mbom.items[ln.child]
         loc = op.locate.get(ln.id)
+        kr = kit_by_line.get(ln.id, {})
         out.append({"find": ln.find, "part_number": it.part_number, "description": it.description, "qty": c.qty,
                     "unit": ln.unit, "kind": it.kind, "line": ln.id,
+                    "location": kr.get("location") or it.location or "stores",
+                    "basis": kr.get("basis"),
                     "located": loc.sentence().removeprefix("Located by: ") if loc else ""})
     return out
 
@@ -226,9 +293,19 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
              + "</table></div>"]
     for o in ops:
         rows = op_rows(d, o.seq)
-        parts = "".join(f"<tr><td>{r['find']}</td><td>{_e(r['part_number'])}</td><td>{_e(r['description'])}</td>"
-                        f"<td>{r['qty']:g} {_e(r['unit'])}</td><td>{_e(r['located'])}</td></tr>" for r in rows) or \
-            '<tr><td colspan="5" class="muted">No parts added at this step</td></tr>'
+        _, orient_lbl, _ = _op_orientation(d, o.seq)
+        fx_rows = "".join(
+            f"<tr><td>-</td><td>{_e(f)}</td><td>{_e(d.mbom.items[f].description if f in d.mbom.items else f)} "
+            "<span class='tag'>fixture</span></td><td>1 ea</td><td>tooling</td><td></td></tr>"
+            for f in o.fixtures
+        )
+        parts = "".join(
+            f"<tr><td>{r['find']}</td><td>{_e(r['part_number'])}</td><td>{_e(r['description'])}</td>"
+            f"<td>{r['qty']:g} {_e(r['unit'])}"
+            + (f" <span class='muted'>by {_e(r['basis'])}</span>" if r.get("basis") and r["basis"] != "each" else "")
+            + f"</td><td>{_e(r['location'])}</td><td>{_e(r['located'])}</td></tr>"
+            for r in rows
+        ) + fx_rows or '<tr><td colspan="6" class="muted">No parts or fixtures kitted at this step</td></tr>'
         ips = "".join(f"<tr><td>{_e(ip.id)}</td><td>{_e(ip.characteristic)}</td><td>{_e(ip.method or '')}</td>"
                       f"<td>{_e(ip.limit_label())}</td></tr>" for ip in o.inspection)
         fx = ", ".join(_e(f"{f} {d.mbom.items[f].description}" if f in d.mbom.items else f) for f in o.fixtures)
@@ -239,6 +316,7 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
         pages.append(
             f'<div class="page"><div class="hdr"><div><h2>Op {o.seq} &middot; {_e(o.title)}</h2>'
             f'<span class="tag">{_e(_wc_name(shop, o.work_center_id))}</span>'
+            f'<span class="tag">Orientation: {_e(orient_lbl)}</span>'
             + (f'<span class="tag">{_e(o.partner)}</span>' if o.partner else "")
             + f'<span class="tag">{mins:.0f} min</span></div>{stamp}</div>'
             f'<div class="grid"><div class="img">{step_svg(d, o.seq, meshes)}</div><div>'
@@ -249,8 +327,8 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
                                                            if o.freehand else ""))
             + (f"<h3>Method</h3><table class='method'>{meth}</table>" if meth else "")
             + "</div></div>"
-            f"<h3>Parts added</h3><table><tr><th>Find</th><th>Part number</th><th>Description</th><th>Qty</th>"
-            f"<th>Located by</th></tr>{parts}</table>"
+            f"<h3>Kit list &amp; parts added</h3><table><tr><th>Find</th><th>Part number</th><th>Description</th>"
+            f"<th>Qty</th><th>Location</th><th>Located by</th></tr>{parts}</table>"
             + (f"<h3>Inspection</h3><table><tr><th>Id</th><th>Check</th><th>Method</th><th>Limit</th></tr>{ips}"
                "</table>" if ips else "")
             + "</div>")
@@ -357,15 +435,20 @@ def booklet_pdf(d: AssemblyDraft, meshes: dict[str, Mesh], path: str | Path, sho
     from .checks import waivers_for_op
 
     for o in d.ordered_ops():
+        _, orient_lbl, rot = _op_orientation(d, o.seq)
+        vdir = step_view_dir(d, o.seq)
         c.setFont("Helvetica-Bold", 14)
         c.drawString(28, H - 40, f"Op {o.seq}  {o.title}"[:110])
         c.setFont("Helvetica", 9)
-        c.drawString(28, H - 55, f"{_wc_name(shop, o.work_center_id)}   {o.partner or ''}   "
+        c.drawString(28, H - 55, f"{_wc_name(shop, o.work_center_id)}   |   Orientation: {orient_lbl}   "
+                                 f"{f'|   {o.partner}   ' if o.partner else ''}|   "
                                  f"{o.setup_min + o.run_min(d.mbom):.0f} min")
         bodies, _ = step_bodies(d, o.seq, meshes)
         if bodies:
-            fit_op = R.render(finished_bodies(d, meshes, o.seq) + bodies, max_faces_per_body=200, resolution=200)
-            R.draw_reportlab(c, R.render(bodies, 1200, 800), (28, 200, W * 0.6, H - 66),
+            obodies = _orient_bodies(bodies, rot)
+            ofin = _orient_bodies(finished_bodies(d, meshes, o.seq), rot)
+            fit_op = R.render(ofin + obodies, max_faces_per_body=200, resolution=200, view_dir=vdir)
+            R.draw_reportlab(c, R.render(obodies, 1200, 800, view_dir=vdir), (28, 200, W * 0.6, H - 66),
                              fit_items=fit_op or fit_all or None)
         x = W * 0.6 + 14
         y = H - 80
@@ -411,9 +494,12 @@ def booklet_pdf(d: AssemblyDraft, meshes: dict[str, Mesh], path: str | Path, sho
             y -= 6
             y = _table(c, x, y, [("Id", 60), ("Check", 150), ("Limit", 90)],
                        [[ip.id, ip.characteristic, ip.limit_label()] for ip in o.inspection], y_min=210)
-        _table(c, 28, 186, [("Find", 40), ("Part number", 150), ("Description", 380), ("Qty", 60)],
-               [[r["find"], r["part_number"], r["description"], f"{r['qty']:g} {r['unit']}"] for r in op_rows(d, o.seq)]
-               or [["", "", "No parts added at this step", ""]], y_min=36)
+        kit_rows = [[r["find"], r["part_number"], r["description"], f"{r['qty']:g} {r['unit']}", r["location"]]
+                    for r in op_rows(d, o.seq)]
+        kit_rows += [["-", f, f"{d.mbom.items[f].description if f in d.mbom.items else f} (fixture)", "1 ea", "tooling"]
+                     for f in o.fixtures]
+        _table(c, 28, 186, [("Find", 36), ("Part number", 130), ("Description", 290), ("Qty", 64), ("Location", 120)],
+               kit_rows or [["", "", "No parts or fixtures kitted at this step", "", ""]], y_min=36)
         footer()
         c.showPage()
     c.save()
@@ -498,9 +584,20 @@ def traveler_html(d: AssemblyDraft, unit: SerialUnit, shop: ShopConfig | None = 
     root = d.mbom.items[d.root]
     stale = bool(unit.mbom_sha256 and d.approval_sha256 and unit.mbom_sha256 != d.approval_sha256)
     rows = []
+    tot_plan = 0.0
+    tot_act = 0.0
+    any_act = False
     for o in d.ordered_ops():
         so = unit.ops.get(str(o.seq))
         st = so.status if so else "open"
+        plan = o.setup_min + o.run_min(d.mbom)
+        tot_plan += plan
+        if so and so.actual_min is not None:
+            tot_act += so.actual_min
+            any_act = True
+            time_cell = f"<b>{so.actual_min:g}</b> <span class='muted'>/ {plan:.0f} min</span>"
+        else:
+            time_cell = f"<span class='sig' style='min-width:44px'></span> <span class='muted'>/ {plan:.0f} min</span>"
         ips = "".join(f"<div>{_e(ip.id)} {_e(ip.characteristic)} <span class='muted'>[{_e(ip.limit_label())}]</span> "
                       f"= <b>{_e((so.values.get(ip.id) if so else '') or '')}</b>"
                       f"{' <span class=stamp>OUT</span>' if so and ip.id in so.out_of_limit else ''}"
@@ -510,16 +607,18 @@ def traveler_html(d: AssemblyDraft, unit: SerialUnit, shop: ShopConfig | None = 
         sig = f"{_e(so.by)}<br><span class='muted'>{_e((so.at or '')[:16].replace('T', ' '))}</span>" \
             if so and so.by else "<span class='sig'></span>"
         rows.append(f"<tr><td>{o.seq}</td><td><b>{_e(o.title)}</b><br><span class='muted'>"
-                    f"{_e(_wc_name(shop, o.work_center_id))}</span>{wops}{ips}</td><td>{_e(st)}</td><td>{sig}</td>"
-                    f"<td>{_e(so.ncr if so and so.ncr else '')}</td></tr>")
+                    f"{_e(_wc_name(shop, o.work_center_id))}</span>{wops}{ips}</td><td>{time_cell}</td>"
+                    f"<td>{_e(st)}</td><td>{sig}</td><td>{_e(so.ncr if so and so.ncr else '')}</td></tr>")
     warn = "<div class='stamp'>SUPERSEDED: built to an earlier approval</div>" if stale else ""
+    act_summary = f" &middot; actual {tot_act:g} / {tot_plan:.0f} min" if any_act else f" &middot; planned {tot_plan:.0f} min"
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>Traveler {_e(d.root)} SN {_e(unit.serial)}"
             f"</title><style>{CSS}</style></head><body><div class='page'><div class='hdr'><div><h1>Traveler: "
             f"{_e(root.description or d.root)}</h1><div class='muted'>{_e(d.root)} rev {_e(d.revision)} &middot; "
             f"serial <b>{_e(unit.serial)}</b> &middot; built to approval {_e(unit.mbom_sha256[:12])} &middot; "
-            f"{unit.done()}/{len(d.operations)} ops signed</div></div>{warn}</div>"
+            f"{unit.done()}/{len(d.operations)} ops signed{act_summary}</div></div>{warn}</div>"
             f"{_waivers_summary_html(d)}<table><tr><th>Op</th><th>Step and "
-            f"checks</th><th>Status</th><th>Signed</th><th>NCR</th></tr>{''.join(rows)}</table></div></body></html>")
+            f"checks</th><th>Actual / Plan</th><th>Status</th><th>Signed</th><th>NCR</th></tr>{''.join(rows)}</table>"
+            "</div></body></html>")
 
 
 def traveler_pdf(d: AssemblyDraft, unit: SerialUnit, path: str | Path, shop: ShopConfig | None = None) -> Path:
@@ -528,13 +627,17 @@ def traveler_pdf(d: AssemblyDraft, unit: SerialUnit, path: str | Path, shop: Sho
     path = Path(path)
     c, (W, H) = _pdf_canvas(path, f"Traveler {d.root} SN {unit.serial}", shop)
     root = d.mbom.items[d.root]
+    tot_plan = sum(o.setup_min + o.run_min(d.mbom) for o in d.ordered_ops())
+    tot_act = sum(so.actual_min for so in unit.ops.values() if so.actual_min is not None)
+    has_act = any(so.actual_min is not None for so in unit.ops.values())
 
     def head():
         c.setFont("Helvetica-Bold", 15)
         c.drawString(28, H - 40, f"Traveler: {root.description or d.root}   SN {unit.serial}")
         c.setFont("Helvetica", 9)
+        t_str = f"   actual {tot_act:g} / {tot_plan:.0f} min" if has_act else f"   planned {tot_plan:.0f} min"
         c.drawString(28, H - 55, f"{d.root} rev {d.revision}   built to approval {unit.mbom_sha256[:12]}   "
-                                 f"{unit.done()}/{len(d.operations)} ops signed")
+                                 f"{unit.done()}/{len(d.operations)} ops signed{t_str}")
         c.setFont("Helvetica", 7.5)
         c.drawString(28, 18, f"{d.root} rev {d.revision} | SN {unit.serial} | assembly {d.id} | {_status(d)}")
 
@@ -548,8 +651,8 @@ def traveler_pdf(d: AssemblyDraft, unit: SerialUnit, path: str | Path, shop: Sho
         y = _table(c, 28, y - 13, [("ID", 44), ("Gate", 54), ("Scope", 80), ("Reason", 370), ("Waived by", 120), ("Date", 72)],
                    [[w.id, w.gate, f"op {w.op}" if w.op is not None else (w.ref or "assembly"), w.reason, w.by, w.at[:10]]
                     for w in d.waivers], size=8, lh=12, y_min=140) - 8
-    cols = [("Op", 36), ("Step", 300), ("Checks (limit = measured)", 250), ("Status", 50), ("Signed", 110),
-            ("NCR", 40)]
+    cols = [("Op", 32), ("Step", 250), ("Checks (limit = measured)", 230), ("Actual/Plan", 74), ("Status", 48),
+            ("Signed", 112), ("NCR", 40)]
     c.setFont("Helvetica-Bold", 8.5)
     xx = 28
     for name, w in cols:
@@ -559,10 +662,12 @@ def traveler_pdf(d: AssemblyDraft, unit: SerialUnit, path: str | Path, shop: Sho
     c.setFont("Helvetica", 8.5)
     for o in d.ordered_ops():
         so = unit.ops.get(str(o.seq))
+        plan = o.setup_min + o.run_min(d.mbom)
+        time_txt = f"{so.actual_min:g} / {plan:.0f}m" if (so and so.actual_min is not None) else f"___ / {plan:.0f}m"
         checks = [f"{ip.id} [{ip.limit_label()}] = {(so.values.get(ip.id) if so else '') or '______'}"
                   for ip in o.inspection] or ["-"]
         wlines = [f"WAIVER {w.id} ({w.gate}): {w.reason} -- {w.by}" for w in waivers_for_op(d, o.seq)]
-        step_lines = [o.title[:62]] + [wl[:62] for wl in wlines]
+        step_lines = [o.title[:52]] + [wl[:52] for wl in wlines]
         need = 14 * max(len(step_lines), len(checks))
         if y - need < 34:
             c.showPage()
@@ -570,16 +675,17 @@ def traveler_pdf(d: AssemblyDraft, unit: SerialUnit, path: str | Path, shop: Sho
             y = H - 80
             c.setFont("Helvetica", 8.5)
         c.drawString(30, y, str(o.seq))
-        c.drawString(66, y, step_lines[0])
+        c.drawString(62, y, step_lines[0])
         if len(step_lines) > 1:
             c.setFillColorRGB(0.71, 0.14, 0.09)
             for k, wl in enumerate(step_lines[1:], start=1):
-                c.drawString(66, y - 14 * k, wl)
+                c.drawString(62, y - 14 * k, wl)
             c.setFillColorRGB(0.1, 0.1, 0.12)
         for k, ch in enumerate(checks):
-            c.drawString(366, y - 14 * k, ch[:52])
+            c.drawString(312, y - 14 * k, ch[:46])
+        c.drawString(542, y, time_txt[:15])
         c.drawString(616, y, so.status if so else "open")
-        c.drawString(666, y, (f"{so.by} {(so.at or '')[:10]}" if so and so.by else "__________")[:24])
+        c.drawString(664, y, (f"{so.by} {(so.at or '')[:10]}" if so and so.by else "__________")[:24])
         c.drawString(776, y, (so.ncr if so and so.ncr else "")[:8])
         c.setStrokeColorRGB(0.85, 0.86, 0.88)
         c.line(28, y - need + 9, W - 28, y - need + 9)

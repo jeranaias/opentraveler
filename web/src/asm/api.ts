@@ -45,7 +45,7 @@ export interface AsmApi {
   release(id: string): Promise<{ job_id: string }>;
   job(jobId: string): Promise<{ state: string; result?: Record<string, unknown> | null; error?: string | null }>;
   addSerials(id: string, serials: string[]): Promise<AssemblyView>;
-  signoff(id: string, serial: string, seq: number, status: string, values: Record<string, string>, ncr?: string): Promise<AssemblyView>;
+  signoff(id: string, serial: string, seq: number, status: string, values: Record<string, string>, ncr?: string, actualMin?: number | null): Promise<AssemblyView>;
   /** a URL for a document, or null where the sample has none */
   outputUrl(id: string, name: OutputName): string | null;
   /** URL for one DFA finding's Datum-importable change-request JSON, or null in mock mode */
@@ -136,8 +136,8 @@ const http: AsmApi = {
   async release(id) { const b = (await req(`/assemblies/${enc(id)}/release`, post({}))) as { job_id: string }; return { job_id: b.job_id }; },
   async job(jobId) { return (await req(`/jobs/${enc(jobId)}`)) as { state: string; result?: Record<string, unknown> | null; error?: string | null }; },
   async addSerials(id, serials) { return (await req(`/assemblies/${enc(id)}/serials`, post({ serials }))) as AssemblyView; },
-  async signoff(id, serial, seq, status, values, ncr) {
-    return (await req(`/assemblies/${enc(id)}/serials/${enc(serial)}/ops/${seq}`, post({ status, values, ncr: ncr || null }))) as AssemblyView;
+  async signoff(id, serial, seq, status, values, ncr, actualMin) {
+    return (await req(`/assemblies/${enc(id)}/serials/${enc(serial)}/ops/${seq}`, post({ status, values, ncr: ncr || null, actual_min: actualMin ?? null }))) as AssemblyView;
   },
   outputUrl(id, name) { return `${BASE}/assemblies/${enc(id)}/outputs/${name}`; },
   dfaChangeRequestUrl(id, findingId) { return `${BASE}/assemblies/${enc(id)}/dfa/change-requests/${enc(findingId)}`; },
