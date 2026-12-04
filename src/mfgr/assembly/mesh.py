@@ -30,8 +30,21 @@ class Mesh:
         if m is None:
             return Mesh(self.v.copy(), self.f.copy())
         M = np.asarray(m, dtype=float).reshape(4, 4)
-        v = self.v @ M[:3, :3].T + M[:3, 3]
-        return Mesh(v, self.f.copy())
+        rot = M[:3, :3]
+        tr = M[:3, 3]
+        is_eye_rot = bool(
+            abs(rot[0, 0] - 1.0) < 1e-9 and abs(rot[1, 1] - 1.0) < 1e-9 and abs(rot[2, 2] - 1.0) < 1e-9
+            and abs(rot[0, 1]) < 1e-9 and abs(rot[0, 2]) < 1e-9
+            and abs(rot[1, 0]) < 1e-9 and abs(rot[1, 2]) < 1e-9
+            and abs(rot[2, 0]) < 1e-9 and abs(rot[2, 1]) < 1e-9
+        )
+        if is_eye_rot and float(np.max(np.abs(tr))) < 1e-9:
+            return self
+        v = (self.v + tr) if is_eye_rot else (self.v @ rot.T + tr)
+        out = Mesh(v, self.f if is_eye_rot else self.f.copy())
+        if is_eye_rot and hasattr(self, "_render_topo"):
+            out._render_topo = self._render_topo
+        return out
 
     def volume_centroid(self) -> tuple[float, np.ndarray]:
         """Signed volume (mm3) and centroid of a closed mesh; the bounding-box centre when open."""
@@ -56,6 +69,91 @@ def merge(meshes: list[Mesh]) -> Mesh:
     if not vs:
         return Mesh(np.zeros((0, 3)), np.zeros((0, 3), dtype=np.int64))
     return Mesh(np.vstack(vs), np.vstack(fs))
+
+
+def orient_outward(mesh: Mesh) -> Mesh:
+    """Repair inconsistent triangle seam winding and inverted-normal closed components.
+
+    For each edge-connected component:
+    1. Drops degenerate triangles (repeated vertices).
+    2. Runs BFS across manifold edges (shared by exactly 2 faces) so adjacent triangles
+       agree on half-edge orientation, repairing opposite-winding CAD export seams.
+    3. Flips any closed/net-negative-volume component so normals point outward (positive
+       signed volume), ensuring consistent rendering (FrontSide) and solid-inside checks.
+    """
+    if len(mesh.v) == 0 or len(mesh.f) == 0:
+        return mesh
+    from collections import deque
+
+    v = np.asarray(mesh.v, dtype=float)
+    f = np.asarray(mesh.f, dtype=np.int64).copy()
+    valid = (f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])
+    if not np.all(valid):
+        f = f[valid]
+    nf = len(f)
+    if nf == 0:
+        return Mesh(v, f)
+
+    # Fast check: if all undirected edges have multiplicity 2 AND opposite directed half-edges
+    # AND every component has positive signed volume, return early with minimal work.
+    edge_map: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for fi in range(nf):
+        a, b, c = int(f[fi, 0]), int(f[fi, 1]), int(f[fi, 2])
+        for u, w in ((a, b), (b, c), (c, a)):
+            if u < w:
+                edge_map.setdefault((u, w), []).append((fi, 1))
+            else:
+                edge_map.setdefault((w, u), []).append((fi, -1))
+
+    # Build manifold adjacency: (neighbor_face, needs_flip_if_same_dir)
+    adj: list[list[tuple[int, bool]]] = [[] for _ in range(nf)]
+    for inc in edge_map.values():
+        if len(inc) == 2:
+            (f1, d1), (f2, d2) = inc
+            same_dir = d1 == d2  # consistent winding requires opposite half-edge directions
+            adj[f1].append((f2, same_dir))
+            adj[f2].append((f1, same_dir))
+
+    visited = np.zeros(nf, dtype=bool)
+    flip = np.zeros(nf, dtype=bool)
+    changed = False
+
+    for start in range(nf):
+        if visited[start]:
+            continue
+        comp: list[int] = [start]
+        visited[start] = True
+        q = deque([start])
+        while q:
+            cur = q.popleft()
+            cur_flip = bool(flip[cur])
+            for nb, same_dir in adj[cur]:
+                if not visited[nb]:
+                    visited[nb] = True
+                    nb_flip = (not cur_flip) if same_dir else cur_flip
+                    flip[nb] = nb_flip
+                    if nb_flip:
+                        changed = True
+                    q.append(nb)
+                    comp.append(nb)
+
+        cidx = np.asarray(comp, dtype=np.int64)
+        cf = f[cidx].copy()
+        cflip = flip[cidx]
+        if np.any(cflip):
+            cf[cflip] = cf[cflip][:, [0, 2, 1]]
+        a = v[cf[:, 0]]
+        b = v[cf[:, 1]]
+        c = v[cf[:, 2]]
+        svol = float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum()) / 6.0
+        if svol < -1e-6:
+            cf = cf[:, [0, 2, 1]]
+            changed = True
+        f[cidx] = cf
+
+    if not changed and len(f) == len(mesh.f):
+        return mesh
+    return Mesh(v, f)
 
 
 # ---------------------------------------------------------------- primitives
@@ -257,6 +355,89 @@ def read_glb(path: str | Path) -> Mesh:
     return _weld(m.v[m.f].reshape(-1, 3)) if len(m.f) else m
 
 
+def read_step_solids(path: str | Path, deflection: float = 0.5) -> list[Mesh]:
+    """Tessellate each solid body in a multi-body STEP file directly into a Mesh via OCCT."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.IFSelect import IFSelect_RetDone
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED, TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS
+
+    to_face = getattr(TopoDS, "Face_s", None) or TopoDS.Face
+    rdr = STEPControl_Reader()
+    if rdr.ReadFile(str(path)) != IFSelect_RetDone:
+        raise ValueError(f"{path}: failed to read STEP file")
+    rdr.TransferRoots()
+    shape = rdr.OneShape()
+    BRepMesh_IncrementalMesh(shape, deflection)
+
+    solids: list[Mesh] = []
+    ex_s = TopExp_Explorer(shape, TopAbs_SOLID)
+    while ex_s.More():
+        solid = ex_s.Current()
+        tris: list[list[float]] = []
+        ex_f = TopExp_Explorer(solid, TopAbs_FACE)
+        while ex_f.More():
+            face = to_face(ex_f.Current())
+            loc = TopLoc_Location()
+            tri = BRep_Tool.Triangulation_s(face, loc)
+            if tri is not None:
+                trsf = loc.Transformation()
+                rev = face.Orientation() == TopAbs_REVERSED
+                for i in range(1, tri.NbTriangles() + 1):
+                    n1, n2, n3 = tri.Triangle(i).Get()
+                    if rev:
+                        n2, n3 = n3, n2
+                    for ni in (n1, n2, n3):
+                        p = tri.Node(ni).Transformed(trsf)
+                        tris.append([p.X(), p.Y(), p.Z()])
+            ex_f.Next()
+        if tris:
+            solids.append(_weld(np.asarray(tris, dtype=float)))
+        ex_s.Next()
+    return solids
+
+
+def meshes_from_step_compound(
+    step_path: str | Path,
+    manifest: list[dict],
+    deflection: float = 0.5,
+) -> dict[str, Mesh]:
+    """Match tessellated solids from a multi-body STEP file to manifest entries by bounding box.
+
+    Each manifest dict carries ``part_number`` and optional ``bbox_size_mm`` (sx, sy, sz) and/or
+    ``center_mm`` (cx, cy, cz). When no hints are given, solids are paired in order.
+    """
+    solids = read_step_solids(step_path, deflection=deflection)
+    used: set[int] = set()
+    out: dict[str, Mesh] = {}
+    for entry in manifest:
+        pn = entry["part_number"]
+        want_size = entry.get("bbox_size_mm")
+        want_ctr = entry.get("center_mm")
+        best_i, best_err = None, math.inf
+        for i, m in enumerate(solids):
+            if i in used:
+                continue
+            lo, hi = m.bounds
+            sz = np.sort(hi - lo)
+            ctr = (lo + hi) / 2.0
+            err = 0.0
+            if want_size is not None:
+                err += float(np.linalg.norm(sz - np.sort(np.asarray(want_size, dtype=float))))
+            if want_ctr is not None:
+                err += float(np.linalg.norm(ctr - np.asarray(want_ctr, dtype=float)))
+            if err < best_err:
+                best_err, best_i = err, i
+        if best_i is not None:
+            used.add(best_i)
+            out[pn] = solids[best_i]
+    return out
+
+
 def read_mesh(path: str | Path) -> Mesh:
     p = Path(path)
     suf = p.suffix.lower()
@@ -264,15 +445,165 @@ def read_mesh(path: str | Path) -> Mesh:
         return read_stl(p)
     if suf in (".glb",):
         return read_glb(p)
-    raise ValueError(f"{p.name}: meshes are .stl or .glb")
+    if suf in (".step", ".stp"):
+        return merge(read_step_solids(p))
+    raise ValueError(f"{p.name}: meshes are .stl, .glb or .step")
 
 
 # ---------------------------------------------------------------- simplification
 
-def decimate(mesh: Mesh, max_faces: int) -> Mesh:
+@dataclass
+class DecimatedEnvelope:
+    """A simplified mesh with a guaranteed two-sided Hausdorff error bound (mm).
+
+    Every point on the original surface lies within ``error_mm`` of ``mesh``, and every point on
+    ``mesh`` lies within ``error_mm`` of the original surface. Inflating ``mesh`` (or each of its
+    triangle AABBs) by ``error_mm`` therefore produces a strictly conservative outer envelope.
+    """
+
+    mesh: Mesh
+    error_mm: float
+    orig_faces: int
+    dec_faces: int
+    cell_mm: float = 0.0
+
+
+#: tight Hausdorff error budget (mm) for exact-surface-class conservative envelopes
+EXACT_DECIMATE_ERROR_MM = 0.02
+
+
+def _cluster_conservative(mesh: Mesh, lo: np.ndarray, size: float) -> tuple[Mesh, float] | None:
+    """One grid vertex-clustering pass returning ``(decimated_mesh, exact_hausdorff_bound_mm)``
+    or ``None`` if clustering collapses any vertex cluster out of all surviving faces."""
+    if size <= 0.0:
+        return None
+    key = np.floor((mesh.v - lo) / size).astype(np.int64)
+    kmax = key.max(axis=0)
+    nx, ny, nz = int(kmax[0]) + 1, int(kmax[1]) + 1, int(kmax[2]) + 1
+    if nx > 0 and ny > 0 and nz > 0 and nx * ny * nz < (1 << 62):
+        flat = (key[:, 0] * ny + key[:, 1]) * nz + key[:, 2]
+        uniq, inv = np.unique(flat, return_inverse=True)
+    else:
+        uniq, inv = np.unique(key, axis=0, return_inverse=True)
+    inv = inv.reshape(-1)
+    nc = len(uniq)
+    if nc < 3:
+        return None
+    if nc >= len(mesh.v):
+        # Cell size is finer than every vertex pair: no simplification occurs, exact mesh has 0 error
+        return mesh, 0.0
+    # Bounding-box midpoint per cluster minimizes the worst-case L2 displacement inside the cell
+    c_min = np.full((nc, 3), np.inf, dtype=float)
+    c_max = np.full((nc, 3), -np.inf, dtype=float)
+    np.minimum.at(c_min, inv, mesh.v)
+    np.maximum.at(c_max, inv, mesh.v)
+    nv = 0.5 * (c_min + c_max)
+
+    nf = inv[mesh.f]
+    keep = (nf[:, 0] != nf[:, 1]) & (nf[:, 1] != nf[:, 2]) & (nf[:, 0] != nf[:, 2])
+    if not keep.any():
+        return None
+    nf_k = nf[keep]
+    s_nf = np.sort(nf_k, axis=1)
+    if nc < 1_500_000:
+        fkey = (s_nf[:, 0].astype(np.int64) * nc + s_nf[:, 1].astype(np.int64)) * nc + s_nf[:, 2].astype(np.int64)
+        _, first_idx = np.unique(fkey, return_index=True)
+    else:
+        _, first_idx = np.unique(s_nf, axis=0, return_index=True)
+    faces = nf_k[np.sort(first_idx)]
+
+    # Every cluster vertex must lie on at least one surviving face so point-collapsed triangles
+    # stay within eps_v of the decimated surface
+    used = np.zeros(nc, dtype=bool)
+    used[faces.ravel()] = True
+    if not used.all():
+        return None
+
+    eps_v = float(np.linalg.norm(mesh.v - nv[inv], axis=1).max())
+
+    # Triangles that collapsed to an edge (2 distinct clusters) are within eps_v of that edge;
+    # if the edge is not part of a surviving face, add half the orphan edge length so every point
+    # on the collapsed triangle is within eps_v + orphan_err of its surviving endpoint vertices.
+    orphan_err = 0.0
+    dropped = nf[~keep]
+    if len(dropped) > 0:
+        same_all = (dropped[:, 0] == dropped[:, 1]) & (dropped[:, 1] == dropped[:, 2])
+        edge_drop = dropped[~same_all]
+        if len(edge_drop) > 0:
+            du = edge_drop.min(axis=1).astype(np.int64)
+            dw = edge_drop.max(axis=1).astype(np.int64)
+            d_keys = np.unique(du * nc + dw)
+            se = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+            su = np.minimum(se[:, 0], se[:, 1]).astype(np.int64)
+            sw = np.maximum(se[:, 0], se[:, 1]).astype(np.int64)
+            s_keys = np.unique(su * nc + sw)
+            in_surv = np.isin(d_keys, s_keys, assume_unique=True)
+            if not in_surv.all():
+                miss = d_keys[~in_surv]
+                mu = miss // nc
+                mw = miss % nc
+                orphan_err = 0.5 * float(np.linalg.norm(nv[mu] - nv[mw], axis=1).max())
+
+    return Mesh(nv, faces.astype(np.int64, copy=False)), eps_v + orphan_err
+
+
+def conservative_decimate(
+    mesh: Mesh,
+    max_faces: int = 2000,
+    max_error_mm: float | None = None,
+) -> DecimatedEnvelope:
+    """Decimate ``mesh`` for collision broad/mid-phase with a certified two-sided Hausdorff
+    error bound (``error_mm``). Never drops isolated clusters; falls back to the exact mesh
+    (``error_mm = 0.0``) if no valid simplification meets ``max_error_mm``.
+
+    Used strictly for conservative broad-phase AABB/BVH culling; exact penetration and clearance
+    confirmation in ``mfgr.assembly.collide`` always operates on the un-decimated full-resolution
+    mesh via ``TriBVH.nearest_distance()``.
+    """
+    n_orig = len(mesh.f)
+    if n_orig <= max_faces or len(mesh.v) == 0 or max_faces <= 0:
+        return DecimatedEnvelope(mesh=mesh, error_mm=0.0, orig_faces=n_orig, dec_faces=n_orig, cell_mm=0.0)
+    if max_error_mm is not None and max_error_mm <= 0.0:
+        return DecimatedEnvelope(mesh=mesh, error_mm=0.0, orig_faces=n_orig, dec_faces=n_orig, cell_mm=0.0)
+
+    lo, hi = mesh.bounds
+    ext = np.maximum(hi - lo, 1e-6)
+    diag = float(np.linalg.norm(ext))
+    cells = max(4, int(math.sqrt(max_faces / 2.0)))
+    # Upper cap on cell size so envelopes stay tight even on large shells
+    max_cell = (max_error_mm / 0.8660254037844386) if max_error_mm is not None else (0.05 * diag)
+    size = min(float(ext.max()) / cells, max_cell)
+
+    best: DecimatedEnvelope | None = None
+    for _ in range(8):
+        res = _cluster_conservative(mesh, lo, size)
+        if res is None:
+            size *= 0.55
+            continue
+        dm, err = res
+        if max_error_mm is not None and err > max_error_mm:
+            size *= max(0.3, 0.85 * (max_error_mm / max(err, 1e-9)))
+            continue
+        cand = DecimatedEnvelope(mesh=dm, error_mm=err, orig_faces=n_orig, dec_faces=len(dm.f), cell_mm=size)
+        if best is None or cand.dec_faces < best.dec_faces:
+            best = cand
+        if len(dm.f) <= max_faces * 1.3:
+            return cand
+        next_size = min(size * 1.45, max_cell)
+        if next_size <= size * 1.02:
+            break
+        size = next_size
+
+    if best is not None and best.dec_faces < n_orig:
+        return best
+    return DecimatedEnvelope(mesh=mesh, error_mm=0.0, orig_faces=n_orig, dec_faces=n_orig, cell_mm=0.0)
+
+
+def decimate(mesh: Mesh, max_faces: int | None) -> Mesh:
     """Vertex clustering on a grid sized so roughly ``max_faces`` faces survive; degenerate
-    faces are dropped. Good enough for drawings and step images, never for analysis."""
-    if len(mesh.f) <= max_faces or len(mesh.v) == 0:
+    faces are dropped. Passing ``max_faces=None`` (or ``<= 0``) disables decimation cleanly.
+    Good enough for coarse preview thumbnails, never for scaled orthographic CAD views."""
+    if max_faces is None or max_faces <= 0 or len(mesh.f) <= max_faces or len(mesh.v) == 0:
         return mesh
     lo, hi = mesh.bounds
     ext = np.maximum(hi - lo, 1e-6)
@@ -290,7 +621,9 @@ def decimate(mesh: Mesh, max_faces: int) -> Mesh:
         keep = (nf[:, 0] != nf[:, 1]) & (nf[:, 1] != nf[:, 2]) & (nf[:, 0] != nf[:, 2])
         nf = np.unique(np.sort(nf[keep], axis=1), axis=0, return_index=True)[1]
         faces = inv[mesh.f][keep][np.sort(nf)]
+        if len(faces) == 0:
+            return mesh
         if len(faces) <= max_faces * 1.3 or cells <= 4:
             return Mesh(nv, faces)
         cells = max(4, int(cells * 0.7))
-    return Mesh(nv, faces)
+    return Mesh(nv, faces) if len(faces) > 0 else mesh

@@ -20,7 +20,7 @@ from . import render as R
 from . import scene as scene_mod
 from .draft import kits as kits_of
 from .mesh import Mesh
-from .model import AssemblyDraft, SerialUnit
+from .model import AssemblyDraft, OpSignoff, SerialUnit, approval_hash
 
 GREY = (0.80, 0.81, 0.83)
 NEW = [(0.20, 0.47, 0.85), (0.90, 0.49, 0.13), (0.18, 0.62, 0.40), (0.62, 0.32, 0.75), (0.85, 0.25, 0.35),
@@ -49,41 +49,135 @@ border-left:4px solid #b42318;border-radius:6px;padding:7px 11px;margin:6px 0;fo
 
 # ---------------------------------------------------------------- step pictures
 
+def _path_offset_world(path: list[list[float]], fly: float) -> np.ndarray:
+    """Interpolate a world-frame staging offset at ``fly`` (0 = seated, 1 = staging start)
+    along a v3 path polyline ending at [0, 0, 0]."""
+    pts = [np.asarray(p, dtype=float) for p in path]
+    if len(pts) < 2:
+        return pts[0] * fly if pts else np.zeros(3)
+    # Walk backward from final position pts[-1] toward pts[0] by fraction ``fly`` of total length
+    rev = list(reversed(pts))
+    segs = [float(np.linalg.norm(rev[i + 1] - rev[i])) for i in range(len(rev) - 1)]
+    tot = sum(segs)
+    if tot <= 1e-9:
+        return pts[0] * fly
+    want = tot * float(np.clip(fly, 0.0, 1.0))
+    done = 0.0
+    for i, sl in enumerate(segs):
+        if done + sl >= want or i == len(segs) - 1:
+            t = (want - done) / max(sl, 1e-9)
+            return rev[i] + t * (rev[i + 1] - rev[i])
+        done += sl
+    return pts[0]
+
+
+def _active_fixtures_at(d: AssemblyDraft, seq: int) -> list[str]:
+    """Carried + listed active fixtures for the sub-assembly context of op ``seq``."""
+    from . import support as sup
+
+    owners = sup.op_owners(d)
+    active_by_ctx: dict[str, list[str]] = {}
+    for o in d.ordered_ops():
+        ctx = owners.get(o.seq, d.root)
+        if o.fixtures:
+            active_by_ctx[ctx] = list(o.fixtures)
+        cur = list(active_by_ctx.get(ctx, []))
+        if o.fixtures_after_insert:
+            cur = list(dict.fromkeys(cur + list(o.fixtures_after_insert)))
+            active_by_ctx[ctx] = cur
+        if o.seq == seq:
+            return cur
+    return []
+
+
 def step_bodies(d: AssemblyDraft, seq: int, meshes: dict[str, Mesh], fly: float = 0.55) -> tuple[list[R.Body], list]:
-    """Bodies for the picture of op ``seq`` and the arrows (from, to) of the parts it adds."""
+    """Bodies for the picture of op ``seq`` and the arrows (from, to, line_id) of the parts or
+    sub-assemblies it adds.
+
+    Matches StepPlayer semantics:
+    * Ancestor sub-assemblies outside the current op's owner prefix are hidden until the op
+      that joins/consumes them (``anc_step <= seq``).
+    * When an op consumes a completed sub-assembly, all its descendant bodies highlight in the
+      sub-assembly's colour and explode along its v3 path / approach.
+    * Honors v3 ``op.paths``, ``move_with``, carried fixtures, fixture ``placement`` and ``box_mm``.
+    """
+    from . import support as sup
+
     sc = scene_mod.scene(d, {pn: m.bounds for pn, m in meshes.items()})
+    at = scene_mod.op_of_line(d)
     op = d.op(seq)
     works = set(op.works_on) if op else set()
     prefix = _owner_prefix(d, seq, sc["instances"])
-    bodies, arrows, colour_of = [], [], {}
+    _, _, rot = _op_orientation(d, seq)
+    bodies: list[R.Body] = []
+    arrows: list = []
+    colour_of: dict[str, tuple[float, float, float]] = {}
+    subasm_added: dict[str, tuple[list[np.ndarray], np.ndarray]] = {}
+
     for inst in sc["instances"]:
         if prefix and not inst["id"].startswith(prefix):
             continue  # a sub-assembly step shows that sub-assembly (its first occurrence) only
+        rel = inst["id"][len(prefix):] if prefix else inst["id"]
+        segs = rel.split("/")
+        # Require every ancestor sub-assembly line outside prefix to be joined at <= seq
+        hidden = False
+        join_anc: str | None = None
+        for anc in segs[:-1]:
+            anc_st = at.get(anc)
+            if anc_st is not None and anc_st > seq:
+                hidden = True
+                break
+            if anc_st == seq:
+                join_anc = anc
+        if hidden:
+            continue
         st = inst["step"]
         m = meshes.get(inst["item"])
         if m is None or st is None or st > seq:
             continue
         M = np.asarray(inst["matrix"], dtype=float).reshape(4, 4)
-        if st == seq:
-            lid = inst["line"]
-            col = colour_of.setdefault(lid, NEW[len(colour_of) % len(NEW)])
-            off = np.asarray(inst["approach"], dtype=float) * fly
+        added_line = join_anc if join_anc is not None else (inst["line"] if st == seq else None)
+        if added_line is not None:
+            col = colour_of.setdefault(added_line, NEW[len(colour_of) % len(NEW)])
+            path = None
+            if op is not None:
+                lead = op.move_with.get(added_line, added_line)
+                path = op.paths.get(added_line) or op.paths.get(lead)
+            if path and len(path) >= 2:
+                off = rot.T @ _path_offset_world(path, fly)
+            elif op is not None and added_line in op.approach:
+                off = np.asarray(op.approach[added_line], dtype=float) * fly
+            else:
+                off = np.asarray(inst["approach"], dtype=float) * fly
             M2 = M.copy()
             M2[:3, 3] += off
             mm = m.transformed(M2.reshape(-1).tolist())
-            bodies.append(R.Body(mm, R.Style(rgb=col, edge=(0.1, 0.1, 0.12), edge_w=0.22), key=lid))
+            bodies.append(R.Body(mm, R.Style(rgb=col, edge=(0.1, 0.1, 0.12), edge_w=0.22), key=added_line))
             lo, hi = mm.bounds
             c = (lo + hi) / 2
-            arrows.append((c, c - off, lid))
+            if join_anc is not None:
+                subasm_added.setdefault(added_line, ([], off))[0].append(c)
+            else:
+                arrows.append((c, c - off, added_line))
         else:
             hit = inst["line"] in works or any(x in works for x in inst["id"].split("/"))
             bodies.append(R.Body(m.transformed(M.reshape(-1).tolist()),
                                  R.Style(rgb=AMBER if hit else GREY, edge=(0.35, 0.36, 0.40), edge_w=0.15),
                                  key=inst["line"]))
-    for f in (op.fixtures if op else []):
-        m = meshes.get(f)
-        if m is not None:
-            bodies.append(R.Body(m, R.Style(rgb=FIXTURE, edge=(0.3, 0.4, 0.6), edge_w=0.12, alpha=0.35), key=f))
+
+    for added_line, (ctrs, off) in subasm_added.items():
+        c = np.mean(ctrs, axis=0)
+        arrows.append((c, c - off, added_line))
+
+    for f in _active_fixtures_at(d, seq):
+        it = d.mbom.items.get(f)
+        fm = meshes.get(f)
+        if fm is None and it is not None and it.box_mm:
+            fm = sup._box_mesh(it.box_mm)
+        if fm is not None:
+            if it is not None and it.placement:
+                fm = fm.transformed(it.placement)
+            bodies.append(R.Body(fm, R.Style(rgb=FIXTURE, edge=(0.3, 0.4, 0.6), edge_w=0.12, alpha=0.35), key=f))
     return bodies, arrows
 
 
@@ -251,23 +345,41 @@ def _e(s) -> str:
 
 
 def _waiver_html(w) -> str:
-    scope = f"op {w.op}" if w.op is not None else (w.ref or "assembly-wide")
+    eff_op = w.op_seq if w.op_seq is not None else w.op
+    scope = (f"op {eff_op}:{w.part_ref}" if eff_op is not None and w.part_ref
+             else (f"op {eff_op}" if eff_op is not None else (w.ref or w.part_ref or "assembly-wide")))
+    role_s = f" ({_e(w.role)})" if getattr(w, "role", "") else ""
     return (f'<div class="waiver"><span class="stamp">WAIVER {_e(w.id)} ({_e(w.gate)})</span> '
-            f'[{_e(scope)}]: {_e(w.reason)} &mdash; waived by <b>{_e(w.by)}</b> '
+            f'[{_e(scope)}]: {_e(w.reason)} &mdash; waived by <b>{_e(w.by)}</b>{role_s} '
             f'<span class="muted">({_e(w.at[:10])})</span></div>')
 
 
 def _waivers_summary_html(d: AssemblyDraft) -> str:
     if not d.waivers:
         return ""
-    rows = "".join(
-        f"<tr><td><b>{_e(w.id)}</b></td><td>{_e(w.gate)}</td>"
-        f"<td>{_e(f'op {w.op}' if w.op is not None else (w.ref or 'assembly-wide'))}</td>"
-        f"<td>{_e(w.reason)}</td><td>{_e(w.by)}</td><td>{_e(w.at[:10])}</td></tr>"
-        for w in d.waivers
-    )
+    rows = []
+    for w in d.waivers:
+        eff_op = w.op_seq if w.op_seq is not None else w.op
+        scope = (f"op {eff_op}:{w.part_ref}" if eff_op is not None and w.part_ref
+                 else (f"op {eff_op}" if eff_op is not None else (w.ref or w.part_ref or "assembly-wide")))
+        by_txt = f"{w.by} ({w.role})" if getattr(w, "role", "") else w.by
+        rows.append(
+            f"<tr><td><b>{_e(w.id)}</b></td><td>{_e(w.gate)}</td>"
+            f"<td>{_e(scope)}</td>"
+            f"<td>{_e(w.reason)}</td><td>{_e(by_txt)}</td><td>{_e(w.at[:10])}</td></tr>"
+        )
     return ("<h3>Release gate waivers</h3><table><tr><th>ID</th><th>Gate</th><th>Scope</th>"
-            f"<th>Reason</th><th>Waived by</th><th>Date</th></tr>{rows}</table>")
+            f"<th>Reason</th><th>Waived by</th><th>Date</th></tr>{''.join(rows)}</table>")
+
+
+def _op_time_label(o, bom) -> str:
+    attended = o.setup_min + o.labour_min(bom)
+    cure = float(o.unattended_cure_min or 0.0) + (float(o.fixed_min) if o.kind == "cure" else 0.0)
+    if cure > 0 and attended > 0:
+        return f"{attended:.0f} min attended + {cure:.0f} min cure"
+    if cure > 0:
+        return f"{cure:.0f} min cure (unattended)"
+    return f"{o.setup_min + o.run_min(bom):.0f} min"
 
 
 # ---------------------------------------------------------------- work instructions
@@ -280,6 +392,7 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
 
     owner = op_owner(d)
     ops = [o for o in d.ordered_ops() if assembly is None or owner[o.seq] == assembly]
+    kit_by_seq = {k["seq"]: k for k in kits_of(d)}
     root = d.mbom.items[d.root]
     stamp = "" if d.status in ("approved", "released") else '<div class="stamp">NOT APPROVED</div>'
     pages = [f'<div class="page"><div class="hdr"><div><h1>Work instructions: {_e(root.description or d.root)}</h1>'
@@ -287,17 +400,26 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
              f'{_e(_status(d))}</div></div>{stamp}</div>'
              f'<div class="img">{_finished_svg(d, meshes)}</div>'
              + _waivers_summary_html(d)
-             + '<table><tr><th>Op</th><th>Step</th><th>Work centre</th><th>Partner</th><th>Parts</th></tr>'
+             + '<table><tr><th>Op</th><th>Step</th><th>Work centre</th><th>Partner</th><th>Parts</th><th>Time</th></tr>'
              + "".join(f"<tr><td>{o.seq}</td><td>{_e(o.title)}</td><td>{_e(_wc_name(shop, o.work_center_id))}</td>"
-                       f"<td>{_e(o.partner or '')}</td><td>{len(o.consumes)}</td></tr>" for o in ops)
+                       f"<td>{_e(o.partner or '')}</td><td>{len(o.consumes)}</td>"
+                       f"<td>{_e(_op_time_label(o, d.mbom))}</td></tr>" for o in ops)
              + "</table></div>"]
     for o in ops:
         rows = op_rows(d, o.seq)
+        kinfo = kit_by_seq.get(o.seq, {})
         _, orient_lbl, _ = _op_orientation(d, o.seq)
+        stage_fx = kinfo.get("fixtures_stage") or []
+        return_fx = kinfo.get("fixtures_return") or []
+        carried_fx = kinfo.get("fixtures_carried") or []
         fx_rows = "".join(
-            f"<tr><td>-</td><td>{_e(f)}</td><td>{_e(d.mbom.items[f].description if f in d.mbom.items else f)} "
-            "<span class='tag'>fixture</span></td><td>1 ea</td><td>tooling</td><td></td></tr>"
-            for f in o.fixtures
+            f"<tr><td>FX+</td><td>{_e(f['part_number'])}</td><td>{_e(f['description'] or f['part_number'])} "
+            "<span class='tag'>stage fixture</span></td><td>1 ea</td><td>tooling (stage)</td><td></td></tr>"
+            for f in stage_fx
+        ) + "".join(
+            f"<tr><td>FX-</td><td>{_e(f['part_number'])}</td><td>{_e(f['description'] or f['part_number'])} "
+            "<span class='tag'>return fixture</span></td><td>1 ea</td><td>tooling (return)</td><td></td></tr>"
+            for f in return_fx
         )
         parts = "".join(
             f"<tr><td>{r['find']}</td><td>{_e(r['part_number'])}</td><td>{_e(r['description'])}</td>"
@@ -305,20 +427,28 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
             + (f" <span class='muted'>by {_e(r['basis'])}</span>" if r.get("basis") and r["basis"] != "each" else "")
             + f"</td><td>{_e(r['location'])}</td><td>{_e(r['located'])}</td></tr>"
             for r in rows
-        ) + fx_rows or '<tr><td colspan="6" class="muted">No parts or fixtures kitted at this step</td></tr>'
+        ) + fx_rows or '<tr><td colspan="6" class="muted">No parts or delta fixtures kitted at this step</td></tr>'
         ips = "".join(f"<tr><td>{_e(ip.id)}</td><td>{_e(ip.characteristic)}</td><td>{_e(ip.method or '')}</td>"
                       f"<td>{_e(ip.limit_label())}</td></tr>" for ip in o.inspection)
-        fx = ", ".join(_e(f"{f} {d.mbom.items[f].description}" if f in d.mbom.items else f) for f in o.fixtures)
+        fx_parts = []
+        if stage_fx:
+            fx_parts.append("Stage: " + ", ".join(_e(f"{f['part_number']} {f['description']}".strip()) for f in stage_fx))
+        if carried_fx:
+            fx_parts.append(f"Carried ({len(carried_fx)}): "
+                            + ", ".join(_e(f["part_number"]) for f in carried_fx[:8])
+                            + (f" +{len(carried_fx) - 8} more" if len(carried_fx) > 8 else ""))
+        if return_fx:
+            fx_parts.append("Return: " + ", ".join(_e(f"{f['part_number']} {f['description']}".strip()) for f in return_fx))
+        fx = " &middot; ".join(fx_parts)
         calls = "".join(f'<div class="call">{_e(c)}</div>' for c in o.callouts)
         waivs = "".join(_waiver_html(w) for w in waivers_for_op(d, o.seq))
         meth = "".join(f"<tr><th>{_e(k)}</th><td>{_e(v)}</td></tr>" for k, v in (o.method.rows() if o.method else []))
-        mins = o.setup_min + o.run_min(d.mbom)
         pages.append(
             f'<div class="page"><div class="hdr"><div><h2>Op {o.seq} &middot; {_e(o.title)}</h2>'
             f'<span class="tag">{_e(_wc_name(shop, o.work_center_id))}</span>'
             f'<span class="tag">Orientation: {_e(orient_lbl)}</span>'
             + (f'<span class="tag">{_e(o.partner)}</span>' if o.partner else "")
-            + f'<span class="tag">{mins:.0f} min</span></div>{stamp}</div>'
+            + f'<span class="tag">{_e(_op_time_label(o, d.mbom))}</span></div>{stamp}</div>'
             f'<div class="grid"><div class="img">{step_svg(d, o.seq, meshes)}</div><div>'
             + (f"<p>{_e(o.text)}</p>" if o.text else "")
             + calls
@@ -361,148 +491,358 @@ def _pdf_canvas(path: Path, title: str, shop: ShopConfig | None):
 def _watermark(c, W, H, text: str) -> None:
     c.saveState()
     c.setFillColorRGB(0.75, 0.0, 0.0, alpha=0.10)
-    c.setFont("Helvetica-Bold", 90)
+    size = 56 if len(text) > 16 else 84
+    c.setFont("Helvetica-Bold", size)
     c.translate(W / 2, H / 2)
     c.rotate(28)
-    c.drawCentredString(0, -30, text)
+    c.drawCentredString(0, -size * 0.3, text)
     c.restoreState()
 
 
-def _table(c, x, y, cols: list[tuple[str, float]], rows: list[list[str]], size: float = 8.5, lh: float = 13.0,
-           y_min: float = 40.0) -> float:
-    from reportlab.pdfbase.pdfmetrics import stringWidth
+def _pdf_styles():
+    from reportlab.lib import colors
+    from reportlab.lib.styles import ParagraphStyle
 
-    c.setFont("Helvetica-Bold", size)
-    xx = x
-    for name, w in cols:
-        c.drawString(xx + 2, y, name)
-        xx += w
-    c.setStrokeColorRGB(0.8, 0.82, 0.85)
-    c.line(x, y - 4, x + sum(w for _, w in cols), y - 4)
-    y -= lh
-    c.setFont("Helvetica", size)
-    for r in rows:
-        if y < y_min:
-            c.drawString(x + 2, y, "... (continued in the HTML booklet)")
-            return y - lh
-        xx = x
-        for (name, w), v in zip(cols, r):
-            s = str(v)
-            while stringWidth(s, "Helvetica", size) > w - 4 and len(s) > 2:
-                s = s[:-2] + "…"
-            c.drawString(xx + 2, y, s)
-            xx += w
-        c.line(x, y - 4, x + sum(w for _, w in cols), y - 4)
-        y -= lh
-    return y
+    ink = colors.Color(0.11, 0.12, 0.15)
+    muted = colors.Color(0.38, 0.42, 0.48)
+    red = colors.Color(0.71, 0.14, 0.09)
+    amber_ink = colors.Color(0.45, 0.25, 0.02)
+    return {
+        "h1": ParagraphStyle("ot_h1", fontName="Helvetica-Bold", fontSize=14, leading=18, textColor=ink,
+                             spaceAfter=4, splitLongWords=1, keepWithNext=True),
+        "h2": ParagraphStyle("ot_h2", fontName="Helvetica-Bold", fontSize=11.5, leading=15, textColor=ink,
+                             spaceAfter=3, splitLongWords=1, keepWithNext=True),
+        "h3": ParagraphStyle("ot_h3", fontName="Helvetica-Bold", fontSize=9.2, leading=12.5, textColor=ink,
+                             spaceBefore=6, spaceAfter=3, splitLongWords=1, keepWithNext=True),
+        "sub": ParagraphStyle("ot_sub", fontName="Helvetica", fontSize=8.5, leading=11.5, textColor=muted,
+                              spaceAfter=4, splitLongWords=1),
+        "body": ParagraphStyle("ot_body", fontName="Helvetica", fontSize=8.5, leading=11.5, textColor=ink,
+                               spaceAfter=3, splitLongWords=1),
+        "callout": ParagraphStyle("ot_call", fontName="Helvetica-Bold", fontSize=8.2, leading=11.2,
+                                  textColor=amber_ink, backColor=colors.Color(1.0, 0.97, 0.90),
+                                  borderColor=colors.Color(0.95, 0.84, 0.56), borderWidth=0.6,
+                                  borderPadding=3, spaceAfter=3, splitLongWords=1),
+        "waiver": ParagraphStyle("ot_waiv", fontName="Helvetica-Bold", fontSize=8.2, leading=11.2,
+                                 textColor=red, backColor=colors.Color(1.0, 0.94, 0.94),
+                                 borderColor=colors.Color(0.92, 0.65, 0.63), borderWidth=0.6,
+                                 borderPadding=3, spaceAfter=3, splitLongWords=1),
+        "th": ParagraphStyle("ot_th", fontName="Helvetica-Bold", fontSize=7.8, leading=10.5, textColor=ink,
+                             splitLongWords=1),
+        "td": ParagraphStyle("ot_td", fontName="Helvetica", fontSize=7.8, leading=10.8, textColor=ink,
+                             splitLongWords=1),
+        "td_bold": ParagraphStyle("ot_tdb", fontName="Helvetica-Bold", fontSize=7.8, leading=10.8, textColor=ink,
+                                  splitLongWords=1),
+        "td_red": ParagraphStyle("ot_tdr", fontName="Helvetica-Bold", fontSize=7.8, leading=10.8, textColor=red,
+                                 splitLongWords=1),
+        "td_muted": ParagraphStyle("ot_tdm", fontName="Helvetica", fontSize=7.5, leading=10.3, textColor=muted,
+                                   splitLongWords=1),
+    }
+
+
+def _p(text, style, *, bold: bool = False):
+    from reportlab.platypus import Paragraph
+
+    esc = html.escape(str(text if text is not None else "")).replace("\n", "<br/>")
+    return Paragraph(f"<b>{esc}</b>" if bold else esc, style)
+
+
+def _make_render_flowable(items, width: float, height: float, fit_items=None, pad: float = 4.0):
+    from reportlab.platypus import Flowable
+
+    class _RenderBox(Flowable):
+        def __init__(self):
+            super().__init__()
+            self.width = width
+            self.height = height
+
+        def draw(self):
+            self.canv.saveState()
+            self.canv.setStrokeColorRGB(0.84, 0.87, 0.90)
+            self.canv.setFillColorRGB(0.985, 0.988, 0.992)
+            self.canv.setLineWidth(0.5)
+            self.canv.roundRect(0, 0, self.width, self.height, 4, stroke=1, fill=1)
+            if items:
+                R.draw_reportlab(self.canv, items, (0, 0, self.width, self.height), pad=pad, fit_items=fit_items)
+            else:
+                self.canv.setFillColorRGB(0.52, 0.56, 0.62)
+                self.canv.setFont("Helvetica", 9)
+                self.canv.drawCentredString(self.width / 2, self.height / 2, "No 3D models for this step")
+            self.canv.restoreState()
+
+    return _RenderBox()
+
+
+def _styled_table(header: list[str], rows: list[list], col_widths: list[float], st: dict):
+    from reportlab.lib import colors
+    from reportlab.platypus import Table, TableStyle
+
+    data = [[_p(h, st["th"]) for h in header]] + rows
+    tbl = Table(data, colWidths=col_widths, repeatRows=1)
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.Color(0.94, 0.95, 0.97)),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.Color(0.75, 0.78, 0.82)),
+        ("LINEBELOW", (0, 1), (-1, -1), 0.35, colors.Color(0.87, 0.89, 0.91)),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    return tbl
+
+
+def _apply_pdf_meta(c, shop: ShopConfig | None) -> None:
+    t = shop.title_block if shop else None
+    c.setCreator((t.pdf_creator if t else None) or "mfgr assembly")
+    if t and t.pdf_producer:
+        c.setProducer(t.pdf_producer)
+    if t and t.pdf_author:
+        c.setAuthor(t.pdf_author)
+
+
+def _waiver_rows_pdf(d: AssemblyDraft, st: dict) -> list[list]:
+    out = []
+    for w in d.waivers:
+        eff_op = w.op_seq if w.op_seq is not None else w.op
+        scope = (f"op {eff_op}:{w.part_ref}" if eff_op is not None and w.part_ref
+                 else (f"op {eff_op}" if eff_op is not None else (w.ref or w.part_ref or "assembly")))
+        by_txt = f"{w.by} ({w.role})" if getattr(w, "role", "") else w.by
+        out.append([_p(w.id, st["td_bold"]), _p(w.gate, st["td"]), _p(scope, st["td"]),
+                    _p(w.reason, st["td"]), _p(by_txt, st["td"]), _p(w.at[:10], st["td"])])
+    return out
+
+
+def _fit_items_from_bodies(bodies: list[R.Body], view_dir=None) -> list[R.Item2D]:
+    """Compute 2D projected bounding-box corners of ``bodies`` in <1 ms without rasterizing."""
+    if not bodies:
+        return []
+    corners_list = []
+    for b in bodies:
+        lo, hi = b.mesh.bounds
+        xs = (lo[0], hi[0])
+        ys = (lo[1], hi[1])
+        zs = (lo[2], hi[2])
+        corners_list.append(np.array([(x, y, z) for x in xs for y in ys for z in zs], dtype=float))
+    pts3 = np.vstack(corners_list)
+    pts2 = R.project_pts(pts3, view_dir=view_dir)
+    mn = pts2.min(axis=0)
+    mx = pts2.max(axis=0)
+    return [R.Item2D(kind="edge", pts=[(float(mn[0]), float(mn[1])), (float(mx[0]), float(mx[1]))], rgb=(0.0, 0.0, 0.0), depth=0.0)]
 
 
 def booklet_pdf(d: AssemblyDraft, meshes: dict[str, Mesh], path: str | Path, shop: ShopConfig | None = None) -> Path:
+    """Landscape A4 PDF work-instruction booklet with dynamic ReportLab Platypus pagination:
+    zero hardcoded y-overprints, wrapped Fixtures/Method/Located-by, complete Inspection rows
+    and delta fixture kit tables."""
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.platypus import PageBreak, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    from .checks import waivers_for_op
+
     path = Path(path)
-    c, (W, H) = _pdf_canvas(path, f"Work instructions {d.root}", shop)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    W, H = landscape(A4)
+    lm, rm, tm, bm = 28.0, 28.0, 32.0, 34.0
+    usable_w = W - lm - rm
+    st = _pdf_styles()
     approved = d.status in ("approved", "released")
     root = d.mbom.items[d.root]
-    fit_all = R.render(finished_bodies(d, meshes), max_faces_per_body=200, resolution=200)
+    kit_by_seq = {k["seq"]: k for k in kits_of(d)}
+    # Pre-decimate meshes once for fast per-op vector thumbnails (avoids 120x redundant decimation)
+    book_meshes = {k: R._decimate_for_render(m, 180) if len(m.f) > 180 else m for k, m in meshes.items()}
+    fin_all_bodies = finished_bodies(d, book_meshes)
+    fit_all = _fit_items_from_bodies(fin_all_bodies)
 
-    def footer():
+    def _on_page(c, doc):
+        _apply_pdf_meta(c, shop)
+        c.saveState()
         c.setFont("Helvetica", 7.5)
         c.setFillColorRGB(0.4, 0.42, 0.47)
-        c.drawString(28, 18, f"{d.root} rev {d.revision} | assembly {d.id} | {_status(d)}")
-        c.drawRightString(W - 28, 18, f"page {c.getPageNumber()}")
-        c.setFillColorRGB(0.1, 0.1, 0.12)
+        c.drawString(lm, 16, f"{d.root} rev {d.revision} | assembly {d.id} | {_status(d)}")
+        c.drawRightString(W - rm, 16, f"page {doc.page}")
+        c.restoreState()
         if not approved:
             _watermark(c, W, H, "NOT APPROVED")
 
-    c.setFont("Helvetica-Bold", 18)
-    c.drawString(28, H - 44, f"Work instructions: {root.description or d.root}")
-    c.setFont("Helvetica", 9)
-    c.drawString(28, H - 60, f"{d.root} rev {d.revision}  |  {len(d.operations)} ops")
+    story = []
+    # ---- Cover page(s)
+    story.append(_p(f"Work instructions: {root.description or d.root}", st["h1"]))
+    story.append(_p(f"{d.root} rev {d.revision}  |  {len(d.operations)} ops  |  {_status(d)}", st["sub"]))
     if fit_all:
-        R.draw_reportlab(c, R.render(finished_bodies(d, meshes), 1500, 900), (28, H - 330, W - 28, H - 72))
-    y_cov = _table(c, 28, H - 350, [("Op", 40), ("Step", 330), ("Work centre", 170), ("Partner", 120), ("Parts", 50)],
-                   [[o.seq, o.title, o.work_center_id, o.partner or "", len(o.consumes)] for o in d.ordered_ops()],
-                   y_min=40)
-    if d.waivers and y_cov > 72:
-        c.setFont("Helvetica-Bold", 9)
-        c.setFillColorRGB(0.71, 0.14, 0.09)
-        c.drawString(28, y_cov - 10, "Release gate waivers")
-        c.setFillColorRGB(0.1, 0.1, 0.12)
-        _table(c, 28, y_cov - 24, [("ID", 44), ("Gate", 54), ("Scope", 80), ("Reason", 340), ("Waived by", 110), ("Date", 72)],
-               [[w.id, w.gate, f"op {w.op}" if w.op is not None else (w.ref or "assembly"), w.reason, w.by, w.at[:10]]
-                for w in d.waivers], size=8, lh=12, y_min=36)
-    footer()
-    c.showPage()
-    from .checks import waivers_for_op
+        cov_items = R.render(fin_all_bodies, max_faces_per_body=450, resolution=540)
+        story.append(_make_render_flowable(cov_items, usable_w, 210.0))
+        story.append(Spacer(1, 8))
+    if d.waivers:
+        story.append(_p("Release gate waivers", st["h3"]))
+        story.append(_styled_table(
+            ["ID", "Gate", "Scope", "Reason", "Waived by", "Date"],
+            _waiver_rows_pdf(d, st),
+            [44, 54, 88, usable_w - 376, 120, 70],
+            st,
+        ))
+        story.append(Spacer(1, 8))
+    op_index_rows = [
+        [_p(o.seq, st["td_bold"]), _p(o.title, st["td"]), _p(_wc_name(shop, o.work_center_id), st["td"]),
+         _p(o.partner or "", st["td"]), _p(len(o.consumes), st["td"]), _p(_op_time_label(o, d.mbom), st["td"])]
+        for o in d.ordered_ops()
+    ]
+    story.append(_styled_table(
+        ["Op", "Step", "Work centre", "Partner", "Parts", "Est. time"],
+        op_index_rows,
+        [36, usable_w - 436, 155, 105, 40, 100],
+        st,
+    ))
 
+    # ---- Per-op pages (dynamic flowing layout — NEVER collides or clips!)
     for o in d.ordered_ops():
+        story.append(PageBreak())
         _, orient_lbl, rot = _op_orientation(d, o.seq)
         vdir = step_view_dir(d, o.seq)
-        c.setFont("Helvetica-Bold", 14)
-        c.drawString(28, H - 40, f"Op {o.seq}  {o.title}"[:110])
-        c.setFont("Helvetica", 9)
-        c.drawString(28, H - 55, f"{_wc_name(shop, o.work_center_id)}   |   Orientation: {orient_lbl}   "
-                                 f"{f'|   {o.partner}   ' if o.partner else ''}|   "
-                                 f"{o.setup_min + o.run_min(d.mbom):.0f} min")
-        bodies, _ = step_bodies(d, o.seq, meshes)
+        kinfo = kit_by_seq.get(o.seq, {})
+        stage_fx = kinfo.get("fixtures_stage") or []
+        return_fx = kinfo.get("fixtures_return") or []
+        carried_fx = kinfo.get("fixtures_carried") or []
+
+        story.append(_p(f"Op {o.seq}  —  {o.title}", st["h2"]))
+        meta_bits = [_wc_name(shop, o.work_center_id), f"Orientation: {orient_lbl}"]
+        if o.partner:
+            meta_bits.append(o.partner)
+        meta_bits.append(_op_time_label(o, d.mbom))
+        story.append(_p("   |   ".join(meta_bits), st["sub"]))
+
+        # Top 2-column block: left = step picture, right = text / callouts / waivers / wrapped fixtures
+        pic_w = round(usable_w * 0.54, 1)
+        info_w = usable_w - pic_w - 10.0
+        bodies, _ = step_bodies(d, o.seq, book_meshes)
         if bodies:
             obodies = _orient_bodies(bodies, rot)
-            ofin = _orient_bodies(finished_bodies(d, meshes, o.seq), rot)
-            fit_op = R.render(ofin + obodies, max_faces_per_body=200, resolution=200, view_dir=vdir)
-            R.draw_reportlab(c, R.render(obodies, 1200, 800, view_dir=vdir), (28, 200, W * 0.6, H - 66),
-                             fit_items=fit_op or fit_all or None)
-        x = W * 0.6 + 14
-        y = H - 80
-        c.setFont("Helvetica", 9)
-        for line in _wrap(o.text, 60) + [f"> {cl}" for cl in o.callouts]:
-            c.drawString(x, y, line)
-            y -= 12
+            ofin = _orient_bodies(finished_bodies(d, book_meshes, o.seq), rot)
+            fit_op = _fit_items_from_bodies(ofin + obodies, view_dir=vdir)
+            rendered = R.render(obodies, max_faces_per_body=180, resolution=220, view_dir=vdir)
+            pic_flow = _make_render_flowable(rendered, pic_w, 215.0, fit_items=fit_op or fit_all or None)
+        else:
+            pic_flow = _make_render_flowable([], pic_w, 110.0)
+
+        right_flow = []
+        if o.text:
+            right_flow.append(_p(o.text, st["body"]))
+        for cl in o.callouts:
+            right_flow.append(_p(f"> {cl}", st["callout"]))
         for w in waivers_for_op(d, o.seq):
-            c.setFont("Helvetica-Bold", 8.5)
-            c.setFillColorRGB(0.71, 0.14, 0.09)
-            for line in _wrap(f"WAIVER {w.id} ({w.gate}): {w.reason} -- {w.by} ({w.at[:10]})", 56):
-                c.drawString(x, y, line)
-                y -= 11
-            c.setFillColorRGB(0.1, 0.1, 0.12)
-            c.setFont("Helvetica", 9)
-        if o.fixtures:
-            c.drawString(x, y, "Fixtures: " + ", ".join(o.fixtures))
-            y -= 12
+            role_s = f" ({w.role})" if getattr(w, "role", "") else ""
+            right_flow.append(_p(f"WAIVER {w.id} ({w.gate}): {w.reason} — {w.by}{role_s} ({w.at[:10]})", st["waiver"]))
+        fx_bits = []
+        if stage_fx:
+            shown = ", ".join(f["part_number"] for f in stage_fx[:12])
+            extra = f" (+{len(stage_fx) - 12} more)" if len(stage_fx) > 12 else ""
+            fx_bits.append(f"Stage ({len(stage_fx)}): {shown}{extra}")
+        if carried_fx:
+            shown = ", ".join(f["part_number"] for f in carried_fx[:10])
+            extra = f" (+{len(carried_fx) - 10} more)" if len(carried_fx) > 10 else ""
+            fx_bits.append(f"Carried ({len(carried_fx)}): {shown}{extra}")
+        if return_fx:
+            shown = ", ".join(f["part_number"] for f in return_fx[:10])
+            extra = f" (+{len(return_fx) - 10} more)" if len(return_fx) > 10 else ""
+            fx_bits.append(f"Return ({len(return_fx)}): {shown}{extra}")
+        if fx_bits:
+            right_flow.append(_p("Fixtures: " + " | ".join(fx_bits), st["body"]))
         elif o.freehand:
-            c.drawString(x, y, "Free-hand (no fixture)")
-            y -= 12
-        if o.method:
-            y -= 6
-            for k, v in o.method.rows():
-                c.setFont("Helvetica-Bold", 9)
-                c.drawString(x, y, k)
-                c.setFont("Helvetica", 9)
-                for line in _wrap(v, 46) or [""]:
-                    c.drawString(x + 70, y, line)
-                    y -= 12
-        located = [(r["description"], r["located"]) for r in op_rows(d, o.seq) if r["located"]]
+            right_flow.append(_p("Free-hand (no fixture)", st["td_muted"]))
+        if not right_flow:
+            right_flow.append(_p("Follow standard shop procedure.", st["td_muted"]))
+
+        top_tbl = Table([[pic_flow, right_flow]], colWidths=[pic_w, info_w + 10.0])
+        top_tbl.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (0, 0), 0),
+            ("RIGHTPADDING", (0, 0), (0, 0), 8),
+            ("LEFTPADDING", (1, 0), (1, 0), 2),
+            ("RIGHTPADDING", (1, 0), (1, 0), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        story.append(top_tbl)
+        story.append(Spacer(1, 6))
+
+        # Method table (flows cleanly below the top block)
+        if o.method and o.method.rows():
+            story.append(_p("Method", st["h3"]))
+            m_rows = [[_p(k, st["td_bold"]), _p(v, st["td"])] for k, v in o.method.rows()]
+            story.append(_styled_table(["Field", "Instruction"], m_rows, [96.0, usable_w - 96.0], st))
+            story.append(Spacer(1, 4))
+
+        # Located by table
+        rows_data = op_rows(d, o.seq)
+        located = [(r["description"] or r["part_number"], r["located"]) for r in rows_data if r["located"]]
         if located:
-            y -= 6
-            c.setFont("Helvetica-Bold", 9)
-            c.drawString(x, y, "Located by")
-            y -= 12
-            c.setFont("Helvetica", 9)
-            for what, how in located:
-                for line in _wrap(f"{what}: {how}", 60):
-                    c.drawString(x, y, line)
-                    y -= 12
+            story.append(_p("Located by", st["h3"]))
+            loc_rows = [[_p(what, st["td_bold"]), _p(how, st["td"])] for what, how in located]
+            story.append(_styled_table(["Part", "Locating method"], loc_rows, [200.0, usable_w - 200.0], st))
+            story.append(Spacer(1, 4))
+
+        # Inspection table — EVERY inspection row included with full method/gauge & numeric limits!
         if o.inspection:
-            y -= 6
-            y = _table(c, x, y, [("Id", 60), ("Check", 150), ("Limit", 90)],
-                       [[ip.id, ip.characteristic, ip.limit_label()] for ip in o.inspection], y_min=210)
-        kit_rows = [[r["find"], r["part_number"], r["description"], f"{r['qty']:g} {r['unit']}", r["location"]]
-                    for r in op_rows(d, o.seq)]
-        kit_rows += [["-", f, f"{d.mbom.items[f].description if f in d.mbom.items else f} (fixture)", "1 ea", "tooling"]
-                     for f in o.fixtures]
-        _table(c, 28, 186, [("Find", 36), ("Part number", 130), ("Description", 290), ("Qty", 64), ("Location", 120)],
-               kit_rows or [["", "", "No parts or fixtures kitted at this step", "", ""]], y_min=36)
-        footer()
-        c.showPage()
-    c.save()
+            story.append(_p("Inspection", st["h3"]))
+            ip_rows = [
+                [_p(ip.id, st["td_bold"]), _p(ip.characteristic, st["td"]),
+                 _p(ip.method or "-", st["td"]), _p(ip.limit_label() or "-", st["td"])]
+                for ip in o.inspection
+            ]
+            story.append(_styled_table(
+                ["Id", "Characteristic", "Method / Gauge", "Limit"],
+                ip_rows,
+                [70.0, 290.0, 175.0, usable_w - 535.0],
+                st,
+            ))
+            story.append(Spacer(1, 4))
+
+        # Kit list & parts added (delta fixture picks ONLY, zero row truncation!)
+        story.append(_p("Kit list & parts added", st["h3"]))
+        kit_rows = [
+            [_p(r["find"], st["td"]), _p(r["part_number"], st["td_bold"]), _p(r["description"], st["td"]),
+             _p(f"{r['qty']:g} {r['unit']}", st["td"]), _p(r["location"], st["td"])]
+            for r in rows_data
+        ]
+        for fx in stage_fx:
+            kit_rows.append([
+                _p("FX+", st["td_bold"]), _p(fx["part_number"], st["td_bold"]),
+                _p(f"{fx['description'] or fx['part_number']} (stage fixture)", st["td"]),
+                _p("1 ea", st["td"]), _p("tooling (stage)", st["td"]),
+            ])
+        for fx in return_fx:
+            kit_rows.append([
+                _p("FX-", st["td_bold"]), _p(fx["part_number"], st["td_bold"]),
+                _p(f"{fx['description'] or fx['part_number']} (return fixture)", st["td"]),
+                _p("1 ea", st["td"]), _p("tooling (return)", st["td"]),
+            ])
+        if not kit_rows:
+            kit_rows = [[_p("", st["td"]), _p("", st["td"]),
+                         _p("No parts or delta fixtures kitted at this step", st["td_muted"]),
+                         _p("", st["td"]), _p("", st["td"])]]
+        story.append(_styled_table(
+            ["Find", "Part number", "Description", "Qty", "Location"],
+            kit_rows,
+            [40.0, 132.0, usable_w - 392.0, 72.0, 148.0],
+            st,
+        ))
+        if carried_fx:
+            story.append(Spacer(1, 3))
+            carried_txt = ", ".join(f["part_number"] for f in carried_fx[:16])
+            if len(carried_fx) > 16:
+                carried_txt += f" (+{len(carried_fx) - 16} more)"
+            story.append(_p(f"Carried fixtures already on bench ({len(carried_fx)}): {carried_txt}", st["td_muted"]))
+
+    doc = SimpleDocTemplate(
+        str(path),
+        pagesize=landscape(A4),
+        leftMargin=lm,
+        rightMargin=rm,
+        topMargin=tm,
+        bottomMargin=bm,
+        title=f"Work instructions {d.root}",
+        author=(shop.title_block.pdf_author if shop and shop.title_block else None) or "",
+    )
+    doc.build(story, onFirstPage=_on_page, onLaterPages=_on_page)
     return path
 
 
@@ -522,7 +862,11 @@ def _wrap(text: str, n: int) -> list[str]:
 # ---------------------------------------------------------------- kitting sheets
 
 def kits_html(d: AssemblyDraft, shop: ShopConfig | None = None, partner: str | None = None) -> str:
-    ks = [k for k in kits_of(d) if (partner is None or k["partner"] == partner) and (k["rows"] or k["fixtures"])]
+    ks = [
+        k for k in kits_of(d)
+        if (partner is None or k["partner"] == partner)
+        and (k["rows"] or k.get("fixtures_stage") or k.get("fixtures_return"))
+    ]
     by: dict[str, list[dict]] = {}
     for k in ks:
         by.setdefault(k["partner"] or "Unassigned", []).append(k)
@@ -535,12 +879,28 @@ def kits_html(d: AssemblyDraft, shop: ShopConfig | None = None, partner: str | N
                 f"<td>{_e(r['description'])}</td><td>{r['qty']:g} {_e(r['unit'])}"
                 + (f" <span class='muted'>by {r['basis']}</span>" if r.get('basis') and r['basis'] != 'each' else "")
                 + f"</td><td>{_e(r['location'])}</td></tr>" for r in k["rows"])
-            fx = "".join(f"<tr><td><span class='box'></span></td><td>-</td><td>{_e(f['part_number'])}</td>"
-                         f"<td>{_e(f['description'])} <span class='tag'>fixture</span></td><td>1</td><td>tooling</td></tr>"
-                         for f in k["fixtures"])
+            fx_stage = "".join(
+                f"<tr><td><span class='box'></span></td><td>FX+</td><td>{_e(f['part_number'])}</td>"
+                f"<td>{_e(f['description'])} <span class='tag'>stage fixture</span></td><td>1 ea</td>"
+                "<td>tooling (stage)</td></tr>"
+                for f in (k.get("fixtures_stage") or []))
+            fx_ret = "".join(
+                f"<tr><td><span class='box'></span></td><td>FX-</td><td>{_e(f['part_number'])}</td>"
+                f"<td>{_e(f['description'])} <span class='tag'>return fixture</span></td><td>1 ea</td>"
+                "<td>tooling (return)</td></tr>"
+                for f in (k.get("fixtures_return") or []))
+            carried = k.get("fixtures_carried") or []
+            carried_note = (
+                f"<div class='muted'>Carried on bench ({len(carried)}): "
+                + ", ".join(_e(f["part_number"]) for f in carried[:12])
+                + (f" (+{len(carried) - 12} more)" if len(carried) > 12 else "")
+                + "</div>"
+            ) if carried else ""
             body.append(f"<h3>Op {k['seq']} &middot; {_e(k['title'])} <span class='muted'>"
-                        f"{_e(_wc_name(shop, k['work_center_id']))}</span></h3><table><tr><th></th><th>Find</th>"
-                        f"<th>Part number</th><th>Description</th><th>Qty</th><th>Location</th></tr>{rows}{fx}</table>")
+                        f"{_e(_wc_name(shop, k['work_center_id']))}</span></h3>{carried_note}"
+                        f"<table><tr><th></th><th>Find</th>"
+                        f"<th>Part number</th><th>Description</th><th>Qty</th><th>Location</th></tr>"
+                        f"{rows}{fx_stage}{fx_ret}</table>")
         pages.append(f'<div class="page"><div class="hdr"><div><h1>Kitting sheets: {_e(who)}</h1><div class="muted">'
                      f'{_e(d.root)} rev {_e(d.revision)} &middot; {len(group)} kits &middot; {_e(_status(d))}</div>'
                      f'</div></div>{"".join(body)}<p class="muted">Picked by <span class="sig"></span> date '
@@ -549,147 +909,480 @@ def kits_html(d: AssemblyDraft, shop: ShopConfig | None = None, partner: str | N
             f"</head><body>{''.join(pages) or '<div class=page>No kits</div>'}</body></html>")
 
 
-def kits_pdf(d: AssemblyDraft, path: str | Path, shop: ShopConfig | None = None) -> Path:
+def kits_pdf(d: AssemblyDraft, path: str | Path, shop: ShopConfig | None = None,
+             partner: str | None = None) -> Path:
+    """Landscape A4 PDF kitting pick sheets with multi-page table pagination (zero 30-row
+    truncation, zero Picked-by footer overprint) and delta fixture picks only."""
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.platypus import PageBreak, SimpleDocTemplate, Spacer
+
     path = Path(path)
-    c, (W, H) = _pdf_canvas(path, f"Kitting sheets {d.root}", shop)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    W, H = landscape(A4)
+    lm, rm, tm, bm = 28.0, 28.0, 32.0, 34.0
+    usable_w = W - lm - rm
+    st = _pdf_styles()
     approved = d.status in ("approved", "released")
-    for k in kits_of(d):
-        if not k["rows"] and not k["fixtures"]:
-            continue
-        c.setFont("Helvetica-Bold", 14)
-        c.drawString(28, H - 40, f"Kit for op {k['seq']}: {k['title']}"[:100])
-        c.setFont("Helvetica", 9)
-        c.drawString(28, H - 55, f"{d.root} rev {d.revision}   {_wc_name(shop, k['work_center_id'])}   "
-                                 f"partner: {k['partner'] or 'unassigned'}")
-        rows = [["[  ]", r["find"], r["part_number"], r["description"], f"{r['qty']:g} {r['unit']}", r["location"]]
-                for r in k["rows"]]
-        rows += [["[  ]", "-", f["part_number"], f"{f['description']} (fixture)", "1", "tooling"] for f in k["fixtures"]]
-        y = _table(c, 28, H - 80, [("Pick", 40), ("Find", 40), ("Part number", 150), ("Description", 300),
-                                   ("Qty", 70), ("Location", 180)], rows, size=9, lh=15)
-        c.drawString(28, max(y - 20, 40), "Picked by ____________   date ________   checked by ____________")
+
+    def _on_page(c, doc):
+        _apply_pdf_meta(c, shop)
+        c.saveState()
         c.setFont("Helvetica", 7.5)
-        c.drawString(28, 18, f"{d.root} rev {d.revision} | assembly {d.id} | {_status(d)}")
+        c.setFillColorRGB(0.4, 0.42, 0.47)
+        c.drawString(lm, 16, f"{d.root} rev {d.revision} | assembly {d.id} | {_status(d)}")
+        c.drawRightString(W - rm, 16, f"page {doc.page}")
+        c.restoreState()
         if not approved:
             _watermark(c, W, H, "NOT APPROVED")
-        c.showPage()
-    c.save()
+
+    active_kits = [
+        k for k in kits_of(d)
+        if (partner is None or k["partner"] == partner)
+        and (k["rows"] or k.get("fixtures_stage") or k.get("fixtures_return"))
+    ]
+    story = []
+    if not active_kits:
+        story.append(_p(f"Kitting sheets: {d.root} rev {d.revision}", st["h1"]))
+        story.append(_p("No parts or delta fixtures to kit.", st["body"]))
+    for idx_k, k in enumerate(active_kits):
+        if idx_k > 0:
+            story.append(PageBreak())
+        story.append(_p(f"Kit for op {k['seq']}: {k['title']}", st["h2"]))
+        story.append(_p(
+            f"{d.root} rev {d.revision}   |   {_wc_name(shop, k['work_center_id'])}   |   "
+            f"partner: {k['partner'] or 'unassigned'}",
+            st["sub"],
+        ))
+        carried = k.get("fixtures_carried") or []
+        if carried:
+            c_txt = ", ".join(f["part_number"] for f in carried[:14])
+            if len(carried) > 14:
+                c_txt += f" (+{len(carried) - 14} more)"
+            story.append(_p(f"Fixtures already staged on bench ({len(carried)}, not re-picked): {c_txt}", st["td_muted"]))
+            story.append(Spacer(1, 3))
+        rows = [
+            [_p("[  ]", st["td"]), _p(r["find"], st["td"]), _p(r["part_number"], st["td_bold"]),
+             _p(r["description"], st["td"]), _p(f"{r['qty']:g} {r['unit']}", st["td"]),
+             _p(r["location"], st["td"]), _p("________", st["td_muted"])]
+            for r in k["rows"]
+        ]
+        for fx in k.get("fixtures_stage") or []:
+            rows.append([
+                _p("[  ]", st["td"]), _p("FX+", st["td_bold"]), _p(fx["part_number"], st["td_bold"]),
+                _p(f"{fx['description'] or fx['part_number']} (stage fixture)", st["td"]),
+                _p("1 ea", st["td"]), _p("tooling (stage)", st["td"]), _p("________", st["td_muted"]),
+            ])
+        for fx in k.get("fixtures_return") or []:
+            rows.append([
+                _p("[  ]", st["td"]), _p("FX-", st["td_bold"]), _p(fx["part_number"], st["td_bold"]),
+                _p(f"{fx['description'] or fx['part_number']} (return fixture)", st["td"]),
+                _p("1 ea", st["td"]), _p("tooling (return)", st["td"]), _p("________", st["td_muted"]),
+            ])
+        story.append(_styled_table(
+            ["Pick", "Find", "Part number", "Description", "Qty", "Location", "Lot / Serial"],
+            rows,
+            [34.0, 36.0, 124.0, usable_w - 494.0, 68.0, 142.0, 90.0],
+            st,
+        ))
+        story.append(Spacer(1, 14))
+        story.append(_p("Picked by ______________________    Date ______________    Checked by ______________________",
+                        st["body"]))
+
+    doc = SimpleDocTemplate(
+        str(path),
+        pagesize=landscape(A4),
+        leftMargin=lm,
+        rightMargin=rm,
+        topMargin=tm,
+        bottomMargin=bm,
+        title=f"Kitting sheets {d.root}",
+        author=(shop.title_block.pdf_author if shop and shop.title_block else None) or "",
+    )
+    doc.build(story, onFirstPage=_on_page, onLaterPages=_on_page)
     return path
 
 
 # ---------------------------------------------------------------- traveler packet
 
-def traveler_html(d: AssemblyDraft, unit: SerialUnit, shop: ShopConfig | None = None) -> str:
-    from .checks import waivers_for_op
+def _preview_unit(d: AssemblyDraft, serial_label: str = "DRAFT-PREVIEW") -> SerialUnit:
+    return SerialUnit(
+        serial=serial_label,
+        mbom_sha256=d.approval_sha256 or approval_hash(d),
+        created_at=d.created_at,
+        created_by="preview",
+        ops={str(o.seq): OpSignoff() for o in d.ordered_ops()},
+    )
 
+
+def _traceability_summary(so: OpSignoff | None) -> str:
+    if so is None:
+        return ""
+    bits = []
+    if so.adhesive_batch:
+        exp = f" exp {so.adhesive_expiry}" if so.adhesive_expiry else ""
+        bits.append(f"Adh batch: {so.adhesive_batch}{exp}")
+    if so.ambient_temp_c is not None or so.ambient_rh_pct is not None:
+        t_s = f"{so.ambient_temp_c:g} C" if so.ambient_temp_c is not None else "-"
+        rh_s = f"{so.ambient_rh_pct:g}%RH" if so.ambient_rh_pct is not None else "-"
+        bits.append(f"Amb: {t_s} / {rh_s}")
+    if so.cure_log:
+        bits.append(f"Cure log: {so.cure_log}")
+    if so.witness_coupon_id:
+        bits.append(f"Coupon: {so.witness_coupon_id}")
+    if so.calibrated_tool_ids:
+        bits.append(f"Tools: {', '.join(so.calibrated_tool_ids)}")
+    if so.part_serial_lots:
+        lots = ", ".join(f"{k}={v}" for k, v in sorted(so.part_serial_lots.items()))
+        bits.append(f"Lots: {lots}")
+    return "; ".join(bits)
+
+
+def traveler_html(
+    d: AssemblyDraft,
+    unit: SerialUnit | None,
+    shop: ShopConfig | None = None,
+    *,
+    draft_preview: bool = False,
+) -> str:
+    from .checks import waivers_for_op
+    from .support import op_cure_min
+
+    u = unit or _preview_unit(d)
+    is_draft = draft_preview or d.status not in ("approved", "released")
     root = d.mbom.items[d.root]
-    stale = bool(unit.mbom_sha256 and d.approval_sha256 and unit.mbom_sha256 != d.approval_sha256)
+    stale = (not draft_preview) and bool(u.mbom_sha256 and d.approval_sha256 and u.mbom_sha256 != d.approval_sha256)
     rows = []
-    tot_plan = 0.0
+    bond_rows = []
+    tot_plan_att = 0.0
+    tot_plan_cure = 0.0
     tot_act = 0.0
     any_act = False
     for o in d.ordered_ops():
-        so = unit.ops.get(str(o.seq))
+        so = u.ops.get(str(o.seq))
         st = so.status if so else "open"
-        plan = o.setup_min + o.run_min(d.mbom)
-        tot_plan += plan
+        att_plan = o.setup_min + o.labour_min(d.mbom)
+        cure_plan = float(o.unattended_cure_min or 0.0) + (float(o.fixed_min) if o.kind == "cure" else 0.0)
+        tot_plan_att += att_plan
+        tot_plan_cure += cure_plan
+        plan_lbl = f"{att_plan:.0f}m" + (f" +{cure_plan:.0f}m cure" if cure_plan > 0 else "")
         if so and so.actual_min is not None:
             tot_act += so.actual_min
             any_act = True
-            time_cell = f"<b>{so.actual_min:g}</b> <span class='muted'>/ {plan:.0f} min</span>"
+            time_cell = f"<b>{so.actual_min:g}</b> <span class='muted'>/ {plan_lbl}</span>"
         else:
-            time_cell = f"<span class='sig' style='min-width:44px'></span> <span class='muted'>/ {plan:.0f} min</span>"
-        ips = "".join(f"<div>{_e(ip.id)} {_e(ip.characteristic)} <span class='muted'>[{_e(ip.limit_label())}]</span> "
+            time_cell = f"<span class='sig' style='min-width:44px'></span> <span class='muted'>/ {plan_lbl}</span>"
+        ips = "".join(f"<div>{_e(ip.id)} {_e(ip.characteristic)} "
+                      f"<span class='muted'>({ _e(ip.method or '') }) [{_e(ip.limit_label())}]</span> "
                       f"= <b>{_e((so.values.get(ip.id) if so else '') or '')}</b>"
                       f"{' <span class=stamp>OUT</span>' if so and ip.id in so.out_of_limit else ''}"
                       + ("" if so and so.values.get(ip.id) else " <span class='sig'></span>") + "</div>"
                       for ip in o.inspection)
         wops = "".join(_waiver_html(w) for w in waivers_for_op(d, o.seq))
-        sig = f"{_e(so.by)}<br><span class='muted'>{_e((so.at or '')[:16].replace('T', ' '))}</span>" \
-            if so and so.by else "<span class='sig'></span>"
+        tr_txt = _traceability_summary(so)
+        tr_div = f"<div class='muted'>{_e(tr_txt)}</div>" if tr_txt else ""
+        tech_who = (so.tech_signoff or so.by) if so else None
+        tech_sig = f"{_e(tech_who)}<br><span class='muted'>{_e((so.at or '')[:16].replace('T', ' '))}</span>" \
+            if tech_who else "<span class='sig'></span>"
+        qa_sig = _e(so.qa_signoff) if (so and so.qa_signoff) else "<span class='sig'></span>"
         rows.append(f"<tr><td>{o.seq}</td><td><b>{_e(o.title)}</b><br><span class='muted'>"
-                    f"{_e(_wc_name(shop, o.work_center_id))}</span>{wops}{ips}</td><td>{time_cell}</td>"
-                    f"<td>{_e(st)}</td><td>{sig}</td><td>{_e(so.ncr if so and so.ncr else '')}</td></tr>")
-    warn = "<div class='stamp'>SUPERSEDED: built to an earlier approval</div>" if stale else ""
-    act_summary = f" &middot; actual {tot_act:g} / {tot_plan:.0f} min" if any_act else f" &middot; planned {tot_plan:.0f} min"
-    return (f"<!doctype html><html><head><meta charset='utf-8'><title>Traveler {_e(d.root)} SN {_e(unit.serial)}"
+                    f"{_e(_wc_name(shop, o.work_center_id))}</span>{wops}{tr_div}{ips}</td><td>{time_cell}</td>"
+                    f"<td>{_e(st)}</td><td>{tech_sig}</td><td>{qa_sig}</td><td>{_e(so.ncr if so and so.ncr else '')}</td></tr>")
+        if o.kind in ("bond", "cure") or op_cure_min(o) > 0:
+            bond_rows.append(
+                f"<tr><td>{o.seq}</td><td>{_e(o.title)}</td><td>{_e(so.adhesive_batch if so else '')}</td>"
+                f"<td>{_e(so.adhesive_expiry if so else '')}</td>"
+                f"<td>{_e(f'{so.ambient_temp_c:g} C' if so and so.ambient_temp_c is not None else '')} / "
+                f"{_e(f'{so.ambient_rh_pct:g}%' if so and so.ambient_rh_pct is not None else '')}</td>"
+                f"<td>{_e(so.cure_log if so else '')}</td><td>{_e(so.witness_coupon_id if so else '')}</td>"
+                f"<td>{_e(tech_who or '')}</td><td>{_e(so.qa_signoff if so else '')}</td></tr>"
+            )
+    badges = []
+    if is_draft:
+        badges.append("<div class='stamp'>DRAFT &mdash; NOT FOR PRODUCTION</div>")
+    if stale:
+        badges.append("<div class='stamp'>SUPERSEDED: built to an earlier approval</div>")
+    warn = "".join(badges)
+    act_summary = (f" &middot; actual {tot_act:g} / {tot_plan_att:.0f} min attended"
+                   if any_act else f" &middot; planned {tot_plan_att:.0f} min attended")
+    if tot_plan_cure > 0:
+        act_summary += f" + {tot_plan_cure:.0f} min cure"
+    bond_tbl = (
+        "<h3>Bond, cure &amp; witness-coupon traceability</h3>"
+        "<table><tr><th>Op</th><th>Step</th><th>Adhesive batch</th><th>Expiry</th>"
+        "<th>Temp / %RH</th><th>Cure log</th><th>Witness coupon</th><th>Tech</th><th>QA</th></tr>"
+        f"{''.join(bond_rows)}</table>"
+    ) if bond_rows else ""
+    return (f"<!doctype html><html><head><meta charset='utf-8'><title>Traveler {_e(d.root)} SN {_e(u.serial)}"
             f"</title><style>{CSS}</style></head><body><div class='page'><div class='hdr'><div><h1>Traveler: "
             f"{_e(root.description or d.root)}</h1><div class='muted'>{_e(d.root)} rev {_e(d.revision)} &middot; "
-            f"serial <b>{_e(unit.serial)}</b> &middot; built to approval {_e(unit.mbom_sha256[:12])} &middot; "
-            f"{unit.done()}/{len(d.operations)} ops signed{act_summary}</div></div>{warn}</div>"
+            f"serial <b>{_e(u.serial)}</b> &middot; built to approval {_e(u.mbom_sha256[:12])} &middot; "
+            f"{u.done()}/{len(d.operations)} ops signed{act_summary}</div></div><div>{warn}</div></div>"
             f"{_waivers_summary_html(d)}<table><tr><th>Op</th><th>Step and "
-            f"checks</th><th>Actual / Plan</th><th>Status</th><th>Signed</th><th>NCR</th></tr>{''.join(rows)}</table>"
-            "</div></body></html>")
+            f"checks</th><th>Actual / Plan</th><th>Status</th><th>Tech sign-off</th><th>QA / MIP</th><th>NCR</th></tr>"
+            f"{''.join(rows)}</table>{bond_tbl}</div></body></html>")
 
 
-def traveler_pdf(d: AssemblyDraft, unit: SerialUnit, path: str | Path, shop: ShopConfig | None = None) -> Path:
+def traveler_pdf(
+    d: AssemblyDraft,
+    unit: SerialUnit | None,
+    path: str | Path,
+    shop: ShopConfig | None = None,
+    *,
+    draft_preview: bool = False,
+) -> Path:
+    """Landscape A4 PDF Serial Traveler with Platypus wrapped cells (zero ch[:46] slicing),
+    repeated headers on every page, structured bond/cure/material/tool traceability tables,
+    dual Tech + QA/MIP sign-offs, and DRAFT — NOT FOR PRODUCTION preview watermark mode."""
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+
     from .checks import waivers_for_op
+    from .support import op_cure_min
 
+    u = unit or _preview_unit(d)
+    is_draft = draft_preview or d.status not in ("approved", "released")
+    stale = (not draft_preview) and bool(u.mbom_sha256 and d.approval_sha256 and u.mbom_sha256 != d.approval_sha256)
     path = Path(path)
-    c, (W, H) = _pdf_canvas(path, f"Traveler {d.root} SN {unit.serial}", shop)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    W, H = landscape(A4)
+    lm, rm, tm, bm = 24.0, 24.0, 62.0, 32.0
+    usable_w = W - lm - rm
+    st = _pdf_styles()
     root = d.mbom.items[d.root]
-    tot_plan = sum(o.setup_min + o.run_min(d.mbom) for o in d.ordered_ops())
-    tot_act = sum(so.actual_min for so in unit.ops.values() if so.actual_min is not None)
-    has_act = any(so.actual_min is not None for so in unit.ops.values())
+    tot_att = sum(o.setup_min + o.labour_min(d.mbom) for o in d.ordered_ops())
+    tot_cure = sum(float(o.unattended_cure_min or 0.0) + (float(o.fixed_min) if o.kind == "cure" else 0.0)
+                   for o in d.ordered_ops())
+    tot_act = sum(so.actual_min for so in u.ops.values() if so.actual_min is not None)
+    has_act = any(so.actual_min is not None for so in u.ops.values())
 
-    def head():
-        c.setFont("Helvetica-Bold", 15)
-        c.drawString(28, H - 40, f"Traveler: {root.description or d.root}   SN {unit.serial}")
-        c.setFont("Helvetica", 9)
-        t_str = f"   actual {tot_act:g} / {tot_plan:.0f} min" if has_act else f"   planned {tot_plan:.0f} min"
-        c.drawString(28, H - 55, f"{d.root} rev {d.revision}   built to approval {unit.mbom_sha256[:12]}   "
-                                 f"{unit.done()}/{len(d.operations)} ops signed{t_str}")
-        c.setFont("Helvetica", 7.5)
-        c.drawString(28, 18, f"{d.root} rev {d.revision} | SN {unit.serial} | assembly {d.id} | {_status(d)}")
-
-    head()
-    y = H - 80
-    if d.waivers:
-        c.setFont("Helvetica-Bold", 9)
-        c.setFillColorRGB(0.71, 0.14, 0.09)
-        c.drawString(28, y, "Release gate waivers")
-        c.setFillColorRGB(0.1, 0.1, 0.12)
-        y = _table(c, 28, y - 13, [("ID", 44), ("Gate", 54), ("Scope", 80), ("Reason", 370), ("Waived by", 120), ("Date", 72)],
-                   [[w.id, w.gate, f"op {w.op}" if w.op is not None else (w.ref or "assembly"), w.reason, w.by, w.at[:10]]
-                    for w in d.waivers], size=8, lh=12, y_min=140) - 8
-    cols = [("Op", 32), ("Step", 250), ("Checks (limit = measured)", 230), ("Actual/Plan", 74), ("Status", 48),
-            ("Signed", 112), ("NCR", 40)]
-    c.setFont("Helvetica-Bold", 8.5)
-    xx = 28
-    for name, w in cols:
-        c.drawString(xx + 2, y, name)
-        xx += w
-    y -= 14
-    c.setFont("Helvetica", 8.5)
-    for o in d.ordered_ops():
-        so = unit.ops.get(str(o.seq))
-        plan = o.setup_min + o.run_min(d.mbom)
-        time_txt = f"{so.actual_min:g} / {plan:.0f}m" if (so and so.actual_min is not None) else f"___ / {plan:.0f}m"
-        checks = [f"{ip.id} [{ip.limit_label()}] = {(so.values.get(ip.id) if so else '') or '______'}"
-                  for ip in o.inspection] or ["-"]
-        wlines = [f"WAIVER {w.id} ({w.gate}): {w.reason} -- {w.by}" for w in waivers_for_op(d, o.seq)]
-        step_lines = [o.title[:52]] + [wl[:52] for wl in wlines]
-        need = 14 * max(len(step_lines), len(checks))
-        if y - need < 34:
-            c.showPage()
-            head()
-            y = H - 80
-            c.setFont("Helvetica", 8.5)
-        c.drawString(30, y, str(o.seq))
-        c.drawString(62, y, step_lines[0])
-        if len(step_lines) > 1:
+    def _on_page(c, doc):
+        _apply_pdf_meta(c, shop)
+        c.saveState()
+        badge = "DRAFT — NOT FOR PRODUCTION" if is_draft else ("SUPERSEDED" if stale else "APPROVED")
+        c.setFont("Helvetica-Bold", 8.5)
+        badge_w = c.stringWidth(badge, "Helvetica-Bold", 8.5)
+        max_title_w = (W - lm - rm) - badge_w - 16.0
+        title_txt = f"Assembly Serial Traveler: {root.description or d.root}"
+        title_fs = 12.0
+        while title_fs > 8.5 and c.stringWidth(title_txt, "Helvetica-Bold", title_fs) > max_title_w:
+            title_fs -= 0.5
+        if c.stringWidth(title_txt, "Helvetica-Bold", title_fs) > max_title_w:
+            while len(title_txt) > 12 and c.stringWidth(title_txt + "...", "Helvetica-Bold", title_fs) > max_title_w:
+                title_txt = title_txt[:-1].rstrip()
+            title_txt = title_txt + "..."
+        c.setFont("Helvetica-Bold", title_fs)
+        c.setFillColorRGB(0.11, 0.12, 0.15)
+        c.drawString(lm, H - 28, title_txt)
+        c.setFont("Helvetica", 8.2)
+        c.setFillColorRGB(0.32, 0.36, 0.42)
+        t_str = f"actual {tot_act:g} / {tot_att:.0f} min att." if has_act else f"planned {tot_att:.0f} min att."
+        if tot_cure > 0:
+            t_str += f" + {tot_cure:.0f} min cure"
+        appr_lbl = u.mbom_sha256[:12] if len(u.mbom_sha256) >= 32 else u.mbom_sha256
+        c.drawString(
+            lm, H - 43,
+            f"PN: {d.root}   Rev: {d.revision}   SN: {u.serial}   Approval: {appr_lbl}   "
+            f"Signed: {u.done()}/{len(d.operations)} ops   |   {t_str}",
+        )
+        c.setFont("Helvetica-Bold", 8.5)
+        if is_draft or stale:
             c.setFillColorRGB(0.71, 0.14, 0.09)
-            for k, wl in enumerate(step_lines[1:], start=1):
-                c.drawString(62, y - 14 * k, wl)
-            c.setFillColorRGB(0.1, 0.1, 0.12)
-        for k, ch in enumerate(checks):
-            c.drawString(312, y - 14 * k, ch[:46])
-        c.drawString(542, y, time_txt[:15])
-        c.drawString(616, y, so.status if so else "open")
-        c.drawString(664, y, (f"{so.by} {(so.at or '')[:10]}" if so and so.by else "__________")[:24])
-        c.drawString(776, y, (so.ncr if so and so.ncr else "")[:8])
-        c.setStrokeColorRGB(0.85, 0.86, 0.88)
-        c.line(28, y - need + 9, W - 28, y - need + 9)
-        y -= need
-    c.showPage()
-    c.save()
+        else:
+            c.setFillColorRGB(0.08, 0.45, 0.24)
+        c.drawRightString(W - rm, H - 28, badge)
+        c.setFont("Helvetica", 7.8)
+        c.setFillColorRGB(0.4, 0.42, 0.47)
+        c.drawRightString(W - rm, H - 43, f"page {doc.page}")
+        c.setStrokeColorRGB(0.78, 0.81, 0.85)
+        c.setLineWidth(0.7)
+        c.line(lm, H - 51, W - rm, H - 51)
+        c.setFont("Helvetica", 7.5)
+        c.drawString(lm, 15, f"{d.root} rev {d.revision} | SN {u.serial} | assembly {d.id} | {_status(d)}")
+        c.drawRightString(W - rm, 15, f"page {doc.page}")
+        c.restoreState()
+        if is_draft:
+            _watermark(c, W, H, "DRAFT — NOT FOR PRODUCTION")
+        elif stale:
+            _watermark(c, W, H, "SUPERSEDED")
+
+    story = []
+    if d.waivers:
+        story.append(_p("Release gate waivers", st["h3"]))
+        story.append(_styled_table(
+            ["ID", "Gate", "Scope", "Reason", "Waived by", "Date"],
+            _waiver_rows_pdf(d, st),
+            [44, 54, 88, usable_w - 376, 120, 70],
+            st,
+        ))
+        story.append(Spacer(1, 8))
+
+    # ---- Main Operations & Inspection Sign-Off Table (zero character slicing!)
+    op_rows_tbl = []
+    bond_trace_rows = []
+    lot_tool_rows = []
+    for o in d.ordered_ops():
+        so = u.ops.get(str(o.seq))
+        att_plan = o.setup_min + o.labour_min(d.mbom)
+        cure_plan = float(o.unattended_cure_min or 0.0) + (float(o.fixed_min) if o.kind == "cure" else 0.0)
+        plan_txt = f"{att_plan:.0f}m" + (f"\n+{cure_plan:.0f}m cure" if cure_plan > 0 else "")
+        time_txt = f"{so.actual_min:g} / {plan_txt}" if (so and so.actual_min is not None) else f"___ / {plan_txt}"
+
+        # Step cell: full wrapped title, WC, waivers, traceability summary
+        step_parts = [f"<b>{html.escape(o.title)}</b>",
+                      f"<font color='#5c6675'>{html.escape(_wc_name(shop, o.work_center_id))}</font>"]
+        for w in waivers_for_op(d, o.seq):
+            role_s = f" ({w.role})" if getattr(w, "role", "") else ""
+            step_parts.append(
+                f"<font color='#b42318'><b>WAIVER {html.escape(w.id)} ({html.escape(w.gate)}):</b> "
+                f"{html.escape(w.reason)} — {html.escape(w.by)}{html.escape(role_s)}</font>"
+            )
+        tr_txt = _traceability_summary(so)
+        if tr_txt:
+            step_parts.append(f"<font color='#3b4a5e'>{html.escape(tr_txt)}</font>")
+        step_cell = Paragraph("<br/>".join(step_parts), st["td"])
+
+        # Checks cell & Measured cell — NEVER sliced! Full characteristic, method, and numeric limit!
+        if o.inspection:
+            chk_lines = []
+            meas_lines = []
+            for ip in o.inspection:
+                lim = ip.limit_label()
+                mth = f" ({ip.method})" if ip.method else ""
+                chk_lines.append(
+                    f"<b>{html.escape(ip.id)}</b> {html.escape(ip.characteristic)}"
+                    f"{html.escape(mth)}"
+                    + (f" [{html.escape(lim)}]" if lim else "")
+                )
+                val = (so.values.get(ip.id) if so else "") or ""
+                if val:
+                    out_flag = " <font color='#b42318'><b>OUT</b></font>" if (so and ip.id in so.out_of_limit) else ""
+                    meas_lines.append(f"<b>{html.escape(ip.id)}:</b> {html.escape(val)}{out_flag}")
+                else:
+                    meas_lines.append(f"<b>{html.escape(ip.id)}:</b> ________")
+            chk_cell = Paragraph("<br/>".join(chk_lines), st["td"])
+            meas_cell = Paragraph("<br/>".join(meas_lines), st["td"])
+        else:
+            chk_cell = _p("-", st["td_muted"])
+            meas_cell = _p("-", st["td_muted"])
+
+        status_parts = [html.escape(so.status if so else "open")]
+        if so and so.ncr:
+            status_parts.append(f"<font color='#b42318'><b>NCR:</b> {html.escape(so.ncr)}</font>")
+        status_cell = Paragraph("<br/>".join(status_parts), st["td"])
+
+        tech_who = (so.tech_signoff or so.by) if so else None
+        tech_txt = f"{tech_who}\n{(so.at or '')[:10]}" if tech_who else "__________\nDate: _____"
+        qa_txt = so.qa_signoff if (so and so.qa_signoff) else "__________\nDate: _____"
+
+        op_rows_tbl.append([
+            _p(o.seq, st["td_bold"]),
+            step_cell,
+            chk_cell,
+            meas_cell,
+            _p(time_txt, st["td"]),
+            status_cell,
+            _p(tech_txt, st["td"]),
+            _p(qa_txt, st["td"]),
+        ])
+
+        if o.kind in ("bond", "cure") or op_cure_min(o) > 0:
+            temp_rh = (f"{so.ambient_temp_c:g} C" if (so and so.ambient_temp_c is not None) else "___ C") + " / " + (
+                f"{so.ambient_rh_pct:g}%" if (so and so.ambient_rh_pct is not None) else "___%"
+            )
+            bond_trace_rows.append([
+                _p(o.seq, st["td_bold"]),
+                _p(o.title, st["td"]),
+                _p((so.adhesive_batch if so else None) or "__________", st["td"]),
+                _p((so.adhesive_expiry if so else None) or "____-__-__", st["td"]),
+                _p(temp_rh, st["td"]),
+                _p((so.cure_log if so else None) or "________________", st["td"]),
+                _p((so.witness_coupon_id if so else None) or "__________", st["td"]),
+                _p(tech_who or "________", st["td"]),
+                _p((so.qa_signoff if so else None) or "________", st["td"]),
+            ])
+
+        if so and (so.part_serial_lots or so.calibrated_tool_ids):
+            lots_str = ", ".join(f"{k}: {v}" for k, v in sorted(so.part_serial_lots.items())) or "-"
+            tools_str = ", ".join(so.calibrated_tool_ids) or "-"
+            lot_tool_rows.append([
+                _p(o.seq, st["td_bold"]),
+                _p(o.title, st["td"]),
+                _p(lots_str, st["td"]),
+                _p(tools_str, st["td"]),
+                _p(tech_who or "________", st["td"]),
+            ])
+
+    story.append(_styled_table(
+        ["Op", "Step & Work Centre", "Inspection Checks & Limits", "Measured", "Act / Plan",
+         "Status & NCR", "Tech Sign-off", "QA / MIP"],
+        op_rows_tbl,
+        [28.0, 178.0, usable_w - 570.0, 88.0, 62.0, 74.0, 70.0, 70.0],
+        st,
+    ))
+
+    # ---- Structured Composite / Bond / Witness Coupon Traceability Table
+    if bond_trace_rows:
+        story.append(Spacer(1, 10))
+        story.append(_p("Bond, Cure & Witness-Coupon Traceability Log", st["h3"]))
+        story.append(_styled_table(
+            ["Op", "Operation", "Adhesive Batch", "Expiry", "Temp / %RH", "Cure Log", "Witness Coupon", "Tech", "QA"],
+            bond_trace_rows,
+            [28.0, usable_w - 578.0, 82.0, 62.0, 74.0, 120.0, 84.0, 64.0, 64.0],
+            st,
+        ))
+
+    # ---- Installed Part Serial / Lot & Calibrated Tool Traceability Table
+    story.append(Spacer(1, 10))
+    story.append(_p("Installed Part Serial / Lot & Calibrated Tool Traceability", st["h3"]))
+    if u.part_serial_lots or u.calibrated_tool_ids:
+        lot_tool_rows.insert(0, [
+            _p("UNIT", st["td_bold"]),
+            _p(f"Unit {u.serial} baseline", st["td"]),
+            _p(", ".join(f"{k}: {v}" for k, v in sorted(u.part_serial_lots.items())) or "-", st["td"]),
+            _p(", ".join(u.calibrated_tool_ids) or "-", st["td"]),
+            _p(u.tech_signoff or "________", st["td"]),
+        ])
+    if not lot_tool_rows:
+        # Blank record lines for serialized / critical parts & calibrated inspection tools
+        for _ in range(3):
+            lot_tool_rows.append([
+                _p("____", st["td_muted"]),
+                _p("____________________________", st["td_muted"]),
+                _p("____________________________", st["td_muted"]),
+                _p("________________________", st["td_muted"]),
+                _p("__________", st["td_muted"]),
+            ])
+    story.append(_styled_table(
+        ["Op", "Step / Item", "Part Serial / Lot / Batch", "Calibrated Tool ID(s) / Due", "Verified By"],
+        lot_tool_rows,
+        [42.0, 180.0, usable_w - 492.0, 180.0, 90.0],
+        st,
+    ))
+
+    # ---- Final Dual Release Sign-off Block
+    story.append(Spacer(1, 10))
+    story.append(_p("Final Traveler Release Sign-Off (Dual Tech + QA / MIP)", st["h3"]))
+    story.append(_styled_table(
+        ["Role", "Name / Stamp", "Signature", "Date"],
+        [
+            [_p("Lead Technician", st["td_bold"]), _p(u.tech_signoff or "________________________", st["td"]),
+             _p("________________________", st["td"]), _p("____-__-__", st["td"])],
+            [_p("QA Inspector / MIP", st["td_bold"]), _p(u.qa_signoff or "________________________", st["td"]),
+             _p("________________________", st["td"]), _p("____-__-__", st["td"])],
+        ],
+        [150.0, usable_w - 470.0, 220.0, 100.0],
+        st,
+    ))
+
+    doc = SimpleDocTemplate(
+        str(path),
+        pagesize=landscape(A4),
+        leftMargin=lm,
+        rightMargin=rm,
+        topMargin=tm,
+        bottomMargin=bm,
+        title=f"Traveler {d.root} SN {u.serial}",
+        author=(shop.title_block.pdf_author if shop and shop.title_block else None) or "",
+    )
+    doc.build(story, onFirstPage=_on_page, onLaterPages=_on_page)
     return path

@@ -21,7 +21,6 @@ from mfgr.model import ShopConfig
 from . import checks as checks_mod
 from . import collide
 from . import draft as draft_mod
-from . import mesh as mesh_mod
 from . import scene as scene_mod
 from . import support as sup
 from .model import (AccessResult, AsmItem, AsmOp, AssemblyDraft, Consume, InspectionPoint,
@@ -815,29 +814,229 @@ def detect_locators(line_id: str, keys: list[str], bodies: dict[str, collide.Bod
 
 # ---------------------------------------------------------------- access check
 
-def _tool_and_hand_bodies(target: np.ndarray, u: np.ndarray, stand_off: float,
-                          env: AccessEnvelope) -> tuple[collide.Body, collide.Body]:
-    """Build real cylinder (tool shaft) and box (hand clearance) meshes along unit ray ``u``
-    starting at ``target + stand_off * u``."""
-    # orthonormal frame with local Z along u
-    ref = np.array([0.0, 0.0, 1.0]) if abs(u[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+def _canonical_basis(u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Orthonormal (e1, e2) perpendicular to unit vector ``u`` such that reflections across
+    X=0, Y=0 or Z=0 map the 8-direction octagon and symmetric hand grid 1-to-1."""
+    if abs(float(u[2])) > 0.999:
+        return np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])
+    if abs(float(u[1])) > 0.999:
+        return np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])
+    if abs(float(u[0])) > 0.999:
+        return np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0])
+    ref = np.array([0.0, 0.0, 1.0])
     e1 = np.cross(u, ref)
     e1 = e1 / float(np.linalg.norm(e1))
     e2 = np.cross(u, e1)
-    rot = np.column_stack([e1, e2, u])
+    return e1, e2
 
-    def _place(m: mesh_mod.Mesh, center: np.ndarray, name: str) -> collide.Body:
-        v = m.v @ rot.T + center
-        b = collide.Body(name, v, m.f.copy())
-        b.sample(max(3.0, env.tool_diameter_mm / 3.0), seed=17)
-        return b
 
-    t_center = target + (stand_off + env.tool_reach_mm / 2.0) * u
-    tool_mesh = mesh_mod.cylinder(env.tool_diameter_mm / 2.0, env.tool_reach_mm, "z", n=12)
-    h_w, h_d, h_l = env.hand_mm
-    h_center = target + (stand_off + env.tool_reach_mm + h_l / 2.0) * u
-    hand_mesh = mesh_mod.box(h_w, h_d, h_l)
-    return _place(tool_mesh, t_center, "_tool"), _place(hand_mesh, h_center, "_hand")
+def _nearest_ray_bundle_hit(
+    origins: np.ndarray,
+    u: np.ndarray,
+    t_min: np.ndarray,
+    t_max: np.ndarray,
+    ob: collide.Body,
+) -> float | None:
+    """Exact double-sided Möller-Trumbore ray-triangle hit test for a bundle of parallel rays
+    along unit vector ``u``. Returns the smallest hit distance ``t`` within ``[t_min, t_max]``,
+    or None if every ray is clear (never tunnels through thin closed tube walls)."""
+    if len(ob.f) == 0 or len(origins) == 0:
+        return None
+    # Ray-AABB broadphase per ray
+    inv_u = np.where(np.abs(u) > 1e-12, 1.0 / np.where(np.abs(u) > 1e-12, u, 1.0), np.inf)
+    lo = ob.lo - 1e-5
+    hi = ob.hi + 1e-5
+    active_idx: list[int] = []
+    for ri in range(len(origins)):
+        o = origins[ri]
+        t0, t1 = float(t_min[ri]), float(t_max[ri])
+        miss = False
+        for ax in range(3):
+            if abs(float(u[ax])) <= 1e-12:
+                if o[ax] < lo[ax] or o[ax] > hi[ax]:
+                    miss = True
+                    break
+            else:
+                a0 = (lo[ax] - o[ax]) * inv_u[ax]
+                a1 = (hi[ax] - o[ax]) * inv_u[ax]
+                if a0 > a1:
+                    a0, a1 = a1, a0
+                t0 = max(t0, a0)
+                t1 = min(t1, a1)
+                if t1 < t0:
+                    miss = True
+                    break
+        if not miss:
+            active_idx.append(ri)
+    if not active_idx:
+        return None
+
+    act_o = origins[active_idx]
+    act_tmin = t_min[active_idx]
+    act_tmax = t_max[active_idx]
+    # Narrow triangles to those overlapping the obstacle-clamped ray bundle box
+    # Project obstacle AABB onto u to get tight finite upper bound for swept box
+    ob_corners = _box_corners(ob.lo, ob.hi)
+    ob_proj_max = float((ob_corners @ u).max())
+    eff_end = np.minimum(act_tmax, np.maximum(act_tmin, ob_proj_max - (act_o @ u) + 1.0))
+    p_start = act_o + act_tmin[:, None] * u[None, :]
+    p_end = act_o + eff_end[:, None] * u[None, :]
+    r_lo = np.minimum(p_start.min(axis=0), p_end.min(axis=0)) - 1e-4
+    r_hi = np.maximum(p_start.max(axis=0), p_end.max(axis=0)) + 1e-4
+
+    v0 = ob.v[ob.f[:, 0]]
+    v1 = ob.v[ob.f[:, 1]]
+    v2 = ob.v[ob.f[:, 2]]
+    tri_lo = np.minimum(np.minimum(v0, v1), v2)
+    tri_hi = np.maximum(np.maximum(v0, v1), v2)
+    t_mask = np.all((tri_hi >= r_lo[None, :]) & (tri_lo <= r_hi[None, :]), axis=1)
+    if not t_mask.any():
+        return None
+    v0, v1, v2 = v0[t_mask], v1[t_mask], v2[t_mask]
+    e1 = v1 - v0
+    e2 = v2 - v0
+    h = np.cross(u[None, :], e2)
+    a = np.einsum("ij,ij->i", e1, h)
+    valid = np.abs(a) > 1e-12
+    if not valid.any():
+        return None
+    v0, e1, e2, h = v0[valid], e1[valid], e2[valid], h[valid]
+    f_inv = 1.0 / a[valid]
+
+    best_t: float | None = None
+    for ri in range(len(act_o)):
+        s = act_o[ri] - v0
+        ub = f_inv * np.einsum("ij,ij->i", s, h)
+        m1 = (ub >= -1e-6) & (ub <= 1.0 + 1e-6)
+        if not m1.any():
+            continue
+        q = np.cross(s[m1], e1[m1])
+        vb = f_inv[m1] * (q @ u)
+        m2 = (vb >= -1e-6) & (ub[m1] + vb <= 1.0 + 1e-6)
+        if not m2.any():
+            continue
+        th = f_inv[m1][m2] * np.einsum("ij,ij->i", e2[m1][m2], q[m2])
+        ok_t = th[(th >= act_tmin[ri]) & (th <= act_tmax[ri])]
+        if len(ok_t):
+            mt = float(ok_t.min())
+            if best_t is None or mt < best_t:
+                best_t = mt
+    return best_t
+
+
+def _verts_in_tool_cylinder(
+    ctr: np.ndarray,
+    u: np.ndarray,
+    t_start: float,
+    t_end: float,
+    radius: float,
+    ob: collide.Body,
+) -> float | None:
+    """Deterministic check for any obstacle vertex inside the tool approach cylinder
+    (catches thin pins/webs that sit strictly between cylinder rays without RNG noise)."""
+    if len(ob.v) == 0:
+        return None
+    rel = ob.v - ctr[None, :]
+    ax = rel @ u
+    in_ax = (ax >= t_start) & (ax <= t_end)
+    if not in_ax.any():
+        return None
+    perp = rel[in_ax] - ax[in_ax, None] * u[None, :]
+    r2 = np.einsum("ij,ij->i", perp, perp)
+    hit = r2 < (radius * radius)
+    if not hit.any():
+        return None
+    return float(ax[in_ax][hit].min())
+
+
+def _access_dir_blocker(
+    ctr: np.ndarray,
+    ext: np.ndarray,
+    tb_lo: np.ndarray,
+    tb_hi: np.ndarray,
+    kind: str,
+    u: np.ndarray,
+    env: AccessEnvelope,
+    other_obs: list[str],
+    bodies: dict[str, collide.Body],
+) -> tuple[str | None, float]:
+    """Test full tool approach cylinder + centerline exit ray + mirror-symmetric hand envelope
+    along unit direction ``u`` out to infinity. Returns ``(nearest_blocker_key, hit_dist)`` or
+    ``(None, inf)`` when completely clear."""
+    e1, e2 = _canonical_basis(u)
+    half_along = 0.5 * float(np.abs(u) @ ext)
+    stand_off_mated = half_along + 3.0
+    stand_off_clear = half_along + 0.5
+    r_tool = max(1.0, env.tool_diameter_mm / 2.0)
+
+    # 1. Centerline + 8-ray symmetric octagon + 4 mid-radius rays across the full tool approach
+    #    cylinder out to infinity (never tunnels through thin closed tube walls).
+    #    Obstacles physically mated/threaded to a fastener (e.g. axle shaft or clamped flange)
+    #    use thread-protrusion stand-off (half_along + 3 mm); non-mated obstacles (lids, tube
+    #    walls, adjacent shells) are checked from half_along + 0.5 mm.
+    tool_origins = [ctr]
+    for ang_i in range(8):
+        ang = ang_i * (math.pi / 4.0)
+        off = (0.85 * r_tool) * (math.cos(ang) * e1 + math.sin(ang) * e2)
+        tool_origins.append(ctr + off)
+    for ang_i in range(4):
+        ang = ang_i * (math.pi / 2.0)
+        off = (0.45 * r_tool) * (math.cos(ang) * e1 + math.sin(ang) * e2)
+        tool_origins.append(ctr + off)
+    tool_orig_arr = np.asarray(tool_origins, dtype=float)
+    tool_tmin_mated = np.full(len(tool_origins), stand_off_mated, dtype=float)
+    tool_tmin_clear = np.full(len(tool_origins), stand_off_clear, dtype=float)
+    tool_tmax_arr = np.full(len(tool_origins), math.inf, dtype=float)
+
+    best_blk: str | None = None
+    best_dist = math.inf
+    for o in other_obs:
+        ob = bodies[o]
+        is_mated = (
+            kind == "fastener"
+            and bool(np.all(ob.hi >= tb_lo - 0.5) and np.all(ob.lo <= tb_hi + 0.5))
+        )
+        t_start = stand_off_mated if is_mated else stand_off_clear
+        tmins = tool_tmin_mated if is_mated else tool_tmin_clear
+        ht = _nearest_ray_bundle_hit(tool_orig_arr, u, tmins, tool_tmax_arr, ob)
+        vt = _verts_in_tool_cylinder(ctr, u, t_start, stand_off_mated + env.tool_reach_mm, 0.85 * r_tool, ob)
+        d_hit = min(ht if ht is not None else math.inf, vt if vt is not None else math.inf)
+        if d_hit < best_dist - 1e-6 or (abs(d_hit - best_dist) <= 1e-6 and (best_blk is None or o < best_blk)):
+            best_dist = d_hit
+            best_blk = o
+    if best_blk is not None:
+        return best_blk, best_dist
+
+    # 2. Hand clearance envelope behind tool reach: test BOTH 0 deg and 90 deg wrist orientations
+    #    so L/R mirrored parts produce strictly identical verdicts even when hand_w != hand_d.
+    h_w, h_d, _h_l = env.hand_mm
+    t_hand = stand_off_mated + env.tool_reach_mm
+    wrist_opts = [(h_w, h_d)] if abs(h_w - h_d) < 1e-6 else [(h_w, h_d), (h_d, h_w)]
+    hand_fail_blk: str | None = None
+    hand_fail_dist = math.inf
+    for ww, dd in wrist_opts:
+        h_origins = [
+            ctr + (fx * 0.42 * ww) * e1 + (fy * 0.42 * dd) * e2
+            for fx in (-1.0, 0.0, 1.0)
+            for fy in (-1.0, 0.0, 1.0)
+        ]
+        h_orig_arr = np.asarray(h_origins, dtype=float)
+        h_tmin_arr = np.full(len(h_origins), t_hand, dtype=float)
+        h_tmax_arr = np.full(len(h_origins), math.inf, dtype=float)
+        w_blk: str | None = None
+        w_dist = math.inf
+        for o in other_obs:
+            ob = bodies[o]
+            ht = _nearest_ray_bundle_hit(h_orig_arr, u, h_tmin_arr, h_tmax_arr, ob)
+            if ht is not None and (ht < w_dist - 1e-6 or (abs(ht - w_dist) <= 1e-6 and (w_blk is None or o < w_blk))):
+                w_dist = ht
+                w_blk = o
+        if w_blk is None:
+            return None, math.inf
+        if w_dist < hand_fail_dist - 1e-6 or (abs(w_dist - hand_fail_dist) <= 1e-6 and (hand_fail_blk is None or w_blk < hand_fail_blk)):
+            hand_fail_dist = w_dist
+            hand_fail_blk = w_blk
+    return hand_fail_blk, hand_fail_dist
 
 
 def _is_fastener_item(it: AsmItem) -> bool:
@@ -851,7 +1050,9 @@ def check_access(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = None,
                  bodies: dict[str, collide.Body] | None = None,
                  env: AccessEnvelope | None = None) -> list[AccessResult]:
     """Check whether a configurable hand and tool envelope reaches every fastener and bond
-    area along a clear line at the op where it is worked on."""
+    area along a clear line at the op where it is worked on. Uses exact ray-triangle testing
+    across the full tool approach cylinder (never tunneling through closed tube walls) with
+    mirror-symmetric evaluation and canonical tie-breaking."""
     if not meshes and bodies is None:
         return []
     env = env or access_envelope(d, shop)
@@ -859,14 +1060,9 @@ def check_access(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = None,
         bodies, _ = collide._bodies(d, meshes)
         if not bodies:
             return []
-        lo = np.min([b.lo for b in bodies.values()], axis=0)
-        hi = np.max([b.hi for b in bodies.values()], axis=0)
-        spacing = float(np.clip(np.max(hi - lo) / 400.0, collide.SPACING_MM, 10.0))
-        for i, k in enumerate(sorted(bodies)):
-            bodies[k].sample(spacing, seed=i + 1)
 
     under: dict[str, list[str]] = {}
-    for k in bodies:
+    for k in sorted(bodies):
         if not k.startswith("fx:"):
             for lid in k.split("/"):
                 under.setdefault(lid, []).append(k)
@@ -876,7 +1072,6 @@ def check_access(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = None,
     active: dict[str, list[str]] = {}
     orient: dict[str, str] = {}
     results: list[AccessResult] = []
-    tol = float(d.tolerances.get("interference_mm", collide.INTERFERENCE_MM))
 
     for op in d.ordered_ops():
         ctx = owners[op.seq]
@@ -899,18 +1094,24 @@ def check_access(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = None,
             it = d.mbom.items.get(ln.child) if ln else None
             if it is None or it.kind in ("consumable", "fixture"):
                 continue
-            lkeys = [k for k in under.get(c.line, []) if k in bodies]
+            lkeys = sorted(k for k in under.get(c.line, []) if k in bodies)
             if not lkeys:
                 continue
             is_fast = _is_fastener_item(it)
-            is_bond = op.kind == "bond"
+            is_bond = (op.kind == "bond") or (sup.op_cure_min(op) > 0 and op.kind != "cure")
             if not (is_fast or is_bond):
                 placed_now.extend(k for k in lkeys if k not in placed_now)
                 continue
             kind: str = "fastener" if is_fast else "bond"
-            # check every disconnected piece of a fastener set (e.g. 4 screws in one merged mesh)
-            target_pieces = [p for k in lkeys for p in bodies[k].pieces] if is_fast else [bodies[lkeys[0]]]
-            other_obs = [o for o in obstacles + placed_now if o not in lkeys]
+            # Canonical piece list (never dependent on unsorted order or RNG sampling)
+            if is_fast:
+                target_pieces = []
+                for k in lkeys:
+                    b = bodies[k]
+                    target_pieces.extend(b.pieces if b.pieces else [b])
+            else:
+                target_pieces = [bodies[k] for k in lkeys]
+            other_obs = sorted(o for o in set(obstacles + placed_now) if o not in lkeys)
             # Candidate access directions pointing OUT from target (excluding downward through the floor)
             cand_w: list[np.ndarray] = []
             if c.line in op.paths and len(op.paths[c.line]) >= 2:
@@ -928,33 +1129,33 @@ def check_access(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = None,
             for piece in target_pieces:
                 ctr = 0.5 * (piece.lo + piece.hi)
                 ext = piece.hi - piece.lo
-                piece_ok = False
-                piece_blockers: list[str] = []
+                clear_dirs: list[tuple[tuple, np.ndarray]] = []
+                piece_blockers: list[tuple[float, str]] = []
                 for u in cand_prod:
-                    half_along = 0.5 * float(np.abs(u) @ ext)
-                    stand_off = half_along + 3.0
-                    tool_b, hand_b = _tool_and_hand_bodies(ctr, u, stand_off, env)
-                    hit_obs = None
-                    for o in other_obs:
-                        ob = bodies[o]
-                        dt, _ = collide.overlap(tool_b, ob, tol)
-                        if dt > 0:
-                            hit_obs = o
-                            break
-                        dh, _ = collide.overlap(hand_b, ob, tol)
-                        if dh > 0:
-                            hit_obs = o
-                            break
-                    if hit_obs is None:
-                        piece_ok = True
-                        if best_dir is None:
-                            best_dir = u
-                        break
-                    piece_blockers.append(hit_obs)
-                if not piece_ok:
+                    blk, dist = _access_dir_blocker(ctr, ext, piece.lo, piece.hi, kind, u, env, other_obs, bodies)
+                    if blk is None:
+                        uw = R @ u
+                        # Canonical mirror-symmetric tie-break: prefer most upward (+Z), then
+                        # smallest |X|/|Y| asymmetry, then deterministic axis order
+                        score = (
+                            -round(float(uw[2]), 4),
+                            -round(abs(float(uw[0])), 4),
+                            -round(abs(float(uw[1])), 4),
+                            -round(float(uw[0]), 4),
+                            -round(float(uw[1]), 4),
+                        )
+                        clear_dirs.append((score, u))
+                    else:
+                        piece_blockers.append((dist, blk))
+                if clear_dirs:
+                    clear_dirs.sort(key=lambda item: item[0])
+                    if best_dir is None:
+                        best_dir = clear_dirs[0][1]
+                else:
                     all_ok = False
                     worst_target = ctr
-                    blockers.extend(piece_blockers)
+                    piece_blockers.sort(key=lambda item: (round(item[0], 3), item[1]))
+                    blockers.extend(b for _, b in piece_blockers)
             if all_ok:
                 ctr0 = 0.5 * (target_pieces[0].lo + target_pieces[0].hi)
                 results.append(AccessResult(
@@ -1210,8 +1411,8 @@ def _draft_method_for_op(op: AsmOp, d: AssemblyDraft, geom_locates: dict[str, Lo
                     cure_dict = {"min": it.cure_min, "temp_c": 23}
                 break
         safety = safety or "nitrile gloves and ventilation"
-    elif op.kind == "cure" and op.fixed_min > 0:
-        cure_dict = {"min": op.fixed_min, "temp_c": 23}
+    elif op.kind == "cure" and sup.op_cure_min(op) > 0:
+        cure_dict = {"min": sup.op_cure_min(op), "temp_c": 23}
     tools: list[str] = []
     if op.kind == "bond":
         tools = ["abrasive pad", "solvent wipe", "dispensing gun", "clamps"]

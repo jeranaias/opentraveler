@@ -93,20 +93,26 @@ def check_quantities(d: AssemblyDraft) -> CheckResult:
 
 
 def check_subassembly_order(d: AssemblyDraft) -> CheckResult:
+    from .support import op_owners
+
     bom = d.mbom
     built = set(bom.built_assemblies())
+    owners = op_owners(d)
     last_op: dict[str, int] = {}
     for op in d.ordered_ops():
+        own = owners.get(op.seq)
+        if own:
+            last_op[own] = max(last_op.get(own, 0), op.seq)
         for c in op.consumes:
             ln = bom.line(c.line)
             if ln is not None:
-                own = bom.owner(ln)
-                last_op[own] = max(last_op.get(own, 0), op.seq)
+                o = bom.owner(ln)
+                last_op[o] = max(last_op.get(o, 0), op.seq)
         for lid in op.works_on:
             ln = bom.line(lid)
             if ln is not None:
-                own = bom.owner(ln)
-                last_op[own] = max(last_op.get(own, 0), op.seq)
+                o = bom.owner(ln)
+                last_op[o] = max(last_op.get(o, 0), op.seq)
     f, refs = [], []
     for op in d.ordered_ops():
         for c in op.consumes:
@@ -125,15 +131,20 @@ def check_subassembly_order(d: AssemblyDraft) -> CheckResult:
 
 
 def check_fixtures(d: AssemblyDraft) -> CheckResult:
+    from .support import op_cure_min
+
     f, refs = [], []
     for op in d.ordered_ops():
-        for fx in op.fixtures:
+        all_fx = list(op.fixtures) + list(op.fixtures_after_insert)
+        for fx in all_fx:
             it = d.mbom.items.get(fx)
             if it is None or it.kind != "fixture":
                 f.append(f"op {op.seq} uses fixture {fx}, which is not a fixture item")
                 refs.append(f"op:{op.seq}")
-        if op.kind == "bond" and not op.fixtures and not op.freehand:
-            f.append(f"op {op.seq} ({op.title}) bonds with no fixture and is not confirmed free-hand")
+        cm = op_cure_min(op)
+        needs_fx = (op.kind == "bond") or (cm >= 15.0 and op.kind != "cure")
+        if needs_fx and not all_fx and not op.freehand:
+            f.append(f"op {op.seq} ({op.title}) bonds/cures with no fixture and is not confirmed free-hand")
             refs.append(f"op:{op.seq}")
     return CheckResult(id="ASM-04", name="Fixtures exist for the ops that need them", ok=not f, severity="major",
                        findings=f, refs=refs)
@@ -168,11 +179,15 @@ def check_mass_cg(d: AssemblyDraft) -> CheckResult:
     missing = m.get("missing") or []
     if missing:
         f.append(f"{len(missing)} item(s) carry no mass: {', '.join(missing[:6])}" + (" ..." if len(missing) > 6 else ""))
+    for note in m.get("cg_notes") or []:
+        f.append(note)
     return CheckResult(id="ASM-05", name="Mass and CG roll-up against the declared value", ok=ok, severity=sev,
                        findings=f)
 
 
 def check_inspection(d: AssemblyDraft) -> CheckResult:
+    from .support import op_cure_min
+
     f, refs = [], []
     for op in d.ordered_ops():
         for ip in op.inspection:
@@ -181,6 +196,11 @@ def check_inspection(d: AssemblyDraft) -> CheckResult:
                          + ", ".join(x for x, bad in (("no method", not ip.method), ("no limit", not ip.has_limit()))
                                      if bad))
                 refs.append(f"ip:{ip.id}")
+        cm = op_cure_min(op)
+        if cm >= 15.0 and op.held:
+            f.append(f"op {op.seq} ({op.title}): manual hold (op.held) is forbidden on a {cm:g} min cure op "
+                     "(>= 15 min); hold parts with a fixture or clamp instead")
+            refs.append(f"op:{op.seq}")
     return CheckResult(id="ASM-06", name="Every inspection point has a method and a limit", ok=not f,
                        severity="major", findings=f, refs=refs)
 
@@ -222,6 +242,19 @@ def _what(d: AssemblyDraft, lid: str) -> str:
     return (it.description or it.part_number) if it else lid
 
 
+_TRIVIAL_FASTENER_WORDS = ("screw", "bolt", "nut", "washer", "rivet", "pin", "clip", "tie", "insert")
+
+
+def _is_trivial_fastener(it) -> bool:
+    if it is None or it.kind != "buy":
+        return False
+    tags = {t.lower() for t in it.tags}
+    if tags & {"fastener", "hardware"} or it.torque_nm is not None:
+        return True
+    txt = f"{it.description} {it.part_number}".lower()
+    return any(w in txt for w in _TRIVIAL_FASTENER_WORDS)
+
+
 def check_interference(d: AssemblyDraft) -> CheckResult:
     from .collide import interference_text
 
@@ -232,11 +265,12 @@ def check_interference(d: AssemblyDraft) -> CheckResult:
                            findings=["no meshes: interference not checked"])
     bad = [x for x in c.clashes if x.kind == "interference" and not x.allowed]
     ok_ = [x for x in c.clashes if x.kind == "interference" and x.allowed]
-    f = [interference_text(d, x) for x in bad] + [interference_text(d, x) for x in ok_]
+    f = [interference_text(d, x) for x in bad]
+    allowed_info = [interference_text(d, x) for x in ok_]
     if c.unchecked:
-        f.append(f"{len(c.unchecked)} part instance(s) have no mesh and were not checked")
+        allowed_info.append(f"{len(c.unchecked)} part instance(s) have no mesh and were not checked")
     return CheckResult(id="ASM-09", name=name, ok=not bad, severity="critical" if bad else "info", findings=f,
-                       refs=[f"op:{x.op}:{x.a}" for x in bad])
+                       refs=[f"op:{x.op}:{x.a}" for x in bad], allowed=allowed_info)
 
 
 def check_paths(d: AssemblyDraft) -> CheckResult:
@@ -249,13 +283,28 @@ def check_paths(d: AssemblyDraft) -> CheckResult:
                            findings=["no meshes: insertion paths not checked"])
     hits = [x for x in c.clashes if x.kind == "path"]
     f = [path_question(d, x) for x in hits]
-    if is_v3(d):
-        no_path = [f"Op {o.seq}: {_what(d, lid)} has no approach path (lowered straight down)"
-                   for o in d.ordered_ops() for lid in _added(d, o) if lid not in o.paths
-                   and o.move_with.get(lid) not in o.paths]
-        f += no_path
-    return CheckResult(id="ASM-10", name=name, ok=not hits, severity="major" if hits else "info", findings=f,
-                       refs=[f"op:{x.op}:{x.a}" for x in hits])
+    refs = [f"op:{x.op}:{x.a}" for x in hits]
+    hit_keys = {(x.op, x.a) for x in hits}
+    v3 = is_v3(d)
+    no_path: list[str] = []
+    no_path_refs: list[str] = []
+    for o in d.ordered_ops():
+        for lid in _added(d, o):
+            if lid in o.paths or o.move_with.get(lid) in o.paths:
+                continue
+            if (o.seq, lid) in hit_keys:
+                continue
+            ln = d.mbom.line(lid)
+            it = d.mbom.items.get(ln.child) if ln else None
+            if not v3 and (_is_trivial_fastener(it) or (it is not None and it.kind != "assembly" and not it.mesh)):
+                continue
+            no_path.append(f"Op {o.seq}: {_what(d, lid)} has no insertion path (lowered straight down)")
+            no_path_refs.append(f"op:{o.seq}:{lid}")
+    all_f = f + no_path
+    all_refs = refs + no_path_refs
+    failing = bool(hits or no_path)
+    return CheckResult(id="ASM-10", name=name, ok=not failing, severity="major" if failing else "info",
+                       findings=all_f, refs=all_refs)
 
 
 def check_locating(d: AssemblyDraft) -> CheckResult:
@@ -270,29 +319,49 @@ def check_locating(d: AssemblyDraft) -> CheckResult:
                 f.append(f"Op {o.seq} adds {_what(d, lid)} with no locating method: say how the builder knows where "
                          f"it goes ({', '.join(LOCATE_METHODS)})")
                 refs.append(f"op:{o.seq}:{lid}")
+                continue
+            for ref in loc.by:
+                if ref.startswith("fx:"):
+                    fx_pn = ref[3:]
+                    it = d.mbom.items.get(fx_pn)
+                    if it is None or it.kind != "fixture":
+                        f.append(f"Op {o.seq} locates {_what(d, lid)} by unknown fixture '{fx_pn}'")
+                        refs.append(f"op:{o.seq}:{lid}")
+                elif d.mbom.line(ref) is None and ref not in d.mbom.items:
+                    f.append(f"Op {o.seq} locates {_what(d, lid)} by unknown reference '{ref}'")
+                    refs.append(f"op:{o.seq}:{lid}")
     return CheckResult(id="ASM-11", name=name, ok=not f, severity="major", findings=f, refs=refs)
 
 
 def check_method(d: AssemblyDraft) -> CheckResult:
+    from .support import op_cure_min
+
     name = "Each op's method statement covers holding, bond and cure"
     f, refs = [], []
-    for o in d.ordered_ops():
+    ordered = d.ordered_ops()
+    for idx_o, o in enumerate(ordered):
         m = o.method
         added = _added(d, o)
+        cm = op_cure_min(o)
+        held_allowed = cm < 15.0
+        if cm >= 15.0 and o.held:
+            f.append(f"Op {o.seq} ({o.title}): op.held is forbidden on a {cm:g} min cure op (>= 15 min); "
+                     "hold parts with a fixture or clamp instead of hand-holding")
+            refs.append(f"op:{o.seq}")
         if added:
-            self_held = all((o.locate.get(x) and o.locate[x].method in ("pin", "hole")) or x in o.held
-                            or x in o.mounts for x in added)
+            self_held = all((o.locate.get(x) and o.locate[x].method in ("pin", "hole"))
+                            or (held_allowed and x in o.held) or x in o.mounts for x in added)
             if not (m and m.hold) and not self_held:
                 f.append(f"Op {o.seq} ({o.title}): say how the parts are held until fixed (clamps, pins, tape, a "
                          "person holds them)")
                 refs.append(f"op:{o.seq}")
-        if o.kind == "bond":
+        is_bond_or_cure = (o.kind == "bond") or (cm > 0 and o.kind != "cure")
+        if is_bond_or_cure:
             if not (m and m.bond.get("adhesive")):
                 f.append(f"Op {o.seq} ({o.title}): name the adhesive, the bead and the open time")
                 refs.append(f"op:{o.seq}")
-            nxt = next((x for x in d.ordered_ops() if x.seq > o.seq), None)
-            cured = ((m and m.cure) or any(c.startswith("Cure ") for c in o.callouts)
-                     or (nxt is not None and nxt.kind == "cure"))
+            nxt = ordered[idx_o + 1] if idx_o + 1 < len(ordered) else None
+            cured = ((m and m.cure) or cm > 0 or (nxt is not None and nxt.kind == "cure"))
             if not cured:
                 f.append(f"Op {o.seq} ({o.title}): give the cure (time and temperature)")
                 refs.append(f"op:{o.seq}")
@@ -327,15 +396,24 @@ def gate_mode(gate_id: str, d: AssemblyDraft, shop: ShopConfig | None) -> Litera
     return "block"
 
 
+def _waiver_op(w: GateWaiver) -> int | None:
+    return w.op_seq if w.op_seq is not None else w.op
+
+
 def waiver_matches_ref(w: GateWaiver, ref: str) -> bool:
     """True when waiver ``w`` covers check/question reference ``ref``."""
-    if w.ref is None and w.op is None:
-        return True
-    if w.ref is not None and (ref == w.ref or ref.startswith(w.ref + ":")):
-        return True
-    if w.op is not None and (ref == f"op:{w.op}" or ref.startswith(f"op:{w.op}:")):
-        return True
-    return False
+    eff_op = _waiver_op(w)
+    part_ref = (w.part_ref or "").strip()
+    if part_ref:
+        if eff_op is not None:
+            exact = f"op:{eff_op}:{part_ref}"
+            return ref == exact or ref.startswith(exact + ":")
+        return ref == part_ref or ref.endswith(f":{part_ref}")
+    if w.ref is not None:
+        return ref == w.ref or ref.startswith(w.ref + ":")
+    if eff_op is not None:
+        return ref == f"op:{eff_op}" or ref.startswith(f"op:{eff_op}:")
+    return True
 
 
 def waiver_covers_question(d: AssemblyDraft, code: str, ref: str, shop: ShopConfig | None) -> bool:
@@ -356,9 +434,16 @@ def waivers_for_op(d: AssemblyDraft, seq: int) -> list[GateWaiver]:
     failed_gates = {c.id for c in d.checks if not c.ok and any(
         r == prefix or r.startswith(prefix + ":") for r in c.refs)}
     for w in d.waivers:
-        if w.op == seq or (w.ref is not None and (w.ref == prefix or w.ref.startswith(prefix + ":"))):
+        eff_op = _waiver_op(w)
+        if eff_op == seq or (w.ref is not None and (w.ref == prefix or w.ref.startswith(prefix + ":"))):
             out.append(w)
-        elif w.op is None and w.ref is None and w.gate in failed_gates:
+        elif eff_op is None and w.ref is None and not (w.part_ref or "").strip() and w.gate in failed_gates:
+            out.append(w)
+        elif eff_op is None and (w.part_ref or "").strip() and any(
+            c.id == w.gate and not c.ok and any(
+                (r == prefix or r.startswith(prefix + ":")) and waiver_matches_ref(w, r) for r in c.refs
+            ) for c in d.checks
+        ):
             out.append(w)
     return out
 
@@ -376,7 +461,8 @@ def _apply_policy_and_waivers(results: list[CheckResult], d: AssemblyDraft,
             if c.refs:
                 c.waived = all(any(waiver_matches_ref(w, r) for w in matching) for r in c.refs)
             else:
-                c.waived = any(w.ref is None and w.op is None for w in matching)
+                c.waived = any(w.ref is None and _waiver_op(w) is None and not (w.part_ref or "").strip()
+                               for w in matching)
     return results
 
 
@@ -416,7 +502,10 @@ def release_summary(d: AssemblyDraft, shop: ShopConfig | None = None) -> dict:
             "mode": c.mode,
             "severity": c.severity,
             "findings_count": len(c.findings),
-            "waivers": [{"id": w.id, "op": w.op, "ref": w.ref, "reason": w.reason, "by": w.by, "at": w.at}
+            "allowed_count": len(c.allowed),
+            "allowed": list(c.allowed),
+            "waivers": [{"id": w.id, "op": w.op, "op_seq": _waiver_op(w), "part_ref": w.part_ref, "ref": w.ref,
+                         "reason": w.reason, "by": w.by, "role": w.role, "at": w.at}
                         for w in wlist],
             "waived_by": list(dict.fromkeys(w.by for w in wlist)),
         })

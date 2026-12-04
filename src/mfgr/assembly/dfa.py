@@ -16,9 +16,11 @@ plus HTML and PDF reports.
 from __future__ import annotations
 
 import html
+import re
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 from pydantic import BaseModel, Field
 
 from mfgr.model import ShopConfig
@@ -119,7 +121,71 @@ def _line_part(d: AssemblyDraft, key: str | None) -> tuple[str | None, str | Non
     return lid, None, key
 
 
+_COMPOSITE_SHELL_FAMILIES = frozenset({"moulded_shell", "wound_tube", "cored_control_surface"})
+_COMPOSITE_SKIN_TAGS = frozenset({
+    "skin", "shell", "laminate", "moulded_shell", "wound_tube",
+    "cored_control_surface", "oml", "radome", "fairing", "cowl",
+})
+_COMPOSITE_SKIN_WORDS = (
+    "skin", "shell", "radome", "fairing", "cowl", "moulded",
+    "wound tube", "laminate", "canopy",
+)
+#: minimum wall thickness (mm) below which cross-halving / tab-and-slot notches are unsafe
+MIN_NOTCH_THICKNESS_MM = 2.0
+
+
+def _mesh_thickness_mm(d: AssemblyDraft, pn: str | None, key: str | None, meshes: dict | None) -> float | None:
+    """Estimate wall thickness of a part (min of AABB min-extent and closed-shell 2*V/S)."""
+    if meshes and pn and pn in meshes:
+        m = meshes[pn]
+        if len(m.v) > 0:
+            ext = np.asarray(m.v.max(axis=0) - m.v.min(axis=0), dtype=float)
+            min_ext = float(np.min(ext))
+            if len(m.f) > 0:
+                v0, v1, v2 = m.v[m.f[:, 0]], m.v[m.f[:, 1]], m.v[m.f[:, 2]]
+                cross = np.cross(v1 - v0, v2 - v0)
+                area = float(0.5 * np.linalg.norm(cross, axis=1).sum())
+                if area > 1e-6:
+                    vol = abs(float(np.einsum("ij,ij->i", v0, np.cross(v1, v2)).sum()) / 6.0)
+                    t_shell = 2.0 * vol / area
+                    return min(min_ext, t_shell)
+            return min_ext
+    if d.contacts is not None and key:
+        box = d.contacts.boxes.get(key)
+        if box is None:
+            for k, b in d.contacts.boxes.items():
+                if not k.startswith("fx:") and k.split("/")[-1] == key:
+                    box = b
+                    break
+        if box is not None:
+            lo, hi = box
+            return min(float(hi[i] - lo[i]) for i in range(3))
+    return None
+
+
+def _is_thin_or_composite_shell(
+    d: AssemblyDraft,
+    it: AsmItem | None,
+    key: str | None = None,
+    meshes: dict | None = None,
+) -> bool:
+    """True when a part is a thin skin (< 2.0 mm) or composite laminate/moulded/wound shell
+    where cross-halving / tab-and-slot notches would destroy structural integrity."""
+    if it is not None:
+        if (it.family or "").strip().lower() in _COMPOSITE_SHELL_FAMILIES:
+            return True
+        if {t.lower() for t in it.tags} & _COMPOSITE_SKIN_TAGS:
+            return True
+        txt = " " + re.sub(r"[^a-z0-9]+", " ", f"{it.description} {it.part_number}".lower()).strip() + " "
+        if any(f" {w} " in txt or f" {w}s " in txt for w in _COMPOSITE_SKIN_WORDS):
+            return True
+    t = _mesh_thickness_mm(d, it.part_number if it else None, key, meshes)
+    return t is not None and t < MIN_NOTCH_THICKNESS_MM
+
+
 def _is_routed_or_sheet(it: AsmItem | None, pack: str) -> bool:
+    if it is not None and (it.family or "").strip().lower() in _COMPOSITE_SHELL_FAMILIES:
+        return False
     if pack in ("flat_cut_composite", "sheet_metal"):
         return True
     if it is None:
@@ -148,8 +214,31 @@ def _box_center(d: AssemblyDraft, key: str | None) -> tuple[float, float, float]
     return tuple(round((lo[i] + hi[i]) / 2.0, 1) for i in range(3))
 
 
-def _fixes_for_no_locator(d: AssemblyDraft, it: AsmItem | None, desc: str, pack: str) -> list[DfaFix]:
+def _fixes_for_no_locator(
+    d: AssemblyDraft,
+    it: AsmItem | None,
+    desc: str,
+    pack: str,
+    *,
+    thin_or_composite: bool = False,
+) -> list[DfaFix]:
     fixes: list[DfaFix] = []
+    if thin_or_composite:
+        fixes.append(DfaFix(
+            kind="pin_hole",
+            label="Bonded alignment pins / tooling tabs",
+            action=f"Add external bonded alignment pins or sacrificial edge tooling tabs to locate {desc} without cutting the skin/laminate.",
+            cost_impact="low",
+            cost_note="Preserves continuous laminate plies and aerodynamic surface.",
+        ))
+        fixes.append(DfaFix(
+            kind="placement_template",
+            label="External alignment jig / cradle",
+            action=f"Register {desc} in a contoured cradle or flat-cut alignment jig referenced to datum stops.",
+            cost_impact="medium",
+            cost_note="Reusable shop tooling; zero cuts into thin composite skin.",
+        ))
+        return fixes
     if _is_routed_or_sheet(it, pack):
         fixes.append(DfaFix(
             kind="scribe_line",
@@ -190,7 +279,7 @@ def _fixes_for_no_locator(d: AssemblyDraft, it: AsmItem | None, desc: str, pack:
 
 
 def _fixes_for_blocked_path(d: AssemblyDraft, desc_a: str, other_pn: str | None, other_desc: str,
-                            op_seq: int, b_key: str) -> list[DfaFix]:
+                            op_seq: int, b_key: str, *, thin_or_composite: bool = False) -> list[DfaFix]:
     fixes: list[DfaFix] = []
     later_ops = [o.seq for o in d.ordered_ops() if o.seq <= op_seq
                  and any(c.line in b_key.split("/") for c in o.consumes)]
@@ -210,13 +299,23 @@ def _fixes_for_blocked_path(d: AssemblyDraft, desc_a: str, other_pn: str | None,
             cost_impact="none",
             cost_note="No part-design cost; routing or staging change only.",
         ))
-    fixes.append(DfaFix(
-        kind="notch",
-        label="Open window into a notch",
-        action=f"Replace the closed slot/window in {other_desc} with an open-top notch so {desc_a} drops in cleanly.",
-        cost_impact="low",
-        cost_note="Low CAD profile change on the blocking part.",
-    ))
+    if not thin_or_composite:
+        fixes.append(DfaFix(
+            kind="notch",
+            label="Open window into a notch",
+            action=f"Replace the closed slot/window in {other_desc} with an open-top notch so {desc_a} drops in cleanly.",
+            cost_impact="low",
+            cost_note="Low CAD profile change on the blocking part.",
+        ))
+    else:
+        fixes.append(DfaFix(
+            kind="placement_template",
+            label="Use multi-waypoint approach / external jig",
+            action=(f"Add a multi-waypoint insertion path or stage {desc_a} in an external jig before closing "
+                    f"{other_desc}, avoiding cuts into thin skins or composite shells."),
+            cost_impact="low",
+            cost_note="Preserves continuous laminate plies and composite shell integrity.",
+        ))
     fixes.append(DfaFix(
         kind="clearance_cutout",
         label="Add insertion clearance relief",
@@ -227,7 +326,26 @@ def _fixes_for_blocked_path(d: AssemblyDraft, desc_a: str, other_pn: str | None,
     return fixes
 
 
-def _fixes_for_overlap(desc_a: str, desc_b: str, depth_mm: float) -> list[DfaFix]:
+def _fixes_for_overlap(desc_a: str, desc_b: str, depth_mm: float, *, thin_or_composite: bool = False) -> list[DfaFix]:
+    if thin_or_composite:
+        return [
+            DfaFix(
+                kind="clearance_cutout",
+                label="Relieve internal mating profile / bond-line offset",
+                action=(f"Adjust mating rib/stringer contour or CAD OML offset by {depth_mm + 0.5:g} mm between "
+                        f"{desc_a} and {desc_b} without notching thin skins or composite shells."),
+                cost_impact="low",
+                cost_note="CAD clearance update preserving continuous laminate plies.",
+            ),
+            DfaFix(
+                kind="placement_template",
+                label="Use bonded alignment pins / external jig",
+                action=(f"Locate {desc_a} relative to {desc_b} using bonded alignment pins or an external "
+                        "cradle/caul jig instead of cross-halving notches."),
+                cost_impact="medium",
+                cost_note="Composite-safe locating without cutting thin skins or shells.",
+            ),
+        ]
     return [
         DfaFix(
             kind="clearance_cutout",
@@ -272,7 +390,12 @@ def _fixes_for_no_access(desc: str, blocker_names: str, kind: str) -> list[DfaFi
     ]
 
 
-def _fixes_for_no_fixture_hold(desc: str, *, unsupported: bool = False) -> list[DfaFix]:
+def _fixes_for_no_fixture_hold(
+    desc: str,
+    *,
+    unsupported: bool = False,
+    thin_or_composite: bool = False,
+) -> list[DfaFix]:
     fixes: list[DfaFix] = []
     if unsupported:
         fixes.append(DfaFix(
@@ -284,24 +407,27 @@ def _fixes_for_no_fixture_hold(desc: str, *, unsupported: bool = False) -> list[
         ))
     fixes.append(DfaFix(
         kind="placement_template",
-        label="Placement template (flat-cut jig)",
+        label="Placement template (flat-cut jig)" if not thin_or_composite else "Alignment cradle / caul jig",
         action=f"Add a flat-cut placement template or cradle jig to support and clamp {desc} during the op.",
         cost_impact="medium",
         cost_note="Reusable flat-cut shop fixture.",
     ))
-    fixes.append(DfaFix(
-        kind="tab_and_slot",
-        label="Self-retaining tab and slot",
-        action=f"Add interlocking tab-and-slot geometry on {desc} so it stays registered without manual holding.",
-        cost_impact="low",
-        cost_note="Low CAD update; reduces clamp/fixture count.",
-    ))
+    if not thin_or_composite:
+        fixes.append(DfaFix(
+            kind="tab_and_slot",
+            label="Self-retaining tab and slot",
+            action=f"Add interlocking tab-and-slot geometry on {desc} so it stays registered without manual holding.",
+            cost_impact="low",
+            cost_note="Low CAD update; reduces clamp/fixture count.",
+        ))
     fixes.append(DfaFix(
         kind="pin_hole",
-        label="Alignment / cleco pin hole",
-        action=f"Add temporary pin or cleco holes so {desc} is held mechanically until bonded or fastened.",
+        label="Alignment / cleco pin hole" if not thin_or_composite else "Bonded alignment pins / tooling tabs",
+        action=(f"Add temporary pin or cleco holes so {desc} is held mechanically until bonded or fastened."
+                if not thin_or_composite else
+                f"Use bonded alignment pins or external tooling lugs to register {desc} during cure without cutting the laminate."),
         cost_impact="low",
-        cost_note="Low CAD update; uses standard shop clecos/pins.",
+        cost_note="Low CAD update; uses standard shop clecos/pins." if not thin_or_composite else "Composite-safe hold.",
     ))
     return fixes
 
@@ -318,6 +444,10 @@ def analyse_dfa(d: AssemblyDraft, meshes: dict | None = None, shop: ShopConfig |
                 continue
             lid_a, pn_a, desc_a = _line_part(d, cl.a)
             _, pn_b, desc_b = _line_part(d, cl.b)
+            it_a = d.mbom.items.get(pn_a) if pn_a else None
+            it_b = d.mbom.items.get(pn_b) if pn_b else None
+            thin_comp = (_is_thin_or_composite_shell(d, it_a, cl.a, meshes)
+                         or _is_thin_or_composite_shell(d, it_b, cl.b, meshes))
             raw.append(DfaFinding(
                 id="",
                 category="overlap",
@@ -331,7 +461,7 @@ def analyse_dfa(d: AssemblyDraft, meshes: dict | None = None, shop: ShopConfig |
                 title=f"{desc_a} overlaps {desc_b} by {cl.depth_mm:g} mm",
                 detail=collide.interference_text(d, cl),
                 location_mm=cl.at,
-                suggested_fixes=_fixes_for_overlap(desc_a, desc_b, cl.depth_mm),
+                suggested_fixes=_fixes_for_overlap(desc_a, desc_b, cl.depth_mm, thin_or_composite=thin_comp),
             ))
 
     # 2. Blocked insertion paths (ASM-10)
@@ -341,6 +471,10 @@ def analyse_dfa(d: AssemblyDraft, meshes: dict | None = None, shop: ShopConfig |
                 continue
             lid_a, pn_a, desc_a = _line_part(d, cl.a)
             _, pn_b, desc_b = _line_part(d, cl.b)
+            it_a = d.mbom.items.get(pn_a) if pn_a else None
+            it_b = d.mbom.items.get(pn_b) if pn_b else None
+            thin_comp = (_is_thin_or_composite_shell(d, it_a, cl.a, meshes)
+                         or _is_thin_or_composite_shell(d, it_b, cl.b, meshes))
             raw.append(DfaFinding(
                 id="",
                 category="blocked_path",
@@ -354,7 +488,9 @@ def analyse_dfa(d: AssemblyDraft, meshes: dict | None = None, shop: ShopConfig |
                 title=f"{desc_a} insertion path blocked by {desc_b}",
                 detail=collide.path_question(d, cl),
                 location_mm=cl.at,
-                suggested_fixes=_fixes_for_blocked_path(d, desc_a, pn_b, desc_b, cl.op, cl.b),
+                suggested_fixes=_fixes_for_blocked_path(
+                    d, desc_a, pn_b, desc_b, cl.op, cl.b, thin_or_composite=thin_comp,
+                ),
             ))
 
     # 3. No hand / tool access
@@ -400,6 +536,7 @@ def analyse_dfa(d: AssemblyDraft, meshes: dict | None = None, shop: ShopConfig |
                 continue
             _, pn, desc = _line_part(d, lid)
             it = d.mbom.items.get(pn) if pn else None
+            thin_comp = _is_thin_or_composite_shell(d, it, lid, meshes)
             raw.append(DfaFinding(
                 id="",
                 category="no_locator",
@@ -413,7 +550,7 @@ def analyse_dfa(d: AssemblyDraft, meshes: dict | None = None, shop: ShopConfig |
                 detail=(f"Op {op.seq} ({op.title}) adds {desc} with no locating method; add a positive feature "
                         "or cut-file reference so the builder knows exactly where it seats."),
                 location_mm=_box_center(d, lid),
-                suggested_fixes=_fixes_for_no_locator(d, it, desc, pack),
+                suggested_fixes=_fixes_for_no_locator(d, it, desc, pack, thin_or_composite=thin_comp),
             ))
 
     # 5. Parts needing a hold or clamp with no fixture (ASM-08 / ASM-12 / bond without fixture)
@@ -427,9 +564,12 @@ def analyse_dfa(d: AssemblyDraft, meshes: dict | None = None, shop: ShopConfig |
         op_sup = sup_rep.ops.get(op.seq) if sup_rep is not None else None
         active_fx = list(op_sup.fixtures if op_sup is not None else op.fixtures)
         has_jig = any(not _is_surface(fx) for fx in active_fx)
+        cure_m = sup.op_cure_min(op)
         # 5a. Unsupported under gravity (ASM-08)
         for lid, why in sorted((op_sup.unsupported if op_sup is not None else {}).items()):
             _, pn, desc = _line_part(d, lid)
+            it = d.mbom.items.get(pn) if pn else None
+            thin_comp = _is_thin_or_composite_shell(d, it, lid, meshes)
             seen_hold.add((op.seq, lid))
             raw.append(DfaFinding(
                 id="",
@@ -443,42 +583,55 @@ def analyse_dfa(d: AssemblyDraft, meshes: dict | None = None, shop: ShopConfig |
                 title=f"{desc} is unsupported at op {op.seq} with no holding fixture",
                 detail=f"Op {op.seq} ({op.title}): {desc} — {why}.",
                 location_mm=_box_center(d, lid),
-                suggested_fixes=_fixes_for_no_fixture_hold(desc, unsupported=True),
+                suggested_fixes=_fixes_for_no_fixture_hold(desc, unsupported=True, thin_or_composite=thin_comp),
             ))
-        # 5b. Parts explicitly flagged as hand/clamp held when no holding jig is active
-        if not has_jig:
-            for lid in op.held:
-                if (op.seq, lid) in seen_hold:
-                    continue
-                _, pn, desc = _line_part(d, lid)
-                seen_hold.add((op.seq, lid))
-                raw.append(DfaFinding(
-                    id="",
-                    category="no_fixture_hold",
-                    severity="minor",
-                    gate="ASM-08",
-                    op=op.seq,
-                    line=lid,
-                    part_number=pn,
-                    part_description=desc,
-                    title=f"{desc} relies on manual hold/clamp with no fixture at op {op.seq}",
-                    detail=(f"Op {op.seq} ({op.title}): {desc} is marked held by hand/clamp with no active "
-                            "holding fixture; consider self-locating tabs, pin holes or a flat-cut jig."),
-                    location_mm=_box_center(d, lid),
-                    suggested_fixes=_fixes_for_no_fixture_hold(desc, unsupported=False),
-                ))
+        # 5b. Parts explicitly flagged as hand/clamp held (NEVER hidden when has_jig is True!)
+        for lid in op.held:
+            if (op.seq, lid) in seen_hold:
+                continue
+            _, pn, desc = _line_part(d, lid)
+            it = d.mbom.items.get(pn) if pn else None
+            thin_comp = _is_thin_or_composite_shell(d, it, lid, meshes)
+            seen_hold.add((op.seq, lid))
+            sev: Literal["critical", "major", "minor"] = "major" if cure_m >= 15.0 else "minor"
+            if has_jig:
+                fx_list = ", ".join(active_fx[:3])
+                title = f"{desc} is marked hand-held while fixture(s) are listed at op {op.seq}"
+                detail = (f"Op {op.seq} ({op.title}): {desc} is marked op.held=True even though holding fixture(s) "
+                          f"({fx_list}) are active; clarify fixture support or clamp mechanically"
+                          + (f" (hand-holding is invalid for a {cure_m:g} min cure)." if cure_m >= 15.0 else "."))
+            else:
+                title = f"{desc} relies on manual hold/clamp with no fixture at op {op.seq}"
+                detail = (f"Op {op.seq} ({op.title}): {desc} is marked held by hand/clamp with no active "
+                          "holding fixture; consider self-locating tabs, pin holes or a flat-cut jig.")
+            raw.append(DfaFinding(
+                id="",
+                category="no_fixture_hold",
+                severity=sev,
+                gate="ASM-08",
+                op=op.seq,
+                line=lid,
+                part_number=pn,
+                part_description=desc,
+                title=title,
+                detail=detail,
+                location_mm=_box_center(d, lid),
+                suggested_fixes=_fixes_for_no_fixture_hold(desc, unsupported=False, thin_or_composite=thin_comp),
+            ))
         # 5c. Bond op without a fixture, or added parts with no jig and no hold statement (ASM-12)
         added = checks_mod._added(d, op)
         if added:
             self_held = all((op.locate.get(x) and op.locate[x].method in ("pin", "hole"))
                             or x in op.mounts for x in added)
             needs_hold_stmt = (not has_jig) and (not (op.method and op.method.hold)) and (not self_held)
-            bond_no_fx = (op.kind == "bond") and (not op.fixtures) and (not op.freehand)
+            bond_no_fx = (op.kind == "bond" or (cure_m >= 15.0 and op.kind != "cure")) and (not op.fixtures) and (not op.freehand)
             if needs_hold_stmt or bond_no_fx:
                 for lid in added:
                     if (op.seq, lid) in seen_hold:
                         continue
                     _, pn, desc = _line_part(d, lid)
+                    it = d.mbom.items.get(pn) if pn else None
+                    thin_comp = _is_thin_or_composite_shell(d, it, lid, meshes)
                     seen_hold.add((op.seq, lid))
                     gate = "ASM-04" if bond_no_fx and not needs_hold_stmt else "ASM-12"
                     why = ("bonded without a fixture" if bond_no_fx
@@ -495,7 +648,7 @@ def analyse_dfa(d: AssemblyDraft, meshes: dict | None = None, shop: ShopConfig |
                         title=f"{desc} needs a hold/clamp with no fixture at op {op.seq}",
                         detail=f"Op {op.seq} ({op.title}): {desc} — {why}.",
                         location_mm=_box_center(d, lid),
-                        suggested_fixes=_fixes_for_no_fixture_hold(desc, unsupported=False),
+                        suggested_fixes=_fixes_for_no_fixture_hold(desc, unsupported=False, thin_or_composite=thin_comp),
                     ))
 
     # Deterministic sort and sequential ID assignment

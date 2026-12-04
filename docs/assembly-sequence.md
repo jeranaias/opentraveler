@@ -24,7 +24,9 @@ The synthetic example cart (`python -m mfgr.assembly.example OUT`) writes a comp
   "tolerances": {
     "interference_mm": 0.2,      // ASM-09: deeper overlap than this between two solids is an interference
     "path_step_mm": 5,           // ASM-10: sweep increment along an insertion path
-    "path_clearance_mm": 0.0     // ASM-10: extra clearance a moving part must keep (0 = touching is OK)
+    "path_clearance_mm": 0.0,    // ASM-10: extra clearance a moving part must keep (0 = touching is OK)
+    "collide_workers": 6,        // optional: cap on worker processes (strictly <= 6; also OT_COLLIDE_WORKERS / MFGR_COLLIDE_WORKERS)
+    "decimate_error_mm": null    // optional: upper bound (mm) on conservative-envelope decimation error
   },
   "allow_overlap": [             // optional, rare: known, intended overlaps (each becomes a reviewer decision)
     {"a": "EX-INS-101", "b": "EX-PNL-102", "reason": "the insert is modelled at its uncompressed size; it is pressed in"}
@@ -46,6 +48,7 @@ New:
   "kind": "bond",
   "parts": ["S1", "S2", "S3", "S4"],
   "fixtures": ["JIG-BOARD", "JIG-SADDLES"],
+  "fixtures_after_insert": ["JIG-TOP-CLAMP"],  // optional: clamps/cauls placed AFTER seating (excluded from this op's sweep, active for seated static check & subsequent ops)
 
   "place": {                                   // per part added in this step (keys = refs in "parts")
     "S1": {
@@ -118,6 +121,9 @@ Optional new field, so a jig's locating features can be highlighted:
 ```
 
 A fixture is **active** (checked for interference and paths) in the ops that list it in `fixtures`.
+Fixtures listed in `fixtures_after_insert` on an op are excluded from that op's insertion sweep
+(because the clamp or caul is placed after the part is seated) and are checked in the seated static
+state (ASM-09) and in subsequent ops.
 
 ## What the checks do
 
@@ -130,11 +136,45 @@ A fixture is **active** (checked for interference and paths) in the ops that lis
 
 ## How the checks measure
 
-Real meshes, numpy and scipy only (`mfgr.assembly.collide`). Each body's surface is sampled about
-1.5 mm apart (coarser on very large bodies); a sample of one body inside another (generalized
-winding number) at depth d from its surface means they overlap by at least d. An overlap thinner
-than the sample spacing between two faces can be missed. A merged mesh (a set of two wheels) is
-judged piece by piece.
+Real meshes, numpy and scipy only (`mfgr.assembly.collide` and `mfgr.assembly.bvh`). Each body's
+surface sample spacing is computed **per body** from its own minor OBB thickness / shell wall
+thickness and diagonal (`clamp(min(min_dim * 0.5, diag / 40), 1.0, 8.0) mm`), always including all
+triangle vertices and—for thin bodies (`min_dim <= 6.0 mm`)—unique triangle edge midpoints so thin
+skins, ribs, and baffles cannot tunnel undetected inside large assemblies. A sample of one body
+inside another (generalized winding number / ray-in-solid) at exact surface distance d from the
+other body's full-resolution triangulated surface means they overlap by at least d. A merged mesh
+(a set of two wheels) is judged piece by piece.
+
+To scale to full-assembly builds (~100+ ops, ~1M+ triangles) with exact surface-distance accuracy
+and identical verdicts to the exact reference method (`collide.analyse_exact`), `collide.analyse`
+runs a multi-stage exact pipeline:
+
+1. **Conservative envelope decimation** (`mesh.conservative_decimate`): meshes above 2,000 faces
+   are clustered into a coarse proxy with a certified two-sided Hausdorff error bound (reported on
+   `Collisions.decimation_error_mm` and `Collisions.decimation_errors`). Inflating every proxy
+   triangle AABB by that bound yields a strictly conservative broad-phase envelope (zero false
+   negatives). An optional cap (e.g., `0.02 mm`) can be set via `tolerances.decimate_error_mm` or
+   `MFGR_COLLIDE_DECIMATE_ERROR_MM`. Final penetration and clearance confirmation **always** skips
+   decimation and evaluates on the full-resolution mesh.
+2. **True two-stage coarse-to-fine swept collision engine**:
+   - *Stage 1 (Broad-phase / Coarse)*: per op, the installed obstacle set is indexed once in a
+     body-level `AABBTree` and reused across every moving group. Swept-path AABBs cull irrelevant
+     obstacles upfront, then each path is partitioned into `40 mm` coarse swept intervals tested via
+     conservative swept AABB and dual-BVH (`TriBVH.overlaps_bvh_swept`) so clear intervals are
+     rejected in O(log F) while thin walls cannot be jumped.
+   - *Stage 2 (Narrow-phase / Exact Fine)*: every candidate pair and interval flagged by Stage 1 is
+     refined to `path_step_mm` (default `5.0 mm`), with continuous thin-wall sub-stepping whenever a
+     thin-body segment bridges an obstacle BVH between fine endpoints.
+3. **Exact BVH nearest-triangle surface distance & vectorised narrow phase**: `surface_distance()`
+   uses branch-and-bound `TriBVH.nearest_distance()` (Ericson's Voronoi-region point-to-triangle
+   formulation) across all mesh sizes, eliminating vertex-proxy overestimates on curved shells.
+   Closed convex polyhedra use exact half-space distances; closed non-convex meshes use vectorised
+   packet BVH ray-casting along the thinnest AABB axis (with multi-axis retry and exact winding
+   fallback on grazing rays); open meshes fall back to exact generalized winding numbers.
+4. **Early exit and bounded multiprocessing**: ASM-10 path checks stop on the first hitting station,
+   obstacle, and piece/direction pair. Independent op/station checks are distributed across worker
+   processes strictly capped to `<= 6` workers (`workers` argument, `tolerances.collide_workers`,
+   `OT_COLLIDE_WORKERS`, or `MFGR_COLLIDE_WORKERS`).
 
 ## Meshes
 

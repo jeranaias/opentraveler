@@ -56,6 +56,7 @@ _ALIASES = {
     "ref_des": ("refdes", "referencedesignator", "designator"),
     "notes": ("notes", "note", "remarks", "comment"),
     "mass_kg": ("masskg", "mass", "weightkg", "weight"),
+    "cg_mm": ("cgmm", "cg"),
     "cg_x": ("cgx",), "cg_y": ("cgy",), "cg_z": ("cgz",),
     "unit_cost": ("unitcost", "cost", "price"),
     "supplier": ("supplier", "vendor"),
@@ -168,6 +169,14 @@ def _item_from(r: dict, row: int) -> AsmItem:
     cg = None
     if all(k in r for k in ("cg_x", "cg_y", "cg_z")):
         cg = tuple(float(_num(r[k], k, row)) for k in ("cg_x", "cg_y", "cg_z"))
+    elif "cg_mm" in r:
+        raw_cg = r["cg_mm"]
+        vals = raw_cg if isinstance(raw_cg, (list, tuple)) else [
+            x for x in re.split(r"[\s;,]+", str(raw_cg).strip().strip("[]()")) if x
+        ]
+        if len(vals) != 3:
+            raise BomError(f"row {row}: cg_mm needs 3 numbers, got {len(vals)}")
+        cg = tuple(float(_num(v, "cg_mm", row)) for v in vals)
     tags = [t.lower() for t in _names(r.get("tags"))]
     it = AsmItem(
         part_number=pn, revision=str(r.get("revision", "A")), description=str(r.get("description", "")),
