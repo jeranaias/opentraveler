@@ -37,17 +37,19 @@ jobs:
             echo "no pages-results branch yet; using placeholders"
           fi
 
-      # Site assets from the real pipeline code: STEP files for the hero parts, then the
-      # geometry module's GLB, feature list and a hidden-line outline per part, and the
-      # test counts per module (examples/hero/site_assets.py).
+      # Site assets and live mock-demo fixtures from the real pipeline code:
+      # hero STEP/GLB/outline/routing assets plus synthetic multi-project assemblies
+      # (EX-CART-100, SYN-BOX-100, SYN-ENC-200) and UAV primitive parts (UAV-101..103).
       - uses: astral-sh/setup-uv@v5
-      - name: Hero part assets
+      - name: Hero part assets and demo fixtures
         env:
           MAIN_COMMIT: ${{ github.sha }}
         run: |
           uv sync --frozen --python 3.12
           uv run python examples/hero/make_all.py
           uv run python examples/hero/site_assets.py
+          uv run python web/scripts/asm_sample.py
+          uv run python web/scripts/demo_uav_parts.py
 
       - uses: actions/setup-node@v4
         with:

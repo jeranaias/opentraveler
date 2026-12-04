@@ -15,7 +15,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'OpenTraveler',
-      description: 'STEP file in; routing, inspection plan and drawing out; engineer review; release to Carbon ERP.',
+      description: 'CAD and BOM in; routings, 2D drawings, collision-checked 3D assemblies and floor travelers out; engineer review; release to Carbon ERP or TDP ZIP.',
       logo: { src: './src/assets/mark.svg', replacesTitle: false },
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/jeranaias/opentraveler' }],
       customCss: ['./src/styles/fonts.css', './src/styles/tokens.css', './src/styles/starlight.css'],
@@ -26,6 +26,10 @@ export default defineConfig({
           items: [
             // generated from docs/*.md by scripts/sync-docs.mjs
             { label: 'Quickstart', slug: 'docs/quickstart' },
+            { label: 'Measured status', slug: 'docs/status' },
+            { label: 'Assembly rigor', slug: 'docs/assembly-rigor' },
+            { label: 'Native drawing types', slug: 'docs/native-drawing-types' },
+            { label: 'Pilot playbook', slug: 'docs/pilot-playbook' },
             { label: 'Shop setup', slug: 'docs/shop-setup' },
             { label: 'Exports', slug: 'docs/exports' },
             { label: 'Carbon setup', slug: 'docs/carbon' },

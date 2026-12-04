@@ -46,15 +46,21 @@ const scrub = (text, code) => {
 const scrubLine = (line) => line.split('`').map((seg, i) => scrub(seg, i % 2 === 1)).join('`');
 
 const relink = (line, srcDir) =>
-  line.replace(/(!?)\[([^\]]*)\]\(([^)\s]+)(\s+"[^"]*")?\)/g, (all, bang, text, href, ttl = '') => {
-    if (/^(https?:|mailto:|#)/.test(href)) return all;
-    const [path, hash] = href.split('#');
-    const target = posix.normalize(posix.join(srcDir, path));
-    const file = target.startsWith('docs/') ? target.slice(5) : null;
-    if (file && slugOf[file] && !bang) return `${bang}[${text}](${BASE}docs/${slugOf[file]}/${hash ? `#${hash}` : ''}${ttl})`;
-    const url = `${GH}${target}${bang ? '?raw=true' : ''}${hash ? `#${hash}` : ''}`;
-    return `${bang}[${text}](${url}${ttl})`;
-  });
+  line
+    .replace(/(!?)\[([^\]]*)\]\(([^)\s]+)(\s+"[^"]*")?\)/g, (all, bang, text, href, ttl = '') => {
+      if (/^(https?:|mailto:|#)/.test(href)) return all;
+      const [path, hash] = href.split('#');
+      const target = posix.normalize(posix.join(srcDir, path));
+      const file = target.startsWith('docs/') ? target.slice(5) : null;
+      if (file && slugOf[file] && !bang) return `${bang}[${text}](${BASE}docs/${slugOf[file]}/${hash ? `#${hash}` : ''}${ttl})`;
+      if (bang && (target.startsWith('docs/media/') || target.startsWith('docs/images/'))) {
+        const name = posix.basename(target);
+        return `![${text}](${BASE}media/${name}${ttl})`;
+      }
+      const url = `${GH}${target}${bang ? '?raw=true' : ''}${hash ? `#${hash}` : ''}`;
+      return `${bang}[${text}](${url}${ttl})`;
+    })
+    .replace(/(<img\b[^>]*\bsrc=")(?:media|images)\/([^"]+)(")/g, `$1${BASE}media/$2$3`);
 
 const yaml = (s) => JSON.stringify(s);
 mkdirSync(outDir, { recursive: true });

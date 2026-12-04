@@ -1,0 +1,395 @@
+---
+// Current UI feature tour: 6 interactive tabs pairing light/dark 1440x900 WebP captures
+// from the current app with an on-demand 10-step StepPlayer GIF toggle (0 GIF bytes on
+// initial page load for fast mobile performance) and direct deep-links into /demo/.
+const base = import.meta.env.BASE_URL;
+
+interface TourItem {
+  id: string;
+  num: string;
+  tab: string;
+  title: string;
+  summary: string;
+  bullets: string[];
+  light: string;
+  dark: string;
+  alt: string;
+  caption: string;
+  demoPreset: string;
+  demoLabel: string;
+  gif?: string;
+  gifAlt?: string;
+  secondary?: { light: string; dark: string; alt: string; label: string };
+}
+
+const items: TourItem[] = [
+  {
+    id: 'projects',
+    num: '01',
+    tab: 'Multi-project',
+    title: 'Multi-project dashboards & global switcher',
+    summary: 'Group parts, drawings, assemblies, releases and shop usage across programmes from the top-bar Project Switcher with URL-persisted scoping.',
+    bullets: [
+      'Per-project readiness rings, drawing-gate meters and ASM-01..12 status rails',
+      'Inline project search and sort by name, part count, update time or readiness',
+      'One-click Project TDP ZIP export with SHA-256 manifest and Revision Compare',
+    ],
+    light: `${base}media/parts-list-light.webp`,
+    dark: `${base}media/parts-list-dark.webp`,
+    alt: 'OpenTraveler Parts list and All-projects readiness dashboards showing synthetic projects with readiness rings, drawing and assembly check bars, and 3D part cards',
+    caption: 'All-projects overview with readiness rings, drawing acceptance meters, ASM-01..12 gate dots and make/buy/family filters.',
+    demoPreset: 'projects',
+    demoLabel: 'Explore projects in live demo',
+    secondary: {
+      light: `${base}media/projects-switcher-light.webp`,
+      dark: `${base}media/projects-switcher-dark.webp`,
+      alt: 'Global Project Switcher dropdown open showing inline project filter, sort controls, and active project telemetry strip',
+      label: 'Switcher open',
+    },
+  },
+  {
+    id: 'routing',
+    num: '02',
+    tab: 'Review & routing',
+    title: 'Setup-coloured 3D review & deterministic routing',
+    summary: 'Upload STEP, STL, OBJ, GLB, 3MF or DXF parts. Review structured To decide cards beside setup-coloured 3D geometry and lot-scaled operation timelines.',
+    bullets: [
+      'Machined, sheet-metal, weldment, routed panel, 3D-printed, composite and buy families',
+      'Physics setup/run estimates calibrated to P10-P90 intervals when shop history is imported',
+      'Every uncertain line is flagged with an actionable engineering reason before approval',
+    ],
+    light: `${base}media/part-routing-light.webp`,
+    dark: `${base}media/part-routing-dark.webp`,
+    alt: 'OT-1001 Routing tab showing the 3D bracket coloured by machining setup beside the lot timeline Gantt bar and operation table',
+    caption: 'Routing tab for OT-1001: lot timeline Gantt bar, setup-coloured 3D part matching Setup 1 (+Z) and Setup 2 (-Z), and ready/flagged statuses.',
+    demoPreset: 'part',
+    demoLabel: 'Review OT-1001 in live demo',
+    secondary: {
+      light: `${base}media/part-decide-light.webp`,
+      dark: `${base}media/part-decide-dark.webp`,
+      alt: 'OT-1001 part review showing structured To decide cards beside setup-coloured 3D bracket and export toolbar',
+      label: 'To decide cards',
+    },
+  },
+  {
+    id: 'drawing',
+    num: '03',
+    tab: '2D drawings',
+    title: 'Ballooned ASME drawings & native drawing engines',
+    summary: 'Generate third-angle orthographic, section and isometric SVG/PDF/DXF sheets bound to inspection characteristics by Measure and gated by mfgr.drawing_lint.',
+    bullets: [
+      'All 8 synthetic hero sheets pass the drawing checker (0 critical, 0 major, <= 2 minor)',
+      'Click any balloon or inspection row to cross-highlight callout, gauge and tolerance',
+      'Native generators for wire harnesses (ASME Y14.44), CNC nests, tooling, shells and GAs',
+    ],
+    light: `${base}media/part-drawing-light.webp`,
+    dark: `${base}media/part-drawing-dark.webp`,
+    alt: 'Drawing tab for OT-1001 showing the generated A3 multi-view and section engineering drawing with linked balloons and passing check status',
+    caption: 'Generated OT-1001 A3 sheet with linked inspection balloons, passing checker status, and direct PDF/DXF/SVG downloads.',
+    demoPreset: 'part',
+    demoLabel: 'Inspect drawings in live demo',
+  },
+  {
+    id: 'stepplayer',
+    num: '04',
+    tab: '3D StepPlayer',
+    title: 'Shared-path 3D StepPlayer with zero overlaps',
+    summary: 'Step through multi-level assembly sequences in 3D using the exact canonical insertion paths verified by the backend collision solver.',
+    bullets: [
+      'Separates attended touch labour from unattended oven/adhesive cure time in roll-ups',
+      'Computes mass, CG, unit cost and critical-path lead time alongside 12 ASM gates',
+      'Includes geometry-only deterministic build proposer and DFA change-request JSON export',
+    ],
+    light: `${base}media/assembly-player-light.webp`,
+    dark: `${base}media/assembly-player-dark.webp`,
+    alt: 'EX-CART-100 assembly review showing Step 9 in the 3D StepPlayer beside attended labour, unattended cure, cost, lead time, mass roll-ups and 12 passing ASM gates',
+    caption: 'EX-CART-100 Step 9 of 10: colour-coded parts landing with zero overlaps, attended vs cure hours, cost, mass and 12/12 passing gates.',
+    demoPreset: 'stepplayer',
+    demoLabel: 'Play EX-CART-100 in live demo',
+    gif: `${base}media/assembly-step-player.gif`,
+    gifAlt: 'Animated 10-step walkthrough of EX-CART-100 in the 3D StepPlayer with shared insertion paths and all 12 ASM gates passing',
+  },
+  {
+    id: 'collision',
+    num: '05',
+    tab: 'Collision view',
+    title: 'Exact TriBVH collision detection & physical gates',
+    summary: 'Blocking gates ASM-08 through ASM-12 verify gravity support, exact triangle-BVH clearance, swept insertion paths, locating datums and method statements.',
+    bullets: [
+      'Blocked parts stop red at the exact collision fraction along the StepPlayer ease-out curve',
+      'Fix directly by re-sequencing, editing insertion path waypoints, or recording an audited waiver',
+      'Try SYN-BOX-100 in the demo: stringer hits closing rib at 71% travel (2.53 mm overlap)',
+    ],
+    light: `${base}media/assembly-collision-light.webp`,
+    dark: `${base}media/assembly-collision-dark.webp`,
+    alt: 'SYN-BOX-100 slotted-rib box showing an exact TriBVH ASM-10 collision with the stringer stopped red against the closing rib and waypoint/waiver controls',
+    caption: 'Exact TriBVH ASM-10 catch on SYN-BOX-100: longitudinal stringer stops red at 71% travel (2.53 mm overlap) with Edit Path Waypoints and Waive gate controls.',
+    demoPreset: 'collision',
+    demoLabel: 'Inspect collision in live demo',
+  },
+  {
+    id: 'travelers',
+    num: '06',
+    tab: 'Travelers & ERP',
+    title: 'Serial floor travelers, sign-offs & Carbon ERP releases',
+    summary: 'Approved assemblies issue hash-bound serial travelers with sequential op sign-offs, measured inspection capture, NCR tagging, and actual vs planned minutes.',
+    bullets: [
+      'Signed approval binds a named approver to a SHA-256 content hash in an append-only audit log',
+      'Read-only idempotent GET exports: traveler PDF, AS9102 Forms 1-3, QIF 3, quote CSV, kits',
+      'Releases to Carbon ERP verify every written record on read-back and fail on any diff',
+    ],
+    light: `${base}media/assembly-travelers-light.webp`,
+    dark: `${base}media/assembly-travelers-dark.webp`,
+    alt: 'EX-CART-100 Travelers tab showing serial SN 001 with approval hash, signed operations, measured inspection values and actual vs planned minutes',
+    caption: 'Serial SN 001 floor traveler bound to approval hash, recording operator sign-offs, measured inspection values and actual vs planned minutes.',
+    demoPreset: 'travelers',
+    demoLabel: 'Sign off a traveler in live demo',
+  },
+];
+---
+
+<div class="tour" id="app-tour">
+  <div class="tour-tabs" role="tablist" aria-label="OpenTraveler application views">
+    {items.map((it, idx) => (
+      <button
+        type="button"
+        role="tab"
+        id={`tour-tab-${it.id}`}
+        aria-selected={idx === 0 ? 'true' : 'false'}
+        aria-controls={`tour-panel-${it.id}`}
+        tabindex={idx === 0 ? 0 : -1}
+        data-tour-tab={it.id}
+      >
+        <span class="tn mono">{it.num}</span>
+        <span class="tl">{it.tab}</span>
+      </button>
+    ))}
+  </div>
+
+  <div class="tour-panels">
+    {items.map((it, idx) => (
+      <div
+        class="tour-panel"
+        role="tabpanel"
+        id={`tour-panel-${it.id}`}
+        aria-labelledby={`tour-tab-${it.id}`}
+        hidden={idx !== 0}
+        data-tour-panel={it.id}
+      >
+        <div class="tp-copy">
+          <p class="label">View {it.num} · Current UI</p>
+          <h3>{it.title}</h3>
+          <p class="tp-sum">{it.summary}</p>
+          <ul class="tp-list">
+            {it.bullets.map((b) => <li>{b}</li>)}
+          </ul>
+          <div class="tp-actions">
+            <a class="btn primary" href={`${base}demo/#${it.demoPreset}`}>{it.demoLabel}</a>
+            {it.gif && (
+              <button
+                type="button"
+                class="btn tour-gif-btn"
+                data-gif={it.gif}
+                data-gif-alt={it.gifAlt}
+                aria-pressed="false"
+              >
+                Play 10-step animation (GIF)
+              </button>
+            )}
+            {it.secondary && (
+              <button
+                type="button"
+                class="btn tour-alt-btn"
+                data-alt-light={it.secondary.light}
+                data-alt-dark={it.secondary.dark}
+                data-alt-text={it.secondary.alt}
+                data-orig-light={it.light}
+                data-orig-dark={it.dark}
+                data-orig-text={it.alt}
+                data-alt-label={it.secondary.label}
+                aria-pressed="false"
+              >
+                Show: {it.secondary.label}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <figure class="tp-media">
+          <div class="tp-frame">
+            <img
+              class="shot l"
+              src={it.light}
+              alt={it.alt}
+              width="1440"
+              height="900"
+              loading="lazy"
+              decoding="async"
+            />
+            <img
+              class="shot d"
+              src={it.dark}
+              alt=""
+              aria-hidden="true"
+              width="1440"
+              height="900"
+              loading="lazy"
+              decoding="async"
+            />
+          </div>
+          <figcaption class="note">{it.caption}</figcaption>
+        </figure>
+      </div>
+    ))}
+  </div>
+</div>
+
+<style>
+  .tour { border: 1px solid var(--ink); background: var(--paper); }
+  .tour-tabs {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    border-bottom: 1px solid var(--ink);
+    background: var(--paper-2);
+  }
+  .tour-tabs button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 10px 8px;
+    border: 0;
+    border-right: 1px solid var(--rule);
+    background: transparent;
+    color: var(--ink-2);
+    font: 500 12px/1.2 var(--font-mono);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    cursor: pointer;
+    position: relative;
+    transition: color 0.18s cubic-bezier(0.23, 1, 0.32, 1), background-color 0.18s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .tour-tabs button:last-child { border-right: 0; }
+  .tour-tabs button:hover { color: var(--ink); background: var(--paper); }
+  .tour-tabs button[aria-selected='true'] {
+    color: var(--ink);
+    background: var(--paper);
+    box-shadow: inset 0 -2.5px 0 var(--accent);
+  }
+  .tour-tabs .tn { color: var(--accent); font-size: 10.5px; }
+  .tour-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.35fr);
+    gap: 24px;
+    padding: 20px;
+    align-items: start;
+  }
+  .tour-panel[hidden] { display: none; }
+  .tp-copy { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  .tp-copy .label { margin: 0; }
+  .tp-copy h3 { margin: 0; font-size: 20px; line-height: 1.25; font-weight: 500; letter-spacing: -0.015em; }
+  .tp-sum { margin: 0; font-size: 14.5px; line-height: 1.55; color: var(--ink-2); }
+  .tp-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.45; color: var(--ink); }
+  .tp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .tp-media { margin: 0; min-width: 0; }
+  .tp-frame {
+    position: relative;
+    border: 1px solid var(--rule-strong);
+    background: var(--paper-2);
+    aspect-ratio: 16 / 10;
+    overflow: hidden;
+  }
+  .tp-frame img.shot { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tp-frame img.shot.d { display: none; }
+  :global(:root[data-theme='dark']) .tp-frame:not(.playing-gif) img.shot.d { display: block; }
+  :global(:root[data-theme='dark']) .tp-frame:not(.playing-gif) img.shot.l { display: none; }
+  .tp-media figcaption { margin-top: 8px; }
+
+  @media (max-width: 960px) {
+    .tour-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .tour-tabs button { border-bottom: 1px solid var(--rule); }
+    .tour-panel { grid-template-columns: 1fr; padding: 16px; gap: 16px; }
+  }
+  @media (max-width: 600px) {
+    .tour-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tour-tabs button { font-size: 11px; padding: 9px 6px; justify-content: flex-start; }
+    .tour-panel { padding: 14px 12px; }
+    .tp-copy h3 { font-size: 18px; }
+  }
+</style>
+
+<script>
+  const root = document.getElementById('app-tour');
+  if (root) {
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-tour-tab]'));
+    const panels = Array.from(root.querySelectorAll<HTMLElement>('[data-tour-panel]'));
+
+    const activate = (id: string, focus = false) => {
+      tabs.forEach((t) => {
+        const on = t.dataset.tourTab === id;
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        t.tabIndex = on ? 0 : -1;
+        if (on && focus) t.focus();
+      });
+      panels.forEach((p) => { p.hidden = p.dataset.tourPanel !== id; });
+    };
+
+    tabs.forEach((t, idx) => {
+      t.addEventListener('click', () => activate(t.dataset.tourTab!));
+      t.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight') { e.preventDefault(); activate(tabs[(idx + 1) % tabs.length].dataset.tourTab!, true); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); activate(tabs[(idx - 1 + tabs.length) % tabs.length].dataset.tourTab!, true); }
+        else if (e.key === 'Home') { e.preventDefault(); activate(tabs[0].dataset.tourTab!, true); }
+        else if (e.key === 'End') { e.preventDefault(); activate(tabs[tabs.length - 1].dataset.tourTab!, true); }
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('.tour-gif-btn').forEach((btn) => {
+      const panel = btn.closest('.tour-panel')!;
+      const frame = panel.querySelector('.tp-frame')!;
+      const imgL = frame.querySelector<HTMLImageElement>('img.shot.l')!;
+      const origSrc = imgL.src;
+      const origAlt = imgL.alt;
+      btn.addEventListener('click', () => {
+        const playing = btn.getAttribute('aria-pressed') === 'true';
+        if (playing) {
+          frame.classList.remove('playing-gif');
+          imgL.src = origSrc;
+          imgL.alt = origAlt;
+          btn.setAttribute('aria-pressed', 'false');
+          btn.textContent = 'Play 10-step animation (GIF)';
+        } else {
+          frame.classList.add('playing-gif');
+          imgL.src = btn.dataset.gif!;
+          imgL.alt = btn.dataset.gifAlt!;
+          btn.setAttribute('aria-pressed', 'true');
+          btn.textContent = 'Show static frame';
+        }
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('.tour-alt-btn').forEach((btn) => {
+      const panel = btn.closest('.tour-panel')!;
+      const frame = panel.querySelector('.tp-frame')!;
+      const imgL = frame.querySelector<HTMLImageElement>('img.shot.l')!;
+      const imgD = frame.querySelector<HTMLImageElement>('img.shot.d')!;
+      btn.addEventListener('click', () => {
+        const showingAlt = btn.getAttribute('aria-pressed') === 'true';
+        if (showingAlt) {
+          imgL.src = btn.dataset.origLight!;
+          imgD.src = btn.dataset.origDark!;
+          imgL.alt = btn.dataset.origText!;
+          btn.setAttribute('aria-pressed', 'false');
+          btn.textContent = `Show: ${btn.dataset.altLabel}`;
+        } else {
+          imgL.src = btn.dataset.altLight!;
+          imgD.src = btn.dataset.altDark!;
+          imgL.alt = btn.dataset.altText!;
+          btn.setAttribute('aria-pressed', 'true');
+          btn.textContent = 'Show primary view';
+        }
+      });
+    });
+  }
+</script>

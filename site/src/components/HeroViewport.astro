@@ -16,7 +16,9 @@ const data = parts.map((p) => ({
   features: p.geometry?.feature_count ?? null,
   glb: p.glb ? `${base}${p.glb}` : null,
   img: src(p, 'img', 'Md') ? `${base}${src(p, 'img', 'Md')}` : null,
+  imgSm: p.imgSm ? `${base}${p.imgSm}` : null,
   imgDark: src(p, 'imgDark', 'Md') ? `${base}${src(p, 'imgDark', 'Md')}` : null,
+  imgDarkSm: p.imgDarkSm ? `${base}${p.imgDarkSm}` : null,
   tint: tint(p.material),
 }));
 const facts = (p: any) => [p.faces !== null && `${p.faces} faces`, p.features !== null && `${p.features} features`].filter(Boolean).join(' · ');
@@ -24,8 +26,8 @@ const facts = (p: any) => [p.faces !== null && `${p.faces} faces`, p.features !=
 <figure class="viewport" id="viewport" aria-roledescription="carousel" aria-label="Example parts">
   <div class="vp-head mono"><span>Viewport · iso</span><span class="vp-hint">Drag to orbit</span></div>
   <div class="vp-stage">
-    {data[0].img && <img class="poster l" src={data[0].img} alt={`${first.part_number} ${first.description}`} width="960" height="720" fetchpriority="high" decoding="async" />}
-    {data[0].imgDark && <img class="poster d" src={data[0].imgDark} alt="" aria-hidden="true" width="960" height="720" decoding="async" />}
+    {data[0].img && <img class="poster l" src={data[0].img} srcset={data[0].imgSm ? `${data[0].imgSm} 480w, ${data[0].img} 960w` : undefined} sizes="(max-width: 760px) 92vw, 48vw" alt={`${first.part_number} ${first.description}`} width="960" height="720" fetchpriority="high" decoding="async" />}
+    {data[0].imgDark && <img class="poster d" src={data[0].imgDark} srcset={data[0].imgDarkSm ? `${data[0].imgDarkSm} 480w, ${data[0].imgDark} 960w` : undefined} sizes="(max-width: 760px) 92vw, 48vw" alt="" aria-hidden="true" width="960" height="720" decoding="async" />}
     <div class="vp-gl"></div>
     <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
   </div>
@@ -71,7 +73,7 @@ const facts = (p: any) => [p.faces !== null && `${p.faces} faces`, p.features !=
   .vp-cap .desc { font-size: 13.5px; font-weight: 500; }
   .vp-cap .facts { grid-column: 2; font-size: 11.5px; color: var(--ink-3); }
   .vp-dots { display: flex; gap: 0; margin-top: 8px; border: 1px solid var(--rule); }
-  .vp-dots button { flex: 1; font: 10.5px var(--font-mono); color: var(--ink-3); background: none; border: 0; padding: 6px 0 5px; cursor: pointer; position: relative; }
+  .vp-dots button { flex: 1; min-height: 36px; font: 10.5px var(--font-mono); color: var(--ink-3); background: none; border: 0; padding: 8px 0 7px; cursor: pointer; position: relative; }
   .vp-dots button + button { border-left: 1px solid var(--rule); }
   .vp-dots button::after { content: ''; position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--accent); }
   .vp-dots button[aria-pressed='true'] { color: var(--ink); }

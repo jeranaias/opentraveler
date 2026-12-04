@@ -20,7 +20,7 @@ const pct = (v: any) => (v === null || v === undefined ? 'n/a' : `${(v * 100).to
       <p class="lede">Synthetic and example parts with known answers, run end to end: draft, automatic checks, release to a mock Carbon, read-back diff. An escaped error is a wrong value that was marked ready.</p>
       {r.placeholder ? (
         <div class="ipw">{r.held
-          ? <InProgress title="Testbench rerun in progress" text="The testbench is being rerun after the accuracy fixes, ETA week of 30 Nov. Results, escaped errors and first-pass yield appear here when the rerun is published; earlier numbers are withdrawn, not shown." source="docs/status/testbench.json" />
+          ? <InProgress title="Testbench rerun in progress" text="The testbench is being rerun after accuracy fixes. Results, escaped errors and first-pass yield appear here when published; earlier numbers are withdrawn, not shown." source="docs/status/testbench.json" />
           : <InProgress title="First testbench run" text="Released parts, escaped errors and first-pass yield appear here when the first run is published. The parts below are queued for it." source="docs/status/testbench.json" />}</div>
       ) : (
       <div class="headline">

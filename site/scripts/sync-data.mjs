@@ -113,12 +113,20 @@ const pipeline = {
   carbon_http: existsSync(carbonHttpFile) ? (({ total, releases, ...h }) => ({ ...h, releases, total: total ?? releases ?? null }))(readJson(carbonHttpFile)) : null,
   drawings: drawingStatus ? { hold: !!drawingStatus.hold, status: drawingStatus.status ?? null, round: drawingStatus.round, date: drawingStatus.date ?? null, source: drawingStatus.source ?? null, checklist: drawingStatus.checklist ?? 'docs/drawing-checklist.md', rule: drawingStatus.rule, checked: drawingStatus.checked, passed: drawingStatus.hold ? 0 : drawingStatus.passed.length } : null,
 };
-// screenshots from real runs (docs/media) for the site
+// screenshots and animated GIFs from current UI captures (docs/images + docs/media) for the site
 const media = join(repo, 'docs', 'media');
 if (existsSync(media)) {
-  for (const f of readdirSync(media).filter((f) => /\.(jpe?g|png)$/i.test(f))) {
+  for (const f of readdirSync(media).filter((f) => /\.(jpe?g|png|webp|gif)$/i.test(f))) {
     copy(join(media, f), join(pub, 'media', f));
-    if (sharp) await sharp(join(media, f)).resize({ width: 1100, withoutEnlargement: true }).webp({ quality: 80 }).toFile(join(pub, 'media', f.replace(/\.\w+$/, '.webp')));
+    if (sharp && /\.(jpe?g|png)$/i.test(f)) {
+      await sharp(join(media, f)).resize({ width: 1100, withoutEnlargement: true }).webp({ quality: 80 }).toFile(join(pub, 'media', f.replace(/\.\w+$/, '.webp')));
+    }
+  }
+}
+const images = join(repo, 'docs', 'images');
+if (existsSync(images)) {
+  for (const f of readdirSync(images).filter((f) => /\.(jpe?g|png|webp|gif)$/i.test(f))) {
+    copy(join(images, f), join(pub, 'media', f));
   }
 }
 writeFileSync(join(data, 'pipeline.json'), JSON.stringify(pipeline, null, 2));

@@ -1,35 +1,35 @@
 ---
 title: Architecture
-description: Modules, data model and the checks that decide whether a line is ready.
+description: Modules, data model, assembly rigor, and the checks that decide whether a line is ready.
 ---
 
 ## Modules
 
 ```text
-STEP -> geometry -> routing -> inspection -> drawing -> review -> release -> Carbon -> read-back diff
+STEP / DXF / BOM + meshes -> geometry & TriBVH -> routing & proposer -> inspection & ASM-01..12 -> drawings & travelers -> engineer review -> Carbon ERP / TDP ZIP
 ```
 
 | Module | Entry point | Output |
 |---|---|---|
-| geometry | `mfgr.geometry.analyze(step_path, out_dir)` | `PartGeometry`, `model.glb` |
-| routing | `mfgr.routing.draft_routing(part, geo, shop, history)` | `Routing` |
-| inspection | `mfgr.inspection.draft_plan(part, geo, routing)` | `InspectionPlan` |
-| drawing | `mfgr.drawing.draft_drawing(part, step, geo, plan, out_dir)` | `Drawing` (SVG, PDF, DXF) |
-| carbon | `mfgr.carbon.release(draft, backend)` | `ReleaseResult` |
-| api / mcp | FastAPI app, MCP server | |
-| web | React review UI | |
+| geometry | `mfgr.geometry.analyze(step_path, out_dir)` | `PartGeometry`, per-face `model.glb`, stock & setups |
+| families | `mfgr.families` | Built-in `machined`, `routed_panel`, `printed`, `moulded_shell`, `wound_tube`, `cored_control_surface`, `buy`, `consumable` |
+| routing | `mfgr.routing.draft_routing(part, geo, shop, history)` | `Routing` with conformal P10–P90 intervals |
+| inspection | `mfgr.inspection.draft_plan(part, geo, routing)` | `InspectionPlan` bound by `Measure` |
+| drawing | `mfgr.drawing.draft_drawing(...)` + native engines | Part SVG/PDF/DXF plus harnesses, nests, tooling, shells, GAs, broken views |
+| assembly | `mfgr.assembly` (`bvh`, `collide`, `propose`, `dfa`, `docs`) | `ASM-01..12` gates, shared-path StepPlayer scenes, DFA, booklets, kits, serial travelers |
+| carbon | `mfgr.carbon.release(draft, backend)` | `ReleaseResult` with read-back diff verification |
+| api / projects / mcp | FastAPI app, project overview & TDP ZIP, MCP server | REST API, append-only SQLite audit log, MCP tools |
+| web | React + Three.js review UI | Multi-project switcher, part review, 3D StepPlayer, Compare, Releases, Shop |
 
-Modules exchange only the types in the canonical model, `src/mfgr/model.py`. Units are mm and minutes.
+Modules exchange typed models defined in `src/mfgr/model.py` and `src/mfgr/assembly/model.py`. Internal units are mm and minutes; exports support inward-rounded inch conversion (`?units=in`).
 
 ## Ready or flagged
 
-Each operation, characteristic and drawing has a `Confidence` with `score`, `ready` and `reasons`. A line is `ready` only when:
+Each operation, characteristic, drawing and assembly gate carries a deterministic check status and actionable reasons:
 
-1. every deterministic check passed (the part fits the work center envelope, an access direction exists, every dimensioned feature has a characteristic, every characteristic has an operation), and
-2. the calibrated score is above the threshold measured on the testbench.
-
-Otherwise `ready` is false and `reasons` says why, in words a reviewer can act on.
+1. **Part drafts:** every deterministic check passes (envelope fit, access direction, feature coverage, ballooned drawing lint) and the calibrated score clears the threshold. Otherwise `ready` is `false` with a concrete reason for the reviewer.
+2. **Assemblies:** blocking gates `ASM-01..12` verify BOM accounting, gravity support (`ASM-08`), exact triangle-BVH clearance (`ASM-09`), swept ease-out insertion paths shared with the 3D StepPlayer (`ASM-10`), locating datums (`ASM-11`), and method statements (`ASM-12`). See [Assembly rigor](/opentraveler/docs/assembly-rigor/).
 
 ## Numbers
 
-Times come from physics-based estimates (material removal rate, machinability, setup counts) combined with models fitted to reviewed history, with conformal prediction intervals. Dimensions and tolerances come from the B-rep and PMI, or from shop defaults that are marked as defaults. No number is written by a language model.
+Times come from physics-based estimates (material removal rate, machinability, setup counts) combined with models fitted to reviewed shop history, with conformal prediction intervals (`mapie`). Dimensions, tolerances, mass/CG roll-ups and TriBVH collisions are calculated directly from CAD geometry and BOMs.

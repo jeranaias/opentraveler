@@ -53,5 +53,10 @@
     "rev": "L",
     "description": "Gearbox OT-1002 and quad motor mount OT-1003 sheets pass (round 30): all eight sample sheets now pass the drawing checker. Gearbox ordinates from datum B, closed height chain broken with a reference, one row per printed value; quad motor circles split and overhang as a reference. Drawing community work filed as issues #73-#90",
     "date": "2026-11-29"
+  },
+  {
+    "rev": "M",
+    "description": "Assemblies with ASM-08..12 blocking physical gates, exact TriBVH collision detection, shared-path 3D StepPlayer, deterministic build proposer, DFA reports, and serial floor travelers; multi-project switcher and per-project readiness dashboards; native harness, nest, tooling, shell, and GA drawing engines; live synthetic 3-project browser demo",
+    "date": "2026-12-04"
   }
 ]

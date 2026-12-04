@@ -4,6 +4,7 @@ import Dim from '../components/Dim.astro';
 import PartView from '../components/PartView.astro';
 import DrawingSheet from '../components/DrawingSheet.astro';
 import HeroViewport from '../components/HeroViewport.astro';
+import AppTour from '../components/AppTour.astro';
 import Drafting from '../components/Drafting.astro';
 import Pipeline from '../components/Pipeline.astro';
 import Marquee from '../components/Marquee.astro';
@@ -21,12 +22,14 @@ import changelog from '../data/changelog.json';
 const base = import.meta.env.BASE_URL;
 const hero: any[] = [...heroData].sort((a: any, b: any) => a.part_number.localeCompare(b.part_number));
 const P: any = pipeline;
+const D: any = P.drawings;
 const sum = (k: string) => hero.every((p) => p.geometry) ? hero.reduce((n, p) => n + p.geometry[k], 0) : null;
+const nDrawn = hero.filter((p: any) => p.drawing).length;
 const stats = [
   { k: 'Example parts', v: hero.length, src: 'examples/hero' },
   { k: 'B-rep faces analyzed', v: sum('face_count'), src: 'mfgr.geometry' },
-  { k: 'Features recognized', v: sum('feature_count'), src: 'mfgr.geometry' },
   { k: 'Tests collected', v: P.tests?.total ?? null, src: 'pytest, main' },
+  { k: 'Checked drawings', v: nDrawn, of: hero.length, src: D ? `checker round ${D.round}` : 'docs/status/drawings.json' },
   { k: 'Releases to Carbon', v: P.carbon ? P.carbon.passed : null, of: P.carbon ? P.carbon.total : null, src: P.carbon ? `DB test backend, ${P.carbon.date}` : 'docs/status/carbon_db.json' },
 ];
 const part: any = hero.find((p: any) => p.id === story.part) ?? hero[0];
@@ -45,32 +48,30 @@ const geoFeatures: any[] = part?.geometry?.features ?? [];
 const featureKinds = Object.entries(part?.geometry?.features_by_kind ?? {}) as [string, number][];
 const featureRows = story.features.length ? story.features : geoFeatures.filter((f) => f.kind !== 'fillet' && f.kind !== 'planar_face').slice(0, 9);
 const fmt = (v: number | null | undefined, d = 1) => (v === null || v === undefined ? '' : v.toFixed(d));
-const D: any = P.drawings;
 const sum2 = (xs: any[], k: string) => xs.reduce((a: number, o: any) => a + Number((o[k] ?? 0).toFixed(k === 'run_min' ? 2 : 1)), 0);
 const millMin = story.operations.filter((o: any) => /^(VMC|HMC|MILL|LATHE|TURN|5AX)/i.test(o.work_center ?? '')).reduce((a: number, o: any) => a + (o.run_min ?? 0), 0);
 const timesReady = !story.placeholder && story.operations.every((o: any) => o.setup_min != null && o.run_min != null);
 const release: any = (story as any).release;
 // real release of this part to the self-hosted Carbon test instance, when recorded
 const carbon: any = P.carbon && P.carbon.hero?.part_number === part?.part_number ? P.carbon : null;
-const nDrawn = hero.filter((p: any) => p.drawing).length;
 const showcase = [
-  { key: 'Drawing', id: 'pump_hub', text: 'Sheet with views, dimensions and balloons. SVG, PDF and DXF.', state: nDrawn ? `${nDrawn} of ${hero.length} sheets published; the rest as each passes the checker` : 'in progress' },
-  { key: 'Routing', id: 'gearbox_housing', text: 'Operations, work centers, setup and run minutes per part.', state: (() => { const r = hero.find((p: any) => p.id === 'gearbox_housing')?.route; return r ? `drafted: ${r.ops} operations, ${r.setups ?? '?'} setups` : 'in progress: times in calibration'; })() },
-  { key: 'Inspection plan', id: 'spindle_shaft', text: 'Characteristics with nominal, tolerance, gauge and sampling.', state: (() => { const r = hero.find((p: any) => p.id === 'spindle_shaft')?.route; return r ? `drafted: ${r.chars} characteristics, ${r.chars_critical} critical` : 'drafted'; })() },
+  { key: '2D drawings & native sheets', id: 'pump_hub', text: 'Third-angle SVG/PDF/DXF sheets with linked balloons plus native harnesses, nests, tooling, shells and GAs.', state: nDrawn ? `${nDrawn} of ${hero.length} hero sheets pass the checker` : 'in progress' },
+  { key: 'Multi-project routing & TDP', id: 'gearbox_housing', text: 'Operations, setups, calibrated setup/run minutes, revision compare and SHA-256 project TDP ZIP packages.', state: (() => { const r = hero.find((p: any) => p.id === 'gearbox_housing')?.route; return r ? `drafted: ${r.ops} operations, ${r.setups ?? '?'} setups` : 'drafted from STEP'; })() },
+  { key: 'Inspection, travelers & assemblies', id: 'spindle_shaft', text: 'Ballooned inspection plans, AS9102 exports, ASM-01..12 collision-checked 3D assemblies and serial travelers.', state: (() => { const r = hero.find((p: any) => p.id === 'spindle_shaft')?.route; return r ? `drafted: ${r.chars} characteristics, ${r.chars_critical} critical` : 'drafted'; })() },
 ].map((s) => ({ ...s, part: hero.find((p: any) => p.id === s.id) }));
 ---
-<Sheet title="OpenTraveler" description="STEP file in; routing with setup and run times, inspection plan and 2D drawing out; engineer review; release to Carbon ERP." sheet={1} og="index">
+<Sheet title="OpenTraveler" description="CAD and BOM in; routings, ballooned 2D drawings, collision-checked 3D assemblies and floor travelers out; engineer review; release to Carbon ERP or TDP ZIP." sheet={1} og="index">
   <section class="section intro">
     <div class="wrap intro-grid">
       <div class="intro-text">
-        <p class="label">Manufacturing engineering, drafted from CAD</p>
-        <h1>STEP in. Routing, inspection plan and drawing out. Reviewed, then released to Carbon ERP.</h1>
-        <p class="lede">A line is marked ready only when it passes our checks, and anything uncertain is flagged with a reason the engineer can act on. The checks still miss things: on 1000 generated test parts they let 951 wrong values through as ready (<a href={`${base}results/`}>results</a>).</p>
+        <p class="label">Manufacturing packages, drafted from CAD &amp; BOMs</p>
+        <h1>CAD &amp; BOM in. Routings, 2D drawings, collision-checked 3D assemblies and travelers out.</h1>
+        <p class="lede">OpenTraveler drafts part routings, ballooned ASME drawings and multi-level assembly build packages, flags uncertain decisions and physical collisions before approval, and releases signed packages to Carbon ERP with read-back verification or a standalone TDP ZIP. Still early: on 1,000 generated test parts the checks let 951 wrong values through as ready (<a href={`${base}results/`}>results</a>).</p>
         <div class="cta">
-          <a class="btn primary" href={`${base}docs/quickstart/`}>Quickstart</a>
-          <a class="btn" href={`${base}demo/`}>Demo</a>
+          <a class="btn primary" href={`${base}demo/`}>Try live demo</a>
+          <a class="btn" href={`${base}docs/quickstart/`}>Quickstart</a>
+          <a class="btn" href={`${base}docs/status/`}>Measured status</a>
           <a class="btn" href="https://github.com/jeranaias/opentraveler">Source</a>
-          <a class="btn" href="https://github.com/jeranaias/opentraveler#roadmap">Roadmap</a>
         </div>
         <BuildInPublic compact />
         <dl class="stats" id="stats">
@@ -96,14 +97,21 @@ const showcase = [
 
   <section class="section">
     <div class="wrap">
-      <Dim n="01">Drawn from the STEP</Dim>
+      <Dim n="01">Inside the current UI</Dim>
+      <AppTour />
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <Dim n="02">Drawn from the STEP</Dim>
       <Drafting parts={hero} />
     </div>
   </section>
 
   <section class="section">
     <div class="wrap">
-      <Dim n="02">One part, start to finish</Dim>
+      <Dim n="03">One part, start to finish</Dim>
       {(!timesReady || !part.drawing) && (
         <p class="note banner"><span class="chip mono"><i aria-hidden="true"></i>In progress</span> Real today: the model, its features, the test counts and the Carbon release. {[!timesReady && 'Operation times', !part.drawing && 'the drawing sheet'].filter(Boolean).join(' and ').replace(/^t/, 'T')} appear here once they pass review{!part.drawing && part.drawingCheck?.status ? ` (${part.drawingCheck.status.replace(/^in progress, /, '')})` : ''}.</p>
       )}
@@ -144,7 +152,7 @@ const showcase = [
             <h3>Operations with setup and run times</h3>
             {timesReady ? (
               <>
-              <table class="data ops">
+              <table class="data ops" tabindex="0">
                 <thead><tr><th>Op</th><th>Work center</th><th>Description</th><th>Setup min</th><th>Run min</th></tr></thead>
                 <tbody>
                   {story.operations.map((o: any) => (
@@ -217,7 +225,7 @@ const showcase = [
 
   <section class="section">
     <div class="wrap">
-      <Dim n="03">What you get</Dim>
+      <Dim n="04">What you get</Dim>
       <div class="grid showcase">
         {showcase.map((s, i) => (
           <div class="cell reveal" style={`--r:${i}`}>
@@ -234,14 +242,14 @@ const showcase = [
 
   <section class="section">
     <div class="wrap">
-      <Dim n="04">Built for real shops</Dim>
+      <Dim n="05">Built for real shops</Dim>
       <ShopDocs />
     </div>
   </section>
 
   <section class="section">
     <div class="wrap">
-      <Dim n="05">Example parts</Dim>
+      <Dim n="06">Example parts</Dim>
     </div>
     <Marquee parts={hero} />
     <div class="wrap"><p class="note">Hover to pause. Every part has a page with its model, metadata and tolerances: <a href={`${base}parts/`}>all parts</a>.</p></div>
@@ -250,16 +258,16 @@ const showcase = [
   <section class="section">
     <div class="wrap two">
       <div>
-        <Dim n="06">Testbench</Dim>
+        <Dim n="07">Testbench</Dim>
         {results.placeholder ? (
-          <InProgress compact title={(results as any).held ? 'Testbench rerun in progress' : 'First testbench run'} text={(results as any).held ? 'Being rerun after the accuracy fixes, ETA week of 30 Nov. Results over parts with known answers appear here when it is published.' : 'Releases, escaped errors and first-pass yield over parts with known answers.'} source="docs/status/testbench.json"><p class="ip-more"><a href={`${base}results/`}>Results page</a></p></InProgress>
+          <InProgress compact title={(results as any).held ? 'Testbench rerun in progress' : 'First testbench run'} text={(results as any).held ? 'Being rerun after accuracy fixes. Results, escaped errors and first-pass yield over parts with known answers appear here when published.' : 'Releases, escaped errors and first-pass yield over parts with known answers.'} source="docs/status/testbench.json"><p class="ip-more"><a href={`${base}results/`}>Results page</a></p></InProgress>
         ) : (
           <p class="mono">{results.headline.released}/{results.headline.total} {((results.headline as any).label ?? 'released').toLowerCase()} · {results.headline.escaped_errors} escaped errors · run {results.run?.date}{results.run?.commit && ` @ ${results.run.commit}`}</p>
           <p class="ip-more"><a href={`${base}results/`}>What escaped, by category</a></p>
         )}
       </div>
       <div>
-        <Dim n="07">Revisions</Dim>
+        <Dim n="08">Revisions</Dim>
         <table class="data">
           <thead><tr><th>Rev</th><th>Description</th><th>Date</th></tr></thead>
           <tbody>{changelog.map((r: any) => <tr><td class="mono">{r.rev}</td><td>{r.description}</td><td class="mono nowrap">{r.date}</td></tr>)}</tbody>
@@ -304,7 +312,7 @@ const showcase = [
   .step.active .label { color: var(--accent); }
   .step h3 { margin: 4px 0 12px; font-size: 18px; font-weight: 500; }
   .step:last-child { min-height: min(50vh, 420px); }
-  .tick li { opacity: 0; transform: translateX(-6px); transition: all 0.3s ease; }
+  .tick li { opacity: 0; transform: translateX(-6px); transition: opacity 0.25s cubic-bezier(0.23, 1, 0.32, 1), transform 0.25s cubic-bezier(0.23, 1, 0.32, 1); }
   .step.seen .tick li { opacity: 1; transform: none; }
   .ops .fl, .insp .crit { font: 500 0.68rem/1 var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--warn); white-space: nowrap; }
   .insp .crit { color: var(--accent); }
@@ -320,7 +328,7 @@ const showcase = [
   .ops tbody tr:nth-child(4) { transition-delay: 0.75s; }
   .ops tbody tr:nth-child(5) { transition-delay: 1s; }
   .ops tbody tr:nth-child(n + 6) { transition-delay: 1.25s; }
-  .insp tbody tr { opacity: 0; transform: translateY(4px); transition: all 0.3s ease; }
+  .insp tbody tr { opacity: 0; transform: translateY(4px); transition: opacity 0.25s cubic-bezier(0.23, 1, 0.32, 1), transform 0.25s cubic-bezier(0.23, 1, 0.32, 1); }
   .step.seen .insp tbody tr { opacity: 1; transform: none; }
   .insp tbody tr:nth-child(2) { transition-delay: 0.15s; }
   .insp tbody tr:nth-child(3) { transition-delay: 0.3s; }
