@@ -19,7 +19,7 @@ export interface Feature {
   tolerance?: Tolerance | null;
 }
 
-export type StockKind = "plate" | "bar_round" | "bar_rect" | "sheet";
+export type StockKind = "plate" | "bar_round" | "bar_rect" | "sheet" | "tube";
 
 export interface PartGeometry {
   source_file: string;
@@ -39,6 +39,29 @@ export interface PartGeometry {
   glb_path?: string | null;
 }
 
+export interface PrintSpec {
+  printer?: string | null;
+  process?: "FDM" | "SLS" | "MJF" | string | null;
+  material?: string | null;
+  grade?: string | null;
+  nozzle_mm?: number | null;
+  layer_mm?: number | null;
+  walls?: number | null;
+  top_layers?: number | null;
+  bottom_layers?: number | null;
+  infill_pct?: number | null;
+  infill_pattern?: string | null;
+  orientation?: "+x" | "-x" | "+y" | "-y" | "+z" | "-z" | string | null;
+  supports?: string | null;
+  post?: string[];
+  structural?: boolean | null;
+  load_direction?: string | [number, number, number] | null;
+  load_n?: number | null;
+  design_load_n?: number | null;
+  slicer_min?: number | null;
+  sources?: Record<string, string>;
+}
+
 export interface PartInput {
   part_number: string;
   revision: string;
@@ -53,8 +76,8 @@ export interface PartInput {
   notes?: string[];
   /** the shop's own drawing PDF, released in place of the generated sheet (null: the generated one) */
   drawing_pdf?: string | null;
-  /** "buy": a bought item, no routing or drawing, only a receiving inspection */
-  make_buy?: "make" | "buy";
+  /** "buy": source-control/envelope drawing; "consumable": spec sheet */
+  make_buy?: "make" | "buy" | "consumable";
   supplier?: string | null;
   mpn?: string | null;
   mass_kg?: number | null;
@@ -63,10 +86,24 @@ export interface PartInput {
   process_family?: string | null;
   dxf_controlled?: boolean;
   dxf_file?: string | null;
+  cut_dxf_path?: string | null;
   shell_thickness_mm?: number | null;
   project?: string | null;
   customer?: string | null;
   variant?: string | null;
+  spec?: string | null;
+  unit?: string | null;
+  cure_min?: number | null;
+  shelf_life_days?: number | null;
+  storage_temp?: string | null;
+  facility?: string | null;
+  unit_cost?: number | null;
+  currency?: string | null;
+  ply_schedule?: string | null;
+  cure_cycle?: string | null;
+  kit_qty?: number | null;
+  serialized?: boolean;
+  print_spec?: PrintSpec | null;
 }
 
 export interface Requirement {
@@ -105,6 +142,7 @@ export interface Routing {
   revision: string;
   /** the process family it was routed as; "buy" for a bought item; null = machined */
   family?: string | null;
+  print_spec?: PrintSpec | null;
   operations: Operation[];
   questions: string[];
   /** draft-level decisions confirmed once (no shop history behind the times) */
@@ -305,6 +343,62 @@ export interface ReleaseResult {
   warnings?: string[];
 }
 
+/** GET /health */
+export interface HealthInfo {
+  ok: boolean;
+  auth_mode: "local" | "proxy" | "custom" | string;
+  erp_label: string;
+  independent_approval: boolean;
+  carbon?: { backend?: string; label?: string | null; is_mock?: boolean } | null;
+}
+
+/** GET /api/compare */
+export interface ComparePartDiff {
+  part_number: string;
+  change: "added" | "removed" | "changed";
+  base_revision?: string | null;
+  target_revision?: string | null;
+  base_family?: string | null;
+  target_family?: string | null;
+  base_mass_kg?: number | null;
+  target_mass_kg?: number | null;
+  mass_delta_kg?: number | null;
+  base_cost?: number | null;
+  target_cost?: number | null;
+  cost_delta?: number | null;
+  base_drawing_ok?: boolean | null;
+  target_drawing_ok?: boolean | null;
+  fields_changed?: string[];
+}
+
+export interface CompareAssemblyDelta {
+  root?: string | null;
+  base_mass_kg?: number | null;
+  target_mass_kg?: number | null;
+  mass_delta_kg?: number | null;
+  base_cg_mm?: number[] | null;
+  target_cg_mm?: number[] | null;
+  gates_changed?: { gate: string; base: string; target: string }[];
+  clash_delta?: number | null;
+  path_delta?: number | null;
+  dfa_delta?: number | null;
+}
+
+export interface CompareResult {
+  base_label: string;
+  target_label: string;
+  summary: {
+    added: number;
+    removed: number;
+    changed: number;
+    unchanged: number;
+    mass_delta_kg?: number | null;
+    cost_delta?: number | null;
+  };
+  parts: ComparePartDiff[];
+  assembly?: CompareAssemblyDelta | null;
+}
+
 /** Row in the parts list. GET /drafts may return full drafts or summaries; api.ts normalises. */
 export interface DraftSummary {
   id: string;
@@ -317,8 +411,10 @@ export interface DraftSummary {
   /** distinct decisions left (a question that clears 8 lines is 1); null when not reported */
   decisions?: number | null;
   questions: number | null;
-  /** the drawing's own checks that failed */
+  /** the drawing's own checks that failed (includes checker critical + major when reported) */
   drawing_checks_failed?: number | null;
+  drawing_checks_critical?: number | null;
+  drawing_checks_major?: number | null;
   updated_at: string | null;
   /** set for an upload that is still being drafted (or failed drafting) */
   pending: { state: string; error: string | null; filename?: string | null; stage?: string | null } | null;
@@ -327,7 +423,7 @@ export interface DraftSummary {
   /** the low-detail model (one mesh) shown while the full model loads */
   glb_lod?: string | null;
   project?: string | null;
-  make_buy?: "make" | "buy" | null;
+  make_buy?: "make" | "buy" | "consumable" | null;
   family?: string | null;
   /** Optional facts, filled when the list endpoint returns full drafts. */
   material?: string | null;

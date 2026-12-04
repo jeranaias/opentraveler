@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { Characteristic, CharacteristicPatch, Draft, OperationPatch } from "../types";
 import { balloonOf, charName, type Card } from "../resolve";
-import { answerPlaceholder, isShopQuestion, mergesFor, pendingMerges, reasonOk, type AnswerField } from "../flags";
+import {
+  LOAD_DIRECTIONS, MIN_WAIVER_REASON, PRINT_ORIENTATIONS, answerPlaceholder, isShopQuestion,
+  mergesFor, pendingMerges, reasonOk, waiverReasonOk, type AnswerField,
+} from "../flags";
 import { ShopFixLink } from "../components/ShopFixLink";
 import { MergePanel } from "../components/Review";
 import { KIND_LABEL } from "../setups";
@@ -67,7 +70,7 @@ function NumIn(props: { label: string; unit: string; value: string; onChange: (v
 /** Value and tolerance of an inspection line, edited in place. */
 export function CharValue(props: { c: Characteristic; busy: boolean; suggest?: number | null; onSave: (p: CharacteristicPatch) => void; keepLabel?: string; onKeep: () => void }) {
   const { c } = props;
-  const unit = c.unit === "deg" ? "°" : "mm";
+  const unit = c.unit === "deg" ? "°" : c.unit === "kg" ? "kg" : c.unit === "ea" ? "ea" : "mm";
   const start = props.suggest ?? c.nominal;
   const [nom, setNom] = useState(String(start));
   const [plus, setPlus] = useState(String(c.plus));
@@ -139,35 +142,62 @@ function DatumForm(props: { draft: Draft; busy: boolean; pickFace: DecideActions
   );
 }
 
-function DrawingCard(props: { card: Card; draft: Draft; choice: DrawingChoice; onChoice: (c: DrawingChoice) => void; busy: boolean; attach: (f: File) => void }) {
-  const { card } = props;
+function DrawingCard(props: {
+  card: Card; draft: Draft; choice: DrawingChoice; onChoice: (c: DrawingChoice, rationale?: string) => void;
+  waiverReason?: string; erpLabel: string; busy: boolean; attach: (f: File) => void;
+}) {
+  const { card, erpLabel } = props;
   const file = useRef<HTMLInputElement>(null);
+  const [confirmWithout, setConfirmWithout] = useState(false);
+  const [rationale, setRationale] = useState(props.waiverReason ?? "");
+  const rationaleValid = waiverReasonOk(rationale);
   return (
     <>
       <ul className="dc-problems">{card.problems!.map((p) => <li key={p}>{p}</li>)}</ul>
       {card.asks!.length > 0 && <ul className="dc-asks">{card.asks!.map((a) => <li key={a}>{a}</li>)}</ul>}
       {props.choice === "without" ? (
         <div className="dc-chosen">
-          <b>Release without drawing</b> Carbon gets the STEP model and the inspection plan; the drawing follows when the generator passes it.
+          <b>Release without drawing</b> {erpLabel} gets the STEP model and the inspection plan; the drawing follows when the generator passes it.
+          {props.waiverReason && <span className="faint"> Rationale: {props.waiverReason}</span>}
           <button className="btn small ghost" onClick={() => props.onChoice(null)}>Change</button>
         </div>
       ) : (
-        <div className="dc-choices">
-          <button className="btn primary" onClick={() => props.onChoice("without")}>
-            Release without drawing
-            <span className="dc-sub">sends STEP + inspection plan, drawing follows</span>
-          </button>
-          <button className="btn" disabled={props.busy} onClick={() => file.current?.click()}>
-            Attach your own drawing PDF
-            <span className="dc-sub">released in place of the generated sheet</span>
-          </button>
-          <button className={`btn${props.choice === "wait" ? " on" : ""}`} onClick={() => props.onChoice("wait")}>
-            Wait for the next generator update
-            <span className="dc-sub">Approve stays closed until then</span>
-          </button>
-          <input ref={file} type="file" accept="application/pdf,.pdf" hidden
-            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) props.attach(f); }} />
-        </div>
+        <>
+          <div className="dc-choices">
+            <button className="btn primary" disabled={props.busy} onClick={() => file.current?.click()}>
+              Attach your own drawing PDF
+              <span className="dc-sub">released in place of the generated sheet</span>
+            </button>
+            <button className={`btn${props.choice === "wait" ? " on" : ""}`} onClick={() => { setConfirmWithout(false); props.onChoice("wait"); }}>
+              Wait for the next generator update
+              <span className="dc-sub">Approve stays closed until then</span>
+            </button>
+            <button className="btn danger" onClick={() => setConfirmWithout((v) => !v)}>
+              Release without drawing…
+              <span className="dc-sub">requires written rationale (&ge;{MIN_WAIVER_REASON} chars)</span>
+            </button>
+            <input ref={file} type="file" accept="application/pdf,.pdf" hidden
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) props.attach(f); }} />
+          </div>
+          {confirmWithout && (
+            <div className="dc-waiver-box">
+              <label className="dc-waiver-label">
+                <span>Waiver rationale (minimum {MIN_WAIVER_REASON} characters, recorded in the approval audit)</span>
+                <textarea rows={2} value={rationale} onChange={(e) => setRationale(e.target.value)}
+                  placeholder="Explain why STEP + inspection plan may release without a passing drawing…"
+                  onKeyDown={(e) => e.stopPropagation()} />
+              </label>
+              <div className="dc-row">
+                <span className="faint num">{rationale.trim().length} / {MIN_WAIVER_REASON} chars</span>
+                <button type="button" className="btn small danger" disabled={!rationaleValid}
+                  onClick={() => { props.onChoice("without", rationale.trim()); setConfirmWithout(false); }}>
+                  Confirm release without drawing
+                </button>
+                <button type="button" className="btn small ghost" onClick={() => setConfirmWithout(false)}>Cancel</button>
+              </div>
+            </div>
+          )}
+        </>
       )}
       {props.choice === "wait" && <div className="dc-note">Waiting for the generator. Come back to this part after the next update, or choose another way above.</div>}
     </>
@@ -176,7 +206,8 @@ function DrawingCard(props: { card: Card; draft: Draft; choice: DrawingChoice; o
 
 function DecisionCard(props: {
   card: Card; draft: Draft; actions: DecideActions; locked: boolean; focused: boolean;
-  drawingChoice: DrawingChoice; onDrawingChoice: (c: DrawingChoice) => void;
+  drawingChoice: DrawingChoice; drawingWaiverReason?: string; onDrawingChoice: (c: DrawingChoice, rationale?: string) => void;
+  erpLabel: string;
 }) {
   const { card, draft, actions, locked } = props;
   const [busy, setBusy] = useState(false);
@@ -232,9 +263,18 @@ function DecisionCard(props: {
   let controls: React.ReactNode = null;
   switch (card.kind) {
     case "question": {
-      const qty = card.field === "quantity";
-      const ok = answer.trim() !== "" && (!qty || /^[1-9]\d*$/.test(answer.trim()));
-      const save = () => ok && go(() => actions.answer(card.field ?? "material", qty ? Number(answer.trim()) : answer.trim()));
+      const f = (card.field ?? "material") as AnswerField;
+      const qty = f === "quantity";
+      const isLoad = f === "design_load_n";
+      const isInfill = f === "infill_pct";
+      const numVal = Number(answer.trim());
+      const ok = answer.trim() !== "" && (
+        qty ? /^[1-9]\d*$/.test(answer.trim())
+          : isLoad ? (Number.isFinite(numVal) && numVal > 0)
+            : isInfill ? (Number.isFinite(numVal) && numVal >= 0 && numVal <= 100)
+              : true
+      );
+      const save = () => ok && go(() => actions.answer(f, qty || isLoad || isInfill ? Number(answer.trim()) : answer.trim()));
       if (isShopQuestion(card.detail[0] ?? card.title)) {
         // a work center to add: the Shop page answers it, a text box cannot
         controls = <div className="dc-row">{shop ?? <span className="faint">Add the work center on the Shop page, then re-draft.</span>}</div>;
@@ -242,12 +282,28 @@ function DecisionCard(props: {
       }
       controls = (
         <div className="dc-row">
-          <label className="dc-num">
-            <input value={answer} autoComplete="off" inputMode={qty ? "numeric" : undefined} style={{ width: qty ? 90 : 220 }}
-              placeholder={qty ? "e.g. 25" : answerPlaceholder(card.detail[0] ?? card.title, (card.field ?? "material") as AnswerField, draft.routing.family)} aria-label={card.title} onChange={(e) => setAnswer(e.target.value)}
-              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); void save(); } }} />
-            {qty && <span className="dc-unit">pcs</span>}
-          </label>
+          {f === "orientation" ? (
+            <select className="select" value={answer} aria-label={card.title} onChange={(e) => setAnswer(e.target.value)}>
+              <option value="">Select build orientation…</option>
+              {PRINT_ORIENTATIONS.map((ax) => <option key={ax} value={ax}>{ax.toUpperCase()} up</option>)}
+            </select>
+          ) : f === "load_direction" ? (
+            <select className="select" value={answer} aria-label={card.title} onChange={(e) => setAnswer(e.target.value)}>
+              <option value="">Select load direction…</option>
+              {LOAD_DIRECTIONS.map((ax) => <option key={ax} value={ax}>{ax.toUpperCase()}</option>)}
+            </select>
+          ) : (
+            <label className="dc-num">
+              <input value={answer} autoComplete="off" inputMode={qty ? "numeric" : isLoad || isInfill ? "decimal" : undefined}
+                style={{ width: qty || isLoad || isInfill ? 100 : 220 }}
+                placeholder={qty ? "e.g. 25" : answerPlaceholder(card.detail[0] ?? card.title, f, draft.routing.family)}
+                aria-label={card.title} onChange={(e) => setAnswer(e.target.value)}
+                onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); void save(); } }} />
+              {qty && <span className="dc-unit">pcs</span>}
+              {isLoad && <span className="dc-unit">N</span>}
+              {isInfill && <span className="dc-unit">%</span>}
+            </label>
+          )}
           <button className="btn primary small" disabled={!ok || busy || locked} onClick={() => void save()}>{busy ? "Re-drafting…" : "Save and re-draft"}</button>
         </div>
       );
@@ -356,7 +412,8 @@ function DecisionCard(props: {
       controls = <div className="dc-row"><button className="btn small" onClick={() => actions.showLine("routing")}>Show routing</button></div>;
       break;
     case "drawing":
-      controls = <DrawingCard card={card} draft={draft} choice={props.drawingChoice} onChoice={props.onDrawingChoice} busy={busy}
+      controls = <DrawingCard card={card} draft={draft} choice={props.drawingChoice} waiverReason={props.drawingWaiverReason}
+        onChoice={props.onDrawingChoice} erpLabel={props.erpLabel} busy={busy}
         attach={(f) => void go(() => actions.attachDrawing(f))} />;
       break;
   }
@@ -378,11 +435,12 @@ function DecisionCard(props: {
 /** The part's "To decide" list: one card per open decision, each resolvable in place. */
 export function DecideTab(props: {
   draft: Draft; cards: Card[]; actions: DecideActions; locked: boolean;
-  drawingChoice: DrawingChoice; onDrawingChoice: (c: DrawingChoice) => void;
+  drawingChoice: DrawingChoice; drawingWaiverReason?: string; onDrawingChoice: (c: DrawingChoice, rationale?: string) => void;
   focusKey: string | null; canApprove: boolean; approveBlock: string | null; onApprove: () => void;
-  attachedUrl: string | null;
+  attachedUrl: string | null; erpLabel?: string;
 }) {
   const { draft, cards } = props;
+  const erpLabel = props.erpLabel || "ERP";
   const open = cards.filter((c) => !(c.kind === "drawing" && props.drawingChoice === "without"));
   const own = draft.part.drawing_pdf;
   const merges = pendingMerges(draft).length;
@@ -401,7 +459,8 @@ export function DecideTab(props: {
       )}
       {cards.map((c) => (
         <DecisionCard key={c.key} card={c} draft={draft} actions={props.actions} locked={props.locked}
-          focused={props.focusKey === c.key} drawingChoice={props.drawingChoice} onDrawingChoice={props.onDrawingChoice} />
+          focused={props.focusKey === c.key} drawingChoice={props.drawingChoice} drawingWaiverReason={props.drawingWaiverReason}
+          onDrawingChoice={props.onDrawingChoice} erpLabel={erpLabel} />
       ))}
       {(status === "drafted" || status === "in_review") && (
         <div className={`dc-final${open.length ? "" : " ready"}`}>

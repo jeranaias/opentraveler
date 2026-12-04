@@ -19,6 +19,8 @@ export interface WorkCenter {
   physics?: Record<string, number | boolean | Record<string, number> | null> | null;
   rates_include_overhead?: boolean;
   axes?: number | null;
+  facility?: string | null;
+  cure_batch_capacity?: number | null;
   carbon_id?: string | null;
 }
 
@@ -33,6 +35,9 @@ export interface Material {
   aliases: string[];
   cutting_class?: string | null;
   forms: StockForm[];
+  stock_price_per_kg?: number | null;
+  stock_price_per_m2?: number | null;
+  is_cored?: boolean;
   carbon_item?: string | null;
 }
 
@@ -76,6 +81,12 @@ export interface DraftingProfile {
 
 export interface ShopConfig {
   name: string;
+  /** ISO-4217 shop currency code (e.g. "AUD", "USD", "EUR") */
+  currency?: string | null;
+  /** display name for the connected ERP / release target (e.g. "ERP") */
+  erp_label?: string | null;
+  /** max hole diameter (mm) eligible for potted inserts/bushes */
+  insert_hole_max_mm?: number;
   /** shop-declared work-center kinds and process families (see mfgr.families) */
   work_center_kinds?: unknown[];
   process_families?: unknown[];

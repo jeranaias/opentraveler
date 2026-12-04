@@ -5,6 +5,7 @@
 // every limit recorded. State lives in sessionStorage ("Reset sample data" clears it).
 
 import { ApiError, getUser } from "../api";
+import { MIN_WAIVER_REASON, waiverReasonOk } from "../flags";
 import { guardApproverName } from "../names";
 import type { AsmApi, OutputName } from "../asm/api";
 import { approveBlock, limitLabel } from "../asm/logic";
@@ -122,6 +123,19 @@ export const asmMock: AsmApi = {
     audit("edit_op", String(seq), old, changes, reason);
     return done(v);
   },
+  async updateOpPath(id, seq, line, waypoints, reason) {
+    const v = find(id);
+    const op = v.operations.find((o) => o.seq === seq);
+    if (!op) throw new ApiError(404, `no op ${seq}`);
+    edited(v);
+    op.paths = { ...(op.paths ?? {}), [line]: waypoints };
+    op.source = "edited";
+    if (st.scene.steps?.[String(seq)]) {
+      st.scene.steps[String(seq)].paths = { ...st.scene.steps[String(seq)].paths, [line]: waypoints };
+    }
+    audit("update_op_path", `${seq}:${line}`, null, { waypoints }, reason ?? "Updated insertion path waypoints");
+    return done(v);
+  },
   async reorder(id, order, reason) {
     const v = find(id);
     needReason(reason, "reordering ops");
@@ -206,12 +220,15 @@ export const asmMock: AsmApi = {
   },
   async waiveGate(id, gate, reason, opts) {
     guardApproverName();
-    needReason(reason, "a gate waiver");
+    if (!waiverReasonOk(reason)) throw new ApiError(422, `a gate waiver needs a rationale of at least ${MIN_WAIVER_REASON} characters`);
     const v = find(id);
     edited(v);
     const list = v.waivers ?? (v.waivers = []);
     const wid = `W${String(list.length + 1).padStart(3, "0")}`;
-    const w = { id: wid, gate, ref: opts?.ref ?? null, op: opts?.op ?? null, reason, by: getUser(), at: now() };
+    const opSeq = opts?.op_seq ?? opts?.op ?? null;
+    const partRef = (opts?.part_ref ?? opts?.ref ?? "") || null;
+    const role = opts?.role ?? "approver";
+    const w = { id: wid, gate, ref: partRef, op: opSeq, op_seq: opSeq, part_ref: partRef, role, reason: reason.trim(), by: getUser(), at: now() };
     list.push(w);
     for (const c of v.checks) {
       if (c.id === gate) {
@@ -219,7 +236,7 @@ export const asmMock: AsmApi = {
         if (!c.ok) c.waived = true;
       }
     }
-    audit("waive_gate", gate, null, w, reason);
+    audit("waive_gate", gate, null, w, reason.trim());
     return done(v);
   },
   async revokeWaiver(id, waiverId, reason) {

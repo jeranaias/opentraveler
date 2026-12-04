@@ -5,7 +5,7 @@ import type { Characteristic, Draft, Operation } from "./types";
 import { draftNotes } from "./decide";
 import { drawingGate, drawingNotReady, isGeneralConfirmation, missingOperations, openDecisions } from "./decide";
 import { flagFixes, questionFix, type ShopFix } from "./shopTypes";
-import { isShopQuestion, mergesFor, openConfirmations } from "./flags";
+import { isPrintSpecField, isShopQuestion, mergesFor, openConfirmations, questionField } from "./flags";
 import { fmtTol } from "./format";
 
 export type CardKind =
@@ -191,7 +191,7 @@ function charCard(d: Draft, c: Characteristic, reasons: string[]): Card {
   const fixes = flagFixes(d, ref);
   const name = charName(c);
   const base = { key: ref, ref, subject: charSubject(d, c), detail: reasons, shop: fixes[0] ?? null, char: c };
-  const unit = c.unit === "deg" ? "°" : "mm";
+  const unit = c.unit === "deg" ? "°" : c.unit === "kg" ? "kg" : c.unit === "ea" ? "ea" : "mm";
   const g = reasons.map((r) => GAUGE.exec(r)).find(Boolean);
   const nm = reasons.map((r) => NO_MATCH.exec(r)).find(Boolean);
   if (nm) {
@@ -231,7 +231,7 @@ function charCard(d: Draft, c: Characteristic, reasons: string[]): Card {
     return { ...base, kind: "char", title: `${name}: drafted from the print note "${pn[1]}". Right feature and datum?`,
       why: `The note became ${pn[2]}.`, options: ["Matches the print"] };
   }
-  return { ...base, kind: "char", title: `${name} ${fmtTol(c.plus, c.minus)}: ${plain(reasons[0] ?? "check this line")}`,
+  return { ...base, kind: "char", title: `${name} ${fmtTol(c.plus, c.minus, c.unit)}: ${plain(reasons[0] ?? "check this line")}`,
     why: reasons.length > 1 ? `${reasons.length - 1} more note${reasons.length > 2 ? "s" : ""} under More.` : "Confirm it as drafted, or edit the value." };
 }
 
@@ -277,7 +277,7 @@ export function drawingProblems(d: Draft): { problems: string[]; asks: string[] 
   if (c.ok == null && c.pending && !out.length) out.push("Checking the sheet…");
   else if (c.ok == null && !out.length) out.push("The sheet has not been checked yet");
   const asks = reasons.filter((r) => /tap drill/i.test(r)).map((r) => {
-    const m = /(Ø|�)?([\d.]+) is the (M[\d.]+) tap drill size/.exec(r);
+    const m = /([\u00d8\u2300])?([\d.]+) is the (M[\d.]+) tap drill size/.exec(r);
     return m ? `A Ø${m[2]} hole is the ${m[3]} tap-drill size. If it is tapped, name the thread on the print data.` : plain(r);
   });
   if (!out.length && reasons.length) out.push(`${pl(reasons.length - asks.length, "drafting note")} on the sheet`);
@@ -296,14 +296,16 @@ export function decisionCards(d: Draft): Card[] {
   for (const q of dec.questions) {
     const text = q.text;
     const shopQ = isShopQuestion(text);
-    const lot = !shopQ && /lot quantity|lot size|quantity/i.test(text);
-    const mat = !shopQ && /material/i.test(text);
+    const qf = shopQ ? undefined : questionField(text);
+    const lot = qf === "quantity";
+    const mat = qf === "material" && /material/i.test(text);
+    const printQ = !shopQ && isPrintSpecField(qf);
     out.push({
-      key: `question:${q.index}`, kind: "question", ref: `question:${q.index}`, subject: shopQ ? "Shop" : "Question",
+      key: `question:${q.index}`, kind: "question", ref: `question:${q.index}`, subject: shopQ ? "Shop" : printQ ? "Print spec" : "Question",
       title: lot ? "How many parts in a typical order?" : mat ? "What material is the part made from?" : firstSentence(text),
       why: shopQ ? "The shop has no work center for this step: add one on the Shop page, then re-draft."
         : q.clears.length ? `Answering re-drafts the part and settles ${pl(q.clears.length, "line")}.` : "Answering re-drafts the part.",
-      detail: [text], shop: shopQ ? questionFix(d, text) : null, field: lot ? "quantity" : mat ? "material" : undefined,
+      detail: [text], shop: shopQ ? questionFix(d, text) : null, field: qf,
       clears: q.clears.length,
     });
   }

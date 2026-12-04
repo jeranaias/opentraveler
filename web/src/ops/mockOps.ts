@@ -6,7 +6,7 @@
 
 import type { ConnTest, ConnectionStatus, MappingCheck, People, ReleaseRecord } from "./types";
 
-const SAMPLE_NOTE = "Sample data: this page talks to no server, so there is no Carbon connection to show.";
+const SAMPLE_NOTE = "Sample data: this page talks to no server, so there is no ERP connection to show.";
 
 export const mockOps = {
   /** Always empty: sample drafts are never released. */

@@ -16,8 +16,28 @@ export interface ImportFields {
 }
 
 export type OutputName = "drawing.pdf" | `drawing-${number}.svg` | `drawing-${number}.dxf` | "instructions.html"
-  | "instructions.pdf" | "kits.html" | "kits.pdf" | "dfa.html" | "dfa.pdf" | "dfa-change-requests.json"
-  | `traveler-${string}.html` | `traveler-${string}.pdf` | "ebom.csv" | "mbom.csv";
+  | "instructions.pdf" | "kits.html" | "kits.pdf" | "kits.csv" | "dfa.html" | "dfa.pdf" | "dfa-change-requests.json"
+  | `traveler-${string}.html` | `traveler-${string}.pdf` | "traveler-preview.pdf" | "ebom.csv" | "mbom.csv";
+
+export interface WaiveGateOpts {
+  role?: string | null;
+  op_seq?: number | null;
+  part_ref?: string | null;
+  ref?: string | null;
+  op?: number | null;
+}
+
+/** Resolve an assembly document / export URL synchronously for HTTP mode (null in mock mode). */
+export function asmOutputUrl(id: string, name: OutputName): string | null {
+  if (MOCK) return null;
+  const eid = encodeURIComponent(id);
+  if (name === "traveler-preview.pdf") return `${BASE}/assemblies/${eid}/traveler/preview.pdf`;
+  if (name === "kits.csv") return `${BASE}/assemblies/${eid}/kits.csv`;
+  if (name === "kits.pdf") return `${BASE}/assemblies/${eid}/kits.pdf`;
+  if (name === "ebom.csv") return `${BASE}/assemblies/${eid}/ebom.csv`;
+  if (name === "mbom.csv") return `${BASE}/assemblies/${eid}/mbom.csv`;
+  return `${BASE}/assemblies/${eid}/outputs/${name}`;
+}
 
 export interface AsmApi {
   list(): Promise<AsmSummary[]>;
@@ -29,6 +49,7 @@ export interface AsmApi {
   importBom(f: ImportFields): Promise<AssemblyView>;
   mbom(id: string, action: string, body: Record<string, unknown>, reason: string): Promise<AssemblyView>;
   editOp(id: string, seq: number, changes: Record<string, unknown>, reason?: string): Promise<AssemblyView>;
+  updateOpPath(id: string, seq: number, line: string, waypoints: number[][], reason?: string): Promise<AssemblyView>;
   reorder(id: string, order: number[], reason: string): Promise<AssemblyView>;
   addOp(id: string, after: number | null, title: string, kind: string, reason?: string): Promise<AssemblyView>;
   deleteOp(id: string, seq: number, reason: string): Promise<AssemblyView>;
@@ -39,7 +60,7 @@ export interface AsmApi {
   confirmAllSuggestions(id: string, reason?: string): Promise<AssemblyView>;
   rejectSuggestion(id: string, sid: string, reason: string): Promise<AssemblyView>;
   answer(id: string, qid: string, value: Record<string, unknown> | null, reason?: string, acceptProposal?: boolean): Promise<AssemblyView>;
-  waiveGate(id: string, gate: string, reason: string, opts?: { ref?: string | null; op?: number | null }): Promise<AssemblyView>;
+  waiveGate(id: string, gate: string, reason: string, opts?: WaiveGateOpts): Promise<AssemblyView>;
   revokeWaiver(id: string, waiverId: string, reason: string): Promise<AssemblyView>;
   approve(id: string, reason?: string): Promise<AssemblyView>;
   release(id: string): Promise<{ job_id: string }>;
@@ -94,10 +115,27 @@ const http: AsmApi = {
     if (f.project) fd.append("project", f.project);
     if (f.declared_mass_kg) fd.append("declared_mass_kg", f.declared_mass_kg);
     fd.append("user", getUser());
-    return (await req("/assemblies", { method: "POST", body: fd })) as AssemblyView;
+    const res = await req("/assemblies", { method: "POST", body: fd }) as AssemblyView | { job_id: string; assembly_id?: string; status?: string };
+    if (res && typeof res === "object" && "job_id" in res && !("operations" in res)) {
+      const jobId = res.job_id;
+      let asmId = res.assembly_id;
+      for (let i = 0; i < 600; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        const st = await req(`/assemblies/jobs/${enc(jobId)}`) as { status?: string; state?: string; assembly_id?: string; error?: string | null };
+        const state = st.status ?? st.state ?? "";
+        if (st.assembly_id) asmId = st.assembly_id;
+        if (state === "failed" || state === "error") throw new ApiError(500, st.error || "Assembly import failed");
+        if ((state === "done" || state === "completed" || state === "ready") && asmId) return http.get(asmId);
+      }
+      throw new ApiError(504, "Assembly drafting timed out while waiting for background job");
+    }
+    return res as AssemblyView;
   },
   async mbom(id, action, body, reason) { return (await req(`/assemblies/${enc(id)}/mbom/${enc(action)}`, post({ ...body, reason }))) as AssemblyView; },
   async editOp(id, seq, changes, reason) { return (await req(`/assemblies/${enc(id)}/operations/${seq}`, post({ changes, reason }, "PATCH"))) as AssemblyView; },
+  async updateOpPath(id, seq, line, waypoints, reason) {
+    return (await req(`/assemblies/${enc(id)}/ops/${seq}/path`, post({ line, waypoints, reason: reason || "Updated insertion path waypoints" }, "PATCH"))) as AssemblyView;
+  },
   async reorder(id, order, reason) { return (await req(`/assemblies/${enc(id)}/operations/reorder`, post({ order, reason }))) as AssemblyView; },
   async addOp(id, after, title, kind, reason) { return (await req(`/assemblies/${enc(id)}/operations`, post({ after, title, kind, reason }))) as AssemblyView; },
   async deleteOp(id, seq, reason) { return (await req(`/assemblies/${enc(id)}/operations/${seq}`, post({ reason }, "DELETE"))) as AssemblyView; },
@@ -126,7 +164,20 @@ const http: AsmApi = {
   },
   async waiveGate(id, gate, reason, opts) {
     guardApproverName();
-    return (await req(`/assemblies/${enc(id)}/waivers`, post({ gate, reason, ref: opts?.ref ?? null, op: opts?.op ?? null }))) as AssemblyView;
+    const opSeq = opts?.op_seq ?? opts?.op ?? null;
+    const partRef = (opts?.part_ref ?? opts?.ref ?? "") || null;
+    const role = (opts?.role ?? "approver") || "approver";
+    try {
+      return (await req(
+        `/assemblies/${enc(id)}/gates/${enc(gate)}/waive`,
+        post({ reason, role, op_seq: opSeq, part_ref: partRef, op: opSeq, ref: partRef }),
+      )) as AssemblyView;
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
+        return (await req(`/assemblies/${enc(id)}/waivers`, post({ gate, reason, ref: partRef, op: opSeq }))) as AssemblyView;
+      }
+      throw e;
+    }
   },
   async revokeWaiver(id, waiverId, reason) {
     guardApproverName();
@@ -139,7 +190,7 @@ const http: AsmApi = {
   async signoff(id, serial, seq, status, values, ncr, actualMin) {
     return (await req(`/assemblies/${enc(id)}/serials/${enc(serial)}/ops/${seq}`, post({ status, values, ncr: ncr || null, actual_min: actualMin ?? null }))) as AssemblyView;
   },
-  outputUrl(id, name) { return `${BASE}/assemblies/${enc(id)}/outputs/${name}`; },
+  outputUrl(id, name) { return asmOutputUrl(id, name); },
   dfaChangeRequestUrl(id, findingId) { return `${BASE}/assemblies/${enc(id)}/dfa/change-requests/${enc(findingId)}`; },
   async outputText(id, name) {
     const r = await fetch(`${BASE}/assemblies/${enc(id)}/outputs/${name}`);

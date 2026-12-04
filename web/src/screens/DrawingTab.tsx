@@ -5,7 +5,7 @@ import { ConfidenceChip } from "../components/Chips";
 import { fmtTol } from "../format";
 import { reducedMotion } from "../components/theme";
 import { charName, drawingProblems } from "../resolve";
-import { drawingGate, drawingNotReady } from "../decide";
+import { drawingChecksPassed, drawingGate, drawingNotReady } from "../decide";
 import { CharValue } from "./DecideTab";
 
 /** Parse the drawing SVG, strip anything executable, and tag balloons. */
@@ -87,7 +87,7 @@ function BalloonList(props: {
               onMouseEnter={() => props.onHoverChar?.(c.id)} onClick={() => props.onSelectChar(c.id)} title={c.description}>
               <span className={`balloon-badge${c.critical ? " cc" : ""}`}>{n === 9999 ? "—" : n}</span>
               <span className="bl-d">{charName(c)}</span>
-              <span className="bl-t num">{fmtTol(c.plus, c.minus)}</span>
+              <span className="bl-t num">{fmtTol(c.plus, c.minus, c.unit)}</span>
               <span className={`bl-s ${c.confidence.ready ? "ok" : "warn"}`} title={c.confidence.ready ? "Ready" : "Flagged"} />
             </button>
             {!c.confidence.ready && (
@@ -329,7 +329,7 @@ export function DrawingTab(props: {
             <div className="drawing-sel">
               <span className="balloon-badge sel">{charToBalloon.get(sel.id) ?? "—"}</span>
               <span className="num faint">{sel.id}</span>
-              {charName(sel)} <span className="num">{fmtTol(sel.plus, sel.minus)}</span> · {sel.gauge}
+              {charName(sel)} <span className="num">{fmtTol(sel.plus, sel.minus, sel.unit)}</span> · {sel.gauge}
               <ConfidenceChip c={sel.confidence} />
             </div>
           )}
@@ -339,15 +339,22 @@ export function DrawingTab(props: {
           onPatchChar={props.onPatchChar} locked={props.locked} />
       </div>
       <div className="tabfoot">
-        <span>Sheet {d.sheet}</span>
-        <span>Views: {d.views.join(", ")}</span>
+        <span>Sheet {d.svg_path || draft.assets?.svg ? d.sheet : "—"}</span>
+        <span>Views: {d.views.length ? d.views.join(", ") : "none"}</span>
         <span>{d.dimensions.filter((x) => x.balloon != null).length} balloons</span>
         {own ? <span>Released drawing: the shop's own PDF {own.split(/[\\/]/).pop()}</span>
-          : notReady && drawingGate(draft).checker.pending && !drawingGate(draft).checks_failed.length ? (
+          : !d.svg_path && !draft.assets?.svg ? (
+            <span className="tf-warn">No drawing generated</span>
+          ) : notReady && drawingGate(draft).checker.pending && !drawingGate(draft).checks_failed.length ? (
             <span className="faint" title={drawingGate(draft).checker.note ?? "The sheet checker has not answered yet"}>Checking the sheet…</span>
-          ) : notReady ? (
+          ) : notReady || !drawingChecksPassed(draft) ? (
             <span className="tf-warn" title={drawingProblems(draft).problems.join("; ")}>
-              Not ready (generator issue){props.onDecide && <> · <button className="linkbtn" onClick={props.onDecide}>choose how to release</button></>}
+              {((drawingGate(draft).checker.critical ?? 0) + (drawingGate(draft).checker.major ?? 0)) > 0
+                ? `Drawing checking (${drawingGate(draft).checker.critical ?? 0} critical, ${drawingGate(draft).checker.major ?? 0} major)`
+                : drawingGate(draft).checker.ok == null
+                  ? "Drawing checking (not yet run)"
+                  : "Drawing checking (needs review)"}
+              {props.onDecide && <> · <button className="linkbtn" onClick={props.onDecide}>choose how to release</button></>}
             </span>
           ) : <span>All drawing checks passed</span>}
         <span style={{ marginLeft: "auto" }}>

@@ -88,7 +88,7 @@ export function WorkCentersSection(props: { ctx: SectionCtx; focus: Focus | null
     { key: "overhead", field: "physics.overhead_rate_per_hr", label: "Overhead", unit: "$/h", width: 84, right: true, kind: "num", optional: true,
       get: (r) => num(r.physics?.overhead_rate_per_hr), set: (r, v) => setPhys(r, "overhead_rate_per_hr", v == null ? null : Number(v)),
       render: (r) => r.rates_include_overhead ? <span className="faint" title="Labor and machine rates include overhead">in rates</span>
-        : num(r.physics?.overhead_rate_per_hr) == null ? <span className="warn-text" title="No overhead rate: Carbon gets 0">not set</span> : money(num(r.physics?.overhead_rate_per_hr)) },
+        : num(r.physics?.overhead_rate_per_hr) == null ? <span className="warn-text" title={`No overhead rate: ${ctx.erpLabel} gets 0`}>not set</span> : money(num(r.physics?.overhead_rate_per_hr)) },
     { key: "env", field: "max_envelope_mm", label: "Envelope X × Y × Z", unit: "mm", width: 150, right: true, kind: "text",
       get: (r) => r.max_envelope_mm.map((x) => +x.toFixed(1)).join(" × "),
       set: (r, v) => { const e = parseEnvelope(String(v)); return e ? { ...r, max_envelope_mm: e } : r; } },
@@ -103,7 +103,7 @@ export function WorkCentersSection(props: { ctx: SectionCtx; focus: Focus | null
     const sheet = r.physics?.max_sheet_mm as Record<string, number> | undefined;
     return (
       <div className="sf-grid">
-        <Field label="Rates include overhead" hint="Labor and machine rates are fully burdened; no separate overhead goes to Carbon." probs={pk("overhead_rate_per_hr")}>
+        <Field label="Rates include overhead" hint={`Labor and machine rates are fully burdened; no separate overhead goes to ${ctx.erpLabel}.`} probs={pk("overhead_rate_per_hr")}>
           <input type="checkbox" checked={!!r.rates_include_overhead} onChange={(e) => set({ ...r, rates_include_overhead: e.target.checked })} />
         </Field>
         <Field label="Process name" probs={byField(s.problems, r.id, "process_name")}>
@@ -131,7 +131,7 @@ export function WorkCentersSection(props: { ctx: SectionCtx; focus: Focus | null
               }} />
           </Field>
         )}
-        <Field label="Carbon work center" hint="Overrides the mapping file for this work center." probs={byField(s.problems, r.id, "carbon_id")}>
+        <Field label={`${ctx.erpLabel} work center`} hint="Overrides the mapping file for this work center." probs={byField(s.problems, r.id, "carbon_id")}>
           <TextInput value={r.carbon_id} placeholder="from the mapping file" onChange={(v) => set({ ...r, carbon_id: v.trim() || null })} />
         </Field>
       </div>
@@ -185,9 +185,9 @@ export function MaterialsSection(props: { ctx: SectionCtx; focus: Focus | null; 
       render: (r) => r.cutting_class ? <span className="num">{r.cutting_class}</span> : <span className="faint" title="Steel-like data scaled by machinability">scaled default</span> },
     { key: "forms", label: "Stock", width: 170, kind: "readonly", get: (r) => JSON.stringify(r.forms),
       render: (r) => r.forms.length ? r.forms.map((f) => `${formLabel(f.form)}${f.sizes_mm.length ? " " + f.sizes_mm.join("/") : ""}`).join(" · ") : <span className="faint">any form</span> },
-    { key: "carbon", field: "carbon_item", label: "Carbon item", width: 128, kind: "text", get: (r) => r.carbon_item ?? "", set: (r, v) => ({ ...r, carbon_item: String(v).trim() || null }),
+    { key: "carbon", field: "carbon_item", label: `${ctx.erpLabel} item`, width: 128, kind: "text", get: (r) => r.carbon_item ?? "", set: (r, v) => ({ ...r, carbon_item: String(v).trim() || null }),
       render: (r) => r.carbon_item ? <span className="num">{r.carbon_item}</span> : <span className="faint" title="From the mapping file, if it maps this code">mapping file</span> },
-  ], [meta.cutting_classes]);
+  ], [meta.cutting_classes, ctx.erpLabel]);
 
   const detail = (r: Material, set: (r: Material) => void) => (
     <div className="sf-grid">
@@ -268,22 +268,22 @@ export function FinishesSection(props: { ctx: SectionCtx; focus: Focus | null; r
       options: () => ctx.view.meta.cost_bases.map((b) => ({ value: b, label: BASIS[b] ?? b })), render: (r) => BASIS[r.cost_basis] ?? r.cost_basis },
     { key: "unit", field: "unit_cost", label: "Cost", unit: "$", width: 64, right: true, kind: "num", optional: true, get: (r) => r.unit_cost ?? null, set: (r, v) => ({ ...r, unit_cost: v == null ? null : Number(v) }), render: (r) => money(r.unit_cost ?? null) },
     { key: "min", field: "minimum_cost", label: "Minimum", unit: "$", width: 70, right: true, kind: "num", optional: true, get: (r) => r.minimum_cost ?? null, set: (r, v) => ({ ...r, minimum_cost: v == null ? null : Number(v) }), render: (r) => money(r.minimum_cost ?? null) },
-    { key: "carbon", field: "carbon_supplier_process_id", label: "Carbon supplier process", width: 130, kind: "text", get: (r) => r.carbon_supplier_process_id ?? "",
+    { key: "carbon", field: "carbon_supplier_process_id", label: `${ctx.erpLabel} supplier process`, width: 130, kind: "text", get: (r) => r.carbon_supplier_process_id ?? "",
       set: (r, v) => ({ ...r, carbon_supplier_process_id: String(v).trim() || null }), render: (r) => r.carbon_supplier_process_id ? <span className="num">{r.carbon_supplier_process_id}</span> : <span className="faint">mapping file</span> },
-  ], [wcs, ctx.view.meta.cost_bases]);
+  ], [wcs, ctx.view.meta.cost_bases, ctx.erpLabel]);
 
   const pcols: Col<Process>[] = useMemo(() => [
     { key: "id", label: "ID", width: 130, kind: "text", get: (r) => r.id, set: (r, v) => ({ ...r, id: String(v).trim() }), render: (r) => <b className="num">{r.id || <span className="faint">new</span>}</b> },
     { key: "name", label: "Name", kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
     { key: "used", label: "Run at", kind: "readonly", get: (r) => wcs.filter((w) => w.process_id === r.id).map((w) => w.id).join(", "),
       render: (r) => { const u = wcs.filter((w) => w.process_id === r.id).map((w) => w.id); return u.length ? <span className="num">{u.join(", ")}</span> : <span className="faint">no work center</span>; } },
-    { key: "carbon", field: "carbon_id", label: "Carbon process", width: 150, kind: "text", get: (r) => r.carbon_id ?? "", set: (r, v) => ({ ...r, carbon_id: String(v).trim() || null }),
+    { key: "carbon", field: "carbon_id", label: `${ctx.erpLabel} process`, width: 150, kind: "text", get: (r) => r.carbon_id ?? "", set: (r, v) => ({ ...r, carbon_id: String(v).trim() || null }),
       render: (r) => r.carbon_id ? <span className="num">{r.carbon_id}</span> : <span className="faint">mapping file</span> },
-  ], [wcs]);
+  ], [wcs, ctx.erpLabel]);
 
   return (
     <div className="shop-sec">
-      <SectionHead title="Finishes and outside processing" sub="A finish is routed when the part's finish text names it. Outside rows carry the supplier terms the Carbon release sends.">
+      <SectionHead title="Finishes and outside processing" sub={`A finish is routed when the part's finish text names it. Outside rows carry the supplier terms the ${ctx.erpLabel} release sends.`}>
         <button className="btn small" onClick={() => f.setValue([...f.value, blankFinish()])}>Add finish</button>
       </SectionHead>
       <SaveBar dirty={f.dirty} busy={f.busy} stale={f.stale} what="finishes" onSave={f.save} onDiscard={f.discard} onReload={ctx.reload} />
@@ -335,14 +335,14 @@ export function ToolsSection(props: { ctx: SectionCtx; focus: Focus | null; refr
     { key: "dia", field: "diameter_mm", label: "Diameter", unit: "mm", width: 76, right: true, kind: "num", optional: true,
       get: (r) => r.diameter_mm ?? null, set: (r, v) => ({ ...r, diameter_mm: v == null ? null : Number(v) }),
       render: (r) => r.diameter_mm != null ? <span className="num">{r.kind === "tap" ? `M${r.diameter_mm}` : r.diameter_mm}</span> : SIZED_TOOLS.includes(r.kind) ? <span className="warn-text">needed</span> : <span className="faint">any</span> },
-    { key: "carbon", field: "carbon_item", label: "Carbon tool item", width: 150, kind: "text", get: (r) => r.carbon_item ?? "",
+    { key: "carbon", field: "carbon_item", label: `${ctx.erpLabel} tool item`, width: 150, kind: "text", get: (r) => r.carbon_item ?? "",
       set: (r, v) => ({ ...r, carbon_item: String(v).trim() || null }),
       render: (r) => r.carbon_item ? <span className="num">{r.carbon_item}</span> : <span className="faint">mapping file</span> },
-  ], [kinds]);
+  ], [kinds, ctx.erpLabel]);
 
   return (
     <div className="shop-sec">
-      <SectionHead title="Tools" sub="Cutting tools the planner can name. A release lists each operation's tools in Carbon by these rows' tool items; a tool with no item is flagged, never invented.">
+      <SectionHead title="Tools" sub={`Cutting tools the planner can name. A release lists each operation's tools in ${ctx.erpLabel} by these rows' tool items; a tool with no item is flagged, never invented.`}>
         <button className="btn small" onClick={() => t.setValue([...t.value, blankTool()])}>Add tool</button>
       </SectionHead>
       <SaveBar dirty={t.dirty} busy={t.busy} stale={t.stale} what="tools" onSave={t.save} onDiscard={t.discard} onReload={ctx.reload} />

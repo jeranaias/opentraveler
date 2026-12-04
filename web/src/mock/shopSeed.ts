@@ -36,7 +36,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "VMC-01",
@@ -67,7 +69,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": 3,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "VMC-02",
@@ -98,7 +102,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": 3,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "5AX-01",
@@ -129,7 +135,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": 5,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "LATHE-01",
@@ -160,7 +168,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": 2,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "LASER-01",
@@ -197,7 +207,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "BRAKE-01",
@@ -228,7 +240,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "WELD-01",
@@ -259,7 +273,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "DEBURR-01",
@@ -290,7 +306,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "FINISH-01",
@@ -321,7 +339,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "INSP-01",
@@ -352,7 +372,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "CMM-01",
@@ -383,7 +405,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "PACK-01",
@@ -414,7 +438,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "OSP-ANOD",
@@ -445,7 +471,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "OSP-HT",
@@ -476,7 +504,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "OSP-IH",
@@ -507,7 +537,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "OSP-GRIND",
@@ -538,7 +570,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "OSP-CHEM",
@@ -569,7 +603,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "OSP-PASS",
@@ -600,7 +636,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "OSP-ZINC",
@@ -631,7 +669,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "OSP-BOX",
@@ -662,7 +702,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "OSP-PCOAT",
@@ -693,7 +735,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "OSP-PAINT",
@@ -724,7 +768,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   },
   {
    "id": "PRESS-01",
@@ -755,7 +801,9 @@ export const SHOP_SEED: ShopConfig = {
    },
    "rates_include_overhead": false,
    "axes": null,
-   "carbon_id": null
+   "carbon_id": null,
+   "facility": "",
+   "cure_batch_capacity": null
   }
  ],
  "materials": [
@@ -780,7 +828,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "AL6061-T6",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "AL7075-T6",
@@ -803,7 +854,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "AL7075-T6",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "AL5052-H32",
@@ -826,7 +880,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "AL5052-H32",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "AL2024-T3",
@@ -849,7 +906,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "AL2024-T3",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "AL6063-T5",
@@ -873,7 +933,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "AL6063-T5",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "MIC6",
@@ -890,7 +953,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "MIC6",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "A356-T6",
@@ -910,7 +976,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "A356-T6",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "CS1018",
@@ -929,7 +998,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "CS1018",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "CS1045",
@@ -951,7 +1023,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "CS1045",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "AS4140",
@@ -972,7 +1047,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "AS4140",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "AS4140-QT",
@@ -1000,7 +1078,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "AS4140-QT",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "A36",
@@ -1020,7 +1101,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "A36",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "S355",
@@ -1044,7 +1128,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "S355",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "SS303",
@@ -1064,7 +1151,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "SS303",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "SS304",
@@ -1090,7 +1180,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "SS304",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "SS316",
@@ -1117,7 +1210,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "SS316",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "SS17-4-H900",
@@ -1135,7 +1231,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "SS17-4-H900",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "SS17-4-H1150",
@@ -1153,7 +1252,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "SS17-4-H1150",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "C360",
@@ -1175,7 +1277,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "C360",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "TI6AL4V",
@@ -1198,7 +1303,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "TI6AL4V",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "POM",
@@ -1217,7 +1325,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "POM",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "PEEK",
@@ -1233,7 +1344,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "PEEK",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   },
   {
    "code": "UHMW",
@@ -1251,7 +1365,10 @@ export const SHOP_SEED: ShopConfig = {
    ],
    "cutting_class": "UHMW",
    "forms": [],
-   "carbon_item": null
+   "carbon_item": null,
+   "stock_price_per_kg": null,
+   "stock_price_per_m2": null,
+   "is_cored": false
   }
  ],
  "rules": [
@@ -1807,7 +1924,10 @@ export const SHOP_SEED: ShopConfig = {
  "receiving_mass_tol_pct": 5.0,
  "title_block": null,
  "printing": null,
- "assembly_gates": []
+ "assembly_gates": [],
+ "insert_hole_max_mm": 40.0,
+ "currency": "USD",
+ "erp_label": "ERP"
 };
 
 export const SHOP_META: ShopMeta = {
@@ -1849,6 +1969,10 @@ export const SHOP_META: ShopMeta = {
    "name": "Routed panel (cut from a qualified sheet)"
   },
   {
+   "id": "cored_control_surface",
+   "name": "Cored control surface (foam-cored composite skin)"
+  },
+  {
    "id": "printed",
    "name": "3D printed (FDM, SLS, MJF)"
   },
@@ -1865,7 +1989,8 @@ export const SHOP_META: ShopMeta = {
   "plate",
   "bar_round",
   "bar_rect",
-  "sheet"
+  "sheet",
+  "tube"
  ],
  "cutting_classes": [
   {

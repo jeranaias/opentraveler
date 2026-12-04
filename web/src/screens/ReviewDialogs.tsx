@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { AcceptItem, Draft, JobState, Me } from "../types";
 import { confirmationDecision, drawingNotReady, lineDecision, missingOperations } from "../decide";
-import { acceptableRefs, confirmedConfirmations, independenceBlock, needsConfirm, openQuestions, pendingMerges, reasonOk, recentReason, refLabel, rememberReason } from "../flags";
+import { acceptableRefs, confirmedConfirmations, independenceBlock, MIN_WAIVER_REASON, needsConfirm, openQuestions, pendingMerges, reasonOk, recentReason, refLabel, rememberReason, waiverReasonOk } from "../flags";
 import { drawingProblems } from "../resolve";
 import { ReasonField } from "../components/Review";
 import { Dialog } from "../components/Dialog";
@@ -51,11 +51,14 @@ export function ApproveDialog(props: {
   reviewer: string;
   /** what the engineer chose for a generated drawing that is not ready */
   drawingChoice?: "without" | "wait" | null;
+  drawingWaiverReason?: string;
+  erpLabel?: string;
   onClose: () => void;
   /** returns an error message to show, or null */
-  onApprove: (accept: AcceptItem[], reason: string, withoutDrawing: boolean) => Promise<string | null>;
+  onApprove: (accept: AcceptItem[], reason: string, withoutDrawing: boolean, waiverReason?: string) => Promise<string | null>;
 }) {
   const { draft } = props;
+  const erpLabel = props.erpLabel || "ERP";
   const questions = openQuestions(draft).map(([, q]) => q);
   const merges = pendingMerges(draft);
   const refs = acceptableRefs(draft);
@@ -71,11 +74,11 @@ export function ApproveDialog(props: {
   const missingOps = missingOperations(draft);
   const blocked = questions.length > 0 || merges.length > 0 || !approver || !!independent || missingOps.length > 0;
   const chosen = props.drawingChoice === "without";
-  const DRAWING_REASON = "Released without drawing: the generated sheet is not ready (generator issue); the drawing follows";
   const pre = [...confirmedConfirmations(draft).values()];
 
   const [shared, setShared] = useState(recentReason());
-  const [own, setOwn] = useState<Record<string, string>>(() => (chosen && refs.includes("drawing") ? { drawing: DRAWING_REASON } : ({} as Record<string, string>)));
+  const [waiverReason, setWaiverReason] = useState(props.drawingWaiverReason ?? "");
+  const [own, setOwn] = useState<Record<string, string>>(() => (chosen && refs.includes("drawing") && waiverReasonOk(props.drawingWaiverReason) ? { drawing: props.drawingWaiverReason!.trim() } : ({} as Record<string, string>)));
   const [ownOpen, setOwnOpen] = useState<Set<string>>(new Set());
   const [checked, setChecked] = useState<Set<string>>(() => new Set(chosen && refs.includes("drawing") ? ["drawing"] : []));
   const [busy, setBusy] = useState(false);
@@ -83,9 +86,10 @@ export function ApproveDialog(props: {
   const [withoutDrawing, setWithoutDrawing] = useState(chosen);
 
   const sharedOk = reasonOk(shared);
+  const waiverOk = !unmet || (withoutDrawing && waiverReasonOk(waiverReason));
   const missingEach = [...confirms, ...each].filter((r) => !checked.has(r) || !reasonOk(own[r]));
   const missingBulk = bulk.filter((r) => !reasonOk(own[r]) && !sharedOk);
-  const ready = !blocked && missingEach.length === 0 && missingBulk.length === 0 && (!unmet || withoutDrawing);
+  const ready = !blocked && missingEach.length === 0 && missingBulk.length === 0 && waiverOk;
   const n = refs.length - confirms.length;
   const c = confirms.length;
 
@@ -98,7 +102,7 @@ export function ApproveDialog(props: {
       return each.includes(ref) || confirms.includes(ref) ? { ref, reason: r, confirm: true } : r ? { ref, reason: r } : { ref };
     });
     if (sharedOk) rememberReason(shared);
-    try { setErr(await props.onApprove(items, sharedOk ? shared.trim() : "", unmet && withoutDrawing)); } finally { setBusy(false); }
+    try { setErr(await props.onApprove(items, sharedOk ? shared.trim() : "", unmet && withoutDrawing, unmet && withoutDrawing ? waiverReason.trim() : undefined)); } finally { setBusy(false); }
   };
 
   const toggle = (set: Set<string>, ref: string) => { const s = new Set(set); if (s.has(ref)) s.delete(ref); else s.add(ref); return s; };
@@ -112,7 +116,7 @@ export function ApproveDialog(props: {
         {!blocked && !ready && (n + c > 0 || unmet) && (
           <span className="faint foot-note">
             {[missingEach.length ? `${missingEach.length} to confirm` : "", missingBulk.length ? `${missingBulk.length} need a reason` : "",
-              unmet && !withoutDrawing ? "drawing: choose release without drawing" : ""].filter(Boolean).join(" · ")}
+              unmet && !withoutDrawing ? "drawing: attach PDF or waive with rationale" : unmet && !waiverReasonOk(waiverReason) ? `drawing waiver needs ${MIN_WAIVER_REASON}+ chars` : ""].filter(Boolean).join(" · ")}
           </span>
         )}
         <button className="btn" onClick={props.onClose}>Cancel</button>
@@ -153,19 +157,35 @@ export function ApproveDialog(props: {
       {unmet && (
         <section className="acc no-drawing">
           <div className="acc-h">Drawing not ready (generator issue) <span className="faint">{drawingProblems(draft).problems.join("; ")}</span></div>
-          <label className="acc-row each">
-            <span className="acc-l">
+          <div className="acc-row each">
+            <label className="acc-l">
               <input type="checkbox" checked={withoutDrawing} onChange={(e) => setWithoutDrawing(e.target.checked)} />
-              <span><b>Release without drawing</b>
-                <span className="acc-why">Carbon gets the STEP model and the inspection plan, flagged "drawing: not released". The drawing follows when the generator passes it. Or attach the shop's own PDF on the To decide list.</span>
+              <span><b>Release without drawing (waiver)</b>
+                <span className="acc-why">{erpLabel} gets the STEP model and the inspection plan, flagged "drawing: not released". Or attach the shop's own PDF on the To decide list.</span>
               </span>
-            </span>
-          </label>
+            </label>
+            {withoutDrawing && (
+              <div className="dc-waiver-box">
+                <label className="dc-waiver-label">
+                  <span>Waiver rationale (minimum {MIN_WAIVER_REASON} characters, saved to approval audit)</span>
+                  <textarea rows={2} value={waiverReason} onChange={(e) => {
+                    const next = e.target.value;
+                    setWaiverReason(next);
+                    if (refs.includes("drawing") && waiverReasonOk(next)) {
+                      setOwn((o) => ({ ...o, drawing: next.trim() }));
+                      setChecked((s) => new Set(s).add("drawing"));
+                    }
+                  }} placeholder="Explain why releasing without a passing drawing is acceptable…" />
+                </label>
+                <span className="faint num">{waiverReason.trim().length} / {MIN_WAIVER_REASON} chars</span>
+              </div>
+            )}
+          </div>
         </section>
       )}
       {questions.length > 0 && (
         <div className="err-box">
-          Answer the open question{questions.length > 1 ? "s" : ""} on the Questions tab first. Questions cannot be accepted as drafted.
+          Answer the open question{questions.length > 1 ? "s" : ""} on the Part tab first. Questions cannot be accepted as drafted.
           <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{questions.map((q) => <li key={q}>{q}</li>)}</ul>
         </div>
       )}
@@ -250,8 +270,9 @@ export const RELEASE_STEPS = ["Part", "Make method", "Operations", "Inspection p
 /** VITE_CARBON_ITEM_URL, e.g. "https://carbon.example.com/x/part/{id}"; no link when unset. */
 const CARBON_ITEM_URL = (import.meta.env.VITE_CARBON_ITEM_URL as string | undefined) ?? "";
 
-export function ReleaseDialog(props: { draft: Draft; onClose: () => void; onDone: () => void }) {
+export function ReleaseDialog(props: { draft: Draft; erpLabel?: string; onClose: () => void; onDone: () => void }) {
   const { draft } = props;
+  const erpLabel = props.erpLabel || "ERP";
   const [job, setJob] = useState<JobState | null>(null);
   const [started, setStarted] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -310,19 +331,22 @@ export function ReleaseDialog(props: { draft: Draft; onClose: () => void; onDone
     "Operations": `${ops.length} operations, ${new Set(ops.map((o) => o.work_center_id)).size} work centers`,
     "Inspection plan": `${chars.length} characteristics, ${chars.filter((c) => c.critical).length} critical`,
     "Activate": "Part and make method set active",
-    "Read-back": "Carbon compared with the approved draft",
+    "Read-back": `${erpLabel} compared with the approved draft`,
   } as Record<string, string>)[label] ?? "";
   const pct = done ? 100 : known ? ((Math.max(0, cur) + 0.5) / job!.total) * 100 : job ? 10 : 0;
+  const hasDrawingFile = !!(draft.drawing.svg_path || draft.assets?.svg);
+  const balloonsCount = draft.drawing.dimensions.filter((x) => x.balloon != null).length;
+  const drawingFailed = drawingNotReady(draft);
 
   return (
     <Dialog
-      title={done ? "Released to Carbon" : failed ? "Release failed" : started ? "Releasing to Carbon" : "Release to Carbon"}
+      title={done ? `Released to ${erpLabel}` : failed ? "Release failed" : started ? `Releasing to ${erpLabel}` : `Release to ${erpLabel}`}
       onClose={props.onClose}
       wide
       footer={!started
-        ? <><button className="btn" onClick={props.onClose}>Cancel</button><button className="btn primary" onClick={start}>Release to Carbon</button></>
+        ? <><button className="btn" onClick={props.onClose}>Cancel</button><button className="btn primary" onClick={start}>Release to {erpLabel}</button></>
         : <>
-          {link && <a className="btn" href={link} target="_blank" rel="noreferrer">Open in Carbon</a>}
+          {link && <a className="btn" href={link} target="_blank" rel="noreferrer">Open in {erpLabel}</a>}
           <button className={`btn${done ? " primary" : ""}`} onClick={props.onClose}>{done || failed ? "Close" : "Hide"}</button>
         </>}
     >
@@ -330,7 +354,7 @@ export function ReleaseDialog(props: { draft: Draft; onClose: () => void; onDone
       {!started && (
         <>
           <p style={{ marginTop: 0 }} className="muted">
-            Writes the approved draft to Carbon in six steps, then reads it back and compares it with the draft.
+            Writes the approved draft to {erpLabel} in six steps, then reads it back and compares it with the draft.
             Approved by {draft.approved_by ?? "—"}.
           </p>
           <div className="rel-tiles">
@@ -341,14 +365,18 @@ export function ReleaseDialog(props: { draft: Draft; onClose: () => void; onDone
               ? <div><span className="k">Drawing</span><b>Withheld</b><span className="faint">approved without drawing: STEP and inspection plan only</span></div>
               : draft.part.drawing_pdf
                 ? <div><span className="k">Drawing</span><b>Shop PDF</b><span className="faint">{draft.part.drawing_pdf.split(/[\\/]/).pop()}</span></div>
-                : <div><span className="k">Drawing</span><b className="num">{draft.drawing.sheet}</b><span className="faint">{draft.drawing.dimensions.filter((x) => x.balloon != null).length} balloons</span></div>}
+                : !hasDrawingFile
+                  ? <div><span className="k">Drawing</span><b>None</b><span className="faint">no drawing generated</span></div>
+                  : drawingFailed
+                    ? <div><span className="k">Drawing</span><b>Not ready</b><span className="faint">drawing checks failed or pending</span></div>
+                    : <div><span className="k">Drawing</span><b className="num">{draft.drawing.sheet}</b><span className="faint">{balloonsCount > 0 ? `${balloonsCount} balloons` : "unballooned"}</span></div>}
           </div>
         </>
       )}
       {job && (
         <div className={`release${done ? " done" : ""}${failed ? " failed" : ""}`}>
           <div className="rel-head">
-            <span>{done ? "Complete" : failed ? "Stopped" : known ? `Writing: ${labels[cur]}` : job.state === "queued" ? "Queued" : "Writing to Carbon"}</span>
+            <span>{done ? "Complete" : failed ? "Stopped" : known ? `Writing: ${labels[cur]}` : job.state === "queued" ? "Queued" : `Writing to ${erpLabel}`}</span>
             {known && <span className="num faint">step {Math.min(job.step, job.total)} of {job.total}</span>}
           </div>
           <div className="bar"><div style={{ width: `${pct}%` }} /></div>
@@ -377,7 +405,7 @@ export function ReleaseDialog(props: { draft: Draft; onClose: () => void; onDone
       {done && (
         <div className="released-head">
           <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="10" className="c" /><path d="M6.5 11.3l3 3 6-6.3" className="t" /></svg>
-          Released to Carbon
+          Released to {erpLabel}
           {r && <span className="faint num" style={{ fontWeight: 400, marginLeft: "auto" }}>{r.calls} API calls</span>}
         </div>
       )}

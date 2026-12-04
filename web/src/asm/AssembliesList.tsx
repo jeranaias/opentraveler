@@ -125,7 +125,7 @@ function ImportDialog(props: { onClose: () => void; onDone: (id: string) => void
 
   return (
     <Dialog title="Import an assembly" onClose={props.onClose} wide footer={<>
-      <span className="faint">{MOCK ? "The sample has one assembly: run the server to import your own." : "Drafting takes a few seconds."}</span>
+      <span className="faint">{MOCK ? "The sample has one assembly: run the server to import your own." : "Large assemblies draft in the background."}</span>
       <span className="spacer" />
       <button className="btn" onClick={props.onClose}>Cancel</button>
       <button className="btn primary" disabled={!bom || busy} onClick={() => void go()}>{busy ? "Drafting…" : "Import and draft"}</button>

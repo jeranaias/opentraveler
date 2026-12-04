@@ -29,7 +29,8 @@ export function parseShopHash(hash: string): { page: PageSection; focus: Focus |
   return { page, focus };
 }
 
-export function ShopPage(props: { hash: string; toast: (m: string, err?: boolean) => void }) {
+export function ShopPage(props: { hash: string; erpLabel?: string; toast: (m: string, err?: boolean) => void }) {
+  const erpLabel = props.erpLabel || "ERP";
   const { page, focus } = useMemo(() => parseShopHash(props.hash), [props.hash]);
   const [view, setView] = useState<ShopView | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -79,8 +80,8 @@ export function ShopPage(props: { hash: string; toast: (m: string, err?: boolean
     void load();
   }, [toast, load]);
 
-  const ctx: SectionCtx | null = useMemo(() => (view ? { view, onSaved, toast, reload: () => { void load(); setRefresh((x) => x + 1); }, setDirty } : null),
-    [view, onSaved, toast, load, setDirty]);
+  const ctx: SectionCtx | null = useMemo(() => (view ? { view, erpLabel, onSaved, toast, reload: () => { void load(); setRefresh((x) => x + 1); }, setDirty } : null),
+    [view, erpLabel, onSaved, toast, load, setDirty]);
 
   const onImported = useCallback((r: SaveResult) => onSaved(r, "work_centers"), [onSaved]);
   const probCount = (p: PageSection) => view?.problems.filter((x) => PAGE_OF[x.section as Section] === p).length ?? 0;

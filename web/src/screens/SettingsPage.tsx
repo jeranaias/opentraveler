@@ -5,9 +5,12 @@ import { opsApi } from "../ops/opsApi";
 import type { ConnTest, ConnectionStatus, MappingCheck, People, PersonRow } from "../ops/types";
 import "../ops/ops.css";
 
-const BACKEND_LABEL: Record<string, string> = {
-  http: "Carbon API", db: "Carbon database (test instance)", mock: "Mock (in-memory, no Carbon)",
-};
+function backendLabel(backend: string, erpLabel: string): string {
+  if (backend === "http") return `${erpLabel} API`;
+  if (backend === "db") return `${erpLabel} database (test instance)`;
+  if (backend === "mock") return `Mock (in-memory, no ${erpLabel})`;
+  return backend;
+}
 
 function Row(props: { k: string; children: ReactNode }) {
   return <><dt>{props.k}</dt><dd>{props.children}</dd></>;
@@ -19,21 +22,21 @@ function SetChip(props: { on: boolean; yes?: string; no?: string }) {
     : <span className="chip neutral">{props.no ?? "Not set"}</span>;
 }
 
-function TestLine(props: { t: ConnTest | null; busy: boolean }) {
-  const { t } = props;
+function TestLine(props: { t: ConnTest | null; busy: boolean; erpLabel: string }) {
+  const { t, erpLabel } = props;
   if (props.busy) return <span className="muted">Testing…</span>;
   if (!t) return <span className="faint">Not tested since the server started.</span>;
   return (
     <span className={t.ok ? "ops-ok" : t.mock ? "warn-text" : "ops-bad"}>
-      {t.ok ? "Connected" : t.mock ? "Not a Carbon" : "Failed"}
+      {t.ok ? "Connected" : t.mock ? `Not connected (${erpLabel} mock)` : "Failed"}
       <span className="muted"> · {t.message ?? t.error}</span>
       <span className="faint num"> · {fmtTime(t.at)}</span>
     </span>
   );
 }
 
-function MappingTable(props: { m: MappingCheck }) {
-  const { m } = props;
+function MappingTable(props: { m: MappingCheck; erpLabel: string }) {
+  const { m, erpLabel } = props;
   if (!m.ok) return <div className="warn-box">{m.error}</div>;
   const wcUnmapped = m.unmapped?.work_centers.length ?? 0;
   const matUnmapped = m.unmapped?.materials.length ?? 0;
@@ -48,7 +51,7 @@ function MappingTable(props: { m: MappingCheck }) {
         {" "}<a href="#/shop">Edit the shop</a>
       </p>
       <table className="grid compact">
-        <thead><tr><th>Work center</th><th>Kind</th><th>Carbon id</th><th>In Carbon</th></tr></thead>
+        <thead><tr><th>Work center</th><th>Kind</th><th>{erpLabel} id</th><th>In {erpLabel}</th></tr></thead>
         <tbody>
           {m.work_centers.map((w) => (
             <tr key={w.id} className={w.mapped ? "" : "flagged"}>
@@ -61,7 +64,7 @@ function MappingTable(props: { m: MappingCheck }) {
         </tbody>
       </table>
       <table className="grid compact">
-        <thead><tr><th>Material</th><th>Carbon material item</th></tr></thead>
+        <thead><tr><th>Material</th><th>{erpLabel} material item</th></tr></thead>
         <tbody>
           {m.materials.map((x) => (
             <tr key={x.code} className={x.mapped ? "" : "flagged"}>
@@ -72,7 +75,7 @@ function MappingTable(props: { m: MappingCheck }) {
         </tbody>
       </table>
       <table className="grid compact">
-        <thead><tr><th>Tool</th><th>Kind</th><th>Carbon tool item</th><th>In Carbon</th></tr></thead>
+        <thead><tr><th>Tool</th><th>Kind</th><th>{erpLabel} tool item</th><th>In {erpLabel}</th></tr></thead>
         <tbody>
           {tools.length === 0 && (
             <tr><td colSpan={4} className="muted">No tools in the shop. Releases list each operation's tools as unmapped. <a href="#/shop/tools">Add tools</a></td></tr>
@@ -91,7 +94,8 @@ function MappingTable(props: { m: MappingCheck }) {
   );
 }
 
-function Connections() {
+function Connections(props: { erpLabel: string }) {
+  const { erpLabel } = props;
   const [s, setS] = useState<ConnectionStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [test, setTest] = useState<ConnTest | null>(null);
@@ -124,30 +128,30 @@ function Connections() {
     <>
       <section className="card ops-card">
         <header>
-          <h2>Carbon ERP</h2>
+          <h2>{erpLabel} connection</h2>
           <span className="spacer" />
-          <TestLine t={test} busy={busy === "test"} />
+          <TestLine t={test} busy={busy === "test"} erpLabel={erpLabel} />
         </header>
         <dl className="kv">
-          <Row k="Backend">{BACKEND_LABEL[c.backend] ?? c.backend} <span className="faint num">CARBON_BACKEND={c.backend}</span></Row>
+          <Row k="Backend">{backendLabel(c.backend, erpLabel)} <span className="faint num">CARBON_BACKEND={c.backend}</span></Row>
           {c.backend !== "mock" && <Row k="Instance">{c.instance ? <span className="num">{c.instance}</span> : <span className="warn-text">not set</span>}<span className="faint"> (credentials removed)</span></Row>}
           {c.backend === "http" && <Row k="API key"><SetChip on={c.api_key_set} /> <span className="faint">never shown</span></Row>}
           {c.backend === "db" && <Row k="Database URL"><SetChip on={c.db_url_set} /> <span className="faint">never shown</span></Row>}
-          <Row k="Links to Carbon">{c.app_url ? <span className="num">{c.app_url}</span> : <span className="faint">off (set CARBON_APP_URL for links from the Releases page)</span>}</Row>
+          <Row k={`Links to ${erpLabel}`}>{c.app_url ? <span className="num">{c.app_url}</span> : <span className="faint">off (set CARBON_APP_URL for links from the Releases page)</span>}</Row>
           <Row k="Mapping file">{c.mapping.file_set ? <span className="num">{c.mapping.file}</span> : <span className="faint">not set (MFGR_CARBON_MAPPING)</span>}</Row>
         </dl>
         {c.is_mock && (
           <div className="warn-box">
-            {MOCK ? "Sample data: no server, so no Carbon connection." : "Releases go to an in-memory mock, not a Carbon. Set CARBON_BACKEND=http, CARBON_API_URL and CARBON_API_KEY in the server's environment and restart it."}
+            {MOCK ? `Sample data: no server, so no ${erpLabel} connection.` : `Releases go to an in-memory mock, not a live ${erpLabel}. Set CARBON_BACKEND=http, CARBON_API_URL and CARBON_API_KEY in the server's environment and restart it.`}
           </div>
         )}
         <div className="ops-actions">
-          <button className="btn" disabled={!!busy} onClick={() => void run("test")} title="A read-only call: lists Carbon's work centers. Nothing is written.">Test connection</button>
-          <button className="btn" disabled={!!busy} onClick={() => void run("map")} title="Shop work centers, materials and tools with the Carbon record each maps to">{busy === "map" ? "Checking…" : "Check mapping"}</button>
+          <button className="btn" disabled={!!busy} onClick={() => void run("test")} title={`A read-only call: lists ${erpLabel} work centers. Nothing is written.`}>Test connection</button>
+          <button className="btn" disabled={!!busy} onClick={() => void run("map")} title={`Shop work centers, materials and tools with the ${erpLabel} record each maps to`}>{busy === "map" ? "Checking…" : "Check mapping"}</button>
           <span className="spacer" />
           <span className="faint ops-env">Set on the server ({c.env.join(", ")}); the browser cannot change them.</span>
         </div>
-        {map && <MappingTable m={map} />}
+        {map && <MappingTable m={map} erpLabel={erpLabel} />}
       </section>
       <section className="card ops-card disabled" aria-disabled="true">
         <header><h2>Onshape</h2><span className="spacer" /><span className="chip neutral">Planned</span></header>
@@ -215,7 +219,8 @@ function PeoplePanel() {
   );
 }
 
-export function SettingsPage(props: { tab: "connections" | "people" }) {
+export function SettingsPage(props: { tab: "connections" | "people"; erpLabel?: string }) {
+  const erpLabel = props.erpLabel || "ERP";
   const go = useCallback((t: string) => { location.hash = t === "people" ? "#/settings/people" : "#/settings"; }, []);
   return (
     <div className="page ops settings">
@@ -231,7 +236,7 @@ export function SettingsPage(props: { tab: "connections" | "people" }) {
           <button role="tab" aria-selected={props.tab === "people"} className={props.tab === "people" ? "on" : ""} onClick={() => go("people")}>People</button>
         </div>
       </div>
-      {props.tab === "connections" ? <Connections /> : <PeoplePanel />}
+      {props.tab === "connections" ? <Connections erpLabel={erpLabel} /> : <PeoplePanel />}
     </div>
   );
 }

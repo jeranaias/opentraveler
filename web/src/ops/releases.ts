@@ -37,8 +37,8 @@ export function shortHash(h: string | null): string {
   return h ? `${h.slice(0, 10)}…` : "—";
 }
 
-export function targetLabel(t: ReleaseRecord["target"]): string {
-  const kind = t.backend === "http" ? "Carbon API" : t.backend === "db" ? "Carbon DB (test)" : t.backend === "mock" ? "Mock" : t.backend ?? "—";
+export function targetLabel(t: ReleaseRecord["target"], erpLabel: string = "ERP"): string {
+  const kind = t.backend === "http" ? `${erpLabel} API` : t.backend === "db" ? `${erpLabel} DB (test)` : t.backend === "mock" ? "Mock" : t.backend ?? "—";
   return t.instance ? `${kind} · ${t.instance}` : kind;
 }
 

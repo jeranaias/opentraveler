@@ -100,6 +100,7 @@ const SCREENS: Record<string, (p: Page, t: Theme) => Promise<void>> = {
     await p.waitForTimeout(800);
   }])),
   decisions: (p, t) => open(p, t, "#/decisions", ".page"),
+  compare: (p, t) => open(p, t, "#/compare", ".page"),
   releases: (p, t) => open(p, t, "#/releases", ".page"),
   "settings: connections": (p, t) => open(p, t, "#/settings", ".page"),
   "settings: people": (p, t) => open(p, t, "#/settings/people", ".page"),

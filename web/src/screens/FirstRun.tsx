@@ -22,7 +22,8 @@ function Step(props: { n: number; state: StepState; title: string; children: Rea
 }
 
 /** Shown on Parts instead of an empty grid when the store has no drafts (never with sample data). */
-export function FirstRun(props: { onUpload: () => void }) {
+export function FirstRun(props: { onUpload: () => void; erpLabel?: string }) {
+  const erpLabel = props.erpLabel || "ERP";
   const [s, setS] = useState<ConnectionStatus | null>(null);
   const [test, setTest] = useState<ConnTest | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,9 +62,9 @@ export function FirstRun(props: { onUpload: () => void }) {
               ? <>The shop config could not be read ({s.shop.error}). <a href="#/shop">Shop</a></>
               : <>Drafts are routed on the built-in demo shop until you enter your work centers, rates and materials. <a href="#/shop">Configure the shop</a></>}
         </Step>
-        <Step n={2} state={carbon} title="Connect Carbon">
+        <Step n={2} state={carbon} title={`Connect ${erpLabel}`}>
           {!s ? "Reading the connection…"
-            : s.carbon.is_mock ? <>The server releases to an in-memory mock. Set the Carbon backend in the server's environment. <a href="#/settings">Settings</a></>
+            : s.carbon.is_mock ? <>The server releases to an in-memory mock. Set the {erpLabel} backend in the server's environment. <a href="#/settings">Settings</a></>
               : test?.ok ? <>{test.message}. <a href="#/settings">Settings</a></>
                 : <>
                   {test ? <span className="ops-bad">Last test failed: {test.error ?? test.message}. </span> : "Not tested since the server started. "}
