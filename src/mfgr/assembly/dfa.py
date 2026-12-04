@@ -78,7 +78,7 @@ class DfaFinding(BaseModel):
     id: str
     category: DfaCategory
     severity: Literal["critical", "major", "minor"] = "major"
-    gate: str  # ASM-08 .. ASM-12 or ACCESS
+    gate: str  # ASM-08 .. ASM-13 or ACCESS
     op: int
     line: str | None = None
     part_number: str | None = None

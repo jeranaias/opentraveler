@@ -17,9 +17,12 @@ assembly's process pack in ShopConfig.assembly_gates).
   interference tolerance (mfgr.assembly.collide);
 * ASM-10 every part can move in along its insertion path without passing through a solid;
 * ASM-11 every part added names how the builder locates it (slot, notch, pin, mark, jig stop...);
-* ASM-12 each op's method statement covers how the parts are held, and a bond op's adhesive and cure.
+* ASM-12 each op's method statement covers how the parts are held, and a bond op's adhesive and cure;
+* ASM-13 every part is physically buildable: strict current-state swept paths (including target mates
+  outside seating engagement), non-trapped staging, and unobstructed axial threading for enclosing
+  rings/collars/enclosures (mfgr.assembly.feasibility).
 
-ASM-08..12 are blocking for release by default, whether the plan was written by a person, by the
+ASM-08..13 are blocking for release by default, whether the plan was written by a person, by the
 built-in proposer or by an AI agent.
 """
 
@@ -40,6 +43,7 @@ GATE_QUESTION_CODES: dict[str, str] = {
     "unsupported": "ASM-08",
     "unrested": "ASM-08",
     "path_blocked": "ASM-10",
+    "feasibility_blocked": "ASM-13",
 }
 
 
@@ -307,6 +311,18 @@ def check_paths(d: AssemblyDraft) -> CheckResult:
                        findings=all_f, refs=all_refs)
 
 
+def check_feasibility(d: AssemblyDraft) -> CheckResult:
+    name = "Every part is physically buildable (swept paths and topological threading)"
+    rep = d.feasibility
+    if rep is None:
+        return CheckResult(id="ASM-13", name=name, ok=True, severity="info",
+                           findings=["no meshes: assembly feasibility not checked"])
+    f = [x.detail for x in rep.findings]
+    refs = [f"op:{x.op}:{x.a}" for x in rep.findings]
+    return CheckResult(id="ASM-13", name=name, ok=not f, severity="major" if f else "info",
+                       findings=f, refs=refs)
+
+
 def check_locating(d: AssemblyDraft) -> CheckResult:
     from .model import LOCATE_METHODS
 
@@ -383,7 +399,7 @@ def gate_policy(d: AssemblyDraft, shop: ShopConfig | None) -> AssemblyGatePolicy
 
 
 def gate_mode(gate_id: str, d: AssemblyDraft, shop: ShopConfig | None) -> Literal["block", "warn"]:
-    """Effective mode for a gate: ``block`` by default; a shop config may set ASM-08..12 to
+    """Effective mode for a gate: ``block`` by default; a shop config may set ASM-08..13 to
     ``warn`` per process pack (exact pack beats ``default``)."""
     if gate_id not in RIGOR_GATES or shop is None or not shop.assembly_gates:
         return "block"
@@ -471,7 +487,8 @@ def run_checks(d: AssemblyDraft, shop: ShopConfig | None) -> list[CheckResult]:
 
     results = [check_consumed_once(d), check_quantities(d), check_subassembly_order(d), check_fixtures(d),
                check_mass_cg(d), check_inspection(d), check_work_centres(d, shop), check_support(d),
-               check_interference(d), check_paths(d), check_locating(d), check_method(d)]
+               check_interference(d), check_paths(d), check_locating(d), check_method(d),
+               check_feasibility(d)]
     return _apply_policy_and_waivers(results, d, shop)
 
 

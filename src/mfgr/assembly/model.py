@@ -334,6 +334,8 @@ class AsmOp(BaseModel):
     assembly: str = ""
     #: fixtures installed/clamped AFTER the op's parts have seated (excluded during insertion sweep)
     fixtures_after_insert: tuple[str, ...] = ()
+    #: line ids formed/wrapped/laid-up in place (exempt from rigid-body transit sweep, still checked for protruding-solid traps)
+    formed_in_place: list[str] = Field(default_factory=list)
     #: unattended cure / dwell minutes (schedule/lead time only; 0.0 attended technician labour)
     unattended_cure_min: float = 0.0
     source: Literal["sequence", "proposed", "engineer"] = "proposed"
@@ -431,6 +433,41 @@ class Collisions(BaseModel):
     decimation_errors: dict[str, float] = Field(default_factory=dict)
 
 
+FeasibilityKind = Literal[
+    "path_through_solid",
+    "threading_blocked",
+    "trapped_staging",
+    "degenerate_path",
+]
+
+
+class FeasibilityFinding(BaseModel):
+    """One physical assembly feasibility violation (ASM-13): swept path through a placed solid /
+    target mate, topological threading blocked, staging trapped inside a closed cavity, or
+    degenerate zero-move path without formed_in_place."""
+
+    kind: FeasibilityKind
+    op: int
+    a: str  # lead line / body key being placed
+    b: str = ""  # obstacle / enclosed-or-enclosing body key
+    detail: str
+    depth_mm: float = 0.0
+    fraction: float | None = None
+    at: tuple[float, float, float] | None = None
+    axis: tuple[float, float, float] | None = None
+    enclosure_deg: float | None = None
+
+
+class FeasibilityReport(BaseModel):
+    """Strict swept-path & topological threading feasibility results (ASM-13), from real meshes."""
+
+    key: str
+    tol_mm: float
+    step_mm: float
+    findings: list[FeasibilityFinding] = Field(default_factory=list)
+    unchecked: list[str] = Field(default_factory=list)
+
+
 class AccessResult(BaseModel):
     """Whether a configurable hand and tool envelope reaches a bond or fastener area along a clear line."""
 
@@ -475,11 +512,11 @@ class CheckResult(BaseModel):
 
 
 class GateWaiver(BaseModel):
-    """A named, reasoned waiver of a release gate (ASM-08..ASM-12), audited and printed on the
+    """A named, reasoned waiver of a release gate (ASM-08..ASM-13), audited and printed on the
     traveler and work instructions for the affected step."""
 
     id: str  # "W001"
-    gate: str  # "ASM-08" .. "ASM-12"
+    gate: str  # "ASM-08" .. "ASM-13"
     ref: str | None = None  # optional scope: "op:20", "op:20:L004", or None (whole gate)
     op: int | None = None  # op seq this waiver applies to (None = assembly-wide)
     op_seq: int | None = None  # explicit targeted op seq (mirrors op for targeted waivers)
@@ -560,7 +597,8 @@ class AssemblyDraft(BaseModel):
     notes: list[str] = Field(default_factory=list)
     contacts: Contacts | None = None  # derived from the meshes: see mfgr.assembly.support
     collisions: Collisions | None = None  # derived from the meshes: see mfgr.assembly.collide
-    #: interference_mm (ASM-09), path_step_mm and path_clearance_mm (ASM-10)
+    feasibility: FeasibilityReport | None = None  # derived from the meshes: see mfgr.assembly.feasibility
+    #: interference_mm (ASM-09), path_step_mm and path_clearance_mm (ASM-10), min_path_mm (ASM-13)
     tolerances: dict[str, float] = Field(default_factory=dict)
     #: known, intended overlaps: [{"a": ref, "b": ref, "reason": ...}] (each shown to the reviewer)
     allow_overlap: list[dict[str, str]] = Field(default_factory=list)
@@ -571,7 +609,7 @@ class AssemblyDraft(BaseModel):
     release_after: list[str] = Field(default_factory=list)
     #: process pack id for shop gate overrides and access defaults (e.g. flat_cut_composite, sheet_metal)
     process_pack: str | None = None
-    #: named, reasoned waivers on ASM-08..ASM-12 (audited, signed, printed on traveler & work instructions)
+    #: named, reasoned waivers on ASM-08..ASM-13 (audited, signed, printed on traveler & work instructions)
     waivers: list[GateWaiver] = Field(default_factory=list)
     #: deterministic proposer guesses awaiting human confirmation
     suggestions: list[Suggestion] = Field(default_factory=list)
@@ -602,6 +640,7 @@ _LATER_OP = {
     "move_with": {},
     "assembly": "",
     "fixtures_after_insert": [],
+    "formed_in_place": [],
     "unattended_cure_min": 0.0,
 }
 _LATER_WAIVER = {"op_seq": None, "part_ref": "", "role": ""}

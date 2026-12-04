@@ -383,11 +383,34 @@ class AssemblyService:
                 log.info("collisions cache %s unreadable (%s); recomputing", p.name, e)
         if not any(it.mesh for it in d.mbom.items.values()):
             return None
-        res = self.work("collisions", {"draft": d.model_dump_json(exclude={"contacts", "collisions"}),
+        res = self.work("collisions", {"draft": d.model_dump_json(exclude={"contacts", "collisions", "feasibility"}),
                                        "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p),
                                        "contacts_key": support_mod.contacts_key(d)},
                         f"checking interference and insertion paths in {d.root}")
         return Collisions.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
+
+    def feasibility(self, d: AssemblyDraft):
+        """Assembly feasibility and topological threading (mfgr.assembly.feasibility), cached on disk."""
+        from . import feasibility as feas_mod
+        from .model import FeasibilityReport
+
+        ck = support_mod.contacts_key(d)
+        key = feas_mod.feasibility_key(d, ck)
+        if d.feasibility is not None and d.feasibility.key == key:
+            return d.feasibility
+        p = self.dir(d.id) / f"feasibility_{key}.json"
+        if p.is_file():
+            try:
+                return FeasibilityReport.model_validate_json(p.read_text(encoding="utf-8"))
+            except ValueError as e:
+                log.info("feasibility cache %s unreadable (%s); recomputing", p.name, e)
+        if not any(it.mesh for it in d.mbom.items.values()):
+            return None
+        res = self.work("feasibility", {"draft": d.model_dump_json(exclude={"contacts", "feasibility"}),
+                                        "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p),
+                                        "contacts_key": ck},
+                        f"checking assembly feasibility and threading in {d.root}")
+        return FeasibilityReport.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
 
     def _load_meshes(self, d: AssemblyDraft) -> dict:
         from . import tasks
@@ -457,6 +480,7 @@ class AssemblyService:
         self._auto_link_drafts(d.mbom)
         d.contacts = self.contacts(d)
         d.collisions = self.collisions(d)
+        d.feasibility = self.feasibility(d)
         shop = self.shop()
         if any(it.mesh for it in d.mbom.items.values()):
             d.access_checks = propose_mod.check_access(d, self._load_meshes(d), shop)
@@ -588,6 +612,7 @@ class AssemblyService:
         elif loaded:
             d2.access_checks = propose_mod.check_access(d2, loaded, shop)
         d2.collisions = self.collisions(d2)
+        d2.feasibility = self.feasibility(d2)
         draft_mod.refresh(d2, shop, bounds, seeds)
         self._save(d2, seeds)
         self.audit(asm_id, actor, "import", None, None,
@@ -726,12 +751,14 @@ class AssemblyService:
             op.paths[target_lid] = pts
             op.source = "engineer"
             t_now = now()
-            qid = f"path_blocked:op:{seq}:{target_lid}"
+            qids = {f"path_blocked:op:{seq}:{target_lid}", f"feasibility_blocked:op:{seq}:{target_lid}"}
             dec = Decision(value={"path": pts}, by=who, at=t_now, reason=reason)
-            if any(q.id == qid for q in d.questions):
-                d.decisions[qid] = dec
-                d.proposals.pop(qid, None)
-                d.questions = [draft_mod.answered_question(q, dec) if q.id == qid else q for q in d.questions]
+            for qid in qids:
+                if any(q.id == qid for q in d.questions):
+                    d.decisions[qid] = dec
+                    d.proposals.pop(qid, None)
+            if any(q.id in qids for q in d.questions):
+                d.questions = [draft_mod.answered_question(q, dec) if q.id in qids else q for q in d.questions]
             for s in d.suggestions:
                 if s.status == "suggested" and s.kind == "path" and s.op == seq and s.line == target_lid:
                     s.status, s.confirmed_by, s.confirmed_at = "confirmed", who, t_now
@@ -1047,14 +1074,14 @@ class AssemblyService:
             consumed = {c.line for o in d.operations for c in o.consumes}
             ln = next((x for x in lns if x.id not in consumed), lns[0])
             op.consumes.append(Consume(line=ln.id, qty=ln.qty))
-        elif code == "path_blocked":
+        elif code in ("path_blocked", "feasibility_blocked"):
             _, seq, lid = ref.split(":", 2)
             op = d.op(int(seq))
             if op is None or not any(c.line == lid for c in op.consumes):
                 raise AsmInvalid(f"{ref} no longer exists")
             if value.get("remove"):
                 raise AsmInvalid(
-                    "path_blocked cannot be resolved by deleting from the MBOM; "
+                    f"{code} cannot be resolved by deleting from the MBOM; "
                     "provide {\"path\": [[x, y, z], ...]} waypoints or {\"op\": seq}"
                 )
             raw_path = value.get("path") if value.get("path") is not None else value.get("waypoints")
@@ -1176,7 +1203,7 @@ class AssemblyService:
         part_ref: str = "",
         role: str = "",
     ) -> AssemblyDraft:
-        """Record a named, substantive reasoned waiver on a release gate (ASM-08..ASM-12).
+        """Record a named, substantive reasoned waiver on a release gate (ASM-08..ASM-13).
         Supports gate-level and per-op / per-ref targeted waivers (``op_seq``, ``part_ref``),
         enforces >= 20-char non-placeholder rationale, records ``by`` + ``role`` + timestamp."""
         bad = approver_problem(who)
