@@ -4,40 +4,47 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Weekly run (Monday 07:17 UTC) to catch runner, toolchain, or soak regressions early.
+    - cron: "17 7 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# a new push or PR update cancels the stale run on the same ref
+# Cancel stale PR runs on force-push/update, but never cancel main or scheduled runs mid-flight.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # GitHub-hosted runners only; never a self-hosted runner on a public repo
 jobs:
-  # the suite is split three ways by recorded run time (scripts/ci_shards.py, .test_durations) so
-  # each shard stays well inside its timeout; the drawing chain alone made one job run past 30 minutes
+  # Split the suite four ways by recorded run time (scripts/ci_shards.py, .test_durations) so
+  # each shard stays well inside its timeout as the suite grows past 1,100 tests.
   test:
-    name: test (${{ matrix.shard }}/3)
+    name: test (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - run: uv sync --frozen --python 3.12
       - name: Pick this shard's tests
         run: |
           uv run pytest --collect-only -q -p no:cacheprovider -m "not soak" | grep '::' > all-tests.txt
           # longest test first onto the least-loaded shard, from the recorded .test_durations
-          python3 scripts/ci_shards.py pick --shard ${{ matrix.shard }} --of 3 < all-tests.txt > shard.txt
+          python3 scripts/ci_shards.py pick --shard ${{ matrix.shard }} --of 4 < all-tests.txt > shard.txt
           echo "$(wc -l < all-tests.txt) tests collected, $(wc -l < shard.txt) in shard ${{ matrix.shard }}"
       - run: uv run pytest -q -p no:cacheprovider -m "not soak" --junitxml=junit-${{ matrix.shard }}.xml @shard.txt
-      # per-test times; refresh .test_durations from them with scripts/ci_shards.py update
+      # per-test times and failure report; refresh .test_durations from them with scripts/ci_shards.py update
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -47,7 +54,7 @@ jobs:
           if-no-files-found: ignore
 
   # the thousand-release fault soak (pytest -m soak) takes ~17 min alone, so it is not in the
-  # shards: it runs on pushes to main and on PRs that touch the Carbon client, the API or its tests
+  # shards: it runs on pushes to main, weekly schedules, and PRs touching Carbon/API/HTTP soak tests
   soak:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -70,19 +77,34 @@ jobs:
           fi
       - uses: actions/checkout@v7
         if: steps.need.outputs.run == 'true'
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         if: steps.need.outputs.run == 'true'
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - run: uv sync --frozen --python 3.12
         if: steps.need.outputs.run == 'true'
-      - run: uv run pytest -q -p no:cacheprovider -m soak
+      - run: uv run pytest -q -p no:cacheprovider -m soak --junitxml=junit-soak.xml
         if: steps.need.outputs.run == 'true'
+      - uses: actions/upload-artifact@v7
+        if: failure() && steps.need.outputs.run == 'true'
+        with:
+          name: soak-junit
+          path: junit-soak.xml
+          retention-days: 14
+          if-no-files-found: ignore
 
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - run: uv sync --frozen --python 3.12 --only-group dev
       - run: uv run --no-sync ruff check src tests scripts examples web/scripts
 
@@ -96,11 +118,19 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
-      - run: npm test
+      - name: Run web unit & SSR tests
+        run: node --experimental-strip-types --no-warnings --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=web-junit.xml tests/*.test.ts
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: web-test-report
+          path: web/web-junit.xml
+          retention-days: 14
+          if-no-files-found: ignore
       - run: npm run build
       - run: npm run build:mock
