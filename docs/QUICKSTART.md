@@ -151,7 +151,7 @@ curl -X POST "http://127.0.0.1:8000/api/assemblies?sync=true" \
   -F meshes=@out/cart/meshes/EX-XMB-202.glb \
   -F meshes=@out/cart/meshes/EX-DECK-203.glb
 
-# 2. Inspect gates (ASM-01..12), DFA report, and generated shop-floor outputs
+# 2. Inspect gates (ASM-01..13), DFA report, and generated shop-floor outputs
 curl http://127.0.0.1:8000/api/assemblies/<asm_id>
 curl http://127.0.0.1:8000/api/assemblies/<asm_id>/dfa
 curl -o asm_drawing.pdf http://127.0.0.1:8000/api/assemblies/<asm_id>/outputs/drawing.pdf
@@ -198,7 +198,7 @@ Every route is served at both `/` and `/api`.
 | `POST` | `/assemblies/{id}/suggestions/confirm-all`, `/{sid}/confirm`, `/{sid}/reject` | Confirm or reject proposed build decisions |
 | `PATCH` | `/assemblies/{id}/operations/{seq}`, `/operations/{seq}/path` | Edit an assembly op or custom insertion-path waypoints |
 | `GET` | `/assemblies/{id}/dfa`, `/dfa/change-requests` | Deterministic DFA report and `opentraveler.change_request/1` JSON export |
-| `POST` / `DELETE` | `/assemblies/{id}/waivers` | Record or revoke a named, reasoned gate waiver (`ASM-08..12`; generic names refused) |
+| `POST` / `DELETE` | `/assemblies/{id}/waivers` | Record or revoke a named, reasoned gate waiver (`ASM-08..13`; generic names refused) |
 | `POST` | `/assemblies/{id}/approve`, `/release` | Sign SHA-256 approval (refused while blocking gates/suggestions/questions remain open) and release |
 | `POST` | `/assemblies/{id}/serials`, `/serials/{serial}/ops/{seq}` | Start serial travelers and record sequential op sign-offs, measurements, NCRs, and `actual_min` |
 | `GET` | `/assemblies/{id}/outputs/{name}`, `/kits.pdf`, `/kits.csv`, `/ebom.csv`, `/mbom.csv`, `/traveler/preview.pdf` | Assembly drawing (`drawing.pdf`, `drawing-N.svg`, `drawing-N.dxf`), work instruction booklet (`instructions.html`/`instructions.pdf`), DFA HTML/PDF, serial travelers, kits, and BOM CSVs |

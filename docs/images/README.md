@@ -11,7 +11,7 @@ Every screenshot and animation in this folder comes from a live run of OpenTrave
 | `projects-switcher-{light,dark}.webp` | Global Project Switcher dropdown + active project strip (`#/?project=bracket-kit`) | `1440x900` | WebP | 84.6 KB / 80.5 KB |
 | `part-routing-{light,dark}.webp` | Setup-coloured 3D part + lot timeline Gantt + operation table | `1440x900` | WebP | 136.2 KB / 96.7 KB |
 | `part-drawing-{light,dark}.webp` | Generated ASME A3 2D drawing + linked inspection balloons | `1440x900` | WebP | 148.5 KB / 124.0 KB |
-| `assembly-player-{light,dark}.webp` | `EX-CART-100` Step 9 in 3D StepPlayer + roll-ups + 12/12 `ASM` gates | `1440x900` | WebP | 98.9 KB / 98.6 KB |
+| `assembly-player-{light,dark}.webp` | `EX-CART-100` Step 9 in 3D StepPlayer + roll-ups + `ASM-01..13` release gates | `1440x900` | WebP | 98.9 KB / 98.6 KB |
 | `assembly-collision-{light,dark}.webp` | `SYN-BOX-100` exact TriBVH `ASM-10` collision stop at 71% travel (`2.53 mm` overlap) | `1440x900` | WebP | 120.6 KB / 121.9 KB |
 | `assembly-travelers-{light,dark}.webp` | `EX-CART-100` serial `SN 001` hash-bound floor traveler sign-offs | `1440x900` | WebP | 105.9 KB / 103.6 KB |
 | `assembly-step-player.gif` | Animated 10-step `EX-CART-100` 3D StepPlayer walkthrough (`132` frames) | `1024x640` | GIF | 706.9 KB |

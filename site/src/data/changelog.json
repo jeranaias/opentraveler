@@ -56,7 +56,7 @@
   },
   {
     "rev": "M",
-    "description": "Assemblies with ASM-08..12 blocking physical gates, exact TriBVH collision detection, shared-path 3D StepPlayer, deterministic build proposer, DFA reports, and serial floor travelers; multi-project switcher and per-project readiness dashboards; native harness, nest, tooling, shell, and GA drawing engines; live synthetic 3-project browser demo",
+    "description": "Assemblies with ASM-08..13 blocking physical gates (including ASM-13 strict current-state swept paths and topological axial threading), exact TriBVH collision detection, shared-path 3D StepPlayer, deterministic build proposer, DFA reports, and serial floor travelers; multi-project switcher and per-project readiness dashboards; native harness, nest, tooling, shell, and GA drawing engines; live synthetic 3-project browser demo",
     "date": "2026-12-04"
   }
 ]

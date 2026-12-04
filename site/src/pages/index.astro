@@ -58,7 +58,7 @@ const carbon: any = P.carbon && P.carbon.hero?.part_number === part?.part_number
 const showcase = [
   { key: '2D drawings & native sheets', id: 'pump_hub', text: 'Third-angle SVG/PDF/DXF sheets with linked balloons plus native harnesses, nests, tooling, shells and GAs.', state: nDrawn ? `${nDrawn} of ${hero.length} hero sheets pass the checker` : 'in progress' },
   { key: 'Multi-project routing & TDP', id: 'gearbox_housing', text: 'Operations, setups, calibrated setup/run minutes, revision compare and SHA-256 project TDP ZIP packages.', state: (() => { const r = hero.find((p: any) => p.id === 'gearbox_housing')?.route; return r ? `drafted: ${r.ops} operations, ${r.setups ?? '?'} setups` : 'drafted from STEP'; })() },
-  { key: 'Inspection, travelers & assemblies', id: 'spindle_shaft', text: 'Ballooned inspection plans, AS9102 exports, ASM-01..12 collision-checked 3D assemblies and serial travelers.', state: (() => { const r = hero.find((p: any) => p.id === 'spindle_shaft')?.route; return r ? `drafted: ${r.chars} characteristics, ${r.chars_critical} critical` : 'drafted'; })() },
+  { key: 'Inspection, travelers & assemblies', id: 'spindle_shaft', text: 'Ballooned inspection plans, AS9102 exports, ASM-01..13 collision-checked 3D assemblies and serial travelers.', state: (() => { const r = hero.find((p: any) => p.id === 'spindle_shaft')?.route; return r ? `drafted: ${r.chars} characteristics, ${r.chars_critical} critical` : 'drafted'; })() },
 ].map((s) => ({ ...s, part: hero.find((p: any) => p.id === s.id) }));
 ---
 <Sheet title="OpenTraveler" description="CAD and BOM in; routings, ballooned 2D drawings, collision-checked 3D assemblies and floor travelers out; engineer review; release to Carbon ERP or TDP ZIP." sheet={1} og="index">

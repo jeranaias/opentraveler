@@ -17,7 +17,8 @@ All documentation for OpenTraveler lives here. Every guide reflects implemented 
 
 | Document | What it covers |
 |---|---|
-| [Assembly rigor](ASSEMBLY_RIGOR.md) | Blocking `ASM-01..12` release gates, exact TriBVH collision detection, shared StepPlayer insertion paths, deterministic proposer, DFA reports, and serial travelers |
+| [Assembly rigor](ASSEMBLY_RIGOR.md) | Blocking `ASM-01..13` release gates, exact TriBVH collision detection, shared StepPlayer insertion paths, deterministic proposer, DFA reports, and serial travelers |
+| [Assembly feasibility (ASM-13)](ASSEMBLY_FEASIBILITY.md) | Strict current-state swept paths (including target mates), staging-cavity reachability, topological enclosure / axial threading, and `formed_in_place` rules |
 | [Assembly sequence](assembly-sequence.md) | Multi-level EBOM/MBOM reconciliation, sub-assembly structure, and sequence modelling |
 | [Native drawing types](native-drawing-types.md) | Wire harnesses (ASME Y14.44, `HAR-01..06`), CNC nest layouts (`NST-01..05`), tooling, composite/cylindrical shells, GAs, and broken views |
 | [Drawing architecture](drawing-architecture.md) | Drawing IR, view layout, balloon-to-inspection binding, linter rules, and community work items |

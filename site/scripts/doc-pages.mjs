@@ -3,6 +3,7 @@ export const PAGES = [
   ['QUICKSTART', 'quickstart'],
   ['STATUS', 'status'],
   ['ASSEMBLY_RIGOR', 'assembly-rigor'],
+  ['ASSEMBLY_FEASIBILITY', 'assembly-feasibility'],
   ['native-drawing-types', 'native-drawing-types'],
   ['pilot-playbook', 'pilot-playbook'],
   ['shop-setup', 'shop-setup'],

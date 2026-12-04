@@ -28,6 +28,7 @@ export default defineConfig({
             { label: 'Quickstart', slug: 'docs/quickstart' },
             { label: 'Measured status', slug: 'docs/status' },
             { label: 'Assembly rigor', slug: 'docs/assembly-rigor' },
+            { label: 'Assembly feasibility (ASM-13)', slug: 'docs/assembly-feasibility' },
             { label: 'Native drawing types', slug: 'docs/native-drawing-types' },
             { label: 'Pilot playbook', slug: 'docs/pilot-playbook' },
             { label: 'Shop setup', slug: 'docs/shop-setup' },

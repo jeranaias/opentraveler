@@ -14,8 +14,8 @@
     },
     {
       "state": "today",
-      "what": "Assemblies with ASM-01..12 physical release gates, exact TriBVH surface distance and swept collision checks, shared-path 3D StepPlayer, deterministic proposer, DFA reports, work instructions, kits, and serial floor travelers",
-      "short": "Assemblies: 3D StepPlayer, exact TriBVH collision, ASM-01..12 gates & travelers",
+      "what": "Assemblies with ASM-01..13 physical release gates (including ASM-13 topological threading & strict swept feasibility), exact TriBVH surface distance and swept collision checks, shared-path 3D StepPlayer, deterministic proposer, DFA reports, work instructions, kits, and serial floor travelers",
+      "short": "Assemblies: 3D StepPlayer, exact TriBVH collision, ASM-01..13 gates & travelers",
       "when": "now",
       "link": "docs/assembly-rigor/"
     },

@@ -5,7 +5,8 @@
       "items": [
         { "label": "Pilot playbook", "path": "docs/pilot-playbook.md", "fact": "Benchmark five parts you have already made against your routings, prints and job actuals before rolling out." },
         { "label": "Shop setup", "path": "docs/shop-setup.md", "fact": "Import work centers, rates, materials and ERP job history via CSV to calibrate conformal P10-P90 time intervals." },
-        { "label": "Assembly rigor & gates", "path": "docs/ASSEMBLY_RIGOR.md", "fact": "ASM-01..12 physical release gates: gravity support, exact TriBVH clearance, swept insertion paths, locating and method statements." }
+        { "label": "Assembly rigor & gates", "path": "docs/ASSEMBLY_RIGOR.md", "fact": "ASM-01..13 physical release gates: gravity support, exact TriBVH clearance, swept insertion paths, locating, method statements, and ASM-13 topological threading feasibility." },
+        { "label": "Assembly feasibility (ASM-13)", "path": "docs/ASSEMBLY_FEASIBILITY.md", "fact": "Strict current-state swept paths (including target mates), staging-cavity reachability, 360-ray enclosure / axial threading, and formed_in_place rules." }
       ]
     },
     {

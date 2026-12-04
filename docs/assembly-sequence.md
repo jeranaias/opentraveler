@@ -1,8 +1,8 @@
 # Assembly build sequence, schema 3
 
 The `sequence` file of an assembly import (`POST /api/assemblies`). Schema 3 adds how each part
-moves in (ASM-10), how the builder locates it (ASM-11) and each op's method statement (ASM-12);
-the interference check (ASM-09) runs on every import with meshes. A plain list of steps (or a
+moves in (ASM-10 / ASM-13), how the builder locates it (ASM-11) and each op's method statement (ASM-12);
+the interference check (ASM-09) and feasibility check (ASM-13) run on every import with meshes. A plain list of steps (or a
 `{"steps": [...]}` without `schema`) still imports: the new checks are then notes, not failures.
 The synthetic example cart (`python -m mfgr.assembly.example OUT`) writes a complete schema-3 file.
 
@@ -24,7 +24,8 @@ The synthetic example cart (`python -m mfgr.assembly.example OUT`) writes a comp
   "tolerances": {
     "interference_mm": 0.2,      // ASM-09: deeper overlap than this between two solids is an interference
     "path_step_mm": 5,           // ASM-10: sweep increment along an insertion path
-    "path_clearance_mm": 0.0,    // ASM-10: extra clearance a moving part must keep (0 = touching is OK)
+    "path_clearance_mm": 0.0,    // ASM-10 / ASM-13: extra clearance a moving part must keep (0 = touching is OK)
+    "min_path_mm": 5.0,          // ASM-13: minimum rigid-body travel before flagging a degenerate path
     "collide_workers": 6,        // optional: cap on worker processes (strictly <= 6; also OT_COLLIDE_WORKERS / MFGR_COLLIDE_WORKERS)
     "decimate_error_mm": null    // optional: upper bound (mm) on conservative-envelope decimation error
   },
@@ -49,6 +50,7 @@ New:
   "parts": ["S1", "S2", "S3", "S4"],
   "fixtures": ["JIG-BOARD", "JIG-SADDLES"],
   "fixtures_after_insert": ["JIG-TOP-CLAMP"],  // optional: clamps/cauls placed AFTER seating (excluded from this op's sweep, active for seated static check & subsequent ops)
+  "formed_in_place": [],                       // optional (ASM-13): part refs (or true) formed/wrapped/laid-up in place rather than translated as rigid bodies
 
   "place": {                                   // per part added in this step (keys = refs in "parts")
     "S1": {
@@ -133,6 +135,7 @@ state (ASM-09) and in subsequent ops.
 | ASM-10 | insertion path | each added part is swept from staging to place in `path_step_mm` steps against what is installed and the active fixtures. Blocked: a question "S3 can't be lowered in: it hits R4 at 60 % of the move; insert it before R4 or slide it in from the tip". The part's own `contact` parts are checked for penetration only at the final position. |
 | ASM-11 | locating method | every added part names a `locate.method`. |
 | ASM-12 | method statement | a `bond` op needs `method.bond` (adhesive) and `method.cure` or `cure_min`; every op with added parts needs `method.hold` or a `held`/`mounts` entry, or a locate method that holds by itself (`pin`, `hole` with fasteners). Missing items are warnings. |
+| ASM-13 | physical feasibility & threading | sweeps every moving part against all placed solids and active fixtures (including `allow_overlap` pairs outside their final seating engagement zone), rejects degenerate/trapped-cavity staging, and verifies unobstructed axial threading for enclosing rings, collars, and shells ([ASSEMBLY_FEASIBILITY.md](ASSEMBLY_FEASIBILITY.md)). |
 
 ## How the checks measure
 

@@ -27,14 +27,14 @@ Manufacturing engineers, machine shops, and hardware teams turning released CAD 
 
 ### Multi-project dashboards & switcher
 
-Organize parts, drawings, assemblies, releases, and shop resource usage across multiple programmes from a global **Project Switcher** in the navigation bar. Switch, search, and sort projects by name, part count, update time, or readiness, and monitor per-project progress rings, drawing-gate meters, and `ASM-01..12` status rails in real time.
+Organize parts, drawings, assemblies, releases, and shop resource usage across multiple programmes from a global **Project Switcher** in the navigation bar. Switch, search, and sort projects by name, part count, update time, or readiness, and monitor per-project progress rings, drawing-gate meters, and `ASM-01..13` status rails in real time.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/parts-list-dark.webp">
   <img alt="OpenTraveler Parts list and All-projects readiness dashboards showing synthetic projects bracket-kit and mini-uav-demo with readiness rings, drawing and assembly check progress bars, and 3D part cards" src="docs/images/parts-list-light.webp" width="900">
 </picture>
 
-<sub>All-projects overview (`#/`): per-project readiness rings, drawing acceptance bars, `ASM-01..12` gate dots, and live 3D part thumbnails with make/buy/family filters across `bracket-kit` and `mini-uav-demo`.</sub>
+<sub>All-projects overview (`#/`): per-project readiness rings, drawing acceptance bars, `ASM-01..13` gate dots, and live 3D part thumbnails with make/buy/family filters across `bracket-kit` and `mini-uav-demo`.</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/projects-switcher-dark.webp">
@@ -69,20 +69,20 @@ Every part drafts a third-angle orthographic, section, and isometric SVG/PDF/DXF
 
 Assemblies combine EBOM/MBOM reconciliation, roll-ups (attended touch labour separated from unattended cure, cost, critical-path lead time, mass, and CG), a collision-checked 3D **StepPlayer** sharing canonical insertion paths with the backend solver, a geometry-only deterministic build proposer, and a Design-for-Assembly (DFA) report with `opentraveler.change_request/1` JSON export ([docs/ASSEMBLY_RIGOR.md](docs/ASSEMBLY_RIGOR.md)).
 
-<img alt="Animated walkthrough of the EX-CART-100 synthetic assembly stepping through all ten build operations in the 3D StepPlayer with shared insertion paths and all twelve ASM-01 through ASM-12 checks passing" src="docs/images/assembly-step-player.gif" width="900">
+<img alt="Animated walkthrough of the EX-CART-100 synthetic assembly stepping through all ten build operations in the 3D StepPlayer with shared insertion paths and passing ASM-01 through ASM-13 checks" src="docs/images/assembly-step-player.gif" width="900">
 
 <sub>3D StepPlayer walking through all 10 build operations of the synthetic `EX-CART-100` cart (frame rails on jig -> bonded deck -> oven cure -> axles & wheels -> control box -> final mount & weigh check).</sub>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/assembly-player-dark.webp">
-  <img alt="EX-CART-100 assembly review showing Step 9 in the 3D StepPlayer with axles, chassis, wheels, and control box assembled beside attended labour, unattended cure, cost, lead time, mass roll-ups, and 12 passing ASM-01 through ASM-12 gates" src="docs/images/assembly-player-light.webp" width="900">
+  <img alt="EX-CART-100 assembly review showing Step 9 in the 3D StepPlayer with axles, chassis, wheels, and control box assembled beside attended labour, unattended cure, cost, lead time, mass roll-ups, and passing ASM-01 through ASM-13 release gates" src="docs/images/assembly-player-light.webp" width="900">
 </picture>
 
-<sub>`EX-CART-100` Step 9 of 10: colour-coded parts landing on the shop floor beside attended labour (`5.3 h`) vs unattended cure (`2.0 h`), cost (`USD 571.34`), critical-path lead time (`15.6 d`), mass (`15.75 kg`), and all 12 green release gates.</sub>
+<sub>`EX-CART-100` Step 9 of 10: colour-coded parts landing on the shop floor beside attended labour (`5.3 h`) vs unattended cure (`2.0 h`), cost (`USD 571.34`), critical-path lead time (`15.6 d`), mass (`15.75 kg`), and all 13 `ASM-01..13` release gates passing.</sub>
 
 ### Exact TriBVH collision detection & physical release gates
 
-By default, physical gates **`ASM-08`–`ASM-12`** block approval until every part is supported under gravity (`ASM-08`), clears installed solids via exact triangle BVH surface distance (`ASM-09`), has a swept collision-free insertion path sampled along the exact StepPlayer ease-out curve (`ASM-10`), declares how the builder locates it (`ASM-11`), and carries a complete method statement (`ASM-12`). Blocked insertions stop red at the exact collision fraction so engineers can re-sequence, edit path waypoints, or record a named, audited gate waiver.
+By default, physical gates **`ASM-08`–`ASM-13`** block approval until every part is supported under gravity (`ASM-08`), clears installed solids via exact triangle BVH surface distance (`ASM-09`), has a swept collision-free insertion path sampled along the exact StepPlayer ease-out curve (`ASM-10`), declares how the builder locates it (`ASM-11`), carries a complete method statement (`ASM-12`), and passes strict current-state swept-path and topological axial-threading feasibility (`ASM-13`, [docs/ASSEMBLY_FEASIBILITY.md](docs/ASSEMBLY_FEASIBILITY.md)). Blocked insertions stop red at the exact collision fraction so engineers can re-sequence, edit path waypoints, or record a named, audited gate waiver.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/assembly-collision-dark.webp">
@@ -175,7 +175,7 @@ Full module map and data contracts: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 flowchart LR
   A[STEP / DXF / BOM + meshes] --> B[Geometry & Contact<br/>features, stock, setups, TriBVH]
   B --> C[Routing & Proposer<br/>ops, physics times, sequence]
-  B --> D[Inspection & Gates<br/>balloons, gauges, ASM-01..12]
+  B --> D[Inspection & Gates<br/>balloons, gauges, ASM-01..13]
   C --> D
   D --> E[Drawings & Docs<br/>SVG/PDF/DXF, booklet, kits, FAI]
   C & D & E --> F{Engineer review}
@@ -200,7 +200,7 @@ flowchart LR
 | Parts pipeline | Machined, sheet metal, weldments, composites, 3D-printed, buy/consumable | Cut the 951 testbench escapes ([`accuracy`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3Aaccuracy), [#95–#100](https://github.com/jeranaias/opentraveler/issues/95)) |
 | Projects & UI | Multi-project switcher, per-project readiness dashboards, sort/filter, scoped search, revision compare | Multi-user role UI ([#14](https://github.com/jeranaias/opentraveler/issues/14)) |
 | Drawings | SVG/PDF/DXF + linter gate + harnesses, nests, tooling, shells, GAs, broken views | Family templates, far-side/aux views, inch sheets ([`drawings`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3Adrawings), [#73–#90](https://github.com/jeranaias/opentraveler/issues/73), [plan](docs/drawing-architecture.md#community-work-items)) |
-| Assemblies | `ASM-01..12` gates, exact TriBVH collision, shared-path 3D StepPlayer, proposer, DFA, booklets, kits, serial travelers | Starter process packs, floor-actual time learning ([docs/ASSEMBLY_RIGOR.md](docs/ASSEMBLY_RIGOR.md)) |
+| Assemblies | `ASM-01..13` gates (incl. `ASM-13` topological threading & strict swept feasibility), exact TriBVH collision, shared-path 3D StepPlayer, proposer, DFA, booklets, kits, serial travelers | Starter process packs, floor-actual time learning ([docs/ASSEMBLY_RIGOR.md](docs/ASSEMBLY_RIGOR.md), [docs/ASSEMBLY_FEASIBILITY.md](docs/ASSEMBLY_FEASIBILITY.md)) |
 | Units & shop setup | Inch exports (`?units=in`) and CSV shop/history import ([docs/shop-setup.md](docs/shop-setup.md)) | Full inch mode in UI & drawings ([#9](https://github.com/jeranaias/opentraveler/issues/9), [#86](https://github.com/jeranaias/opentraveler/issues/86)) |
 | ERP & CAD integrations | Carbon `http`/`db`/`mock` backends + MCP server ([docs/mcp.md](docs/mcp.md)) | Live HTTP release on licensed Carbon ([#10](https://github.com/jeranaias/opentraveler/issues/10)); Onshape native drawings ([#11](https://github.com/jeranaias/opentraveler/issues/11), [plan](docs/onshape-plan.md)) |
 
@@ -216,18 +216,19 @@ Three backends: `http` (official Carbon API v1 via durable retry queue for 429/5
 
 [Datum](https://github.com/jeranaias/datum) ([site & read-only demo](https://jeranaias.github.io/datum/)) tracks a hardware design's key parameters, analysis runs, staleness cascades, and 4-pillar release readiness in plain files committed beside your engineering code. **Datum is design to issue; OpenTraveler is issue to shop floor.**
 
-- Datum freezes hashed design configurations (`datum issue`) and ingests OpenTraveler `ASM-01..12` assembly release gates (`ot_gates`, opened strictly read-only `mode=ro`) and shop-floor review findings (`ot_findings`) directly into its `Build & manufacturing` verification pillar.
+- Datum freezes hashed design configurations (`datum issue`) and ingests OpenTraveler `ASM-01..13` assembly release gates (`ot_gates`, opened strictly read-only `mode=ro`) and shop-floor review findings (`ot_findings`) directly into its `Build & manufacturing` verification pillar.
 - Both web apps and GitHub Pages sites share one engineering visual language (matched light/dark tokens and drafting-sheet documentation) so the pair reads as one tool family.
 
 ## Documentation
 
 | Guide | Contents |
 |---|---|
-| [docs/README.md](docs/README.md) | Complete documentation index across all 23 guides |
+| [docs/README.md](docs/README.md) | Complete documentation index across all 24 guides |
 | [docs/QUICKSTART.md](docs/QUICKSTART.md) | Clean-venv (`uv`) and Docker install, synthetic examples, REST API, auth proxy |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Module map, pipeline data flow, sandboxed geometry, web UI, test layout |
 | [docs/STATUS.md](docs/STATUS.md) | Measured baselines (Carbon, 8/8 hero drawings, 1,000-part testbench) & honest gaps |
-| [docs/ASSEMBLY_RIGOR.md](docs/ASSEMBLY_RIGOR.md) | `ASM-01..12` gates, exact TriBVH collision, StepPlayer, proposer, DFA, travelers |
+| [docs/ASSEMBLY_RIGOR.md](docs/ASSEMBLY_RIGOR.md) | `ASM-01..13` gates, exact TriBVH collision, StepPlayer, proposer, DFA, travelers |
+| [docs/ASSEMBLY_FEASIBILITY.md](docs/ASSEMBLY_FEASIBILITY.md) | `ASM-13` strict swept paths, staging-cavity reachability & topological threading |
 | [docs/native-drawing-types.md](docs/native-drawing-types.md) | Wire harnesses, CNC nests, tooling, composite/cylindrical shells, GAs, broken views |
 | [docs/pilot-playbook.md](docs/pilot-playbook.md) | Evaluating OpenTraveler on five parts your shop has already built |
 | [docs/images/README.md](docs/images/README.md) | Inventory of `1440x900` light/dark WebP captures and StepPlayer walkthrough GIF |

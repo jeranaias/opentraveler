@@ -9,16 +9,16 @@ const d: any = demo;
 const presets = [
   { id: 'projects', label: 'All Projects & Parts', hash: '#/', desc: '3 synthetic projects, readiness rings & global Project Switcher' },
   { id: 'part', label: 'OT-1001 Review & Drawing', hash: '#/drafts/d-ot1001', desc: 'Setup-coloured 3D part, routing, open lot question & checked A3 sheet' },
-  { id: 'stepplayer', label: 'EX-CART-100 StepPlayer', hash: '#/assemblies/asm_5a3b1e0c9d', desc: '10-step shared-path 3D playback, 0 overlaps, 12/12 ASM gates' },
-  { id: 'collision', label: 'SYN-BOX-100 Collision', hash: '#/assemblies/asm_uav_bay01', desc: 'Exact TriBVH ASM-10 block at 71% travel (2.53 mm overlap)' },
+  { id: 'stepplayer', label: 'EX-CART-100 StepPlayer', hash: '#/assemblies/asm_5a3b1e0c9d', desc: '10-step shared-path 3D playback, 0 overlaps, 13/13 ASM gates' },
+  { id: 'collision', label: 'SYN-BOX-100 Collision', hash: '#/assemblies/asm_uav_bay01', desc: 'Exact TriBVH ASM-10 / ASM-13 block at 71% travel (2.53 mm overlap)' },
   { id: 'travelers', label: 'SN-001 Floor Travelers', hash: '#/assemblies/asm_5a3b1e0c9d?tab=travelers', desc: 'Hash-bound serial traveler with signed ops & measured checks' },
   { id: 'releases', label: 'Mock ERP Releases', hash: '#/releases', desc: 'Release register across all 3 projects with read-back verification' },
 ];
 
 const projects = [
-  { name: 'Bracket Kit', parts: '5 parts (OT-1001..1004, OT-1008)', asm: 'EX-CART-100 (10 steps, 12/12 gates, SN-001 & SN-002 travelers)' },
-  { name: 'Mini UAV Airframe', parts: '3 primitive parts (UAV-101..103)', asm: 'SYN-BOX-100 (TriBVH ASM-10 clash + clean sequence on Re-draft)' },
-  { name: 'Sheet-Metal Enclosure', parts: '3 parts (OT-1005..1007)', asm: 'SYN-ENC-200 (4 steps, 12/12 gates, released, SN-001 traveler)' },
+  { name: 'Bracket Kit', parts: '5 parts (OT-1001..1004, OT-1008)', asm: 'EX-CART-100 (10 steps, 13/13 gates, SN-001 & SN-002 travelers)' },
+  { name: 'Mini UAV Airframe', parts: '3 primitive parts (UAV-101..103)', asm: 'SYN-BOX-100 (TriBVH ASM-10 / ASM-13 clash + clean 13/13 on Re-draft)' },
+  { name: 'Sheet-Metal Enclosure', parts: '3 parts (OT-1005..1007)', asm: 'SYN-ENC-200 (4 steps, 13/13 gates, released, SN-001 traveler)' },
 ];
 ---
 <Sheet title="Live demo" description="Try OpenTraveler in your browser on 3 synthetic projects: multi-project switcher, routing, checked 2D drawings, 3D StepPlayer, exact TriBVH collision view, travelers and mock ERP releases." sheet={5} og="demo">
