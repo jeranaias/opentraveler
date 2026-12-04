@@ -43,7 +43,12 @@ def test_exports_bad_kind_and_units(ctx, tmp_path):
 def test_exports_are_audited_and_print_controlled(ctx, tmp_path):
     client, svc = ctx
     did = upload(client, tmp_path)
-    r = client.get(f"/drafts/{did}/exports/fai?units=in", headers={"X-User": "q.insp"})
+    # GET is strictly read-only (0 SQLite audit writes)
+    r_get = client.get(f"/drafts/{did}/exports/fai?units=in", headers={"X-User": "q.insp"})
+    assert r_get.status_code == 200
+    assert [a for a in client.get(f"/drafts/{did}/audit").json()["audit"] if a["action"] == "export"] == []
+    # POST persists and audits the export
+    r = client.post(f"/drafts/{did}/exports/fai?units=in", headers={"X-User": "q.insp"})
     assert r.status_code == 200
     from openpyxl import load_workbook
 
@@ -62,12 +67,12 @@ def test_superseded_draft_exports_marked(ctx, tmp_path):
     client, svc = ctx
     did = upload(client, tmp_path)
     new = svc.store.new_revision(svc.store.get_draft(did), "j.engineer")
-    r = client.get(f"/drafts/{did}/exports/fai", headers={"X-User": "q.insp"})
+    r = client.post(f"/drafts/{did}/exports/fai", headers={"X-User": "q.insp"})
     from openpyxl import load_workbook
 
     wb = load_workbook(io.BytesIO(r.content))
     assert str(wb["Form 3"]["A2"].value).startswith(f"SUPERSEDED by {new.id}")
-    r = client.get(f"/drafts/{did}/exports/traveler", headers={"X-User": "q.insp"})
+    r = client.post(f"/drafts/{did}/exports/traveler", headers={"X-User": "q.insp"})
     assert r.status_code == 200 and r.content[:5] == b"%PDF-"
     rows = [a for a in client.get(f"/drafts/{did}/audit").json()["audit"] if a["action"] == "export"]
     assert [a["new"]["superseded_by"] for a in rows] == [new.id, new.id]

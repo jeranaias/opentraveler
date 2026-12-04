@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
 from mfgr.model import Characteristic
@@ -111,7 +112,20 @@ def requirement(c: Characteristic, units: Units = "mm") -> Requirement:
 
 
 def length(mm: float, units: Units = "mm", decimals: int | None = None) -> str:
-    """A plain length (stock size, envelope) in display units."""
+    """A plain length (stock size, envelope) in display units.
+
+    Metric values preserve 2 decimal places when the hundredths digit is non-zero
+    (e.g. ``6.35`` stays ``6.35``, ``3.175`` rounds half-up to ``3.18``), while
+    exact tenths render with 1 decimal (``6.0``, ``105.0``).
+    """
     if units == "in":
         return f"{mm / MM_PER_IN:.{3 if decimals is None else decimals}f}"
-    return f"{mm:.{1 if decimals is None else decimals}f}"
+    if decimals is not None:
+        return f"{mm:.{decimals}f}"
+    if not math.isfinite(mm):
+        return f"{mm:.1f}"
+    q = Decimal(str(mm)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if q == 0:
+        return "0.0"
+    s = f"{q:.2f}"
+    return s[:-1] if s.endswith("0") else s

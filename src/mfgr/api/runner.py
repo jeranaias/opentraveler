@@ -19,11 +19,12 @@ import hashlib
 import json
 import logging
 import threading
-from concurrent.futures import ThreadPoolExecutor
+import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
-from mfgr.api.store import ACTING_AUTH, NotFound
+from mfgr.api.store import ACTING_AUTH, NotFound, now
 from mfgr.jobs.pool import PoolConfig, Task, TaskFailed, WorkerPool
 from mfgr.jobs.precheck import job_timeout, precheck
 from mfgr.jobs.queue import WorkQueue
@@ -188,13 +189,16 @@ class JobRunner:
             part = PartInput.model_validate(payload["part"])
             pc = payload.get("precheck")
             if pc is None:
-                try:
-                    pc = precheck(part.step_path).as_dict()
-                except OSError as exc:
-                    raise RuntimeError(f"STEP file unreadable ({exc})") from exc
+                if not part.step_path and part.make_buy in ("buy", "consumable"):
+                    pc = precheck("").as_dict()
+                else:
+                    try:
+                        pc = precheck(part.step_path).as_dict()
+                    except OSError as exc:
+                        raise RuntimeError(f"Model file unreadable ({exc})") from exc
                 payload["precheck"] = pc
                 self.queue.update_payload(job["id"], payload)
-            if pc.get("kind") == "surface" and not part.shell_thickness_mm and part.make_buy != "buy":
+            if pc.get("kind") == "surface" and not part.shell_thickness_mm and part.make_buy not in ("buy", "consumable"):
                 self._fail(job, "STEP file has no solid body (surfaces only); give the laminate thickness "
                                 "(shell_thickness_mm) for a moulded shell, or submit the solid model")
                 return None
@@ -382,3 +386,68 @@ def missing_derive_ids(store) -> list[str]:
 class _PC:
     def __init__(self, d: dict):
         self.faces = int(d.get("faces") or 0)
+
+
+class AssemblyJobManager:
+    """Bounded background worker pool (<= 4 threads) for non-blocking assembly creation jobs.
+
+    Keeps heavy collision/mesh analysis off FastAPI's event loop so ``/api/health`` and
+    other endpoints stay responsive while assembly imports run.
+    """
+
+    def __init__(self, max_workers: int = 4):
+        self.max_workers = max(1, min(4, int(max_workers)))
+        self._pool = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="mfgr-asm")
+        self._lock = threading.Lock()
+        self._jobs: dict[str, dict[str, Any]] = {}
+
+    def submit(self, fn: Callable[[], tuple[str, dict[str, Any]]]) -> dict[str, Any]:
+        """Dispatch an assembly creation job asynchronously and return its initial job record."""
+        job_id = "asmjob_" + uuid.uuid4().hex[:12]
+        t = now()
+        rec: dict[str, Any] = {
+            "job_id": job_id,
+            "assembly_id": None,
+            "status": "running",
+            "created_at": t,
+            "updated_at": t,
+            "error": None,
+            "result": None,
+        }
+        with self._lock:
+            self._jobs[job_id] = rec
+
+        def _run() -> None:
+            try:
+                asm_id, result = fn()
+            except Exception as exc:  # noqa: BLE001 - surfaced cleanly on the job status record
+                log.warning("assembly job %s failed: %s: %s", job_id, type(exc).__name__, exc)
+                with self._lock:
+                    rec["status"] = "failed"
+                    rec["error"] = str(exc) or f"{type(exc).__name__}"
+                    rec["updated_at"] = now()
+                return
+            with self._lock:
+                rec["assembly_id"] = asm_id
+                rec["status"] = "completed"
+                rec["result"] = result
+                rec["updated_at"] = now()
+
+        self._pool.submit(_run)
+        return self.get(job_id) or dict(rec)
+
+    def submit_future(self, fn: Callable[[], Any]) -> Future:
+        """Run a callable on the bounded assembly worker pool and return its Future."""
+        return self._pool.submit(fn)
+
+    def get(self, job_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            return dict(rec) if rec is not None else None
+
+    def list_jobs(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return sorted((dict(r) for r in self._jobs.values()), key=lambda x: x["created_at"], reverse=True)
+
+    def shutdown(self) -> None:
+        self._pool.shutdown(wait=True)

@@ -14,10 +14,16 @@ local single-user mode).
 
 from __future__ import annotations
 
+import csv
+import hashlib
+import io
 import json
+import logging
 import os
 import re
+import tempfile
 import uuid
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -33,13 +39,22 @@ from mfgr.api import auth, ops
 from mfgr.api import decisions as decisions_api
 from mfgr.api import shop as shop_api
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
-from mfgr.api.service import (Conflict, Invalid, Service, flags, missing_operations, pending_merges)
+from mfgr.api.compare import compare_scopes
 from mfgr.api.index import SORTS, search_text
+from mfgr.api.package_zip import build_project_package_zip, resolve_draft_artifact
+from mfgr.api.runner import AssemblyJobManager
+from mfgr.api.service import (Conflict, Invalid, Service, drawing_checker_counts, extract_drawing_waiver, flags,
+                              missing_operations, pending_merges, sanitize_path_value, sanitize_payload)
 from mfgr.api.store import FrozenDraft, NotFound, Store, now
 from mfgr.assets import cas_path
 from mfgr.model import PartInput
 
+log = logging.getLogger(__name__)
+
 STEP_SUFFIXES = {".step", ".stp"}
+MESH_SUFFIXES = {".stl", ".obj", ".glb", ".3mf"}
+PROFILE_SUFFIXES = {".dxf", ".svg"}
+SUPPORTED_SUFFIXES = STEP_SUFFIXES | MESH_SUFFIXES | PROFILE_SUFFIXES
 MAX_META_BYTES = 1024 * 1024
 
 
@@ -110,14 +125,21 @@ def item_fields(meta: dict, **form) -> dict:
     mb = pick("make_buy")
     if mb not in (None, ""):
         mb = str(mb).strip().lower()
-        if mb not in ("make", "buy"):
-            raise HTTPException(422, "make_buy must be 'make' or 'buy'")
+        if mb not in ("make", "buy", "consumable"):
+            raise HTTPException(422, "make_buy must be 'make', 'buy', or 'consumable'")
         out["make_buy"] = mb
-    for k in ("supplier", "mpn", "process_family", "dxf_file", "project", "customer", "variant"):
+    for k in ("supplier", "mpn", "process_family", "dxf_file", "project", "customer", "variant",
+              "spec", "unit", "storage_temp", "facility", "currency", "ply_schedule", "cure_cycle",
+              "cut_dxf_path"):
         v = pick(k)
         if v not in (None, ""):
-            out[k] = str(v).strip()
-    for k in ("mass_kg", "shell_thickness_mm"):
+            s = str(v).strip()
+            if k in ("dxf_file", "cut_dxf_path"):
+                if ".." in Path(s.replace("\\", "/")).parts:
+                    raise HTTPException(422, f"{k} must not contain parent directory traversal")
+                s = sanitize_path_value(s)
+            out[k] = s
+    for k in ("mass_kg", "shell_thickness_mm", "cure_min"):
         v = pick(k)
         if v in (None, ""):
             continue
@@ -128,6 +150,39 @@ def item_fields(meta: dict, **form) -> dict:
         if f <= 0:
             raise HTTPException(422, f"{k} must be positive")
         out[k] = f
+    uc = pick("unit_cost")
+    if uc not in (None, ""):
+        try:
+            uc_f = float(uc)
+        except (TypeError, ValueError):
+            raise HTTPException(422, "unit_cost must be a number") from None
+        if uc_f < 0:
+            raise HTTPException(422, "unit_cost must be non-negative")
+        out["unit_cost"] = uc_f
+    kq = pick("kit_qty")
+    if kq not in (None, ""):
+        try:
+            kq_i = int(kq)
+        except (TypeError, ValueError):
+            raise HTTPException(422, "kit_qty must be an integer") from None
+        if kq_i <= 0:
+            raise HTTPException(422, "kit_qty must be positive")
+        out["kit_qty"] = kq_i
+    ser = pick("serialized")
+    if ser not in (None, ""):
+        t = str(ser).strip().lower() if not isinstance(ser, bool) else ("true" if ser else "false")
+        if t not in _TRUE | _FALSE:
+            raise HTTPException(422, "serialized must be true or false")
+        out["serialized"] = t in _TRUE
+    sld = pick("shelf_life_days")
+    if sld not in (None, ""):
+        try:
+            d_int = int(sld)
+        except (TypeError, ValueError):
+            raise HTTPException(422, "shelf_life_days must be an integer") from None
+        if d_int <= 0:
+            raise HTTPException(422, "shelf_life_days must be positive")
+        out["shelf_life_days"] = d_int
     dxf = pick("dxf_controlled")
     if dxf not in (None, ""):
         t = str(dxf).strip().lower() if not isinstance(dxf, bool) else ("true" if dxf else "false")
@@ -163,7 +218,10 @@ def item_fields(meta: dict, **form) -> dict:
 
 MAX_UPLOAD_BYTES = int(os.environ.get("MFGR_MAX_UPLOAD_MB", "200")) * 1024 * 1024
 MEDIA = {".glb": "model/gltf-binary", ".svg": "image/svg+xml", ".pdf": "application/pdf",
-         ".dxf": "image/vnd.dxf", ".json": "application/json", ".webp": "image/webp", ".png": "image/png"}
+         ".dxf": "image/vnd.dxf", ".json": "application/json", ".webp": "image/webp", ".png": "image/png",
+         ".step": "application/step", ".stp": "application/step", ".stl": "model/stl",
+         ".obj": "text/plain", ".3mf": "model/3mf", ".csv": "text/csv", ".zip": "application/zip",
+         ".qif": "application/xml", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 ASSET_NAME = re.compile(r"[0-9a-f]{64}\.(glb|svg|pdf|dxf|webp|png)")
 
 
@@ -195,7 +253,11 @@ def list_row(r: dict) -> dict:
         if r.get("version", 1) == 0:  # basic backfill row: not counted yet
             out[k] = None
     return out
-FILE_KINDS = {"glb", "svg", "pdf", "dxf"}
+FILE_KINDS = {"glb", "svg", "pdf", "dxf", "step", "stp", "stl", "obj", "3mf"}
+DRAFT_FILE_KINDS = {
+    "step", "stp", "source", "dxf", "svg", "cut_dxf",
+    "drawing_pdf", "drawing_svg", "drawing_dxf", "glb",
+}
 
 
 class AcceptItem(BaseModel):
@@ -214,6 +276,8 @@ class ApproveBody(BaseModel):
     without_drawing: bool = Field(False, description="release without the drawing: required when the sheet "
                                                      "has not passed the checker gate; the release then "
                                                      "carries the STEP only")
+    waiver_reason: str | None = Field(None, description="substantive rationale (>= 20 chars) required when "
+                                                        "approving with without_drawing=true")
 
 
 class UserBody(BaseModel):
@@ -254,6 +318,7 @@ class SPAStatic(StaticFiles):
 def create_app(service: Service | None = None, web_dist: Path | str | None | bool = None) -> FastAPI:
     """``web_dist=False`` disables the UI; ``None`` looks for web/dist."""
     svc = service or default_service()
+    asm_jobs = AssemblyJobManager(max_workers=4)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -261,13 +326,36 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         try:
             yield
         finally:
+            asm_jobs.shutdown()
             svc.shutdown()
 
     app = FastAPI(title="OpenTraveler", version="0.1.0", lifespan=lifespan)
     app.state.service = svc
+    app.state.assembly_jobs = asm_jobs
     open_r = APIRouter()
     # every other route needs an identity in proxy mode (no-op in local mode)
     r = APIRouter(dependencies=[Depends(auth.current_identity)])
+
+    def _shop_extra_meta() -> dict[str, Any]:
+        """Read optional shop metadata (erp_label, currency) cleanly from ShopConfig or raw shop.json."""
+        out: dict[str, Any] = {}
+        shop = svc._shop_or_none()
+        if shop is not None:
+            for k in ("erp_label", "currency"):
+                v = getattr(shop, k, None)
+                if v:
+                    out[k] = str(v)
+        p = getattr(getattr(svc, "shop_file", None), "path", None)
+        if p and Path(p).is_file():
+            try:
+                raw = json.loads(Path(p).read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    for k in ("erp_label", "currency"):
+                        if k not in out and raw.get(k):
+                            out[k] = str(raw[k])
+            except (OSError, ValueError) as exc:
+                log.debug("shop metadata read skipped (%s)", exc)
+        return out
 
     def view(draft_id: str, wait: bool = True) -> dict:
         """The draft as the review page shows it. ``wait=False`` (a plain GET) never runs the
@@ -279,10 +367,19 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         out["flags"] = flags(d)
         shop_api.annotate_view(svc, out, d)  # shop_fix on flags, shop_findings (Shop page links)
         out["lineage"] = svc.store.draft_meta(draft_id)
-        out["approval"] = svc.store.get_approval(draft_id)
+        appr = svc.store.get_approval(draft_id)
+        waiver = extract_drawing_waiver(appr, svc.store.audit_trail(draft_id) if rs["without_drawing"] else None)
+        if waiver and isinstance(appr, dict):
+            appr = {**appr, **waiver}
+        out["approval"] = appr
+        out["drawing_waiver"] = waiver
         out["merges"] = pending_merges(d)
         out["decisions"] = rs["decisions"]
         out["drawing_gate"] = rs["gate"]
+        crit, maj, dwg_failed = drawing_checker_counts(rs["gate"])
+        out["drawing_checks_critical"] = crit
+        out["drawing_checks_major"] = maj
+        out["drawing_checks_failed"] = dwg_failed
         out["approval_void"] = svc.approval_void(draft_id, d)
         out["release_without_drawing"] = rs["without_drawing"]
         out["missing_operations"] = missing_operations(d)
@@ -296,19 +393,29 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
             "carbon_inspection_plan_id": res.get("carbon_inspection_plan_id"),
             "warnings": res.get("warnings") or [], "part_url": svc.carbon.part_url(res.get("carbon_item_id"))}
         if rs["stale"]:
-            out.update(status="in_review", approved_by=None, approved_at=None, approval=None)
+            out.update(status="in_review", approved_by=None, approved_at=None, approval=None, drawing_waiver=None)
         # separation of duties (G047): who authored this revision, when the policy is on
         out["independent_approval"] = svc.independent_approval
         out["authors"] = sorted(svc.authors(draft_id)) if svc.independent_approval else []
         out["assets"] = asset_urls(svc.index.manifest(draft_id))
-        return out
+        return sanitize_payload(out)
 
     # ---------- health ----------
 
     @open_r.get("/health")
-    def health():
-        return {"ok": True, "carbon": svc.carbon.public(), "auth": auth.config().mode,
-                "independent_approval": svc.independent_approval}
+    async def health():
+        auth_mode = "custom" if auth._authenticator is not None else auth.config().mode  # noqa: SLF001
+        meta = _shop_extra_meta()
+        erp_label = (os.environ.get("MFGR_ERP_LABEL") or meta.get("erp_label") or "ERP").strip() or "ERP"
+        return {
+            "ok": True,
+            "carbon": svc.carbon.public(),
+            "auth": auth_mode,
+            "auth_mode": auth_mode,
+            "erp_label": erp_label,
+            "currency": meta.get("currency"),
+            "independent_approval": svc.independent_approval,
+        }
 
     @r.get("/me")
     def me(ident: Identity = Depends(auth.current_identity)):
@@ -319,7 +426,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
 
     @r.post("/parts", status_code=202)
     async def post_part(background: BackgroundTasks,
-                        file: UploadFile = File(...),
+                        file: UploadFile | None = File(None),
                         part_number: str | None = Form(None),
                         revision: str = Form("A"),
                         description: str = Form(""),
@@ -341,23 +448,27 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                         customer: str | None = Form(None),
                         variant: str | None = Form(None),
                         print_spec: str | None = Form(None),
+                        spec: str | None = Form(None),
+                        unit: str | None = Form(None),
+                        cure_min: str | None = Form(None),
+                        shelf_life_days: str | None = Form(None),
+                        storage_temp: str | None = Form(None),
                         release_after: str | None = Form(None),
+                        facility: str | None = Form(None),
+                        unit_cost: str | None = Form(None),
+                        currency: str | None = Form(None),
+                        ply_schedule: str | None = Form(None),
+                        cure_cycle: str | None = Form(None),
+                        kit_qty: str | None = Form(None),
+                        serialized: str | None = Form(None),
+                        cut_dxf_path: str | None = Form(None),
+                        cut_dxf: UploadFile | None = File(None),
                         meta: UploadFile | None = File(None),
                         user: str | None = Form(None),
                         ident: Identity = Depends(auth.current_identity)):
-        """A STEP file plus, optionally, the print's requirements: a meta.json (the same
-        schema as examples/hero/*.meta.json) and/or `requirements` rows and `notes`.
-        Characteristics with a print requirement take its limits; the rest are flagged.
-
-        Item fields (form or meta.json; all optional): `make_buy` ("make" | "buy"), `supplier`,
-        `mpn`, `mass_kg`, `receiving_checks` (JSON list or one per line), `process_family`
-        (machined, routed_panel, printed, moulded_shell, wound_tube or a shop family; empty ==
-        detected), `dxf_controlled` (true: the outline is the cut file's), `dxf_file`,
-        `shell_thickness_mm`, `project`, `customer`, `variant`, `print_spec` (a printed part's
-        print settings as JSON; the meta file's `print` block)."""
-        name = file.filename or "part.step"
-        if Path(name).suffix.lower() not in STEP_SUFFIXES:
-            raise HTTPException(422, "upload a STEP file (.step or .stp)")
+        """A STEP, mesh (.stl/.obj/.glb/.3mf), or 2D profile (.dxf/.svg) file — or metadata only
+        for a bought item or consumable — plus optional print requirements (meta.json, requirements,
+        notes). Every item produces a controlled drawing or specification sheet."""
         meta_obj = None
         if meta is not None and (meta.filename or ""):
             raw = await meta.read(MAX_META_BYTES + 1)
@@ -373,7 +484,18 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         item = item_fields(meta_obj or {}, make_buy=make_buy, supplier=supplier, mpn=mpn, mass_kg=mass_kg,
                            receiving_checks=receiving_checks, process_family=process_family,
                            dxf_controlled=dxf_controlled, dxf_file=dxf_file, shell_thickness_mm=shell_thickness_mm,
-                           project=project, customer=customer, variant=variant, print_spec=print_spec)
+                           project=project, customer=customer, variant=variant, print_spec=print_spec,
+                           spec=spec, unit=unit, cure_min=cure_min, shelf_life_days=shelf_life_days,
+                           storage_temp=storage_temp, facility=facility, unit_cost=unit_cost, currency=currency,
+                           ply_schedule=ply_schedule, cure_cycle=cure_cycle, kit_qty=kit_qty,
+                           serialized=serialized, cut_dxf_path=cut_dxf_path)
+        mb_eff = item.get("make_buy", "make")
+        has_file = file is not None and bool(file.filename)
+        if not has_file and mb_eff == "make":
+            raise HTTPException(422, "upload a model file (.step, .stp, .stl, .obj, .glb, .3mf, .dxf, or .svg)")
+        name = (file.filename or "part.step") if has_file else f"{part_number or mfields.get('part_number') or 'item'}.meta"
+        if has_file and Path(name).suffix.lower() not in SUPPORTED_SUFFIXES:
+            raise HTTPException(422, "upload a STEP (.step/.stp), mesh (.stl/.obj/.glb/.3mf), or 2D profile (.dxf/.svg) file")
         if item.get("process_family"):
             from mfgr.families import catalogue
 
@@ -398,23 +520,42 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
             if qty < 1:
                 raise HTTPException(422, "quantity must be positive")
         sub_id = uuid.uuid4().hex[:12]
-        dest = svc.upload_path(sub_id, name)
-        size = 0
-        with dest.open("wb") as fh:
-            while chunk := await file.read(1 << 20):
-                size += len(chunk)
-                if size > MAX_UPLOAD_BYTES:
-                    fh.close()
-                    dest.unlink(missing_ok=True)
-                    raise HTTPException(413, "STEP file too large")
-                fh.write(chunk)
-        if size == 0:
-            raise HTTPException(422, "empty file")
+        step_path = ""
+        if has_file:
+            dest = svc.upload_path(sub_id, name)
+            size = 0
+            with dest.open("wb") as fh:
+                while chunk := await file.read(1 << 20):
+                    size += len(chunk)
+                    if size > MAX_UPLOAD_BYTES:
+                        fh.close()
+                        dest.unlink(missing_ok=True)
+                        raise HTTPException(413, "model file too large")
+                    fh.write(chunk)
+            if size == 0:
+                raise HTTPException(422, "empty file")
+            step_path = str(dest.resolve())
+        elif not (part_number or "").strip():
+            raise HTTPException(422, "part_number is required when no model file is uploaded")
+        if cut_dxf is not None and (cut_dxf.filename or ""):
+            cut_name = Path(cut_dxf.filename).name
+            if Path(cut_name).suffix.lower() != ".dxf":
+                raise HTTPException(422, "cut_dxf must be a .dxf file")
+            cut_bytes = await cut_dxf.read(MAX_UPLOAD_BYTES + 1)
+            if len(cut_bytes) > MAX_UPLOAD_BYTES:
+                raise HTTPException(413, "cut_dxf file too large")
+            if not cut_bytes:
+                raise HTTPException(422, "empty cut_dxf file")
+            cut_dest = svc.upload_path(sub_id, cut_name)
+            cut_dest.write_bytes(cut_bytes)
+            item["cut_dxf_path"] = cut_dest.name
+            item.setdefault("dxf_file", cut_dest.name)
+        allowed_item = {k: v for k, v in item.items() if k in PartInput.model_fields}
         part = PartInput(part_number=(part_number or Path(name).stem).strip(), revision=revision or "A",
                          description=description or "", material=material or None, quantity=qty,
-                         finish=finish or None, step_path=str(dest.resolve()),
+                         finish=finish or None, step_path=step_path,
                          requirements=reqs, notes=note_list,
-                         release_after=[x for x in re.split(r"[;,\s]+", release_after or "") if x], **item)
+                         release_after=[x for x in re.split(r"[;,\s]+", release_after or "") if x], **allowed_item)
         if ident.mode == "local" and not ident.user and not (user or "").strip():
             ident = Identity(user="anonymous", roles=ident.roles, mode="local")
         who = auth.acting(ident, user, "an upload", REVIEWER)
@@ -438,7 +579,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     @r.get("/drafts")
     def list_drafts(project: str | None = None, limit: int | None = None, cursor: str | None = None,
                     sort: str = "updated", status: str | None = None, q: str | None = None,
-                    make_buy: str | None = None, family: str | None = None, pending_limit: int = 200):
+                    make_buy: str | None = None, family: str | None = None,
+                    drawing_failed: bool | None = None, pending_limit: int = 200):
         """Drafts with the work left on each, read from the precomputed index (mfgr.api.index),
         and the uploads still drafting or failed (with the part number and description they were
         submitted with, and the stage they are at).
@@ -446,27 +588,59 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         Without ``limit`` every matching draft is returned. With it, one page: pass the returned
         ``next_cursor`` as ``cursor`` for the next (uploads come with the first page only).
         ``sort``: updated (default), part, flags, created. Filters: ``status`` (all, review,
-        approved, released, failed or a status), ``project``, ``make_buy``, ``family``, and ``q``
-        (words that must all appear in the part number, description, material, project or
-        customer). ``version`` changes whenever anything listed changes (see /queue)."""
+        approved, released, failed or a status), ``project``, ``make_buy``, ``family``,
+        ``drawing_failed``, and ``q`` (words that must all appear in the part number, description,
+        material, project or customer). ``version`` changes whenever anything listed changes."""
         if limit is not None and not 1 <= limit <= 1000:
             raise HTTPException(422, "limit is 1 to 1000")
         if sort not in SORTS:
             raise HTTPException(422, f"sort is one of {', '.join(SORTS)}")
         try:
-            page = svc.index.page(limit=limit, cursor=cursor, sort=sort, status=status, project=project, q=q,
-                                  make_buy=make_buy, family=family)
+            page = svc.index.page(
+                limit=None if drawing_failed is not None else limit,
+                cursor=None if drawing_failed is not None else cursor,
+                sort=sort, status=status, project=project, q=q, make_buy=make_buy, family=family,
+            )
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
-        out: dict[str, Any] = {"drafts": [list_row(r) for r in page["rows"]], "next_cursor": page["next_cursor"],
-                               "total": page["total"], "projects": svc.index.projects(),
+        draft_rows = []
+        for raw_row in page["rows"]:
+            item = list_row(raw_row)
+            if raw_row.get("version", 1) != 0:
+                try:
+                    d_obj = svc.store.get_draft(raw_row["id"])
+                    counts = svc.draft_drawing_counts(d_obj, wait=None)
+                    item["drawing_checks_critical"] = counts["drawing_checks_critical"]
+                    item["drawing_checks_major"] = counts["drawing_checks_major"]
+                    item["drawing_checks_failed"] = counts["drawing_checks_failed"]
+                    item["gate_pending"] = counts["gate_pending"]
+                except NotFound:
+                    item.setdefault("drawing_checks_critical", 0)
+                    item.setdefault("drawing_checks_major", 0)
+            else:
+                item["drawing_checks_critical"] = None
+                item["drawing_checks_major"] = None
+            draft_rows.append(item)
+        total = page["total"]
+        next_cursor = page["next_cursor"]
+        if drawing_failed is not None:
+            draft_rows = [
+                row for row in draft_rows
+                if bool((row.get("drawing_checks_failed") or 0) > 0) is drawing_failed
+            ]
+            total = len(draft_rows)
+            if limit is not None:
+                draft_rows = draft_rows[:limit]
+            next_cursor = None
+        out: dict[str, Any] = {"drafts": draft_rows, "next_cursor": next_cursor,
+                               "total": total, "projects": svc.index.projects(),
                                "version": _version()}
         if not cursor:
             out["pending"], out["pending_total"] = pending_rows(project, q, pending_limit,
                                                                 show=status in (None, "", "all", "review", "failed"))
         else:
             out["pending"], out["pending_total"] = [], None
-        return out
+        return sanitize_payload(out)
 
     def _version() -> int:
         rows = svc.store._q("SELECT value FROM kv WHERE key='version'")
@@ -502,9 +676,28 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     def drafts_summary(project: str | None = None):
         """Counts for the page header and filters, from the index: drafts by status, open
         decisions on open drafts (``exact`` false while some are not counted yet), uploads in
-        flight, project names, and the change ``version``."""
+        flight, drawing checker failure counts, project names, and the change ``version``."""
         out = svc.index.summary(project)
         _, out["pending"] = pending_rows(project, None, 0)
+        page = svc.index.page(project=project)
+        dwg_failed_drafts = 0
+        dwg_crit_total = 0
+        dwg_maj_total = 0
+        for r_row in page["rows"]:
+            if r_row.get("version", 1) == 0:
+                continue
+            try:
+                d_obj = svc.store.get_draft(r_row["id"])
+            except NotFound:
+                continue
+            counts = svc.draft_drawing_counts(d_obj, wait=None)
+            dwg_crit_total += counts["drawing_checks_critical"]
+            dwg_maj_total += counts["drawing_checks_major"]
+            if counts["drawing_checks_failed"] > 0:
+                dwg_failed_drafts += 1
+        out["drawing_checks_failed"] = dwg_failed_drafts
+        out["drawing_checks_critical"] = dwg_crit_total
+        out["drawing_checks_major"] = dwg_maj_total
         out["version"] = _version()
         return out
 
@@ -548,7 +741,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     @r.get("/drafts/{draft_id}/audit")
     def get_audit(draft_id: str):
         svc.store.get_draft(draft_id)
-        return {"draft_id": draft_id, "audit": svc.store.audit_trail(draft_id)}
+        return sanitize_payload({"draft_id": draft_id, "audit": svc.store.audit_trail(draft_id)})
 
     def _edit_body(body: dict | None, ident: Identity) -> tuple[dict, Identity, str | None]:
         body = dict(body or {})
@@ -605,7 +798,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         body = body or ApproveBody()
         who = auth.acting(ident, body.user, "approval", APPROVER)
         accept = [a if isinstance(a, str) else a.model_dump() for a in body.accept]
-        d = svc.approve(draft_id, who, accept, body.reason, without_drawing=body.without_drawing)
+        d = svc.approve(draft_id, who, accept, body.reason,
+                        without_drawing=body.without_drawing, waiver_reason=body.waiver_reason)
         return view(d.id)
 
     @r.post("/drafts/{draft_id}/withdraw")
@@ -653,14 +847,61 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
 
     # ---------- files ----------
 
+    @r.get("/drafts/{draft_id}/files/{kind:path}")
+    def get_draft_file(draft_id: str, kind: str, request: Request):
+        """Read-only download of a draft's source or generated artifact (step, dxf, svg, cut_dxf,
+        drawing_pdf, drawing_svg, drawing_dxf, glb) with strict workspace containment."""
+        if not kind or ".." in kind or "/" in kind or "\\" in kind:
+            raise HTTPException(400, "invalid file kind")
+        k = kind.strip().lower()
+        if k not in DRAFT_FILE_KINDS:
+            raise HTTPException(404, f"file kinds are {', '.join(sorted(DRAFT_FILE_KINDS))}")
+        d = svc.store.get_draft(draft_id)
+        p = resolve_draft_artifact(svc, d, k)
+        if p is None or not p.is_file():
+            raise HTTPException(404, f"{kind} not found for draft {draft_id}")
+        st = p.stat()
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        headers = {"ETag": etag, "Cache-Control": "no-cache"}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return FileResponse(p, media_type=MEDIA.get(p.suffix.lower(), "application/octet-stream"),
+                            filename=p.name, headers=headers)
+
+    @r.post("/drafts/{draft_id}/files/cut_dxf")
+    async def upload_cut_dxf(draft_id: str, file: UploadFile = File(...), user: str | None = Form(None),
+                             ident: Identity = Depends(auth.current_identity)):
+        """Attach a 1:1 CNC cut profile DXF to an existing draft."""
+        who = auth.acting(ident, user, "a cut_dxf attachment", REVIEWER)
+        fname = sanitize_path_value(file.filename or "cut.dxf")
+        if Path(fname).suffix.lower() != ".dxf":
+            raise HTTPException(422, "cut_dxf must be a .dxf file")
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "cut_dxf file too large")
+        if not data:
+            raise HTTPException(422, "empty file")
+        svc.store.get_draft(draft_id)
+        base = svc.draft_dir(draft_id).resolve()
+        base.mkdir(parents=True, exist_ok=True)
+        safe = "".join(c for c in fname if c.isalnum() or c in "-_.") or "cut.dxf"
+        dest = (base / safe).resolve()
+        if not dest.is_relative_to(base):
+            raise HTTPException(400, "invalid filename")
+        dest.write_bytes(data)
+        d = svc.answer(draft_id, {"cut_dxf_path": dest.name}, who)
+        return view(d.id)
+
     @r.get("/files/{draft_id}/{name}")
     def get_file(draft_id: str, name: str, request: Request):
+        if not name or ".." in name or "/" in name or "\\" in name:
+            raise HTTPException(404, "invalid file name")
         d = svc.store.get_draft(draft_id)
         base = svc.draft_dir(draft_id).resolve()
         kind = name.lower().rsplit(".", 1)[-1]
         cands: list[str] = [name]
         by_kind = {"glb": d.geometry.glb_path, "svg": d.drawing.svg_path, "pdf": d.drawing.pdf_path,
-                   "dxf": d.drawing.dxf_path}
+                   "dxf": d.drawing.dxf_path, "step": d.part.step_path, "stp": d.part.step_path}
         if name == "shop_drawing.pdf" and d.part.drawing_pdf:
             by_kind["pdf"] = d.part.drawing_pdf
         if kind in FILE_KINDS:
@@ -673,38 +914,136 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                 # or released: the clean sheet is)
                 own = Path(by_kind.get(kind) or f"drawing.{kind}")
                 cands.insert(0, own.stem + ".draft" + own.suffix)
-            cands += {"glb": ["model.glb"]}.get(kind, [f"drawing.{kind}"])
+            cands += {"glb": ["model.glb"]}.get(kind, [f"drawing.{kind}"] if kind in ("svg", "pdf", "dxf") else [])
         elif kind != "json":
-            raise HTTPException(404, "files are glb, svg, pdf, dxf or the stage json")
-        for c in cands:
-            p = (base / Path(c).name).resolve()
-            if p.parent == base and p.is_file():
-                # revalidated by a strong validator of the bytes (a redraw rewrites the file)
-                st = p.stat()
-                etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
-                headers = {"ETag": etag, "Cache-Control": "no-cache"}
-                if request.headers.get("if-none-match") == etag:
-                    return Response(status_code=304, headers=headers)
-                return FileResponse(p, media_type=MEDIA.get(p.suffix.lower(), "application/octet-stream"),
-                                    filename=p.name if p.suffix.lower() in (".pdf", ".dxf") else None,
-                                    headers=headers)
+            raise HTTPException(404, "files are glb, svg, pdf, dxf, step, mesh or stage json")
+        roots = [base]
+        if kind in ("step", "stp", "stl", "obj", "3mf", "dxf", "svg"):
+            roots.append((svc.data_dir / "uploads" / draft_id).resolve())
+            meta = svc.store.draft_meta(draft_id)
+            if meta.get("root_id") and meta["root_id"] != draft_id:
+                roots.append((svc.data_dir / "uploads" / meta["root_id"]).resolve())
+        for root in roots:
+            for c in cands:
+                p = (root / Path(c).name).resolve()
+                if p.parent == root and p.is_file():
+                    # revalidated by a strong validator of the bytes (a redraw rewrites the file)
+                    st = p.stat()
+                    etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+                    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+                    if request.headers.get("if-none-match") == etag:
+                        return Response(status_code=304, headers=headers)
+                    return FileResponse(p, media_type=MEDIA.get(p.suffix.lower(), "application/octet-stream"),
+                                        filename=p.name if p.suffix.lower() in (".pdf", ".dxf", ".step", ".stp") else None,
+                                        headers=headers)
         raise HTTPException(404, f"{name} not found for draft {draft_id}")
 
     # ---------- exports ----------
 
-    @r.get("/drafts/{draft_id}/exports/{kind}")
-    def get_export(draft_id: str, kind: str, units: str = "mm", user: str | None = None,
-                   ident: Identity = Depends(auth.current_identity)):
-        """fai (AS9102 Forms 1-3 .xlsx), traveler (.pdf), qif (QIF 3 .qif), quote (.csv), print
-        (a printed part's STL, 3MF per build plate and plates.json, zipped).
-        Unapproved drafts export with a NOT APPROVED stamp, superseded ones with SUPERSEDED.
-        Every export is written to the audit trail (who, units, file hash) and the documents
-        carry who printed them and when."""
-        from mfgr.exports import PrintInfo, export_all, file_sha256
+    _EXPORT_KINDS = {
+        "fai": "fai_xlsx",
+        "fai_csv": "fai_csv",
+        "inspection": "inspection_csv",
+        "inspection_csv": "inspection_csv",
+        "traveler": "traveler",
+        "qif": "qif",
+        "quote": "quote",
+        "erp": "erp_csv",
+        "erp_csv": "erp_csv",
+        "packet": "shop_packet",
+        "shop_packet": "shop_packet",
+        "print": "print",
+    }
 
-        kinds = {"fai": "fai_xlsx", "traveler": "traveler", "qif": "qif", "quote": "quote", "print": "print"}
-        if kind not in kinds:
-            raise HTTPException(404, f"exports are {', '.join(kinds)}")
+    def _render_inspection_csv(d) -> tuple[bytes, str]:
+        buf = io.StringIO()
+        cols = ["id", "feature_id", "description", "nominal", "plus", "minus", "unit", "gauge",
+                "sampling", "operation_seq", "critical", "ready"]
+        w = csv.DictWriter(buf, fieldnames=cols, lineterminator="\n")
+        w.writeheader()
+        for c in d.inspection.characteristics:
+            w.writerow({
+                "id": c.id, "feature_id": c.feature_id or "", "description": c.label or c.description,
+                "nominal": c.nominal, "plus": c.plus, "minus": c.minus, "unit": c.unit,
+                "gauge": c.gauge, "sampling": c.sampling.kind, "operation_seq": c.operation_seq or "",
+                "critical": c.critical, "ready": c.confidence.ready,
+            })
+        base = f"{d.part.part_number}_rev{d.part.revision}"
+        return buf.getvalue().encode("utf-8"), f"{base}_inspection.csv"
+
+    def _render_erp_csv(d) -> tuple[bytes, str]:
+        buf = io.StringIO()
+        cols = ["part_number", "revision", "make_buy", "material", "quantity", "seq", "work_center_id",
+                "process_id", "description", "setup_min", "run_min_per_part", "machine_min_per_part", "status"]
+        w = csv.DictWriter(buf, fieldnames=cols, lineterminator="\n")
+        w.writeheader()
+        for op in sorted(d.routing.operations, key=lambda o: o.seq):
+            w.writerow({
+                "part_number": d.part.part_number, "revision": d.part.revision, "make_buy": d.part.make_buy,
+                "material": d.part.material or "", "quantity": d.part.quantity or "",
+                "seq": op.seq, "work_center_id": op.work_center_id, "process_id": op.process_id,
+                "description": op.description, "setup_min": op.setup_min,
+                "run_min_per_part": op.run_min_per_part, "machine_min_per_part": op.machine_min_per_part,
+                "status": d.status.value,
+            })
+        if not d.routing.operations:
+            w.writerow({
+                "part_number": d.part.part_number, "revision": d.part.revision, "make_buy": d.part.make_buy,
+                "material": d.part.material or "", "quantity": d.part.quantity or "",
+                "seq": "", "work_center_id": "", "process_id": "", "description": d.part.description,
+                "setup_min": "", "run_min_per_part": "", "machine_min_per_part": "", "status": d.status.value,
+            })
+        base = f"{d.part.part_number}_rev{d.part.revision}"
+        return buf.getvalue().encode("utf-8"), f"{base}_erp.csv"
+
+    def _render_export(d, kind: str, units: str, shop, sha: str | None, printed) -> tuple[bytes, str, str]:
+        """Render an export strictly in memory (via throwaway temp dir outside data_dir).
+        Never writes to svc.data_dir or SQLite."""
+        from mfgr.exports import export_all
+
+        internal = _EXPORT_KINDS[kind]
+        if internal == "inspection_csv":
+            data, fname = _render_inspection_csv(d)
+            return data, fname, "text/csv"
+        if internal == "erp_csv":
+            data, fname = _render_erp_csv(d)
+            return data, fname, "text/csv"
+        if internal == "shop_packet":
+            base = f"{d.part.part_number}_rev{d.part.revision}"
+            zbuf = io.BytesIO()
+            with tempfile.TemporaryDirectory(prefix="ot_pkt_") as tmp:
+                pkt_kinds = ("traveler", "fai_xlsx", "qif") + (("quote",) if shop is not None else ())
+                res = export_all(d, Path(tmp), shop, units, sha, kinds=pkt_kinds, printed=printed)
+                with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for paths in res.values():
+                        for fp in paths:
+                            zf.write(fp, fp.name)
+                    insp_b, insp_n = _render_inspection_csv(d)
+                    zf.writestr(insp_n, insp_b)
+                    erp_b, erp_n = _render_erp_csv(d)
+                    zf.writestr(erp_n, erp_b)
+                    dwg_p = resolve_draft_artifact(svc, d, "drawing_pdf")
+                    if dwg_p is not None:
+                        zf.write(dwg_p, f"{base}_drawing.pdf")
+            return zbuf.getvalue(), f"{base}_shop_packet.zip", "application/zip"
+
+        with tempfile.TemporaryDirectory(prefix="ot_exp_") as tmp:
+            res = export_all(d, Path(tmp), shop, units, sha, kinds=(internal,), printed=printed)
+            paths = res[internal]
+            if len(paths) == 1:
+                p = paths[0]
+                return p.read_bytes(), p.name, MEDIA.get(p.suffix.lower(), "application/octet-stream")
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for p in paths:
+                    zf.write(p, p.name)
+            return zbuf.getvalue(), f"{d.part.part_number}_rev{d.part.revision}_{kind}.zip", "application/zip"
+
+    def _prepare_export(draft_id: str, kind: str, units: str, user: str | None, ident: Identity):
+        from mfgr.exports import PrintInfo
+
+        if kind not in _EXPORT_KINDS:
+            raise HTTPException(404, f"exports are {', '.join(sorted(_EXPORT_KINDS))}")
         if units not in ("mm", "in"):
             raise HTTPException(422, "units is mm or in")
         d = svc.store.get_draft(draft_id)
@@ -719,16 +1058,79 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         at = now()
         printed = PrintInfo(printed_by=who, printed_at=at, superseded_by=sup[-1] if sup else None)
         sha = appr["content_sha256"] if appr else None
-        out = svc.draft_dir(draft_id) / "exports" / units
-        res = export_all(d, out, shop, units, sha, kinds=(kinds[kind],), printed=printed)
-        p = res[kinds[kind]][0]
+        return d, shop, sha, who, at, printed
+
+    @r.get("/drafts/{draft_id}/exports/{kind}")
+    def get_export(draft_id: str, kind: str, units: str = "mm", user: str | None = None,
+                   ident: Identity = Depends(auth.current_identity)):
+        """Read-only, idempotent export download (fai, traveler, qif, quote, print, inspection,
+        erp, packet). Never writes files to disk in the workspace or mutates SQLite. Use
+        ``POST /drafts/{id}/exports/{kind}`` to persist and audit an export bundle."""
+        d, shop, sha, _who, _at, printed = _prepare_export(draft_id, kind, units, user, ident)
+        data, fname, media_type = _render_export(d, kind, units, shop, sha, printed)
+        return Response(content=data, media_type=media_type,
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+    @r.post("/drafts/{draft_id}/exports/{kind}")
+    def post_export(draft_id: str, kind: str, units: str = "mm", user: str | None = None,
+                    ident: Identity = Depends(auth.current_identity)):
+        """Persist a generated export artifact under the draft directory, record an append-only
+        audit entry (who, units, SHA-256), and return the file."""
+        d, shop, sha, who, at, printed = _prepare_export(draft_id, kind, units, user, ident)
+        data, fname, media_type = _render_export(d, kind, units, shop, sha, printed)
+        out_dir = svc.draft_dir(draft_id) / "exports" / units
+        out_dir.mkdir(parents=True, exist_ok=True)
+        dest = (out_dir / sanitize_path_value(fname)).resolve()
+        if not dest.is_relative_to(out_dir.resolve()):
+            raise HTTPException(400, "invalid export filename")
+        dest.write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
         svc.store.audit(draft_id, who, "export", kind, None,
-                        {"units": units, "file": p.name, "sha256": file_sha256(p), "approval_sha256": sha,
+                        {"units": units, "file": dest.name, "sha256": digest, "approval_sha256": sha,
                          "status": d.status.value, "superseded_by": printed.superseded_by},
                         at=at, auth=ident.stamp())
-        media = {".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                 ".pdf": "application/pdf", ".qif": "application/xml", ".csv": "text/csv", ".zip": "application/zip"}
-        return FileResponse(p, media_type=media.get(p.suffix, "application/octet-stream"), filename=p.name)
+        return Response(content=data, media_type=media_type,
+                        headers={"Content-Disposition": f'attachment; filename="{dest.name}"'})
+
+    @r.post("/drafts/{draft_id}/exports")
+    def post_export_bundle(draft_id: str, body: dict | None = Body(default=None),
+                           ident: Identity = Depends(auth.current_identity)):
+        """Persist and audit a bundle of exports for ``draft_id`` in one call."""
+        b = dict(body or {})
+        units = str(b.get("units") or "mm")
+        if units not in ("mm", "in"):
+            raise HTTPException(422, "units is mm or in")
+        user = b.get("user")
+        shop = svc._shop_or_none()
+        req_kinds = b.get("kinds") or (["traveler", "fai", "qif"] + (["quote"] if shop is not None else []))
+        if not isinstance(req_kinds, list) or not req_kinds:
+            raise HTTPException(422, "kinds must be a non-empty list of export kinds")
+        files_meta = []
+        for k in req_kinds:
+            ks = str(k).strip().lower()
+            d, s_obj, sha, who, at, printed = _prepare_export(draft_id, ks, units, user, ident)
+            data, fname, _media = _render_export(d, ks, units, s_obj, sha, printed)
+            out_dir = svc.draft_dir(draft_id) / "exports" / units
+            out_dir.mkdir(parents=True, exist_ok=True)
+            dest = (out_dir / sanitize_path_value(fname)).resolve()
+            dest.write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            svc.store.audit(draft_id, who, "export", ks, None,
+                            {"units": units, "file": dest.name, "sha256": digest, "approval_sha256": sha,
+                             "status": d.status.value, "superseded_by": printed.superseded_by},
+                            at=at, auth=ident.stamp())
+            files_meta.append({"kind": ks, "filename": dest.name, "bytes": len(data), "sha256": digest})
+        return {"draft_id": draft_id, "units": units, "files": files_meta}
+
+    # ---------- shop validation shortcut ----------
+
+    @r.get("/shop/validate")
+    def validate_shop():
+        """Validate the current shop configuration (registered ahead of /shop/{section})."""
+        from mfgr.shopconf.validate import problems
+
+        probs = problems(svc.shop_file.load())
+        return {"ok": len(probs) == 0, "count": len(probs), "errors": probs, "problems": probs}
 
     dec = decisions_api.Decisions(svc)
     if dec.apply not in svc.after_draft:
@@ -740,7 +1142,49 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     asm_svc = AssemblyService(store=svc.store, data_dir=svc.data_dir, shop_fn=svc._shop_or_none,
                               runner_fn=lambda: svc.runner)
     app.state.assemblies = asm_svc
-    asm_r = assembly_api.router(asm_svc, lambda: svc.backend_factory(svc.carbon), svc.carbon.backend)
+
+    # ---------- compare & project TDP package ZIP ----------
+
+    @r.get("/compare")
+    def compare_revisions(base_project: str | None = None, target_project: str | None = None,
+                          base_rev: str | None = None, target_rev: str | None = None,
+                          base_draft: str | None = None, target_draft: str | None = None,
+                          project: str | None = None, base: str | None = None, target: str | None = None):
+        """Deterministic JSON diff between two projects, revisions, or drafts."""
+        return compare_scopes(
+            svc, asm_svc,
+            base_project=base_project, target_project=target_project,
+            base_rev=base_rev, target_rev=target_rev,
+            base_draft=base_draft, target_draft=target_draft,
+            project=project, base=base, target=target,
+        )
+
+    @r.get("/projects/{project}/package.zip")
+    def get_project_package_zip(project: str, units: str = "mm", user: str | None = None,
+                                ident: Identity = Depends(auth.current_identity)):
+        """Read-only in-memory Technical Data Package (TDP) ZIP with MANIFEST_SHA256.json."""
+        if units not in ("mm", "in"):
+            raise HTTPException(422, "units is mm or in")
+        who = ident.user or ((user or "").strip() if ident.mode == "local" else "") or "unnamed (local mode)"
+        zip_bytes, _manifest = build_project_package_zip(svc, project, asm_svc, printed_by=who, units=units)
+        safe_proj = re.sub(r"[^A-Za-z0-9._-]+", "_", project).strip("_") or "project"
+        return Response(content=zip_bytes, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{safe_proj}_TDP.zip"'})
+
+    @r.post("/projects/{project}/package.zip")
+    def post_project_package_zip(project: str, units: str = "mm", user: str | None = None,
+                                 ident: Identity = Depends(auth.current_identity)):
+        """Build and stream the project Technical Data Package (TDP) ZIP with MANIFEST_SHA256.json."""
+        if units not in ("mm", "in"):
+            raise HTTPException(422, "units is mm or in")
+        who = ident.user or ((user or "").strip() if ident.mode == "local" else "") or "unnamed (local mode)"
+        zip_bytes, _manifest = build_project_package_zip(svc, project, asm_svc, printed_by=who, units=units)
+        safe_proj = re.sub(r"[^A-Za-z0-9._-]+", "_", project).strip("_") or "project"
+        return Response(content=zip_bytes, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{safe_proj}_TDP.zip"'})
+
+    asm_r = assembly_api.router(asm_svc, lambda: svc.backend_factory(svc.carbon), svc.carbon.backend,
+                                jobs=asm_jobs)
     for router in (open_r, r, decisions_api.router(svc), shop_api.router(svc), ops.ops_router(svc), asm_r):
         app.include_router(router)
         app.include_router(router, prefix="/api", include_in_schema=False)
