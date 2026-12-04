@@ -21,7 +21,8 @@ pipeline, from STEP to Carbon, and says where to start reading.
   escaped errors (a wrong value marked ready), one issue per category, with how to reproduce
   them. This is where the tool gets more trustworthy on new parts.
 - Area labels: `accuracy`, `drawings`, `carbon`, `docs`, `onshape`, `enhancement`, `bug`.
-- The [roadmap in the README](README.md#roadmap) maps each area to its issues.
+- The [status and roadmap in the README](README.md#status-and-roadmap) maps each area to its issues.
+- All participation is covered by our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 Comment on an issue before you start, so that it can be marked as taken.
 

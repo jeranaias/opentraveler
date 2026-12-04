@@ -3,10 +3,11 @@
 OpenTraveler drafts routings, inspection plans, ballooned 2D drawings, and collision-checked assembly build packages straight from CAD and BOMs.
 Engineers settle flagged decisions, clear physical release gates, sign with a SHA-256 content hash, and release to [Carbon ERP](https://carbon.ms) with read-back verification or export a standalone Technical Data Package.
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![CI](https://github.com/jeranaias/opentraveler/actions/workflows/ci.yml/badge.svg)](https://github.com/jeranaias/opentraveler/actions/workflows/ci.yml)
 [![Drawings](https://github.com/jeranaias/opentraveler/actions/workflows/drawings.yml/badge.svg)](https://github.com/jeranaias/opentraveler/actions/workflows/drawings.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+[![Live Demo & Docs](https://img.shields.io/badge/docs%20%26%20demo-GitHub%20Pages-b33612)](https://jeranaias.github.io/opentraveler/)
 [![Testbench](https://img.shields.io/endpoint?url=https%3A%2F%2Fjeranaias.github.io%2Fopentraveler%2Fstatus%2Ftestbench.json)](https://jeranaias.github.io/opentraveler/results/)
 
 <picture>
@@ -16,7 +17,11 @@ Engineers settle flagged decisions, clear physical release gates, sign with a SH
 
 <sub>Live server running on the synthetic multi-project demo (`bracket-kit` / `OT-1001`): 3D model coloured by setup, structured **To decide** cards, project switcher in the top bar, and one-click shop-floor exports.</sub>
 
-**Try it in your browser:** [live demo](https://jeranaias.github.io/opentraveler/demo/) (runs in-page on synthetic sample data; nothing is sent anywhere) · **Evaluating for a shop?** See the [pilot playbook](docs/pilot-playbook.md) · **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **Measured status:** [docs/STATUS.md](docs/STATUS.md).
+**Try it in your browser:** [live demo](https://jeranaias.github.io/opentraveler/demo/) (runs in-page on 3 synthetic projects; nothing is sent anywhere) · **Evaluating for a shop?** See the [pilot playbook](docs/pilot-playbook.md) · **Docs:** [docs/README.md](docs/README.md) · **Measured status:** [docs/STATUS.md](docs/STATUS.md) · **Companion tool:** [Datum](https://github.com/jeranaias/datum).
+
+## Who it's for
+
+Manufacturing engineers, machine shops, and hardware teams turning released CAD and BOMs into shop-floor packages without re-typing routings, inspection sheets, and assembly instructions by hand. Every number comes from deterministic Python geometry and shop rules, every uncertain decision or physical collision blocks release until a named engineer settles or waives it, and every approval binds a SHA-256 content hash before anything reaches the shop floor or ERP.
 
 ## Feature tour
 
@@ -143,6 +148,23 @@ CARBON_BACKEND=http CARBON_API_URL=https://your-carbon-host CARBON_API_KEY=crbn_
 docker compose --profile mcp up                     # adds MCP HTTP server on http://127.0.0.1:8765/mcp
 ```
 
+<details>
+<summary>Verified 60-second clean-venv smoke output (<code>examples/hero/make_all.py</code>, <code>mfgr.assembly.example</code> &amp; <code>/api/health</code>)</summary>
+
+```text
+$ uv run python examples/hero/make_all.py --only robot_elbow_bracket
+OK   robot_elbow_bracket: {'step': 'out/robot_elbow_bracket.step', 'volume_mm3': 204040.8, 'faces': 120, 'solids': 1, 'bbox_mm': [218.0, 72.0, 28.0], 'seconds': 3.2}
+SUMMARY built=1 failed=0 []
+
+$ uv run python -m mfgr.assembly.example out/cart
+{'bom': PosixPath('out/cart/bom.csv'), 'sequence': PosixPath('out/cart/sequence.json'), 'meshes': PosixPath('out/cart/meshes'), 'shop': PosixPath('out/cart/shop.json')}
+
+$ curl -s http://127.0.0.1:8000/api/health
+{"ok":true,"carbon":{"backend":"mock","api_url":null,"app_url":null,"api_key_set":false,"db_url_set":false},"auth":"local","auth_mode":"local","erp_label":"ERP","currency":"USD","independent_approval":false}
+```
+
+</details>
+
 Full walkthrough, curl commands for parts, projects, and assemblies, auth proxy setup, and every endpoint: [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
 ## Architecture & guardrails
@@ -190,7 +212,28 @@ Three backends: `http` (official Carbon API v1 via durable retry queue for 429/5
 
 <sub>OT-1001 in a self-hosted Carbon test instance (released 2026-11-29 via the DB test backend with drawing PDF/DXF attached and 0 read-back differences). Not affiliated with Carbon Manufacturing Systems; uses only Carbon's public interface.</sub>
 
+## How it pairs with Datum
+
+[Datum](https://github.com/jeranaias/datum) ([site & read-only demo](https://jeranaias.github.io/datum/)) tracks a hardware design's key parameters, analysis runs, staleness cascades, and 4-pillar release readiness in plain files committed beside your engineering code. **Datum is design to issue; OpenTraveler is issue to shop floor.**
+
+- Datum freezes hashed design configurations (`datum issue`) and ingests OpenTraveler `ASM-01..12` assembly release gates (`ot_gates`, opened strictly read-only `mode=ro`) and shop-floor review findings (`ot_findings`) directly into its `Build & manufacturing` verification pillar.
+- Both web apps and GitHub Pages sites share one engineering visual language (matched light/dark tokens and drafting-sheet documentation) so the pair reads as one tool family.
+
+## Documentation
+
+| Guide | Contents |
+|---|---|
+| [docs/README.md](docs/README.md) | Complete documentation index across all 23 guides |
+| [docs/QUICKSTART.md](docs/QUICKSTART.md) | Clean-venv (`uv`) and Docker install, synthetic examples, REST API, auth proxy |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Module map, pipeline data flow, sandboxed geometry, web UI, test layout |
+| [docs/STATUS.md](docs/STATUS.md) | Measured baselines (Carbon, 8/8 hero drawings, 1,000-part testbench) & honest gaps |
+| [docs/ASSEMBLY_RIGOR.md](docs/ASSEMBLY_RIGOR.md) | `ASM-01..12` gates, exact TriBVH collision, StepPlayer, proposer, DFA, travelers |
+| [docs/native-drawing-types.md](docs/native-drawing-types.md) | Wire harnesses, CNC nests, tooling, composite/cylindrical shells, GAs, broken views |
+| [docs/pilot-playbook.md](docs/pilot-playbook.md) | Evaluating OpenTraveler on five parts your shop has already built |
+| [docs/images/README.md](docs/images/README.md) | Inventory of `1440x900` light/dark WebP captures and StepPlayer walkthrough GIF |
+| [CHANGELOG.md](CHANGELOG.md) & [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) | Revision history and `v0.1.0` draft release notes |
+
 ## Licensing & contributing
 
 - **License:** Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Dependencies are MIT/BSD/Apache-2.0 except OCCT (via OCP / build123d), dynamically loaded unmodified under LGPL-2.1 ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
-- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [good first issues](https://github.com/jeranaias/opentraveler/labels/good%20first%20issue), and [Discussions](https://github.com/jeranaias/opentraveler/discussions).
+- **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md), or browse [good first issues](https://github.com/jeranaias/opentraveler/labels/good%20first%20issue) and [Discussions](https://github.com/jeranaias/opentraveler/discussions).
