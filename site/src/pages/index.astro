@@ -12,6 +12,7 @@ import InProgress from '../components/InProgress.astro';
 import ShopDocs from '../components/ShopDocs.astro';
 import OnshapeNext from '../components/OnshapeNext.astro';
 import BuildInPublic from '../components/BuildInPublic.astro';
+import CompanionBand from '../components/CompanionBand.astro';
 import heroData from '../data/hero.json';
 import pipeline from '../data/pipeline.json';
 import story from '../data/story.json';
@@ -256,9 +257,16 @@ const showcase = [
   </section>
 
   <section class="section">
+    <div class="wrap">
+      <Dim n="07">Design to issue &middot; issue to shop floor</Dim>
+      <CompanionBand />
+    </div>
+  </section>
+
+  <section class="section">
     <div class="wrap two">
       <div>
-        <Dim n="07">Testbench</Dim>
+        <Dim n="08">Testbench</Dim>
         {results.placeholder ? (
           <InProgress compact title={(results as any).held ? 'Testbench rerun in progress' : 'First testbench run'} text={(results as any).held ? 'Being rerun after accuracy fixes. Results, escaped errors and first-pass yield over parts with known answers appear here when published.' : 'Releases, escaped errors and first-pass yield over parts with known answers.'} source="docs/status/testbench.json"><p class="ip-more"><a href={`${base}results/`}>Results page</a></p></InProgress>
         ) : (
@@ -267,7 +275,7 @@ const showcase = [
         )}
       </div>
       <div>
-        <Dim n="08">Revisions</Dim>
+        <Dim n="09">Revisions</Dim>
         <table class="data">
           <thead><tr><th>Rev</th><th>Description</th><th>Date</th></tr></thead>
           <tbody>{changelog.map((r: any) => <tr><td class="mono">{r.rev}</td><td>{r.description}</td><td class="mono nowrap">{r.date}</td></tr>)}</tbody>

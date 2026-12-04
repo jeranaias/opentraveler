@@ -200,7 +200,9 @@ table.data td.num { text-align: right; font-variant-numeric: tabular-nums; }
   .section { padding: 20px 14px 26px; }
   .topbar { grid-template-columns: 1fr auto; }
   .topbar nav { grid-column: 1 / -1; grid-row: 2; border-top: var(--hair) solid var(--rule); overflow-x: auto; flex-wrap: nowrap; }
-  .topbar .brand { border-right: 0; }
+  .topbar .brand { border-right: 0; padding: 10px 12px; }
+  .topbar .tools .tool-companion { display: none; }
+  .topbar .tools a, .topbar .tools button { padding: 10px 10px; }
   .titleblock { grid-template-columns: 1fr 1fr; }
   .titleblock > div { border-top: var(--hair) solid var(--rule); }
   .titleblock > div:nth-child(odd) { border-left: 0; }

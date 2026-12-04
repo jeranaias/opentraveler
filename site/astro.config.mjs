@@ -52,6 +52,14 @@ export default defineConfig({
             { label: 'Demo', link: '/demo/' },
           ],
         },
+        {
+          label: 'Companion',
+          items: [
+            { label: 'Datum Site', link: 'https://jeranaias.github.io/datum/' },
+            { label: 'Datum Demo', link: 'https://jeranaias.github.io/datum/demo/' },
+            { label: 'Datum Docs', link: 'https://jeranaias.github.io/datum/docs/quickstart/' },
+          ],
+        },
       ],
     }),
   ],
