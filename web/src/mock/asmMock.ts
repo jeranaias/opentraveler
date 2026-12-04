@@ -29,7 +29,7 @@ function load(): State {
     const raw = sessionStorage.getItem(KEY);
     if (raw) return JSON.parse(raw) as State;
   } catch { /* storage blocked */ }
-  return { view: clone(S.view), scene: clone(S.scene), history: clone(S.history), jobs: {} };
+  return { view: { ...clone(S.view), project: !S.view.project || S.view.project === "Example" ? "Atlas Robotics" : S.view.project }, scene: clone(S.scene), history: clone(S.history), jobs: {} };
 }
 let st = load();
 function save() { try { sessionStorage.setItem(KEY, JSON.stringify(st)); } catch { /* storage blocked */ } }
@@ -65,17 +65,33 @@ function hash(v: AssemblyView): string {
 }
 
 export const asmMock: AsmApi = {
-  async list() {
+  async list(q) {
     await wait(150);
     const v = st.view;
+    const checksTotal = v.checks.length;
+    const checksPassed = v.checks.filter((c) => c.ok).length;
+    const checksWaived = v.checks.filter((c) => !c.ok && c.waived).length;
     const s: AsmSummary = {
       id: v.id, root: v.root, revision: v.revision, description: v.mbom.items[v.root]?.description ?? "", status: v.status,
       ops: v.operations.length, parts: v.mbom.lines.length, serials: v.serials.length,
-      open_questions: v.questions.filter((q) => q.status !== "answered").length,
-      checks_failed: v.checks.filter((c) => !c.ok && c.severity !== "info" && c.severity !== "minor").length,
-      updated_at: st.history[st.history.length - 1]?.at ?? v.created_at, project: v.project, sequence_source: v.sequence_source,
+      open_questions: v.questions.filter((x) => x.status !== "answered").length,
+      checks_failed: v.checks.filter((c) => !c.ok && !c.waived && c.severity !== "info" && c.severity !== "minor").length,
+      checks_total: checksTotal, checks_passed: checksPassed, checks_waived: checksWaived,
+      checks: v.checks.map((c) => ({ id: c.id, name: c.name, ok: c.ok, waived: !!c.waived, severity: c.severity, findings: c.findings.length })),
+      updated_at: st.history[st.history.length - 1]?.at ?? v.created_at, project: v.project || "Atlas Robotics", sequence_source: v.sequence_source,
     };
-    return [s];
+    let rows = [s];
+    if (q?.project?.trim()) rows = rows.filter((r) => (r.project ?? "").trim() === q.project!.trim());
+    if (q?.status && q.status !== "all") {
+      rows = rows.filter((r) => q.status === "review" ? (r.status === "drafted" || r.status === "in_review")
+        : q.status === "approved" ? (r.status === "approved" || r.status === "releasing")
+          : r.status === q.status);
+    }
+    const words = (q?.q ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) {
+      rows = rows.filter((r) => words.every((w) => `${r.root} ${r.description} ${r.project ?? ""} ${r.id}`.toLowerCase().includes(w)));
+    }
+    return rows;
   },
   async get(id) { await wait(150); return clone(find(id)); },
   async scene(id) { find(id); return clone(st.scene); },

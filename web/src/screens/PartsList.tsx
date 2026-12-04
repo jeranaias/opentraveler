@@ -3,10 +3,12 @@ import { BASE, MOCK, api, type DraftPage, type DraftsSummary, type ListSort, typ
 import type { DraftSummary } from "../types";
 import { StatusChip } from "../components/Chips";
 import { Thumb } from "../components/Thumb";
+import { ActiveProjectStrip, ProjectsDashboardGrid } from "../components/ProjectDashboard";
 import { useCountUp } from "../components/theme";
 import { fmtAgo, fmtMin, fmtTime } from "../format";
 import { appendPage, gridMetrics, moveIndex, nextLimit, refreshHead, scrollToRow, visibleRows } from "../paging";
 import { pokeQueue, useStoreVersion } from "../live";
+import { projectOptionLabel, withProjectHash, type ProjectsOverview } from "../projects";
 import { loadUpload, preloadReview, whenIdle } from "../routes";
 import { FirstRun } from "./FirstRun";
 
@@ -39,7 +41,7 @@ const FAMILY_BADGE: Record<string, string> = {
   routed_panel: "Routed", printed: "Printed", moulded_shell: "Moulded",
   wound_tube: "Wound", cored_control_surface: "Cored airfoil",
 };
-type Sort = Extract<ListSort, "updated" | "part" | "flags">;
+type Sort = Extract<ListSort, "updated" | "part" | "flags" | "project">;
 
 const PAGE = 60;       // first page: one fast screenful and some
 const MAX_PAGE = 240;  // a far scroll asks for more at once
@@ -61,9 +63,9 @@ function cycle(r: DraftSummary): { v: string; l: string } | null {
   return { v: fmtMin(r.run_min), l: "min/part run" };
 }
 
-const PartCard = memo(function PartCard(props: { r: DraftSummary; idx: number; delay: number | null }) {
-  const { r } = props;
-  const href = `#/drafts/${encodeURIComponent(r.id)}`;
+const PartCard = memo(function PartCard(props: { r: DraftSummary; idx: number; delay: number | null; activeProject: string }) {
+  const { r, activeProject } = props;
+  const href = withProjectHash(`#/drafts/${encodeURIComponent(r.id)}`, activeProject);
   const c = cycle(r);
   const open = r.status === "drafted" || r.status === "in_review";
   const work = r.decisions ?? r.flags;
@@ -106,7 +108,10 @@ const PartCard = memo(function PartCard(props: { r: DraftSummary; idx: number; d
           <span className="faint ago" title={fmtTime(r.updated_at)}>{fmtAgo(r.updated_at)}</span>
         </div>
         <div className="pc-desc">{r.description || <span className="faint">No description</span>}</div>
-        {r.material && <div className="pc-mat" title={r.material}>{r.material}</div>}
+        <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+          {!activeProject && r.project && <span className="proj-badge" title={`Project: ${r.project}`}>{r.project}</span>}
+          {r.material && <span className="pc-mat" title={r.material}>{r.material}</span>}
+        </div>
         {r.pending?.state === "failed" && r.pending.filename && r.pending.filename !== r.part_number && (
           <div className="pc-mat faint" title={r.pending.error ?? ""}>{r.pending.filename}</div>
         )}
@@ -155,7 +160,13 @@ function scrollerOf(el: HTMLElement): HTMLElement {
   return document.scrollingElement as HTMLElement;
 }
 
-export function PartsList(props: { erpLabel?: string; toast: (m: string, err?: boolean) => void }) {
+export function PartsList(props: {
+  erpLabel?: string;
+  toast: (m: string, err?: boolean) => void;
+  project?: string;
+  projectsOverview?: ProjectsOverview | null;
+  onProjectChange?: (project: string) => void;
+}) {
   const [list, setList] = useState<List | null>(saved?.list ?? null);
   const [sum, setSum] = useState<DraftsSummary | null>(saved?.sum ?? null);
   const [err, setErr] = useState<string | null>(null);
@@ -164,7 +175,12 @@ export function PartsList(props: { erpLabel?: string; toast: (m: string, err?: b
   const [sort, setSort] = useState<Sort>(saved?.query.sort ?? "updated");
   const [q, setQ] = useState(saved?.query.q ?? "");
   const [qDeb, setQDeb] = useState(q);
-  const [project, setProject] = useState(saved?.query.project ?? "");
+  const [localProject, setLocalProject] = useState(saved?.query.project ?? "");
+  const project = props.project !== undefined ? props.project : localProject;
+  const setProject = useCallback((next: string) => {
+    if (props.onProjectChange) props.onProjectChange(next);
+    else setLocalProject(next);
+  }, [props.onProjectChange]);
   const [makeBuy, setMakeBuy] = useState<MakeBuyFilter>(saved?.query.make_buy ?? "");
   const [family, setFamily] = useState<string>(saved?.query.family ?? "");
   const [drawingFailed, setDrawingFailed] = useState<boolean>(saved?.query.drawing_failed ?? false);
@@ -399,9 +415,9 @@ export function PartsList(props: { erpLabel?: string; toast: (m: string, err?: b
   for (let i = startIdx; i < endIdx; i++) {
     const d = delayOf(i - startIdx);
     if (!cur) { items.push(<SkeletonCard key={`sk${i}`} delay={d} />); continue; }
-    if (i < pending.length) { items.push(<PartCard key={pending[i].id} r={pending[i]} idx={i} delay={d} />); continue; }
+    if (i < pending.length) { items.push(<PartCard key={pending[i].id} r={pending[i]} idx={i} delay={d} activeProject={project} />); continue; }
     const j = i - pending.length;
-    if (j < rows.length) { items.push(<PartCard key={rows[j].id} r={rows[j]} idx={i} delay={d} />); continue; }
+    if (j < rows.length) { items.push(<PartCard key={rows[j].id} r={rows[j]} idx={i} delay={d} activeProject={project} />); continue; }
     if (i === count - 1 && !empty) {
       items.push(
         <button key="drop" className="pcard drop-card" onClick={() => setUpload({ file: null })}>
@@ -428,7 +444,11 @@ export function PartsList(props: { erpLabel?: string; toast: (m: string, err?: b
       <div className="page-head">
         <div className="ph-title">
           <h1>Parts</h1>
-          <span className="muted">Drafts from STEP: routing, inspection plan and drawing, each awaiting review before release.</span>
+          <span className="muted">
+            {project
+              ? <>Showing parts in <b>{project}</b>: routing, inspection plan and drawing, each awaiting review before release.</>
+              : "Drafts from STEP: routing, inspection plan and drawing, each awaiting review before release."}
+          </span>
         </div>
         <div className="stats">
           <Stat n={sum?.total ?? 0} label="Drafts" />
@@ -438,6 +458,13 @@ export function PartsList(props: { erpLabel?: string; toast: (m: string, err?: b
           <Stat n={sum?.released ?? 0} label="Released" tone="ok" />
         </div>
       </div>
+      {props.projectsOverview && project && (() => {
+        const dash = props.projectsOverview.projects.find((p) => p.name === project);
+        return dash ? <ActiveProjectStrip dashboard={dash} onClear={() => setProject("")} /> : null;
+      })()}
+      {props.projectsOverview && !project && props.projectsOverview.projects.length > 0 && (
+        <ProjectsDashboardGrid overview={props.projectsOverview} onSelect={setProject} />
+      )}
       <div className="toolbar">
         <div className="seg" role="tablist" aria-label="Filter by status">
           {FILTERS.map((f) => (
@@ -449,22 +476,25 @@ export function PartsList(props: { erpLabel?: string; toast: (m: string, err?: b
         </div>
         <div className="searchbox">
           <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" fill="none" /><path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
-          <input ref={search} placeholder="Part number, description, material" value={q} onChange={(e) => setQ(e.target.value)}
+          <input ref={search} placeholder={project ? `Search parts in ${project}…` : "Part number, description, material, project"} value={q} onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") { setQ(""); (e.target as HTMLInputElement).blur(); }
               if (e.key === "Enter") { setQDeb(q); if (loaded) focusCard(0); }
             }} />
           <kbd>/</kbd>
         </div>
-        {(sum?.projects.length ?? 0) > 0 && (
+        {((props.projectsOverview?.projects.length ?? 0) > 0 || (sum?.projects.length ?? 0) > 0) && (
           <select className="select" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Filter by project">
-            <option value="">All projects</option>
-            {sum!.projects.map((x) => <option key={x} value={x}>{x}</option>)}
+            <option value="">All projects{props.projectsOverview ? ` (${props.projectsOverview.totals.parts.total})` : ""}</option>
+            {props.projectsOverview && props.projectsOverview.projects.length > 0
+              ? props.projectsOverview.projects.map((p) => <option key={p.name} value={p.name}>{projectOptionLabel(p, "parts")}</option>)
+              : (sum?.projects ?? []).map((x) => <option key={x} value={x}>{x}</option>)}
           </select>
         )}
         <select className="select" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
           <option value="updated">Recently updated</option>
           <option value="part">Part number</option>
+          <option value="project">Project (A–Z)</option>
           <option value="flags">Most to decide</option>
         </select>
         <div className="spacer" />
@@ -513,7 +543,7 @@ export function PartsList(props: { erpLabel?: string; toast: (m: string, err?: b
       )}
       {upload && (
         <Suspense fallback={null}>
-          <UploadDialog initialFile={upload.file} onClose={() => setUpload(null)} onUploaded={onUploaded} />
+          <UploadDialog initialFile={upload.file} defaultProject={project} onClose={() => setUpload(null)} onUploaded={onUploaded} />
         </Suspense>
       )}
     </div>

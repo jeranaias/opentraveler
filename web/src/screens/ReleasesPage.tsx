@@ -1,9 +1,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { BASE, MOCK, api } from "../api";
+import { ActiveProjectStrip } from "../components/ProjectDashboard";
 import { fmtTime } from "../format";
 import { opsApi, releasesCsvUrl } from "../ops/opsApi";
-import { OUTCOME_LABEL, approvers, counts, csvQuery, filterReleases, shortHash, targetLabel, type ReleaseFilter } from "../ops/releases";
+import { OUTCOME_LABEL, approvers, counts, csvQuery, filterReleases, shortHash, targetLabel, type ReleaseFilter, type ReleaseSort } from "../ops/releases";
 import type { ReleaseOutcome, ReleaseRecord } from "../ops/types";
+import { projectOptionLabel, withProjectHash, type ProjectsOverview } from "../projects";
 import "../ops/ops.css";
 
 const RESULTS: ("" | ReleaseOutcome)[] = ["", "released", "refused", "failed", "in_progress"];
@@ -96,45 +98,67 @@ function Empty(props: { total: number; erpLabel: string }) {
   );
 }
 
-export function ReleasesPage(props: { erpLabel?: string }) {
+export function ReleasesPage(props: {
+  erpLabel?: string;
+  project?: string;
+  projectsOverview?: ProjectsOverview | null;
+  onProjectChange?: (project: string) => void;
+}) {
   const erpLabel = props.erpLabel || "ERP";
   const [rows, setRows] = useState<ReleaseRecord[] | null>(null);
   const [projects, setProjects] = useState<string[]>([]);
-  const [project, setProject] = useState<string>("");
+  const [localProject, setLocalProject] = useState<string>("");
   const [err, setErr] = useState<string | null>(null);
-  const [f, setF] = useState<ReleaseFilter>({ part: "", approver: "", result: "" });
+  const [f, setF] = useState<ReleaseFilter>({ part: "", approver: "", result: "", q: "", sort: "requested" });
   const [open, setOpen] = useState<string | null>(null);
 
+  const project = props.project !== undefined ? props.project : localProject;
+  const setProject = useCallback((next: string) => {
+    if (props.onProjectChange) props.onProjectChange(next);
+    else setLocalProject(next);
+  }, [props.onProjectChange]);
+
   const load = useCallback(async () => {
-    try { setRows((await opsApi.listReleases()).releases); setErr(null); }
+    try { setRows((await opsApi.listReleases({ project: project || undefined })).releases); setErr(null); }
     catch (e) { setErr(String((e as Error).message ?? e)); }
-  }, []);
+  }, [project]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
+    if (props.projectsOverview) {
+      setProjects(props.projectsOverview.projects.map((p) => p.name));
+      return;
+    }
     let off = false;
     void (async () => {
       try {
         const s = await (await api()).summary();
-        if (!off) {
-          setProjects(s.projects);
-          if (s.projects.length && !project) setProject(s.projects[0]);
-        }
+        if (!off) setProjects(s.projects);
       } catch { /* older API without summary */ }
     })();
     return () => { off = true; };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [props.projectsOverview]);
 
-  const shown = useMemo(() => (rows ? filterReleases(rows, f) : null), [rows, f]);
+  const effFilter = useMemo<ReleaseFilter>(() => ({ ...f, project }), [f, project]);
+  const shown = useMemo(() => (rows ? filterReleases(rows, effFilter) : null), [rows, effFilter]);
   const c = useMemo(() => counts(rows ?? []), [rows]);
   const names = useMemo(() => approvers(rows ?? []), [rows]);
-  const tdpProject = project || projects[0] || "default";
+  const tdpProject = project || projects[0] || "";
+  const activeDash = useMemo(
+    () => (project ? props.projectsOverview?.projects.find((p) => p.name === project) ?? null : null),
+    [project, props.projectsOverview],
+  );
+  const projectList = props.projectsOverview?.projects ?? [];
 
   return (
     <div className="page ops">
       <div className="page-head">
         <div className="ph-title">
           <h1>Releases</h1>
-          <span className="muted">Every release attempt to {erpLabel}, newest first: who approved, what was signed, where it went and what came back.</span>
+          <span className="muted">
+            {project
+              ? <>Release attempts in <b>{project}</b> to {erpLabel}, newest first: who approved, what was signed, where it went and what came back.</>
+              : <>Every release attempt to {erpLabel}, newest first: who approved, what was signed, where it went and what came back.</>}
+          </span>
         </div>
         {rows && rows.length > 0 && (
           <div className="stats">
@@ -144,20 +168,42 @@ export function ReleasesPage(props: { erpLabel?: string }) {
           </div>
         )}
       </div>
+
+      {activeDash && <ActiveProjectStrip dashboard={activeDash} onClear={() => setProject("")} />}
+
       <div className="toolbar">
-        {projects.length > 0 && (
-          <select className="select" value={project} aria-label="Project for Technical Data Package" onChange={(e) => setProject(e.target.value)}>
-            {projects.map((p) => <option key={p} value={p}>{p}</option>)}
+        <div className="searchbox">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" fill="none" /><path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+          <input
+            placeholder={project ? `Search releases in ${project}…` : "Part number, description, approver, project"}
+            value={f.q ?? ""}
+            aria-label="Search releases"
+            onChange={(e) => setF({ ...f, q: e.target.value })}
+            onKeyDown={(e) => { if (e.key === "Escape") setF({ ...f, q: "" }); }}
+          />
+        </div>
+        {(projectList.length > 0 || projects.length > 0) && (
+          <select className="select" value={project} aria-label="Filter releases by project" onChange={(e) => setProject(e.target.value)}>
+            <option value="">All projects{props.projectsOverview ? ` (${props.projectsOverview.totals.releases.total})` : ""}</option>
+            {projectList.length > 0
+              ? projectList.map((p) => <option key={p.name} value={p.name}>{projectOptionLabel(p, "releases")}</option>)
+              : projects.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         )}
-        {MOCK
-          ? <button className="btn" disabled title="Run the server to generate a Technical Data Package ZIP">Download TDP ZIP</button>
+        <select className="select" value={f.sort ?? "requested"} aria-label="Sort releases" onChange={(e) => setF({ ...f, sort: e.target.value as ReleaseSort })}>
+          <option value="requested">Newest first</option>
+          <option value="project">Project (A–Z)</option>
+          <option value="part">Part number</option>
+          <option value="result">Result</option>
+        </select>
+        {MOCK || !tdpProject
+          ? <button className="btn" disabled title={MOCK ? "Run the server to generate a Technical Data Package ZIP" : "Select a project to download its TDP ZIP"}>Download TDP ZIP</button>
           : <a className="btn" href={`${BASE}/projects/${encodeURIComponent(tdpProject)}/package.zip`} download title={`Download Technical Data Package ZIP for ${tdpProject}`}>Download TDP ZIP</a>}
         <div className="spacer" />
         <button className="btn ghost" onClick={() => void load()}>Refresh</button>
         {MOCK
           ? <button className="btn" disabled title="Sample data has no release records">Export CSV</button>
-          : <a className="btn" href={releasesCsvUrl(csvQuery(f))} download title="Download the filtered register as CSV (generated by the server)">Export CSV</a>}
+          : <a className="btn" href={releasesCsvUrl(csvQuery(effFilter))} download title="Download the filtered register as CSV (generated by the server)">Export CSV</a>}
       </div>
       {rows && rows.length > 0 && (
         <div className="toolbar">
@@ -189,7 +235,7 @@ export function ReleasesPage(props: { erpLabel?: string }) {
           <table className="grid rl">
             <thead>
               <tr>
-                <th>Part / rev</th><th>Approver</th><th>Approved</th><th>Content hash</th><th>Released</th>
+                <th>Part / rev</th><th>Project</th><th>Approver</th><th>Approved</th><th>Content hash</th><th>Released</th>
                 <th>Target</th><th>{erpLabel}</th><th>Result</th><th>Attached</th>
               </tr>
             </thead>
@@ -199,9 +245,10 @@ export function ReleasesPage(props: { erpLabel?: string }) {
                   <tr className={`clickable${open === r.id ? " selected" : ""}`} onClick={() => setOpen(open === r.id ? null : r.id)}
                     aria-expanded={open === r.id}>
                     <td>
-                      <span className="num rl-pn">{r.part_number ?? "—"}</span>
+                      <a href={withProjectHash(`#/drafts/${encodeURIComponent(r.draft_id)}`, project)} className="num rl-pn" onClick={(e) => e.stopPropagation()}>{r.part_number ?? "—"}</a>
                       {r.part_revision && <span className="faint"> rev {r.part_revision}</span>}
                     </td>
+                    <td>{r.project ? <span className="proj-badge">{r.project}</span> : <span className="faint">—</span>}</td>
                     <td>{r.approved_by ?? <span className="faint">—</span>}</td>
                     <td className="num">{fmtTime(r.approved_at)}</td>
                     <td className="num" title={r.content_sha256 ?? "no signed approval"}>{shortHash(r.content_sha256)}</td>
@@ -211,7 +258,7 @@ export function ReleasesPage(props: { erpLabel?: string }) {
                     <td><ResultCell r={r} /></td>
                     <td><AttachCell r={r} /></td>
                   </tr>
-                  {open === r.id && <tr className="detail"><td colSpan={9}><Detail r={r} /></td></tr>}
+                  {open === r.id && <tr className="detail"><td colSpan={10}><Detail r={r} /></td></tr>}
                 </Fragment>
               ))}
             </tbody>

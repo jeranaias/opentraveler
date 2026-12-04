@@ -23,6 +23,7 @@ import { countFlags, openQuestions, type AnswerField } from "./flags";
 import { openDecisions } from "./decide";
 import { guardApproverName } from "./names";
 import type { ReviewRule } from "./shopTypes";
+import type { ProjectSort, ProjectsOverview } from "./projects";
 
 export interface BulkResult {
   results: { draft_id: string; ref: string; ok: boolean; error?: string; already?: boolean }[];
@@ -70,7 +71,7 @@ export interface PrintRequirement {
   note?: string | null;
 }
 
-export type ListSort = "updated" | "part" | "flags" | "created";
+export type ListSort = "updated" | "part" | "flags" | "created" | "project";
 export type ListStatus = "all" | "review" | "approved" | "released" | "failed";
 
 /** GET /drafts?limit=... : one page, filtered, searched and sorted by the server. */
@@ -133,6 +134,7 @@ export interface Api {
   listDrafts(): Promise<DraftSummary[]>;
   listPage(q: ListQuery): Promise<DraftPage>;
   summary(project?: string, signal?: AbortSignal): Promise<DraftsSummary>;
+  projects(opts?: { project?: string; sort?: ProjectSort; q?: string; signal?: AbortSignal }): Promise<ProjectsOverview>;
   queue(signal?: AbortSignal): Promise<QueueState>;
   /** an asset URL from Draft.assets (immutable blob) */
   getAsset(url: string, kind: "binary", signal?: AbortSignal): Promise<ArrayBuffer>;
@@ -413,6 +415,14 @@ const http: Api = {
       released: b.released ?? 0, failed: b.failed ?? 0, decisions: b.decisions ?? 0, exact: b.exact ?? true,
       gate_pending: b.gate_pending ?? 0, projects: b.projects ?? [], pending: Number(b.pending ?? 0), version: b.version ?? 0,
     };
+  },
+  async projects(opts) {
+    const p = new URLSearchParams();
+    if (opts?.project) p.set("project", opts.project);
+    if (opts?.sort) p.set("sort", opts.sort);
+    if (opts?.q?.trim()) p.set("q", opts.q.trim());
+    const qs = p.toString();
+    return (await req(`/projects${qs ? `?${qs}` : ""}`, { signal: opts?.signal })) as ProjectsOverview;
   },
   async queue(signal) {
     const b = (await req("/queue", { signal })) as Partial<QueueState>;

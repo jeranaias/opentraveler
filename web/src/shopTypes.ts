@@ -165,7 +165,7 @@ export interface ShopView {
   meta: ShopMeta;
 }
 
-export interface Affected { draft_id: string; part_number: string; revision: string; status: string; fixes: string[] }
+export interface Affected { draft_id: string; part_number: string; revision: string; project?: string | null; status: string; fixes: string[] }
 
 export interface SectionDiff {
   added: string[];

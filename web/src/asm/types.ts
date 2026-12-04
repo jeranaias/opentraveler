@@ -278,7 +278,9 @@ export interface AssemblyView {
   shop_work_centers: { id: string; name: string; kind: string }[];
 }
 
-export interface AsmSummary { id: string; root: string; revision: string; description: string; status: AsmStatus; ops: number; parts: number; serials: number; open_questions: number; checks_failed: number; updated_at: string; project?: string | null; sequence_source: string }
+export interface AsmCheckSummary { id: string; name: string; ok: boolean; waived?: boolean; severity: string; findings: number }
+
+export interface AsmSummary { id: string; root: string; revision: string; description: string; status: AsmStatus; ops: number; parts: number; serials: number; open_questions: number; checks_failed: number; checks_total?: number; checks_passed?: number; checks_waived?: number; checks?: AsmCheckSummary[]; updated_at: string; project?: string | null; sequence_source: string }
 
 export interface SceneInstance {
   id: string;

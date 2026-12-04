@@ -2,7 +2,16 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { ApiError } from "../../api";
 import { problemsOf, shopApi } from "../../shopApi";
 import type { Affected, Problem, SaveResult, Section, ShopView } from "../../shopTypes";
+import type { ShopSort, ShopUsage } from "../../projects";
 import { pkey } from "./RowTable";
+
+export interface ShopFilterCtx {
+  project: string;
+  onlyUsed: boolean;
+  q: string;
+  sort: ShopSort;
+  usage: ShopUsage | null;
+}
 
 export interface SectionCtx {
   view: ShopView;
@@ -11,6 +20,7 @@ export interface SectionCtx {
   toast: (msg: string, err?: boolean) => void;
   reload: () => void;
   setDirty: (section: Section, dirty: boolean) => void;
+  filter: ShopFilterCtx;
 }
 
 export function problemMap(probs: Problem[]): Map<string, Problem[]> {
@@ -166,6 +176,7 @@ export function AffectedBanner(props: { affected: Affected[]; onClose: () => voi
             <li key={a.draft_id}>
               <a className="num" href={`#/drafts/${encodeURIComponent(a.draft_id)}`}>{a.part_number}</a>
               <span className="faint"> rev {a.revision}</span>
+              {a.project && <span className="proj-badge" style={{ marginLeft: 6 }}>{a.project}</span>}
               <span className="muted"> · {a.fixes.join("; ")}</span>
               {s?.busy && <span className="chip accent">Re-drafting…</span>}
               {s?.cleared && <span className="chip ok">{s.cleared.length ? `${s.cleared.length} cleared` : "re-drafted"}{s.after != null ? ` · ${s.after} flagged` : ""}</span>}

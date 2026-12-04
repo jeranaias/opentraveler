@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 /** True when the dark theme is showing (explicit choice or the OS setting). */
 export function isDark(): boolean {
+  if (typeof document === "undefined" || typeof window === "undefined") return false;
   const t = document.documentElement.dataset.theme;
   if (t === "dark") return true;
   if (t === "light") return false;
@@ -19,6 +20,7 @@ export function useDark(): boolean {
 }
 
 export function reducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 

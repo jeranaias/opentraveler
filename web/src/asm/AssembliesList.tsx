@@ -1,41 +1,89 @@
 // Assemblies: every imported BOM with its state, and the import dialog (indented BOM,
 // optional build sequence, assembly STEP and item meshes).
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { MOCK } from "../api";
 import { StatusChip } from "../components/Chips";
 import { Dialog } from "../components/Dialog";
+import { ActiveProjectStrip } from "../components/ProjectDashboard";
 import { fmtAgo, fmtTime } from "../format";
+import { projectOptionLabel, withProjectHash, type AsmSort, type ProjectsOverview } from "../projects";
 import type { DraftStatus } from "../types";
 import { asmApi } from "./api";
 import type { AsmSummary } from "./types";
 import "./asm.css";
 
-export function AssembliesList(props: { toast: (m: string, err?: boolean) => void }) {
+type AsmStatusFilter = "all" | "review" | "approved" | "released";
+
+export function AssembliesList(props: {
+  toast: (m: string, err?: boolean) => void;
+  project?: string;
+  projectsOverview?: ProjectsOverview | null;
+  onProjectChange?: (project: string) => void;
+}) {
   const [rows, setRows] = useState<AsmSummary[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [localProject, setLocalProject] = useState("");
+  const [status, setStatus] = useState<AsmStatusFilter>("all");
+  const [sort, setSort] = useState<AsmSort>("updated");
+  const [q, setQ] = useState("");
+  const [qDeb, setQDeb] = useState("");
 
-  const load = async () => {
-    try { setRows(await (await asmApi()).list()); setErr(null); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
-  };
-  useEffect(() => { void load(); }, []);
+  const project = props.project !== undefined ? props.project : localProject;
+  const setProject = useCallback((next: string) => {
+    if (props.onProjectChange) props.onProjectChange(next);
+    else setLocalProject(next);
+  }, [props.onProjectChange]);
+
+  useEffect(() => { const t = window.setTimeout(() => setQDeb(q), 180); return () => window.clearTimeout(t); }, [q]);
+
+  const load = useCallback(async () => {
+    try {
+      setRows(await (await asmApi()).list({
+        project: project || undefined,
+        q: qDeb || undefined,
+        status: status === "all" ? undefined : status,
+        sort,
+      }));
+      setErr(null);
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }, [project, qDeb, status, sort]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const activeDash = useMemo(
+    () => (project ? props.projectsOverview?.projects.find((p) => p.name === project) ?? null : null),
+    [project, props.projectsOverview],
+  );
 
   const open = rows?.filter((r) => r.status === "drafted" || r.status === "in_review").length ?? 0;
-  const q = rows?.reduce((a, r) => a + r.open_questions, 0) ?? 0;
+  const qCount = rows?.reduce((a, r) => a + r.open_questions, 0) ?? 0;
+  const totalChecksPass = rows?.reduce((a, r) => a + (r.checks_passed ?? 0), 0) ?? 0;
+  const totalChecks = rows?.reduce((a, r) => a + (r.checks_total ?? 0), 0) ?? 0;
+  const projectList = props.projectsOverview?.projects ?? [];
 
   return (
     <div className="page asm-list">
       <div className="page-head">
         <div className="ph-title">
           <h1>Assemblies</h1>
-          <span className="muted">An indented BOM becomes an MBOM, an assembly routing, kits, work instructions and travelers, each awaiting review before release.</span>
+          <span className="muted">
+            {project
+              ? <>Showing assemblies in <b>{project}</b>: MBOM, assembly routing, step player, kits, work instructions and travelers.</>
+              : "An indented BOM becomes an MBOM, an assembly routing, kits, work instructions and travelers, each awaiting review before release."}
+          </span>
         </div>
         {rows && (
           <div className="stats">
             <div className="stat"><span className="v num">{rows.length}</span><span className="l">Assemblies</span></div>
             <div className={`stat${open ? " accent" : ""}`}><span className="v num">{open}</span><span className="l">In review</span></div>
-            <div className={`stat${q ? " warn" : ""}`}><span className="v num">{q}</span><span className="l">Questions</span></div>
+            <div className={`stat${qCount ? " warn" : ""}`}><span className="v num">{qCount}</span><span className="l">Questions</span></div>
+            {totalChecks > 0 && (
+              <div className={`stat${totalChecksPass === totalChecks ? " ok" : " warn"}`}>
+                <span className="v num">{totalChecksPass}/{totalChecks}</span><span className="l">Checks pass</span>
+              </div>
+            )}
           </div>
         )}
         <button className="btn primary" onClick={() => setImporting(true)}>
@@ -43,19 +91,73 @@ export function AssembliesList(props: { toast: (m: string, err?: boolean) => voi
           Import BOM
         </button>
       </div>
+
+      {activeDash && <ActiveProjectStrip dashboard={activeDash} onClear={() => setProject("")} />}
+
+      <div className="toolbar">
+        <div className="seg" role="tablist" aria-label="Filter assemblies by status">
+          {([
+            { id: "all", label: "All" },
+            { id: "review", label: "In review" },
+            { id: "approved", label: "Approved" },
+            { id: "released", label: "Released" },
+          ] as { id: AsmStatusFilter; label: string }[]).map((st) => (
+            <button key={st.id} type="button" role="tab" aria-selected={status === st.id} className={status === st.id ? "on" : ""} onClick={() => setStatus(st.id)}>
+              {st.label}
+            </button>
+          ))}
+        </div>
+        <div className="searchbox">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" fill="none" /><path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+          <input
+            value={q}
+            placeholder={project ? `Search assemblies in ${project}…` : "Root part, description, project, BOM item"}
+            aria-label="Search assemblies"
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); setQDeb(""); } }}
+          />
+        </div>
+        {projectList.length > 0 && (
+          <select className="select" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Filter assemblies by project">
+            <option value="">All projects ({props.projectsOverview?.totals.assemblies.total ?? 0})</option>
+            {projectList.map((p) => <option key={p.name} value={p.name}>{projectOptionLabel(p, "assemblies")}</option>)}
+          </select>
+        )}
+        <select className="select" value={sort} onChange={(e) => setSort(e.target.value as AsmSort)} aria-label="Sort assemblies">
+          <option value="updated">Recently updated</option>
+          <option value="project">Project (A–Z)</option>
+          <option value="root">Root part</option>
+          <option value="checks">Most checks failing</option>
+          <option value="ops">Most operations</option>
+        </select>
+        {(project || status !== "all" || qDeb.trim()) && (
+          <button type="button" className="btn small ghost" onClick={() => { setProject(""); setStatus("all"); setQ(""); setQDeb(""); }}>
+            Clear filters
+          </button>
+        )}
+        <span className="spacer" />
+        <button type="button" className="btn ghost" onClick={() => void load()}>Refresh</button>
+      </div>
+
       {err && <div className="err-box">{err}</div>}
       {!rows && !err && <div className="cards">{[0, 1, 2].map((i) => <div key={i} className="pcard skel"><div className="pc-body"><div className="sk-line" style={{ width: 140 }} /><div className="sk-line" style={{ width: 220 }} /></div></div>)}</div>}
       {rows && rows.length === 0 && (
         <div className="empty asm-empty">
-          <b>No assemblies yet</b>
-          <span className="muted">Import an indented BOM (CSV, XLSX or JSON). Add the shop's build sequence to seed the routing, or let OpenTraveler draft the order and ask about its guesses.</span>
-          <button className="btn primary" onClick={() => setImporting(true)}>Import BOM</button>
+          <b>{project || status !== "all" || qDeb.trim() ? "No assemblies match these filters" : "No assemblies yet"}</b>
+          <span className="muted">
+            {project || status !== "all" || qDeb.trim()
+              ? "Try switching back to All projects or clearing the search filter."
+              : "Import an indented BOM (CSV, XLSX or JSON). Add the shop's build sequence to seed the routing, or let OpenTraveler draft the order and ask about its guesses."}
+          </span>
+          {project || status !== "all" || qDeb.trim()
+            ? <button className="btn" onClick={() => { setProject(""); setStatus("all"); setQ(""); setQDeb(""); }}>Show all assemblies</button>
+            : <button className="btn primary" onClick={() => setImporting(true)}>Import BOM</button>}
         </div>
       )}
       {rows && rows.length > 0 && (
         <div className="cards">
           {rows.map((r, i) => (
-            <a key={r.id} className={`pcard asm-card s-${r.status}`} href={`#/assemblies/${encodeURIComponent(r.id)}`} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}>
+            <a key={r.id} className={`pcard asm-card s-${r.status}`} href={withProjectHash(`#/assemblies/${encodeURIComponent(r.id)}`, project)} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}>
               <div className="asm-card-top">
                 <AsmGlyph />
                 <StatusChip s={r.status as DraftStatus} />
@@ -63,7 +165,7 @@ export function AssembliesList(props: { toast: (m: string, err?: boolean) => voi
                 {r.open_questions > 0
                   ? <span className="pc-flags has"><span className="dot" />{r.open_questions} question{r.open_questions > 1 ? "s" : ""}</span>
                   : r.checks_failed > 0 ? <span className="pc-flags has"><span className="dot" />{r.checks_failed} check{r.checks_failed > 1 ? "s" : ""} failing</span>
-                    : <span className="pc-flags"><span className="dot" />Nothing to decide</span>}
+                    : <span className="pc-flags"><span className="dot" />Checks clear</span>}
               </div>
               <div className="pc-body">
                 <div className="pc-title">
@@ -73,10 +175,23 @@ export function AssembliesList(props: { toast: (m: string, err?: boolean) => voi
                   <span className="faint ago" title={fmtTime(r.updated_at)}>{fmtAgo(r.updated_at)}</span>
                 </div>
                 <div className="pc-desc">{r.description || <span className="faint">No description</span>}</div>
-                {r.project && <div className="pc-mat">{r.project}</div>}
+                {r.project && <div style={{ marginTop: 2 }}><span className="proj-badge">{r.project}</span></div>}
+                {r.checks && r.checks.length > 0 && (
+                  <div className="proj-gates" style={{ marginTop: 6 }} aria-label={`Assembly checks for ${r.root}`}>
+                    {r.checks.map((c) => (
+                      <span key={c.id} className={`proj-gate-dot ${c.ok ? "ok" : c.waived ? "waived" : "fail"}`}
+                        title={`${c.id} ${c.name}: ${c.ok ? "PASS" : c.waived ? "WAIVED" : `FAIL (${c.findings})`}`}>
+                        {c.id.replace("ASM-", "")}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="pc-stats">
                   <span title="BOM lines"><b className="num">{r.parts}</b> lines</span>
                   <span title="Assembly operations"><b className="num">{r.ops}</b> ops</span>
+                  {r.checks_total != null && r.checks_total > 0 && (
+                    <span title="Assembly checks passed"><b className="num">{r.checks_passed ?? 0}/{r.checks_total}</b> checks</span>
+                  )}
                   <span className="spacer" />
                   <span title={r.sequence_source === "imported" ? "Routing seeded from the shop's build sequence" : "Build order drafted by rule"}>
                     {r.sequence_source === "imported" ? "Shop sequence" : "Drafted order"}
@@ -88,7 +203,7 @@ export function AssembliesList(props: { toast: (m: string, err?: boolean) => voi
           ))}
         </div>
       )}
-      {importing && <ImportDialog onClose={() => setImporting(false)} onDone={(id) => { setImporting(false); props.toast("Assembly drafted"); location.hash = `#/assemblies/${encodeURIComponent(id)}`; }} />}
+      {importing && <ImportDialog defaultProject={project} onClose={() => setImporting(false)} onDone={(id) => { setImporting(false); props.toast("Assembly drafted"); location.hash = withProjectHash(`#/assemblies/${encodeURIComponent(id)}`, project); }} />}
     </div>
   );
 }
@@ -104,12 +219,12 @@ function AsmGlyph() {
   );
 }
 
-function ImportDialog(props: { onClose: () => void; onDone: (id: string) => void }) {
+function ImportDialog(props: { defaultProject?: string; onClose: () => void; onDone: (id: string) => void }) {
   const [bom, setBom] = useState<File | null>(null);
   const [seq, setSeq] = useState<File | null>(null);
   const [step, setStep] = useState<File | null>(null);
   const [meshes, setMeshes] = useState<File[]>([]);
-  const [project, setProject] = useState("");
+  const [project, setProject] = useState(props.defaultProject ?? "");
   const [mass, setMass] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);

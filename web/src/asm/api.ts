@@ -4,7 +4,15 @@
 
 import { ApiError, BASE, MOCK, apiUrl, getUser } from "../api";
 import { guardApproverName } from "../names";
+import type { AsmSort } from "../projects";
 import type { AsmSummary, AssemblyView, HistoryRow, Scene } from "./types";
+
+export interface AsmListQuery {
+  project?: string;
+  q?: string;
+  status?: string;
+  sort?: AsmSort;
+}
 
 export interface ImportFields {
   bom: File;
@@ -40,7 +48,7 @@ export function asmOutputUrl(id: string, name: OutputName): string | null {
 }
 
 export interface AsmApi {
-  list(): Promise<AsmSummary[]>;
+  list(q?: AsmListQuery): Promise<AsmSummary[]>;
   get(id: string): Promise<AssemblyView>;
   scene(id: string): Promise<Scene>;
   /** an item mesh: from its immutable /blobs URL when the scene gives one (browser-cached), else by part number */
@@ -97,7 +105,15 @@ const post = (body: Record<string, unknown>, method = "POST"): RequestInit => ({
 });
 
 const http: AsmApi = {
-  async list() { return (await req("/assemblies")) as AsmSummary[]; },
+  async list(q) {
+    const p = new URLSearchParams();
+    if (q?.project) p.set("project", q.project);
+    if (q?.q?.trim()) p.set("q", q.q.trim());
+    if (q?.status && q.status !== "all") p.set("status", q.status);
+    if (q?.sort) p.set("sort", q.sort);
+    const qs = p.toString();
+    return (await req(`/assemblies${qs ? `?${qs}` : ""}`)) as AsmSummary[];
+  },
   async get(id) { return (await req(`/assemblies/${enc(id)}`)) as AssemblyView; },
   async scene(id) { return (await req(`/assemblies/${enc(id)}/scene`)) as Scene; },
   async mesh(id, pn, blob) {

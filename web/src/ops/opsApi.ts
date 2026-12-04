@@ -17,8 +17,27 @@ async function call<T>(path: string, method = "GET"): Promise<T> {
   return body as T;
 }
 
+export interface ReleasesQuery {
+  project?: string;
+  q?: string;
+  part?: string;
+  approver?: string;
+  result?: string;
+  sort?: string;
+}
+
 const http = {
-  listReleases: () => call<{ releases: ReleaseRecord[]; total: number }>("/releases"),
+  listReleases: (q?: ReleasesQuery) => {
+    const p = new URLSearchParams();
+    if (q?.project) p.set("project", q.project);
+    if (q?.q?.trim()) p.set("q", q.q.trim());
+    if (q?.part?.trim()) p.set("part", q.part.trim());
+    if (q?.approver?.trim()) p.set("approver", q.approver.trim());
+    if (q?.result) p.set("result", q.result);
+    if (q?.sort) p.set("sort", q.sort);
+    const qs = p.toString();
+    return call<{ releases: ReleaseRecord[]; total: number }>(`/releases${qs ? `?${qs}` : ""}`);
+  },
   connection: () => call<ConnectionStatus>("/settings/connection"),
   testConnection: () => call<ConnTest>("/settings/connection/test", "POST"),
   checkMapping: () => call<MappingCheck>("/settings/connection/mapping", "POST"),

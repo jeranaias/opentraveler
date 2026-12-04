@@ -8,6 +8,8 @@ import { openDecisions } from "../decide";
 import { buildQueue, gapCeiling, groupCount, queueCount, type QGroup, type QItem } from "../queue";
 import { reasonOk, recentReason, rememberReason } from "../flags";
 import { rememberReturn } from "../components/ShopFixLink";
+import { ActiveProjectStrip } from "../components/ProjectDashboard";
+import { projectOptionLabel, withProjectHash, type ProjectsOverview } from "../projects";
 import "./decisions.css";
 
 /** Tell the header count to refresh. */
@@ -26,12 +28,12 @@ type Data = { drafts: Draft[]; shop: ShopConfig | null; me: Me | null; loading: 
 
 /** The open drafts that have something to decide (paged list rows; a row with no count yet is
  * fetched to find out). */
-async function openWithDecisions(signal: AbortSignal): Promise<DraftSummary[]> {
+async function openWithDecisions(signal: AbortSignal, project?: string): Promise<DraftSummary[]> {
   const a = await api();
   const out: DraftSummary[] = [];
   let cursor: string | null = null;
   do {
-    const p = await a.listPage({ limit: 500, cursor, status: "review", sort: "flags", signal });
+    const p = await a.listPage({ limit: 500, cursor, status: "review", sort: "flags", project: project || undefined, signal });
     for (const r of p.rows) if (!r.pending && OPEN.has(r.status) && (r.decisions == null || r.decisions > 0)) out.push(r);
     cursor = p.next_cursor;
   } while (cursor && !signal.aborted);
@@ -41,10 +43,10 @@ async function openWithDecisions(signal: AbortSignal): Promise<DraftSummary[]> {
 /** Load the queue: the open drafts with decisions, at most CONCURRENCY at a time, handed to
  * `onData` as they arrive (batched, so a long list does not rebuild the queue per draft). A reload
  * (progressive false) keeps what is shown until the whole queue is in. */
-async function loadAll(signal: AbortSignal, onData: (d: Data) => void, progressive: boolean): Promise<void> {
+async function loadAll(signal: AbortSignal, project: string, onData: (d: Data) => void, progressive: boolean): Promise<void> {
   const a = await api();
   const [rows, shop, me] = await Promise.all([
-    openWithDecisions(signal),
+    openWithDecisions(signal, project),
     shopApi().then((s) => s.get()).then((v) => v.shop).catch(() => null),
     a.me().catch(() => null),
   ]);
@@ -63,10 +65,20 @@ async function loadAll(signal: AbortSignal, onData: (d: Data) => void, progressi
   emit(false);
 }
 
-export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void }) {
+type DecisionSort = "count" | "project" | "part";
+
+export function DecisionsPage(props: {
+  toast: (m: string, err?: boolean) => void;
+  project?: string;
+  projectsOverview?: ProjectsOverview | null;
+  onProjectChange?: (project: string) => void;
+}) {
   const { toast } = props;
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [localProject, setLocalProject] = useState("");
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<DecisionSort>("count");
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [reasons, setReasons] = useState<Record<string, string>>({});
@@ -76,6 +88,12 @@ export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void
   const [ruleFor, setRuleFor] = useState<string | null>(null);
   const anchor = useRef<Record<string, number>>({});
 
+  const project = props.project !== undefined ? props.project : localProject;
+  const setProject = useCallback((next: string) => {
+    if (props.onProjectChange) props.onProjectChange(next);
+    else setLocalProject(next);
+  }, [props.onProjectChange]);
+
   const ctl = useRef<AbortController | null>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -83,12 +101,44 @@ export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void
     ctl.current?.abort();
     const c = new AbortController();
     ctl.current = c;
-    try { await loadAll(c.signal, setData, dataRef.current == null); if (!c.signal.aborted) setErr(null); }
+    try { await loadAll(c.signal, project, setData, true); if (!c.signal.aborted) setErr(null); }
     catch (e) { if (!c.signal.aborted && (e as Error)?.name !== "AbortError") setErr(e instanceof Error ? e.message : String(e)); }
-  }, []);
+  }, [project]);
   useEffect(() => { void load(); return () => ctl.current?.abort(); }, [load]);
 
-  const groups = useMemo(() => (data ? buildQueue(data.drafts, data.shop) : []), [data]);
+  const groups = useMemo(() => {
+    if (!data) return [];
+    const base = buildQueue(data.drafts, data.shop);
+    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const filtered = base
+      .map((g) => {
+        let gItems = g.items;
+        if (words.length) {
+          gItems = gItems.filter((it) => {
+            const hay = `${it.part} ${it.draft.part.description ?? ""} ${it.draft.part.project ?? ""} ${it.card.subject} ${it.card.title} ${g.title}`.toLowerCase();
+            return words.every((w) => hay.includes(w));
+          });
+        }
+        if (sort === "project") {
+          gItems = [...gItems].sort((a, b) => (a.draft.part.project ?? "").localeCompare(b.draft.part.project ?? "") || a.part.localeCompare(b.part));
+        } else if (sort === "part") {
+          gItems = [...gItems].sort((a, b) => a.part.localeCompare(b.part));
+        }
+        return { ...g, items: gItems };
+      })
+      .filter((g) => g.items.length > 0);
+    if (sort === "project") {
+      filtered.sort((a, b) => (a.items[0]?.draft.part.project ?? "").localeCompare(b.items[0]?.draft.part.project ?? "") || (b.items.length - a.items.length));
+    } else if (sort === "part") {
+      filtered.sort((a, b) => (a.items[0]?.part ?? "").localeCompare(b.items[0]?.part ?? ""));
+    }
+    return filtered;
+  }, [data, q, sort]);
+  const activeDash = useMemo(
+    () => (project ? props.projectsOverview?.projects.find((p) => p.name === project) ?? null : null),
+    [project, props.projectsOverview],
+  );
+  const projectList = props.projectsOverview?.projects ?? [];
   const items = useMemo(() => new Map(groups.flatMap((g) => g.items.map((i) => [i.key, { g, i }] as const))), [groups]);
   // selections and focus that no longer exist after a reload drop out
   useEffect(() => {
@@ -199,8 +249,8 @@ export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void
           <div className="muted">
             {data ? (
               rawTotal > 0 && rawTotal !== total
-                ? <>{pl(rawTotal, "open decision")} ({pl(total, "card")}) on {pl(parts, "open part")}, grouped by cause. </>
-                : <>{pl(total, "open decision")} on {pl(parts, "open part")}, grouped by cause. </>
+                ? <>{pl(rawTotal, "open decision")} ({pl(total, "card")}) on {pl(parts, "open part")}{project ? <> in <b>{project}</b></> : null}, grouped by cause. </>
+                : <>{pl(total, "open decision")} on {pl(parts, "open part")}{project ? <> in <b>{project}</b></> : null}, grouped by cause. </>
             ) : null}
             Confirm a group with one reason, or fix it once in Shop.
           </div>
@@ -210,6 +260,35 @@ export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void
           <span><kbd>n</kbd> next</span><span><kbd>⇧</kbd><kbd>n</kbd> back</span><span><kbd>space</kbd> select</span>
           <span><kbd>a</kbd> confirm</span><span><kbd>↵</kbd> open part</span>
         </div>
+      </div>
+
+      {activeDash && <ActiveProjectStrip dashboard={activeDash} onClear={() => setProject("")} />}
+
+      <div className="toolbar">
+        <div className="searchbox">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" fill="none" /><path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+          <input
+            value={q}
+            placeholder={project ? `Search decisions in ${project}…` : "Part number, description, cause, project"}
+            aria-label="Search open decisions"
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") setQ(""); }}
+          />
+        </div>
+        {projectList.length > 0 && (
+          <select className="select" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Filter decisions by project">
+            <option value="">All projects ({props.projectsOverview?.totals.parts.decisions ?? 0})</option>
+            {projectList.map((p) => <option key={p.name} value={p.name}>{projectOptionLabel(p, "decisions")}</option>)}
+          </select>
+        )}
+        <select className="select" value={sort} onChange={(e) => setSort(e.target.value as DecisionSort)} aria-label="Sort decisions">
+          <option value="count">Most decisions</option>
+          <option value="project">Project (A–Z)</option>
+          <option value="part">Part number</option>
+        </select>
+        {(project || q.trim()) && (
+          <button type="button" className="btn small ghost" onClick={() => { setProject(""); setQ(""); }}>Clear filters</button>
+        )}
       </div>
 
       {err && <div className="card q-err"><b>Could not load the decisions</b><div>{err}</div><button className="btn small" onClick={() => void load()}>Retry</button></div>}
@@ -290,7 +369,8 @@ export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void
                         onClick={() => setFocus(it.key)}>
                         <input type="checkbox" disabled={!it.bulk} checked={sel.has(it.key)} aria-label={`Select ${it.part} ${it.card.subject}`}
                           onClick={(e) => { e.stopPropagation(); pick(g, idx, e.shiftKey); setFocus(it.key); }} onChange={() => {}} />
-                        <a className="num q-part" href={`#/drafts/${encodeURIComponent(it.draft.id)}`} onClick={(e) => e.stopPropagation()}>{it.part}</a>
+                        <a className="num q-part" href={withProjectHash(`#/drafts/${encodeURIComponent(it.draft.id)}`, project)} onClick={(e) => e.stopPropagation()}>{it.part}</a>
+                        {!project && it.draft.part.project && <span className="proj-badge">{it.draft.part.project}</span>}
                         <span className="q-subject">{it.card.subject}</span>
                         <span className="q-text">{it.card.title}</span>
                         {it.gap != null && <span className="chip neutral">gap {it.gap}%</span>}

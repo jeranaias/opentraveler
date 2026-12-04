@@ -3,6 +3,7 @@
 // so a stale page gets 409 instead of overwriting a newer shop.
 
 import { ApiError, BASE, MOCK, getUser } from "./api";
+import type { ShopUsage } from "./projects";
 import type {
   HistoryImport, Problem, RedraftResult, SaveResult, Section, ShopAuditRow, ShopView, TimeHistory, Affected,
 } from "./shopTypes";
@@ -16,7 +17,8 @@ export interface ShopApi {
     baseVersion: string): Promise<SaveResult>;
   timeHistory(): Promise<TimeHistory>;
   importHistory(csv: string, dryRun: boolean): Promise<HistoryImport>;
-  affected(section: string, rows: string[]): Promise<Affected[]>;
+  affected(section: string, rows: string[], project?: string): Promise<Affected[]>;
+  usage(project?: string): Promise<ShopUsage>;
   redraft(draftId: string): Promise<RedraftResult>;
 }
 
@@ -66,9 +68,15 @@ const http: ShopApi = {
   async importHistory(csv, dryRun) {
     return (await call("/shop/time-history/import", send("POST", { csv, dry_run: dryRun }))) as HistoryImport;
   },
-  async affected(section, rows) {
-    const b = (await call(`/shop/affected?section=${enc(section)}&rows=${enc(rows.join(","))}`)) as { affected: Affected[] };
+  async affected(section, rows, project) {
+    const p = new URLSearchParams({ section, rows: rows.join(",") });
+    if (project) p.set("project", project);
+    const b = (await call(`/shop/affected?${p.toString()}`)) as { affected: Affected[] };
     return b.affected ?? [];
+  },
+  async usage(project) {
+    const qs = project ? `?project=${enc(project)}` : "";
+    return (await call(`/shop/usage${qs}`)) as ShopUsage;
   },
   async redraft(draftId) { return (await call(`/shop/redraft/${enc(draftId)}`, send("POST", {}))) as RedraftResult; },
 };

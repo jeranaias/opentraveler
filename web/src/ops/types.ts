@@ -12,6 +12,7 @@ export interface ReleaseRecord {
   part_number: string | null;
   part_revision: string | null;
   description: string;
+  project?: string | null;
   draft_revision: number | null;
   requested_by: string;
   requested_at: string;

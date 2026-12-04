@@ -9,7 +9,7 @@ import type {
   Problem, SaveResult, Section, SectionDiff, ShopAuditRow, ShopConfig, ShopView, TimeHistory,
 } from "../shopTypes";
 import { SHOP_META, SHOP_SEED } from "./shopSeed";
-import { mockAffected, mockShopRedraft } from "./mockApi";
+import { mockAffected, mockShopRedraft, mockShopUsage } from "./mockApi";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -181,6 +181,7 @@ export const shopMock: ShopApi = {
       work_centers: shop.work_centers.map((w) => ({ work_center_id: w.id, name: w.name, kind: w.kind, actual: 0, engineer_edit: 0, rows: 0, calibrated: false })) };
   },
   async importHistory() { await wait(200); throw new ApiError(501, "501: history import needs the server (sample data mode)"); },
-  async affected() { await wait(80); return mockAffected(shop); },
+  async affected(_section, _rows, project) { await wait(80); return mockAffected(shop, project); },
+  async usage(project) { await wait(60); return mockShopUsage(project); },
   async redraft(draftId) { await wait(400); return { draft_id: draftId, ...mockShopRedraft(draftId, shop) }; },
 };

@@ -10,7 +10,7 @@ const SAMPLE_NOTE = "Sample data: this page talks to no server, so there is no E
 
 export const mockOps = {
   /** Always empty: sample drafts are never released. */
-  async listReleases(): Promise<{ releases: ReleaseRecord[]; total: number }> {
+  async listReleases(_q?: unknown): Promise<{ releases: ReleaseRecord[]; total: number }> {
     return { releases: [], total: 0 };
   },
   async connection(): Promise<ConnectionStatus> {

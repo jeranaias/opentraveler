@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "../../components/Dialog";
+import { filterShopRows } from "../../projects";
 import { shopApi } from "../../shopApi";
 import type { Affected, DraftingProfile, HistoryImport, Problem, TimeHistory, ToleranceStep } from "../../shopTypes";
 import { ChangeHistory } from "./ChangeHistory";
 import { Field, NumInput, TextInput } from "./RowTable";
-import { ProblemList, SaveBar, SectionHead, useSection, type SectionCtx } from "./SectionEditor";
+import { ProblemList, SaveBar, SectionHead, useSection, type SectionCtx, type ShopFilterCtx } from "./SectionEditor";
 import { kindLabel } from "./sections";
 
 const EMPTY_DRAFTING: DraftingProfile = {
@@ -87,7 +88,7 @@ export function DraftingSection(props: { ctx: SectionCtx; refresh: number }) {
   );
 }
 
-export function TimeHistorySection(props: { refresh: number; toast: (m: string, err?: boolean) => void; onImported: (a: Affected[]) => void; focusRow?: string | null }) {
+export function TimeHistorySection(props: { refresh: number; toast: (m: string, err?: boolean) => void; onImported: (a: Affected[]) => void; focusRow?: string | null; filter?: ShopFilterCtx }) {
   const [th, setTh] = useState<TimeHistory | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -124,6 +125,17 @@ export function TimeHistorySection(props: { refresh: number; toast: (m: string, 
     finally { setBusy(false); }
   };
 
+  const shownWcs = useMemo(() => {
+    const list = th?.work_centers ?? [];
+    if (!props.filter) return list;
+    return filterShopRows(list, {
+      project: props.filter.project, onlyUsed: props.filter.onlyUsed, q: props.filter.q, sort: props.filter.sort,
+      usage: props.filter.usage?.work_centers,
+      getKeys: (w) => [w.work_center_id], getName: (w) => w.work_center_id,
+      getSearchText: (w) => `${w.work_center_id} ${w.name ?? ""} ${w.kind ?? ""}`,
+    }).map((x) => x.row);
+  }, [th, props.filter]);
+
   return (
     <div className="shop-sec">
       <SectionHead title="Time history" sub={th ? <>Actual setup and run times per work center, from <span className="num">{th.file}</span>. A work center's times are calibrated from {th.min_rows_wc} rows.</> : "Actual setup and run times per work center."}>
@@ -152,7 +164,7 @@ export function TimeHistorySection(props: { refresh: number; toast: (m: string, 
             <table className="grid">
               <thead><tr><th>Work center</th><th>Kind</th><th className="r">Actuals</th><th className="r">Engineer edits</th><th className="r">Used</th><th>Times from</th></tr></thead>
               <tbody>
-                {th.work_centers.map((w) => (
+                {shownWcs.map((w) => (
                   <tr key={w.work_center_id} className={props.focusRow === w.work_center_id ? "selected" : undefined}>
                     <td><b className="num">{w.work_center_id}</b> {w.name ?? <span className="warn-text">not in the shop</span>}</td>
                     <td>{w.kind ? kindLabel(w.kind) : "—"}</td>

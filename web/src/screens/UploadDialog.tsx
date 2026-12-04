@@ -27,14 +27,14 @@ export function parseFilename(filename: string, defaultRevision = "A"): { part_n
   };
 }
 
-export function UploadDialog(props: { onClose: () => void; onUploaded: (id: string | null) => void; initialFile?: File | null }) {
+export function UploadDialog(props: { onClose: () => void; onUploaded: (id: string | null) => void; initialFile?: File | null; defaultProject?: string }) {
   const [file, setFile] = useState<File | null>(null);
   const [cutDxf, setCutDxf] = useState<File | null>(null);
   const [makeBuy, setMakeBuy] = useState<"make" | "buy" | "consumable">("make");
   const [serialized, setSerialized] = useState(false);
   const [f, setF] = useState({
     part_number: "", revision: "A", description: "", material: "", quantity: "", finish: "",
-    process_family: "", project: "",
+    process_family: "", project: props.defaultProject ?? "",
     supplier: "", mpn: "", mass_kg: "", shell_thickness_mm: "", spec: "",
     facility: "", unit_cost: "", currency: "", ply_schedule: "", cure_cycle: "",
   });
