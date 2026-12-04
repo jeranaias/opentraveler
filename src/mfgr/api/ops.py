@@ -153,11 +153,12 @@ def _draft_info(svc, cache: dict, draft_id: str) -> dict:
             d = svc.store.get_draft(draft_id)
             meta = svc.store.draft_meta(draft_id)
             cache[draft_id] = {"part_number": d.part.part_number, "part_revision": d.part.revision,
-                               "description": d.part.description, "draft_revision": meta["revision"],
+                               "description": d.part.description, "project": d.part.project,
+                               "draft_revision": meta["revision"],
                                "trail": svc.store.audit_trail(draft_id)}
         except NotFound:
             cache[draft_id] = {"part_number": None, "part_revision": None, "description": "",
-                               "draft_revision": None, "trail": []}
+                               "project": None, "draft_revision": None, "trail": []}
     return cache[draft_id]
 
 
@@ -177,7 +178,8 @@ def release_records(svc) -> list[dict]:
         out.append({
             "id": job["id"], "job_id": job["id"], "draft_id": job["draft_id"],
             "part_number": info["part_number"], "part_revision": info["part_revision"],
-            "description": info["description"], "draft_revision": info["draft_revision"],
+            "description": info["description"], "project": info["project"],
+            "draft_revision": info["draft_revision"],
             "requested_by": job["requested_by"], "requested_at": job["created_at"],
             "approved_by": appr.get("approved_by"), "approved_at": appr.get("approved_at"),
             "approval_auth": appr.get("auth_mode"), "content_sha256": appr.get("content_sha256"),
@@ -200,7 +202,8 @@ def release_records(svc) -> list[dict]:
         out.append({
             "id": f"refused-{row['seq']}", "job_id": None, "draft_id": row["draft_id"],
             "part_number": info["part_number"], "part_revision": info["part_revision"],
-            "description": info["description"], "draft_revision": info["draft_revision"],
+            "description": info["description"], "project": info["project"],
+            "draft_revision": info["draft_revision"],
             "requested_by": row["actor"], "requested_at": row["at"],
             "approved_by": appr.get("approved_by"), "approved_at": appr.get("approved_at"),
             "approval_auth": appr.get("auth_mode"), "content_sha256": appr.get("content_sha256"),
@@ -218,15 +221,35 @@ def release_records(svc) -> list[dict]:
 
 
 def filter_records(rows: list[dict], part: str | None = None, approver: str | None = None,
-                   result: str | None = None) -> list[dict]:
+                   result: str | None = None, project: str | None = None,
+                   q: str | None = None, sort: str = "requested") -> list[dict]:
     p, a, r = ((x or "").strip().casefold() for x in (part, approver, result))
-    return [x for x in rows
-            if (not p or p in (x["part_number"] or "").casefold())
-            and (not a or a == (x["approved_by"] or "").casefold())
-            and (not r or r == x["result"])]
+    proj = (project or "").strip()
+    words = (q or "").strip().casefold().split()
+    out = [x for x in rows
+           if (not p or p in (x["part_number"] or "").casefold())
+           and (not a or a == (x["approved_by"] or "").casefold())
+           and (not r or r == x["result"])
+           and (not proj or (x.get("project") or "").strip() == proj)
+           and (not words or all(
+               w in " ".join(str(v or "") for v in (
+                   x.get("part_number"), x.get("description"), x.get("project"),
+                   x.get("approved_by"), x.get("requested_by"), x.get("reason"),
+               )).casefold()
+               for w in words
+           ))]
+    if sort == "project":
+        out.sort(key=lambda x: ((x.get("project") or "").casefold(), (x.get("part_number") or "").casefold(), x["id"]))
+    elif sort == "part":
+        out.sort(key=lambda x: ((x.get("part_number") or "").casefold(), x["id"]))
+    elif sort == "result":
+        out.sort(key=lambda x: (x.get("result") or "", x.get("requested_at") or ""), reverse=False)
+    else:
+        out.sort(key=lambda x: (x.get("requested_at") or "", x["id"]), reverse=True)
+    return out
 
 
-CSV_COLUMNS = ["part_number", "part_revision", "draft_id", "draft_revision", "approved_by", "approved_at",
+CSV_COLUMNS = ["part_number", "part_revision", "project", "draft_id", "draft_revision", "approved_by", "approved_at",
                "approval_auth", "content_sha256", "requested_by", "requested_at", "released_at", "result",
                "reason", "backend", "instance", "carbon_item_id", "carbon_make_method_id",
                "carbon_inspection_plan_id", "carbon_operations", "files", "drawing", "readback_diff",
@@ -509,14 +532,16 @@ def ops_router(svc) -> APIRouter:
     state: dict[str, Any] = {"last_test": None}
 
     @r.get("/releases")
-    def list_releases(part: str | None = None, approver: str | None = None, result: str | None = None):
+    def list_releases(part: str | None = None, approver: str | None = None, result: str | None = None,
+                      project: str | None = None, q: str | None = None, sort: str = "requested"):
         rows = release_records(svc)
-        shown = filter_records(rows, part, approver, result)
+        shown = filter_records(rows, part, approver, result, project=project, q=q, sort=sort)
         return {"releases": shown, "total": len(rows), "backend": svc.carbon.backend}
 
     @r.get("/releases.csv")
-    def releases_csv(part: str | None = None, approver: str | None = None, result: str | None = None):
-        rows = filter_records(release_records(svc), part, approver, result)
+    def releases_csv(part: str | None = None, approver: str | None = None, result: str | None = None,
+                     project: str | None = None, q: str | None = None, sort: str = "requested"):
+        rows = filter_records(release_records(svc), part, approver, result, project=project, q=q, sort=sort)
         name = f"releases_{now()[:10]}.csv"
         return Response(chr(0xFEFF) + records_csv(rows), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})

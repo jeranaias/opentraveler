@@ -234,16 +234,89 @@ class AssemblyService:
             # the store version /queue reports: open pages refetch when it moves
             self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
 
-    def list(self) -> list[dict]:
+    def list(
+        self,
+        *,
+        project: str | None = None,
+        q: str | None = None,
+        status: str | None = None,
+        sort: str = "updated",
+    ) -> list[dict]:
+        proj_filter = (project or "").strip()
+        status_filter = (status or "").strip().lower()
+        words = (q or "").strip().lower().split()
         out = []
         for r in self.store._q("SELECT id, data, updated_at FROM assemblies ORDER BY created_at DESC"):
             d = AssemblyDraft.model_validate_json(r["data"])
-            out.append({"id": d.id, "root": d.root, "revision": d.revision,
-                        "description": d.mbom.items[d.root].description, "project": d.project, "status": d.status,
-                        "open_questions": len(d.open_questions()),
-                        "checks_failed": len(checks_mod.blocking(d)), "ops": len(d.operations),
-                        "parts": len(d.mbom.lines), "serials": len(d.serials), "updated_at": r["updated_at"],
-                        "sequence_source": d.sequence_source})
+            if proj_filter and (d.project or "").strip() != proj_filter:
+                continue
+            if status_filter and status_filter != "all":
+                if status_filter == "review":
+                    if d.status not in ("drafted", "in_review"):
+                        continue
+                elif status_filter == "approved":
+                    if d.status not in ("approved", "releasing"):
+                        continue
+                elif d.status != status_filter:
+                    continue
+            root_item = d.mbom.items.get(d.root)
+            desc = root_item.description if root_item else ""
+            if words:
+                haystack = " ".join(
+                    [
+                        d.id,
+                        d.root,
+                        d.revision or "",
+                        desc,
+                        d.project or "",
+                        *(f"{pn} {it.description}" for pn, it in d.mbom.items.items()),
+                    ]
+                ).lower()
+                if not all(w in haystack for w in words):
+                    continue
+            chk_total = len(d.checks)
+            chk_passed = sum(1 for c in d.checks if c.ok)
+            chk_waived = sum(1 for c in d.checks if not c.ok and getattr(c, "waived", False))
+            blocking = len(checks_mod.blocking(d))
+            out.append({
+                "id": d.id,
+                "root": d.root,
+                "revision": d.revision,
+                "description": desc,
+                "project": d.project,
+                "status": d.status,
+                "open_questions": len(d.open_questions()),
+                "checks_failed": blocking,
+                "checks_total": chk_total,
+                "checks_passed": chk_passed,
+                "checks_waived": chk_waived,
+                "checks": [
+                    {
+                        "id": c.id,
+                        "name": c.name,
+                        "ok": bool(c.ok),
+                        "waived": bool(getattr(c, "waived", False)),
+                        "severity": c.severity,
+                        "findings": len(c.findings or ()),
+                    }
+                    for c in d.checks
+                ],
+                "ops": len(d.operations),
+                "parts": len(d.mbom.lines),
+                "serials": len(d.serials),
+                "updated_at": r["updated_at"],
+                "sequence_source": d.sequence_source,
+            })
+        if sort == "project":
+            out.sort(key=lambda x: ((x.get("project") or "").lower(), (x.get("root") or "").lower(), x["id"]))
+        elif sort == "root":
+            out.sort(key=lambda x: ((x.get("root") or "").lower(), x["id"]))
+        elif sort == "checks":
+            out.sort(key=lambda x: (-int(x["checks_failed"]), -int(x["open_questions"]), (x.get("root") or "").lower()))
+        elif sort == "ops":
+            out.sort(key=lambda x: (-int(x["ops"]), (x.get("root") or "").lower()))
+        else:
+            out.sort(key=lambda x: (x.get("updated_at") or "", x["id"]), reverse=True)
         return out
 
     def audit(self, asm_id: str, who: str, action: str, field_: str | None = None, old=None, new=None,
