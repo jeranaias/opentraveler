@@ -73,7 +73,7 @@ def pick_wc(shop: ShopConfig, kind: str, dims: tuple[float, float, float]) -> tu
     """Cheapest (then smallest) work center of `kind` whose envelope fits."""
     cands = [wc for wc in shop.work_centers if wc.kind == kind]
     if not cands:
-        return None, f"shop has no {kind} work center"
+        return None, f"shop has no {kind} work center (add a work center of kind '{kind}' on the Shop page)"
     ok = [wc for wc in cands if fits(wc, dims)]
     if not ok:
         d = " x ".join(f"{x:.0f}" for x in dims)
@@ -279,6 +279,22 @@ WPS_CONFIRM = ("Weldment: the route is drafted from the recognised plates, gusse
                "sizes on the print.")
 
 
+def is_tube_stock(part: PartInput, geo: PartGeometry) -> bool:
+    """Hollow tube cut from tube stock (explicit StockKind.tube, or a hollow rotational
+    part whose material / description names tube stock)."""
+    if geo.stock.value == "tube":
+        return True
+    if not geo.is_rotational or geo.stock.value != "bar_round":
+        return False
+    text = f"{part.material or ''} {part.description or ''}".lower()
+    if "tube" not in text and "tubing" not in text:
+        return False
+    s = stock_dims(geo)
+    solid_vol = math.pi / 4.0 * s[1] * s[2] * s[0] if all(x > 0 for x in s) else 0.0
+    has_bore = any(f.kind in HOLE_KINDS for f in geo.features)
+    return has_bore or (solid_vol > 0 and geo.volume_mm3 < 0.7 * solid_vol)
+
+
 def single_body_doubts(part: PartInput, geo: PartGeometry) -> list[str]:
     """Reasons the part may not be one machined body from one stock (a weldment, an
     assembly, a casting). Any reason blocks every line: the route needs an engineer.
@@ -300,7 +316,8 @@ def single_body_doubts(part: PartInput, geo: PartGeometry) -> list[str]:
     beads = [f.id for f in geo.features if f.kind == K.weld]
     if beads:
         out.append(f"{tag} (fillet weld bead(s) {', '.join(beads)} in the model)")
-    if not geo.is_sheet_metal and geo.stock.value in ("plate", "bar_rect", "bar_round") and fab_bodies(geo) <= 1:
+    if (not geo.is_sheet_metal and not is_tube_stock(part, geo)
+            and geo.stock.value in ("plate", "bar_rect", "bar_round") and fab_bodies(geo) <= 1):
         s = stock_dims(geo)
         stock_vol = s[0] * s[1] * s[2] * (math.pi / 4 if geo.stock.value == "bar_round" else 1.0)
         if stock_vol > 0 and geo.removed_volume_mm3 / stock_vol > MAX_REMOVED_SHARE:
@@ -497,8 +514,15 @@ def plan_setups(geo: PartGeometry, shop: ShopConfig, mill_feats: list[Feature], 
         else:
             five, _why = pick_wc(shop, "mill_5ax", env_dims)  # optional: 3-axis side setups otherwise
     vmc = None
-    if on("mill_setup_per_axis") and (five is None or back or (B in groups and B not in sides)):
+    need_vmc = five is None or back or (B in groups and B not in sides)
+    if on("mill_setup_per_axis") and need_vmc:
         vmc = need("mill_3ax", env_dims, "3-axis milling")
+    elif need_vmc and not on("mill_setup_per_axis"):
+        has_mill = [w.id for w in shop.work_centers if w.kind == "mill_3ax"]
+        extra_wc = f" (shop has {', '.join(has_mill)})" if has_mill else ""
+        questions.append("Machining rule 'mill_setup_per_axis' is disabled in shop.rules" + extra_wc
+                         + ": enable machining rules on the Shop page to generate milling operations.")
+        gblock.append("routing incomplete: machining rule 'mill_setup_per_axis' is disabled in shop.rules")
 
     unassigned: list[Feature] = []
     ops: list[PlannedOp] = []
@@ -746,14 +770,19 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
     elif fused:
         cut_ops += _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, need, pdims, on,
                                    questions)
-    elif on("stock_prep") and geo.stock.value in ("bar_round", "bar_rect", "plate"):
+    elif on("stock_prep") and geo.stock.value in ("bar_round", "bar_rect", "plate", "tube"):
         wc, why = pick_wc(shop, "saw", sdims)
+        stock_label = "tube" if is_tube_stock(part, geo) else geo.stock.value.replace("_", " ")
         if wc is not None:
-            cut_ops.append(PlannedOp("stock_saw", wc, f"Saw cut {geo.stock.value.replace('_', ' ')} stock "
+            cut_ops.append(PlannedOp("stock_saw", wc, f"Saw cut {stock_label} stock "
                                      f"{' x '.join(f'{x:.0f}' for x in sdims)}"))
         else:
             questions.append(f"Stock {' x '.join(f'{x:.0f}' for x in sdims)} mm does not fit the saw: "
                              "order stock cut to size?")
+    elif not on("stock_prep") and geo.stock.value in ("bar_round", "bar_rect", "plate", "tube"):
+        if any(w.kind == "saw" for w in shop.work_centers):
+            questions.append("Machining rule 'stock_prep' is disabled in shop.rules: enable it on the Shop page "
+                             "to include stock saw-cut operations.")
     ops += cut_ops
     qt = _qt_clause(part.material)
     if qt and on("outside_finish") and not geo.is_sheet_metal:
@@ -778,6 +807,10 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
 
     # ---- turning ---------------------------------------------------------
     machining: list[PlannedOp] = []
+    if geo.is_rotational and not geo.is_sheet_metal and not on("turn_rotational"):
+        questions.append("Machining rule 'turn_rotational' is disabled in shop.rules: enable machining rules on "
+                         "the Shop page to generate turning operations.")
+        gblock.append("routing incomplete: machining rule 'turn_rotational' is disabled in shop.rules")
     if geo.is_rotational and on("turn_rotational") and not geo.is_sheet_metal:
         ax = rotation_axis(geo)
         tf = []

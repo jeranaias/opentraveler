@@ -57,7 +57,11 @@ def test_own_checks_failed_is_released_without_drawing(ok, tmp_path):
     msg = r.json()["detail"]["message"]
     assert "all characteristics dimensioned" in msg and "regenerate" not in msg
     assert client.get(f"/drafts/{did}", headers=U).json()["status"] == "in_review"
-    r = client.post(f"/drafts/{did}/approve", json={"without_drawing": True}, headers=U)
+    assert client.post(f"/drafts/{did}/approve", json={"without_drawing": True}, headers=U).status_code == 422
+    r = client.post(f"/drafts/{did}/approve",
+                    json={"without_drawing": True,
+                          "waiver_reason": "Shop will inspect directly against the released 3D STEP model"},
+                    headers=U)
     assert r.status_code == 200, r.text
     assert r.json()["release_without_drawing"] is True
 
@@ -118,10 +122,15 @@ def test_checker_gate_needs_release_without_drawing(unchecked, tmp_path):
     assert v["decisions"]["count"] == 1 and v["decisions"]["drawing"] == 1
     r = client.post(f"/drafts/{did}/approve", json={}, headers=U)
     assert r.status_code == 409 and r.json()["detail"]["needs_without_drawing"] is True
-    r = client.post(f"/drafts/{did}/approve", json={"without_drawing": True}, headers=U)
+    assert client.post(f"/drafts/{did}/approve", json={"without_drawing": True}, headers=U).status_code == 422
+    r = client.post(f"/drafts/{did}/approve",
+                    json={"without_drawing": True,
+                          "waiver_reason": "Shop will machine and inspect directly from the approved STEP model"},
+                    headers=U)
     assert r.status_code == 200, r.text
     v = r.json()
     assert v["status"] == "approved" and v["release_without_drawing"] is True
+    assert v["drawing_waiver"]["waived_by"] == "j.engineer"
     assert v["decisions"]["count"] == 0
     assert audit(client, did, "release_without_drawing")[0]["actor"] == "j.engineer"
     job = client.post(f"/drafts/{did}/release", json={}, headers=U).json()["job_id"]

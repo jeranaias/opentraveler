@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, type ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { MOCK, api, type DraftPage, type DraftsSummary, type ListSort, type ListStatus } from "../api";
+import { BASE, MOCK, api, type DraftPage, type DraftsSummary, type ListSort, type ListStatus } from "../api";
 import type { DraftSummary } from "../types";
 import { StatusChip } from "../components/Chips";
 import { Thumb } from "../components/Thumb";
@@ -13,12 +13,32 @@ import { FirstRun } from "./FirstRun";
 const UploadDialog = lazy(() => loadUpload().then((m) => ({ default: m.UploadDialog })));
 
 type Filter = Extract<ListStatus, "all" | "review" | "approved" | "released">;
+type MakeBuyFilter = "" | "make" | "buy" | "consumable";
 const FILTERS: { id: Filter; label: string; count: (s: DraftsSummary) => number }[] = [
   { id: "all", label: "All", count: (s) => s.total + s.pending },
   { id: "review", label: "To review", count: (s) => s.review + s.pending },
   { id: "approved", label: "Approved", count: (s) => s.approved },
   { id: "released", label: "Released", count: (s) => s.released },
 ];
+const MAKE_BUY_FILTERS: { id: MakeBuyFilter; label: string }[] = [
+  { id: "", label: "All types" },
+  { id: "make", label: "Make" },
+  { id: "buy", label: "Buy" },
+  { id: "consumable", label: "Consumable" },
+];
+const FAMILY_FILTERS: { id: string; label: string }[] = [
+  { id: "", label: "All families" },
+  { id: "machined", label: "Machined" },
+  { id: "routed_panel", label: "Routed panel" },
+  { id: "printed", label: "Printed" },
+  { id: "moulded_shell", label: "Moulded shell" },
+  { id: "wound_tube", label: "Wound tube" },
+  { id: "cored_control_surface", label: "Cored control surface" },
+];
+const FAMILY_BADGE: Record<string, string> = {
+  routed_panel: "Routed", printed: "Printed", moulded_shell: "Moulded",
+  wound_tube: "Wound", cored_control_surface: "Cored airfoil",
+};
 type Sort = Extract<ListSort, "updated" | "part" | "flags">;
 
 const PAGE = 60;       // first page: one fast screenful and some
@@ -47,6 +67,15 @@ const PartCard = memo(function PartCard(props: { r: DraftSummary; idx: number; d
   const c = cycle(r);
   const open = r.status === "drafted" || r.status === "in_review";
   const work = r.decisions ?? r.flags;
+  const drawChecking = !r.pending && (
+    !!r.gate_pending
+    || (r.drawing_checks_failed ?? 0) > 0
+    || ((r.drawing_checks_critical ?? 0) + (r.drawing_checks_major ?? 0)) > 0
+  );
+  const drawCheckTitle = r.gate_pending
+    ? "Drawing generated; acceptance checker is running"
+    : `Drawing generated; acceptance checking open (${r.drawing_checks_critical ?? 0} critical, ${r.drawing_checks_major ?? 0} major)`;
+  const famBadge = r.family ? FAMILY_BADGE[r.family] ?? null : null;
   return (
     <a className={`pcard s-${r.status}${r.pending ? " pending" : ""}${props.delay != null ? " enter" : ""}`} href={href}
       style={props.delay != null ? { animationDelay: `${props.delay}ms` } : undefined} data-card={r.id} data-idx={props.idx}>
@@ -69,7 +98,10 @@ const PartCard = memo(function PartCard(props: { r: DraftSummary; idx: number; d
         <div className="pc-title">
           <span className="pn num">{r.part_number}</span>
           {r.revision && <span className="rev">rev {r.revision}</span>}
-          {r.make_buy === "buy" && <span className="rev bought-chip" title="Bought item: receiving inspection only">Bought</span>}
+          {r.make_buy === "buy" && <span className="rev bought-chip" title="Bought item: receiving inspection and source-control drawing">Buy</span>}
+          {r.make_buy === "consumable" && <span className="rev bought-chip" title="Consumable specification sheet">Consumable</span>}
+          {r.make_buy !== "buy" && r.make_buy !== "consumable" && famBadge && <span className="rev" title={`Process family: ${r.family}`}>{famBadge}</span>}
+          {drawChecking && <span className="chip warn pc-draw-chk" title={drawCheckTitle}>Drawing: checking</span>}
           <span className="spacer" />
           <span className="faint ago" title={fmtTime(r.updated_at)}>{fmtAgo(r.updated_at)}</span>
         </div>
@@ -105,10 +137,10 @@ const SkeletonCard = memo(function SkeletonCard(props: { delay: number | null })
 });
 const SK_W = [{ width: "46%" }, { width: "88%" }, { width: "62%" }, { width: "100%", marginTop: 10 }];
 
-interface Query { status: Filter; sort: Sort; project: string; q: string }
+interface Query { status: Filter; sort: Sort; project: string; q: string; make_buy: MakeBuyFilter; family: string; drawing_failed: boolean }
 interface List { key: string; rows: DraftSummary[]; pending: DraftSummary[]; cursor: string | null; total: number; version: number }
 
-const keyOf = (q: Query) => `${q.status}|${q.sort}|${q.project}|${q.q.trim().toLowerCase()}`;
+const keyOf = (q: Query) => `${q.status}|${q.sort}|${q.project}|${q.make_buy}|${q.family}|${q.drawing_failed ? 1 : 0}|${q.q.trim().toLowerCase()}`;
 const isAbort = (e: unknown) => (e as Error)?.name === "AbortError";
 
 // what the list showed when the user opened a part: Back shows it at once, where it was
@@ -123,7 +155,7 @@ function scrollerOf(el: HTMLElement): HTMLElement {
   return document.scrollingElement as HTMLElement;
 }
 
-export function PartsList(props: { toast: (m: string, err?: boolean) => void }) {
+export function PartsList(props: { erpLabel?: string; toast: (m: string, err?: boolean) => void }) {
   const [list, setList] = useState<List | null>(saved?.list ?? null);
   const [sum, setSum] = useState<DraftsSummary | null>(saved?.sum ?? null);
   const [err, setErr] = useState<string | null>(null);
@@ -133,13 +165,18 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
   const [q, setQ] = useState(saved?.query.q ?? "");
   const [qDeb, setQDeb] = useState(q);
   const [project, setProject] = useState(saved?.query.project ?? "");
+  const [makeBuy, setMakeBuy] = useState<MakeBuyFilter>(saved?.query.make_buy ?? "");
+  const [family, setFamily] = useState<string>(saved?.query.family ?? "");
+  const [drawingFailed, setDrawingFailed] = useState<boolean>(saved?.query.drawing_failed ?? false);
   const [pageDrag, setPageDrag] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const version = useStoreVersion();
 
   useEffect(() => { const t = window.setTimeout(() => setQDeb(q), 200); return () => window.clearTimeout(t); }, [q]);
-  const query = useMemo<Query>(() => ({ status: filter, sort, project, q: qDeb }), [filter, sort, project, qDeb]);
+  const query = useMemo<Query>(() => ({
+    status: filter, sort, project, q: qDeb, make_buy: makeBuy, family, drawing_failed: drawingFailed,
+  }), [filter, sort, project, qDeb, makeBuy, family, drawingFailed]);
   const key = keyOf(query);
 
   // ---------- data: first page per query, further pages on scroll, head refresh on version ----------
@@ -148,8 +185,15 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
   const firstCtl = useRef<AbortController | null>(null);
   const moreCtl = useRef<AbortController | null>(null);
 
-  const fetchPage = useCallback(async (qq: Query, cursor: string | null, limit: number, signal: AbortSignal): Promise<DraftPage> =>
-    (await api()).listPage({ limit, cursor, sort: qq.sort, status: qq.status, project: qq.project || undefined, q: qq.q || undefined, signal }), []);
+  const fetchPage = useCallback(async (qq: Query, cursor: string | null, limit: number, signal: AbortSignal): Promise<DraftPage> => {
+    const p = await (await api()).listPage({
+      limit, cursor, sort: qq.sort, status: qq.status, project: qq.project || undefined, q: qq.q || undefined,
+      make_buy: qq.make_buy || undefined, family: qq.family || undefined, drawing_failed: qq.drawing_failed || undefined, signal,
+    });
+    if (!qq.drawing_failed) return p;
+    const filtered = p.rows.filter((r) => !!r.gate_pending || (r.drawing_checks_failed ?? 0) > 0 || ((r.drawing_checks_critical ?? 0) + (r.drawing_checks_major ?? 0)) > 0);
+    return { ...p, rows: filtered, total: filtered.length };
+  }, []);
 
   const loadFirst = useCallback(async (qq: Query, mode: "replace" | "refresh") => {
     firstCtl.current?.abort();
@@ -282,7 +326,7 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
   // scroller already holds the next page)
   useEffect(() => () => {
     const l = listRef.current;
-    if (l) saved = { query: { status: filter, sort, project, q }, list: l, sum, scrollTop: lastScroll.current };
+    if (l) saved = { query: { status: filter, sort, project, q, make_buy: makeBuy, family, drawing_failed: drawingFailed }, list: l, sum, scrollTop: lastScroll.current };
   });
 
   // infinite scroll: ask for more rows before the window reaches the placeholders
@@ -362,8 +406,8 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
       items.push(
         <button key="drop" className="pcard drop-card" onClick={() => setUpload({ file: null })}>
           <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 19V8M9 12.5L14 7.5l5 5M6 22h16" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          <span>Drop a STEP file anywhere on this page, or click to upload</span>
-          <span className="faint num">.step · .stp</span>
+          <span>Drop a STEP, mesh or 2D profile anywhere on this page, or click to upload</span>
+          <span className="faint num">.step · .stl · .dxf · .svg</span>
         </button>,
       );
       continue;
@@ -424,23 +468,47 @@ export function PartsList(props: { toast: (m: string, err?: boolean) => void }) 
           <option value="flags">Most to decide</option>
         </select>
         <div className="spacer" />
+        {project && !MOCK && (
+          <a className="btn" href={`${BASE}/projects/${encodeURIComponent(project)}/package.zip`} download title={`Download full TDP package ZIP for ${project}`}>
+            Download TDP ZIP
+          </a>
+        )}
         <button className="btn ghost" onClick={refresh} title="Refresh">Refresh</button>
-        <button className="btn primary" onClick={() => setUpload({ file: null })} title="Upload a STEP file (u)">
+        <button className="btn primary" onClick={() => setUpload({ file: null })} title="Upload a STEP, mesh or DXF file (u)">
           <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 11V3M3.5 6.5L7 3l3.5 3.5M2 12.5h10" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          Upload STEP…
+          Upload item…
         </button>
+      </div>
+      <div className="toolbar parts-subfilters" aria-label="Additional part filters">
+        <div className="seg small" role="group" aria-label="Filter by item type">
+          {MAKE_BUY_FILTERS.map((mb) => (
+            <button key={mb.id || "all"} type="button" className={makeBuy === mb.id ? "on" : ""} onClick={() => setMakeBuy(mb.id)}>{mb.label}</button>
+          ))}
+        </div>
+        <select className="select" value={family} onChange={(e) => setFamily(e.target.value)} aria-label="Filter by process family">
+          {FAMILY_FILTERS.map((pf) => <option key={pf.id || "all"} value={pf.id}>{pf.label}</option>)}
+        </select>
+        <button type="button" className={`btn small${drawingFailed ? " on" : ""}`} aria-pressed={drawingFailed}
+          onClick={() => setDrawingFailed((v) => !v)} title="Show only parts whose generated drawing is still in acceptance checking">
+          Drawing checking
+        </button>
+        {(makeBuy || family || drawingFailed || project || filter !== "all" || qDeb.trim()) && (
+          <button type="button" className="btn small ghost" onClick={() => {
+            setQ(""); setQDeb(""); setFilter("all"); setProject(""); setMakeBuy(""); setFamily(""); setDrawingFailed(false);
+          }}>Clear filters</button>
+        )}
       </div>
       {err && <div className="err-box">Could not load drafts: {err}</div>}
       {/* first run: an empty store (not sample data) gets the setup checklist instead of an empty grid */}
-      {firstRun ? <FirstRun onUpload={() => setUpload({ file: null })} /> : (
+      {firstRun ? <FirstRun erpLabel={props.erpLabel} onUpload={() => setUpload({ file: null })} /> : (
         <div className={`vgrid-wrap${stale ? " stale" : ""}`} ref={grid} style={gridStyle} onPointerOver={preloadReview} aria-busy={!cur || stale}>
           <div className="cards vgrid" style={winStyle}>{items}</div>
         </div>
       )}
       {empty && (
         <div className="empty">
-          No drafts match{qDeb.trim() ? <> “{qDeb.trim()}”</> : ""}{filter !== "all" || project ? " in this view" : ""}.{" "}
-          <button className="btn small" onClick={() => { setQ(""); setQDeb(""); setFilter("all"); setProject(""); }}>Show all drafts</button>
+          No drafts match{qDeb.trim() ? <> “{qDeb.trim()}”</> : ""}{filter !== "all" || project || makeBuy || family || drawingFailed ? " in this view" : ""}.{" "}
+          <button className="btn small" onClick={() => { setQ(""); setQDeb(""); setFilter("all"); setProject(""); setMakeBuy(""); setFamily(""); setDrawingFailed(false); }}>Show all drafts</button>
         </div>
       )}
       {upload && (

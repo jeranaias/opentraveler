@@ -41,7 +41,7 @@ from mfgr.api.auth import Identity
 from mfgr.api.carbon import CarbonConfig, basic_release, make_backend, release_fn
 from mfgr.api.store import ACTING_AUTH, NotFound, Store, content_hash, now
 from mfgr.carbon.base import CarbonBackend
-from mfgr.model import (Confidence, Draft, DraftStatus, PartInput, ReleaseResult, answered_questions,
+from mfgr.model import (Confidence, Draft, DraftStatus, PartInput, PrintSpec, ReleaseResult, answered_questions,
                         approver_problem, open_questions)
 
 log = logging.getLogger(__name__)
@@ -66,7 +66,144 @@ CHAR_FIELDS = {"feature_id", "description", "nominal", "plus", "minus", "unit", 
                "sampling", "operation_seq", "critical"}
 NON_NEGATIVE = {"setup_min", "run_min_per_part", "machine_min_per_part", "plus", "minus"}
 # answers that change the part, and therefore the routing, inspection and drawing
-ANSWER_FIELDS = {"material", "quantity", "finish", "description", "revision", "datums"}
+PRINT_SPEC_ALIASES: dict[str, str] = {
+    "orientation": "orientation",
+    "print_spec.orientation": "orientation",
+    "load_direction": "load_direction",
+    "print_spec.load_direction": "load_direction",
+    "design_load_n": "load_n",
+    "print_spec.design_load_n": "load_n",
+    "load_n": "load_n",
+    "print_spec.load_n": "load_n",
+    "infill_pct": "infill_pct",
+    "print_spec.infill_pct": "infill_pct",
+    "layer_height_mm": "layer_mm",
+    "print_spec.layer_height_mm": "layer_mm",
+    "layer_mm": "layer_mm",
+    "print_spec.layer_mm": "layer_mm",
+    "wall_count": "walls",
+    "print_spec.wall_count": "walls",
+    "walls": "walls",
+    "print_spec.walls": "walls",
+    "structural": "structural",
+    "print_spec.structural": "structural",
+    "printer": "printer",
+    "print_spec.printer": "printer",
+    "process": "process",
+    "print_spec.process": "process",
+    "supports": "supports",
+    "print_spec.supports": "supports",
+    "infill_pattern": "infill_pattern",
+    "print_spec.infill_pattern": "infill_pattern",
+    "nozzle_mm": "nozzle_mm",
+    "print_spec.nozzle_mm": "nozzle_mm",
+    "top_layers": "top_layers",
+    "print_spec.top_layers": "top_layers",
+    "bottom_layers": "bottom_layers",
+    "print_spec.bottom_layers": "bottom_layers",
+}
+EXTENDED_PART_FIELDS = {
+    "cut_dxf_path", "ply_schedule", "cure_cycle", "unit_cost", "currency",
+    "facility", "kit_qty", "serialized",
+}
+ANSWER_FIELDS = (
+    {"material", "quantity", "finish", "description", "revision", "datums", "print_spec"}
+    | set(PRINT_SPEC_ALIASES)
+    | EXTENDED_PART_FIELDS
+)
+MIN_WAIVER_REASON = 20
+
+_WIN_ABS_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_UNIX_HOST_ABS_RE = re.compile(
+    r"^/(?:[A-Za-z]/|Users/|home/|tmp/|var/|opt/|mnt/|root/|private/|srv/|etc/|proc/)"
+)
+_EMBEDDED_WIN_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z]:[\\/][^\s\"'<>|,;)\]]+)")
+_EMBEDDED_UNIX_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_:/])(/(?:[A-Za-z]/|Users/|home/|tmp/|var/|opt/|mnt/|root/|private/|srv/)[^\s\"'<>|,;)\]]+)"
+)
+_PATH_KEYS = {
+    "step_path", "source_path", "source_file", "glb_path",
+    "svg_path", "pdf_path", "dxf_path", "drawing_pdf", "cut_dxf_path", "dxf_file", "mesh",
+}
+
+
+def sanitize_path_value(val: str) -> str:
+    """Return a safe workspace basename for any host OS path (never leaks drive letters or host dirs)."""
+    if not val:
+        return val
+    s = val.strip()
+    if _WIN_ABS_RE.match(s) or _UNIX_HOST_ABS_RE.match(s) or "\\" in s or "/" in s:
+        if "://" in s:  # URL, not a host filesystem path
+            return s
+        if s.startswith("/blobs/") or s.startswith("/api/") or s.startswith("/files/"):
+            return s
+        return s.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    return s
+
+
+def _scrub_embedded_paths(text: str) -> str:
+    if not text:
+        return text
+    if ":" in text or "\\" in text:
+        text = _EMBEDDED_WIN_PATH_RE.sub(lambda m: sanitize_path_value(m.group(1)), text)
+    if "/" in text:
+        text = _EMBEDDED_UNIX_PATH_RE.sub(lambda m: sanitize_path_value(m.group(1)), text)
+    return text
+
+
+def sanitize_payload(obj: Any, *, key: str | None = None) -> Any:
+    """Recursively strip absolute host OS paths from a serialized API payload."""
+    if isinstance(obj, dict):
+        return {k: sanitize_payload(v, key=k) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [sanitize_payload(v) for v in obj]
+    if isinstance(obj, str):
+        if key in _PATH_KEYS:
+            return sanitize_path_value(obj)
+        if _WIN_ABS_RE.match(obj) or _UNIX_HOST_ABS_RE.match(obj):
+            if " " not in obj:
+                return sanitize_path_value(obj)
+        return _scrub_embedded_paths(obj)
+    return obj
+
+
+def drawing_checker_counts(gate: dict | None) -> tuple[int, int, int]:
+    """Return ``(critical, major, total_failed)`` from a drawing gate dict.
+    Counts both self-checks failed and linter critical + major findings; returns (0, 0, 0)
+    when a shop drawing is attached or no drawing is required."""
+    if not gate or gate.get("attached") or gate.get("not_required"):
+        return (0, 0, 0)
+    checker = gate.get("checker") or {}
+    crit = int(checker.get("critical") or 0)
+    maj = int(checker.get("major") or 0)
+    own_failed = len(gate.get("checks_failed") or ())
+    return (crit, maj, own_failed + crit + maj)
+
+
+def extract_drawing_waiver(appr: dict | None, trail: list[dict] | None = None) -> dict | None:
+    """Extract persisted drawing waiver metadata ({waiver_reason, waived_by, waived_at}) if present."""
+    if appr:
+        for item in appr.get("accepted") or []:
+            if isinstance(item, dict) and item.get("ref") == "drawing_waiver":
+                why = item.get("waiver_reason") or item.get("reason")
+                if why:
+                    return {
+                        "waiver_reason": why,
+                        "waived_by": item.get("waived_by") or appr.get("approved_by"),
+                        "waived_at": item.get("waived_at") or appr.get("approved_at"),
+                    }
+    if trail:
+        for row in reversed(trail):
+            if row.get("action") == "release_without_drawing":
+                new_v = row.get("new") if isinstance(row.get("new"), dict) else {}
+                why = new_v.get("waiver_reason") or row.get("reason")
+                if why:
+                    return {
+                        "waiver_reason": why,
+                        "waived_by": new_v.get("waived_by") or row.get("actor"),
+                        "waived_at": new_v.get("waived_at") or row.get("at"),
+                    }
+    return None
 
 _DATUM_NOTE = re.compile(r"^\s*datums?\s+([A-Z])\s*=", re.I)
 
@@ -151,7 +288,7 @@ def confirmed_confirmations(d: Draft) -> dict[str, dict]:
 
 #: routing questions no part field can answer (what the geometry shows, or the route itself):
 #: a reviewer answers them with a reason, recorded in the edits and printed on the traveler
-_REASONED = re.compile(r"^(geometry:|the part may not be one machined body|no work center for )", re.I)
+_REASONED = re.compile(r"^(geometry:|the part may not be one machined body|no work center for |z-tension:)", re.I)
 
 
 def reasoned_question(q: str) -> bool:
@@ -265,18 +402,51 @@ DRAWING_WITHHELD = "drawing: not released; the sheet has not passed the checker 
 _QUOTED = re.compile(r"'([^']+)'")
 
 
-def question_field(q: str) -> str:
-    """Which part field answers a routing question. Mirrors questionField in web/src/flags.ts."""
+def question_field(q: str) -> str | None:
+    """Which part field answers a routing question, or None if no single part field matches.
+    Never silently falls back to ``material``."""
     s = q.lower()
+    if re.search(r"build orientation|re-orient|\borientation\b", s):
+        return "orientation"
+    if re.search(r"load direction|main load.*model axis", s):
+        return "load_direction"
+    if re.search(r"design load|proof load", s):
+        return "design_load_n"
+    if re.search(r"\binfill\b", s):
+        return "infill_pct"
+    if re.search(r"layer height|layer_mm", s):
+        return "layer_height_mm"
+    if re.search(r"wall count|\bwalls\b|perimeter", s):
+        return "wall_count"
+    if re.search(r"cut[_\s]?dxf|cut profile", s):
+        return "cut_dxf_path"
+    if re.search(r"ply schedule|laminate schedule", s):
+        return "ply_schedule"
+    if re.search(r"cure cycle", s):
+        return "cure_cycle"
+    if re.search(r"unit cost|unit price", s):
+        return "unit_cost"
+    if re.search(r"\bcurrency\b", s):
+        return "currency"
+    if re.search(r"\bfacility\b", s):
+        return "facility"
+    if re.search(r"kit[_\s]?qty|kit size", s):
+        return "kit_qty"
+    if re.search(r"\bserializ", s):
+        return "serialized"
+    if re.search(r"\bdatums?\b", s):
+        return "datums"
     if re.search(r"lot size|quantity|qty|batch", s):
         return "quantity"
-    if re.search(r"finish|anodi|plating|coat|paint", s):
+    if re.search(r"finish|anodi|plating|coat|paint|heat treat|passivat", s):
         return "finish"
     if re.search(r"revision|\brev\b", s):
         return "revision"
     if "description" in s:
         return "description"
-    return "material"
+    if re.search(r"\bmaterial\b|alloy|gauge|laminate|resin|\bstock\b", s):
+        return "material"
+    return None
 
 
 def question_covers(q: str, reason: str) -> bool:
@@ -284,6 +454,8 @@ def question_covers(q: str, reason: str) -> bool:
     Mirrors questionCovers in web/src/decide.ts."""
     r = reason.lower()
     field_ = question_field(q)
+    if field_ is None:
+        return False
     if field_ == "quantity":
         return "lot quantity unknown" in r or "lot size" in r
     if field_ == "material":
@@ -293,6 +465,12 @@ def question_covers(q: str, reason: str) -> bool:
         if names:
             return any(f"'{n}'" in r for n in names)
         return bool(re.search(r"finish .* not routed", r))
+    if field_ == "orientation":
+        return "build orientation" in r or "z-tension" in r or "across the layers" in r
+    if field_ == "load_direction":
+        return "load direction" in r or "z-tension" in r
+    if field_ == "design_load_n":
+        return "design load" in r or "proof load" in r or "coupon test" in r
     return False
 
 
@@ -323,7 +501,7 @@ def open_decisions(d: Draft, gate: dict | None = None, status: str | None = None
             continue
         clears = [ref for ref, rs in lines if rs and all(question_covers(q, r) for r in rs)]
         touches = [ref for ref, rs in lines if ref not in clears and any(question_covers(q, r) for r in rs)]
-        questions.append({"index": i, "text": q, "clears": clears, "touches": touches})
+        questions.append({"index": i, "text": q, "field": question_field(q), "clears": clears, "touches": touches})
         absorbed.update(clears)
     rest = [ref for ref, _ in lines if ref not in absorbed]
     confirmations = len(open_confirmations(d))
@@ -445,9 +623,22 @@ class Service:
         pending = bool((rs["gate"].get("checker") or {}).get("pending"))
         if pending and self.runner is not None:  # checked in the background, at bulk priority
             self.runner.enqueue_derive(d.id, priority=0)
+        crit, maj, failed = drawing_checker_counts(rs["gate"])
         return {"status": rs["status"], "decision_count": dec["count"], "flag_count": dec["flagged"],
                 "question_count": len(open_questions(d)),
-                "drawing_checks_failed": len(rs["gate"]["checks_failed"]), "gate_pending": pending}
+                "drawing_checks_critical": crit, "drawing_checks_major": maj,
+                "drawing_checks_failed": failed, "gate_pending": pending}
+
+    def draft_drawing_counts(self, d: Draft, wait: bool | None = None) -> dict[str, Any]:
+        """Per-draft drawing checker counts consistent across list, detail, and summary views."""
+        gate = self.drawing_gate(d, wait=wait)
+        crit, maj, failed = drawing_checker_counts(gate)
+        return {
+            "drawing_checks_critical": crit,
+            "drawing_checks_major": maj,
+            "drawing_checks_failed": failed,
+            "gate_pending": bool((gate.get("checker") or {}).get("pending")),
+        }
 
     def _history(self) -> list[dict] | None:
         from mfgr.shopio.history_csv import load_history
@@ -511,7 +702,7 @@ class Service:
         with self._acting(actor) as who, self.store.tx():
             self.store.insert_draft(draft)
             self.store.audit(draft.id, who, "drafted", None, None,
-                             {"part": part.model_dump(mode="json"), "flags": len(flags(draft))})
+                             {"part": sanitize_payload(part.model_dump(mode="json")), "flags": len(flags(draft))})
             self.store.set_submission(sub_id, "done")
         self._after_draft(draft.id)
 
@@ -713,6 +904,82 @@ class Service:
 
     # ---------- answers ----------
 
+    def _merge_print_spec_answers(self, current: PrintSpec | None, raw_updates: dict[str, Any]) -> PrintSpec:
+        """Validate and merge flat or nested print_spec answer fields into a PrintSpec."""
+        data = current.model_dump(mode="python") if current is not None else {}
+        data.pop("sources", None)
+        for k, v in raw_updates.items():
+            if v is None or v == "":
+                data[k] = None
+                continue
+            if k == "orientation":
+                s = str(v).strip().lower()
+                if s in ("x", "y", "z"):
+                    s = "+" + s
+                if s not in ("+x", "-x", "+y", "-y", "+z", "-z"):
+                    raise Invalid("orientation must be one of +x, -x, +y, -y, +z, -z")
+                data[k] = s
+            elif k == "load_direction":
+                if isinstance(v, (list, tuple)):
+                    try:
+                        vec = tuple(float(c) for c in v)
+                    except (TypeError, ValueError) as exc:
+                        raise Invalid("load_direction vector must contain 3 numbers") from exc
+                    if len(vec) != 3 or all(abs(c) < 1e-12 for c in vec):
+                        raise Invalid("load_direction vector must be a non-zero 3-vector")
+                    data[k] = vec
+                else:
+                    s = str(v).strip().lower()
+                    if s.lstrip("+-") not in ("x", "y", "z"):
+                        raise Invalid("load_direction must be a model axis (x, y, z, +/-x, +/-y, +/-z) or [x, y, z]")
+                    data[k] = s
+            elif k in ("load_n", "layer_mm", "nozzle_mm"):
+                if isinstance(v, bool):
+                    raise Invalid(f"{k} must be a positive number")
+                try:
+                    num = float(v)
+                except (TypeError, ValueError) as exc:
+                    raise Invalid(f"{k} must be a positive number") from exc
+                if num <= 0:
+                    raise Invalid(f"{k} must be positive")
+                data[k] = num
+            elif k == "infill_pct":
+                if isinstance(v, bool):
+                    raise Invalid("infill_pct must be a number between 0 and 100")
+                try:
+                    num = float(v)
+                except (TypeError, ValueError) as exc:
+                    raise Invalid("infill_pct must be a number between 0 and 100") from exc
+                if not 0.0 <= num <= 100.0:
+                    raise Invalid("infill_pct must be between 0 and 100")
+                data[k] = num
+            elif k in ("walls", "top_layers", "bottom_layers"):
+                if isinstance(v, bool):
+                    raise Invalid(f"{k} must be a positive integer")
+                try:
+                    iv = int(v)
+                except (TypeError, ValueError) as exc:
+                    raise Invalid(f"{k} must be a positive integer") from exc
+                if iv < 1 or (isinstance(v, float) and iv != v):
+                    raise Invalid(f"{k} must be a positive integer")
+                data[k] = iv
+            elif k == "structural":
+                if isinstance(v, bool):
+                    data[k] = v
+                elif isinstance(v, str) and v.strip().lower() in ("true", "1", "yes", "on"):
+                    data[k] = True
+                elif isinstance(v, str) and v.strip().lower() in ("false", "0", "no", "off"):
+                    data[k] = False
+                else:
+                    raise Invalid("structural must be true or false")
+            else:
+                data[k] = v
+        try:
+            spec = PrintSpec.model_validate(data)
+        except Exception as exc:  # pydantic validation
+            raise Invalid(f"print_spec: {exc}") from exc
+        return spec.model_copy(update={"sources": {}})
+
     def answer(self, draft_id: str, answers: dict, actor) -> Draft:
         bad = set(answers) - ANSWER_FIELDS
         if bad:
@@ -721,20 +988,87 @@ class Service:
             q = answers["quantity"]
             if not isinstance(q, int) or isinstance(q, bool) or q < 1:
                 raise Invalid("quantity must be a positive integer")
+        if "unit_cost" in answers and answers["unit_cost"] is not None:
+            uc = answers["unit_cost"]
+            if isinstance(uc, bool):
+                raise Invalid("unit_cost must be a non-negative number")
+            try:
+                uc_f = float(uc)
+            except (TypeError, ValueError) as exc:
+                raise Invalid("unit_cost must be a non-negative number") from exc
+            if uc_f < 0:
+                raise Invalid("unit_cost must be non-negative")
+            answers = {**answers, "unit_cost": uc_f}
+        if "kit_qty" in answers and answers["kit_qty"] is not None:
+            kq = answers["kit_qty"]
+            if not isinstance(kq, int) or isinstance(kq, bool) or kq < 1:
+                raise Invalid("kit_qty must be a positive integer")
+        if "serialized" in answers and answers["serialized"] is not None:
+            sv = answers["serialized"]
+            if isinstance(sv, bool):
+                pass
+            elif isinstance(sv, str) and sv.strip().lower() in ("true", "1", "yes", "on"):
+                answers = {**answers, "serialized": True}
+            elif isinstance(sv, str) and sv.strip().lower() in ("false", "0", "no", "off"):
+                answers = {**answers, "serialized": False}
+            else:
+                raise Invalid("serialized must be true or false")
+        if "cut_dxf_path" in answers and answers["cut_dxf_path"]:
+            raw_cut = str(answers["cut_dxf_path"]).strip()
+            if ".." in Path(raw_cut).parts:
+                raise Invalid("cut_dxf_path must not contain parent directory traversal")
+            answers = {**answers, "cut_dxf_path": sanitize_path_value(raw_cut)}
+
+        # Separate print_spec subfields (both flat/dotted aliases and nested dict)
+        ps_updates: dict[str, Any] = {}
+        direct_answers: dict[str, Any] = {}
+        for k, v in answers.items():
+            if k == "print_spec":
+                if not isinstance(v, dict):
+                    raise Invalid("print_spec must be an object of print settings")
+                for pk, pv in v.items():
+                    canon = PRINT_SPEC_ALIASES.get(pk) or (pk if pk in PrintSpec.model_fields and pk != "sources" else None)
+                    if canon is None:
+                        raise Invalid(f"unknown print_spec field {pk!r}")
+                    ps_updates[canon] = pv
+            elif k in PRINT_SPEC_ALIASES:
+                ps_updates[PRINT_SPEC_ALIASES[k]] = v
+            else:
+                direct_answers[k] = v
+
         with self._acting(actor) as who, self._lock, self.store.tx():
             d = self._editable(draft_id, who)
             if d.id != draft_id:
                 self._copy_files(draft_id, d.id)
-            if "datums" in answers:
-                answers = {**{k: v for k, v in answers.items() if k != "datums"},
-                           "notes": datum_notes(d, answers["datums"])}
-            changed = {k: (getattr(d.part, k), v) for k, v in answers.items() if getattr(d.part, k) != v}
+            if "datums" in direct_answers:
+                direct_answers = {**{k: v for k, v in direct_answers.items() if k != "datums"},
+                                  "notes": datum_notes(d, direct_answers["datums"])}
+            if ps_updates:
+                direct_answers["print_spec"] = self._merge_print_spec_answers(d.part.print_spec, ps_updates)
+            part_model_fields = set(PartInput.model_fields)
+            model_updates: dict[str, Any] = {}
+            extra_updates: dict[str, Any] = {}
+            for k, v in direct_answers.items():
+                if k in part_model_fields:
+                    model_updates[k] = v
+                else:
+                    extra_updates[k] = v
+            # If cut_dxf_path is provided before model.py adds it, keep dxf_file in sync when unset
+            if "cut_dxf_path" in extra_updates and extra_updates["cut_dxf_path"] and not d.part.dxf_file:
+                model_updates.setdefault("dxf_file", extra_updates["cut_dxf_path"])
+
+            changed = {k: (getattr(d.part, k), v) for k, v in model_updates.items() if getattr(d.part, k) != v}
             part = d.part.model_copy(update={k: v for k, (_, v) in changed.items()})
             at = now()
             edits = list(d.edits)
             for k, (old, new) in changed.items():
-                self.store.audit(d.id, who, "answer", f"part.{k}", old, new, at=at)
-                edits.append({"at": at, "by": who, "field": f"part.{k}", "old": old, "new": new})
+                old_j = old.model_dump(mode="json") if hasattr(old, "model_dump") else old
+                new_j = new.model_dump(mode="json") if hasattr(new, "model_dump") else new
+                self.store.audit(d.id, who, "answer", f"part.{k}", old_j, new_j, at=at)
+                edits.append({"at": at, "by": who, "field": f"part.{k}", "old": old_j, "new": new_j})
+            for k, v in extra_updates.items():
+                self.store.audit(d.id, who, "answer", f"part.{k}", None, v, at=at)
+                edits.append({"kind": "part_field", "at": at, "by": who, "field": f"part.{k}", "old": None, "new": v})
             d = d.model_copy(update={"part": part, "edits": edits})
             if changed:
                 before = len(flags(d))
@@ -958,11 +1292,12 @@ class Service:
         raise Conflict(msg, {"message": msg, "independent_approval": True, "authored": mine[:50]})
 
     def approve(self, draft_id: str, actor, accept: list | None = None, reason: str | None = None,
-                without_drawing: bool = False) -> Draft:
+                without_drawing: bool = False, waiver_reason: str | None = None) -> Draft:
         """``accept``: flag refs accepted as drafted, as strings or ``{"ref", "reason",
         "confirm"}``. ``reason`` is shared by ordinary accepted lines that give none.
-        Refused while the drawing's own checks fail. A drawing that passes them but not the checker
-        gate is approved only with ``without_drawing``: the release then carries the STEP only."""
+        Refused while the drawing's own checks fail unless approved with ``without_drawing=True``
+        and a substantive ``waiver_reason`` (>= 20 chars), which is persisted in the approval
+        and audit records."""
         user = _name(actor).strip()
         if not user:
             raise Invalid("approval needs the approver's name")
@@ -989,6 +1324,17 @@ class Service:
                 msg = (f"the generated drawing is not ready ({why}); release without drawing "
                        "(STEP and inspection plan) or attach the shop's own drawing PDF")
                 raise Conflict(msg, {"message": msg, "drawing_gate": gate, "needs_without_drawing": True})
+            waiver_why: str | None = None
+            if withheld and without_drawing:
+                raw_waiver = waiver_reason if waiver_reason is not None else reason
+                waiver_why = raw_waiver.strip() if isinstance(raw_waiver, str) else ""
+                if len(waiver_why) < MIN_WAIVER_REASON:
+                    raise Invalid(
+                        f"approving with a drawing waiver requires a waiver_reason of at least "
+                        f"{MIN_WAIVER_REASON} characters",
+                        {"message": f"waiver_reason must be at least {MIN_WAIVER_REASON} characters",
+                         "field": "waiver_reason", "min_length": MIN_WAIVER_REASON},
+                    )
             missing = missing_operations(d)
             if missing:
                 msg = ("the routing has no operation for " + ", ".join(f"'{p}'" for p in missing)
@@ -1041,14 +1387,27 @@ class Service:
                 if pre:
                     accepted.append({"ref": f"confirm:{i}", "reason": pre.get("reason") or "", "confirmed": True,
                                      "by": pre.get("by"), "at": pre.get("at"), **({"rule": pre["rule"]} if pre.get("rule") else {})})
+            if withheld and waiver_why:
+                accepted.append({
+                    "ref": "drawing_waiver",
+                    "reason": waiver_why,
+                    "waiver_reason": waiver_why,
+                    "waived_by": user,
+                    "waived_at": at,
+                    "confirmed": True,
+                })
             self.store.record_approval(d.id, user, at, sha, accepted)
             self.store.record_approval_terms(d.id, drawing_files_hash(d), withheld)
             self.store.audit(d.id, user, "approve", "status", "in_review", "approved", at=at,
-                             reason=shared)
+                             reason=shared or waiver_why)
             self.store.audit(d.id, user, "sign", "content_sha256", None, sha, at=at)
             if withheld:
-                self.store.audit(d.id, user, "release_without_drawing", "drawing", None, "withheld", at=at,
-                                 reason="the drawing has not passed the checker gate; the release carries the STEP only")
+                self.store.audit(
+                    d.id, user, "release_without_drawing", "drawing", None,
+                    {"status": "withheld", "waiver_reason": waiver_why, "waived_by": user, "waived_at": at},
+                    at=at,
+                    reason=waiver_why or "the drawing has not passed the checker gate; the release carries the STEP only",
+                )
             self.store.save_draft(d)
             return d
 

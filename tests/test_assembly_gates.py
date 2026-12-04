@@ -182,7 +182,9 @@ def test_revoking_waiver_voids_approval_and_blocks_again(tmp_path):
     with client:
         aid = _upload_box(client, sequence)["id"]
         d = client.post(f"/assemblies/{aid}/waivers",
-                        json={"gate": "ASM-11", "op": 20, "reason": "temp waiver", "user": "m.chen"}).json()
+                        json={"gate": "ASM-11", "op": 20,
+                              "reason": "temporary engineering waiver while datum pins are machined",
+                              "user": "m.chen"}).json()
         wid = d["waivers"][0]["id"]
         assert client.post(f"/assemblies/{aid}/approve", json={"user": "m.chen"}).status_code == 200
 
@@ -209,13 +211,17 @@ def test_partial_op_waiver_does_not_unblock_other_failing_ops(tmp_path):
         aid = _upload_box(client, seq([s1, s2]))["id"]
         # Waive op 20 only -> op 10 still fails ASM-11
         d = client.post(f"/assemblies/{aid}/waivers",
-                        json={"gate": "ASM-11", "op": 20, "reason": "op 20 only", "user": "m.chen"}).json()
+                        json={"gate": "ASM-11", "op": 20,
+                              "reason": "op 20 stringer aligned using calibrated steel scale on bench",
+                              "user": "m.chen"}).json()
         asm11 = next(c for c in d["checks"] if c["id"] == "ASM-11")
         assert not asm11["waived"]
         assert client.post(f"/assemblies/{aid}/approve", json={"user": "m.chen"}).status_code == 409
         # Waive op 10 too -> now covered
         d = client.post(f"/assemblies/{aid}/waivers",
-                        json={"gate": "ASM-11", "op": 10, "reason": "op 10 board marks", "user": "m.chen"}).json()
+                        json={"gate": "ASM-11", "op": 10,
+                              "reason": "op 10 ribs located against scribed board marks per tech review",
+                              "user": "m.chen"}).json()
         asm11 = next(c for c in d["checks"] if c["id"] == "ASM-11")
         assert asm11["waived"] is True
         assert client.post(f"/assemblies/{aid}/approve", json={"user": "m.chen"}).status_code == 200

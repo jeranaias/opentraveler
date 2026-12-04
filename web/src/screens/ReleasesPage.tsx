@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { MOCK } from "../api";
+import { BASE, MOCK, api } from "../api";
 import { fmtTime } from "../format";
 import { opsApi, releasesCsvUrl } from "../ops/opsApi";
 import { OUTCOME_LABEL, approvers, counts, csvQuery, filterReleases, shortHash, targetLabel, type ReleaseFilter } from "../ops/releases";
@@ -19,13 +19,13 @@ function ResultCell(props: { r: ReleaseRecord }) {
   );
 }
 
-function CarbonCell(props: { r: ReleaseRecord }) {
+function ErpCell(props: { r: ReleaseRecord; erpLabel: string }) {
   const { carbon: c, links: l } = props.r;
   if (!c.item_id) return <span className="faint">—</span>;
   const id = (label: string, v: string | null, href: string | null) => v && (
     <span className="rl-id">
       <span className="k">{label}</span>
-      {href ? <a className="num" href={href} target="_blank" rel="noreferrer noopener" title={`Open in Carbon: ${v}`}>{v}</a>
+      {href ? <a className="num" href={href} target="_blank" rel="noreferrer noopener" title={`Open in ${props.erpLabel}: ${v}`}>{v}</a>
         : <span className="num" title={v}>{v}</span>}
     </span>
   );
@@ -78,7 +78,7 @@ function Detail(props: { r: ReleaseRecord }) {
   );
 }
 
-function Empty(props: { total: number }) {
+function Empty(props: { total: number; erpLabel: string }) {
   if (props.total > 0) return <div className="empty">No release attempts match these filters.</div>;
   return (
     <div className="ops-empty">
@@ -86,18 +86,21 @@ function Empty(props: { total: number }) {
       <h2>No releases yet</h2>
       <p>
         A release happens on a draft's page: an approver reviews every flagged line and approves, which signs the
-        draft's content with a hash; then <b>Release…</b> writes the routing and inspection plan into Carbon
+        draft's content with a hash; then <b>Release…</b> writes the routing and inspection plan into {props.erpLabel}
         and reads them back. Every attempt is listed here, released, refused or failed, with who approved it, the
-        signed hash, the Carbon records and the files that went with it.
+        signed hash, the {props.erpLabel} records and the files that went with it.
       </p>
-      {MOCK && <p className="faint">Sample data: the sample drafts start drafted and this page talks to no Carbon, so no release is recorded here.</p>}
+      {MOCK && <p className="faint">Sample data: the sample drafts start drafted and this page talks to no external {props.erpLabel}, so no release is recorded here.</p>}
       <a className="btn" href="#/">Go to Parts</a>
     </div>
   );
 }
 
-export function ReleasesPage() {
+export function ReleasesPage(props: { erpLabel?: string }) {
+  const erpLabel = props.erpLabel || "ERP";
   const [rows, setRows] = useState<ReleaseRecord[] | null>(null);
+  const [projects, setProjects] = useState<string[]>([]);
+  const [project, setProject] = useState<string>("");
   const [err, setErr] = useState<string | null>(null);
   const [f, setF] = useState<ReleaseFilter>({ part: "", approver: "", result: "" });
   const [open, setOpen] = useState<string | null>(null);
@@ -107,17 +110,31 @@ export function ReleasesPage() {
     catch (e) { setErr(String((e as Error).message ?? e)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let off = false;
+    void (async () => {
+      try {
+        const s = await (await api()).summary();
+        if (!off) {
+          setProjects(s.projects);
+          if (s.projects.length && !project) setProject(s.projects[0]);
+        }
+      } catch { /* older API without summary */ }
+    })();
+    return () => { off = true; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = useMemo(() => (rows ? filterReleases(rows, f) : null), [rows, f]);
   const c = useMemo(() => counts(rows ?? []), [rows]);
   const names = useMemo(() => approvers(rows ?? []), [rows]);
+  const tdpProject = project || projects[0] || "default";
 
   return (
     <div className="page ops">
       <div className="page-head">
         <div className="ph-title">
           <h1>Releases</h1>
-          <span className="muted">Every release attempt to Carbon, newest first: who approved, what was signed, where it went and what came back.</span>
+          <span className="muted">Every release attempt to {erpLabel}, newest first: who approved, what was signed, where it went and what came back.</span>
         </div>
         {rows && rows.length > 0 && (
           <div className="stats">
@@ -126,6 +143,21 @@ export function ReleasesPage() {
             <div className="stat"><span className="v num">{c.failed}</span><span className="l">Failed</span></div>
           </div>
         )}
+      </div>
+      <div className="toolbar">
+        {projects.length > 0 && (
+          <select className="select" value={project} aria-label="Project for Technical Data Package" onChange={(e) => setProject(e.target.value)}>
+            {projects.map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+        )}
+        {MOCK
+          ? <button className="btn" disabled title="Run the server to generate a Technical Data Package ZIP">Download TDP ZIP</button>
+          : <a className="btn" href={`${BASE}/projects/${encodeURIComponent(tdpProject)}/package.zip`} download title={`Download Technical Data Package ZIP for ${tdpProject}`}>Download TDP ZIP</a>}
+        <div className="spacer" />
+        <button className="btn ghost" onClick={() => void load()}>Refresh</button>
+        {MOCK
+          ? <button className="btn" disabled title="Sample data has no release records">Export CSV</button>
+          : <a className="btn" href={releasesCsvUrl(csvQuery(f))} download title="Download the filtered register as CSV (generated by the server)">Export CSV</a>}
       </div>
       {rows && rows.length > 0 && (
         <div className="toolbar">
@@ -147,23 +179,18 @@ export function ReleasesPage() {
               </button>
             ))}
           </div>
-          <div className="spacer" />
-          <button className="btn ghost" onClick={() => void load()}>Refresh</button>
-          {MOCK
-            ? <button className="btn" disabled title="Sample data has no release records">Export CSV</button>
-            : <a className="btn" href={releasesCsvUrl(csvQuery(f))} download title="Download the filtered register as CSV (generated by the server)">Export CSV</a>}
         </div>
       )}
       {err && <div className="err-box">Could not load releases: {err}</div>}
       {!rows && !err && <div className="empty">Loading…</div>}
-      {shown && shown.length === 0 && <Empty total={rows?.length ?? 0} />}
+      {shown && shown.length === 0 && <Empty total={rows?.length ?? 0} erpLabel={erpLabel} />}
       {shown && shown.length > 0 && (
         <div className="card ops-table">
           <table className="grid rl">
             <thead>
               <tr>
                 <th>Part / rev</th><th>Approver</th><th>Approved</th><th>Content hash</th><th>Released</th>
-                <th>Target</th><th>Carbon</th><th>Result</th><th>Attached</th>
+                <th>Target</th><th>{erpLabel}</th><th>Result</th><th>Attached</th>
               </tr>
             </thead>
             <tbody>
@@ -179,8 +206,8 @@ export function ReleasesPage() {
                     <td className="num">{fmtTime(r.approved_at)}</td>
                     <td className="num" title={r.content_sha256 ?? "no signed approval"}>{shortHash(r.content_sha256)}</td>
                     <td className="num">{r.released_at ? fmtTime(r.released_at) : <span className="faint">—</span>}</td>
-                    <td className="rl-target" title={targetLabel(r.target)}>{targetLabel(r.target)}</td>
-                    <td onClick={(e) => e.stopPropagation()}><CarbonCell r={r} /></td>
+                    <td className="rl-target" title={targetLabel(r.target, erpLabel)}>{targetLabel(r.target, erpLabel)}</td>
+                    <td onClick={(e) => e.stopPropagation()}><ErpCell r={r} erpLabel={erpLabel} /></td>
                     <td><ResultCell r={r} /></td>
                     <td><AttachCell r={r} /></td>
                   </tr>

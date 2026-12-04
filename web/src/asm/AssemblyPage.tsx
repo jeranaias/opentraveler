@@ -6,46 +6,105 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ApiError } from "../api";
 import { StatusChip } from "../components/Chips";
 import { Dialog } from "../components/Dialog";
+import { MIN_WAIVER_REASON, waiverReasonOk } from "../flags";
 import { fmtTime } from "../format";
 import { pokeQueue, useStoreVersion } from "../live";
+import { shopApi } from "../shopApi";
 import type { DraftStatus, Me } from "../types";
-import { asmApi, type OutputName } from "./api";
-import { approveBlock, blocking, consumedBy, historyDetail, kitsByPartner, limitLabel, money, moveOp, opMinutes, opParts } from "./logic";
+import { asmApi, asmOutputUrl, type OutputName } from "./api";
+import {
+  approveBlock, blocking, consumedBy, formatMoney, historyDetail, hourSplit,
+  kitsByPartner, limitLabel, moveOp, opMinutes, opParts, signedMassDeltaPct,
+} from "./logic";
 import { StepPlayer } from "./StepPlayer";
-import type { AsmQuestion, AssemblyView, DfaCategory, HistoryRow, Scene } from "./types";
+import type { AsmQuestion, AssemblyView, CheckResult, DfaCategory, HistoryRow, Scene } from "./types";
 import "./asm.css";
 
-type Tab = "decide" | "dfa" | "structure" | "routing" | "kits" | "wi" | "drawing" | "travelers" | "history";
-const TABS: { id: Tab; label: string }[] = [
+export type AsmTab = "decide" | "dfa" | "structure" | "routing" | "kits" | "wi" | "drawing" | "travelers" | "history";
+const TABS: { id: AsmTab; label: string }[] = [
   { id: "decide", label: "To decide" }, { id: "dfa", label: "DFA" }, { id: "structure", label: "Structure" },
   { id: "routing", label: "Routing" }, { id: "kits", label: "Kits" }, { id: "wi", label: "Work instructions" },
   { id: "drawing", label: "Drawing" }, { id: "travelers", label: "Travelers" }, { id: "history", label: "History" },
 ];
+const VALID_TABS = new Set<AsmTab>(TABS.map((t) => t.id));
+const TAB_ALIASES: Record<string, AsmTab> = { gates: "decide", docs: "drawing" };
+
+/** Parse ?tab= from hash or query string (mapping deep-link aliases like gates -> decide, docs -> drawing). */
+export function parseAsmTab(hash: string, search = ""): AsmTab {
+  const raw = (/[?&]tab=([a-z_]+)/i.exec(hash)?.[1] ?? /[?&]tab=([a-z_]+)/i.exec(search)?.[1] ?? "").toLowerCase();
+  if (raw in TAB_ALIASES) return TAB_ALIASES[raw];
+  return VALID_TABS.has(raw as AsmTab) ? (raw as AsmTab) : "decide";
+}
 
 const KIND_LABEL: Record<string, string> = { bench: "Bench", bond: "Bond", cure: "Cure", paint: "Paint", kit_out: "Kit-out", test: "Test", inspect: "Inspect" };
+const WAIVER_ROLES = ["approver", "chief_engineer", "qa_lead", "manufacturing_engineer"];
 
-interface Props { id: string; me: Me | null; toast: (m: string, err?: boolean) => void }
+interface Props {
+  id: string;
+  me: Me | null;
+  erpLabel?: string;
+  toast: (m: string, err?: boolean) => void;
+  initialView?: AssemblyView;
+  initialScene?: Scene;
+  initialCurrency?: string | null;
+  initialTab?: AsmTab;
+}
 
 type Ask = { title: string; label: string; confirm: string; run: (reason: string) => Promise<unknown>; optional?: boolean };
 
-export function AssemblyPage({ id, me, toast }: Props) {
-  const [v, setV] = useState<AssemblyView | null>(null);
-  const [scene, setScene] = useState<Scene | null>(null);
+export function AssemblyPage({ id, me, erpLabel: erpLabelProp, toast, initialView, initialScene, initialCurrency, initialTab }: Props) {
+  const erpLabel = erpLabelProp || "ERP";
+  const [v, setV] = useState<AssemblyView | null>(initialView ?? null);
+  const [scene, setScene] = useState<Scene | null>(initialScene ?? null);
+  const [shopCurrency, setShopCurrency] = useState<string | null>(initialCurrency ?? null);
   const [err, setErr] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>(() => (/[?&]tab=([a-z]+)/.exec(location.hash)?.[1] as Tab) || "decide");
-  const [seq, setSeq] = useState<number | null>(null);
+  const [tab, setTab] = useState<AsmTab>(() => initialTab ?? (typeof location !== "undefined" ? parseAsmTab(location.hash, location.search) : "decide"));
+  const [seq, setSeq] = useState<number | null>(() =>
+    initialView ? [...initialView.operations].sort((x, y) => x.seq - y.seq)[0]?.seq ?? null : null);
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [waiveCheck, setWaiveCheck] = useState<CheckResult | null>(null);
   const [releasing, setReleasing] = useState(false);
 
+  const selectTab = useCallback((next: AsmTab) => {
+    setTab(next);
+    if (typeof window === "undefined") return;
+    const base = `#/assemblies/${encodeURIComponent(id)}`;
+    const target = next === "decide" ? base : `${base}?tab=${next}`;
+    if (location.hash !== target) history.pushState(null, "", target);
+  }, [id]);
+
+  // Sync active tab with ?tab= on hashchange / browser Back & Forward
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sync = () => setTab(parseAsmTab(location.hash, location.search));
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
+    return () => {
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
+    };
+  }, []);
+
   const load = useCallback(async () => {
+    if (initialView && initialScene) return;
     try {
       const a = await asmApi();
       const [view, sc] = await Promise.all([a.get(id), a.scene(id)]);
       setV(view); setScene(sc); setErr(null);
       setSeq((s) => (s != null && view.operations.some((o) => o.seq === s) ? s : [...view.operations].sort((x, y) => x.seq - y.seq)[0]?.seq ?? null));
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
-  }, [id]);
+  }, [id, initialView, initialScene]);
   useEffect(() => { void load(); }, [load]);
+
+  // Fetch shop currency once unless supplied by view/props
+  useEffect(() => {
+    if (initialCurrency !== undefined) return;
+    let off = false;
+    void shopApi().then((s) => s.get()).then((sv) => {
+      if (!off && sv.shop.currency) setShopCurrency(sv.shop.currency);
+    }).catch(() => {});
+    return () => { off = true; };
+  }, [initialCurrency]);
 
   // the app's one /queue poller: when the store version moves (a release finished, another
   // reviewer changed something), fetch the view again; the scene only when the content changed
@@ -106,7 +165,8 @@ export function AssemblyPage({ id, me, toast }: Props) {
   const pendingSug = (v.suggestions ?? []).filter((s) => s.status === "suggested");
   const failing = blocking(v.checks);
   const dfaCount = v.dfa?.counts?.total ?? v.dfa?.findings?.length ?? 0;
-  const count = (t: Tab) => (t === "decide" ? openQ.length + pendingSug.length + failing.length : t === "dfa" ? dfaCount : 0);
+  const count = (t: AsmTab) => (t === "decide" ? openQ.length + pendingSug.length + failing.length : t === "dfa" ? dfaCount : 0);
+  const currency = v.currency ?? v.rollup.cost.currency ?? shopCurrency;
 
   return (
     <div className="review asm-page">
@@ -142,19 +202,30 @@ export function AssemblyPage({ id, me, toast }: Props) {
                 return a.get(id);
               });
               if (!ok) setReleasing(false);
-            }}>{releasing ? "Releasing…" : "Release to Carbon"}</button>
+            }}>{releasing ? "Releasing…" : `Release to ${erpLabel}`}</button>
           </span>
         )}
       </div>
 
+      <div className="exports-bar" role="toolbar" aria-label="Assembly exports">
+        <span className="eb-label">Exports</span>
+        <Docs v={v} inline items={[
+          ["ebom.csv", "EBOM CSV"],
+          ["mbom.csv", "MBOM CSV"],
+          ["kits.pdf", "Kit Pick List (PDF)"],
+          ["kits.csv", "Kit Pick List (CSV)"],
+          ["traveler-preview.pdf", "DRAFT Preview Traveler (PDF)"],
+        ]} />
+      </div>
+
       {v.status === "releasing" && (
-        <div className="review-state"><div className="rs-row"><b>Releasing</b> to {v.release?.backend === "mock" ? "the mock Carbon" : "Carbon"}: writing the make methods, then reading them back</div></div>
+        <div className="review-state"><div className="rs-row"><b>Releasing</b> to {v.release?.backend === "mock" ? `the mock ${erpLabel}` : erpLabel}: writing the make methods, then reading them back</div></div>
       )}
       {(v.status === "released" || v.status === "approved") && (
         <div className="review-state">
           {v.status === "approved" && <div className="rs-row ok"><b>Approved</b> by {v.approved_by} on {fmtTime(v.approved_at)} <span className="faint num">· content {v.approval_sha256?.slice(0, 12)}</span></div>}
           {v.status === "released" && v.release && (
-            <div className="rs-row ok"><b>Released</b> {v.release.backend === "mock" ? "to the mock Carbon" : "to Carbon"} by {v.release.by} on {fmtTime(v.release.at)}
+            <div className="rs-row ok"><b>Released</b> {v.release.backend === "mock" ? `to the mock ${erpLabel}` : `to ${erpLabel}`} by {v.release.by} on {fmtTime(v.release.at)}
               <span className="faint"> · {Object.keys((v.release.result?.methods as Record<string, string>) ?? {}).length} make methods · read-back {((v.release.result?.readback_diff as string[]) ?? []).length ? "differs" : "clean"}</span></div>
           )}
           {v.release_summary && (
@@ -174,19 +245,19 @@ export function AssemblyPage({ id, me, toast }: Props) {
           <StepPlayer view={v} scene={scene} seq={seq} onStep={setSeq} />
         </div>
         <div className="right">
-          <Rollups v={v} />
+          <Rollups v={v} currency={currency} />
           <div className="tabs" role="tablist">
             {TABS.map((t) => {
               const c = count(t.id);
               return (
-                <button key={t.id} role="tab" aria-selected={tab === t.id} className={`tab${tab === t.id ? " active" : ""}`} onClick={() => setTab(t.id)}>
+                <button key={t.id} role="tab" aria-selected={tab === t.id} className={`tab${tab === t.id ? " active" : ""}`} onClick={() => selectTab(t.id)}>
                   {t.label}{c ? <span className="count warn">{c}</span> : null}
                 </button>
               );
             })}
           </div>
           <div className="tabbody asm-body">
-            {tab === "decide" && <DecideTab v={v} act={act} block={block} approver={approver} setAsk={setAsk} />}
+            {tab === "decide" && <DecideTab v={v} act={act} block={block} approver={approver} setAsk={setAsk} onWaive={setWaiveCheck} />}
             {tab === "dfa" && <DfaTab v={v} onOp={(s) => { setSeq(s); }} />}
             {tab === "structure" && <StructureTab v={v} act={act} setAsk={setAsk} onOp={(s) => { setSeq(s); }} />}
             {tab === "routing" && <RoutingTab v={v} seq={seq} onSeq={setSeq} act={act} setAsk={setAsk} />}
@@ -199,39 +270,52 @@ export function AssemblyPage({ id, me, toast }: Props) {
         </div>
       </div>
       {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
+      {waiveCheck && <WaiveGateDialog check={waiveCheck} v={v} me={me} act={act} onClose={() => setWaiveCheck(null)} />}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- roll-ups
 
-function Rollups({ v }: { v: AssemblyView }) {
+function Rollups({ v, currency }: { v: AssemblyView; currency?: string | null }) {
   const r = v.rollup;
   const hrs = Object.entries(r.hours).filter(([, h]) => h.hours > 0).sort((a, b) => b[1].hours - a[1].hours);
   const tot = hrs.reduce((a, [, h]) => a + h.hours, 0) || 1;
+  const split = hourSplit(v);
   const mass = r.mass.kg;
   const declared = v.declared_mass_kg;
-  const massOff = declared ? Math.abs(mass - declared) / declared * 100 : null;
+  const massDelta = signedMassDeltaPct(mass, declared);
+  const massDeltaText = massDelta != null ? `${massDelta >= 0 ? "+" : ""}${massDelta.toFixed(1)}%` : null;
+  const cur = currency ?? v.currency ?? r.cost.currency ?? null;
   return (
     <div className="asm-roll">
-      <div className="ar-hours" title="Hours by work centre (labour + cure), for one product">
-        <div className="ar-k">Hours <b className="num">{r.total_hours.toFixed(1)}</b><span className="faint"> · labour {r.labour_hours.toFixed(1)}</span></div>
+      <div className="ar-hours" title="Hours by work centre (attended touch labour separated from unattended cure), for one product">
+        <div className="ar-k">
+          Attended labour <b className="num">{split.attended.toFixed(1)} h</b>
+          <span className="faint"> · Unattended cure <span className="num">{split.unattended.toFixed(1)} h</span> · Total <span className="num">{split.total.toFixed(1)} h</span></span>
+        </div>
         <div className="ar-bar">
-          {hrs.map(([wc, h], i) => <span key={wc} className={`ar-seg c${i % 6}`} style={{ width: `${(h.hours / tot) * 100}%` }} title={`${wc} ${h.name}: ${h.hours.toFixed(2)} h (labour ${h.labour_hours.toFixed(2)} h)`} />)}
+          {hrs.map(([wc, h], i) => {
+            const cureH = h.cure_hours ?? Math.max(0, h.hours - h.labour_hours);
+            return (
+              <span key={wc} className={`ar-seg c${i % 6}`} style={{ width: `${(h.hours / tot) * 100}%` }}
+                title={`${wc} ${h.name}: ${h.hours.toFixed(2)} h total (attended ${h.labour_hours.toFixed(2)} h, unattended cure ${cureH.toFixed(2)} h)`} />
+            );
+          })}
         </div>
         <div className="ar-legend">{hrs.slice(0, 5).map(([wc, h], i) => <span key={wc}><i className={`c${i % 6}`} />{h.name || wc} <span className="num">{h.hours.toFixed(1)}</span></span>)}</div>
       </div>
-      <div className="ar-fact" title={`Parts ${money(r.cost.parts)} + labour ${money(r.cost.labour)} + consumables ${money(r.cost.consumables)}${r.cost.unpriced.length ? `; unpriced: ${r.cost.unpriced.join(", ")}` : ""}`}>
-        <span className="ar-l">Cost</span><b className="num">{money(r.cost.total)}</b>
+      <div className="ar-fact" title={`Parts ${formatMoney(r.cost.parts, cur)} + labour ${formatMoney(r.cost.labour, cur)} + consumables ${formatMoney(r.cost.consumables, cur)}${r.cost.unpriced.length ? `; unpriced: ${r.cost.unpriced.join(", ")}` : ""}`}>
+        <span className="ar-l">Cost{cur ? ` (${cur.toUpperCase()})` : ""}</span><b className="num">{formatMoney(r.cost.total, cur)}</b>
         <span className="faint">{r.cost.unpriced.length ? `${r.cost.unpriced.length} unpriced` : "all priced"}</span>
       </div>
       <div className="ar-fact" title={`Longest material lead ${r.lead.material_days} d${r.lead.material_item ? ` (${r.lead.material_item})` : ""} + build ${r.lead.build_hours.toFixed(1)} h along ${r.lead.critical_path.join(" → ")}`}>
         <span className="ar-l">Lead time</span><b className="num">{r.lead.total_days.toFixed(1)} d</b>
         <span className="faint">critical: {r.lead.critical_path.slice(0, 2).join(" → ")}{r.lead.critical_path.length > 2 ? " …" : ""}</span>
       </div>
-      <div className={`ar-fact${massOff != null && massOff > v.mass_tol_pct ? " warn" : ""}`} title={r.mass.cg_mm ? `CG x ${r.mass.cg_mm[0]}, y ${r.mass.cg_mm[1]}, z ${r.mass.cg_mm[2]} mm${r.mass.missing.length ? `; no mass: ${r.mass.missing.join(", ")}` : ""}` : "No CG"}>
+      <div className={`ar-fact${massDelta != null && Math.abs(massDelta) > v.mass_tol_pct ? " warn" : ""}`} title={r.mass.cg_mm ? `CG x ${r.mass.cg_mm[0]}, y ${r.mass.cg_mm[1]}, z ${r.mass.cg_mm[2]} mm${r.mass.missing.length ? `; no mass: ${r.mass.missing.join(", ")}` : ""}` : "No CG"}>
         <span className="ar-l">Mass</span><b className="num">{mass.toFixed(2)} kg</b>
-        <span className="faint">{declared ? `declared ${declared} kg (${massOff!.toFixed(1)}%)` : r.mass.missing.length ? `${r.mass.missing.length} item${r.mass.missing.length > 1 ? "s" : ""} without mass` : "CG " + (r.mass.cg_mm ?? []).map((x) => x.toFixed(0)).join(", ")}</span>
+        <span className="faint">{declared ? `declared ${declared} kg (${massDeltaText})` : r.mass.missing.length ? `${r.mass.missing.length} item${r.mass.missing.length > 1 ? "s" : ""} without mass` : "CG " + (r.mass.cg_mm ?? []).map((x) => x.toFixed(0)).join(", ")}</span>
       </div>
     </div>
   );
@@ -241,7 +325,10 @@ function Rollups({ v }: { v: AssemblyView }) {
 
 const WAIVABLE_GATES = new Set(["ASM-08", "ASM-09", "ASM-10", "ASM-11", "ASM-12"]);
 
-function DecideTab({ v, act, block, approver, setAsk }: { v: AssemblyView; act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean>; block: string | null; approver: boolean; setAsk: (a: Ask) => void }) {
+function DecideTab({ v, act, block, approver, setAsk, onWaive }: {
+  v: AssemblyView; act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean>;
+  block: string | null; approver: boolean; setAsk: (a: Ask) => void; onWaive: (c: CheckResult) => void;
+}) {
   const open = v.questions.filter((q) => q.status !== "answered");
   const answered = v.questions.filter((q) => q.status === "answered");
   const pendingSugs = (v.suggestions ?? []).filter((s) => s.status === "suggested");
@@ -289,10 +376,7 @@ function DecideTab({ v, act, block, approver, setAsk }: { v: AssemblyView; act: 
             <span className="chip err">{c.id}</span><b>{c.name}</b>
             <span className="spacer" />
             {editable && approver && WAIVABLE_GATES.has(c.id) && (
-              <button className="btn small" onClick={() => setAsk({
-                title: `Waive ${c.id}`, label: "Reason (printed on the traveler and work instructions)", confirm: "Record waiver",
-                run: (reason) => act(async () => (await asmApi()).waiveGate(v.id, c.id, reason), `Waiver recorded on ${c.id}`),
-              })}>Waive gate…</button>
+              <button className="btn small" onClick={() => onWaive(c)}>Waive gate…</button>
             )}
           </div>
           <ul>{c.findings.map((f, i) => <li key={i}>{f}</li>)}</ul>
@@ -301,20 +385,24 @@ function DecideTab({ v, act, block, approver, setAsk }: { v: AssemblyView; act: 
       {waivers.length > 0 && (
         <div className="asm-checks asm-waivers">
           <div className="ar-k">Release gate waivers ({waivers.length})</div>
-          {waivers.map((w) => (
-            <div key={w.id} className="asm-wrow">
-              <span className="chip warn">{w.gate}</span>
-              <span className="num">{w.id}</span>
-              <span>{w.op != null ? `Op ${w.op}: ` : ""}{w.reason}</span>
-              <span className="faint">by <b>{w.by}</b> · {fmtTime(w.at)}</span>
-              {editable && approver && (
-                <button className="linkbtn" onClick={() => setAsk({
-                  title: `Revoke waiver ${w.id}`, label: "Reason for revoking", confirm: "Revoke",
-                  run: (reason) => act(async () => (await asmApi()).revokeWaiver(v.id, w.id, reason), `Waiver ${w.id} revoked`),
-                })}>Revoke</button>
-              )}
-            </div>
-          ))}
+          {waivers.map((w) => {
+            const wOp = w.op_seq ?? w.op;
+            const wRef = w.part_ref ?? w.ref;
+            return (
+              <div key={w.id} className="asm-wrow">
+                <span className="chip warn">{w.gate}</span>
+                <span className="num">{w.id}</span>
+                <span>{wOp != null ? `Op ${wOp}: ` : ""}{wRef ? `[${wRef}] ` : ""}{w.reason}</span>
+                <span className="faint">by <b>{w.by}</b>{w.role ? ` (${w.role})` : ""} · {fmtTime(w.at)}</span>
+                {editable && approver && (
+                  <button className="linkbtn" onClick={() => setAsk({
+                    title: `Revoke waiver ${w.id}`, label: "Reason for revoking", confirm: "Revoke",
+                    run: (reason) => act(async () => (await asmApi()).revokeWaiver(v.id, w.id, reason), `Waiver ${w.id} revoked`),
+                  })}>Revoke</button>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
       <div className="asm-checks">
@@ -338,13 +426,89 @@ function DecideTab({ v, act, block, approver, setAsk }: { v: AssemblyView; act: 
   );
 }
 
+function parsePathRef(ref: string): { opSeq: number | null; line: string } {
+  const parts = ref.split(":");
+  if (parts[0] === "op" && parts.length >= 2) {
+    const n = Number(parts[1]);
+    return { opSeq: Number.isFinite(n) ? n : null, line: parts[2] ?? "" };
+  }
+  return { opSeq: null, line: parts[parts.length - 1] ?? "" };
+}
+
+function PathWaypointEditor({ v, q, act, onDone }: {
+  v: AssemblyView; q: AsmQuestion; act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean>; onDone: () => void;
+}) {
+  const parsed = parsePathRef(q.ref);
+  const ops = [...v.operations].sort((a, b) => a.seq - b.seq);
+  const [opSeq, setOpSeq] = useState<number>(parsed.opSeq ?? ops[0]?.seq ?? 10);
+  const curOp = v.operations.find((o) => o.seq === opSeq);
+  const [line, setLine] = useState<string>(parsed.line || curOp?.consumes[0]?.line || "");
+  const initialPts = curOp?.paths?.[line] ?? [[0, 0, 120], [0, 0, 0]];
+  const [rows, setRows] = useState<[string, string, string][]>(() =>
+    initialPts.map((p) => [String(p[0] ?? 0), String(p[1] ?? 0), String(p[2] ?? 0)]));
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const waypoints = rows.map(([x, y, z]) => [Number(x), Number(y), Number(z)]);
+  const validPts = waypoints.length >= 2 && waypoints.every((p) => p.every((n) => Number.isFinite(n)));
+  const canSave = validPts && !!line.trim() && !busy;
+
+  const setCell = (idx: number, col: 0 | 1 | 2, val: string) =>
+    setRows((r) => r.map((row, i) => (i === idx ? (row.map((c, j) => (j === col ? val : c)) as [string, string, string]) : row)));
+
+  return (
+    <div className="path-editor" role="region" aria-label="Edit path waypoints">
+      <div className="pe-head">
+        <b>Edit Path Waypoints (mm offsets from final seat)</b>
+        <button type="button" className="btn small ghost" onClick={onDone}>Close</button>
+      </div>
+      <div className="pe-meta">
+        <label>
+          <span>Op</span>
+          <select className="select" value={opSeq} onChange={(e) => setOpSeq(Number(e.target.value))}>
+            {ops.map((o) => <option key={o.seq} value={o.seq}>Op {o.seq} · {o.title}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>MBOM line</span>
+          <input className="reason-in num" value={line} placeholder="e.g. L005" onChange={(e) => setLine(e.target.value)} />
+        </label>
+      </div>
+      <div className="pe-rows">
+        {rows.map((row, i) => (
+          <div key={i} className="pe-row">
+            <span className="faint num">#{i + 1}</span>
+            <input className="reason-in num" aria-label={`Waypoint ${i + 1} X`} value={row[0]} placeholder="X" onChange={(e) => setCell(i, 0, e.target.value)} />
+            <input className="reason-in num" aria-label={`Waypoint ${i + 1} Y`} value={row[1]} placeholder="Y" onChange={(e) => setCell(i, 1, e.target.value)} />
+            <input className="reason-in num" aria-label={`Waypoint ${i + 1} Z`} value={row[2]} placeholder="Z" onChange={(e) => setCell(i, 2, e.target.value)} />
+            <button type="button" className="btn small ghost" disabled={rows.length <= 2} onClick={() => setRows((r) => r.filter((_, k) => k !== i))}>Remove</button>
+          </div>
+        ))}
+      </div>
+      <div className="pe-foot">
+        <button type="button" className="btn small" onClick={() => setRows((r) => [...r.slice(0, -1), ["0", "0", "40"], r[r.length - 1] ?? ["0", "0", "0"]])}>+ Add waypoint</button>
+        <input className="reason-in grow" placeholder="Reason for updated path" value={reason} onChange={(e) => setReason(e.target.value)} />
+        <button type="button" className="btn small primary" disabled={!canSave} onClick={async () => {
+          setBusy(true);
+          try {
+            const ok = await act(async () => (await asmApi()).updateOpPath(v.id, opSeq, line.trim(), waypoints, reason.trim() || undefined), "Insertion path updated");
+            if (ok) onDone();
+          } finally { setBusy(false); }
+        }}>{busy ? "Saving…" : "Save waypoints"}</button>
+      </div>
+    </div>
+  );
+}
+
 function QuestionCard({ q, v, act }: { q: AsmQuestion; v: AssemblyView; act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean> }) {
   const [val, setVal] = useState<string>("");
   const [extra, setExtra] = useState<Record<string, string>>({});
   const [reason, setReason] = useState("");
+  const [editPath, setEditPath] = useState(false);
   const send = (value: Record<string, unknown> | null, accept = false) =>
     act(async () => (await asmApi()).answer(v.id, q.id, value, reason || undefined, accept), "Answer recorded");
   const ops = [...v.operations].sort((a, b) => a.seq - b.seq);
+  const isPathBlocked = q.code === "path_blocked";
   let control: ReactNode = null;
   if (q.answer_kind === "confirm") {
     control = <button className="btn primary small" onClick={() => void send({ confirm: true })}>Confirm</button>;
@@ -354,8 +518,10 @@ function QuestionCard({ q, v, act }: { q: AsmQuestion; v: AssemblyView; act: (f:
         <option value="">Pick the op…</option>
         {ops.map((o) => <option key={o.seq} value={o.seq}>Op {o.seq} · {o.title}</option>)}
       </select>
-      <button className="btn primary small" disabled={!val} onClick={() => void send({ op: Number(val) })}>Consume there</button>
-      <button className="btn small" disabled={!reason.trim()} title="Remove the line from the MBOM (needs a reason)" onClick={() => void send({ remove: true })}>Remove from MBOM</button>
+      <button className="btn primary small" disabled={!val} onClick={() => void send({ op: Number(val) })}>{isPathBlocked ? "Move to op" : "Consume there"}</button>
+      {!isPathBlocked && (
+        <button className="btn small" disabled={!reason.trim()} title="Remove the line from the MBOM (needs a reason)" onClick={() => void send({ remove: true })}>Remove from MBOM</button>
+      )}
     </>;
   } else if (q.answer_kind === "work_center") {
     control = <>
@@ -377,13 +543,13 @@ function QuestionCard({ q, v, act }: { q: AsmQuestion; v: AssemblyView; act: (f:
     const at = Number(q.ref.split(":")[1]);
     control = <>
       <select className="select" value={val} onChange={(e) => setVal(e.target.value)}>
-        <option value="">Fit it at a later opâ€¦</option>
-        {ops.filter((o) => o.seq > at).map((o) => <option key={o.seq} value={o.seq}>Op {o.seq} Â· {o.title}</option>)}
+        <option value="">Fit it at a later op…</option>
+        {ops.filter((o) => o.seq > at).map((o) => <option key={o.seq} value={o.seq}>Op {o.seq} · {o.title}</option>)}
       </select>
       <button className="btn primary small" disabled={!val} onClick={() => void send({ op: Number(val) })}>Move it</button>
       {q.options.length > 0 && (
         <select className="select" value={extra.fx ?? ""} onChange={(e) => setExtra({ ...extra, fx: e.target.value })}>
-          <option value="">or a fixture that holds itâ€¦</option>
+          <option value="">or a fixture that holds it…</option>
           {q.options.map((o) => <option key={o} value={o}>{v.mbom.items[o]?.description || o}</option>)}
         </select>
       )}
@@ -424,8 +590,14 @@ function QuestionCard({ q, v, act }: { q: AsmQuestion; v: AssemblyView; act: (f:
       )}
       <div className="asm-qrow">
         {control}
+        {isPathBlocked && (
+          <button type="button" className={`btn small${editPath ? " on" : ""}`} onClick={() => setEditPath((s) => !s)}>
+            Edit Path Waypoints
+          </button>
+        )}
         <input className="reason-in grow" placeholder="Reason (recorded with the answer)" value={reason} onChange={(e) => setReason(e.target.value)} />
       </div>
+      {isPathBlocked && editPath && <PathWaypointEditor v={v} q={q} act={act} onDone={() => setEditPath(false)} />}
     </div>
   );
 }
@@ -541,6 +713,8 @@ function StructureTab({ v, act, setAsk, onOp }: { v: AssemblyView; act: (f: () =
           <button className={which === "diff" ? "on" : ""} onClick={() => setWhich("diff")}>Diff{v.diff.length ? <span className="nav-count num">{v.diff.length}</span> : null}</button>
         </div>
         <span className="faint">{which === "mbom" ? "How the shop builds it: grouping, phantoms and shop-only items, each change with its reason." : which === "ebom" ? "As designed: the imported BOM." : "What the MBOM changes from the EBOM, and why."}</span>
+        <span className="spacer" />
+        <Docs v={v} inline items={[["ebom.csv", "EBOM CSV"], ["mbom.csv", "MBOM CSV"]]} />
       </div>
       {which !== "diff" ? (
         <table className="grid asm-tree">
@@ -689,7 +863,7 @@ function KitsTab({ v }: { v: AssemblyView }) {
   const groups = kitsByPartner(v.kits);
   return (
     <div className="asm-kits">
-      <Docs v={v} items={[["kits.html", "Kitting sheets (HTML)"], ["kits.pdf", "PDF"]]} />
+      <Docs v={v} items={[["kits.html", "Kitting sheets (HTML)"], ["kits.pdf", "Kit Pick List (PDF)"], ["kits.csv", "Kit Pick List (CSV)"]]} />
       {groups.map(([partner, kits]) => (
         <section key={partner} className="asm-kgroup">
           <h3>{partner} <span className="faint">· {kits.length} kit{kits.length > 1 ? "s" : ""}</span></h3>
@@ -713,8 +887,10 @@ function KitsTab({ v }: { v: AssemblyView }) {
   );
 }
 
-function Docs({ v, items }: { v: AssemblyView; items: [OutputName, string][] }) {
-  const [urls, setUrls] = useState<Record<string, string | null>>({});
+export function Docs({ v, items, sheet, inline }: { v: AssemblyView; items: [OutputName, string][]; sheet?: number; inline?: boolean }) {
+  const itemsKey = items.map(([n, l]) => `${n}=${l}`).join("|");
+  const [urls, setUrls] = useState<Record<string, string | null>>(() =>
+    Object.fromEntries(items.map(([n]) => [n, asmOutputUrl(v.id, n)])));
   useEffect(() => {
     let off = false;
     (async () => {
@@ -722,13 +898,16 @@ function Docs({ v, items }: { v: AssemblyView; items: [OutputName, string][] }) 
       if (!off) setUrls(Object.fromEntries(items.map(([n]) => [n, a.outputUrl(v.id, n)])));
     })();
     return () => { off = true; };
-  }, [v.id, v.status, v.approval_sha256]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [v.id, v.status, v.approval_sha256, itemsKey, sheet]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className="asm-docs">
-      {items.map(([n, label]) => urls[n]
-        ? <a key={n} className="btn small" href={urls[n]!} target="_blank" rel="noreferrer">{label}</a>
-        : <span key={n} className="tip" data-tip="Run the server to generate it"><button className="btn small" disabled>{label}</button></span>)}
-      {v.status !== "approved" && v.status !== "released" && <span className="faint">Unapproved documents carry a DRAFT / NOT APPROVED mark.</span>}
+    <div className={inline ? "asm-docs inline" : "asm-docs"}>
+      {items.map(([n, label]) => {
+        const href = n in urls ? urls[n] : asmOutputUrl(v.id, n);
+        return href
+          ? <a key={n} className="btn small" href={href} target="_blank" rel="noreferrer">{label}</a>
+          : <span key={n} className="tip" data-tip="Run the server to generate it"><button type="button" className="btn small" disabled>{label}</button></span>;
+      })}
+      {!inline && v.status !== "approved" && v.status !== "released" && <span className="faint">Unapproved documents carry a DRAFT / NOT APPROVED mark.</span>}
     </div>
   );
 }
@@ -791,7 +970,7 @@ function DrawingTab({ v }: { v: AssemblyView }) {
           {built.map((pn, i) => <button key={pn} className={sheet === i + 1 ? "on" : ""} onClick={() => setSheet(i + 1)} title={v.mbom.items[pn]?.description}>{pn}</button>)}
         </div>
         <span className="spacer" />
-        <Docs v={v} items={[["drawing.pdf", "PDF (all sheets)"], [`drawing-${sheet}.dxf`, "DXF"]]} />
+        <Docs v={v} sheet={sheet} items={[["drawing.pdf", "PDF (all sheets)"], [`drawing-${sheet}.dxf`, "DXF"]]} />
       </div>
       <div className="asm-sheet">
         {svg ? <img className="asm-svg" src={svg} alt={`Assembly drawing sheet ${sheet}`} /> : err ? <div className="dc-empty muted">{err}</div> : <div className="sheet-skeleton" />}
@@ -819,6 +998,7 @@ function TravelersTab({ v, act }: { v: AssemblyView; act: (f: () => Promise<unkn
     <div className="asm-trav">
       <div className="toolbar">
         <div className="seg">{v.serials.map((s) => <button key={s.serial} className={sel === s.serial ? "on" : ""} onClick={() => setSel(s.serial)}>SN {s.serial}</button>)}</div>
+        <Docs v={v} inline items={[["traveler-preview.pdf", "DRAFT Preview Traveler (PDF)"]]} />
         <span className="spacer" />
         <span className="tip" data-tip={canMake ? undefined : "Serials are made from an approved assembly"}>
           <input className="reason-in num" style={{ width: 80 }} value={sn} onChange={(e) => setSn(e.target.value)} disabled={!canMake} aria-label="Serial number" />
@@ -934,6 +1114,74 @@ function AskDialog({ ask, onClose }: { ask: Ask; onClose: () => void }) {
       <label className="form"><span>{ask.label}</span>
         <input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && ok) void go(); }} />
       </label>
+    </Dialog>
+  );
+}
+
+/** Per-op / per-part release gate waiver dialog requiring >= 20 char rationale + approver role. */
+function WaiveGateDialog({ check, v, me, act, onClose }: {
+  check: CheckResult; v: AssemblyView; me: Me | null;
+  act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean>; onClose: () => void;
+}) {
+  const ops = [...v.operations].sort((a, b) => a.seq - b.seq);
+  const defaultRole: string = me?.roles?.find((r) => WAIVER_ROLES.includes(r)) ?? "approver";
+  const [role, setRole] = useState<string>(defaultRole);
+  const [opSeq, setOpSeq] = useState<string>("");
+  const [partRef, setPartRef] = useState<string>("");
+  const [reason, setReason] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+
+  const ok = waiverReasonOk(reason) && role.trim().length > 0;
+  const submit = async () => {
+    if (!ok || busy) return;
+    setBusy(true);
+    try {
+      const done = await act(async () => (await asmApi()).waiveGate(v.id, check.id, reason.trim(), {
+        role: role.trim(),
+        op_seq: opSeq ? Number(opSeq) : null,
+        part_ref: partRef.trim() || null,
+      }), `Waiver recorded on ${check.id}`);
+      if (done) onClose();
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog title={`Waive gate ${check.id} — ${check.name}`} onClose={onClose} wide footer={<>
+      <span className="faint num foot-note">{reason.trim().length} / {MIN_WAIVER_REASON} chars</span>
+      <button className="btn" onClick={onClose}>Cancel</button>
+      <button className="btn danger" disabled={!ok || busy} onClick={() => void submit()}>
+        {busy ? "Recording…" : "Record waiver"}
+      </button>
+    </>}>
+      <div className="form">
+        <label>
+          <span>Approver role *</span>
+          <select value={role} onChange={(e) => setRole(e.target.value)} disabled={busy}>
+            {WAIVER_ROLES.map((r) => <option key={r} value={r}>{r.replace(/_/g, " ")}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>Scope: operation (optional)</span>
+          <select value={opSeq} onChange={(e) => setOpSeq(e.target.value)} disabled={busy}>
+            <option value="">Whole gate (all affected ops)</option>
+            {ops.map((o) => <option key={o.seq} value={o.seq}>Op {o.seq} · {o.title}</option>)}
+          </select>
+        </label>
+        <label className="full">
+          <span>Scope: part or line ref (optional)</span>
+          <input value={partRef} onChange={(e) => setPartRef(e.target.value)} disabled={busy}
+            placeholder="e.g. L012 or PART-101 (leave blank for whole op/gate)" list={`waive-refs-${check.id}`} />
+          <datalist id={`waive-refs-${check.id}`}>
+            {check.refs.map((r) => <option key={r} value={r} />)}
+          </datalist>
+        </label>
+        <label className="full">
+          <span>Engineering rationale * (minimum {MIN_WAIVER_REASON} characters, printed on traveler)</span>
+          <textarea className="waive-reason" rows={3} autoFocus value={reason} disabled={busy}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Document why this gate exception is acceptable and what shop control mitigates it…" />
+        </label>
+      </div>
     </Dialog>
   );
 }

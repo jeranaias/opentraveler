@@ -16,16 +16,18 @@ from mfgr.model import Confidence, Drawing, DrawingDimension, InspectionPlan, Pa
 from .annotate import (HOLE_KINDS, Ann, Builder, Val, _vec, bind, choose_orientation, hole_visible,
                        is_note_characteristic, is_weld, view_for_axis)
 from .annotate import P, _onto_overall
-from .choose import choose, sheet_candidates, v2
+from .choose import choose, recommend_sheet_and_scale, sheet_candidates, v2
 from mfgr.drawing_lint import lint as lint_file, score as score_findings
 from .dimmap import bind_by_measure
 from .engineer import engineer_dims
 from .weld import weld_symbols
 from .export import read_dxf_texts, svg_text, write_dxf, write_pdf, write_svg
 from .fmt import general_block_lines, num, tol_suffix
-from .layout import BALLOON_R, Layout, notes_height
-from .sheet import SYMBOLS, Circle, Sheet, Text, prim_bbox, rect_inflate, rects_overlap, seg_hits_rect, segments, text_width
-from .titleblock import TITLE_EXTRA, draw_border, draw_title_block, frame_rect, title_rect
+from .layout import BALLOON_R, Layout, no_overlaps as layout_no_overlaps, notes_height
+from .overlays import draw_build_orientation_triads, draw_ply_schedule_table, draw_warp_arrow
+from .sheet import (BORDER, SYMBOLS, TEXT, Circle, Line, Poly, Rect, Sheet, Text, prim_bbox, rect_inflate,
+                    rects_overlap, seg_hits_rect, segments, text_width)
+from .titleblock import TITLE_EXTRA, draw_border, draw_revision_block, draw_title_block, frame_rect, title_rect
 from .gdt import apply_gdt
 from .surface import apply_surface
 from .section import apply_section, plan_removed_sections, plan_section
@@ -33,8 +35,299 @@ from .views import View, project_view
 
 SHEETS = {"A3": (420.0, 297.0), "A4": (297.0, 210.0), "A2": (594.0, 420.0), "B": (431.8, 279.4),
           "C": (558.8, 431.8)}
+ISO_VALID_SHEETS = ("A4", "A3", "A2")
+ANSI_VALID_SHEETS = ("B", "C")
 SCALES = [10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]  # ISO 5455 preferred scales
 VIEW_GAP = 12.0
+
+
+def _fmt_tol_val(v: float) -> str:
+    """Format a tolerance magnitude cleanly without IEEE float dust."""
+    v = abs(float(v))
+    if v < 1e-12:
+        return "0"
+    if v >= 0.01 and abs(round(v, 2) - v) <= 1e-9:
+        return f"{v:.2f}"
+    s = f"{v:.4f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+
+def format_note_tolerance(plus: float, minus: float, unit: str = "mm") -> str:
+    """Format a note characteristic's tolerance with explicit ± (or +p/-m) and units."""
+    p, m = abs(float(plus or 0.0)), abs(float(minus or 0.0))
+    if p < 1e-12 and m < 1e-12:
+        return ""
+    u = (unit or "mm").strip()
+    if u == "deg":
+        u_str = "°"
+    elif u == "ea":
+        u_str = ""
+    else:
+        u_str = f" {u}"
+    if abs(p - m) < 1e-9:
+        return f" (±{_fmt_tol_val(p)}{u_str})"
+    ps = "0" if p < 1e-12 else f"+{_fmt_tol_val(p)}"
+    ms = "0" if m < 1e-12 else f"-{_fmt_tol_val(m)}"
+    return f" ({ps}/{ms}{u_str})"
+
+
+def _resolve_drafting(opts: dict | None) -> dict | None:
+    """Extract drafting profile settings (units, standard, linear bands, angular_deg) from options."""
+    if not opts:
+        return None
+    raw = opts.get("drafting")
+    if raw is None and opts.get("shop") is not None:
+        raw = getattr(opts["shop"], "drafting", None)
+    units = opts.get("units")
+    standard = opts.get("standard")
+    linear = None
+    angular = None
+    if raw is not None:
+        if isinstance(raw, dict):
+            units = units or raw.get("units")
+            standard = standard or raw.get("standard")
+            linear = raw.get("linear")
+            angular = raw.get("angular_deg", raw.get("angles", raw.get("angular")))
+        else:
+            units = units or getattr(raw, "units", None)
+            standard = standard or getattr(raw, "standard", None)
+            linear = getattr(raw, "linear", None)
+            angular = getattr(raw, "angular_deg", None) or getattr(raw, "angles", None)
+    if units is None and standard is None and linear is None and angular is None:
+        return None
+    u = (str(units).strip().lower() if units else "mm")
+    u = "in" if u in ("in", "inch", "inches") else "mm"
+    std = str(standard).strip() if standard else ("ASME Y14.5-2018" if u == "in" else "ASME Y14.5-2018")
+    return {"units": u, "standard": std, "linear": linear, "angular_deg": angular}
+
+
+def _linear_bands_text(linear, unit: str) -> str:
+    """Format shop drafting.linear tolerance bands cleanly with explicit ± and units."""
+    if isinstance(linear, (int, float)):
+        return f"±{_fmt_tol_val(float(linear))} {unit}"
+    if isinstance(linear, str):
+        return linear.strip()
+    parts: list[str] = []
+    lo = 0.0
+    if isinstance(linear, dict):
+        for k, v in sorted(linear.items(), key=lambda kv: str(kv[0])):
+            parts.append(f"{k} ±{_fmt_tol_val(float(v))} {unit}")
+        return ", ".join(parts)
+    for item in linear or []:
+        if isinstance(item, dict):
+            up = item.get("up_to_mm", item.get("up_to", item.get("max", item.get("upper"))))
+            tol = item.get("plus_minus", item.get("tol", item.get("tolerance", item.get("plus"))))
+            if tol is None:
+                continue
+            if up is None or float(up) == float("inf"):
+                parts.append(f">{num(lo)} ±{_fmt_tol_val(float(tol))} {unit}")
+            else:
+                parts.append(f"{num(lo)}-{num(float(up))} ±{_fmt_tol_val(float(tol))} {unit}")
+                lo = float(up)
+        elif hasattr(item, "plus_minus"):
+            up = getattr(item, "up_to_mm", None)
+            tol = float(getattr(item, "plus_minus"))
+            if up is None or float(up) == float("inf"):
+                parts.append(f">{num(lo)} ±{_fmt_tol_val(tol)} {unit}")
+            else:
+                parts.append(f"{num(lo)}-{num(float(up))} ±{_fmt_tol_val(tol)} {unit}")
+                lo = float(up)
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            up, tol = float(item[0]), float(item[1])
+            if up == float("inf"):
+                parts.append(f">{num(lo)} ±{_fmt_tol_val(tol)} {unit}")
+            else:
+                parts.append(f"{num(lo)}-{num(up)} ±{_fmt_tol_val(tol)} {unit}")
+                lo = up
+    return ", ".join(parts)
+
+
+def _angular_text(angular) -> str:
+    """Format angular tolerance from float, ToleranceStep list, or default ±0.5°."""
+    if angular is None:
+        return "±0.5°"
+    if isinstance(angular, (int, float)):
+        return f"±{_fmt_tol_val(float(angular))}°"
+    if isinstance(angular, (list, tuple)) and angular:
+        first = angular[0]
+        if hasattr(first, "plus_minus"):
+            return f"±{_fmt_tol_val(float(first.plus_minus))}°"
+        if isinstance(first, dict) and "plus_minus" in first:
+            return f"±{_fmt_tol_val(float(first['plus_minus']))}°"
+        if isinstance(first, (tuple, list)) and len(first) >= 2:
+            return f"±{_fmt_tol_val(float(first[1]))}°"
+    return "±0.5°"
+
+
+def format_drafting_notes(drafting: dict) -> tuple[str, str, str]:
+    """Return (note1, note2, titleblock_tol_note) matching shop drafting standard & bands."""
+    u = drafting["units"]
+    unit_word = "INCHES" if u == "in" else "MILLIMETERS"
+    std = drafting["standard"].upper()
+    note1 = f"DIMENSIONS ARE IN {unit_word}. INTERPRET PER {std}."
+    lin = drafting.get("linear")
+    ang = drafting.get("angular_deg")
+    lin_txt = _linear_bands_text(lin, u) if lin else ""
+    if lin_txt:
+        ang_txt = _angular_text(ang)
+        if "ISO 2768" in std:
+            note2 = (f"UNLESS OTHERWISE SPECIFIED, GENERAL TOLERANCES PER {std}:\n"
+                     f"  LINEAR {lin_txt}.\n"
+                     f"  ANGLES {ang_txt}.")
+        else:
+            note2 = (f"UNLESS OTHERWISE SPECIFIED, TOLERANCES:\n"
+                     f"  LINEAR {lin_txt}.\n"
+                     f"  ANGLES {ang_txt}.")
+    else:
+        note2 = "\n".join(general_block_lines())
+    unit_short = "IN" if u == "in" else "MM"
+    tb_tol = (f"UNLESS OTHERWISE SPECIFIED: DIMENSIONS IN {unit_short}, "
+              f"GENERAL TOLERANCES {std if 'ISO 2768' in std else 'SEE NOTE 2'}")
+    return note1, note2, tb_tol
+
+
+def sheet_fallback_sizes(sheet_size: str, units: str | None) -> list[str]:
+    """Ordered candidate sheet sizes for v1 sizing loop.
+    Metric shops (units == 'mm') strictly step along ISO A-series (A4 -> A3 -> A2, never ANSI 'C').
+    Imperial shops (units == 'in') strictly step along ANSI series (B -> C).
+    When units is None (legacy call with no shop/options), preserves historical A3 -> C fallback."""
+    u = (units or "").strip().lower()
+    if u in ("mm", "millimeter", "millimeters"):
+        start = sheet_size if sheet_size in ISO_VALID_SHEETS else "A3"
+        idx = ISO_VALID_SHEETS.index(start)
+        return list(ISO_VALID_SHEETS[idx:])
+    if u in ("in", "inch", "inches"):
+        start = sheet_size if sheet_size in ANSI_VALID_SHEETS else "B"
+        idx = ANSI_VALID_SHEETS.index(start)
+        return list(ANSI_VALID_SHEETS[idx:])
+    return [sheet_size] + (["C"] if sheet_size == "A3" else [])
+
+
+_COMPOSITE_FAMILIES = frozenset({"routed_panel", "moulded_shell", "cored_control_surface", "wound_tube"})
+
+
+def _wrap_cell(text: str, max_w: float, fs: float = 3.5) -> list[str]:
+    """Word-wrap a ply-schedule cell/footer string so it stays strictly inside ``max_w`` mm."""
+    s = re.sub(r"\s+", " ", (text or "").strip())
+    if not s:
+        return []
+    if text_width(s, fs) <= max_w:
+        return [s]
+    lines: list[str] = []
+    cur = ""
+    for w in s.split(" "):
+        cand = f"{cur} {w}".strip()
+        if text_width(cand, fs) <= max_w:
+            cur = cand
+        else:
+            if cur:
+                lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines or [s]
+
+
+def _ply_schedule_rows(ply_schedule, cure_cycle) -> list[tuple[str, str, str, str]]:
+    """Normalize structured composite ply schedule entries into (ply, material, angle, notes) rows.
+    String summaries are handled as wrapped drawing notes rather than char-by-char table rows."""
+    if not ply_schedule:
+        return []
+    if isinstance(ply_schedule, str):
+        s = ply_schedule.strip()
+        if not s:
+            return []
+        if s.startswith("["):
+            try:
+                import json as _json
+                parsed = _json.loads(s)
+                if isinstance(parsed, list):
+                    ply_schedule = parsed
+                else:
+                    return []
+            except Exception:
+                return []
+        else:
+            return []
+    rows: list[tuple[str, str, str, str]] = []
+    for i, entry in enumerate(ply_schedule, start=1):
+        if isinstance(entry, dict):
+            ply = str(entry.get("ply", entry.get("seq", i)))
+            mat = str(entry.get("material", entry.get("fabric", ""))).strip()
+            ang_val = entry.get("angle_deg", entry.get("angle", entry.get("orientation", "")))
+            ang = f"{ang_val}°" if isinstance(ang_val, (int, float)) else str(ang_val).strip()
+            extra = []
+            if entry.get("thickness_mm") is not None:
+                extra.append(f"{num(float(entry['thickness_mm']))} mm")
+            if entry.get("gsm") is not None:
+                extra.append(f"{entry['gsm']} gsm")
+            if entry.get("zone"):
+                extra.append(str(entry["zone"]))
+            if entry.get("note"):
+                extra.append(str(entry["note"]))
+            rows.append((ply, mat, ang, ", ".join(extra)))
+        else:
+            rows.append((str(i), str(entry), "", ""))
+    return rows
+
+
+def _ply_schedule_dims(rows: list[tuple[str, str, str, str]], cure_cycle: str | None) -> tuple[float, float]:
+    """(width, height) in mm of the structured composite ply schedule table (3.5 mm LAY-01 compliant font)."""
+    cols = (16.0, 62.0, 22.0, 44.0)
+    w = sum(cols)
+    hdr_h = 7.2
+    row_h = 6.8
+    cure_lines = _wrap_cell(f"CURE: {cure_cycle}", w - 4.0, 3.5) if cure_cycle else []
+    cure_h = (len(cure_lines) * 4.8 + 2.8) if cure_lines else 0.0
+    h = 7.5 + hdr_h + len(rows) * row_h + cure_h
+    return w, h
+
+
+def _draw_ply_schedule(sheet: Sheet, x0: float, y0: float, rows: list[tuple[str, str, str, str]],
+                       cure_cycle: str | None) -> tuple[float, float, float, float]:
+    """Draw a structured COMPOSITE PLY SCHEDULE table at lower-left (x0, y0) with 3.5 mm LAY-01 font."""
+    cols = (16.0, 62.0, 22.0, 44.0)
+    fs = 3.5
+    w, h = _ply_schedule_dims(rows, cure_cycle)
+    x1, y1 = x0 + w, y0 + h
+    own = "ply_schedule"
+    cure_lines = _wrap_cell(f"CURE: {cure_cycle}", w - 4.0, fs) if cure_cycle else []
+    cure_h = (len(cure_lines) * 4.8 + 2.8) if cure_lines else 0.0
+    sheet.add(Poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], layer=BORDER, style="medium", closed=True, owner=own))
+    # Title banner
+    y_title = y1 - 7.5
+    sheet.add(Line(x0, y_title, x1, y_title, layer=BORDER, style="medium", owner=own))
+    sheet.add(Text(x0 + 2.0, (y_title + y1) / 2.0, "COMPOSITE PLY SCHEDULE", fs, layer=TEXT, anchor="start",
+                   bold=True, owner=own, kind="note"))
+    # Column headers
+    y_hdr = y_title - 7.2
+    sheet.add(Line(x0, y_hdr, x1, y_hdr, layer=BORDER, style="medium", owner=own))
+    cx = x0
+    for hdr, cw in zip(("PLY", "MATERIAL", "ANGLE", "THK / NOTES"), cols):
+        sheet.add(Text(cx + 1.8, (y_hdr + y_title) / 2.0, hdr, fs, layer=TEXT, anchor="start", bold=True,
+                       owner=own, kind="note"))
+        cx += cw
+        if cx < x1 - 0.1:
+            sheet.add(Line(cx, y0 + cure_h, cx, y_title, layer=BORDER, style="thin", owner=own))
+    # Data rows
+    row_h = 6.8
+    yc_top = y_hdr
+    for r in rows:
+        yc_bot = yc_top - row_h
+        sheet.add(Line(x0, yc_bot, x1, yc_bot, layer=BORDER, style="thin", owner=own))
+        cx = x0
+        for val, cw in zip(r, cols):
+            if val:
+                sheet.add(Text(cx + 1.8, (yc_bot + yc_top) / 2.0, val, fs, layer=TEXT, anchor="start",
+                               owner=own, kind="note"))
+            cx += cw
+        yc_top = yc_bot
+    if cure_lines:
+        top_cy = y0 + cure_h - 3.4
+        for li, ln in enumerate(cure_lines):
+            sheet.add(Text(x0 + 2.0, top_cy - li * 4.8, ln, fs, layer=TEXT, anchor="start",
+                           owner=own, kind="note"))
+    return (x0, y0, x1, y1)
 
 
 def scale_text(s: float) -> str:
@@ -61,7 +354,8 @@ def _views(shape, orient) -> dict[str, View]:
     return views
 
 
-def _extra_views(shape, geo: PartGeometry, views: dict[str, View], orient, names: list[str]) -> list[str]:
+def _extra_views(shape, geo: PartGeometry, views: dict[str, View], orient, names: list[str],
+                 project_fn=None) -> list[str]:
     """A bottom or left view when holes only show from that side (hidden in the
     top or right view). Adds the projected views to `views`; returns their names."""
     main = {n: views[n] for n in names}
@@ -79,11 +373,73 @@ def _extra_views(shape, geo: PartGeometry, views: dict[str, View], orient, names
     for name in ("bottom", "left", "rear"):
         if name not in want:
             continue
-        v = project_view(shape, name, orient.A, orient.V)
+        if project_fn is not None:
+            v = project_fn(name)
+        elif shape is not None:
+            v = project_view(shape, name, orient.A, orient.V)
+        else:
+            continue
         if any(hole_visible(v, ft) for ft in want[name]):
             views[name] = v
             out.append(name)
     return out
+
+
+def _project_source_views(part: PartInput, step_path: str, geo: PartGeometry, out_dir: str,
+                          orient=None) -> tuple[object | None, dict[str, View], str, object | None, object]:
+    """Project views from whichever source geometry backs this part:
+    - 2D profile (.dxf / .svg or cached profile_2d.json) -> exact 2D plan + edge + iso views;
+    - triangle mesh (.stl/.obj/.glb/.3mf) or faceted/tessellated STEP -> crease/silhouette HLR views;
+    - native B-rep STEP -> exact OCCT HLR views (with automatic mesh fallback if HLR fails).
+
+    Returns ``(shape_or_None, views, source_kind, extra_projector_or_None, orient)``.
+    """
+    import json
+    from pathlib import Path
+
+    from mfgr.geometry._sources import (MESH_SUFFIXES, PROFILE_JSON_NAME, PROFILE_SUFFIXES, Profile2D,
+                                        mesh_from_geo, parse_dxf_profile, parse_svg_profile)
+    from .meshviews import project_mesh_view, project_mesh_views, project_profile_views
+
+    ext = Path(step_path or "").suffix.lower()
+    cand_profs = [Path(out_dir) / PROFILE_JSON_NAME]
+    if geo.glb_path:
+        cand_profs.append(Path(geo.glb_path).parent / PROFILE_JSON_NAME)
+    prof_path = next((p for p in cand_profs if p.is_file()), None)
+
+    if prof_path is not None:
+        orient = orient or choose_orientation(geo)
+        prof = Profile2D.from_dict(json.loads(prof_path.read_text(encoding="utf-8")))
+        return None, project_profile_views(prof, orient), "profile", None, orient
+    if ext in PROFILE_SUFFIXES and os.path.isfile(step_path):
+        orient = orient or choose_orientation(geo)
+        prof = (parse_dxf_profile(step_path, part.shell_thickness_mm) if ext == ".dxf"
+                else parse_svg_profile(step_path, part.shell_thickness_mm))
+        return None, project_profile_views(prof, orient), "profile", None, orient
+
+    is_mesh_like = (
+        ext in MESH_SUFFIXES
+        or any(w.startswith(("faceted model", "the model is tessellated", "mesh model")) for w in geo.warnings)
+    )
+    if is_mesh_like:
+        orient = orient or choose_orientation(geo)
+        mesh = mesh_from_geo(step_path, geo)
+        views = project_mesh_views(mesh, orient)
+        return None, views, "mesh", (lambda n, m=mesh, o=orient: project_mesh_view(m, n, o.A, o.V)), orient
+
+    try:
+        shape = _load_shape(step_path)
+        orient = orient or choose_orientation(geo, shape=shape)
+        views = _views(shape, orient)
+        if all(views[n].visible for n in ("front", "top", "right")):
+            return shape, views, "brep", None, orient
+    except Exception:
+        shape = None
+    # Automatic mesh fallback when a STEP file cannot be exact-HLR projected
+    orient = orient or choose_orientation(geo)
+    mesh = mesh_from_geo(step_path, geo)
+    views = project_mesh_views(mesh, orient)
+    return None, views, "mesh", (lambda n, m=mesh, o=orient: project_mesh_view(m, n, o.A, o.V)), orient
 
 
 def _hide_back_blind(views: dict[str, View], geo: PartGeometry) -> None:
@@ -285,7 +641,7 @@ FILL_DETAIL_FROM = 0.25  # under this the sheet is the wrong size, not one view 
 
 
 def _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names, lint, part_notes, plan, sp,
-                      est: dict, waivers: list[str]):
+                      est: dict, waivers: list[str], sheet_opts: dict | None = None):
     """A sheet still under the LAY-07 floor at the largest standard scale that fits (the
     1-2-5 series has nothing between 1:1 and 1:2) gets what a draughtsman would add: an
     enlarged detail of its densest feature group. Kept only when it lifts the sheet over the
@@ -323,7 +679,7 @@ def _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names
         d.clip, d.bbox = (cx, cy, Rk), (cx - Rk, cy - Rk, cx + Rk, cy + Rk)
         d.circles = [k for k in views[parent].circles if k.visible and math.hypot(k.cx - cx, k.cy - cy) + k.r <= Rk]
         try:
-            at = _render(part, sheet_size, views, b, notes, balloon_no, best.scale, names)
+            at = _render(part, sheet_size, views, b, notes, balloon_no, best.scale, names, sheet_opts=sheet_opts)
         except Exception:  # pragma: no cover - a failed try keeps the sheet as it was
             continue
         at.overlaps, at.fits = _check_overlaps(at.sheet, fr, tbr), _check_fits(at.sheet, fr)
@@ -403,13 +759,14 @@ def _group(anns: list[Ann], view: str, kind: str, side: str | None = None) -> li
 
 def _render(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder, notes: list[tuple[str, Ann | None]],
             balloon_no: dict[str, int], scale: float, names: list[str], iso_max: float = 0.5,
-            iso_top: bool = False) -> Attempt:
+            iso_top: bool = False, render_opts: dict | None = None) -> Attempt:
     W, H = SHEETS[sheet_size]
     # a section whose cut hatches nothing at this scale (a thin plate cut through its
     # thickness) is drawn as the plain view it is: no lining, no SECTION label, no plane
     hidden_sections = _drop_illegible_sections(views, names, scale)
     try:
-        return _render_at(part, sheet_size, views, b, notes, balloon_no, scale, names, iso_max, iso_top)
+        return _render_at(part, sheet_size, views, b, notes, balloon_no, scale, names, iso_max, iso_top,
+                          render_opts=render_opts)
     finally:
         _restore_sections(views, hidden_sections)
 
@@ -455,7 +812,8 @@ def panel_edge_view_redundant(views: dict[str, View], names: list[str], geo: Par
 
 def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder, notes: list[tuple[str, Ann | None]],
                balloon_no: dict[str, int], scale: float, names: list[str], iso_max: float = 0.5,
-               iso_top: bool = False) -> Attempt:
+               iso_top: bool = False, render_opts: dict | None = None) -> Attempt:
+    ropts = render_opts or {}
     W, H = SHEETS[sheet_size]
     at = Attempt(scale)
     frame = frame_rect(Sheet(W, H))
@@ -581,20 +939,49 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
         v = views[name]
         v.scale, (v.ox, v.oy) = s, pos[name]
     _place_removed(views, [n for n in names if n not in pos], env, frame, tb, s, at)
+    # Build sheet border, title block, and optional ASME Y14.35 revision block before placing iso
+    sheet = Sheet(W, H, sheet_size)
+    draw_border(sheet)
+    fin_txt = getattr(b, "finish_text", None) or part.finish or ""
+    if fin_txt.strip().lower() == "none":
+        fin_txt = ""
+    draw_title_block(
+        sheet, part_number=part.part_number, revision=part.revision, description=part.description,
+        material=part.material or "NOT SPECIFIED", finish=fin_txt,
+        scale=scale_text(s), sheet_no="1 OF 1", date=ropts.get("date") or _dt.date.today().isoformat(),
+        size=sheet_size, show_projection=ropts.get("show_projection", True), tol_note=ropts.get("tol_note"),
+        drawn_by=str(ropts.get("drawn_by") or ""), checked_by=str(ropts.get("checked_by") or ""),
+        approved_by=str(ropts.get("approved_by") or ""),
+    )
+    rev_rows = ropts.get("revisions") or []
+    rev_rect = None
+    if rev_rows:
+        rev_rect = draw_revision_block(sheet, revisions=list(rev_rows), frame=frame, width=165.0, min_font_mm=2.50)
+
+    def _clip_rev(rg):
+        if rev_rect is not None and rg[2] > rev_rect[0] - 4.0 and rg[3] > rev_rect[1] - 4.0:
+            return (rg[0], rg[1], rg[2], min(rg[3], rev_rect[1] - 6.0))
+        return rg
+
     # iso: the first free region in the upper right that takes the largest scale
     regions = []
     if has_top:
-        regions.append((env["top"][2] + VIEW_GAP, max(env["right"][3], tb[3]) + VIEW_GAP, frame[2] - 8, frame[3] - 8))
-    regions.append((env["right"][0], max(env["right"][3], env["front"][3], env.get("rear", env["right"])[3], tb[3]) + VIEW_GAP, frame[2] - 8,
-                    frame[3] - 8))
-    regions.append((env.get("rear", env["right"])[2] + VIEW_GAP, tb[3] + VIEW_GAP, frame[2] - 8, frame[3] - 8))
+        regions.append(_clip_rev((env["top"][2] + VIEW_GAP, max(env["right"][3], tb[3]) + VIEW_GAP, frame[2] - 8, frame[3] - 8)))
+    regions.append(_clip_rev((env["right"][0], max(env["right"][3], env["front"][3], env.get("rear", env["right"])[3], tb[3]) + VIEW_GAP, frame[2] - 8,
+                    frame[3] - 8)))
+    regions.append(_clip_rev((env.get("rear", env["right"])[2] + VIEW_GAP, tb[3] + VIEW_GAP, frame[2] - 8, frame[3] - 8)))
     # below the end view, above the title block (long shafts leave room there)
     regions.append((env["right"][0], tb[3] + VIEW_GAP, frame[2] - 8, env["right"][1] - VIEW_GAP))
     if not has_top or "right" not in names:
         # above the view group, the full width of the frame: a long tube or shaft (no top
         # view) or a long panel (no end view) leaves the upper half of the sheet empty
-        regions.append((frame[0] + 8, max(env["front"][3], env["right"][3], env.get("top", env["front"])[3])
-                        + VIEW_GAP, frame[2] - 8, frame[3] - 8))
+        regions.append(_clip_rev((frame[0] + 8, max(env["front"][3], env["right"][3], env.get("top", env["front"])[3])
+                        + VIEW_GAP, frame[2] - 8, frame[3] - 8)))
+    elif has_top:
+        # wide parts (e.g. long shells) leave open headroom above the top view clear of revblock
+        x_lim = (rev_rect[0] - 8.0) if rev_rect is not None else (frame[2] - 8.0)
+        if x_lim - (frame[0] + 8.0) >= 60.0 and (frame[3] - 8.0) - (env["top"][3] + VIEW_GAP) >= 35.0:
+            regions.append((frame[0] + 8.0, env["top"][3] + VIEW_GAP, x_lim, frame[3] - 8.0))
     iw, ih = iso.size
     iso_s, reg = None, None
     # the pictorial is a reference: half the sheet scale leaves the space to the notes
@@ -625,17 +1012,47 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
     iso.ox = (reg[0] + reg[2]) / 2 - iw * iso_s / 2
     iso.oy = (reg[1] + reg[3]) / 2 - ih * iso_s / 2 + (3.0 if iso_s != s else 0.0)
     if iso_top:
-        # at the top of its region: the notes take the room left below it
-        iso.oy = reg[3] - ih * iso_s - 12.0
+        # at the top of its region: the notes take the room left below it (reg[3] already keeps 8 mm frame margin)
+        iso.oy = reg[3] - ih * iso_s - 2.0
     at.iso_scale = iso_s
 
     # pass 2: draw
-    sheet = Sheet(W, H, sheet_size)
-    draw_border(sheet)
-    draw_title_block(sheet, part_number=part.part_number, revision=part.revision, description=part.description,
-                     material=part.material or "NOT SPECIFIED", finish=getattr(b, "finish_text", None) or part.finish or "",
-                     scale=scale_text(s), sheet_no="1 OF 1", date=_dt.date.today().isoformat(), size=sheet_size)
-    lay = Layout(sheet, frame, [tb], balloon_no)
+    obstacles = [tb] + ([rect_inflate(rev_rect, 2.0)] if rev_rect is not None else [])
+    lay = Layout(sheet, frame, obstacles, balloon_no)
+    raw_ply_opt = ropts.get("ply_schedule")
+    # Distinguish structured ASME Y14.37 overlay rows (dicts with ply/material/angle/resin/thickness)
+    # from legacy _ply_schedule_rows dicts so string ply descriptions never explode char-by-char.
+    use_overlay_ply = isinstance(raw_ply_opt, list) and bool(raw_ply_opt) and isinstance(raw_ply_opt[0], dict) and (
+        "resin" in raw_ply_opt[0] or "thickness" in raw_ply_opt[0]
+    )
+    ply_rows = [] if use_overlay_ply else _ply_schedule_rows(raw_ply_opt, ropts.get("cure_cycle"))
+    cure_str = str(ropts.get("cure_cycle")).strip() if (ply_rows and ropts.get("cure_cycle")) else None
+    ply_rect = None
+    if ply_rows:
+        pw, ph = _ply_schedule_dims(ply_rows, cure_str)
+        ply_cands = [
+            (frame[2] - pw - 4.0, tb[3] + 4.0),
+            (frame[0] + 4.0, frame[3] - ph - 4.0),
+            (frame[2] - pw - 4.0, frame[3] - ph - 4.0),
+            (frame[0] + 4.0, frame[1] + 4.0),
+        ]
+        view_rects = [views[n].sheet_rect() for n in names] + [iso.sheet_rect()]
+        for px, py in ply_cands:
+            cand_r = (px, py, px + pw, py + ph)
+            if cand_r[0] >= frame[0] + 2 and cand_r[1] >= frame[1] + 2 and cand_r[2] <= frame[2] - 2 \
+                    and cand_r[3] <= frame[3] - 2 and not any(rects_overlap(cand_r, ob) for ob in obstacles) \
+                    and not any(rects_overlap(rect_inflate(cand_r, 2.0), vr) for vr in view_rects):
+                ply_rect = cand_r
+                break
+        if ply_rect is None:
+            for px, py in ply_cands:
+                cand_r = (px, py, px + pw, py + ph)
+                if cand_r[0] >= frame[0] + 2 and cand_r[1] >= frame[1] + 2 and cand_r[2] <= frame[2] - 2 \
+                        and cand_r[3] <= frame[3] - 2 and not any(rects_overlap(cand_r, ob) for ob in obstacles):
+                    ply_rect = cand_r
+                    break
+        if ply_rect is not None:
+            lay.reserve_box(ply_rect, "ply_schedule")
     for name in names:
         # bottom/left/rear views are there to show features face-on: no hidden lines
         # a section shows what the plane cuts and what lies beyond it: no hidden lines (Y14.3)
@@ -651,6 +1068,12 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
         if views[name].hatch:
             lay.hatch(views[name])
     lay.draw_view(iso, hidden=False)
+    for name in names:
+        bv = getattr(views[name], "_broken_view", None)
+        if bv is not None:
+            from .scale import draw_break_symbols
+            bv.view.ox, bv.view.oy, bv.view.scale = views[name].ox, views[name].oy, views[name].scale
+            draw_break_symbols(sheet, bv, owner=f"break:{name}")
     if True:  # every sheet names its pictorial view and its scale
         ir = iso.sheet_rect()
         lay.text(Text((ir[0] + ir[2]) / 2, ir[1] - 5, f"ISOMETRIC VIEW  SCALE {scale_text(iso_s)}", 3.5,
@@ -778,49 +1201,197 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
             lay.text(t)
     if order_v2:
         angles()
-    # notes block: first free spot
+    # notes block: reserve clean free space first (single-column at standard 1.75 pitch, then
+    # compact 1.40 pitch, then 2-column ASME NOTES: + NOTES (CONT.): side-by-side or split slots)
     nsz = 3.5  # cap height 2.5 mm
+    notes_pitch = 1.75
     placed = None
+    placed_cols: list[tuple[Rect, list[tuple[str, Ann | None]], int, str]] | None = None
     full_notes = notes
-    for maxw in (None, 140.0, 115.0, 95.0, 200.0, 260.0):
-        # a long notes block that finds no room wraps narrower (beside the views), else
-        # wider and shorter (under a long, low view group)
-        notes = full_notes if maxw is None else _wrap_notes(full_notes, maxw, nsz)
-        widths = [text_width("NOTES:", nsz, True)]
-        for i, (sn, a) in enumerate(notes, 1):
+
+    def _measure_col(col_notes: list[tuple[str, Ann | None]], start_i: int, heading: str,
+                     pitch: float = 1.75) -> tuple[float, float]:
+        ws = [text_width(heading, nsz, True)]
+        for i, (sn, a) in enumerate(col_notes, start_i):
             for k, sub in enumerate(sn.split("\n")):
-                widths.append(1.08 * text_width(f"{i}. {sub}", nsz) + (lay.ann_bw(a) + 1.0 if (a and k == 0) else 0.0))
-        nw = max(widths) + 2
-        nh = notes_height(sum(1 + sn.count("\n") for sn, _ in notes), nsz)
-        balled = [bool(a is not None and a.char_ids) for _, a in notes]
-        nh += sum(1 for p, q in zip(balled, balled[1:]) if p and q) * max(0.0, 2 * BALLOON_R + 0.8 - nsz * 1.75)
-        cands = [(tb[0], tb[3] + 3.0), (frame[0] + 5, frame[1] + 5), (frame[0] + 5, frame[3] - 5 - nh),
-                 (tb[0] - nw - 6, frame[1] + 5), (frame[2] - nw - 5, frame[3] - 5 - nh)]
-        for x, y in cands:
-            rr = (x, y, x + nw, y + nh)
-            # inside the frame too: a block wider than the title block overruns the border
-            # from the spot above it
-            if rr[0] >= frame[0] + 4 and rr[2] <= frame[2] - 4 and rr[3] <= frame[3] - 4 and lay.free(rr, pad=2.0):
-                placed = rr
+                ws.append(1.08 * text_width(f"{i}. {sub}", nsz) + (lay.ann_bw(a) + 1.0 if (a and k == 0) else 0.0))
+        cw = max(ws) + 2.0
+        ch = notes_height(sum(1 + sn.count("\n") for sn, _ in col_notes), nsz, pitch=pitch)
+        bal = [bool(a is not None and a.char_ids) for _, a in col_notes]
+        ch += sum(1 for p, q in zip(bal, bal[1:]) if p and q) * max(0.0, 2 * BALLOON_R + 0.8 - nsz * pitch)
+        if pitch < 1.70:
+            gap_b = max(0.0, BALLOON_R + nsz * 0.55 + 0.6 - nsz * pitch)
+            ch += sum(1 for idx_b, b_flag in enumerate(bal)
+                      if (b_flag and (idx_b == 0 or not bal[idx_b - 1]))
+                      or (not b_flag and idx_b > 0 and bal[idx_b - 1])) * gap_b
+            ch += sum(1 for (sn, a) in col_notes if a is not None and a.char_ids and "\n" in sn) * gap_b
+        return cw, ch
+
+    def _find_box(bw: float, bh: float, extra_cands: list[tuple[float, float]],
+                  avoid: Rect | None = None, min_x: float | None = None,
+                  scan_step: float = 12.0) -> Rect | None:
+        x_lo = max(frame[0] + 4.0, min_x if min_x is not None else frame[0] + 4.0)
+        def _ok(rr: Rect) -> bool:
+            if rr[0] < x_lo or rr[1] < frame[1] + 4.0 or rr[2] > frame[2] - 4.0 or rr[3] > frame[3] - 4.0:
+                return False
+            if avoid is not None and rects_overlap(rr, rect_inflate(avoid, 2.0)):
+                return False
+            return lay.free(rr, pad=2.0)
+
+        for x, y in extra_cands:
+            rr = (x, y, x + bw, y + bh)
+            if _ok(rr):
+                return rr
+        if scan_step <= 0.0:
+            return None
+        y = frame[1] + 4.0
+        while y + bh < frame[3] - 4.0:
+            x = frame[2] - 4.0 - bw
+            while x >= x_lo:
+                rr = (x, y, x + bw, y + bh)
+                if _ok(rr):
+                    return rr
+                x -= scan_step
+            y += scan_step
+        return None
+
+    def _compact_indented(src_notes: list[tuple[str, Ann | None]], maxw: float) -> list[tuple[str, Ann | None]]:
+        """Compact consecutive short indented key-value sub-lines (e.g. PRINT SETTINGS) onto
+        paired lines separated by '  |  ' when a dense sheet needs vertical height."""
+        out: list[tuple[str, Ann | None]] = []
+        for sn, a in src_notes:
+            if "\n" not in sn:
+                out.append((sn, a))
+                continue
+            parts = sn.split("\n")
+            merged = [parts[0]]
+            buf = ""
+            for sub in parts[1:]:
+                s = sub.strip()
+                if not s:
+                    continue
+                if not buf:
+                    buf = "  " + s
+                else:
+                    trial = f"{buf}  |  {s}"
+                    if 1.08 * text_width("10. " + trial, nsz) <= maxw - 6.0 and len(s) <= 44:
+                        buf = trial
+                    else:
+                        merged.append(buf)
+                        buf = "  " + s
+            if buf:
+                merged.append(buf)
+            out.append(("\n".join(merged), a))
+        return out
+
+    for try_pitch, compact, widths in (
+        (1.75, False, (None, 174.0, 140.0, 115.0, 95.0, 220.0, 280.0)),
+        (1.40, True, (174.0, 140.0, 115.0, 220.0, 300.0)),
+    ):
+        for maxw in widths:
+            src_n = _compact_indented(full_notes, maxw or 174.0) if compact else full_notes
+            cand_notes = src_n if maxw is None else _wrap_notes(src_n, maxw, nsz)
+            nw, nh = _measure_col(cand_notes, 1, "NOTES:", pitch=try_pitch)
+            cands = [(tb[0], tb[3] + 3.0), (frame[0] + 5, frame[1] + 5), (frame[0] + 5, frame[3] - 5 - nh),
+                     (tb[0] - nw - 6, frame[1] + 5), (frame[2] - nw - 5, frame[3] - 5 - nh)]
+            hit = _find_box(nw, nh, cands, scan_step=12.0)
+            if hit is not None:
+                placed = hit
+                notes = cand_notes
+                notes_pitch = try_pitch
                 break
-        if placed is None:  # scan the sheet, bottom-right first
-            y = frame[1] + 4
-            while placed is None and y + nh < frame[3] - 4:
-                x = frame[2] - 4 - nw
-                while x > frame[0] + 4:
-                    rr = (x, y, x + nw, y + nh)
-                    if lay.free(rr, pad=2.0):
-                        placed = rr
-                        break
-                    x -= 6
-                y += 6
         if placed is not None:
             break
+
+    if placed is None and len(full_notes) >= 6:
+        # Compact 2-column ASME notes fallback (NOTES: + NOTES (CONT.):) for dense spec sheets on A3/A2
+        notes_pitch = 1.40
+        col_gap = 6.0
+        for col_w in (150.0, 130.0, 115.0, 96.0):
+            wn = _wrap_notes(_compact_indented(full_notes, col_w), col_w, nsz)
+            lcounts = [1 + sn.count("\n") for sn, _ in wn]
+            tot_l = sum(lcounts)
+            # Try side-by-side first (near 50/50 split)
+            half_l = tot_l / 2.0
+            acc, split_mid = 0, len(wn) // 2
+            for idx_n, lc in enumerate(lcounts, 1):
+                acc += lc
+                if acc >= half_l and 1 <= idx_n < len(wn):
+                    split_mid = idx_n
+                    break
+            c1, c2 = wn[:split_mid], wn[split_mid:]
+            w1, h1 = _measure_col(c1, 1, "NOTES:", pitch=notes_pitch)
+            w2, h2 = _measure_col(c2, split_mid + 1, "NOTES (CONT.):", pitch=notes_pitch)
+            tw_both = w1 + col_gap + w2
+            th_both = max(h1, h2)
+            hit2 = _find_box(tw_both, th_both, [
+                (frame[2] - 5.0 - tw_both, tb[3] + 3.0),
+                (frame[0] + 5.0, frame[1] + 5.0),
+                (tb[0] - tw_both - 5.0, frame[1] + 5.0),
+            ], scan_step=20.0)
+            if hit2 is not None:
+                placed = hit2
+                r1 = (hit2[0], hit2[3] - h1, hit2[0] + w1, hit2[3])
+                r2 = (hit2[0] + w1 + col_gap, hit2[3] - h2, hit2[0] + tw_both, hit2[3])
+                placed_cols = [(r1, c1, 1, "NOTES:"), (r2, c2, split_mid + 1, "NOTES (CONT.):")]
+                notes = wn
+                break
+            # Next try two independent free slots (Col 1 on the left, Col 2 strictly to the right >= 45 mm
+            # so ASME column-major reading order / TBN-04 stays strictly 1..N)
+            for frac in (0.45, 0.55, 0.35):
+                target_l = tot_l * frac
+                acc, sp_i = 0, max(1, min(len(wn) - 1, int(round(len(wn) * frac))))
+                for idx_n, lc in enumerate(lcounts, 1):
+                    acc += lc
+                    if acc >= target_l and 1 <= idx_n < len(wn):
+                        sp_i = idx_n
+                        break
+                sc1, sc2 = wn[:sp_i], wn[sp_i:]
+                sw1, sh1 = _measure_col(sc1, 1, "NOTES:", pitch=notes_pitch)
+                sw2, sh2 = _measure_col(sc2, sp_i + 1, "NOTES (CONT.):", pitch=notes_pitch)
+                # Prefer bottom-left or top-left for Col 1, and above-title-block / right side for Col 2
+                r1 = _find_box(sw1, sh1, [
+                    (frame[0] + 5.0, frame[1] + 5.0),
+                    (frame[0] + 5.0, frame[3] - 5.0 - sh1),
+                    (tb[0] - sw1 - 6.0, frame[1] + 5.0),
+                ], scan_step=24.0)
+                if r1 is None:
+                    continue
+                r2 = _find_box(sw2, sh2, [
+                    (tb[0], tb[3] + 3.0),
+                    (frame[2] - 5.0 - sw2, tb[3] + 3.0),
+                    (frame[2] - 5.0 - sw2, frame[3] - 5.0 - sh2),
+                    (r1[2] + col_gap, r1[3] - sh2),
+                ], avoid=r1, min_x=r1[0] + 45.0, scan_step=24.0)
+                if r2 is not None:
+                    placed = r1
+                    placed_cols = [(r1, sc1, 1, "NOTES:"), (r2, sc2, sp_i + 1, "NOTES (CONT.):")]
+                    notes = wn
+                    break
+            if placed_cols is not None:
+                break
+
     if placed is None:
+        notes_pitch = 1.75
         notes = full_notes
+        nw, nh = _measure_col(notes, 1, "NOTES:", pitch=notes_pitch)
+        cands = [(tb[0], tb[3] + 3.0)]
         placed = (cands[0][0], cands[0][1], cands[0][0] + nw, cands[0][1] + nh)
         at.problems.append("no clear space for the notes")
-    lay.rects.append((placed, "keepout"))
+    if placed_cols is not None:
+        for col_r, _, _, _ in placed_cols:
+            lay.rects.append((col_r, "keepout"))
+    else:
+        lay.rects.append((placed, "keepout"))
+    # Optional ASME Y14.37 composite overlays (Ply Schedule table, 0-deg warp arrow) & FDM build triads
+    # placed in verified free space after notes reserve their column(s)
+    if use_overlay_ply and raw_ply_opt:
+        draw_ply_schedule_table(sheet, lay, frame, tb, raw_ply_opt, rev_rect=rev_rect)
+    warp_dir = ropts.get("warp_direction")
+    if warp_dir:
+        draw_warp_arrow(sheet, lay, frame, views, names, str(warp_dir))
+    if ropts.get("family") == "printed" and ropts.get("print_spec") is not None:
+        draw_build_orientation_triads(sheet, lay, frame, tb, views, names, ropts["print_spec"])
     for a in b.anns:
         if a.kind in ("linear", "ordinate", "callout") and a.view not in names:
             at.problems.append(f"annotation for the omitted {a.view} view")
@@ -868,7 +1439,14 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
         for vname in names:
             if views[vname].section or getattr(views[vname], "label", None):
                 lay.section_label(views[vname], 6.0)
-    lay.notes(placed[0] + 1.0, placed[3] - 1.0, notes, size=nsz)
+    if placed_cols is not None:
+        for col_r, col_notes, start_i, hdr in placed_cols:
+            lay.notes(col_r[0] + 1.0, col_r[3] - 1.0, col_notes, size=nsz, start_num=start_i, heading=hdr,
+                      pitch=notes_pitch)
+    else:
+        lay.notes(placed[0] + 1.0, placed[3] - 1.0, notes, size=nsz, pitch=notes_pitch)
+    if ply_rect is not None:
+        _draw_ply_schedule(sheet, ply_rect[0], ply_rect[1], ply_rows, cure_str)
     at.sheet = sheet
     at.layout = lay
     at.problems += lay.problems
@@ -953,14 +1531,24 @@ def has_dxf_basis(notes) -> bool:
     return any(re.search(r"\bPER DXF\b", str(t).upper()) for t in notes)
 
 
+def _rendered_nominal_token(rendered: str) -> str | None:
+    """Extract the rendered nominal number string, stripping reference parens '(...)',
+    basic bars '│...│', and leading diameter/radius prefixes."""
+    s = rendered.strip()
+    if s.startswith("│") and s.endswith("│"):
+        s = s[1:-1].strip()
+    if s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+    s = s.lstrip("Ø⌀R ").strip()
+    m = re.match(r"(\d+(?:\.\d+)?)", s)
+    return m.group(1) if m else None
+
+
 def decimal_reasons(anns: list[Ann], placed: set, model_basis: bool = False, dxf_basis: bool = False) -> list[str]:
-    """Design values only: a toleranced, basic or inspected dimension with more than 2
-    decimals is a construction point (an arc tangent, a bounding box), not something a
-    designer specified. A reference '(x)' is exempt only on a sheet whose notes put the
-    geometry on the model (model_basis), and only when the printed value is the model value
-    correctly rounded: it is then information, and the model is the definition. On a sheet
-    whose outline is a cut file's (dxf_basis) the file is the definition of every in-plane
-    value: a lofted rib has no round numbers, and the rounded print is the file's value."""
+    """Design values only: evaluate the actual rendered dimension string (stripping reference
+    parentheses '( ... )') so rounded reference values like '(43.4)' or bound design values
+    like '14.23' do not raise false mismatch warnings. A basic value, an unrounded >2-decimal
+    toleranced value, or a wrongly-rounded reference still blocks readiness."""
     out = []
     if dxf_basis:
         return out
@@ -970,28 +1558,67 @@ def decimal_reasons(anns: list[Ann], placed: set, model_basis: bool = False, dxf
         for v in a.values():
             if v.unit != "mm" or v.nominal is None:
                 continue
-            if abs(round(v.nominal, 2) - v.nominal) <= 1e-6 or any(
-                    c.confidence.estimates.get("source_engineer") for c in v.chars):
+            if any(c.confidence.estimates.get("source_engineer") for c in v.chars):
+                continue
+            rendered = a._part(v)
+            tok = _rendered_nominal_token(rendered)
+            if tok is None:
+                continue  # non-numeric callout designation (e.g. thread 'M4X0.7-6H')
+            rendered_places = len(tok.split(".")[1]) if "." in tok else 0
+            if a.basic or v.basic:
+                # Basic dimensions are exact theoretical values: unrounded nominal must be <= 2 decimals
+                if abs(round(v.nominal, 2) - v.nominal) <= 1e-6 and rendered_places <= 2:
+                    continue
+                out.append(f"{a.id}: '{rendered}' has more than 2 decimals; not a design value "
+                           "(construction point or bounding box)")
+                continue
+            if abs(round(v.nominal, 2) - v.nominal) <= 1e-6 and rendered_places <= 2:
+                continue
+            if rendered_places <= 2:
+                # Verify rendered string agrees with the rounded model value or bound plan nominal
+                if _rounds_to_print(a, v):
+                    continue
+                if v.chars and abs(float(tok) - v.chars[0].nominal) <= 1e-6 \
+                        and abs(v.chars[0].nominal - v.nominal) < 0.006:
+                    continue
+                out.append(f"{a.id}: '{rendered}' does not match model value {v.nominal:g} within rounding")
                 continue
             if model_basis and _is_reference(a, v) and _rounds_to_print(a, v):
                 continue
-            out.append(f"{a.id}: '{v.render()}' has more than 2 decimals; not a design value "
+            out.append(f"{a.id}: '{rendered}' has more than 2 decimals; not a design value "
                        "(construction point or bounding box)")
     return out
 
 
-def number_balloons(anns: list[Ann], plan: InspectionPlan, names: list[str]) -> dict[str, int]:
-    """Balloon numbers follow the drawing (view by view, reading order) so that the
+def number_balloons(anns: list[Ann], plan: InspectionPlan, names: list[str],
+                    views: dict[str, View] | None = None, clockwise: bool = False) -> dict[str, int]:
+    """Balloon numbers follow the drawing sequentially (1..N) view by view so that the
     characteristics of one callout get consecutive numbers and collapse into a
-    single range balloon. Every characteristic has its own number (AS9102)."""
+    single range balloon. Every characteristic has its own number (AS9102).
+    When `clockwise=True` and `views` is given, annotations are numbered clockwise around each
+    view starting from 12 o'clock."""
     order = {n: i for i, n in enumerate(names)}
     plan_idx = {c.id: i for i, c in enumerate(plan.characteristics)}
+    centers: dict[str, tuple[float, float]] = {}
+    if clockwise and views:
+        for vn, vw in views.items():
+            bb = vw.bbox
+            centers[vn] = ((bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0)
 
     def key(a: Ann):
         vi = order.get(a.view, len(order)) if a.kind != "note" else len(order) + 1
         if a.kind == "callout":
             x, y = a.target
+        elif a.kind == "linear":
+            x, y = (a.p1[0] + a.p2[0]) / 2.0, (a.p1[1] + a.p2[1]) / 2.0
         else:
+            x, y = a.p1
+        if clockwise and a.view in centers and a.kind != "note":
+            cx, cy = centers[a.view]
+            # Clockwise angle from 12 o'clock (+y): atan2(dx, dy) in [0, 2*pi)
+            ang = math.atan2(x - cx, y - cy) % (2.0 * math.pi)
+            return (vi, round(ang, 4), round(math.hypot(x - cx, y - cy), 2), a.id)
+        if a.kind == "linear":
             x, y = a.p1
         kind_rank = {"linear": 0, "ordinate": 0, "angle": 1, "callout": 1, "note": 2}[a.kind]
         return (vi, kind_rank, -round(y, 1), round(x, 1))
@@ -1018,8 +1645,9 @@ def number_balloons(anns: list[Ann], plan: InspectionPlan, names: list[str]) -> 
 
 
 def _check_overlaps(sheet: Sheet, frame, tb) -> list[str]:
-    """Text and balloons must not touch other text, other annotation lines or views."""
-    issues = []
+    """Text and balloons must not touch other text, other annotation lines or views.
+    Aligned with layout.no_overlaps and drawing_lint.rules.rule_lay02_overlaps."""
+    issues = list(layout_no_overlaps(sheet, tb))
     texts = [t for t in sheet.texts() if t.kind in ("dim", "balloon", "note", "label")]
     boxes = [(t, t.bbox()) for t in texts]
     view_rects = {}
@@ -1032,7 +1660,7 @@ def _check_overlaps(sheet: Sheet, frame, tb) -> list[str]:
     ann_segs = []
     for p in sheet.prims:
         o = getattr(p, "owner", None) or ""
-        if o.startswith("view:") or o in ("border", "title") or isinstance(p, Text):
+        if o.startswith("view:") or o in ("border", "title", "revblock", "ply_table") or isinstance(p, Text):
             continue
         if getattr(p, "fill", False):
             continue
@@ -1057,6 +1685,8 @@ def _check_overlaps(sheet: Sheet, frame, tb) -> list[str]:
         if t.kind in ("dim", "label", "note"):
             for sgm, o in ann_segs:
                 if t.kind == "dim" and o.endswith(":b") and o[:-2] == t.owner:
+                    continue
+                if t.owner == "ply_schedule" and o == "ply_schedule":
                     continue
                 if seg_hits_rect(*sgm, inner):
                     issues.append(f"text '{t.s}' is crossed by a line ({o})")
@@ -1135,6 +1765,21 @@ def _check_fits(sheet: Sheet, frame) -> list[str]:
     return sorted(set(issues))
 
 
+_FILENAME_RE = re.compile(r"[A-Za-z0-9_./-]+\.(?:step|stp|dxf|svg|pdf|md|csv|json)\b", re.I)
+
+
+def _upper_keep_filenames(text: str) -> str:
+    """Uppercase note prose while preserving exact case of referenced CAD/doc filenames."""
+    out: list[str] = []
+    pos = 0
+    for m in _FILENAME_RE.finditer(text):
+        out.append(text[pos:m.start()].upper())
+        out.append(m.group(0))
+        pos = m.end()
+    out.append(text[pos:].upper())
+    return "".join(out)
+
+
 _TOOL_RE = re.compile(r",?\s*(?:(?:from|with|using|by)\s+)?(?:an?\s+)?\d+(?:\.\d+)?\s*mm\s+"
                       r"(?:ball[- ]?nose|end ?mill|slot drill|drill|reamer|cutter|tool)\b", re.I)
 
@@ -1208,7 +1853,8 @@ def _layout_linter(part: PartInput, b: Builder, note_anns: list[Ann], balloon_no
 
 
 def _choose_layout(part: PartInput, sheet_size: str, views: dict[str, View], b: Builder,
-                   notes: list[tuple[str, Ann | None]], balloon_no: dict[str, int], names: list[str], lint):
+                   notes: list[tuple[str, Ann | None]], balloon_no: dict[str, int], names: list[str], lint,
+                   units: str | None = None, render_opts: dict | None = None):
     """MFGR_DRAWING_V2=choose: the sheet, scale and pictorial with the lowest lint score
     among the first layouts that meet the hard constraints (see choose.py)."""
     wf, hf = views["front"].size
@@ -1229,19 +1875,30 @@ def _choose_layout(part: PartInput, sheet_size: str, views: dict[str, View], b: 
 
     def render(size, s, iso_max, iso_top):
         from mfgr.drawing_lint import read_svg
-        from mfgr.drawing_lint.rules import sheet_fill, view_share
+        from mfgr.drawing_lint.rules import largest_view_width_share, sheet_fill, view_share
 
         fr, tbr = frames(size)
-        at = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=iso_max, iso_top=iso_top)
+        at = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=iso_max, iso_top=iso_top,
+                     render_opts=render_opts)
         at.overlaps, at.fits = _check_overlaps(at.sheet, fr, tbr), _check_fits(at.sheet, fr)
         # legibility and sheet use by the linter's own measures (LAY-12, LAY-07), so the
         # chooser and the checker cannot disagree
         sm = read_svg(svg_text(at.sheet))
         at.view_share, at.fill = view_share(sm), sheet_fill(sm)
+        if v2("viewscale") or (render_opts or {}).get("enforce_view_scale"):
+            at.view_width_share = largest_view_width_share(sm)
         return at
 
-    # sheet and scale together: every ISO size is a candidate at every standard scale
-    return choose(sheet_candidates(sheet_size), SCALES, prefits, render, lambda at, size: at.fits, lint)
+    # Consult scale.py's 40% view-width chooser to prioritize the recommended sheet first
+    v_sizes = {vn: views[vn].size for vn in ("front", "top", "right") if vn in names and vn in views}
+    cands = sheet_candidates(sheet_size, units=units)
+    if v_sizes and (v2("viewscale") or (render_opts or {}).get("enforce_view_scale")):
+        rec = recommend_sheet_and_scale(v_sizes, requested_sheet=sheet_size, units=units,
+                                        allow_break=bool((render_opts or {}).get("allow_broken_view", True)))
+        if rec.sheet_size in cands and cands[0] != rec.sheet_size:
+            cands = [rec.sheet_size] + [sz for sz in cands if sz != rec.sheet_size]
+    # sheet and scale together: every sheet in the unit series is a candidate at every standard scale
+    return choose(cands, SCALES, prefits, render, lambda at, size: at.fits, lint)
 
 
 def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: InspectionPlan, out_dir: str,
@@ -1251,14 +1908,23 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     value)] fields in an extra title-block row, ``watermark`` (a stamped copy of the sheet,
     ``<name>.draft.svg`` / ``.draft.pdf``, served until approval; the signed and released
     files stay clean) and ``metadata`` (neutral PDF creator / producer / author)."""
-    opts = dict(options or {})
-    token = TITLE_EXTRA.set(list(opts.get("title_extra") or []))
+    opts = dict(options) if options is not None else None
+    opts_d = opts or {}
+    if step_path and os.path.isfile(step_path) and os.path.splitext(step_path)[1].lower() in (".step", ".stp"):
+        from .kit import draft_kit_drawing, is_disconnected_kit
+
+        if is_disconnected_kit(geo):
+            return draft_kit_drawing(part, step_path, geo, plan, out_dir,
+                                     sheet_size="A2" if sheet_size in ("A4", "A3") else sheet_size,
+                                     notes=notes, options=opts_d)
+    token = TITLE_EXTRA.set(list(opts_d.get("title_extra") or []))
     try:
-        args = (part, step_path, geo, plan, out_dir, sheet_size, notes, opts.get("metadata"), opts.get("watermark"),
-                opts.get("family"))
-        dr = _draft_drawing(*args)
-        if opts.get("family") == "routed_panel" and "right" not in dr.views and dr.svg_path:
-            dr = _panel_with_end_view_if_better(dr, args)
+        o = opts or {}
+        args = (part, step_path, geo, plan, out_dir, sheet_size, notes, o.get("metadata"), o.get("watermark"),
+                o.get("family"))
+        dr = _draft_drawing(*args, opts=o)
+        if o.get("family") == "routed_panel" and "right" not in dr.views and dr.svg_path:
+            dr = _panel_with_end_view_if_better(dr, args, opts=o)
         return dr
     finally:
         TITLE_EXTRA.reset(token)
@@ -1281,6 +1947,10 @@ def edge_note(family: str | None, part, geo) -> str | None:
     """The family's edge-condition note (in place of the burr note), None for a machined part."""
     if family == "routed_panel" and not (len(geo.members) > 1 or _CORE_WORDS.search(part.material or "")):
         return SOLID_PANEL_EDGE_NOTE
+    if family == "printed" and getattr(part, "print_spec", None) is not None:
+        sup = (part.print_spec.supports or "").strip().lower()
+        if sup.startswith("none"):
+            return "DEBURR CLEAN AND REMOVE BRIM (NO SUPPORTS REQUIRED). NO LAYER SEPARATION OR VISIBLE VOIDS."
     return FAMILY_EDGE_NOTE.get(family or "")
 
 
@@ -1294,7 +1964,7 @@ def _layout_score(dr: Drawing, plan: InspectionPlan, geo: PartGeometry) -> int:
     return score_findings(lint_file(dr.svg_path, plan=plan, drawing=dr, geometry=geo))
 
 
-def _panel_with_end_view_if_better(dr: Drawing, args: tuple) -> Drawing:
+def _panel_with_end_view_if_better(dr: Drawing, args: tuple, opts: dict | None = None) -> Drawing:
     """A panel drawn without its end view that still misses a checker rule is drafted again
     with it (a short panel can fill the sheet better with the end view beside it); the
     better sheet by the checker's score stands, the panel layout on a tie."""
@@ -1306,7 +1976,7 @@ def _panel_with_end_view_if_better(dr: Drawing, args: tuple) -> Drawing:
     if first < 100:  # no major finding: the panel layout stands
         return dr
     with tempfile.TemporaryDirectory() as tmp:
-        alt = _draft_drawing(*args[:4], tmp, *args[5:], keep_end_view=True)
+        alt = _draft_drawing(*args[:4], tmp, *args[5:], keep_end_view=True, opts=opts)
         if not alt.svg_path or _layout_score(alt, plan, geo) >= first:
             return dr
         for name in os.listdir(tmp):
@@ -1321,16 +1991,52 @@ def _panel_with_end_view_if_better(dr: Drawing, args: tuple) -> Drawing:
 
 def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: InspectionPlan, out_dir: str,
                    sheet_size: str = "A3", notes: list[str] | None = None, metadata: dict | None = None,
-                   watermark: str | None = None, family: str | None = None, keep_end_view: bool = False) -> Drawing:
+                   watermark: str | None = None, family: str | None = None, keep_end_view: bool = False,
+                   opts: dict | None = None) -> Drawing:
+    sopts = dict(opts or {})
+    if family and "family" not in sopts:
+        sopts["family"] = family
+    if part.revisions and "revisions" not in sopts:
+        sopts["revisions"] = list(part.revisions)
+    if part.warp_direction and "warp_direction" not in sopts:
+        sopts["warp_direction"] = part.warp_direction
+    if part.general_tol_note and "general_tol_note" not in sopts:
+        sopts["general_tol_note"] = part.general_tol_note
+    if part.print_spec is not None and "print_spec" not in sopts:
+        sopts["print_spec"] = part.print_spec
     part_notes = list(notes or [])
     os.makedirs(out_dir, exist_ok=True)
     reasons: list[str] = []
-    shape = _load_shape(step_path)
-    orient = choose_orientation(geo)
-    views = _views(shape, orient)
+    drafting = _resolve_drafting(opts)
+    # Determine unit system from explicit drafting / units / shop options; None preserves legacy defaults
+    units: str | None = drafting["units"] if drafting is not None else None
+    raw_ply_schedule = (opts or {}).get("ply_schedule") or getattr(part, "ply_schedule", None)
+    raw_cure_cycle = (opts or {}).get("cure_cycle") or getattr(part, "cure_cycle", None)
+    # Structured list[dict] ply schedules render as a COMPOSITE PLY SCHEDULE table on composite parts;
+    # free-text string summaries (e.g. laminate/FDM/metal stock descriptions) go cleanly into Notes.
+    ply_schedule = raw_ply_schedule if isinstance(raw_ply_schedule, list) else None
+    cure_cycle = raw_cure_cycle if ply_schedule else None
+    ply_summary_note: str | None = None
+    cure_summary_note: str | None = None
+    if isinstance(raw_ply_schedule, str) and raw_ply_schedule.strip():
+        s_ply = raw_ply_schedule.strip()
+        if s_ply.startswith("[") and _ply_schedule_rows(s_ply, raw_cure_cycle):
+            ply_schedule = s_ply
+            cure_cycle = raw_cure_cycle
+        else:
+            lbl = "LAYUP" if family in _COMPOSITE_FAMILIES else "PROCESS SPEC"
+            has_print_settings = family == "printed" and any("PRINT SETTINGS" in n.upper() for n in part_notes)
+            if not has_print_settings and not any(s_ply.upper()[:24] in n.upper() for n in part_notes):
+                ply_summary_note = f"{lbl}: {s_ply}"
+    if not ply_schedule and isinstance(raw_cure_cycle, str) and raw_cure_cycle.strip():
+        s_cure = raw_cure_cycle.strip()
+        if not any("CURE" in n.upper() and s_cure.upper()[:18] in n.upper() for n in part_notes):
+            cure_summary_note = f"CURE: {s_cure}"
+    curved_surface = bool((opts or {}).get("curved_surface") or getattr(part, "curved_surface", False))
+    shape, views, source_kind, extra_proj, orient = _project_source_views(part, step_path, geo, out_dir)
     # a turned part needs no top view: it repeats the front view
     names = ["front", "right"] if orient.family == "rotational" else ["front", "top", "right"]
-    names += _extra_views(shape, geo, views, orient, names)
+    names += _extra_views(shape, geo, views, orient, names, project_fn=extra_proj)
     if not keep_end_view and panel_edge_view_redundant(views, names, geo, family):
         names.remove("right")
     _hide_back_blind(views, geo)
@@ -1339,11 +2045,15 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
     if not views_ok:
         reasons.append("a required view came out empty: " + ", ".join(n for n in required if not views[n].visible))
 
+    if source_kind == "profile" and not any("DXF" in n.upper() or "SVG" in n.upper() or "CUT FILE" in n.upper() for n in part_notes):
+        fn = os.path.basename(step_path) if step_path else "CUT FILE"
+        part_notes.append(f"OUTLINE AND HOLES PER CUT FILE ({fn}).")
+
     b = Builder(geo, views, orient)
     b.process_family = family
     b.plan_chars = list(plan.characteristics)
     b.plan_datums = list(plan.datums or [])
-    sp = plan_section(shape, geo, views, orient, names)
+    sp = plan_section(shape, geo, views, orient, names) if shape is not None else None
     if sp is not None and sp[2] in names:
         b.section_view = sp[0]  # its hidden internal edges will be visible cut edges
         b.section_depth = sp[1]
@@ -1362,7 +2072,7 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
             taken |= set(re.findall(r"[A-Z]", m.group(1)))
     taken |= {d.letter for d in plan.datums if d.letter}
     first = next(ch for ch in "ABCDEFGHJKLMNPRSTUVWXYZ" if ch not in taken)
-    removed = plan_removed_sections(shape, geo, views, orient, first, taken)
+    removed = plan_removed_sections(shape, geo, views, orient, first, taken) if shape is not None else []
     for fid, sv, cut in removed:
         b.removed[fid] = sv
     for c in plan.characteristics:  # tapped holes the engineer named
@@ -1441,9 +2151,30 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
     # annotations are built, so they keep the unsectioned geometry's positions)
     if sp is not None and sp[2] in names:
         try:
-            apply_section(shape, views, orient, sp)
+            sec_letter = "A"
+            if family in ("printed", "routed_panel", "moulded_shell", "composite_shell"):
+                used_d = {d.letter.strip().upper() for d in (plan.datums or []) if getattr(d, "letter", None)}
+                for a in b.anns:
+                    for ln in a.lines:
+                        for tok in ln:
+                            if getattr(tok, "letter", None):
+                                used_d.add(str(tok.letter).strip().upper())
+                if sec_letter in used_d:
+                    for cand in ("E", "F", "G", "H", "J", "K", "M", "N", "B", "C", "D"):
+                        if cand not in used_d:
+                            sec_letter = cand
+                            break
+            apply_section(shape, views, orient, sp, letter=sec_letter)
         except Exception as e:  # pragma: no cover - reported, never silent
             reasons.append(f"section view failed: {e}")
+
+    # On ASME Y14.41 CAD-controlled curved/lofted printed or moulded shells, suppress spurious
+    # prismatic 'RECESS' callouts synthesized from lofted walls/cutout bevels (keep holes & overall dims)
+    if getattr(part, "cad_controlled", False) and family in ("printed", "moulded_shell"):
+        b.anns = [
+            a for a in b.anns
+            if not (a.kind == "callout" and any("RECESS" in ln for ln in a.text_lines()))
+        ]
 
     if getattr(b, "groove_geom", None) is not None:
         # every datum letter, the plan's and the part's own notes' (before the datum notes
@@ -1474,16 +2205,30 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
     # notes: general, feature notes, then characteristics that are notes by nature
     # the part's own edge-break requirement replaces the standard one (two values would conflict)
     own_break = any(re.search(r"\bbreak\b.*\bedges?\b", pn, re.I) for pn in part_notes)
+    if drafting is not None:
+        note1, note2, tb_tol_note = format_drafting_notes(drafting)
+    else:
+        note1 = "DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018."
+        note2 = "\n".join(general_block_lines())
+        tb_tol_note = None
+    if sopts.get("general_tol_note"):
+        note2 = str(sopts["general_tol_note"]).strip().upper()
     notes: list[tuple[str, Ann | None]] = [
-        ("DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018.", None),
-        ("\n".join(general_block_lines()), None),
+        (note1, None),
+        (note2, None),
         (edge_note(family, part, geo) or ("REMOVE ALL BURRS." if own_break else
          "REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED."), None),
     ]
     for pn in part_notes:
         if _radius_said(_without_tool(pn), b):
             continue
-        notes.append((_without_tool(pn).upper().rstrip(".") + ".", None))
+        notes.append((_upper_keep_filenames(_without_tool(pn)).rstrip(".") + ".", None))
+    if ply_summary_note:
+        notes.append((_upper_keep_filenames(ply_summary_note).rstrip(".") + ".", None))
+    if cure_summary_note:
+        notes.append((_upper_keep_filenames(cure_summary_note).rstrip(".") + ".", None))
+    if (curved_surface or ply_schedule or family in _COMPOSITE_FAMILIES) and not has_model_basis(t for t, _ in notes):
+        notes.append(("PROFILE PER 3D CAD MODEL.", None))
     if not part.material:
         notes.append(("MATERIAL NOT SPECIFIED - ENGINEER TO CONFIRM.", None))
         reasons.append("material is not specified")
@@ -1518,17 +2263,24 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
         if m:
             desc = desc[m.end():]
         if is_note_characteristic(c) and (c.plus or c.minus) and abs(c.nominal) > 1e-9:
-            desc += f" ({c.plus:g}/-{c.minus:g})" if c.plus != c.minus else f" ({c.plus:g})"
+            tol_part = format_note_tolerance(c.plus, c.minus, c.unit or units or "mm").upper()
+            if desc.endswith(" (ESTIMATE)"):
+                desc = f"{desc[:-len(' (ESTIMATE)')]}{tol_part} (ESTIMATE)"
+            else:
+                desc += tol_part
         # a geometric tolerance's zone is in its own words: no plus/minus suffix
         elif c.nominal > 0 and (c.plus or c.minus):
-            # a size shown as a note still carries its plan limits, next to its value
+            # a size shown as a note still carries its nominal (and explicit plan limits, when
+            # tighter than the general block) so ballooned note characteristics pass INS-07
             suf = tol_suffix(c.nominal, c.plus, c.minus, c.unit, "explicit" if c.requirement else "linear")
+            vals = "|".join(re.escape(x) for x in (f"{c.nominal:.2f}", num(c.nominal)))
+            pat = r"(?<![\d.])(" + vals + r")(?![\d.xX×])"
             if suf:
-                vals = "|".join(re.escape(x) for x in (f"{c.nominal:.2f}", num(c.nominal)))
-                pat = r"(?<![\d.])(" + vals + r")(?![\d.])"
                 desc, n = re.subn(pat, lambda mm: mm.group(1) + suf, desc, count=1)
                 if not n:
                     desc += f" {num(c.nominal)}{suf}"
+            elif not re.search(pat, desc):
+                desc += f" {num(c.nominal)}"
         if m and desc in by_text:
             a = by_text[desc]
             a.extra_chars.append(c)
@@ -1547,25 +2299,84 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
             reasons.append(f"{c.id} '{c.description}' ({c.nominal:g} {c.unit}) matches no dimension on the drawing; "
                            "shown as a note")
 
-    balloon_no = number_balloons(b.anns + note_anns, plan, names)
+    clockwise_balloons = bool(
+        opts is not None and (
+            opts.get("balloon_order") == "clockwise"
+            or (drafting is not None and opts.get("balloon_order") != "reading")
+        )
+    )
+    balloon_no = number_balloons(b.anns + note_anns, plan, names, views=views, clockwise=clockwise_balloons)
+    render_opts = {
+        "date": (opts or {}).get("date"),
+        "tol_note": tb_tol_note,
+        "drawn_by": (opts or {}).get("drawn_by", ""),
+        "checked_by": (opts or {}).get("checked_by", ""),
+        "approved_by": (opts or {}).get("approved_by", ""),
+        "ply_schedule": ply_schedule,
+        "cure_cycle": cure_cycle,
+        "revisions": sopts.get("revisions"),
+        "warp_direction": sopts.get("warp_direction"),
+        "family": sopts.get("family") or family,
+        "print_spec": sopts.get("print_spec"),
+        "iso_sheets_only": bool(sopts.get("iso_sheets_only", False)),
+        "enforce_view_scale": bool((opts or {}).get("enforce_view_scale", False)),
+        "allow_broken_view": bool((opts or {}).get("allow_broken_view", False)),
+    }
+    if render_opts["allow_broken_view"] and "front" in views:
+        from .scale import apply_broken_view, detect_break_spans
+
+        fv = views["front"]
+        fw, fh = fv.size
+        if fh > 1e-6 and (fw / fh) >= 6.0:
+            v_sizes = {vn: views[vn].size for vn in ("front", "top", "right") if vn in names and vn in views}
+            rec = recommend_sheet_and_scale(v_sizes, requested_sheet=sheet_size, units=units,
+                                            allow_break=True, break_aspect_ratio=6.0)
+            if rec.broken is not None:
+                fcoords = [a.p1[0] for a in b.anns if a.view == "front" and a.kind in ("linear", "ordinate")]
+                fcoords += [a.target[0] for a in b.anns if a.view == "front" and a.kind == "callout"]
+                target_w = max(0.45 * rec.sheet_mm[0], rec.largest_view_width_mm)
+                bspec = detect_break_spans(fv, axis="x", scale=rec.scale, target_drawn_length=target_w,
+                                           feature_coords=fcoords)
+                if bspec is not None:
+                    bv = apply_broken_view(fv, bspec, scale=rec.scale)
+                    bv.view._broken_view = bv
+                    views["front"] = bv.view
+                    for a in b.anns:
+                        if a.view != "front":
+                            continue
+                        if a.kind == "linear":
+                            a.p1 = (bv.map_coord(a.p1[0]), a.p1[1])
+                            a.p2 = (bv.map_coord(a.p2[0]), a.p2[1])
+                        elif a.kind == "ordinate":
+                            a.p1 = (bv.map_coord(a.p1[0]), a.p1[1])
+                            if a.axis == "x":
+                                a.datum = bv.map_coord(a.datum)
+                        elif a.kind == "callout":
+                            a.target = (bv.map_coord(a.target[0]), a.target[1])
+                    b.centerlines = [
+                        (vn, (bv.map_coord(p[0]), p[1]), (bv.map_coord(q[0]), q[1])) if vn == "front" else (vn, p, q)
+                        for vn, p, q in b.centerlines
+                    ]
+                    b.centermarks = [
+                        (vn, bv.map_coord(cx), cy, r) if vn == "front" else (vn, cx, cy, r)
+                        for vn, cx, cy, r in b.centermarks
+                    ]
 
     best: Attempt | None = None
     best_score = None
-    best_size = sheet_size
-    asked_size = sheet_size  # the requested sheet; v1 may move up a size, choose starts from this one
+    eff_units = units or ("mm" if sopts.get("iso_sheets_only") else None)
+    fallback_sizes = sheet_fallback_sizes(sheet_size, eff_units)
+    best_size = fallback_sizes[0]
+    asked_size = fallback_sizes[0]  # the requested sheet; v1 may move up a size, choose starts from this one
     attempts = []
     # an A3 sheet that takes the part cleanly only below 1:1 goes up a size when the
-    # bigger sheet allows a bigger scale: ASME C (the Drawing record's sizes are A3, A4,
-    # B and C). Full size where the sheet allows it.
-    # The sheet is picked after the scale: a clean layout whose drawing covers 40-75% of
-    # the usable sheet wins at the largest scale; a crowded or empty sheet only when no
-    # sheet size gives a sheet in that band.
+    # bigger sheet allows a bigger scale. Metric shops stay on ISO A-series; imperial on ANSI.
     chosen = None
     choose_est: dict[str, float] = {}
     if True:  # v1: the sheet and scale by clash count and fill band
         clean: list = []  # (attempt, size, fill)
-        for size in [sheet_size] + (["C"] if sheet_size == "A3" else []):
-            if size != sheet_size and best is not None and best_score == 0 and best.scale >= 1.0 \
+        for size in fallback_sizes:
+            if size != asked_size and best is not None and best_score == 0 and best.scale >= 1.0 \
                     and clean and FILL_MIN <= clean[0][2] <= FILL_MAX:
                 break
             W, H = SHEETS[size]
@@ -1590,7 +2401,7 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
                 if tried and max((wl + wf + wr) * s / (fr[2] - fr[0]), (hb + hf + ht) * s / (fr[3] - fr[1])) < 0.18:
                     break
                 tried += 1
-                at = _render(part, size, views, b, notes, balloon_no, s, names)
+                at = _render(part, size, views, b, notes, balloon_no, s, names, render_opts=render_opts)
                 ov = _check_overlaps(at.sheet, fr, tbr)
                 fits = _check_fits(at.sheet, fr)
                 score = len(ov) + len(fits) + len(at.problems)
@@ -1599,7 +2410,8 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
                     # a crowded sheet: the pictorial at the top of its space, else a smaller one
                     # (it is only a reference), may free the room
                     for im, top in ((0.5, True), (0.2, False), (0.1, False)):
-                        at3 = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=im, iso_top=top)
+                        at3 = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=im, iso_top=top,
+                                      render_opts=render_opts)
                         ov3, fits3 = _check_overlaps(at3.sheet, fr, tbr), _check_fits(at3.sheet, fr)
                         sc3 = len(ov3) + len(fits3) + len(at3.problems)
                         if sc3 < score:
@@ -1613,7 +2425,8 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
                                  "strained": list(getattr(at, "strained", []))})
                 # near the floor too: a long notes block counts toward this fill, not the checker's
                 if score == 0 and fill < FILL_MIN + 0.12:
-                    at2 = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=1.0)
+                    at2 = _render(part, size, views, b, notes, balloon_no, s, names, iso_max=1.0,
+                                  render_opts=render_opts)
                     ov2, fits2 = _check_overlaps(at2.sheet, fr, tbr), _check_fits(at2.sheet, fr)
                     if not (ov2 or fits2 or at2.problems):
                         f2 = sheet_fill(at2.sheet, fr, tbr)
@@ -1626,7 +2439,7 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
                 if score == 0:
                     clean.append((at, size, fill))
                 better = best is None or score < best_score or (score == best_score and s > best.scale)
-                if size != sheet_size and best is not None and score == best_score:
+                if size != asked_size and best is not None and score == best_score:
                     better = s > best.scale  # the bigger sheet only for a bigger, readable scale
                 if better:
                     best, best_score, best_size = at, score, size
@@ -1639,7 +2452,7 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
                 off = 0.0 if inband else min(abs(fill_ - FILL_MIN), abs(fill_ - FILL_MAX))
                 # out of the band: within 5% of it the larger scale wins (full size where the
                 # sheet allows it)
-                return (not inband, round(off / 0.05) if not inband else 0, -at_.scale, size_ != sheet_size)
+                return (not inband, round(off / 0.05) if not inband else 0, -at_.scale, size_ != asked_size)
             best, best_size, _ = min(clean, key=rank)
             best_score = 0
     sheet_size = best_size
@@ -1647,7 +2460,7 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
     fr = frame_rect(Sheet(W, H))
     tbr = title_rect(Sheet(W, H))
     if best is None:
-        best = _render(part, sheet_size, views, b, notes, balloon_no, SCALES[-1], names)
+        best = _render(part, sheet_size, views, b, notes, balloon_no, SCALES[-1], names, render_opts=render_opts)
         best.overlaps = _check_overlaps(best.sheet, fr, tbr)
         best.fits = _check_fits(best.sheet, fr)
     record_views = required if views_ok else [n for n in required if views[n].visible]
@@ -1658,7 +2471,8 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
         choose_lint = _layout_linter(part, b, note_anns, balloon_no, plan, geo, record_views)
         v1_score = score_findings(choose_lint(best, sheet_size))
         choose_est["choose:v1"] = float(v1_score)
-        chosen, log = _choose_layout(part, asked_size, views, b, notes, balloon_no, names, choose_lint)
+        chosen, log = _choose_layout(part, asked_size, views, b, notes, balloon_no, names, choose_lint,
+                                     units=eff_units, render_opts=render_opts)
         # each candidate's lint score in the record (-1: failed a hard constraint), so a CI
         # run shows why the winner won
         for e in log:
@@ -1686,7 +2500,8 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
     waivers: list[str] = []
     if choose_lint is not None and v2("choose") and v2("filldetail"):
         best, sheet_size, fr, tbr = _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names,
-                                                      choose_lint, part_notes, plan, sp, choose_est, waivers)
+                                                      choose_lint, part_notes, plan, sp, choose_est, waivers,
+                                                      sheet_opts=sopts)
     import json
 
     with open(os.path.join(out_dir, f"{part.part_number}_{part.revision}_layout.json"), "w", encoding="utf-8") as fh:

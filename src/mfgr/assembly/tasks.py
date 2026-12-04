@@ -22,6 +22,7 @@ VIEWER_MAX_FACES = 60000
 def convert_meshes(jobs: list[dict], progress: Progress | None = None) -> dict:
     """``jobs``: [{pn, src, dest}] -> {"meshes": {pn: dest name}, "errors": {pn: message}}.
     Each source (STL, OBJ, PLY, GLB) is read, decimated to VIEWER_MAX_FACES and written as GLB."""
+    from mfgr.assembly import bvh as bvh_mod
     from mfgr.assembly import mesh as mesh_mod
 
     ok: dict[str, str] = {}
@@ -34,7 +35,16 @@ def convert_meshes(jobs: list[dict], progress: Progress | None = None) -> dict:
         except (ValueError, OSError) as e:
             bad[j["pn"]] = str(e)
             continue
-        m = mesh_mod.decimate(m, VIEWER_MAX_FACES)
+        m = mesh_mod.orient_outward(m)
+        if len(m.f) > VIEWER_MAX_FACES:
+            was_closed = bvh_mod.is_closed_mesh(m.f)
+            m_dec = mesh_mod.decimate(m, VIEWER_MAX_FACES)
+            # Preserve watertightness when voxel decimation opens a closed manifold:
+            # open meshes disable O(log F) BVH ray-casting in collide.py and fall back
+            # to O(N*M) generalized winding. Only force-decimate extreme (>4x) meshes.
+            if (not was_closed) or bvh_mod.is_closed_mesh(m_dec.f) or len(m.f) > VIEWER_MAX_FACES * 4:
+                m = m_dec
+        m = mesh_mod.orient_outward(m)
         mesh_mod.write_glb(m, Path(j["dest"]))
         ok[j["pn"]] = Path(j["dest"]).name
     return {"meshes": ok, "errors": bad}

@@ -81,6 +81,12 @@ export interface AsmOp {
   /** line id -> the line it moves in with (one move, as one piece) */
   move_with?: Record<string, string>;
   locate?: Record<string, { method: string; features: string; by: string[]; at_mm: number[][]; text: string }>;
+  /** optional explicit owning sub-assembly override for 0-part setup ops */
+  assembly?: string | null;
+  /** fixtures added only after insertion (e.g. clamping/curing jigs) */
+  fixtures_after_insert?: string[];
+  /** unattended oven/ambient cure minutes separated from attended touch labour */
+  unattended_cure_min?: number;
   source: string;
   reasons: string[];
 }
@@ -140,6 +146,9 @@ export interface GateWaiver {
   gate: string;
   ref?: string | null;
   op?: number | null;
+  op_seq?: number | null;
+  part_ref?: string | null;
+  role?: string | null;
   reason: string;
   by: string;
   at: string;
@@ -203,15 +212,17 @@ export interface DfaReport {
   findings: DfaFinding[];
 }
 
-export interface WcHours { setup_min: number; run_min: number; labour_min: number; ops: number[]; kind: string; name: string; hours: number; labour_hours: number }
+export interface WcHours { setup_min: number; run_min: number; labour_min: number; cure_min?: number; ops: number[]; kind: string; name: string; hours: number; labour_hours: number; cure_hours?: number }
 
 export interface Rollup {
   hours: Record<string, WcHours>;
   total_hours: number;
   labour_hours: number;
-  cost: { parts: number; labour: number; consumables: number; total: number; unpriced: string[] };
+  cure_hours?: number;
+  unattended_cure_hours?: number;
+  cost: { parts: number; labour: number; consumables: number; total: number; unpriced: string[]; currency?: string | null };
   lead: { material_days: number; material_item?: string | null; build_hours: number; critical_path: string[]; total_days: number };
-  mass: { kg: number; cg_mm: number[] | null; missing: string[] };
+  mass: { kg: number; cg_mm: number[] | null; missing: string[]; unpositioned_mass_kg?: number };
   counts: { items: number; lines: number; ops: number; sub_assemblies: number };
 }
 
@@ -232,6 +243,7 @@ export interface AssemblyView {
   root: string;
   revision: string;
   project?: string | null;
+  currency?: string | null;
   ebom: Bom;
   mbom: Bom;
   changes: MbomChange[];
@@ -299,8 +311,12 @@ export interface SupportOp {
   orientation_label: string;
   /** product frame -> shop frame rotation, 3 x 3 row-major (gravity is shop -Z) */
   rotation: number[];
-  /** active fixtures: listed on the op, or carried from the op before */
+  /** active fixtures after the op: listed on the op, or carried from the op before */
   fixtures: string[];
+  /** fixtures present while parts fly in (excludes fixtures_after_insert) */
+  fixtures_during_insert?: string[];
+  /** post-insertion clamps/cauls/push-rods revealed only after parts finish seating */
+  fixtures_after_insert?: string[];
   supported_by: Record<string, string[]>;
   unsupported: Record<string, string>;
   resting: boolean;
@@ -348,7 +364,7 @@ export interface Scene {
   blobs?: Record<string, string>;
   /** per op: paths, locating, method statement, camera and clashes (ASM-09 .. 12) */
   steps?: Record<string, SceneStep>;
-  ops: { seq: number; title: string; kind: string; fixtures: string[]; works_on: string[]; partner?: string | null }[];
+  ops: { seq: number; title: string; kind: string; fixtures: string[]; fixtures_after_insert?: string[]; works_on: string[]; partner?: string | null }[];
 }
 
 export interface HistoryRow { seq: number; at: string; actor: string; action: string; field?: string | null; old?: unknown; new?: unknown; reason?: string | null }

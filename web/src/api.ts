@@ -17,7 +17,7 @@
 //   202 {id, state} until drafting finishes.
 
 import type {
-  AcceptItem, AuditRow, CharacteristicPatch, Draft, DraftSummary, JobState, Me, OperationPatch, ReleaseResult,
+  AcceptItem, AuditRow, CharacteristicPatch, CompareResult, Draft, DraftSummary, HealthInfo, JobState, Me, OperationPatch, ReleaseResult,
 } from "./types";
 import { countFlags, openQuestions, type AnswerField } from "./flags";
 import { openDecisions } from "./decide";
@@ -30,13 +30,28 @@ export interface BulkResult {
 }
 
 export interface UploadFields {
-  file: File;
+  file?: File | null;
+  cut_dxf?: File | null;
   part_number: string;
   revision: string;
   description: string;
   material: string;
   quantity: string;
   finish?: string;
+  make_buy?: "make" | "buy" | "consumable";
+  process_family?: string;
+  project?: string;
+  supplier?: string;
+  mpn?: string;
+  mass_kg?: string;
+  shell_thickness_mm?: string;
+  spec?: string;
+  facility?: string;
+  unit_cost?: string;
+  currency?: string;
+  ply_schedule?: string;
+  cure_cycle?: string;
+  serialized?: boolean;
   /** print requirements, the meta.json "tolerances" row shape */
   requirements?: PrintRequirement[];
   /** print notes, one per entry; datums as "Datum A = ..." */
@@ -67,8 +82,9 @@ export interface ListQuery {
   status?: ListStatus;
   project?: string;
   q?: string;
-  make_buy?: "make" | "buy";
+  make_buy?: "make" | "buy" | "consumable";
   family?: string;
+  drawing_failed?: boolean;
   signal?: AbortSignal;
 }
 
@@ -139,7 +155,7 @@ export interface Api {
   /** a URL that opens the attached shop drawing */
   attachedDrawingUrl(id: string): string | null;
   /** withoutDrawing: the approver chose "release without drawing" (the sheet has not passed the checker gate) */
-  approve(id: string, accept: AcceptItem[], reason?: string, withoutDrawing?: boolean): Promise<Draft>;
+  approve(id: string, accept: AcceptItem[], reason?: string, withoutDrawing?: boolean, waiverReason?: string): Promise<Draft>;
   /** confirm many lines as drafted with one reason, recorded on each line (POST /decisions/confirm) */
   bulkConfirm(items: { draft_id: string; ref: string }[], reason: string): Promise<BulkResult>;
   /** the shop's review rules ("always accept this kind") */
@@ -148,6 +164,16 @@ export interface Api {
   deleteReviewRule(id: string): Promise<void>;
   /** Who the API sees, their roles and the auth mode. */
   me(): Promise<Me>;
+  /** Server health, auth mode and configured ERP label. */
+  health(): Promise<HealthInfo>;
+  /** Revision / project comparison (GET /api/compare). */
+  compare(params: { base_project?: string; target_project?: string; base_rev?: string; target_rev?: string }): Promise<CompareResult>;
+  /** URL for a read-only part export (traveler, quote, fai, qif, print). */
+  exportUrl(id: string, kind: "traveler" | "quote" | "fai" | "qif" | "print"): string | null;
+  /** URL for downloading uploaded source artifacts (step, cut_dxf, dxf, svg, drawing_pdf, etc.). */
+  sourceFileUrl(id: string, kind: string): string | null;
+  /** URL for project-level TDP package ZIP (/api/projects/{project}/package.zip). */
+  projectPackageUrl(project: string): string | null;
   release(id: string): Promise<{ job_id: string }>;
   getJob(jobId: string): Promise<JobState>;
   getAudit(id: string): Promise<AuditRow[]>;
@@ -224,6 +250,9 @@ function lastEditTime(d: Draft): string | null {
 export function summarize(x: Record<string, unknown>): DraftSummary {
   if (isDraft(x)) {
     const f = countFlags(x);
+    const crit = x.drawing_gate?.checker?.critical ?? x.drawing_checker?.critical ?? 0;
+    const maj = x.drawing_gate?.checker?.major ?? x.drawing_checker?.major ?? 0;
+    const checksFail = x.drawing_gate?.checks_failed.length ?? 0;
     return {
       id: x.id,
       part_number: x.part.part_number,
@@ -233,7 +262,9 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
       flags: f.ops + f.chars + f.drawing,
       decisions: openDecisions(x).count,
       questions: openQuestions(x).length,
-      drawing_checks_failed: x.drawing_gate?.checks_failed.length ?? null,
+      drawing_checks_failed: checksFail + crit + maj,
+      drawing_checks_critical: crit,
+      drawing_checks_major: maj,
       updated_at: ((x as unknown as Record<string, unknown>).updated_at as string | undefined) ?? lastEditTime(x),
       pending: null,
       material: x.part.material ?? null,
@@ -253,6 +284,12 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
   }
   const part = (x.part ?? {}) as Record<string, unknown>;
   const num = (v: unknown) => (v == null ? null : Number(v));
+  const crit = num(x.drawing_checks_critical);
+  const maj = num(x.drawing_checks_major);
+  const baseFail = num(x.drawing_checks_failed);
+  const totalFail = baseFail != null || crit != null || maj != null
+    ? Math.max(baseFail ?? 0, (crit ?? 0) + (maj ?? 0))
+    : null;
   return {
     id: String(x.id ?? x.draft_id),
     part_number: String(x.part_number ?? part.part_number ?? ""),
@@ -263,7 +300,9 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
     flags: num(x.flag_count ?? (Array.isArray(x.flags) ? x.flags.length : x.flags)),
     decisions: num(x.decision_count ?? (x.decisions as { count?: number } | undefined)?.count),
     questions: num(x.question_count ?? x.questions),
-    drawing_checks_failed: num(x.drawing_checks_failed),
+    drawing_checks_failed: totalFail,
+    drawing_checks_critical: crit,
+    drawing_checks_major: maj,
     updated_at: (x.updated_at ?? x.updated ?? x.created_at ?? null) as string | null,
     pending: null,
     project: (x.project ?? part.project ?? null) as string | null,
@@ -346,6 +385,7 @@ function listParams(q: ListQuery): string {
   if (q.q?.trim()) p.set("q", q.q.trim());
   if (q.make_buy) p.set("make_buy", q.make_buy);
   if (q.family) p.set("family", q.family);
+  if (q.drawing_failed) p.set("drawing_failed", "1");
   return p.toString();
 }
 
@@ -393,13 +433,28 @@ const http: Api = {
   },
   async uploadPart(f) {
     const fd = new FormData();
-    fd.append("file", f.file, f.file.name);
+    if (f.file) fd.append("file", f.file, f.file.name);
+    if (f.cut_dxf) fd.append("cut_dxf", f.cut_dxf, f.cut_dxf.name);
     fd.append("part_number", f.part_number);
     fd.append("revision", f.revision);
     fd.append("description", f.description);
     if (f.material) fd.append("material", f.material);
     if (f.quantity) fd.append("quantity", f.quantity);
     if (f.finish) fd.append("finish", f.finish);
+    if (f.make_buy) fd.append("make_buy", f.make_buy);
+    if (f.process_family) fd.append("process_family", f.process_family);
+    if (f.project) fd.append("project", f.project);
+    if (f.supplier) fd.append("supplier", f.supplier);
+    if (f.mpn) fd.append("mpn", f.mpn);
+    if (f.mass_kg) fd.append("mass_kg", f.mass_kg);
+    if (f.shell_thickness_mm) fd.append("shell_thickness_mm", f.shell_thickness_mm);
+    if (f.spec) fd.append("spec", f.spec);
+    if (f.facility) fd.append("facility", f.facility);
+    if (f.unit_cost) fd.append("unit_cost", f.unit_cost);
+    if (f.currency) fd.append("currency", f.currency);
+    if (f.ply_schedule) fd.append("ply_schedule", f.ply_schedule);
+    if (f.cure_cycle) fd.append("cure_cycle", f.cure_cycle);
+    if (f.serialized) fd.append("serialized", "true");
     if (f.requirements?.length) fd.append("requirements", JSON.stringify(f.requirements));
     if (f.notes?.length) fd.append("notes", JSON.stringify(f.notes));
     fd.append("user", currentUser);
@@ -460,10 +515,14 @@ const http: Api = {
   async deleteReviewRule(id) {
     await req(`/shop/review-rules/${enc(id)}`, json("DELETE", {}));
   },
-  async approve(id, accept, reason, withoutDrawing) {
+  async approve(id, accept, reason, withoutDrawing, waiverReason) {
     guardApproverName();
     const b = await req(`/drafts/${enc(id)}/approve`, json("POST", {
-      accept, ...(reason ? { reason } : {}), ...(withoutDrawing ? { without_drawing: true } : {}) }));
+      accept,
+      ...(reason ? { reason } : {}),
+      ...(withoutDrawing ? { without_drawing: true } : {}),
+      ...(waiverReason ? { waiver_reason: waiverReason } : {}),
+    }));
     return isDraft(b) ? absAssets(b) : this.getDraft(id);
   },
   async release(id) {
@@ -473,6 +532,39 @@ const http: Api = {
   async me() {
     const b = (await req("/me")) as Partial<Me>;
     return { user: b.user ?? null, roles: (b.roles ?? []) as Me["roles"], mode: b.mode ?? "local", label: b.label ?? null };
+  },
+  async health() {
+    const b = (await req("/health")) as Record<string, unknown>;
+    const carbon = (b.carbon ?? null) as HealthInfo["carbon"];
+    const rawLabel = (typeof b.erp_label === "string" && b.erp_label.trim())
+      ? b.erp_label.trim()
+      : (typeof carbon?.label === "string" && carbon.label.trim())
+        ? carbon.label.trim()
+        : "ERP";
+    return {
+      ok: b.ok !== false,
+      auth_mode: String(b.auth_mode ?? b.auth ?? "local"),
+      erp_label: rawLabel,
+      independent_approval: !!b.independent_approval,
+      carbon,
+    };
+  },
+  async compare(params) {
+    const p = new URLSearchParams();
+    if (params.base_project) p.set("base_project", params.base_project);
+    if (params.target_project) p.set("target_project", params.target_project);
+    if (params.base_rev) p.set("base_rev", params.base_rev);
+    if (params.target_rev) p.set("target_rev", params.target_rev);
+    return (await req(`/compare?${p.toString()}`)) as CompareResult;
+  },
+  exportUrl(id, kind) {
+    return `${BASE}/drafts/${enc(id)}/exports/${enc(kind)}`;
+  },
+  sourceFileUrl(id, kind) {
+    return `${BASE}/drafts/${enc(id)}/files/${enc(kind)}`;
+  },
+  projectPackageUrl(project) {
+    return project.trim() ? `${BASE}/projects/${enc(project.trim())}/package.zip` : null;
   },
   async getJob(jobId) {
     return normalizeJob(jobId, (await req(`/jobs/${enc(jobId)}`)) as Record<string, unknown>);

@@ -177,14 +177,18 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -
             out.append(f"I8: {c.id} locates {', '.join(hit)} with +/- limits, which "
                        f"{positioned[hit[0]]} already positions: located twice")
 
-    # I9: one row per (surface, quantity): no two size rows on the same features and value,
-    # and no part-level diameter that is a turned diameter's own row
+    # I9: one row per (surface, quantity): no two size rows on the same features, axis/ref and value,
+    # and no part-level diameter that is a turned diameter's own row. Distinct axes (e.g. square or
+    # symmetric stepped blocks with Overall X == Overall Y) are distinct surfaces and allowed.
     seen: dict = {}
     for c in rows.values():
         m = getattr(c, "measure", None)
         if m is None or m.quantity != "size" or not m.what:
             continue
-        key = (frozenset(_fids(c)), m.what, round(c.nominal, 3))
+        raw_dir = getattr(m, "direction", None)
+        dir_key = (tuple(round(float(x), 3) for x in raw_dir) if isinstance(raw_dir, (tuple, list)) else raw_dir)
+        key = (frozenset(_fids(c)), m.what, dir_key, getattr(m, "from_ref", None),
+               getattr(m, "from_face", None), round(c.nominal, 3))
         if key in seen:
             out.append(f"I9: {seen[key]} and {c.id} are two rows on one surface ({m.what} {c.nominal:g})")
         seen.setdefault(key, c.id)

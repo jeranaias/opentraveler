@@ -19,7 +19,7 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "overlap",
-    "description": "Interfering bracket and Enclosure housing overlap by 14.74 mm after op 50",
+    "description": "Interfering bracket and Enclosure housing overlap by 13.77 mm after op 50",
     "finding_id": "DFA-001",
     "gate": "ASM-09",
     "id": "CR-DFA-001",
@@ -33,8 +33,8 @@
     "line_id": "L005",
     "location_mm": [
      -92.0,
-     0.9,
-     40.3
+     -4.7,
+     38.8
     ],
     "operation_seq": 50,
     "part_number": "SYN-OVR",
@@ -44,7 +44,7 @@
     "status": "open",
     "suggested_fixes": [
      {
-      "action": "Trim or add a 15.24 mm clearance cutout between Interfering bracket and Enclosure housing.",
+      "action": "Trim or add a 14.27 mm clearance cutout between Interfering bracket and Enclosure housing.",
       "cost_impact": "low",
       "cost_note": "CAD geometry fix required before cutting parts.",
       "kind": "clearance_cutout",
@@ -58,7 +58,7 @@
       "label": "Add interlocking notch"
      }
     ],
-    "title": "[Overlaps] Interfering bracket overlaps Enclosure housing by 14.74 mm"
+    "title": "[Overlaps] Interfering bracket overlaps Enclosure housing by 13.77 mm"
    },
    {
     "affected_parts": [
@@ -72,7 +72,7 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "blocked_path",
-    "description": "Captive screw M4 can't be lowered in at op 30: it hits Top lid at 38 % of the move (3.95 mm overlap); insert it before Top lid (op 20), or bring it in another way (another direction or waypoints)",
+    "description": "Captive screw M4 can't be lowered in at op 30: it hits Top lid at 37 % of the move (3.98 mm overlap); insert it before Top lid (op 20), or bring it in another way (another direction or waypoints)",
     "finding_id": "DFA-002",
     "gate": "ASM-10",
     "id": "CR-DFA-002",
@@ -85,8 +85,8 @@
     ],
     "line_id": "L003",
     "location_mm": [
-     -2.7,
-     -1.2,
+     0.1,
+     3.0,
      84.0
     ],
     "operation_seq": 30,
@@ -123,7 +123,7 @@
    {
     "affected_parts": [
      "SYN-SCR",
-     "SYN-LID"
+     "SYN-BASE"
     ],
     "assembly": {
      "id": "asm_dfa_all",
@@ -132,7 +132,7 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "no_access",
-    "description": "Op 30: no clear fastener access to Captive screw M4 (22 mm tool / 70x50 mm hand blocked by Top lid, Assembly bench)",
+    "description": "Op 30: no clear fastener access to Captive screw M4 (22 mm tool / 70x50 mm hand blocked by Enclosure housing, Top lid)",
     "finding_id": "DFA-003",
     "gate": "ACCESS",
     "id": "CR-DFA-003",
@@ -157,14 +157,14 @@
     "status": "open",
     "suggested_fixes": [
      {
-      "action": "Complete the fastener step on Captive screw M4 before installing Top lid, Assembly bench.",
+      "action": "Complete the fastener step on Captive screw M4 before installing Enclosure housing, Top lid.",
       "cost_impact": "none",
       "cost_note": "No part-design cost; sequence change only.",
       "kind": "resequence",
       "label": "Re-sequence before closing"
      },
      {
-      "action": "Add a driver/tool clearance hole or scallop in Top lid, Assembly bench aligned with Captive screw M4.",
+      "action": "Add a driver/tool clearance hole or scallop in Enclosure housing, Top lid aligned with Captive screw M4.",
       "cost_impact": "low",
       "cost_note": "Low CAD cutout change on the obstructing panel.",
       "kind": "tool_access_cutout",
@@ -178,7 +178,7 @@
       "label": "Relocate fastener / captive hardware"
      }
     ],
-    "title": "[No tool / hand access] No fastener access to Captive screw M4 (blocked by Top lid, Assembly bench)"
+    "title": "[No tool / hand access] No fastener access to Captive screw M4 (blocked by Enclosure housing, Top lid)"
    },
    {
     "affected_parts": [
@@ -192,7 +192,7 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "blocked_path",
-    "description": "Longitudinal stringer can't be lowered in at op 40: it hits Closed window rib at 71 % of the move (5 mm overlap); insert it before Closed window rib (op 10), or bring it in another way (another direction or waypoints)",
+    "description": "Longitudinal stringer can't be lowered in at op 40: it hits Closed window rib at 71 % of the move (3.98 mm overlap); insert it before Closed window rib (op 10), or bring it in another way (another direction or waypoints)",
     "finding_id": "DFA-004",
     "gate": "ASM-10",
     "id": "CR-DFA-004",
@@ -205,9 +205,9 @@
     ],
     "line_id": "L007",
     "location_mm": [
-     441.6,
-     -4.3,
-     90.0
+     440.0,
+     8.6,
+     85.2
     ],
     "operation_seq": 40,
     "part_number": "SYN-STR",
@@ -252,7 +252,7 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "blocked_path",
-    "description": "Interfering bracket can't be lowered in at op 50: it hits Enclosure housing at 0 % of the move (5 mm overlap); the sequence gives no approach, so it was lowered straight down: give its approach (another direction or waypoints) or insert it before Enclosure housing (op 10)",
+    "description": "Interfering bracket can't be lowered in at op 50: it hits Enclosure housing at 0 % of the move (3.99 mm overlap); the sequence gives no approach, so it was lowered straight down: give its approach (another direction or waypoints) or insert it before Enclosure housing (op 10)",
     "finding_id": "DFA-005",
     "gate": "ASM-10",
     "id": "CR-DFA-005",
@@ -265,9 +265,9 @@
     ],
     "line_id": "L005",
     "location_mm": [
-     -95.1,
-     13.2,
-     80.0
+     -96.0,
+     14.1,
+     75.0
     ],
     "operation_seq": 50,
     "part_number": "SYN-OVR",
@@ -589,14 +589,14 @@
   "findings": [
    {
     "category": "overlap",
-    "detail": "Interfering bracket and Enclosure housing overlap by 14.74 mm after op 50",
+    "detail": "Interfering bracket and Enclosure housing overlap by 13.77 mm after op 50",
     "gate": "ASM-09",
     "id": "DFA-001",
     "line": "L005",
     "location_mm": [
      -92.0,
-     0.9,
-     40.3
+     -4.7,
+     38.8
     ],
     "op": 50,
     "other_part": "SYN-BASE",
@@ -605,7 +605,7 @@
     "severity": "critical",
     "suggested_fixes": [
      {
-      "action": "Trim or add a 15.24 mm clearance cutout between Interfering bracket and Enclosure housing.",
+      "action": "Trim or add a 14.27 mm clearance cutout between Interfering bracket and Enclosure housing.",
       "cost_impact": "low",
       "cost_note": "CAD geometry fix required before cutting parts.",
       "kind": "clearance_cutout",
@@ -619,17 +619,17 @@
       "label": "Add interlocking notch"
      }
     ],
-    "title": "Interfering bracket overlaps Enclosure housing by 14.74 mm"
+    "title": "Interfering bracket overlaps Enclosure housing by 13.77 mm"
    },
    {
     "category": "blocked_path",
-    "detail": "Captive screw M4 can't be lowered in at op 30: it hits Top lid at 38 % of the move (3.95 mm overlap); insert it before Top lid (op 20), or bring it in another way (another direction or waypoints)",
+    "detail": "Captive screw M4 can't be lowered in at op 30: it hits Top lid at 37 % of the move (3.98 mm overlap); insert it before Top lid (op 20), or bring it in another way (another direction or waypoints)",
     "gate": "ASM-10",
     "id": "DFA-002",
     "line": "L003",
     "location_mm": [
-     -2.7,
-     -1.2,
+     0.1,
+     3.0,
      84.0
     ],
     "op": 30,
@@ -664,7 +664,7 @@
    },
    {
     "category": "no_access",
-    "detail": "Op 30: no clear fastener access to Captive screw M4 (22 mm tool / 70x50 mm hand blocked by Top lid, Assembly bench)",
+    "detail": "Op 30: no clear fastener access to Captive screw M4 (22 mm tool / 70x50 mm hand blocked by Enclosure housing, Top lid)",
     "gate": "ACCESS",
     "id": "DFA-003",
     "line": "L003",
@@ -674,20 +674,20 @@
      15.0
     ],
     "op": 30,
-    "other_part": "SYN-LID",
+    "other_part": "SYN-BASE",
     "part_description": "Captive screw M4",
     "part_number": "SYN-SCR",
     "severity": "major",
     "suggested_fixes": [
      {
-      "action": "Complete the fastener step on Captive screw M4 before installing Top lid, Assembly bench.",
+      "action": "Complete the fastener step on Captive screw M4 before installing Enclosure housing, Top lid.",
       "cost_impact": "none",
       "cost_note": "No part-design cost; sequence change only.",
       "kind": "resequence",
       "label": "Re-sequence before closing"
      },
      {
-      "action": "Add a driver/tool clearance hole or scallop in Top lid, Assembly bench aligned with Captive screw M4.",
+      "action": "Add a driver/tool clearance hole or scallop in Enclosure housing, Top lid aligned with Captive screw M4.",
       "cost_impact": "low",
       "cost_note": "Low CAD cutout change on the obstructing panel.",
       "kind": "tool_access_cutout",
@@ -701,18 +701,18 @@
       "label": "Relocate fastener / captive hardware"
      }
     ],
-    "title": "No fastener access to Captive screw M4 (blocked by Top lid, Assembly bench)"
+    "title": "No fastener access to Captive screw M4 (blocked by Enclosure housing, Top lid)"
    },
    {
     "category": "blocked_path",
-    "detail": "Longitudinal stringer can't be lowered in at op 40: it hits Closed window rib at 71 % of the move (5 mm overlap); insert it before Closed window rib (op 10), or bring it in another way (another direction or waypoints)",
+    "detail": "Longitudinal stringer can't be lowered in at op 40: it hits Closed window rib at 71 % of the move (3.98 mm overlap); insert it before Closed window rib (op 10), or bring it in another way (another direction or waypoints)",
     "gate": "ASM-10",
     "id": "DFA-004",
     "line": "L007",
     "location_mm": [
-     441.6,
-     -4.3,
-     90.0
+     440.0,
+     8.6,
+     85.2
     ],
     "op": 40,
     "other_part": "SYN-RIBC",
@@ -746,14 +746,14 @@
    },
    {
     "category": "blocked_path",
-    "detail": "Interfering bracket can't be lowered in at op 50: it hits Enclosure housing at 0 % of the move (5 mm overlap); the sequence gives no approach, so it was lowered straight down: give its approach (another direction or waypoints) or insert it before Enclosure housing (op 10)",
+    "detail": "Interfering bracket can't be lowered in at op 50: it hits Enclosure housing at 0 % of the move (3.99 mm overlap); the sequence gives no approach, so it was lowered straight down: give its approach (another direction or waypoints) or insert it before Enclosure housing (op 10)",
     "gate": "ASM-10",
     "id": "DFA-005",
     "line": "L005",
     "location_mm": [
-     -95.1,
-     13.2,
-     80.0
+     -96.0,
+     14.1,
+     75.0
     ],
     "op": 50,
     "other_part": "SYN-BASE",

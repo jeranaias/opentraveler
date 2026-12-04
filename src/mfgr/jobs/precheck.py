@@ -45,8 +45,18 @@ class Precheck:
 
 
 def precheck(step_path: str, max_scan_bytes: int = 512 * 1024 * 1024) -> Precheck:
-    counts = dict.fromkeys(_COUNT, 0)
+    if not step_path or not os.path.isfile(step_path):
+        return Precheck(size_bytes=0, faces=0, planes=0, edges_per_face=0.0, solids=0, surface_shells=0,
+                        tessellated=0, kind="none", heavy=False)
     size = os.path.getsize(step_path)
+    ext = os.path.splitext(step_path)[1].lower()
+    if ext in (".dxf", ".svg"):
+        return Precheck(size_bytes=size, faces=0, planes=0, edges_per_face=0.0, solids=0, surface_shells=0,
+                        tessellated=0, kind="profile", heavy=False)
+    if ext in (".stl", ".obj", ".glb", ".3mf"):
+        return Precheck(size_bytes=size, faces=0, planes=0, edges_per_face=0.0, solids=1, surface_shells=0,
+                        tessellated=1, kind="mesh", heavy=size > 10 * 1024 * 1024)
+    counts = dict.fromkeys(_COUNT, 0)
     read = 0
     with open(step_path, "rb") as fh:
         for line in fh:

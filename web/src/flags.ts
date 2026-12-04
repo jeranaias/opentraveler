@@ -67,14 +67,31 @@ export function countFlags(d: Draft) {
   return { ops, chars, drawing, questions, confirmations, total: ops + chars + drawing + confirmations };
 }
 
-export type AnswerField = "material" | "quantity" | "finish" | "description" | "revision";
+export type PrintSpecField = "orientation" | "load_direction" | "design_load_n" | "infill_pct";
+export type AnswerField = "material" | "quantity" | "finish" | "description" | "revision" | PrintSpecField;
+export const PRINT_SPEC_FIELDS: PrintSpecField[] = ["orientation", "load_direction", "design_load_n", "infill_pct"];
+export const PRINT_ORIENTATIONS = ["+z", "-z", "+x", "-x", "+y", "-y"] as const;
+export const LOAD_DIRECTIONS = ["x", "y", "z", "+x", "-x", "+y", "-y", "+z", "-z"] as const;
+
 export const ANSWER_FIELDS: { value: AnswerField; label: string }[] = [
   { value: "material", label: "Material" },
   { value: "quantity", label: "Lot size" },
   { value: "finish", label: "Finish" },
   { value: "description", label: "Description" },
   { value: "revision", label: "Revision" },
+  { value: "orientation", label: "Build orientation" },
+  { value: "load_direction", label: "Load direction" },
+  { value: "design_load_n", label: "Design load (N)" },
+  { value: "infill_pct", label: "Infill (%)" },
 ];
+
+export function isPrintSpecField(f: string | undefined | null): f is PrintSpecField {
+  return f === "orientation" || f === "load_direction" || f === "design_load_n" || f === "infill_pct";
+}
+
+export function isPrintSpecQuestion(q: string): boolean {
+  return isPrintSpecField(questionField(q));
+}
 
 /** A question only a shop change answers (a work center to add): it gets the Shop link, not a text box. */
 export function isShopQuestion(q: string): boolean {
@@ -88,6 +105,10 @@ export function answerPlaceholder(q: string, field: AnswerField, family?: string
   if (field === "finish") return /routes no|not specified/.test(s) ? "Finish, or 'none'" : "Finish as routed, e.g. clear anodize";
   if (field === "revision") return "Revision letter";
   if (field === "description") return "Part description";
+  if (field === "orientation") return "Axis pointing up on plate (+z, -z, +x, -x, +y, -y)";
+  if (field === "load_direction") return "Primary load axis (X, Y, Z)";
+  if (field === "design_load_n") return "Design load in newtons, e.g. 250";
+  if (field === "infill_pct") return "Infill percentage (0–100)";
   if (family && family !== "machined") return "Material as the shop names it (sheet, laminate or print material)";
   const m = s.match(/choose (?:the material|one of) \(?([^).]+)/);
   if (m) { const first = m[1].split(",")[0].trim(); if (first) return `Material, e.g. ${first.toUpperCase()}`; }
@@ -97,6 +118,10 @@ export function answerPlaceholder(q: string, field: AnswerField, family?: string
 /** Best guess of which part field answers a routing question. */
 export function questionField(q: string): AnswerField {
   const s = q.toLowerCase();
+  if (/build orientation|up on the plate|z-tension|re-orient/.test(s)) return "orientation";
+  if (/load direction|main load direction/.test(s)) return "load_direction";
+  if (/design load|proof load|load \(n\)/.test(s)) return "design_load_n";
+  if (/\binfill\b/.test(s)) return "infill_pct";
   if (/lot size|quantity|qty|batch/.test(s)) return "quantity";
   if (/finish|anodi|plating|coat|paint/.test(s)) return "finish";
   if (/revision|\brev\b/.test(s)) return "revision";
@@ -168,7 +193,9 @@ export function rememberReason(r: string) {
 }
 export function recentReason(): string { return lastReason; }
 export const MIN_REASON = 3;
+export const MIN_WAIVER_REASON = 20;
 export const reasonOk = (r: string | null | undefined) => (r ?? "").trim().length >= MIN_REASON;
+export const waiverReasonOk = (r: string | null | undefined) => (r ?? "").trim().length >= MIN_WAIVER_REASON;
 
 /** Face ids to highlight for a selected line. */
 export function facesFor(d: Draft, l: LineRef | null): number[] {

@@ -142,6 +142,7 @@ class SheetModel:
     scale: float | None = None
     scale_text: str | None = None
     views: list[View] = field(default_factory=list)
+    title_segs: list[Seg] = field(default_factory=list)  # internal cell divider segments inside sm.title
 
     def geometry_segs(self) -> list[Seg]:
         return [s for s in self.segs if s.cls in GEOMETRY]
@@ -163,10 +164,12 @@ def rect_contains(r: Rect, x: float, y: float, pad: float = 0.0) -> bool:
 
 def seg_hits_rect(x1, y1, x2, y2, r: Rect) -> bool:
     """True if the segment passes through the open interior of r (Liang-Barsky)."""
+    if (x1 <= r[0] and x2 <= r[0]) or (x1 >= r[2] and x2 >= r[2]) or (y1 <= r[1] and y2 <= r[1]) or (y1 >= r[3] and y2 >= r[3]):
+        return False
     dx, dy = x2 - x1, y2 - y1
     t0, t1 = 0.0, 1.0
     for p, q in ((-dx, x1 - r[0]), (dx, r[2] - x1), (-dy, y1 - r[1]), (dy, r[3] - y1)):
-        if abs(p) < 1e-12:
+        if -1e-12 < p < 1e-12:
             if q <= 0:
                 return False
         else:
@@ -174,11 +177,13 @@ def seg_hits_rect(x1, y1, x2, y2, r: Rect) -> bool:
             if p < 0:
                 if t > t1:
                     return False
-                t0 = max(t0, t)
+                if t > t0:
+                    t0 = t
             else:
                 if t < t0:
                     return False
-                t1 = min(t1, t)
+                if t < t1:
+                    t1 = t
     return t1 - t0 > 1e-6
 
 
@@ -552,6 +557,8 @@ class _Reader:
             return
         if tag in ("defs", "clipPath", "mask", "symbol", "title", "desc", "metadata", "style"):
             return
+        if "watermark" in (el.get("class") or "").split():
+            return
         sw = attrs.get("stroke-width")
         width = _mm(sw, 1.0) if sw is not None else 1.0
         scale = math.sqrt(abs(m[0] * m[3] - m[1] * m[2])) or 1.0
@@ -616,7 +623,7 @@ class _Reader:
         if is_filled and len(pts_list) == 1:
             p = pts_list[0]
             uniq = p[:-1] if len(p) > 1 and p[0] == p[-1] else p
-            if len(uniq) == 3:
+            if len(uniq) == 3 and _is_dark_fill(fill):
                 self.arrows.append(_arrow(uniq))
                 return
         if stroke in (None, "none"):
@@ -661,6 +668,21 @@ class _Reader:
         label = bal["label"] or "".join(t["s"] for t in bal["texts"]).strip()
         ids = [i for i in re.split(r"[\s,;]+", bal["ids"]) if i]
         self.balloons.append(Balloon(label, _expand_numbers(label), ids, cx, cy, r, box, True, bal["idx"]))
+
+
+def _is_dark_fill(fill: str | None) -> bool:
+    """True for ink-dark fills (arrowheads, datum triangles), False for light-shaded 3D mesh faces."""
+    if not fill:
+        return False
+    f = fill.strip().lower()
+    if f in ("black", "#000", "#000000", "#111", "#111111", "#222", "#222222"):
+        return True
+    m = re.fullmatch(r"#([0-9a-f]{6})", f)
+    if m:
+        hx = m.group(1)
+        r, g, b = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+        return (r + g + b) / 3.0 < 120.0
+    return True
 
 
 def _arrow(p: list[tuple[float, float]]) -> Arrow:
@@ -788,7 +810,7 @@ def _find_title(sm: SheetModel) -> Rect | None:
     midy = (fr[1] + fr[3]) / 2
     cands = [s for s in sm.segs if s.cls in ("medium", "border", "thin", "visible") and abs(s.y1 - s.y2) < 0.05
              and abs(max(s.x1, s.x2) - fr[2]) < 0.8 and s.y1 > midy and s.length < 0.9 * (fr[2] - fr[0])]
-    labels = [t for t in sm.texts if _TB_WORDS.match(t.s.upper())]
+    labels = [t for t in sm.texts if t.box[1] > midy and _TB_WORDS.match(t.s.upper())]
     if cands:
         x0 = min(min(s.x1, s.x2) for s in cands)
         y0 = min(s.y1 for s in cands)
@@ -828,8 +850,10 @@ def _find_scale(sm: SheetModel) -> tuple[float | None, str | None]:
 
 
 def _cluster(boxes: list[Rect], gap: float) -> list[list[int]]:
-    """Union-find of boxes whose gap is <= `gap`, bucketed on a grid."""
+    """Union-find of boxes whose gap is <= `gap`, bucketed on a grid with sweep-line pruning."""
     n = len(boxes)
+    if n == 0:
+        return []
     parent = list(range(n))
 
     def find(i):
@@ -838,23 +862,43 @@ def _cluster(boxes: list[Rect], gap: float) -> list[list[int]]:
             i = parent[i]
         return i
 
-    cell = 10.0
+    half = gap / 2.0
+    ib = [(b[0] - half, b[1] - half, b[2] + half, b[3] + half) for b in boxes]
+    cell = max(gap * 2.0, 4.0)
     grid: dict[tuple[int, int], list[int]] = {}
-    for i, b in enumerate(boxes):
-        bb = inflate(b, gap / 2)
-        for gx in range(int(bb[0] // cell), int(bb[2] // cell) + 1):
-            for gy in range(int(bb[1] // cell), int(bb[3] // cell) + 1):
-                grid.setdefault((gx, gy), []).append(i)
+    for i, bb in enumerate(ib):
+        gx0, gx1 = int(bb[0] // cell), int(bb[2] // cell)
+        gy0, gy1 = int(bb[1] // cell), int(bb[3] // cell)
+        for gx in range(gx0, gx1 + 1):
+            for gy in range(gy0, gy1 + 1):
+                key = (gx, gy)
+                bucket = grid.get(key)
+                if bucket is None:
+                    grid[key] = [i]
+                else:
+                    bucket.append(i)
     for members in grid.values():
-        for a_i in range(len(members)):
+        m = len(members)
+        if m < 2:
+            continue
+        if m > 12:
+            members.sort(key=lambda idx: ib[idx][0])
+        for a_i in range(m):
             i = members[a_i]
-            bi = inflate(boxes[i], gap / 2)
-            for j in members[a_i + 1:]:
-                if find(i) == find(j):
+            bi = ib[i]
+            bi0, bi1, bi2, bi3 = bi
+            ri = find(i)
+            for b_i in range(a_i + 1, m):
+                j = members[b_i]
+                bj = ib[j]
+                if m > 12 and bj[0] > bi2:
+                    break
+                rj = find(j)
+                if ri == rj:
                     continue
-                bj = inflate(boxes[j], gap / 2)
-                if bi[0] <= bj[2] and bj[0] <= bi[2] and bi[1] <= bj[3] and bj[1] <= bi[3]:
-                    parent[find(i)] = find(j)
+                if bi0 <= bj[2] and bj[0] <= bi2 and bi1 <= bj[3] and bj[1] <= bi3:
+                    parent[ri] = rj
+                    ri = rj
     groups: dict[int, list[int]] = {}
     for i in range(n):
         groups.setdefault(find(i), []).append(i)
@@ -876,10 +920,25 @@ def _pictorial_by_label(sm: SheetModel, views: list) -> None:
         if not above:
             return  # a label with nothing over it: leave the heuristic alone
         pic = min(above, key=lambda v: t.box[1] - v.box[3])
+        # Multi-body pictorials (e.g. disconnected kits) split into multiple small oblique clusters
+        # sharing the same horizontal column directly above the ISOMETRIC label.
+        span_x0 = min(t.box[0] - 40.0, pic.box[0] - 20.0)
+        span_x1 = max(t.box[2] + 40.0, pic.box[2] + 20.0)
+        span_y0 = min(pic.box[1], t.box[1] - 110.0)
+        pic_group = {
+            id(v) for v in views
+            if v is pic or (
+                v.pictorial
+                and v.box[3] <= t.box[1] + 1.0
+                and v.box[1] >= span_y0
+                and v.box[0] >= span_x0
+                and v.box[2] <= span_x1
+            )
+        }
         for v in views:
-            # the labelled view is the pictorial; any other 'pictorial' by strokes alone is a
-            # principal view drawn with splines and slots
-            v.pictorial = v is pic
+            # the labelled view (plus sibling oblique clusters in the same pictorial zone) is pictorial;
+            # any other 'pictorial' by strokes alone is a principal view drawn with splines and slots
+            v.pictorial = id(v) in pic_group
 
 
 def _find_views(sm: SheetModel) -> list[View]:
@@ -928,12 +987,66 @@ def _find_views(sm: SheetModel) -> list[View]:
                     break
             if merged:
                 break
+        if not merged:
+            # merge broken-view halves that share identical vertical extents and are bridged by a
+            # horizontal centreline across a compact conventional break gap (<= 10 mm)
+            cl_h = [s for s in sm.segs if s.cls == "center" and abs(s.y1 - s.y2) < 0.2]
+            for i, a in enumerate(views):
+                for b in views[i + 1:]:
+                    if a.pictorial or b.pictorial:
+                        continue
+                    left, right = (a, b) if a.box[0] < b.box[0] else (b, a)
+                    gap = right.box[0] - left.box[2]
+                    if 0.0 < gap <= 10.0 and abs(left.box[1] - right.box[1]) < 0.6 and abs(left.box[3] - right.box[3]) < 0.6:
+                        if any(min(s.x1, s.x2) <= left.box[2] + 0.5 and max(s.x1, s.x2) >= right.box[0] - 0.5
+                               and left.box[1] <= s.y1 <= left.box[3] for s in cl_h):
+                            left.box = (left.box[0], min(left.box[1], right.box[1]),
+                                        right.box[2], max(left.box[3], right.box[3]))
+                            left.segs += right.segs
+                            left.circles += right.circles
+                            views.remove(right)
+                            merged = True
+                            break
+                if merged:
+                    break
     views.sort(key=lambda v: (v.box[1], v.box[0]))
     return views
 
 
+_ZONE_LABEL = re.compile(r"^(?:[1-9]|1[0-2]|[A-F])$")
+
+
+def _find_revblock(sm: SheetModel) -> Rect | None:
+    """Detect an ASME Y14.35 Revision Block anchored top-right inside the frame."""
+    fr = sm.frame
+    hdr = next((t for t in sm.texts if t.s.strip().upper() == "REVISIONS"
+                and t.box[0] > (fr[0] + fr[2]) * 0.5 and t.box[1] < fr[1] + 20.0), None)
+    if hdr is None:
+        return None
+    midy = (fr[1] + fr[3]) / 2.0
+    cands = [s for s in sm.segs if s.cls in ("medium", "border", "thin") and abs(s.y1 - s.y2) < 0.05
+             and abs(max(s.x1, s.x2) - fr[2]) < 0.8 and fr[1] - 0.5 <= s.y1 <= midy and s.length < 0.6 * (fr[2] - fr[0])]
+    if not cands:
+        return None
+    x0 = min(min(s.x1, s.x2) for s in cands)
+    y1 = max(s.y1 for s in cands)
+    return (x0, fr[1], fr[2], y1)
+
+
+def _in_zone_channel(sm: SheetModel, box: Rect) -> bool:
+    """True when `box` sits inside the ASME Y14.100 alphanumeric zone channel outside `sm.frame`."""
+    fr = sm.frame
+    if fr[0] <= 11.0:
+        return False  # non-zoned standard 10 mm frame
+    cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
+    outside_inner = not rect_contains(fr, cx, cy)
+    inside_outer = 6.0 <= box[0] and 6.0 <= box[1] and box[2] <= sm.width - 6.0 and box[3] <= sm.height - 6.0
+    return outside_inner and inside_outer
+
+
 def _assign_regions(sm: SheetModel) -> None:
     tb = sm.title
+    rb = _find_revblock(sm)
     notes_head = [t for t in sm.texts if re.match(r"^NOTES?\s*[:(]?", t.s.upper()) and not t.in_balloon]
     for t in sm.texts:
         cx, cy = (t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2
@@ -941,6 +1054,10 @@ def _assign_regions(sm: SheetModel) -> None:
             t.region = "balloon"
         elif tb and rect_contains(tb, cx, cy):
             t.region = "title"
+        elif rb and rect_contains(rb, cx, cy):
+            t.region = "title"
+        elif _ZONE_LABEL.match(t.s.strip()) and _in_zone_channel(sm, t.box):
+            t.region = "zone"
         else:
             t.region = "sheet"
     for h in notes_head:
@@ -989,6 +1106,7 @@ def read_svg(path_or_text: str) -> SheetModel:
         def inside(r: Rect) -> bool:
             return inner[0] <= r[0] and inner[1] <= r[1] and r[2] <= inner[2] and r[3] <= inner[3]
 
+        sm.title_segs = [s for s in sm.segs if inside(s.bbox())]
         sm.segs = [s for s in sm.segs if not inside(s.bbox())]
         sm.circles = [c for c in sm.circles if not inside(c.bbox())]
         sm.arrows = [a for a in sm.arrows if not rect_contains(inner, *a.tip)]

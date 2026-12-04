@@ -19,15 +19,16 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 
 /** Tolerance zone: band from −minus to +plus around the nominal tick; tighter zones read warmer. */
-function TolZone(props: { plus: number; minus: number }) {
-  const { plus, minus } = props;
+function TolZone(props: { plus: number; minus: number; unit?: string }) {
+  const { plus, minus, unit } = props;
   const span = Math.max(plus, minus, 1e-6) * 1.35;
   const W = 64, cx = W / 2;
   const x = (v: number) => cx + (v / span) * (W / 2 - 3);
   const total = plus + minus;
   const tone = total <= 0.03 ? "tight" : total <= 0.1 ? "mid" : "wide";
+  const dec = unit === "kg" ? 4 : 3;
   return (
-    <span className={`tolzone ${tone}`} title={`${fmtTol(plus, minus, 3)} (zone ${total.toFixed(3)})`}>
+    <span className={`tolzone ${tone}`} title={`${fmtTol(plus, minus, dec, unit)} (zone ${total.toFixed(dec)})`}>
       <svg width={W} height={16} viewBox={`0 0 ${W} 16`} aria-hidden="true">
         <line x1={2} x2={W - 2} y1={8} y2={8} className="ax" />
         <rect x={x(-minus)} y={3.5} width={Math.max(1.5, x(plus) - x(-minus))} height={9} rx={2} className="zb" />
@@ -107,7 +108,7 @@ export function InspectionTab(props: {
       id: "zone", header: "Zone", width: 74, title: "Tolerance zone around nominal (scaled per row)", get: () => null,
       render: (c) => (
         <span className="zonecell">
-          <TolZone plus={c.plus} minus={c.minus} />
+          <TolZone plus={c.plus} minus={c.minus} unit={c.unit} />
           {c.source && c.source !== "default" && (
             <span className={`src-tag ${c.source}`} title={c.source === "general" ? "Tolerance from the general tolerance block: covered by one draft confirmation" : `Tolerance from ${SOURCE_LABEL[c.source]}`}>
               {SOURCE_LABEL[c.source]}
@@ -117,17 +118,21 @@ export function InspectionTab(props: {
       ),
     },
     {
-      id: "nominal", header: "Nominal", unit: "mm", align: "r", width: 86, get: (c) => c.nominal,
-      render: (c) => <span className="num">{fmt(c.nominal, c.unit === "deg" ? 1 : 2)}{c.unit === "deg" ? "°" : ""}</span>,
+      id: "nominal", header: "Nominal", unit: "mm", align: "r", width: 92, get: (c) => c.nominal,
+      render: (c) => {
+        const d = c.unit === "kg" ? 4 : c.unit === "deg" ? 1 : 2;
+        const u = c.unit === "deg" ? "°" : c.unit === "kg" ? " kg" : c.unit === "ea" ? " ea" : "";
+        return <span className="num">{fmt(c.nominal, d)}{u}</span>;
+      },
       edit: locked ? undefined : { type: "number" },
     },
     {
-      id: "plus", header: "+", align: "r", width: 54, title: "Upper tolerance", get: (c) => c.plus,
-      render: (c) => <span className="num">{fmt(c.plus, 3).replace(/0$/, "")}</span>, edit: locked ? undefined : { type: "number" },
+      id: "plus", header: "+", align: "r", width: 64, title: "Upper tolerance", get: (c) => c.plus,
+      render: (c) => <span className="num">{c.unit === "kg" ? fmt(c.plus, 4) : fmt(c.plus, 3).replace(/0$/, "")}</span>, edit: locked ? undefined : { type: "number" },
     },
     {
-      id: "minus", header: "−", align: "r", width: 54, title: "Lower tolerance (positive number, applied as nominal − minus)", get: (c) => c.minus,
-      render: (c) => <span className="num" title={fmtTol(c.plus, c.minus, 3)}>{fmt(c.minus, 3).replace(/0$/, "")}</span>,
+      id: "minus", header: "−", align: "r", width: 64, title: "Lower tolerance (positive number, applied as nominal − minus)", get: (c) => c.minus,
+      render: (c) => <span className="num" title={fmtTol(c.plus, c.minus, c.unit === "kg" ? 4 : 3, c.unit)}>{c.unit === "kg" ? fmt(c.minus, 4) : fmt(c.minus, 3).replace(/0$/, "")}</span>,
       edit: locked ? undefined : { type: "number" },
     },
     {
@@ -202,7 +207,7 @@ export function InspectionTab(props: {
               )}
               <div><div className="dh">Id</div><div className="num">{c.id}</div></div>
               <div><div className="dh">Feature</div><div className="num">{c.feature_id ?? "—"}</div></div>
-              <div><div className="dh">Limits</div><div className="num">{fmt(c.nominal - c.minus, 3)} – {fmt(c.nominal + c.plus, 3)}</div></div>
+              <div><div className="dh">Limits</div><div className="num">{fmt(c.nominal - c.minus, c.unit === "kg" ? 4 : 3)} – {fmt(c.nominal + c.plus, c.unit === "kg" ? 4 : 3)}{c.unit === "kg" ? " kg" : ""}</div></div>
               <div><div className="dh">Score</div><div className="num">{c.confidence.score.toFixed(2)}</div></div>
               {!c.confidence.ready && !locked && !mergesFor(draft, charKey(c)).length && (
                 <div style={{ alignSelf: "center" }}>

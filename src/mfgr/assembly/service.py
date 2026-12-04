@@ -51,6 +51,46 @@ POOL_TIMEOUT_S = 900.0
 
 
 
+#: minimum substantive rationale length for gate waivers
+WAIVER_MIN_CHARS = 20
+#: placeholder words that do not constitute an engineering waiver rationale
+_WAIVER_PLACEHOLDERS = frozenset({
+    "ok", "okay", "waive", "waived", "waiver", "approve", "approved", "pass", "passed",
+    "skip", "skipped", "ignore", "ignored", "none", "na", "tbd", "todo", "test", "testing",
+    "temp", "yes", "fine", "good", "done", "fixed", "later", "confirm", "confirmed",
+})
+_DRAFT_STATUS_RANK = {"released": 0, "approved": 1, "in_review": 2, "drafted": 3}
+
+
+def _validate_waiver_reason(reason: str) -> str:
+    why = (reason or "").strip()
+    if len(why) < WAIVER_MIN_CHARS:
+        raise AsmInvalid(
+            f"a gate waiver requires a substantive rationale of at least {WAIVER_MIN_CHARS} characters"
+        )
+    words = re.findall(r"[a-z]{2,}", why.lower())
+    substantive = {w for w in words if w not in _WAIVER_PLACEHOLDERS}
+    if len(substantive) < 3:
+        raise AsmInvalid(
+            "waiver rationale must state the engineering/quality justification (placeholder text is not accepted)"
+        )
+    return why
+
+
+def _normalize_waypoints(waypoints: list) -> list[list[float]]:
+    try:
+        pts = [[float(x) for x in p] for p in waypoints]
+        if not pts or any(len(p) != 3 for p in pts):
+            raise ValueError("each waypoint must be [x, y, z]")
+    except (TypeError, ValueError):
+        raise AsmInvalid(
+            "a path is a non-empty list of [x, y, z] offsets (mm, world frame) from the final position, staging first"
+        ) from None
+    if any(abs(x) > 1e-9 for x in pts[-1]):
+        pts.append([0.0, 0.0, 0.0])
+    return [[round(x, 3) for x in p] for p in pts]
+
+
 class AsmNotFound(KeyError):
     pass
 
@@ -281,9 +321,67 @@ class AssemblyService:
 
         return tasks.load_meshes(d, self.dir(d.id) / "meshes")
 
+    def _auto_link_drafts(self, bom: Bom) -> int:
+        """Auto-link ``item.draft_id`` by matching ``(part_number, revision)`` against existing
+        part drafts in the shop store (preferring released > approved > newest)."""
+        try:
+            rows = self.store._q(
+                "SELECT id, part_number, status, data, updated_at FROM drafts ORDER BY updated_at DESC"
+            )
+        except Exception as e:  # noqa: BLE001 - stores without a drafts table still work
+            log.debug("drafts table unavailable for auto-linking: %s", e)
+            return 0
+        best: dict[tuple[str, str], tuple[int, str]] = {}
+        for r in rows:
+            pn = str(r["part_number"] or "").strip().lower()
+            if not pn:
+                continue
+            rev = "a"
+            try:
+                payload = json.loads(r["data"])
+                rev = str((payload.get("part") or {}).get("revision") or "A").strip().lower()
+            except (ValueError, TypeError) as e:
+                log.debug("could not read part revision for draft %s: %s", r["id"], e)
+            rank = _DRAFT_STATUS_RANK.get(str(r["status"] or "").lower(), 9)
+            key = (pn, rev)
+            if key not in best or rank < best[key][0]:
+                best[key] = (rank, str(r["id"]))
+        linked = 0
+        for pn, it in list(bom.items.items()):
+            if it.kind in ("assembly", "fixture") or it.draft_id:
+                continue
+            key = (pn.strip().lower(), (it.revision or "A").strip().lower())
+            hit = best.get(key)
+            if hit is not None:
+                bom.items[pn] = it.model_copy(update={"draft_id": hit[1]})
+                linked += 1
+        return linked
+
+    def _unapproved_child_make_drafts(self, d: AssemblyDraft) -> list[dict]:
+        """Return linked child ``make`` part drafts whose status is not approved/released."""
+        out: list[dict] = []
+        for pn, it in sorted(d.mbom.items.items()):
+            if it.kind in ("assembly", "fixture", "consumable") or it.make_buy != "make":
+                continue
+            if not it.draft_id or d.mbom.units(pn) <= 0:
+                continue
+            rows = self.store._q("SELECT id, status FROM drafts WHERE id=?", (it.draft_id,))
+            if not rows:
+                continue
+            st = str(rows[0]["status"] or "")
+            if st not in ("approved", "released"):
+                out.append({
+                    "part_number": pn,
+                    "revision": it.revision,
+                    "draft_id": it.draft_id,
+                    "status": st,
+                })
+        return out
+
     def _refresh(self, d: AssemblyDraft, seeds: list[dict] | None) -> None:
         from . import propose as propose_mod
 
+        self._auto_link_drafts(d.mbom)
         d.contacts = self.contacts(d)
         d.collisions = self.collisions(d)
         shop = self.shop()
@@ -371,7 +469,10 @@ class AssemblyService:
         for f in fixtures or []:
             it = AsmItem.model_validate({**f, "kind": "fixture", "make_buy": f.get("make_buy", "make")})
             ebom.items.setdefault(it.part_number, it)
+        linked = self._auto_link_drafts(ebom)
         notes = self._store_meshes(asm_id, ebom, meshes or {})
+        if linked:
+            notes.append(f"{linked} MBOM item(s) auto-linked to existing part drafts")
         placements = "bom" if any(ln.placement for ln in ebom.lines) else "none"
         if step:
             p = base / "inputs" / "assembly.step"
@@ -409,8 +510,8 @@ class AssemblyService:
             d2.suggestions = sugs_p
             d2.access_checks = acc_p
             draft_mod.fill_approach(d2, bounds)
-            draft_mod.assign_work_centres(d2, shop)
             draft_mod.assign_partners(d2)
+            draft_mod.assign_work_centres(d2, shop, bounds)
         elif loaded:
             d2.access_checks = propose_mod.check_access(d2, loaded, shop)
         d2.collisions = self.collisions(d2)
@@ -455,8 +556,8 @@ class AssemblyService:
             d.tolerances, d.allow_overlap = meta.get("tolerances", {}), meta.get("allow_overlap", [])
             d.sequence_schema = meta.get("schema")
             draft_mod.fill_approach(d, bounds)
-            draft_mod.assign_work_centres(d, shop)
             draft_mod.assign_partners(d)
+            draft_mod.assign_work_centres(d, shop, bounds)
             self._finish(d, actor, "redraft_routing", None, {"ops_before": old, "ops": len(ops)}, reason, seeds)
             if sequence:
                 (self.dir(asm_id) / "inputs" / "sequence.json").write_bytes(sequence)
@@ -515,9 +616,58 @@ class AssemblyService:
                 raise AsmInvalid(str(e) if not isinstance(e, KeyError) else f"missing field {e}") from None
             return self._finish(d, who, f"mbom_{action}", ch.before, ch.after, reason)
 
-    OP_FIELDS = {"title", "text", "kind", "work_center_id", "fixtures", "freehand", "fit_min_per_part", "fixed_min",
-                 "setup_min", "partner", "callouts", "inspection", "approach", "orientation", "held", "mounts",
+    OP_FIELDS = {"title", "text", "kind", "work_center_id", "fixtures", "fixtures_after_insert", "freehand",
+                 "fit_min_per_part", "fixed_min", "setup_min", "unattended_cure_min", "partner", "assembly",
+                 "callouts", "inspection", "approach", "orientation", "held", "mounts",
                  "paths", "locate", "method", "camera", "move_with"}
+
+    def set_op_path(
+        self,
+        asm_id: str,
+        seq: int,
+        line_id: str,
+        waypoints: list[list[float]],
+        who: str,
+        reason: str | None = None,
+    ) -> AssemblyDraft:
+        """Update insertion path waypoints for ``line_id`` (or part number) on op ``seq``.
+        Clears matching ``path_blocked`` question / confirms matching path suggestion."""
+        pts = _normalize_waypoints(waypoints)
+        with self._lock:
+            d = self._editable(asm_id)
+            op = d.op(seq)
+            if op is None:
+                raise AsmInvalid(f"no op {seq}")
+            target_lid = line_id
+            if not any(c.line == target_lid for c in op.consumes):
+                # Allow resolving by part number consumed on this op
+                matched = next(
+                    (c.line for c in op.consumes
+                     if (ln := d.mbom.line(c.line)) is not None and ln.child == line_id),
+                    None,
+                )
+                if matched is None:
+                    raise AsmInvalid(f"op {seq} does not consume line or part {line_id!r}")
+                target_lid = matched
+            before = op.paths.get(target_lid)
+            op.paths[target_lid] = pts
+            op.source = "engineer"
+            t_now = now()
+            qid = f"path_blocked:op:{seq}:{target_lid}"
+            dec = Decision(value={"path": pts}, by=who, at=t_now, reason=reason)
+            if any(q.id == qid for q in d.questions):
+                d.decisions[qid] = dec
+                d.proposals.pop(qid, None)
+                d.questions = [draft_mod.answered_question(q, dec) if q.id == qid else q for q in d.questions]
+            for s in d.suggestions:
+                if s.status == "suggested" and s.kind == "path" and s.op == seq and s.line == target_lid:
+                    s.status, s.confirmed_by, s.confirmed_at = "confirmed", who, t_now
+            return self._finish(
+                d, who, "set_op_path",
+                {"seq": seq, "line": target_lid, "path": before},
+                {"seq": seq, "line": target_lid, "path": pts},
+                reason or "updated insertion path waypoints",
+            )
 
     def edit_op(self, asm_id: str, seq: int, changes: dict, who: str, reason: str | None) -> AssemblyDraft:
         with self._lock:
@@ -756,7 +906,7 @@ class AssemblyService:
                     raise AsmInvalid(f"{ref} no longer exists")
                 op.fixed_min = mins
                 op.callouts.append(f"Cure {mins:g} min")
-        elif code == "never_consumed":
+        elif code in ("never_consumed", "unassigned_consumable"):
             lid = ref.split(":", 1)[1]
             if value.get("remove"):
                 mbom_mod.remove_line(d, lid, who, at, why)
@@ -769,6 +919,30 @@ class AssemblyService:
             if op is None or ln is None:
                 raise AsmInvalid(f"no op {seq}" if op is None else f"no line {lid}")
             op.consumes.append(Consume(line=lid, qty=ln.qty))
+        elif code == "unknown_fixture":
+            if value.get("ignore"):
+                return
+            parts = ref.split(":", 2)
+            seq, bad_ref = int(parts[1]), parts[2]
+            op = d.op(seq)
+            if op is None:
+                raise AsmInvalid(f"no op {seq}")
+            pn = str(value.get("fixture") or "").strip()
+            if not pn:
+                raise AsmInvalid("answer {\"fixture\": part number} or {\"ignore\": true}")
+            if pn not in d.mbom.items:
+                mbom_mod.add_item(d, AsmItem(part_number=pn, description=str(value.get("description") or pn),
+                                             kind="fixture", origin="mbom"), who, at, why)
+            elif d.mbom.items[pn].kind != "fixture":
+                raise AsmInvalid(f"{pn} is not a fixture item")
+            op.fixtures = [pn if f == bad_ref else f for f in op.fixtures]
+            if pn not in op.fixtures:
+                op.fixtures.append(pn)
+            for loc in op.locate.values():
+                if f"fx:{bad_ref}" in loc.by:
+                    loc.by = [f"fx:{pn}" if x == f"fx:{bad_ref}" else x for x in loc.by]
+                elif bad_ref in loc.by:
+                    loc.by = [f"fx:{pn}" if x == bad_ref else x for x in loc.by]
         elif code == "work_center":
             wc = str(value.get("work_center_id") or "")
             shop = self.shop()
@@ -805,15 +979,19 @@ class AssemblyService:
             op = d.op(int(seq))
             if op is None or not any(c.line == lid for c in op.consumes):
                 raise AsmInvalid(f"{ref} no longer exists")
-            if value.get("path") is not None:
-                try:
-                    pts = [[float(x) for x in p] for p in value["path"]]
-                    assert pts and all(len(p) == 3 for p in pts)
-                except (TypeError, ValueError, AssertionError):
-                    raise AsmInvalid("a path is a list of [x, y, z] offsets (mm, world frame) from the final "
-                                     "position, staging first") from None
-                if any(abs(x) > 1e-9 for x in pts[-1]):
-                    pts.append([0.0, 0.0, 0.0])
+            if value.get("remove"):
+                raise AsmInvalid(
+                    "path_blocked cannot be resolved by deleting from the MBOM; "
+                    "provide {\"path\": [[x, y, z], ...]} waypoints or {\"op\": seq}"
+                )
+            raw_path = value.get("path") if value.get("path") is not None else value.get("waypoints")
+            if raw_path is not None:
+                op.paths[lid] = _normalize_waypoints(raw_path)
+                return
+            if value.get("approach") is not None:
+                pts, why_p = draft_mod._path({"approach": value["approach"]}, op.orientation)
+                if why_p or not pts:
+                    raise AsmInvalid(why_p or "invalid approach vector")
                 op.paths[lid] = pts
                 return
             try:
@@ -853,8 +1031,8 @@ class AssemblyService:
             d.suggestions = sugs
             d.access_checks = acc
             draft_mod.fill_approach(d, bounds)
-            draft_mod.assign_work_centres(d, shop)
             draft_mod.assign_partners(d)
+            draft_mod.assign_work_centres(d, shop, bounds)
             return self._finish(d, who, "propose_plan", {"ops_before": old},
                                 {"ops": len(ops), "suggestions": len(sugs)},
                                 reason or "deterministic proposer run", seeds)
@@ -912,35 +1090,64 @@ class AssemblyService:
 
     # ------------------------------------------------------------ waivers
 
-    def waive_gate(self, asm_id: str, gate: str, reason: str, who: str, *, ref: str | None = None,
-                   op: int | None = None) -> AssemblyDraft:
-        """Record a named, reasoned waiver on a release gate (ASM-08..ASM-12). Audited, voids any
-        prior approval, and prints on the traveler and work instructions for that step."""
+    def waive_gate(
+        self,
+        asm_id: str,
+        gate: str,
+        reason: str,
+        who: str,
+        *,
+        ref: str | None = None,
+        op: int | None = None,
+        op_seq: int | None = None,
+        part_ref: str = "",
+        role: str = "",
+    ) -> AssemblyDraft:
+        """Record a named, substantive reasoned waiver on a release gate (ASM-08..ASM-12).
+        Supports gate-level and per-op / per-ref targeted waivers (``op_seq``, ``part_ref``),
+        enforces >= 20-char non-placeholder rationale, records ``by`` + ``role`` + timestamp."""
         bad = approver_problem(who)
         if not bad and (who or "").strip().lower() in ("system", "auto", "bot", "agent", "anonymous"):
             bad = f"{who!r} is not a named person"
         if bad:
             raise AsmConflict(f"waiver refused: {bad}")
-        why = (reason or "").strip()
-        if len(why) < 3:
-            raise AsmInvalid("a gate waiver needs a reason (at least 3 characters)")
+        why = _validate_waiver_reason(reason)
         gate_id = (gate or "").strip().upper()
         if gate_id not in checks_mod.WAIVABLE_GATES:
             raise AsmInvalid(f"only release gates {', '.join(checks_mod.WAIVABLE_GATES)} can be waived (not {gate_id!r})")
         with self._lock:
             d = self._editable(asm_id)
             clean_ref = (ref or "").strip() or None
-            op_seq = op
-            if op_seq is None and clean_ref and clean_ref.startswith("op:"):
+            clean_part = (part_ref or "").strip()
+            eff_op = op_seq if op_seq is not None else op
+            if eff_op is None and clean_ref and clean_ref.startswith("op:"):
                 parts = clean_ref.split(":")
                 if len(parts) >= 2 and parts[1].isdigit():
-                    op_seq = int(parts[1])
-            if op_seq is not None and d.op(op_seq) is None:
-                raise AsmInvalid(f"no op {op_seq}")
-            if clean_ref is None and op_seq is not None:
-                clean_ref = f"op:{op_seq}"
+                    eff_op = int(parts[1])
+                if not clean_part and len(parts) >= 3:
+                    clean_part = parts[2]
+            if eff_op is not None and d.op(eff_op) is None:
+                raise AsmInvalid(f"no op {eff_op}")
+            if clean_ref is None:
+                if eff_op is not None and clean_part:
+                    clean_ref = f"op:{eff_op}:{clean_part}"
+                elif eff_op is not None:
+                    clean_ref = f"op:{eff_op}"
+                elif clean_part:
+                    clean_ref = clean_part
             n = max((int(w.id[1:]) for w in d.waivers if w.id.startswith("W") and w.id[1:].isdigit()), default=0) + 1
-            waiver = GateWaiver(id=f"W{n:03d}", gate=gate_id, ref=clean_ref, op=op_seq, reason=why, by=who, at=now())
+            waiver = GateWaiver(
+                id=f"W{n:03d}",
+                gate=gate_id,
+                ref=clean_ref,
+                op=eff_op,
+                op_seq=eff_op,
+                part_ref=clean_part,
+                reason=why,
+                by=who,
+                role=(role or "").strip(),
+                at=now(),
+            )
             d.waivers.append(waiver)
             return self._finish(d, who, "waive_gate", None, waiver.model_dump(mode="json"), why)
 
@@ -983,6 +1190,16 @@ class AssemblyService:
             if blk:
                 raise AsmConflict(f"approval refused: {', '.join(c.id for c in blk)} failing",
                                   {"checks": [c.model_dump() for c in blk]})
+            pol = checks_mod.gate_policy(d, self.shop())
+            allow_unapproved_children = bool(pol and pol.gates.get("CHILD-DRAFTS") == "warn")
+            if not allow_unapproved_children:
+                unapp = self._unapproved_child_make_drafts(d)
+                if unapp:
+                    pns = ", ".join(f"{u['part_number']} ({u['status']})" for u in unapp[:6])
+                    raise AsmConflict(
+                        f"approval refused: {len(unapp)} linked child make part draft(s) not approved: {pns}",
+                        {"unapproved_children": unapp},
+                    )
             d.status, d.approved_by, d.approved_at = "approved", who, now()
             d.approval_sha256 = approval_hash(d)
             self._save(d)
@@ -1065,8 +1282,29 @@ class AssemblyService:
             self.audit(asm_id, who, "serials", None, None, {"serials": new})
             return d
 
-    def signoff(self, asm_id: str, serial: str, seq: int, who: str, status: str, values: dict | None = None,
-                ncr: str | None = None, note: str | None = None, actual_min: float | None = None) -> AssemblyDraft:
+    def signoff(
+        self,
+        asm_id: str,
+        serial: str,
+        seq: int,
+        who: str,
+        status: str,
+        values: dict | None = None,
+        ncr: str | None = None,
+        note: str | None = None,
+        actual_min: float | None = None,
+        *,
+        part_serial_lots: dict[str, str] | None = None,
+        adhesive_batch: str | None = None,
+        adhesive_expiry: str | None = None,
+        ambient_temp_c: float | None = None,
+        ambient_rh_pct: float | None = None,
+        cure_log: str | None = None,
+        witness_coupon_id: str | None = None,
+        calibrated_tool_ids: list[str] | None = None,
+        tech_signoff: str | None = None,
+        qa_signoff: str | None = None,
+    ) -> AssemblyDraft:
         if actual_min is not None:
             try:
                 actual_min = round(float(actual_min), 2)
@@ -1100,14 +1338,97 @@ class AssemblyService:
                          and unit.ops.get(str(o.seq), OpSignoff()).status == "open"]
                 if prior:
                     raise AsmInvalid(f"op {seq}: ops {', '.join(map(str, prior))} are not signed off yet")
-            before = unit.ops.get(str(seq), OpSignoff()).model_dump()
-            unit.ops[str(seq)] = OpSignoff(status=status, by=who if status != "open" else None,
-                                           at=now() if status != "open" else None,
-                                           actual_min=actual_min if status != "open" else None,
-                                           values=values, out_of_limit=out, ncr=ncr, note=note)
+            prev = unit.ops.get(str(seq), OpSignoff())
+            before = prev.model_dump()
+            t_now = now()
+            unit.ops[str(seq)] = OpSignoff(
+                status=status,
+                by=who if status != "open" else None,
+                at=t_now if status != "open" else None,
+                actual_min=actual_min if status != "open" else None,
+                values=values,
+                out_of_limit=out,
+                ncr=ncr,
+                note=note,
+                part_serial_lots={str(k): str(v) for k, v in (part_serial_lots or prev.part_serial_lots).items()},
+                adhesive_batch=adhesive_batch if adhesive_batch is not None else prev.adhesive_batch,
+                adhesive_expiry=adhesive_expiry if adhesive_expiry is not None else prev.adhesive_expiry,
+                ambient_temp_c=ambient_temp_c if ambient_temp_c is not None else prev.ambient_temp_c,
+                ambient_rh_pct=ambient_rh_pct if ambient_rh_pct is not None else prev.ambient_rh_pct,
+                cure_log=cure_log if cure_log is not None else prev.cure_log,
+                witness_coupon_id=witness_coupon_id if witness_coupon_id is not None else prev.witness_coupon_id,
+                calibrated_tool_ids=list(calibrated_tool_ids) if calibrated_tool_ids is not None else list(prev.calibrated_tool_ids),
+                tech_signoff=tech_signoff if tech_signoff is not None else (who if status != "open" else prev.tech_signoff),
+                qa_signoff=qa_signoff if qa_signoff is not None else prev.qa_signoff,
+            )
             self._save(d)
             self.audit(asm_id, who, "signoff", f"{serial}:{seq}", before, unit.ops[str(seq)].model_dump(), note)
             return d
+
+    # ------------------------------------------------------------ preview traveler & kit-list helpers
+
+    def preview_traveler_unit(self, d: AssemblyDraft, serial_label: str = "DRAFT-PREVIEW") -> SerialUnit:
+        """Build a non-persistent preview SerialUnit for pre-approval DRAFT traveler rendering."""
+        return SerialUnit(
+            serial=serial_label,
+            mbom_sha256=d.approval_sha256 or approval_hash(d),
+            created_at=d.created_at or now(),
+            created_by="preview",
+            ops={str(o.seq): OpSignoff() for o in d.ordered_ops()},
+        )
+
+    def preview_traveler_html(self, asm_id: str, *, serial_label: str = "DRAFT-PREVIEW") -> str:
+        """Render a DRAFT-watermarked HTML preview traveler regardless of approval status."""
+        from . import docs as docs_mod
+
+        d = self.get(asm_id)
+        unit = self.preview_traveler_unit(d, serial_label=serial_label)
+        return docs_mod.traveler_html(d, unit, self.shop(), draft_preview=True)
+
+    def preview_traveler_pdf(self, asm_id: str, dest: str | Path, *, serial_label: str = "DRAFT-PREVIEW") -> Path:
+        """Render a DRAFT-watermarked PDF preview traveler regardless of approval status."""
+        from . import docs as docs_mod
+
+        d = self.get(asm_id)
+        unit = self.preview_traveler_unit(d, serial_label=serial_label)
+        return docs_mod.traveler_pdf(d, unit, dest, self.shop(), draft_preview=True)
+
+    def kits_pick_list(self, asm_id: str, *, partner: str | None = None) -> list[dict]:
+        """Return delta-fixture kitting sheets, optionally filtered by ``partner``."""
+        d = self.get(asm_id)
+        ks = draft_mod.kits(d)
+        if partner is not None:
+            p_low = partner.strip().lower()
+            ks = [k for k in ks if (k.get("partner") or "").strip().lower() == p_low]
+        return ks
+
+    def kits_csv(self, asm_id: str, *, partner: str | None = None) -> str:
+        """Export delta-fixture kit pick list as CSV (grouped by partner, op sequence)."""
+        import csv
+        import io
+
+        ks = self.kits_pick_list(asm_id, partner=partner)
+        buf = io.StringIO()
+        cols = ["partner", "seq", "op_title", "work_center_id", "action", "find", "part_number",
+                "revision", "description", "qty", "unit", "location", "lot_or_serial"]
+        w = csv.DictWriter(buf, fieldnames=cols, lineterminator="\n")
+        w.writeheader()
+        for k in sorted(ks, key=lambda x: ((x.get("partner") or "Unassigned"), x["seq"])):
+            base = {"partner": k.get("partner") or "Unassigned", "seq": k["seq"], "op_title": k["title"],
+                    "work_center_id": k.get("work_center_id") or "", "lot_or_serial": ""}
+            for r in k["rows"]:
+                w.writerow({**base, "action": "pick", "find": r["find"], "part_number": r["part_number"],
+                            "revision": r.get("revision") or "", "description": r["description"],
+                            "qty": r["qty"], "unit": r["unit"], "location": r["location"]})
+            for fx in k.get("fixtures_stage") or []:
+                w.writerow({**base, "action": "stage_fixture", "find": "FX+", "part_number": fx["part_number"],
+                            "revision": "", "description": fx["description"], "qty": 1, "unit": "ea",
+                            "location": "tooling (stage)"})
+            for fx in k.get("fixtures_return") or []:
+                w.writerow({**base, "action": "return_fixture", "find": "FX-", "part_number": fx["part_number"],
+                            "revision": "", "description": fx["description"], "qty": 1, "unit": "ea",
+                            "location": "tooling (return)"})
+        return buf.getvalue()
 
 
 def _slug(s: str) -> str:

@@ -16,8 +16,8 @@
 
 import type { Api, DraftsSummary, ListQuery } from "../api";
 import { ApiError, DraftPending, getUser, normalizeJob, pendingRow, summarize } from "../api";
-import type { AcceptItem, ApprovalVoid, AuditRow, Confidence, Draft, DraftStatus, DraftSummary, JobState, Me, Merge, ReleaseRecord } from "../types";
-import { acceptableRefs, draftConfirmations, needsConfirm, openQuestions, pendingMerges, questionField, reasonOk, reasonedQuestion } from "../flags";
+import type { AcceptItem, ApprovalVoid, AuditRow, CompareResult, Confidence, Draft, DraftStatus, DraftSummary, HealthInfo, JobState, Me, Merge, ReleaseRecord } from "../types";
+import { acceptableRefs, draftConfirmations, isPrintSpecField, needsConfirm, openQuestions, pendingMerges, questionField, reasonOk, reasonedQuestion, waiverReasonOk } from "../flags";
 import { drawingBlock, drawingGate, hasOperationFor, manualOpQuestion, missingOperations, openDecisions } from "../decide";
 import { DRAFTED_AT, HERO, draftId, heroDraft, heroFiles, heroFolders, heroRedraft } from "./sample";
 import { guardApproverName } from "../names";
@@ -228,6 +228,7 @@ function query(q: Omit<ListQuery, "limit" | "cursor" | "signal">): DraftSummary[
   const st = q.status && q.status !== "all" ? STATUS_OF[q.status] : null;
   const rows = allRows().filter((r) => (!st || st(r.status)) && (!q.project || (r.project ?? "") === q.project)
     && (!q.make_buy || (r.make_buy ?? "make") === q.make_buy) && (!q.family || r.family === q.family)
+    && (!q.drawing_failed || (r.drawing_checks_failed ?? 0) > 0 || ((r.drawing_checks_critical ?? 0) + (r.drawing_checks_major ?? 0)) > 0)
     && (!words.length || words.every((w) => [r.part_number, r.description, r.material ?? "", r.project ?? ""].some((x) => x.toLowerCase().includes(w)))));
   const byPart = (a: DraftSummary, b: DraftSummary) => a.part_number.localeCompare(b.part_number);
   const by: Record<string, (a: DraftSummary, b: DraftSummary) => number> = {
@@ -613,6 +614,62 @@ export const mockApi: Api = {
     return me();
   },
 
+  async health(): Promise<HealthInfo> {
+    await wait(30);
+    return {
+      ok: true,
+      auth_mode: me().mode,
+      erp_label: "ERP",
+      independent_approval: INDEPENDENT,
+      carbon: { backend: "mock", label: "ERP", is_mock: true },
+    };
+  },
+
+  async compare(params): Promise<CompareResult> {
+    await wait(80);
+    const rows = allRows();
+    const baseLabel = params.base_project || params.base_rev || "Rev A";
+    const targetLabel = params.target_project || params.target_rev || "Rev B";
+    const first = rows[0];
+    const second = rows[1];
+    return {
+      base_label: baseLabel,
+      target_label: targetLabel,
+      summary: { added: 1, removed: 0, changed: first ? 1 : 0, unchanged: Math.max(0, rows.length - 1), mass_delta_kg: 0.045, cost_delta: 12.5 },
+      parts: [
+        ...(first ? [{
+          part_number: first.part_number, change: "changed" as const,
+          base_revision: first.revision || "A", target_revision: `${first.revision || "A"}.1`,
+          base_family: first.family ?? "machined", target_family: first.family ?? "machined",
+          base_mass_kg: 0.42, target_mass_kg: 0.445, mass_delta_kg: 0.025,
+          base_cost: 48.0, target_cost: 52.5, cost_delta: 4.5,
+          base_drawing_ok: false, target_drawing_ok: true,
+          fields_changed: ["revision", "mass_kg", "drawing"],
+        }] : []),
+        {
+          part_number: second ? `${second.part_number}-BRK` : "SYN-BRK-201", change: "added" as const,
+          base_revision: null, target_revision: "A",
+          base_family: null, target_family: "routed_panel",
+          base_mass_kg: null, target_mass_kg: 0.02, mass_delta_kg: 0.02,
+          base_cost: null, target_cost: 8.0, cost_delta: 8.0,
+          base_drawing_ok: null, target_drawing_ok: true,
+          fields_changed: ["added"],
+        },
+      ],
+      assembly: {
+        root: "EX-CART-100",
+        base_mass_kg: 12.4, target_mass_kg: 12.445, mass_delta_kg: 0.045,
+        base_cg_mm: [240, 0, 85], target_cg_mm: [241.2, 0, 85.4],
+        gates_changed: [{ gate: "ASM-09", base: "blocked", target: "passed" }],
+        clash_delta: -2, path_delta: -1, dfa_delta: -3,
+      },
+    };
+  },
+
+  exportUrl() { return null; },
+  sourceFileUrl() { return null; },
+  projectPackageUrl() { return null; },
+
   async uploadPart(f) {
     await wait(900);
     need("reviewer", "upload");
@@ -620,19 +677,37 @@ export const mockApi: Api = {
     const d = heroDraft(src);
     d.id = Math.random().toString(16).slice(2, 14);
     folder.set(d.id, src);
+    const fname = f.file?.name ?? `${f.part_number || "item"}.meta`;
     d.part = {
       ...d.part, part_number: f.part_number, revision: f.revision || "A", description: f.description,
-      material: f.material || null, quantity: f.quantity ? Number(f.quantity) : null, step_path: `uploads/${f.file.name}`,
-      finish: f.finish || null, requirements: (f.requirements ?? []).map((r) => ({ ...r, source: "engineer" as const })), notes: f.notes ?? [],
+      material: f.material || null, quantity: f.quantity ? Number(f.quantity) : null,
+      step_path: f.file ? `uploads/${fname}` : "",
+      finish: f.finish || null,
+      make_buy: f.make_buy ?? "make",
+      process_family: f.process_family || null,
+      project: f.project || null,
+      supplier: f.supplier || null,
+      mpn: f.mpn || null,
+      mass_kg: f.mass_kg ? Number(f.mass_kg) : null,
+      shell_thickness_mm: f.shell_thickness_mm ? Number(f.shell_thickness_mm) : null,
+      spec: f.spec || null,
+      facility: f.facility || null,
+      unit_cost: f.unit_cost ? Number(f.unit_cost) : null,
+      currency: f.currency || null,
+      ply_schedule: f.ply_schedule || null,
+      cure_cycle: f.cure_cycle || null,
+      cut_dxf_path: f.cut_dxf ? f.cut_dxf.name : null,
+      serialized: !!f.serialized,
+      requirements: (f.requirements ?? []).map((r) => ({ ...r, source: "engineer" as const })), notes: f.notes ?? [],
     };
-    d.geometry.source_file = f.file.name;
+    d.geometry.source_file = fname;
     for (const x of [d.routing, d.inspection, d.drawing]) { x.part_number = f.part_number; x.revision = d.part.revision; }
     if (d.part.quantity != null) d.routing.questions = d.routing.questions.filter((q) => questionField(q) !== "quantity");
     if (!d.part.material) d.routing.questions.unshift("Material not given: choose one of AL6061-T6, AL7075-T6, SS304, CS1018, AS4140, A36, POM.");
     d.status = "drafted";
     d.edits = [];
     drafts.set(d.id, d);
-    log(d.id, who(), "drafted", null, null, f.file.name);
+    log(d.id, who(), "drafted", null, null, fname);
     applyRules(d);
     return { id: d.id };
   },
@@ -778,6 +853,18 @@ export const mockApi: Api = {
     editable(d, user);
     const at = now();
     for (const [k, v] of Object.entries(answers)) {
+      if (isPrintSpecField(k)) {
+        const ps = { ...(d.part.print_spec ?? {}) } as Record<string, unknown>;
+        const targetKey = k === "design_load_n" ? "load_n" : k;
+        if (ps[targetKey] === v && ps[k] === v) continue;
+        log(d.id, user, "answer", `part.print_spec.${k}`, ps[targetKey] ?? null, v, at);
+        d.edits.push({ at, by: user, field: `part.print_spec.${k}`, old: ps[targetKey] ?? null, new: v });
+        ps[targetKey] = v;
+        if (k === "design_load_n") ps.design_load_n = v;
+        d.part.print_spec = ps;
+        d.routing.questions = d.routing.questions.filter((q) => questionField(q) !== k);
+        continue;
+      }
       const part = d.part as unknown as Record<string, unknown>;
       if (part[k] === v) continue;
       log(d.id, user, "answer", `part.${k}`, part[k], v, at);
@@ -818,7 +905,7 @@ export const mockApi: Api = {
     return view(d);
   },
 
-  async approve(id, accept, reason, withoutDrawing) {
+  async approve(id, accept, reason, withoutDrawing, waiverReason) {
     await wait(250);
     need("approver", "approval");
     if (AUTH !== "proxy") guardApproverName();
@@ -832,12 +919,15 @@ export const mockApi: Api = {
     }
     const gate = drawingGate(d);
     const block = drawingBlock(gate);
-    const unmet = !gate.attached && (!!block || gate.checker.ok !== true);
+    const unmet = !gate.attached && (!!block || gate.checker.ok !== true || ((gate.checker.critical ?? 0) + (gate.checker.major ?? 0)) > 0);
     if (unmet && !withoutDrawing) {
       const why = block ? `its own checks failed: ${gate.checks_failed.map((k) => k.replace(/_/g, " ")).join(", ")}`
         : "it has not passed the checker gate (0 critical, 0 major, at most 2 minor)";
       const msg = `the generated drawing is not ready (${why}); release without drawing (STEP and inspection plan) or attach the shop's own drawing PDF`;
       throw err(409, msg, { message: msg, drawing_gate: gate, needs_without_drawing: true });
+    }
+    if (unmet && withoutDrawing && !waiverReasonOk(waiverReason)) {
+      throw err(422, "releasing without a passing drawing requires a rationale of at least 20 characters");
     }
     const missingOps = missingOperations({ ...d, missing_operations: undefined });
     if (missingOps.length) {
@@ -886,7 +976,7 @@ export const mockApi: Api = {
     withheld.set(d.id, unmet);
     voids.delete(d.id);
     if (unmet) log(d.id, user, "release_without_drawing", "drawing", null, "withheld", at,
-      "the drawing has not passed the checker gate; the release carries the STEP only");
+      waiverReason?.trim() || "the drawing has not passed the checker gate; the release carries the STEP only");
     return view(d);
   },
 

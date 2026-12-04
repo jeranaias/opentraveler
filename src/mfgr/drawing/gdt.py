@@ -53,6 +53,33 @@ class DatumBox(Val):
         return f"│ {self.letter} │"
 
 
+def is_self_referencing_datum(fcf_datums: str, attached_datum: str | None) -> bool:
+    """True when an FCF datum reference string cites `attached_datum` as a single datum
+    (e.g. '| ⟂ | 0.2 | A |' placed on Datum A itself — ASME Y14.5 violation).
+    Compound common datums such as 'A-B' on Datum A are valid and return False."""
+    if not fcf_datums or not attached_datum:
+        return False
+    target = attached_datum.strip().upper()
+    if len(target) != 1 or not target.isalpha():
+        return False
+    for raw in re.split(r"[│|,;\s]+", fcf_datums):
+        cell = re.sub(r"[ⓂⓁⓈ]", "", raw.strip().upper())
+        if not cell or "-" in cell:
+            continue
+        if cell == target:
+            return True
+    return False
+
+
+def _ann_datum_letters(ann: Ann) -> set[str]:
+    return {p.letter.strip().upper() for ln in ann.lines for p in ln if isinstance(p, DatumBox) and p.letter}
+
+
+def _ann_has_self_ref_fcf(ann: Ann, datum_letter: str) -> bool:
+    return any(isinstance(p, Fcf) and is_self_referencing_datum(p.datums, datum_letter)
+               for ln in ann.lines for p in ln)
+
+
 def _kind(text: str) -> str | None:
     t = text.lower()
     for k in ("total runout", "runout", "flatness", "perpendicular", "parallel"):
@@ -416,6 +443,10 @@ class Gdt:
                 if not bores:
                     continue
                 for k, a in enumerate(bores):
+                    if any(is_self_referencing_datum(ref, L) for L in _ann_datum_letters(a)):
+                        self.reasons.append(f"{c.id} '{c.description}': refused self-referencing datum frame "
+                                            f"citing {ref} on its own datum feature")
+                        continue
                     val = Fcf(0.0, unit="gdt", sym=sym, tol=tol, datums=ref)
                     if k == 0:
                         val.chars.append(c)
@@ -427,6 +458,8 @@ class Gdt:
         if v2("origin"):
             self._ordinate_origins()
         self._plan_datums()
+        self._ensure_primary_datum_a()
+        self._ensure_fcfs_attached()
 
     # ---------- the plan's true positions and datum reference frame ----------
     def _feature_callout(self, fids: set[str]) -> Ann | None:
@@ -455,6 +488,13 @@ class Gdt:
                                        "ENGINEER TO CONFIRM"
                         self.reasons.append(f"{c.id} '{c.description}': the plan flags it ({_flagged(c)[0]}); "
                                             "shown as a review note until the engineer confirms the datums")
+                elif "true position" in c.description.lower() and (c.plus + c.minus) <= 1e-9:
+                    # never emit unvalued 'TRUE POSITION' prose with no zone or datums into notes
+                    fids = set(c.feature_ids or ([c.feature_id] if c.feature_id else []))
+                    own = self._feature_callout(fids) if fids else None
+                    review[c.id] = _review_text(c, own.text_lines()[0] if own is not None and own.lines else None)
+                    self.reasons.append(f"{c.id} '{c.description}': no tolerance zone or datums; "
+                                        "shown as a review note until the engineer confirms the datums")
                 continue
             sym = SYM["profile"] if "outline profile" in c.description else SYM["position"]
             tol = c.plus + c.minus
@@ -476,7 +516,12 @@ class Gdt:
             a = self._feature_callout(fids) if fids and tol > 0 else None
             if a is None:
                 continue
-            a.lines.append([Fcf(0.0, unit="gdt", sym=sym, tol=tol, datums=" │ ".join(c.datum_refs),
+            ref_str = " │ ".join(c.datum_refs)
+            if any(is_self_referencing_datum(ref_str, L) for L in _ann_datum_letters(a)):
+                self.reasons.append(f"{c.id} '{c.description}': refused self-referencing datum frame "
+                                    f"citing {ref_str} on its own datum feature")
+                continue
+            a.lines.append([Fcf(0.0, unit="gdt", sym=sym, tol=tol, datums=ref_str,
                                 dia=c.zone == "diameter", chars=[c])])
             self.placed.append(c)
             self.referenced |= {x for r in c.datum_refs for x in r.split("-")}  # A-B: a common datum
@@ -708,7 +753,7 @@ class Gdt:
         if not sw:
             return False
         for d in self.datums:
-            if d.kind != "plane" or d.origin is None or d.direction is None or d.letter in ref:
+            if d.kind != "plane" or d.origin is None or d.direction is None or is_self_referencing_datum(ref, d.letter):
                 continue
             dw = set(re.split(r"[^a-z]+", (d.note or "").lower()))
             if not sw <= dw:
@@ -826,7 +871,7 @@ class Gdt:
                 if seat is not None:
                     self.b.add(seat)
                     done = True
-                elif a is not None:
+                elif a is not None and not _ann_has_self_ref_fcf(a, d.letter):
                     a.lines += [[SPACER], [box]]
                     done = True
                 elif ft.kind == FeatureKind.turned_diameter and self.b.o.family == "rotational":
@@ -847,7 +892,7 @@ class Gdt:
             elif d.kind == "plane" and d.direction is not None and d.origin is not None:
                 hit = self._plane_point(_vec(d.direction), _vec(d.origin))
                 fr = self._face_frame(hit)
-                if fr is not None:
+                if fr is not None and not _ann_has_self_ref_fcf(fr, d.letter):
                     fr.lines += [[SPACER], [box]]  # the face already carries a frame: the datum stands on it
                     done = True
                 elif hit is not None:
@@ -932,7 +977,7 @@ class Gdt:
             elif "face" in what and letters:
                 low = any(w in what for w in ("device", "under", "bottom", "base"))
                 a = self.surface_anns.get("low" if low else "high")
-                if a is not None:
+                if a is not None and not _ann_has_self_ref_fcf(a, letters[0]):
                     a.lines += [[SPACER], [DatumBox(0.0, unit="gdt", letter=letters[0])]]
                     done = 1
                 else:
@@ -1027,6 +1072,50 @@ class Gdt:
                 a.flag_ends = [(o.datum, hi2, 1.0), (o.datum, lo2, -1.0)]
             self.b.add(a)
 
+    def _ensure_primary_datum_a(self) -> None:
+        """TOL-15 safeguard: whenever any GD&T frame on the sheet references Datum A and no
+        Datum A feature symbol has been placed yet, emit Datum A on the primary mounting /
+        reference plane seen edge-on in the front view (never self-referencing an FCF on A)."""
+        shown = {p.letter.upper() for a in self.b.anns for ln in a.lines for p in ln if isinstance(p, DatumBox)}
+        if "A" in shown:
+            return
+        cited_a = "A" in self.referenced or any(
+            isinstance(p, Fcf) and "A" in re.findall(r"[A-Z]", p.datums or "")
+            for a in self.b.anns for ln in a.lines for p in ln
+        )
+        if not cited_a:
+            return
+        pt = self._face_point(True) or self._face_point(False)
+        if pt is None:
+            return
+        a = Ann(self.b.nid("G"), "callout", "front", [[DatumBox(0.0, unit="gdt", letter="A")]],
+                target=pt, target_r=0.0, edge_dir=(1.0, 0.0))
+        a.notes.append("datum-tip")
+        a.face_dir = (1.0, 0.0)
+        self.b.add(a)
+
+    def _ensure_fcfs_attached(self) -> None:
+        """Ensure every Feature Control Frame belongs to a leadered callout whose
+        target sits on a visible feature edge, never floating unattached in whitespace."""
+        for a in self.b.anns:
+            has_fcf = any(isinstance(p, Fcf) for ln in a.lines for p in ln)
+            if not has_fcf:
+                continue
+            if a.kind != "callout":
+                a.kind = "callout"
+            v = self.b.views.get(a.view) if a.view else self.b.views.get("front")
+            if v is None:
+                continue
+            a.view = v.name
+            tx, ty = a.target
+            if a.target_r > 0 or getattr(a, "targets", None):
+                continue  # circle- or multi-target callout — leader already terminates on feature geometry
+            bx0, by0, bx1, by1 = v.bbox
+            if (bx0 - 1.5 <= tx <= bx1 + 1.5) and (by0 - 1.5 <= ty <= by1 + 1.5):
+                continue  # target lies inside the projected view silhouette (e.g. pocket/face callout)
+            if v.visible:
+                a.target = self.b._snap_to_geometry(v, tx, ty)
+
 
 def apply_gdt(b: Builder, geo, chars, part_notes: list[str], all_chars=None, datums=None):
     g = Gdt(b, geo, chars, part_notes, all_chars, datums)
@@ -1034,4 +1123,4 @@ def apply_gdt(b: Builder, geo, chars, part_notes: list[str], all_chars=None, dat
     return g.placed, g.used_notes, g.reasons
 
 
-__all__ = ["Fcf", "DatumBox", "apply_gdt", "parse", "DIA"]
+__all__ = ["Fcf", "DatumBox", "apply_gdt", "parse", "DIA", "is_self_referencing_datum"]

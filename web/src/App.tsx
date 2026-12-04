@@ -1,10 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { DECISIONS_EVENT, MOCK, api, setUser } from "./api";
-import type { Me } from "./types";
+import type { HealthInfo, Me } from "./types";
 import { PartsList } from "./screens/PartsList";
 import { nameProblem, setActing } from "./names";
 import { useStoreVersion } from "./live";
-import { loadAssemblies, loadAssembly, loadDecisions, loadReleases, loadReview, loadSettings, loadShop } from "./routes";
+import { loadAssemblies, loadAssembly, loadCompare, loadDecisions, loadReleases, loadReview, loadSettings, loadShop } from "./routes";
 
 // every page but the parts list loads on demand (three.js comes with the part page)
 const DraftReview = lazy(() => loadReview().then((m) => ({ default: m.DraftReview })));
@@ -12,6 +12,7 @@ const ShopPage = lazy(() => loadShop().then((m) => ({ default: m.ShopPage })));
 const ReleasesPage = lazy(() => loadReleases().then((m) => ({ default: m.ReleasesPage })));
 const SettingsPage = lazy(() => loadSettings().then((m) => ({ default: m.SettingsPage })));
 const DecisionsPage = lazy(() => loadDecisions().then((m) => ({ default: m.DecisionsPage })));
+const ComparePage = lazy(() => loadCompare().then((m) => ({ default: m.ComparePage })));
 const AssembliesList = lazy(() => loadAssemblies().then((m) => ({ default: m.AssembliesList })));
 const AssemblyPage = lazy(() => loadAssembly().then((m) => ({ default: m.AssemblyPage })));
 
@@ -47,9 +48,12 @@ function applyTheme(t: Theme) {
 }
 
 // set before first paint so there is no light flash in dark mode
-{ const t = loadTheme(); if (t !== "system") document.documentElement.dataset.theme = t; }
+if (typeof document !== "undefined") {
+  const t = loadTheme();
+  if (t !== "system") document.documentElement.dataset.theme = t;
+}
 
-export function App() {
+export function App(props: { initialHealth?: HealthInfo | null; initialMe?: Me | null } = {}) {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   useEffect(() => { applyTheme(theme); try { localStorage.setItem(THEME_KEY, theme); } catch { /* storage unavailable */ } }, [theme]);
   useEffect(() => {
@@ -58,24 +62,39 @@ export function App() {
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
   }, []);
-  const hash = useHash();
+  const hash = typeof location !== "undefined" ? useHash() : "#/";
   const m = /^#\/drafts\/([^/?]+)/.exec(hash);
   const draftId = m ? decodeURIComponent(m[1]) : null;
   const am = /^#\/assemblies\/([^/?]+)/.exec(hash);
   const asmId = am ? decodeURIComponent(am[1]) : null;
   const page = draftId ? "draft" : asmId ? "assembly" : /^#\/assemblies/.test(hash) ? "assemblies" : /^#\/releases/.test(hash) ? "releases" : /^#\/settings/.test(hash) ? "settings"
     : /^#\/decisions/.test(hash) ? "decisions"
+    : /^#\/compare/.test(hash) ? "compare"
     : /^#\/shop(\/|\?|$)/.test(hash) ? "shop" : "parts";
   const [reviewer, setReviewer] = useState(loadReviewer);
   setUser(reviewer); // sent as X-User and `user` on every API call
   // who the API sees: behind the sign-in proxy the name and roles come from the proxy
-  const [me, setMe] = useState<Me | null>(null);
+  const [me, setMe] = useState<Me | null>(props.initialMe ?? null);
+  const [health, setHealth] = useState<HealthInfo | null>(props.initialHealth ?? null);
   useEffect(() => {
+    if (props.initialMe !== undefined && props.initialHealth !== undefined) return;
     let off = false;
-    (async () => { try { const m = await (await api()).me(); if (!off) setMe(m); } catch { /* older API without /me */ } })();
+    (async () => {
+      const a = await api();
+      const [meRes, healthRes] = await Promise.all([
+        props.initialMe !== undefined ? Promise.resolve(props.initialMe) : a.me().catch(() => null),
+        props.initialHealth !== undefined ? Promise.resolve(props.initialHealth) : a.health().catch(() => null),
+      ]);
+      if (!off) {
+        if (meRes) setMe(meRes);
+        if (healthRes) setHealth(healthRes);
+      }
+    })();
     return () => { off = true; };
-  }, []);
-  const local = !me || me.mode === "local";
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const authMode = health?.auth_mode ?? me?.mode ?? "local";
+  const local = authMode === "local";
+  const erpLabel = health?.erp_label || "ERP";
   setActing(local, reviewer);
   const badName = local ? nameProblem(reviewer) : null;
   // header count: open decisions on every open part (GET /drafts/summary, not the whole list),
@@ -125,8 +144,9 @@ export function App() {
           <a href="#/" className={page === "parts" || page === "draft" ? "cur" : ""}>Parts</a>
           <a href="#/assemblies" className={page === "assemblies" || page === "assembly" ? "cur" : ""}>Assemblies</a>
           <a href="#/decisions" className={page === "decisions" ? "cur" : ""} title="Open decisions on every open part">
-            Decisions{openCount ? <span className="nav-count num">{openCount}</span> : null}
+            <span>Decisions</span>{openCount ? <span className="nav-count num">{openCount}</span> : null}
           </a>
+          <a href="#/compare" className={page === "compare" ? "cur" : ""}>Compare</a>
           <a href="#/releases" className={page === "releases" ? "cur" : ""}>Releases</a>
           <a href="#/shop" className={page === "shop" ? "cur" : ""}>Shop</a>
           <a href="#/settings" className={page === "settings" ? "cur" : ""}>Settings</a>
@@ -176,17 +196,24 @@ export function App() {
           </span>
         )}
       </div>
+      {authMode === "local" && (
+        <div className="auth-banner" role="status">
+          <b>LOCAL AUTH — NOT FOR PRODUCTION RELEASE</b>
+          <span className="auth-banner-note">Actions are recorded under the typed reviewer name without authenticated sign-in.</span>
+        </div>
+      )}
       <div className="main">
         <Suspense fallback={<PageLoading />}>
         {draftId
-          ? <DraftReview key={draftId} id={draftId} reviewer={local ? reviewer.trim() || "engineer" : me?.user ?? ""} me={me} toast={show} />
-          : asmId ? <AssemblyPage key={asmId} id={asmId} me={me} toast={show} />
+          ? <DraftReview key={draftId} id={draftId} reviewer={local ? reviewer.trim() || "engineer" : me?.user ?? ""} me={me} erpLabel={erpLabel} toast={show} />
+          : asmId ? <AssemblyPage key={asmId} id={asmId} me={me} erpLabel={erpLabel} toast={show} />
           : page === "assemblies" ? <AssembliesList toast={show} />
-          : page === "shop" ? <ShopPage hash={hash} toast={show} />
+          : page === "shop" ? <ShopPage hash={hash} erpLabel={erpLabel} toast={show} />
             : page === "decisions" ? <DecisionsPage toast={show} />
-            : page === "releases" ? <ReleasesPage />
-              : page === "settings" ? <SettingsPage tab={/^#\/settings\/people/.test(hash) ? "people" : "connections"} />
-                : <PartsList toast={show} />}
+            : page === "compare" ? <ComparePage />
+            : page === "releases" ? <ReleasesPage erpLabel={erpLabel} />
+              : page === "settings" ? <SettingsPage tab={/^#\/settings\/people/.test(hash) ? "people" : "connections"} erpLabel={erpLabel} />
+                : <PartsList erpLabel={erpLabel} toast={show} />}
         </Suspense>
       </div>
       {toast && <div className={`toast${toast.err ? " err" : ""}`} role="status">{toast.msg}</div>}

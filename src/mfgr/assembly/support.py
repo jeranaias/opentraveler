@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -243,11 +244,13 @@ def compute_contacts(d: AssemblyDraft, meshes: dict, tol_mm: float = TOL_MM) -> 
     (mesh or ``box_mm``). ``meshes``: part number -> mfgr.assembly.mesh.Mesh (item frame)."""
     bom = d.mbom
     bodies: dict[str, tuple[np.ndarray, np.ndarray]] = {}  # key -> (vertices, faces) product frame
+    from . import mesh as mesh_mod
+
     for inst in scene_mod.instances(bom):
         m = meshes.get(inst.item)
         if m is None or len(m.v) == 0:
             continue
-        t = m.transformed(inst.matrix)
+        t = mesh_mod.orient_outward(m.transformed(inst.matrix))
         bodies[inst.id] = (t.v, t.f)
     for pn, it in bom.items.items():
         if it.kind != "fixture" or it.placement is None:
@@ -257,7 +260,7 @@ def compute_contacts(d: AssemblyDraft, meshes: dict, tol_mm: float = TOL_MM) -> 
             m = _box_mesh(it.box_mm)
         if m is None or len(m.v) == 0:
             continue
-        t = m.transformed(it.placement)
+        t = mesh_mod.orient_outward(m.transformed(it.placement))
         bodies[fixture_key(pn)] = (t.v, t.f)
     out = Contacts(key=contacts_key(d), tol_mm=tol_mm)
     if not bodies:
@@ -338,22 +341,115 @@ def _spacing_of(p: np.ndarray, t: np.ndarray, v: np.ndarray, f: np.ndarray) -> f
 
 # ---------------------------------------------------------------- the analysis
 
+#: op kinds that belong to the preceding sub-assembly at a sub-assembly boundary
+POST_OP_KINDS: frozenset[str] = frozenset({"cure", "test", "inspect", "flip"})
+#: whole-word title cues for post-op teardown / cleanup / inspection belonging to the preceding sub-assembly
+_POST_OP_WORDS: tuple[str, ...] = (
+    "remove", "strip", "demould", "demold", "unclamp", "release", "teardown",
+    "clean", "deburr", "trim", "inspect", "weigh", "cure", "flip",
+)
+_SETUP_OP_WORDS: tuple[str, ...] = ("setup", "stage", "staging")
+
+
+def op_cure_min(op) -> float:
+    """Effective cure duration (min) on an op from unattended_cure_min, kind=='cure' fixed_min,
+    method.cure.min, or a 'Cure <N> min' callout."""
+    best = float(getattr(op, "unattended_cure_min", 0.0) or 0.0)
+    if getattr(op, "kind", "") == "cure" and float(getattr(op, "fixed_min", 0.0) or 0.0) > 0:
+        best = max(best, float(op.fixed_min))
+    meth = getattr(op, "method", None)
+    if meth is not None and getattr(meth, "cure", None) and meth.cure.get("min") is not None:
+        try:
+            best = max(best, float(meth.cure["min"]))
+        except (TypeError, ValueError):
+            best = best
+    for c in getattr(op, "callouts", ()) or ():
+        m = re.match(r"^\s*cure\s+([0-9]+(?:\.[0-9]+)?)\s*min", str(c), re.IGNORECASE)
+        if m:
+            best = max(best, float(m.group(1)))
+    return best
+
+
+def _is_post_op(op, bom: Bom, prev_owner: str, next_owner: str) -> bool:
+    """True when a 0-part op sitting at a sub-assembly boundary (prev_owner -> next_owner)
+    is a post-op teardown/clean/cure/inspect/flip belonging to ``prev_owner`` rather than a
+    setup/prep op for ``next_owner``. Keep mirrored with web/src/asm/logic.ts:opOwners."""
+    if op.fixtures:
+        fx_for = {a for f in op.fixtures if f in bom.items for a in bom.items[f].fixture_for}
+        if next_owner in fx_for and prev_owner not in fx_for:
+            return False
+        if prev_owner in fx_for and next_owner not in fx_for:
+            return True
+    if op.kind in POST_OP_KINDS:
+        return True
+    title = " " + re.sub(r"[^a-z0-9]+", " ", (op.title or "").lower()).strip() + " "
+    if " set up " in title or any(f" {w} " in title for w in _SETUP_OP_WORDS):
+        return False
+    return any(f" {w} " in title or f" {w}s " in title for w in _POST_OP_WORDS)
+
+
 def op_owners(d: AssemblyDraft) -> dict[int, str]:
-    """op seq -> the built assembly it works in (its parts' owner; an op with no parts: the
-    assembly of the op before it)."""
+    """op seq -> the built assembly it works in.
+
+    Resolution order (mirrored by ``web/src/asm/logic.ts:opOwners``):
+    1. Explicit ``op.assembly`` override when non-empty.
+    2. Majority ``bom.owner(line)`` across ``op.consumes`` and ``op.works_on`` (sorted tie-break).
+    3. For 0-part ops with blank ``op.assembly``:
+       - At the start of the routing (no preceding anchor): look forward to the next anchor.
+       - At the end of the routing (no following anchor): keep the preceding anchor.
+       - Inside one sub-assembly (preceding == following): use that sub-assembly.
+       - Across a sub-assembly boundary (prev != next): leading post-ops (cure/test/inspect/flip
+         or teardown/remove/clean titles, or fixtures tagged for ``prev``) stay with ``prev``;
+         from the first non-post-op (setup/jig-load/prep) onward, look forward to ``next``.
+    """
     bom = d.mbom
-    out: dict[int, str] = {}
-    last = bom.root
-    for op in d.ordered_ops():
-        own = None
+    ops = d.ordered_ops()
+    anchored: list[str | None] = []
+    for op in ops:
+        explicit = (op.assembly or "").strip()
+        if explicit:
+            anchored.append(explicit)
+            continue
+        votes: dict[str, int] = {}
         for lid in [c.line for c in op.consumes] + list(op.works_on):
             ln = bom.line(lid)
             if ln is not None:
-                own = bom.owner(ln)
-                break
-        out[op.seq] = own or last
-        last = out[op.seq]
-    return out
+                o = bom.owner(ln)
+                votes[o] = votes.get(o, 0) + 1
+        anchored.append(max(sorted(votes), key=lambda k: votes[k]) if votes else None)
+
+    n = len(ops)
+    resolved: list[str] = [bom.root] * n
+    i = 0
+    while i < n:
+        if anchored[i] is not None:
+            resolved[i] = anchored[i]  # type: ignore[assignment]
+            i += 1
+            continue
+        # contiguous run [i, j) of 0-part ops without explicit assembly
+        j = i
+        while j < n and anchored[j] is None:
+            j += 1
+        prev_owner = resolved[i - 1] if i > 0 else None
+        next_owner = anchored[j] if j < n else None
+        if prev_owner is None:
+            owner = next_owner or bom.root
+            for k in range(i, j):
+                resolved[k] = owner
+        elif next_owner is None or prev_owner == next_owner:
+            for k in range(i, j):
+                resolved[k] = prev_owner
+        else:
+            # boundary prev_owner -> next_owner: leading post-ops belong to prev, rest look ahead to next
+            in_next = False
+            for k in range(i, j):
+                if not in_next and _is_post_op(ops[k], bom, prev_owner, next_owner):
+                    resolved[k] = prev_owner
+                else:
+                    in_next = True
+                    resolved[k] = next_owner
+        i = j
+    return {ops[k].seq: resolved[k] for k in range(n)}
 
 
 def _label(bom: Bom, key: str) -> str:
@@ -473,7 +569,9 @@ class OpSupport:
     seq: int
     context: str
     orientation: str
-    fixtures: list[str]  # active fixtures (listed, or carried from the op before)
+    fixtures: list[str]  # active fixtures after the op (listed, or carried from the op before)
+    fixtures_during_insert: list[str] = field(default_factory=list)  # active while parts fly in
+    fixtures_after_insert: list[str] = field(default_factory=list)  # placed only after parts seat
     supported_by: dict[str, list[str]] = field(default_factory=dict)  # line -> supporter labels
     unsupported: dict[str, str] = field(default_factory=dict)  # line -> plain message
     resting: bool = True  # the work rests on an active fixture after the op
@@ -514,16 +612,35 @@ def analyse(d: AssemblyDraft) -> SupportReport:
         R = orientation_matrix(name)
         if op.fixtures:
             active[ctx] = list(op.fixtures)
-        act = active.get(ctx, [])
-        res = OpSupport(seq=op.seq, context=ctx, orientation=name, fixtures=list(act))
+        act_before = list(active.get(ctx, []))
+        after_pns = [str(f)[3:] if str(f).startswith("fx:") else str(f)
+                     for f in (getattr(op, "fixtures_after_insert", None) or ())]
+        after_set = set(after_pns)
+        act_during = [f for f in act_before if f not in after_set]
+        act_after_only = [f for f in dict.fromkeys(after_pns) if f not in act_during]
+        act_after = list(dict.fromkeys(act_before + after_pns))
+        if after_pns:
+            active[ctx] = act_after
+        res = OpSupport(
+            seq=op.seq,
+            context=ctx,
+            orientation=name,
+            fixtures=list(act_after),
+            fixtures_during_insert=act_during,
+            fixtures_after_insert=act_after_only,
+        )
         ops[op.seq] = res
         if g is None:
             continue
-        placed_fx = [f for f in act if fixture_key(f) in g.boxes]
-        holds_all = [f for f in act if f in bom.items and bom.items[f].placement is None]
+        placed_fx = [f for f in act_during if fixture_key(f) in g.boxes]
+        placed_fx_after = [f for f in act_after if fixture_key(f) in g.boxes]
+        holds_all = [f for f in act_after if f in bom.items and bom.items[f].placement is None]
         have = installed.setdefault(ctx, [])
         new = [c.line for c in op.consumes if g.body_box(c.line) is not None]
-        support_set = [fixture_key(f) for f in placed_fx] + list(have)
+        # Post-seat/cure support includes both pre-insert fixtures and clamps/cauls applied after insert.
+        support_set = [fixture_key(f) for f in placed_fx_after] + list(have)
+        cure_m = op_cure_min(op)
+        held_allowed = cure_m < 15.0
         pending = list(new)
         changed = True
         while pending and changed:
@@ -538,7 +655,7 @@ def analyse(d: AssemblyDraft) -> SupportReport:
                     pending.remove(lid)
                     changed = True
                     continue
-                if by or holds_all or lid in op.held:
+                if by or holds_all or (held_allowed and lid in op.held):
                     res.supported_by[lid] = (list(dict.fromkeys(_label(bom, x) for x in by))
                                              or [_label(bom, f) for f in holds_all]
                                              or ["held in place (confirmed)"])
@@ -552,7 +669,10 @@ def analyse(d: AssemblyDraft) -> SupportReport:
             later = sorted({first_install[x] for x in g_candidates(g, lid, bom, ctx)
                             if first_install.get(x, 0) > op.seq})
             mount = op.mounts.get(lid)
-            if mount and not _in(g, mount, support_set):
+            if not held_allowed and lid in op.held:
+                msg = (f"Op {op.seq} marks {what} as held during a {cure_m:g} min cure (>= 15 min): "
+                       "hold with a fixture or clamp instead of hand-holding")
+            elif mount and not _in(g, mount, support_set):
                 msg = (f"Op {op.seq} adds {what} on {_label(bom, mount)}, which is not in yet: fit "
                        f"{_label(bom, mount)} first")
             elif mount:
@@ -574,9 +694,9 @@ def analyse(d: AssemblyDraft) -> SupportReport:
         have += new
         # the work rests on something
         if have and not holds_all:
-            on = rests_on(g, have, placed_fx, R, tol)
+            on = rests_on(g, have, placed_fx_after, R, tol)
             res.rests_on = [_label(bom, fixture_key(f)) for f in on]
-            res.resting = bool(on) or bool(set(op.held) & set(new))  # a held part: someone holds the work
+            res.resting = bool(on) or (held_allowed and bool(set(op.held) & set(new)))  # a held part: someone holds the work
         if not res.resting:
             if ungrounded_from.get(ctx) is None:
                 ungrounded_from[ctx] = op.seq
@@ -691,6 +811,9 @@ def scene_support(d: AssemblyDraft) -> dict:
         out[str(seq)] = {"context": o.context, "orientation": o.orientation,
                          "orientation_label": ORIENTATION_LABEL.get(o.orientation, o.orientation),
                          "rotation": [round(float(x), 6) for x in orientation_matrix(o.orientation).ravel()],
-                         "fixtures": o.fixtures, "supported_by": o.supported_by, "unsupported": o.unsupported,
+                         "fixtures": o.fixtures,
+                         "fixtures_during_insert": o.fixtures_during_insert,
+                         "fixtures_after_insert": o.fixtures_after_insert,
+                         "supported_by": o.supported_by, "unsupported": o.unsupported,
                          "resting": o.resting, "rests_on": o.rests_on}
     return {"checked": r.checked, "ops": out}

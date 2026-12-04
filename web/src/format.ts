@@ -3,9 +3,25 @@ import type { SamplingRule } from "./types";
 export const fmt = (n: number | null | undefined, d = 2) => (n == null || Number.isNaN(n) ? "—" : n.toFixed(d));
 export const fmtMin = (n: number) => fmt(n, 1);
 
-export function fmtTol(plus: number, minus: number, d = 2) {
-  if (Math.abs(plus - minus) < 1e-9) return `±${plus.toFixed(d)}`;
-  return `+${plus.toFixed(d)} / −${minus.toFixed(d)}`;
+export function fmtTol(plus: number, minus: number, dOrUnit: number | string = 2, unit?: string): string {
+  const u = typeof dOrUnit === "string" ? dOrUnit : unit;
+  const explicitD = typeof dOrUnit === "number" ? dOrUnit : undefined;
+  const maxMag = Math.max(Math.abs(plus), Math.abs(minus));
+  const dec = u === "kg"
+    ? Math.max(explicitD ?? 4, 4)
+    : explicitD != null
+      ? (explicitD === 2 && u == null && maxMag > 0 && maxMag < 0.01 ? 4 : explicitD)
+      : (maxMag > 0 && maxMag < 0.01 ? 4 : 2);
+  const suffix = u === "kg" ? " kg" : u === "deg" ? "°" : u === "ea" ? " ea" : "";
+  if (Math.abs(plus - minus) < 1e-9) return `±${plus.toFixed(dec)}${suffix}`;
+  return `+${plus.toFixed(dec)} / −${minus.toFixed(dec)}${suffix}`;
+}
+
+export function fmtCost(amount: number | null | undefined, currency?: string | null): string {
+  if (amount == null || Number.isNaN(amount)) return "—";
+  const num = amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const cur = (currency ?? "").trim().toUpperCase();
+  return cur ? `${cur} ${num}` : num;
 }
 
 export function fmtSampling(s: SamplingRule): string {

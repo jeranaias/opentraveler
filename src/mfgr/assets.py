@@ -344,12 +344,186 @@ def _sheet_files(d) -> dict[str, Path]:
     return out
 
 
+def _box_mesh(cx: float, cy: float, cz: float, sx: float, sy: float, sz: float) -> tuple[np.ndarray, np.ndarray]:
+    """Axis-aligned box centered at (cx, cy, cz) with size (sx, sy, sz) in scene Y-up coords."""
+    hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+    v = np.array([
+        [cx - hx, cy - hy, cz - hz], [cx + hx, cy - hy, cz - hz],
+        [cx + hx, cy + hy, cz - hz], [cx - hx, cy + hy, cz - hz],
+        [cx - hx, cy - hy, cz + hz], [cx + hx, cy - hy, cz + hz],
+        [cx + hx, cy + hy, cz + hz], [cx - hx, cy + hy, cz + hz],
+    ], dtype=np.float64)
+    f = np.array([
+        [0, 2, 1], [0, 3, 2],  # -Z
+        [4, 5, 6], [4, 6, 7],  # +Z
+        [0, 1, 5], [0, 5, 4],  # -Y
+        [3, 6, 2], [3, 7, 6],  # +Y
+        [0, 4, 7], [0, 7, 3],  # -X
+        [1, 2, 6], [1, 6, 5],  # +X
+    ], dtype=np.int64)
+    return v, f
+
+
+def _cyl_mesh(cx: float, cy: float, cz: float, r: float, h: float, axis: str = "y",
+              n: int = 24) -> tuple[np.ndarray, np.ndarray]:
+    """Closed cylinder centered at (cx, cy, cz) with radius r and length h along axis ('x'|'y'|'z')."""
+    ang = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+    ca, sa = np.cos(ang) * r, np.sin(ang) * r
+    hl = h * 0.5
+    if axis == "y":
+        bot = np.column_stack([cx + ca, np.full(n, cy - hl), cz + sa])
+        top = np.column_stack([cx + ca, np.full(n, cy + hl), cz + sa])
+        c_bot, c_top = np.array([[cx, cy - hl, cz]]), np.array([[cx, cy + hl, cz]])
+    elif axis == "x":
+        bot = np.column_stack([np.full(n, cx - hl), cy + ca, cz + sa])
+        top = np.column_stack([np.full(n, cx + hl), cy + ca, cz + sa])
+        c_bot, c_top = np.array([[cx - hl, cy, cz]]), np.array([[cx + hl, cy, cz]])
+    else:
+        bot = np.column_stack([cx + ca, cy + sa, np.full(n, cz - hl)])
+        top = np.column_stack([cx + ca, cy + sa, np.full(n, cz + hl)])
+        c_bot, c_top = np.array([[cx, cy, cz - hl]]), np.array([[cx, cy, cz + hl]])
+    v = np.vstack([bot, top, c_bot, c_top])
+    ib, it = 2 * n, 2 * n + 1
+    tris = []
+    for i in range(n):
+        j = (i + 1) % n
+        tris.append([i, n + i, n + j])
+        tris.append([i, n + j, j])
+        tris.append([ib, j, i])
+        tris.append([it, n + i, n + j])
+    return v, np.array(tris, dtype=np.int64)
+
+
+def _concat_meshes(parts: list[tuple[np.ndarray, np.ndarray]]) -> tuple[np.ndarray, np.ndarray]:
+    vs, fs, off = [], [], 0
+    for v, f in parts:
+        vs.append(v)
+        fs.append(f + off)
+        off += len(v)
+    return np.vstack(vs), np.vstack(fs)
+
+
+def _schematic_mesh(d) -> tuple[np.ndarray, np.ndarray]:
+    """Clean procedural 3D schematic envelope mesh (Y-up mm) for metadata-only bought or
+    consumable items submitted without a 3D CAD file, so every catalog card renders a crisp
+    shaded 3D thumbnail and interactive model preview."""
+    part = getattr(d, "part", None)
+    mb = str(getattr(part, "make_buy", "") or "").lower()
+    if "." in mb:
+        mb = mb.split(".")[-1]
+    desc = f"{getattr(part, 'part_number', '')} {getattr(part, 'description', '')}".lower()
+
+    if any(k in desc for k in ("epoxy", "adhesive", "paste", "resin")):
+        # Twin-barrel dispensing cartridge with manifold collar & nozzle
+        return _concat_meshes([
+            _cyl_mesh(-12.0, 0.0, 0.0, 10.0, 68.0, "y"),
+            _cyl_mesh(12.0, 0.0, 0.0, 10.0, 68.0, "y"),
+            _box_mesh(0.0, -32.0, 0.0, 48.0, 5.0, 24.0),
+            _box_mesh(0.0, 35.0, 0.0, 44.0, 6.0, 22.0),
+            _cyl_mesh(0.0, 44.0, 0.0, 6.5, 14.0, "y"),
+            _cyl_mesh(0.0, 53.0, 0.0, 3.5, 8.0, "y"),
+        ])
+    if any(k in desc for k in ("primer", "topcoat", "paint", "beads", "spacer")) or mb == "consumable":
+        # Industrial lidded chemical / consumable canister
+        return _concat_meshes([
+            _cyl_mesh(0.0, 0.0, 0.0, 24.0, 56.0, "y"),
+            _cyl_mesh(0.0, 28.5, 0.0, 25.5, 4.0, "y"),
+            _cyl_mesh(0.0, 33.0, 0.0, 14.0, 6.0, "y"),
+            _cyl_mesh(0.0, 37.5, 0.0, 15.0, 5.0, "y"),
+        ])
+    if any(k in desc for k in ("fastener", "hardware", "hinge", "kit")):
+        # Compartmentalized hardware kit tray with representative pins/bosses
+        return _concat_meshes([
+            _box_mesh(0.0, -8.0, 0.0, 84.0, 6.0, 56.0),
+            _box_mesh(0.0, 2.0, -25.5, 84.0, 16.0, 5.0),
+            _box_mesh(0.0, 2.0, 25.5, 84.0, 16.0, 5.0),
+            _box_mesh(-39.5, 2.0, 0.0, 5.0, 16.0, 46.0),
+            _box_mesh(39.5, 2.0, 0.0, 5.0, 16.0, 46.0),
+            _box_mesh(0.0, 0.0, 0.0, 4.0, 12.0, 46.0),
+            _cyl_mesh(-20.0, 0.0, -10.0, 5.0, 14.0, "y"),
+            _cyl_mesh(-20.0, 0.0, 10.0, 5.0, 14.0, "y"),
+            _cyl_mesh(20.0, 0.0, -10.0, 5.0, 14.0, "y"),
+            _cyl_mesh(20.0, 0.0, 10.0, 5.0, 14.0, "y"),
+        ])
+    if any(k in desc for k in ("antenna",)):
+        # Diversity antenna pair on ground plane base
+        return _concat_meshes([
+            _box_mesh(0.0, -24.0, 0.0, 64.0, 5.0, 28.0),
+            _cyl_mesh(-18.0, -18.0, 0.0, 5.5, 8.0, "y"),
+            _cyl_mesh(18.0, -18.0, 0.0, 5.5, 8.0, "y"),
+            _cyl_mesh(-18.0, 10.0, 0.0, 2.8, 52.0, "y"),
+            _cyl_mesh(18.0, 10.0, 0.0, 2.8, 52.0, "y"),
+            _cyl_mesh(-18.0, 38.0, 0.0, 4.2, 6.0, "y"),
+            _cyl_mesh(18.0, 38.0, 0.0, 4.2, 6.0, "y"),
+        ])
+    if any(k in desc for k in ("valve", "plumbing", "fuel")):
+        # Inline fuel valve / plumbing manifold with inlet/outlet ports & actuator tower
+        return _concat_meshes([
+            _box_mesh(0.0, -4.0, 0.0, 34.0, 24.0, 26.0),
+            _cyl_mesh(-26.0, -4.0, 0.0, 5.0, 20.0, "x"),
+            _cyl_mesh(26.0, -4.0, 0.0, 5.0, 20.0, "x"),
+            _cyl_mesh(0.0, 18.0, 0.0, 11.0, 22.0, "y"),
+            _cyl_mesh(0.0, 31.0, 0.0, 7.0, 6.0, "y"),
+        ])
+    if any(k in desc for k in ("harness", "wiring", "cable")):
+        # Multi-way aerospace harness hub & twin connector shells
+        return _concat_meshes([
+            _box_mesh(0.0, 0.0, 0.0, 52.0, 18.0, 32.0),
+            _cyl_mesh(-34.0, 0.0, -8.0, 5.0, 18.0, "x"),
+            _cyl_mesh(-34.0, 0.0, 8.0, 5.0, 18.0, "x"),
+            _cyl_mesh(34.0, 0.0, 0.0, 6.5, 22.0, "x"),
+            _box_mesh(0.0, 11.5, 0.0, 38.0, 5.0, 22.0),
+        ])
+    if any(k in desc for k in ("battery", "pack", "life")):
+        # LiFe battery pack with recessed top header & twin lead bosses
+        return _concat_meshes([
+            _box_mesh(0.0, 0.0, 0.0, 66.0, 22.0, 36.0),
+            _box_mesh(0.0, 12.5, 0.0, 58.0, 4.0, 28.0),
+            _cyl_mesh(-18.0, 16.5, 0.0, 3.5, 8.0, "y"),
+            _cyl_mesh(18.0, 16.5, 0.0, 3.5, 8.0, "y"),
+        ])
+    if any(k in desc for k in ("servo",)):
+        # Dual servo housing with mounting ears and output splines
+        return _concat_meshes([
+            _box_mesh(-16.0, 0.0, 0.0, 24.0, 32.0, 14.0),
+            _box_mesh(-16.0, 8.0, 0.0, 34.0, 4.0, 14.0),
+            _cyl_mesh(-21.0, 19.0, 0.0, 4.0, 7.0, "y"),
+            _box_mesh(16.0, 0.0, 0.0, 24.0, 32.0, 14.0),
+            _box_mesh(16.0, 8.0, 0.0, 34.0, 4.0, 14.0),
+            _cyl_mesh(11.0, 19.0, 0.0, 4.0, 7.0, "y"),
+        ])
+    # Default bought avionics / electrical / switch enclosure with mounting flanges & connector boss
+    return _concat_meshes([
+        _box_mesh(0.0, 0.0, 0.0, 62.0, 18.0, 42.0),
+        _box_mesh(-36.0, -7.0, 0.0, 12.0, 4.0, 34.0),
+        _box_mesh(36.0, -7.0, 0.0, 12.0, 4.0, 34.0),
+        _cyl_mesh(-36.0, -4.5, -10.0, 2.2, 2.5, "y"),
+        _cyl_mesh(-36.0, -4.5, 10.0, 2.2, 2.5, "y"),
+        _cyl_mesh(36.0, -4.5, -10.0, 2.2, 2.5, "y"),
+        _cyl_mesh(36.0, -4.5, 10.0, 2.2, 2.5, "y"),
+        _cyl_mesh(0.0, 2.0, 25.0, 4.5, 10.0, "z"),
+    ])
+
+
 def build_assets(d, out_dir: str | Path, assets_dir: str | Path) -> dict[str, str]:
     """The manifest of a draft's view assets (see the module doc). A part with no model or a
-    model that cannot be read still gets its sheet files; failures are logged, never raised."""
+    model that cannot be read still gets its sheet files; metadata-only bought/consumable items
+    receive a clean schematic 3D envelope mesh and thumbnail so every catalog card renders."""
     out_dir = Path(out_dir)
     manifest: dict[str, str] = {}
     glb = Path(d.geometry.glb_path) if d.geometry.glb_path else out_dir / "model.glb"
+    if not glb.is_file():
+        mb = str(getattr(getattr(d, "part", None), "make_buy", "") or "").lower()
+        if "." in mb:
+            mb = mb.split(".")[-1]
+        if mb in ("buy", "consumable"):
+            try:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                sp, si = _schematic_mesh(d)
+                glb = out_dir / "model.glb"
+                write_glb(glb, sp, si)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("assets for %s: schematic mesh failed (%s: %s)", d.id, type(exc).__name__, exc)
     if glb.is_file():
         try:
             manifest["glb"] = publish(glb, assets_dir)

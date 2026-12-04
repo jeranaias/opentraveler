@@ -7,17 +7,26 @@ change is audited and returns the assembly view.
 
 from __future__ import annotations
 
+import asyncio
+import csv
 import hashlib
+import inspect
+import io
 import json
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
+from mfgr.api.package_zip import render_assembly_preview_traveler_pdf
+from mfgr.api.runner import AssemblyJobManager
+from mfgr.api.service import MIN_WAIVER_REASON, sanitize_payload
+from mfgr.assembly import bom_io
 from mfgr.assembly import checks as checks_mod
 from mfgr.assembly import dfa as dfa_mod
 from mfgr.assembly import docs as docs_mod
@@ -30,6 +39,109 @@ from mfgr.assembly.model import approval_hash
 from mfgr.assembly.service import AsmConflict, AsmInvalid, AsmNotFound, AssemblyService
 
 MAX_BYTES = 200 * 1024 * 1024
+
+
+def _bom_csv_response(d, kind: str) -> Response:
+    rows = to_rows(d.ebom if kind == "ebom" else d.mbom)
+    buf = io.StringIO()
+    if rows:
+        cols = list(dict.fromkeys([*rows[0].keys(), "phantom", "origin"]))
+    else:
+        cols = ["level", "find", "part_number", "revision", "description", "qty", "unit", "phantom", "origin"]
+    w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore", lineterminator="\n")
+    w.writeheader()
+    for row in rows:
+        w.writerow(row)
+    return Response(
+        buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{d.root}_{kind}.csv"'},
+    )
+
+
+def _kits_csv_bytes(d, group_by: str) -> str:
+    cols = [
+        "group", "partner", "op_seq", "op_title", "work_center_id",
+        "item_type", "find", "part_number", "description", "qty", "unit", "basis", "location",
+    ]
+    flat: list[dict[str, Any]] = []
+    for k in kits(d):
+        partner = k.get("partner") or "Unassigned"
+        grp = partner if group_by == "partner" else f"Op {k['seq']}"
+        for r in k.get("rows") or []:
+            flat.append({
+                "group": grp,
+                "partner": partner,
+                "op_seq": k["seq"],
+                "op_title": k["title"],
+                "work_center_id": k.get("work_center_id") or "",
+                "item_type": "part",
+                "find": r.get("find", ""),
+                "part_number": r["part_number"],
+                "description": r.get("description", ""),
+                "qty": r.get("qty", 1),
+                "unit": r.get("unit", "ea"),
+                "basis": r.get("basis") or "each",
+                "location": r.get("location", ""),
+            })
+        for f in k.get("fixtures_stage") or []:
+            flat.append({
+                "group": grp,
+                "partner": partner,
+                "op_seq": k["seq"],
+                "op_title": k["title"],
+                "work_center_id": k.get("work_center_id") or "",
+                "item_type": "fixture_stage",
+                "find": "FX+",
+                "part_number": f["part_number"],
+                "description": f.get("description", ""),
+                "qty": 1,
+                "unit": "ea",
+                "basis": "each",
+                "location": "tooling (stage)",
+            })
+        for f in k.get("fixtures_return") or []:
+            flat.append({
+                "group": grp,
+                "partner": partner,
+                "op_seq": k["seq"],
+                "op_title": k["title"],
+                "work_center_id": k.get("work_center_id") or "",
+                "item_type": "fixture_return",
+                "find": "FX-",
+                "part_number": f["part_number"],
+                "description": f.get("description", ""),
+                "qty": 1,
+                "unit": "ea",
+                "basis": "each",
+                "location": "tooling (return)",
+            })
+    if group_by == "partner":
+        flat.sort(key=lambda r: (r["partner"], int(r["op_seq"]), r["item_type"], str(r["find"]), r["part_number"]))
+    else:
+        flat.sort(key=lambda r: (int(r["op_seq"]), r["item_type"], str(r["find"]), r["part_number"]))
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=cols, lineterminator="\n")
+    w.writeheader()
+    for row in flat:
+        w.writerow(row)
+    return buf.getvalue()
+
+
+def _validate_waypoints(raw: Any) -> list[list[float]]:
+    if not isinstance(raw, list) or not raw:
+        raise HTTPException(422, "path must be a non-empty list of [x, y, z] waypoints (mm)")
+    pts: list[list[float]] = []
+    for p in raw:
+        if not isinstance(p, (list, tuple)) or len(p) != 3:
+            raise HTTPException(422, "each waypoint must be a 3-element [x, y, z] coordinate")
+        try:
+            pts.append([float(p[0]), float(p[1]), float(p[2])])
+        except (TypeError, ValueError):
+            raise HTTPException(422, "waypoint coordinates must be numbers") from None
+    if any(abs(c) > 1e-9 for c in pts[-1]):
+        pts.append([0.0, 0.0, 0.0])
+    return pts
 
 
 def view(svc: AssemblyService, asm_id: str) -> dict:
@@ -48,15 +160,17 @@ def view(svc: AssemblyService, asm_id: str) -> dict:
     out["dfa"] = dfa_mod.analyse_dfa(d, shop=shop).model_dump(mode="json")
     from mfgr.assembly.rollup import rollup
     out["rollup"] = d.rollup or rollup(d, shop, svc.bounds(d))
-    return out
+    return sanitize_payload(out)
 
 
 def _who(ident: Identity, user: str | None, what: str, role: str = REVIEWER) -> str:
     return auth.acting(ident, user, what, role).user
 
 
-def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=None) -> APIRouter:
+def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=None,
+           jobs: AssemblyJobManager | None = None) -> APIRouter:
     r = APIRouter(dependencies=[Depends(auth.current_identity)])
+    job_mgr = jobs or AssemblyJobManager(max_workers=4)
 
     def guard(fn, *a, **kw):
         try:
@@ -72,15 +186,34 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
     def list_assemblies():
         return svc.list()
 
-    @r.post("/assemblies", status_code=201)
-    async def create(bom: UploadFile = File(...), sequence: UploadFile | None = File(None),
+    @r.get("/assemblies/jobs")
+    def list_assembly_jobs():
+        return {"jobs": job_mgr.list_jobs()}
+
+    @r.get("/assemblies/jobs/{job_id}")
+    def get_assembly_job(job_id: str):
+        rec = job_mgr.get(job_id)
+        if rec is None:
+            raise HTTPException(404, f"unknown assembly job {job_id}")
+        return rec
+
+    @r.post("/assemblies", status_code=202)
+    async def create(request: Request,
+                     bom: UploadFile = File(...), sequence: UploadFile | None = File(None),
                      step: UploadFile | None = File(None), meshes_: list[UploadFile] = File(default=[], alias="meshes"),
                      project: str | None = Form(None), declared_mass_kg: float | None = Form(None),
                      declared_cg_mm: str | None = Form(None), fixtures: str | None = Form(None),
                      release_after: str | None = Form(None), process_pack: str | None = Form(None),
-                     user: str | None = Form(None), ident: Identity = Depends(auth.current_identity)):
+                     user: str | None = Form(None), sync: bool | None = None,
+                     ident: Identity = Depends(auth.current_identity)):
         """An indented BOM (csv / xlsx / json), with an optional build sequence (json), an
-        assembly STEP (placements), item meshes (stl / glb) and fixture items (json list)."""
+        assembly STEP (placements), item meshes (stl / glb) and fixture items (json list).
+
+        Dispatches heavy mesh/collision analysis onto a bounded background worker pool (<= 4
+        threads) so the FastAPI event loop stays responsive. ``POST /api/assemblies`` returns
+        ``202 Accepted`` with ``{job_id, assembly_id, status}`` by default (pass ``?sync=true``
+        for synchronous test creation). Legacy ``POST /assemblies`` runs off the event loop and
+        returns ``201`` unless ``?sync=false`` is given."""
         who = _who(ident, user, "an assembly import")
         total = 0
 
@@ -114,11 +247,50 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                 assert isinstance(fx, list)
             except (ValueError, AssertionError):
                 raise HTTPException(422, "fixtures is a JSON list of items") from None
-        d = guard(svc.create, bb, bom.filename or "bom.csv", who, sequence=seq, step=st, meshes=ms,
-                  project=project, declared_mass_kg=declared_mass_kg, declared_cg_mm=cg, fixtures=fx,
-                  release_after=[x for x in re.split(r"[;,\s]+", release_after or "") if x],
-                  process_pack=process_pack)
-        return view(svc, d.id)
+
+        bom_name = bom.filename or "bom.csv"
+        # Fast pre-validation of BOM & sequence so malformed uploads fail immediately with 422
+        try:
+            bom_io.load_bom(bb or b"", bom_name)
+            if seq:
+                bom_io.load_sequence(seq)
+        except (bom_io.BomError, ValueError, KeyError) as exc:
+            raise HTTPException(422, str(exc)) from None
+
+        rel_after = [x for x in re.split(r"[;,\s]+", release_after or "") if x]
+
+        def _execute() -> tuple[str, dict[str, Any]]:
+            d = svc.create(bb, bom_name, who, sequence=seq, step=st, meshes=ms,
+                           project=project, declared_mass_kg=declared_mass_kg, declared_cg_mm=cg, fixtures=fx,
+                           release_after=rel_after, process_pack=process_pack)
+            return d.id, view(svc, d.id)
+
+        is_api_prefix = request.url.path.startswith("/api/")
+        run_sync = sync if sync is not None else (not is_api_prefix)
+        if run_sync:
+            loop = asyncio.get_running_loop()
+            fut = job_mgr.submit_future(_execute)
+            try:
+                _asm_id, res_view = await asyncio.wrap_future(fut, loop=loop)
+            except AsmNotFound as e:
+                raise HTTPException(404, f"not found: {e.args[0] if e.args else ''}") from None
+            except AsmInvalid as e:
+                raise HTTPException(422, str(e)) from None
+            except AsmConflict as e:
+                raise HTTPException(409, e.detail) from None
+            return JSONResponse(res_view, status_code=201)
+
+        rec = job_mgr.submit(_execute)
+        prefix = "/api" if is_api_prefix else ""
+        return JSONResponse(
+            {
+                "job_id": rec["job_id"],
+                "assembly_id": rec["assembly_id"],
+                "status": rec["status"],
+                "status_url": f"{prefix}/assemblies/jobs/{rec['job_id']}",
+            },
+            status_code=202,
+        )
 
     @r.get("/assemblies/{asm_id}")
     def get_one(asm_id: str):
@@ -127,15 +299,17 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
     @r.get("/assemblies/{asm_id}/scene")
     def get_scene(asm_id: str):
         d = guard(svc.get, asm_id)
-        sc = scene_mod.scene(d, svc.bounds(d))
-        sc["ops"] = [{"seq": o.seq, "title": o.title, "kind": o.kind, "fixtures": o.fixtures, "works_on": o.works_on,
-                      "partner": o.partner} for o in d.ordered_ops()]
+        bounds = svc.bounds(d)
+        sc = scene_mod.scene(d, bounds)
+        sc["ops"] = [{"seq": o.seq, "title": o.title, "kind": o.kind, "fixtures": o.fixtures,
+                      "fixtures_after_insert": list(getattr(o, "fixtures_after_insert", ()) or ()),
+                      "works_on": o.works_on, "partner": o.partner} for o in d.ordered_ops()]
         # item meshes as immutable content-addressed assets (fetched once, cached for good)
         sc["blobs"] = svc.blob_urls(d)
         sc["support"] = support_mod.scene_support(d)
         from mfgr.assembly import collide
 
-        sc["steps"] = collide.scene_steps(d)
+        sc["steps"] = collide.scene_steps(d, bounds=bounds)
         return sc
 
     @r.get("/assemblies/{asm_id}/mesh/{pn}")
@@ -193,6 +367,66 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         who = _who(ident, body.get("user"), "an op edit")
         guard(svc.edit_op, asm_id, seq, dict(body.get("changes") or {}), who, body.get("reason"))
         return view(svc, asm_id)
+
+    def _update_op_path_impl(asm_id: str, seq: int, body: dict[str, Any], ident: Identity) -> dict:
+        who = _who(ident, body.get("user"), "editing insertion path waypoints")
+        d = guard(svc.get, asm_id)
+        op = d.op(seq)
+        if op is None:
+            raise HTTPException(404, f"no op {seq}")
+        reason = str(body.get("reason") or "updated insertion path waypoints").strip()
+
+        def _resolve_line(key: str) -> str:
+            if any(c.line == key for c in op.consumes):
+                return key
+            # Also match by child part_number on this op's consumed lines
+            for c in op.consumes:
+                ln = d.mbom.line(c.line)
+                if ln is not None and ln.child == key:
+                    return c.line
+            return key
+
+        updates: dict[str, list[list[float]]] = {}
+        if isinstance(body.get("paths"), dict) and body["paths"]:
+            for raw_k, raw_pts in body["paths"].items():
+                updates[_resolve_line(str(raw_k))] = _validate_waypoints(raw_pts)
+        else:
+            raw_pts = body.get("path") if body.get("path") is not None else body.get("waypoints")
+            if raw_pts is None:
+                raise HTTPException(422, "send {line, path: [[x,y,z], ...]} or {paths: {line: [[x,y,z], ...]}}")
+            pts = _validate_waypoints(raw_pts)
+            target_line = body.get("line") or body.get("part_ref")
+            if not target_line:
+                if len(op.consumes) == 1:
+                    target_line = op.consumes[0].line
+                else:
+                    raise HTTPException(422, "specify line (or part_ref) when op consumes multiple lines")
+            updates[_resolve_line(str(target_line))] = pts
+
+        updater = getattr(svc, "update_op_path", None)
+        if callable(updater):
+            params = inspect.signature(updater).parameters
+            if "paths" in params:
+                guard(updater, asm_id, seq, paths=updates, who=who, reason=reason)
+            else:
+                for lid, pts in updates.items():
+                    guard(updater, asm_id, seq, lid, pts, who, reason)
+        else:
+            merged = {**dict(op.paths or {}), **updates}
+            guard(svc.edit_op, asm_id, seq, {"paths": merged}, who, reason)
+        return view(svc, asm_id)
+
+    @r.patch("/assemblies/{asm_id}/ops/{seq}/path")
+    def patch_op_path(asm_id: str, seq: int, body: dict[str, Any] = Body(...),
+                      ident: Identity = Depends(auth.current_identity)):
+        """Update insertion path waypoints on an operation without deleting MBOM lines."""
+        return _update_op_path_impl(asm_id, seq, body, ident)
+
+    @r.patch("/assemblies/{asm_id}/operations/{seq}/path")
+    def patch_operation_path(asm_id: str, seq: int, body: dict[str, Any] = Body(...),
+                             ident: Identity = Depends(auth.current_identity)):
+        """Alias for ``PATCH /assemblies/{asm_id}/ops/{seq}/path``."""
+        return _update_op_path_impl(asm_id, seq, body, ident)
 
     @r.post("/assemblies/{asm_id}/operations/reorder")
     def reorder(asm_id: str, body: dict[str, Any] = Body(...), ident: Identity = Depends(auth.current_identity)):
@@ -296,11 +530,61 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
     @r.post("/assemblies/{asm_id}/waivers")
     def add_waiver(asm_id: str, body: dict[str, Any] = Body(...), ident: Identity = Depends(auth.current_identity)):
         who = _who(ident, body.get("user"), "waiving a release gate", APPROVER)
-        op_val = body.get("op")
+        op_val = body.get("op") if body.get("op") is not None else body.get("op_seq")
         op_seq = int(op_val) if op_val is not None and str(op_val).strip() != "" else None
+        ref_val = body.get("ref") or body.get("part_ref")
         guard(svc.waive_gate, asm_id, str(body.get("gate") or ""), str(body.get("reason") or ""), who,
-              ref=body.get("ref"), op=op_seq)
+              ref=ref_val, op=op_seq)
         return view(svc, asm_id)
+
+    @r.post("/assemblies/{asm_id}/gates/{gate}/waive")
+    def waive_gate_targeted(asm_id: str, gate: str, body: dict[str, Any] = Body(...),
+                            ident: Identity = Depends(auth.current_identity)):
+        """Record a substantive, targeted waiver for a release gate (requires reason >= 20 chars).
+        Accepts ``{reason, role?, op_seq?, part_ref?, user?}``."""
+        who = _who(ident, body.get("user"), "waiving a release gate", APPROVER)
+        why = str(body.get("reason") or "").strip()
+        if len(why) < MIN_WAIVER_REASON:
+            raise HTTPException(
+                422,
+                f"gate waiver reason must be at least {MIN_WAIVER_REASON} characters",
+            )
+        op_val = body.get("op_seq") if body.get("op_seq") is not None else body.get("op")
+        op_seq: int | None = None
+        if op_val is not None and str(op_val).strip() != "":
+            try:
+                op_seq = int(op_val)
+            except (TypeError, ValueError):
+                raise HTTPException(422, "op_seq must be an integer") from None
+        part_ref = str(body.get("part_ref") or body.get("ref") or "").strip() or None
+        role = str(body.get("role") or "").strip() or None
+
+        params = inspect.signature(svc.waive_gate).parameters
+        kwargs: dict[str, Any] = {}
+        if "role" in params:
+            kwargs["role"] = role
+        if "op_seq" in params:
+            kwargs["op_seq"] = op_seq
+        elif "op" in params:
+            kwargs["op"] = op_seq
+        if "part_ref" in params:
+            kwargs["part_ref"] = part_ref
+        elif "ref" in params:
+            if op_seq is not None and part_ref and not part_ref.startswith("op:"):
+                kwargs["ref"] = f"op:{op_seq}:{part_ref}"
+            else:
+                kwargs["ref"] = part_ref
+        guard(svc.waive_gate, asm_id, gate, why, who, **kwargs)
+        out = view(svc, asm_id)
+        if role and out.get("waivers"):
+            # Surface role on the newest waiver record when a legacy GateWaiver lacks the field
+            latest = out["waivers"][-1]
+            latest.setdefault("role", role)
+            if part_ref:
+                latest.setdefault("part_ref", part_ref)
+            if op_seq is not None:
+                latest.setdefault("op_seq", op_seq)
+        return out
 
     @r.delete("/assemblies/{asm_id}/waivers/{waiver_id}")
     def delete_waiver(asm_id: str, waiver_id: str, body: dict[str, Any] = Body(default={}),
@@ -340,7 +624,66 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
               body.get("ncr"), body.get("note"), actual_min=act)
         return view(svc, asm_id)
 
-    # ---------- documents ----------
+    # ---------- documents (direct read-only routes + legacy /outputs) ----------
+
+    @r.get("/assemblies/{asm_id}/traveler/preview.pdf")
+    def traveler_preview_pdf(asm_id: str):
+        """Stream a DRAFT-watermarked assembly traveler PDF even before assembly approval."""
+        d = guard(svc.get, asm_id)
+        pdf_bytes = render_assembly_preview_traveler_pdf(d, svc.shop())
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{d.root}_traveler_preview.pdf"'},
+        )
+
+    @r.get("/assemblies/{asm_id}/kits.pdf")
+    def kits_pick_pdf(asm_id: str, group_by: str = "op"):
+        """Stream a Kit Pick List PDF (``group_by=op`` or ``group_by=partner``)."""
+        if group_by not in ("op", "partner"):
+            raise HTTPException(422, "group_by must be 'op' or 'partner'")
+        d = guard(svc.get, asm_id)
+        shop = svc.shop()
+        with tempfile.TemporaryDirectory(prefix="ot_kits_") as tmp:
+            out_pdf = Path(tmp) / "kits.pdf"
+            params = inspect.signature(docs_mod.kits_pdf).parameters
+            if "group_by" in params:
+                docs_mod.kits_pdf(d, out_pdf, shop=shop, group_by=group_by)
+            else:
+                target_d = d
+                if group_by == "partner":
+                    ordered = sorted(d.ordered_ops(), key=lambda o: (o.partner or "Unassigned", o.seq))
+                    target_d = d.model_copy(update={"operations": ordered})
+                docs_mod.kits_pdf(target_d, out_pdf, shop=shop)
+            pdf_bytes = out_pdf.read_bytes()
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{d.root}_kits_{group_by}.pdf"'},
+        )
+
+    @r.get("/assemblies/{asm_id}/kits.csv")
+    def kits_pick_csv(asm_id: str, group_by: str = "op"):
+        """Stream a Kit Pick List CSV (``group_by=op`` or ``group_by=partner``)."""
+        if group_by not in ("op", "partner"):
+            raise HTTPException(422, "group_by must be 'op' or 'partner'")
+        d = guard(svc.get, asm_id)
+        csv_text = _kits_csv_bytes(d, group_by)
+        return Response(
+            content=csv_text,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{d.root}_kits_{group_by}.csv"'},
+        )
+
+    @r.get("/assemblies/{asm_id}/ebom.csv")
+    def get_ebom_csv(asm_id: str):
+        """Stream the assembly EBOM as CSV."""
+        return _bom_csv_response(guard(svc.get, asm_id), "ebom")
+
+    @r.get("/assemblies/{asm_id}/mbom.csv")
+    def get_mbom_csv(asm_id: str):
+        """Stream the assembly MBOM as CSV."""
+        return _bom_csv_response(guard(svc.get, asm_id), "mbom")
 
     def _out(asm_id: str) -> Path:
         p = svc.dir(asm_id) / "outputs"
@@ -399,6 +742,10 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
             rep = dfa_mod.analyse_dfa(d, shop=shop)
             return Response(json.dumps(dfa_mod.change_requests(rep), indent=2), media_type="application/json",
                             headers={"Content-Disposition": f'attachment; filename="{d.root}_dfa_change_requests.json"'})
+        if name == "traveler-preview.pdf":
+            pdf_bytes = render_assembly_preview_traveler_pdf(d, shop)
+            return Response(content=pdf_bytes, media_type="application/pdf",
+                            headers={"Content-Disposition": f'attachment; filename="{d.root}_traveler_preview.pdf"'})
         if name.startswith("traveler-"):
             sn, _, ext = name[len("traveler-"):].rpartition(".")
             unit = next((s for s in d.serials if s.serial == sn), None)
@@ -411,18 +758,7 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                 doc("traveler.pdf", p, serial=sn)
                 return FileResponse(p, media_type="application/pdf", filename=f"{d.root}_SN{sn}_traveler.pdf")
         if name in ("ebom.csv", "mbom.csv"):
-            import csv
-            import io
-
-            rows = to_rows(d.ebom if name == "ebom.csv" else d.mbom)
-            buf = io.StringIO()
-            w = csv.DictWriter(buf, fieldnames=list(rows[0].keys()) + ["phantom", "origin"], extrasaction="ignore",
-                               lineterminator="\n")
-            w.writeheader()
-            for row in rows:
-                w.writerow(row)
-            return Response(buf.getvalue(), media_type="text/csv",
-                            headers={"Content-Disposition": f'attachment; filename="{d.root}_{name}"'})
+            return _bom_csv_response(d, name[:-4])
         raise HTTPException(404, f"unknown output {name}")
 
     return r

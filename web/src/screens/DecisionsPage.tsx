@@ -4,6 +4,7 @@ import { shopApi } from "../shopApi";
 import type { Draft, DraftSummary, Me } from "../types";
 import { pool } from "../paging";
 import type { ReviewRule, ShopConfig } from "../shopTypes";
+import { openDecisions } from "../decide";
 import { buildQueue, gapCeiling, groupCount, queueCount, type QGroup, type QItem } from "../queue";
 import { reasonOk, recentReason, rememberReason } from "../flags";
 import { rememberReturn } from "../components/ShopFixLink";
@@ -98,6 +99,7 @@ export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void
   const approver = !data?.me || data.me.roles.includes("approver");
   const parts = data?.drafts.length ?? 0;
   const total = queueCount(groups);
+  const rawTotal = useMemo(() => (data ? data.drafts.reduce((a, d) => a + openDecisions(d).count, 0) : 0), [data]);
 
   const toggleGroup = (k: string) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const reasonOf = (g: QGroup) => reasons[g.key] ?? "";
@@ -195,7 +197,11 @@ export function DecisionsPage(props: { toast: (m: string, err?: boolean) => void
         <div className="ph-title">
           <h1>Decisions</h1>
           <div className="muted">
-            {data ? <>{pl(total, "open decision")} on {pl(parts, "open part")}, grouped by cause. </> : null}
+            {data ? (
+              rawTotal > 0 && rawTotal !== total
+                ? <>{pl(rawTotal, "open decision")} ({pl(total, "card")}) on {pl(parts, "open part")}, grouped by cause. </>
+                : <>{pl(total, "open decision")} on {pl(parts, "open part")}, grouped by cause. </>
+            ) : null}
             Confirm a group with one reason, or fix it once in Shop.
           </div>
         </div>

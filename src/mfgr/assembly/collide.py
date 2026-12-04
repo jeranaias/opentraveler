@@ -15,33 +15,295 @@ from B's surface means the solids overlap by at least d there; the depth of a pa
 such d both ways. The resolution is the sample spacing: an overlap thinner than it between two
 faces with no vertex or sample inside the other body can be missed. Open meshes are judged as
 closed by the winding number (a sheet still reads its inside from its normals) and are noted.
+
+Acceleration pipeline (identical verdicts to the exact reference method ``analyse_exact``):
+
+1. **Conservative envelope decimation** (``mesh.conservative_decimate``): dense meshes get a
+   simplified proxy with a certified two-sided Hausdorff error bound (reported on
+   ``Collisions.decimation_error_mm``). Inflating proxy triangle AABBs by that error bound
+   produces a strictly conservative broad-phase envelope (zero false negatives). Final
+   penetration and clearance confirmation ALWAYS evaluates on the full-resolution mesh.
+2. **Per-body thin-wall sampling**: surface sample spacing is computed per body from its minor
+   OBB dimension / wall thickness and diagonal (clamped to ``[MIN_SPACING_MM, MAX_SPACING_MM]``),
+   always including triangle vertices and unique edge midpoints on thin bodies
+   (``min_dim <= THIN_BODY_MM``) so thin skins, ribs, and baffles cannot be missed in large
+   assemblies.
+3. **True two-stage coarse-to-fine swept collision engine**:
+   - *Stage 1 (Broad-phase / Coarse)*: per-op cached body-level ``AABBTree`` culls static
+     obstacles against the swept AABB, then partitions each path into ``COARSE_STEP_MM`` (40 mm)
+     swept intervals tested via conservative swept AABB and dual-BVH (``TriBVH.overlaps_bvh_swept``)
+     so thin walls cannot be jumped while clear intervals are rejected in O(log F).
+   - *Stage 2 (Narrow-phase / Exact Fine)*: every candidate pair and interval flagged by Stage 1
+     is refined to ``step_fine`` (default ``5.0 mm``) with continuous thin-wall sub-stepping when
+     a thin-body segment bridges a wall, confirmed via exact ``TriBVH.nearest_distance()`` and
+     exact ray-in-solid / convex half-space checks.
+4. **Exact BVH nearest-triangle surface distance**: ``surface_distance()`` uses branch-and-bound
+   ``TriBVH.nearest_distance()`` (Ericson Voronoi formulation) across all mesh sizes, eliminating
+   the ``k=8`` vertex-proxy overestimate on ``> 600``-face curved shells.
+5. **Post-insertion fixture staging**: optional ``op.fixtures_after_insert`` excludes clamps/cauls
+   placed after seating from that op's insertion sweep while keeping them active in the seated
+   static state and subsequent ops.
+6. **Bounded multiprocessing**: distributes independent op/station checks across worker processes
+   strictly capped to ``<= DEFAULT_MAX_WORKERS`` (6) workers (configurable via ``workers`` arg,
+   ``tolerances["collide_workers"]``, ``OT_COLLIDE_WORKERS``, or ``MFGR_COLLIDE_WORKERS``).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
+import multiprocessing
+import os
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import bvh as bvh_mod
+from . import mesh as mesh_mod
 from . import scene as scene_mod
 from .model import AssemblyDraft, Clash, Collisions
-from .support import (_samples, fixture_key, op_owners, normal_orientation, orientation_matrix,
-                      point_triangle_distance)
+from .support import fixture_key, normal_orientation, op_owners, orientation_matrix
+
+log = logging.getLogger(__name__)
 
 INTERFERENCE_MM = 0.2
 PATH_STEP_MM = 5.0
-#: finest sample spacing (mm); coarser for big bodies (MAX_SAMPLES per body in support)
-SPACING_MM = 1.5
+#: minimum animated frames per move sampled on the StepPlayer quadratic ease-out curve
+PLAYER_EASE_FRAMES = 25
+#: Stage-1 coarse swept interval span (mm) for two-stage coarse-to-fine path checks
+COARSE_STEP_MM = 40.0
+#: per-body surface sample spacing bounds (mm)
+MIN_SPACING_MM = 1.0
+MAX_SPACING_MM = 8.0
+#: backward-compatible alias for finest sample spacing (mm)
+SPACING_MM = MIN_SPACING_MM
+#: bodies with minor OBB thickness / shell wall thickness <= this always include edge midpoints
+THIN_BODY_MM = 6.0
+#: memory cap on area-weighted interior samples per body piece
+MAX_BODY_SAMPLES = 12_000
+#: cap on explicit edge midpoints per body piece (all thin meshes up to ~8k faces keep 100%)
+MAX_EDGE_MIDPOINTS = 12_000
 #: a default (straight-down) path lifts the part this many times its own height (at least MIN_LIFT_MM)
 LIFT = 1.2
 MIN_LIFT_MM = 50.0
-#: meshes up to this many faces get the exact point-to-surface distance (else nearest samples)
+#: legacy face-count constant kept for API compatibility (surface_distance is now exact for all sizes)
 EXACT_FACES = 600
 #: a point is inside when its winding number is above this (on the surface it is 0.5)
 INSIDE = 0.75
+#: upper cap on parallel collision workers (strictly <= 6 on shared machines)
+DEFAULT_MAX_WORKERS = 6
+#: target face count per piece for the conservative decimated envelope (meshes above this are decimated)
+DECIMATE_TARGET_FACES = 2000
+DECIMATE_MIN_FACES = DECIMATE_TARGET_FACES
+#: minimum total triangle count or task count before spawning multiprocessing workers
+MP_MIN_FACES = 10_000
+MP_MIN_TASKS = 16
+
+
+def resolve_workers(workers: int | None = None, tolerances: dict | None = None) -> int:
+    """Resolve the collision worker cap: explicit arg -> draft tolerances ->
+    ``OT_COLLIDE_WORKERS`` -> ``MFGR_COLLIDE_WORKERS`` -> ``min(DEFAULT_MAX_WORKERS, os.cpu_count() or 1)``.
+    Always bounded to ``[1, DEFAULT_MAX_WORKERS]`` (``<= 6``)."""
+    val: int | None = None
+    if workers is not None:
+        val = int(workers)
+    elif tolerances:
+        for k in ("collide_workers", "max_workers"):
+            if k in tolerances and tolerances[k] is not None:
+                try:
+                    val = int(tolerances[k])
+                    break
+                except (TypeError, ValueError):
+                    log.warning("ignoring invalid tolerances.%s=%r", k, tolerances[k])
+    if val is None:
+        for env_name in ("OT_COLLIDE_WORKERS", "MFGR_COLLIDE_WORKERS"):
+            env = os.environ.get(env_name, "").strip()
+            if env:
+                try:
+                    val = int(env)
+                    break
+                except ValueError:
+                    log.warning("ignoring invalid %s=%r", env_name, env)
+    if val is None:
+        val = os.cpu_count() or 1
+    return max(1, min(val, DEFAULT_MAX_WORKERS))
+
+
+def resolve_decimate_error_mm(
+    decimate_error_mm: float | None = None,
+    tolerances: dict | None = None,
+) -> float | None:
+    """Optional upper cap (mm) on conservative-envelope decimation Hausdorff error."""
+    if decimate_error_mm is not None:
+        return float(decimate_error_mm)
+    if tolerances and tolerances.get("decimate_error_mm") is not None:
+        try:
+            return float(tolerances["decimate_error_mm"])
+        except (TypeError, ValueError):
+            log.warning("ignoring invalid tolerances.decimate_error_mm=%r", tolerances["decimate_error_mm"])
+    env = os.environ.get("MFGR_COLLIDE_DECIMATE_ERROR_MM", "").strip()
+    if env:
+        try:
+            return float(env)
+        except ValueError:
+            log.warning("ignoring invalid MFGR_COLLIDE_DECIMATE_ERROR_MM=%r", env)
+    return None
+
+
+def body_obb_dims(
+    v: np.ndarray,
+    f: np.ndarray | None = None,
+    *,
+    is_closed: bool = False,
+) -> tuple[float, float, float]:
+    """Return ``(obb_min_dim, obb_diag, effective_thin_dim)`` in mm for a mesh piece.
+
+    ``obb_min_dim`` is the minor PCA OBB extent tightened against the world AABB minimum extent
+    so axis-aligned thin plates/ribs are exact. For closed thin-walled curved shells (whose OBB
+    is inflated by curvature), ``effective_thin_dim`` also accounts for ``2 * volume / area``.
+    """
+    if len(v) == 0:
+        return 0.0, 0.0, 0.0
+    aabb_ext = v.max(axis=0) - v.min(axis=0)
+    aabb_min = float(aabb_ext.min())
+    aabb_diag = float(np.linalg.norm(aabb_ext))
+    if len(v) < 4:
+        return aabb_min, aabb_diag, aabb_min
+
+    c = v - v.mean(axis=0)
+    cov = (c.T @ c) / float(len(v))
+    _, eigvecs = np.linalg.eigh(cov)
+    proj = c @ eigvecs
+    obb_ext = proj.max(axis=0) - proj.min(axis=0)
+    obb_min = min(float(obb_ext.min()), aabb_min)
+    obb_diag = min(float(np.linalg.norm(obb_ext)), aabb_diag)
+    eff_min = obb_min
+
+    if is_closed and f is not None and len(f) >= 4:
+        a0, b0, c0 = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+        cross_ab = np.cross(b0 - a0, c0 - a0)
+        area = float(0.5 * np.linalg.norm(cross_ab, axis=1).sum())
+        if area > 1e-9:
+            vol = abs(float(np.einsum("ij,ij->i", a0, np.cross(b0, c0)).sum()) / 6.0)
+            if vol > 1e-9:
+                wall_t = 2.0 * vol / area
+                if wall_t < eff_min:
+                    eff_min = wall_t
+    return obb_min, obb_diag, eff_min
+
+
+def body_sample_spacing(
+    v: np.ndarray,
+    f: np.ndarray | None = None,
+    *,
+    is_closed: bool = False,
+    min_spacing_mm: float = MIN_SPACING_MM,
+    max_spacing_mm: float = MAX_SPACING_MM,
+) -> tuple[float, bool, float]:
+    """Compute per-body surface sample spacing ``(spacing_mm, is_thin, effective_thin_dim_mm)``
+    as ``clamp(min(effective_thin_dim * 0.5, obb_diag / 40.0), min_spacing_mm, max_spacing_mm)``."""
+    _obb_min, obb_diag, eff_min = body_obb_dims(v, f, is_closed=is_closed)
+    raw = min(eff_min * 0.5, obb_diag / 40.0)
+    spacing = float(np.clip(raw, min_spacing_mm, max_spacing_mm))
+    return spacing, (eff_min <= THIN_BODY_MM), eff_min
+
+
+def _unique_edge_midpoints(
+    v: np.ndarray,
+    f: np.ndarray,
+    *,
+    max_edges: int = MAX_EDGE_MIDPOINTS,
+    min_edge_len: float = 0.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Unique triangle edge midpoints and one incident face index per edge."""
+    if len(f) == 0:
+        return np.zeros((0, 3), dtype=np.float64), np.zeros(0, dtype=np.int32)
+    nf = len(f)
+    e0 = f[:, [0, 1]]
+    e1 = f[:, [1, 2]]
+    e2 = f[:, [2, 0]]
+    edges = np.vstack([e0, e1, e2])
+    fi = np.tile(np.arange(nf, dtype=np.int32), 3)
+    u = np.minimum(edges[:, 0], edges[:, 1]).astype(np.int64)
+    w = np.maximum(edges[:, 0], edges[:, 1]).astype(np.int64)
+    valid = u != w
+    if not valid.any():
+        return np.zeros((0, 3), dtype=np.float64), np.zeros(0, dtype=np.int32)
+    u, w, fi = u[valid], w[valid], fi[valid]
+    nv = len(v)
+    ekey = u * nv + w
+    _, first_idx = np.unique(ekey, return_index=True)
+    u = u[first_idx]
+    w = w[first_idx]
+    fi = fi[first_idx]
+
+    if len(u) > max_edges:
+        lens = np.linalg.norm(v[w] - v[u], axis=1)
+        if min_edge_len > 0.0:
+            long_m = lens > min_edge_len
+            if long_m.any():
+                u, w, fi, lens = u[long_m], w[long_m], fi[long_m], lens[long_m]
+        if len(u) > max_edges:
+            top = np.argpartition(-lens, max_edges)[:max_edges]
+            top.sort()
+            u, w, fi = u[top], w[top], fi[top]
+
+    mids = 0.5 * (v[u] + v[w])
+    return mids, fi
+
+
+def _body_samples(
+    v: np.ndarray,
+    f: np.ndarray,
+    spacing: float,
+    seed: int,
+    *,
+    include_edge_midpoints: bool = False,
+    max_samples: int = MAX_BODY_SAMPLES,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Deterministic per-body surface samples: always includes all triangle vertices, optionally
+    includes unique triangle edge midpoints (for thin bodies ``min_dim <= THIN_BODY_MM``), plus
+    area-weighted interior samples spaced by ``spacing`` (memory-capped by ``max_samples``)."""
+    if len(f) == 0:
+        return np.asarray(v, dtype=np.float64), np.full(len(v), -1, dtype=np.int32)
+    vt = np.full(len(v), -1, dtype=np.int32)
+    f_idx = np.arange(len(f), dtype=np.int32)
+    for col in range(3):
+        vt[f[:, col]] = f_idx
+
+    parts_p: list[np.ndarray] = [np.asarray(v, dtype=np.float64)]
+    parts_t: list[np.ndarray] = [vt]
+
+    if include_edge_midpoints:
+        mids, mfi = _unique_edge_midpoints(v, f, max_edges=MAX_EDGE_MIDPOINTS, min_edge_len=spacing)
+        if len(mids) > 0:
+            parts_p.append(mids)
+            parts_t.append(mfi)
+
+    a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+    area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    total = float(area.sum())
+    if total > 0.0:
+        s = max(float(spacing), math.sqrt(total / float(max(1, max_samples))))
+        n = np.floor(area / (s * s)).astype(np.int64)
+        frac = area / (s * s) - n
+        rng = np.random.default_rng(seed)
+        n += (rng.random(len(n)) < frac).astype(np.int64)
+        idx = np.repeat(np.arange(len(f), dtype=np.int32), n)
+        if len(idx) > 0:
+            r1, r2 = rng.random(len(idx)), rng.random(len(idx))
+            flip = r1 + r2 > 1.0
+            r1[flip], r2[flip] = 1.0 - r1[flip], 1.0 - r2[flip]
+            pts = a[idx] + r1[:, None] * (b[idx] - a[idx]) + r2[:, None] * (c[idx] - a[idx])
+            parts_p.append(pts)
+            parts_t.append(idx)
+
+    if len(parts_p) == 1:
+        return parts_p[0], parts_t[0]
+    return np.vstack(parts_p), np.concatenate(parts_t)
 
 
 @dataclass
@@ -53,13 +315,39 @@ class Body:
     hi: np.ndarray = field(init=False)
     pts: np.ndarray = field(init=False)
     tri: np.ndarray = field(init=False)
+    is_closed: bool = field(default=False, init=False)
+    is_thin: bool = field(default=False, init=False)
+    min_dim_mm: float = field(default=0.0, init=False)
+    sample_spacing_mm: float = field(default=0.0, init=False)
+    decimation_error_mm: float = field(default=0.0, init=False)
+    _connected: bool = field(default=False, init=False, repr=False)
     _tree: object = field(default=None, init=False, repr=False)
     _planes: tuple[np.ndarray, np.ndarray] | None = field(default=None, init=False, repr=False)
     _planes_checked: bool = field(default=False, init=False, repr=False)
+    _tri_bvh: bvh_mod.TriBVH | None = field(default=None, init=False, repr=False)
+    _env_bvh: bvh_mod.TriBVH | None = field(default=None, init=False, repr=False)
     pieces: list = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.lo, self.hi = self.v.min(axis=0), self.v.max(axis=0)
+        self.is_closed = bvh_mod.is_closed_mesh(self.f)
+        if not self.is_closed:
+            oriented = bvh_mod.orient_closed_manifold(self.v, self.f)
+            if oriented is not None:
+                self.f = oriented
+                self.is_closed = True
+        self.pieces = [self]
+
+    def __getstate__(self) -> dict:
+        # Omit large lazily-built acceleration structures when sending bodies to worker processes;
+        # keep the compact conservative envelope BVH (small) and rebuild exact trees lazily per worker.
+        state = self.__dict__.copy()
+        state["_tree"] = None
+        state["_tri_bvh"] = None
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
 
     def convex_planes(self) -> tuple[np.ndarray, np.ndarray] | None:
         if not self._planes_checked:
@@ -67,20 +355,85 @@ class Body:
             self._planes_checked = True
         return self._planes
 
-    def sample(self, spacing: float, seed: int) -> None:
-        self.pts, self.tri = _samples(self.v, self.f, spacing, seed)
-        self.pieces = [self]
+    def sample(self, spacing: float | None = None, seed: int = 1) -> None:
         comps = _components(self.f, len(self.v))
-        if len(comps) > 1:
-            self.pieces = []
-            for i, fi in enumerate(comps):
-                used = np.unique(self.f[fi])
-                remap = np.full(len(self.v), -1)
-                remap[used] = np.arange(len(used))
-                p = Body(f"{self.key}#{i}", self.v[used], remap[self.f[fi]])
-                p.pts, p.tri = _samples(p.v, p.f, spacing, seed * 100 + i)
-                p.pieces = [p]
-                self.pieces.append(p)
+        if len(comps) <= 1:
+            auto_sp, is_thin, eff_min = body_sample_spacing(self.v, self.f, is_closed=self.is_closed)
+            sp = auto_sp if spacing is None else float(spacing)
+            self.sample_spacing_mm = sp
+            self.min_dim_mm = eff_min
+            self.is_thin = is_thin
+            self.pts, self.tri = _body_samples(
+                self.v,
+                self.f,
+                sp,
+                seed,
+                include_edge_midpoints=is_thin,
+            )
+            self._connected = True
+            self.pieces = [self]
+            return
+
+        self._connected = False
+        self.pieces = []
+        all_pts: list[np.ndarray] = []
+        for i, fi in enumerate(comps):
+            used = np.unique(self.f[fi])
+            remap = np.full(len(self.v), -1, dtype=np.int64)
+            remap[used] = np.arange(len(used), dtype=np.int64)
+            p = Body(f"{self.key}#{i}", self.v[used], remap[self.f[fi]])
+            auto_sp, is_thin, eff_min = body_sample_spacing(p.v, p.f, is_closed=p.is_closed)
+            sp = auto_sp if spacing is None else float(spacing)
+            p.sample_spacing_mm = sp
+            p.min_dim_mm = eff_min
+            p.is_thin = is_thin
+            p.pts, p.tri = _body_samples(
+                p.v,
+                p.f,
+                sp,
+                seed * 100 + i,
+                include_edge_midpoints=is_thin,
+            )
+            p._connected = True
+            p.pieces = [p]
+            self.pieces.append(p)
+            all_pts.append(p.pts)
+        self.pts = np.vstack(all_pts) if all_pts else np.zeros((0, 3), dtype=np.float64)
+        self.tri = np.full(len(self.pts), -1, dtype=np.int32)
+        self.min_dim_mm = min(p.min_dim_mm for p in self.pieces)
+        self.is_thin = any(p.is_thin for p in self.pieces)
+        self.sample_spacing_mm = min(p.sample_spacing_mm for p in self.pieces)
+
+    def build_envelope(
+        self,
+        max_faces: int = DECIMATE_TARGET_FACES,
+        max_error_mm: float | None = None,
+    ) -> float:
+        """Build the conservative decimated mesh and padded envelope BVH for every piece.
+        Returns the maximum certified Hausdorff error bound (mm) across this body's pieces."""
+        worst = 0.0
+        for p in self.pieces:
+            if len(p.f) > DECIMATE_MIN_FACES:
+                env = mesh_mod.conservative_decimate(
+                    mesh_mod.Mesh(p.v, p.f),
+                    max_faces=max_faces,
+                    max_error_mm=max_error_mm,
+                )
+                p.decimation_error_mm = env.error_mm
+                p._env_bvh = bvh_mod.TriBVH.build(
+                    env.mesh.v,
+                    env.mesh.f,
+                    leaf_size=16,
+                    pad=env.error_mm,
+                    drop_degenerate=False,
+                )
+            else:
+                p.decimation_error_mm = 0.0
+                p._env_bvh = bvh_mod.TriBVH.build(p.v, p.f, leaf_size=16, pad=0.0, drop_degenerate=False)
+            if p.decimation_error_mm > worst:
+                worst = p.decimation_error_mm
+        self.decimation_error_mm = worst
+        return worst
 
     @property
     def tree(self):
@@ -89,6 +442,19 @@ class Body:
 
             self._tree = cKDTree(self.pts)
         return self._tree
+
+    @property
+    def tri_bvh(self) -> bvh_mod.TriBVH:
+        if self._tri_bvh is None:
+            self._tri_bvh = bvh_mod.TriBVH.build(self.v, self.f, leaf_size=16, pad=0.0, drop_degenerate=True)
+        return self._tri_bvh
+
+    @property
+    def env_bvh(self) -> bvh_mod.TriBVH:
+        if self._env_bvh is None:
+            self.build_envelope()
+        assert self._env_bvh is not None
+        return self._env_bvh
 
 
 def _components(f: np.ndarray, nv: int) -> list[np.ndarray]:
@@ -114,13 +480,7 @@ def _convex_planes(v: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray
     Returns None for non-convex, open, inverted, or very large meshes."""
     if len(f) < 4 or len(f) > 512 or len(v) < 4:
         return None
-    # Verify closed manifold (every directed edge matched by its opposite)
-    e0 = np.concatenate([f[:, 0], f[:, 1], f[:, 2]])
-    e1 = np.concatenate([f[:, 1], f[:, 2], f[:, 0]])
-    nv = len(v)
-    fwd = np.sort(e0.astype(np.int64) * nv + e1.astype(np.int64))
-    rev = np.sort(e1.astype(np.int64) * nv + e0.astype(np.int64))
-    if not np.array_equal(fwd, rev):
+    if not bvh_mod.is_closed_mesh(f):
         return None
     v0, v1, v2 = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
     if float(np.einsum("ij,ij->i", v0, np.cross(v1, v2)).sum()) <= 1e-6:
@@ -131,21 +491,20 @@ def _convex_planes(v: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray
         return None
     fn = fn / ln[:, None]
     d = np.einsum("ij,ij->i", fn, v0)
-    if float((v @ fn.T - d[None, :]).max()) > 1e-3:
+    if float((v @ fn.T - d[None, :]).max()) > 5e-4:
         return None
-    # Deduplicate coplanar face planes
     keep_n: list[np.ndarray] = []
     keep_d: list[float] = []
     for n_i, d_i in zip(fn, d):
         dup = False
         for kn, kd in zip(keep_n, keep_d):
-            if float(n_i @ kn) > 0.9999 and abs(float(d_i) - kd) < 1e-3:
+            if float(n_i @ kn) > 0.9999 and abs(float(d_i) - kd) < 5e-4:
                 dup = True
                 break
         if not dup:
             keep_n.append(n_i)
             keep_d.append(float(d_i))
-    return np.asarray(keep_n, float), np.asarray(keep_d, float)
+    return np.asarray(keep_n, dtype=float), np.asarray(keep_d, dtype=float)
 
 
 def winding(p: np.ndarray, v: np.ndarray, f: np.ndarray) -> np.ndarray:
@@ -171,43 +530,51 @@ def winding(p: np.ndarray, v: np.ndarray, f: np.ndarray) -> np.ndarray:
 
 
 def surface_distance(p: np.ndarray, b: Body) -> np.ndarray:
-    """Distance from each point to body b's surface (exact against the faces of its nearest samples)."""
-    if len(p) == 0:
-        return np.zeros(0)
-    if len(b.f) <= EXACT_FACES:  # small mesh: exact, against every face
-        best = np.full(len(p), np.inf)
-        a0, b0, c0 = b.v[b.f[:, 0]], b.v[b.f[:, 1]], b.v[b.f[:, 2]]
-        chunk = max(1, int(2e6 // len(b.f)))
-        for s in range(0, len(p), chunk):
-            q = p[s:s + chunk]
-            n, m = len(q), len(b.f)
-            dd = point_triangle_distance(np.repeat(q, m, axis=0), np.tile(a0, (n, 1)), np.tile(b0, (n, 1)),
-                                         np.tile(c0, (n, 1))).reshape(n, m)
-            best[s:s + chunk] = dd.min(axis=1)
-        return best
-    k = min(8, len(b.pts))
-    _, j = b.tree.query(p, k=k)
-    if k == 1:
-        j = j[:, None]
-    best = np.full(len(p), np.inf)
-    for col in range(k):
-        fi = b.tri[j[:, col]]
-        has = fi >= 0
-        if has.any():
-            t = b.f[fi[has]]
-            dd = point_triangle_distance(p[has], b.v[t[:, 0]], b.v[t[:, 1]], b.v[t[:, 2]])
-            best[has] = np.minimum(best[has], dd)
-        if (~has).any():
-            best[~has] = np.minimum(best[~has], np.linalg.norm(p[~has] - b.pts[j[~has, col]], axis=1))
-    return best
+    """Exact minimum Euclidean distance from each point in ``p`` to body ``b``'s full-resolution
+    triangulated surface, using branch-and-bound ``TriBVH.nearest_distance()``."""
+    pts = np.asarray(p, dtype=np.float64)
+    if pts.size == 0:
+        return np.zeros(0, dtype=np.float64)
+    if pts.ndim == 1:
+        pts = pts.reshape(1, 3)
+    if len(b.f) == 0:
+        return np.full(len(pts), np.inf, dtype=np.float64)
+    return b.tri_bvh.nearest_distance(pts)
 
 
-def _inside_depth(p: np.ndarray, b: Body, tol: float) -> tuple[float, np.ndarray | None]:
+def _inside_depth_exact(q: np.ndarray, b: Body, tol: float) -> tuple[float, np.ndarray | None]:
+    """Reference exact inside-depth test (exact BVH surface distance + generalized winding)."""
+    d = surface_distance(q, b)
+    deep = d > tol
+    if not deep.any():
+        return 0.0, None
+    q, d = q[deep], d[deep]
+    order = np.argsort(-d)
+    for s in range(0, len(order), 256):
+        idx = order[s:s + 256]
+        inside = winding(q[idx], b.v, b.f) > INSIDE
+        if inside.any():
+            i = idx[int(np.argmax(inside))]
+            return float(d[i]), q[i]
+    return 0.0, None
+
+
+def _inside_depth(
+    p: np.ndarray,
+    b: Body,
+    tol: float,
+    *,
+    exact_winding: bool = False,
+) -> tuple[float, np.ndarray | None]:
     """The deepest of the points p inside body b (deeper than tol), and where."""
     m = np.all((p > b.lo + tol) & (p < b.hi - tol), axis=1)
     if not m.any():
         return 0.0, None
     q = p[m]
+    if exact_winding or not b.is_closed:
+        return _inside_depth_exact(q, b, tol)
+
+    # Exact fast path for closed convex polyhedra: interior distance to boundary equals min(D - q @ N.T)
     planes = b.convex_planes()
     if planes is not None:
         pn, pd = planes
@@ -216,54 +583,463 @@ def _inside_depth(p: np.ndarray, b: Body, tol: float) -> tuple[float, np.ndarray
         if depth[i] > tol:
             return float(depth[i]), q[i]
         return 0.0, None
-    # Non-convex piece: every sample in b.pts lies on b's surface, so exact_dist <= nn1;
-    # any point with nn1 <= tol cannot be deeper than tol.
-    nn, _ = b.tree.query(q, k=1)
-    cand = nn > tol
+
+    # Closed watertight mesh: vectorised BVH ray-casting filters out outside points in O(log F)
+    # before computing exact TriBVH.nearest_distance() on the full-resolution mesh.
+    w, amb = b.tri_bvh.ray_inside_batch(q)
+    cand = (w >= 1) | amb
     if not cand.any():
         return 0.0, None
     q = q[cand]
-    inside = winding(q, b.v, b.f) > INSIDE
-    if not inside.any():
+    amb = amb[cand]
+    d = surface_distance(q, b)
+    deep = d > tol
+    if not deep.any():
         return 0.0, None
-    q_in = q[inside]
-    d = surface_distance(q_in, b)
-    i = int(np.argmax(d))
-    if d[i] > tol:
-        return float(d[i]), q_in[i]
+    q, d, amb = q[deep], d[deep], amb[deep]
+    order = np.argsort(-d)
+    for idx in order:
+        if not amb[idx]:
+            return float(d[idx]), q[idx]
+        if float(winding(q[idx:idx + 1], b.v, b.f)[0]) > INSIDE:
+            return float(d[idx]), q[idx]
     return 0.0, None
 
 
-def overlap(a: Body, b: Body, tol: float, shift: np.ndarray | None = None) -> tuple[float, np.ndarray | None]:
+def overlap(
+    a: Body,
+    b: Body,
+    tol: float,
+    shift: np.ndarray | None = None,
+    *,
+    early_exit: bool = False,
+    exact_winding: bool = False,
+) -> tuple[float, np.ndarray | None]:
     """How deep body a (moved by ``shift``) and body b overlap: (depth mm, a point) or (0, None).
-    Each body is judged by its pieces (a set of two wheels is two solids), with tight boxes."""
+    Each body is judged by its pieces (a set of two wheels is two solids), with tight boxes.
+    When ``early_exit=True``, stops on the first overlapping piece/direction pair."""
     s = np.zeros(3) if shift is None else shift
     if np.any(a.lo + s > b.hi - tol) or np.any(b.lo > a.hi + s - tol):
         return 0.0, None
     best: tuple[float, np.ndarray | None] = (0.0, None)
     for pa in a.pieces:
         for pb in b.pieces:
-            r = _overlap1(pa, pb, tol, s)
+            r = _overlap1(pa, pb, tol, s, early_exit=early_exit, exact_winding=exact_winding)
             if r[0] > best[0]:
                 best = r
+                if early_exit:
+                    return best
     return best
 
 
-def _overlap1(a: Body, b: Body, tol: float, s: np.ndarray) -> tuple[float, np.ndarray | None]:
+def _overlap1(
+    a: Body,
+    b: Body,
+    tol: float,
+    s: np.ndarray,
+    *,
+    early_exit: bool = False,
+    exact_winding: bool = False,
+) -> tuple[float, np.ndarray | None]:
     if np.any(a.lo + s > b.hi - tol) or np.any(b.lo > a.hi + s - tol):
         return 0.0, None
-    d1, p1 = _inside_depth(a.pts + s, b, tol)
-    d2, p2 = _inside_depth(b.pts - s, a, tol)  # b's samples inside a, in a's own frame
+
+    # Conservative-envelope + exact-BVH triangle-triangle disjointness proof for connected closed solids:
+    # If the surfaces of (a + s) and b are strictly disjoint, then either the solids are
+    # completely disjoint or one is completely contained in the other (checked with 1 ray each).
+    if (
+        not exact_winding
+        and a.is_closed
+        and b.is_closed
+        and a._connected
+        and b._connected
+        and (len(a.f) > 32 or len(b.f) > 32)
+        and len(a.pts) > 0
+        and len(b.pts) > 0
+    ):
+        disjoint = not a.env_bvh.overlaps_bvh(b.env_bvh, s, tol=0.0)
+        if not disjoint:
+            disjoint = not a.tri_bvh.overlaps_bvh(b.tri_bvh, s, tol=0.0, exact_tri=True)
+        if disjoint:
+            w_ab, amb_ab = b.tri_bvh.ray_inside_batch(a.pts[:1] + s)
+            if w_ab[0] < 1 and not amb_ab[0]:
+                w_ba, amb_ba = a.tri_bvh.ray_inside_batch(b.pts[:1] - s)
+                if w_ba[0] < 1 and not amb_ba[0]:
+                    return 0.0, None
+
+    d1, p1 = _inside_depth(a.pts + s, b, tol, exact_winding=exact_winding)
+    if early_exit and d1 > 0.0:
+        return d1, p1
+    d2, p2 = _inside_depth(b.pts - s, a, tol, exact_winding=exact_winding)  # b's samples inside a, in a's own frame
     if d1 >= d2:
         return d1, p1
     return d2, (p2 + s if p2 is not None else None)
 
 
+def _pair_swept_may_overlap(
+    a: Body,
+    b: Body,
+    off_lo: np.ndarray,
+    off_hi: np.ndarray,
+    tol: float,
+) -> bool:
+    """Conservative Stage-1 broad/mid-phase check for whether body ``a`` translated over every
+    shift in ``[off_lo, off_hi]`` can overlap body ``b`` deeper than ``tol``.
+
+    Returns ``False`` only when it is mathematically certain that NO translation in
+    ``[off_lo, off_hi]`` produces an overlap (zero false negatives, even for thin walls).
+    """
+    if np.any(a.lo + off_lo > b.hi - tol) or np.any(b.lo > a.hi + off_hi - tol):
+        return False
+    mid = 0.5 * (off_lo + off_hi)
+    for pa in a.pieces:
+        for pb in b.pieces:
+            if np.any(pa.lo + off_lo > pb.hi - tol) or np.any(pb.lo > pa.hi + off_hi - tol):
+                continue
+            if (
+                pa.is_closed
+                and pb.is_closed
+                and pa._connected
+                and pb._connected
+                and (len(pa.f) > 32 or len(pb.f) > 32)
+                and len(pa.pts) > 0
+                and len(pb.pts) > 0
+            ):
+                disjoint = not pa.env_bvh.overlaps_bvh_swept(pb.env_bvh, off_lo, off_hi, tol=0.0)
+                if not disjoint and (pa.decimation_error_mm > 0.0 or pb.decimation_error_mm > 0.0):
+                    disjoint = not pa.tri_bvh.overlaps_bvh_swept(pb.tri_bvh, off_lo, off_hi, tol=0.0)
+                if disjoint:
+                    # Surfaces never touch across [off_lo, off_hi]; verify non-containment at midpoint
+                    w_ab, amb_ab = pb.tri_bvh.ray_inside_batch(pa.pts[:1] + mid)
+                    if w_ab[0] < 1 and not amb_ab[0]:
+                        w_ba, amb_ba = pa.tri_bvh.ray_inside_batch(pb.pts[:1] - mid)
+                        if w_ba[0] < 1 and not amb_ba[0]:
+                            continue
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- per-op static obstacle cache
+
+
+class _OpObstacleCache:
+    """Caches body-level ``AABBTree`` broad-phase indices for static installed obstacle sets.
+
+    Within an op (and across ops sharing the same static installed set), the obstacle AABB tree
+    is built once and reused across every moving group and every path station.
+    """
+
+    def __init__(self, bodies: dict[str, Body]) -> None:
+        self._bodies = bodies
+        self._trees: dict[tuple[str, ...], bvh_mod.AABBTree] = {}
+
+    def get(self, obs_keys: tuple[str, ...]) -> bvh_mod.AABBTree:
+        tree = self._trees.get(obs_keys)
+        if tree is None:
+            if obs_keys:
+                lo = np.array([self._bodies[k].lo for k in obs_keys], dtype=np.float64)
+                hi = np.array([self._bodies[k].hi for k in obs_keys], dtype=np.float64)
+            else:
+                lo = np.zeros((0, 3), dtype=np.float64)
+                hi = np.zeros((0, 3), dtype=np.float64)
+            tree = bvh_mod.AABBTree.build(lo, hi, leaf_size=8)
+            self._trees[obs_keys] = tree
+        return tree
+
+
+# ---------------------------------------------------------------- schedule & worker tasks
+
+
+def _thin_wall_bisect_hit(
+    bk: Body,
+    bo: Body,
+    tol: float,
+    off0: np.ndarray,
+    off1: np.ndarray,
+    frac0: float,
+    frac1: float,
+    sub_step: float,
+    max_depth: int = 5,
+) -> tuple[float, np.ndarray | None, float]:
+    """Adaptive BVH-pruned binary bisection on ``(off0, off1)`` for thin-wall tunneling when
+    both endpoints missed yet the swept segment overlaps the obstacle BVH.
+
+    Evaluates strictly in forward order ``t in (0, 1)`` and prunes any half-interval whose
+    swept BVH does not overlap, returning the earliest hitting ``(depth, at, fraction)``.
+    """
+    stack: list[tuple[np.ndarray, np.ndarray, float, float, int]] = [(off0, off1, frac0, frac1, 0)]
+    while stack:
+        a_off, b_off, fa, fb, depth = stack.pop()
+        seg_len = float(np.linalg.norm(b_off - a_off))
+        if seg_len <= sub_step or depth >= max_depth:
+            continue
+        seg_lo = np.minimum(a_off, b_off)
+        seg_hi = np.maximum(a_off, b_off)
+        if not _pair_swept_may_overlap(bk, bo, seg_lo, seg_hi, tol):
+            continue
+        mid_off = 0.5 * (a_off + b_off)
+        mid_frac = 0.5 * (fa + fb)
+        dep, at = overlap(bk, bo, tol, shift=mid_off, early_exit=True)
+        if dep > 0.0:
+            # Check if an even earlier hit exists in the left half before returning midpoint
+            l_dep, l_at, l_frac = _thin_wall_bisect_hit(
+                bk, bo, tol, a_off, mid_off, fa, mid_frac, sub_step, max_depth=max_depth - depth - 1
+            )
+            if l_dep > 0.0:
+                return l_dep, l_at, l_frac
+            return dep, at, mid_frac
+        # Push right half first so LIFO stack explores earlier left half first
+        stack.append((mid_off, b_off, mid_frac, fb, depth + 1))
+        stack.append((a_off, mid_off, fa, mid_frac, depth + 1))
+    return 0.0, None, frac0
+
+
+@dataclass(frozen=True)
+class _PathTask:
+    order_idx: int
+    op_seq: int
+    lead: str
+    keys: tuple[str, ...]
+    obstacles: tuple[str, ...]
+    allowed_pairs: frozenset[tuple[str, str]]
+    fracs: tuple[float, ...]
+    offs: np.ndarray  # (S, 3) float64
+    path_tol: float
+    default_path: bool
+    station_start: int = 0  # global station index when split into station chunks
+    step_mm: float = PATH_STEP_MM
+    coarse_step_mm: float = COARSE_STEP_MM
+    prev_off: np.ndarray | None = None
+    prev_frac: float | None = None
+
+
+@dataclass(frozen=True)
+class _InterTask:
+    order_idx: int
+    op_seq: int
+    a: str
+    b: str
+    tol: float
+    allowed: str | None
+
+
+def _eval_path_task(
+    task: _PathTask,
+    bodies: dict[str, Body],
+    obs_cache: _OpObstacleCache,
+) -> tuple[int, int, Clash | None]:
+    """Two-stage coarse-to-fine swept collision check (``40 mm -> 5 mm``):
+
+    - **Stage 1 (Broad-phase / Coarse)**: cached ``AABBTree`` whole-path pruning followed by
+      ``coarse_step_mm`` (40 mm) conservative swept intervals tested via swept body AABB and
+      ``TriBVH.overlaps_bvh_swept`` so clear intervals are rejected in O(log F) while thin walls
+      cannot be jumped.
+    - **Stage 2 (Narrow-phase / Exact Fine)**: refines every flagged candidate pair & interval
+      at ``step_mm`` (default 5 mm) using full-resolution ``TriBVH.nearest_distance()`` and
+      continuous thin-wall sub-stepping if a thin-body segment bridges a wall between endpoints.
+    """
+    if not task.obstacles or len(task.offs) == 0:
+        return task.order_idx, task.station_start, None
+
+    tree = obs_cache.get(task.obstacles)
+    offs = task.offs
+    min_off = offs.min(axis=0)
+    max_off = offs.max(axis=0)
+    if task.prev_off is not None:
+        min_off = np.minimum(min_off, task.prev_off)
+        max_off = np.maximum(max_off, task.prev_off)
+    tol = task.path_tol
+    n_stations = len(offs)
+
+    # Stage 1A: whole-path AABBTree broad-phase pruning per moving key
+    key_obs: list[tuple[str, list[str], np.ndarray, np.ndarray]] = []
+    for k in task.keys:
+        bk = bodies[k]
+        cand_idx = tree.query_box(bk.lo + min_off, bk.hi + max_off, tol=tol)
+        if len(cand_idx) == 0:
+            continue
+        obs_list = [task.obstacles[int(i)] for i in cand_idx if (k, task.obstacles[int(i)]) not in task.allowed_pairs]
+        if not obs_list:
+            continue
+        obs_lo = np.array([bodies[o].lo for o in obs_list], dtype=np.float64)
+        obs_hi = np.array([bodies[o].hi for o in obs_list], dtype=np.float64)
+        key_obs.append((k, obs_list, obs_lo, obs_hi))
+
+    if not key_obs:
+        return task.order_idx, task.station_start, None
+
+    # Stage 1B: coarse swept intervals (default 40 mm) walked in exact forward order
+    step_fine = max(float(task.step_mm), 1e-6)
+    step_coarse = max(float(task.coarse_step_mm), step_fine)
+    stride = max(1, int(round(step_coarse / step_fine)))
+
+    for s0 in range(0, n_stations, stride):
+        s1 = min(n_stations - 1, s0 + stride - 1)
+        # Include preceding station (when present) so thin-wall segments into s0 have zero cracks
+        lo_idx = max(0, s0 - 1)
+        sub_offs = offs[lo_idx:s1 + 1]
+        c_lo = sub_offs.min(axis=0)
+        c_hi = sub_offs.max(axis=0)
+        if s0 == 0 and task.prev_off is not None:
+            c_lo = np.minimum(c_lo, task.prev_off)
+            c_hi = np.maximum(c_hi, task.prev_off)
+
+        flagged: list[tuple[str, list[str]]] = []
+        for k, obs_list, obs_lo, obs_hi in key_obs:
+            bk = bodies[k]
+            k_clo = bk.lo + c_lo
+            k_chi = bk.hi + c_hi
+            ov = (
+                np.all(k_clo[None, :] <= obs_hi - tol, axis=1)
+                & np.all(obs_lo <= k_chi[None, :] - tol, axis=1)
+            )
+            if not ov.any():
+                continue
+            cand_o: list[str] = []
+            for ci in np.nonzero(ov)[0]:
+                o = obs_list[int(ci)]
+                if _pair_swept_may_overlap(bk, bodies[o], c_lo, c_hi, tol):
+                    cand_o.append(o)
+            if cand_o:
+                flagged.append((k, cand_o))
+
+        if not flagged:
+            continue
+
+        # Stage 2: exact fine refinement over [s0..s1] with early exit on first hit
+        for si in range(s0, s1 + 1):
+            off = offs[si]
+            prev_off = offs[si - 1] if si > 0 else task.prev_off
+            prev_frac = task.fracs[si - 1] if si > 0 else task.prev_frac
+            for k, cand_o in flagged:
+                bk = bodies[k]
+                k_lo = bk.lo + off
+                k_hi = bk.hi + off
+                for o in cand_o:
+                    bo = bodies[o]
+                    # 1) Exact fine station check
+                    if not (np.any(k_lo > bo.hi - tol) or np.any(bo.lo > k_hi - tol)):
+                        dep, at = overlap(bk, bo, tol, shift=off, early_exit=True)
+                        if dep > 0.0:
+                            return task.order_idx, task.station_start + si, Clash(
+                                kind="path",
+                                op=task.op_seq,
+                                a=task.lead,
+                                b=o,
+                                depth_mm=round(dep, 2),
+                                at=tuple(round(float(x), 1) for x in at) if at is not None else None,
+                                fraction=round(task.fracs[si], 3),
+                                default_path=task.default_path,
+                            )
+
+                    # 2) Continuous thin-wall tunneling guard when both endpoints missed yet BOTH
+                    #    bodies are thinner than the step along the path and the swept segment
+                    #    crosses the obstacle BVH (adaptive BVH bisection, forward-ordered).
+                    if prev_off is not None and prev_frac is not None:
+                        delta = off - prev_off
+                        seg_len = float(np.linalg.norm(delta))
+                        thresh = seg_len + 2.0 * tol
+                        if (
+                            bk.min_dim_mm > 0.0
+                            and bo.min_dim_mm > 0.0
+                            and bk.min_dim_mm < thresh
+                            and bo.min_dim_mm < thresh
+                        ):
+                            sub_step = max(0.5, 0.5 * min(bk.min_dim_mm, bo.min_dim_mm))
+                            dep, at, sub_frac = _thin_wall_bisect_hit(
+                                bk, bo, tol, prev_off, off, prev_frac, task.fracs[si], sub_step
+                            )
+                            if dep > 0.0:
+                                return task.order_idx, task.station_start + si, Clash(
+                                    kind="path",
+                                    op=task.op_seq,
+                                    a=task.lead,
+                                    b=o,
+                                    depth_mm=round(dep, 2),
+                                    at=tuple(round(float(x), 1) for x in at) if at is not None else None,
+                                    fraction=round(sub_frac, 3),
+                                    default_path=task.default_path,
+                                )
+
+    return task.order_idx, task.station_start, None
+
+
+def _eval_inter_batch(
+    tasks: list[_InterTask],
+    bodies: dict[str, Body],
+) -> list[tuple[int, Clash]]:
+    """Evaluate a batch of static interference (ASM-09) pairs."""
+    out: list[tuple[int, Clash]] = []
+    for t in tasks:
+        dep, at = overlap(bodies[t.a], bodies[t.b], t.tol, early_exit=False)
+        if dep > 0.0:
+            out.append((
+                t.order_idx,
+                Clash(
+                    kind="interference",
+                    op=t.op_seq,
+                    a=t.a,
+                    b=t.b,
+                    depth_mm=round(dep, 2),
+                    at=tuple(round(float(x), 1) for x in at) if at is not None else None,
+                    allowed=t.allowed,
+                ),
+            ))
+    return out
+
+
+# ---------------------------------------------------------------- worker pool state
+
+_WORKER_BODIES: dict[str, Body] | None = None
+_WORKER_OBS_CACHE: _OpObstacleCache | None = None
+
+
+def _cap_worker_blas_threads() -> None:
+    """Ensure each worker process stays single-threaded in BLAS/OpenMP so total threads <= workers."""
+    for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ[var] = "1"
+    try:
+        from threadpoolctl import threadpool_limits
+
+        threadpool_limits(limits=1)
+    except ImportError:
+        log.debug("threadpoolctl not installed; relying on BLAS env vars for worker thread cap")
+
+
+def _worker_init(bodies: dict[str, Body]) -> None:
+    global _WORKER_BODIES, _WORKER_OBS_CACHE
+    _cap_worker_blas_threads()
+    _WORKER_BODIES = bodies
+    _WORKER_OBS_CACHE = _OpObstacleCache(bodies)
+
+
+def _worker_run_path(task: _PathTask) -> tuple[int, int, Clash | None]:
+    assert _WORKER_BODIES is not None and _WORKER_OBS_CACHE is not None
+    return _eval_path_task(task, _WORKER_BODIES, _WORKER_OBS_CACHE)
+
+
+def _worker_run_inter_batch(tasks: list[_InterTask]) -> list[tuple[int, Clash]]:
+    assert _WORKER_BODIES is not None
+    return _eval_inter_batch(tasks, _WORKER_BODIES)
+
+
+def _is_daemon_process() -> bool:
+    try:
+        return bool(multiprocessing.current_process().daemon)
+    except RuntimeError:
+        return False
+
+
+# ---------------------------------------------------------------- keys, bodies, paths
+
+
 def collisions_key(d: AssemblyDraft, contacts_key: str) -> str:
     body = {"c": contacts_key, "t": d.tolerances, "w": d.allow_overlap,
-            "o": [(o.seq, [c.line for c in o.consumes], o.fixtures, o.orientation, o.paths, o.move_with)
+            "o": [(o.seq, [c.line for c in o.consumes], o.fixtures,
+                   list(getattr(o, "fixtures_after_insert", ()) or ()),
+                   o.orientation, o.paths, o.move_with)
                   for o in d.ordered_ops()],
-            "v": 2}
+            "v": 4}
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -271,12 +1047,21 @@ def _bodies(d: AssemblyDraft, meshes: dict) -> tuple[dict[str, Body], list[str]]
     bom = d.mbom
     out: dict[str, Body] = {}
     unchecked: list[str] = []
+    oriented_cache: dict[str, mesh_mod.Mesh] = {}
+
+    def _oriented(pn: str, m: mesh_mod.Mesh) -> mesh_mod.Mesh:
+        got = oriented_cache.get(pn)
+        if got is None:
+            got = mesh_mod.orient_outward(m)
+            oriented_cache[pn] = got
+        return got
+
     for inst in scene_mod.instances(bom):
         m = meshes.get(inst.item)
         if m is None or len(m.v) == 0 or len(m.f) == 0:
             unchecked.append(inst.id)
             continue
-        t = m.transformed(inst.matrix)
+        t = _oriented(inst.item, m).transformed(inst.matrix)
         out[inst.id] = Body(inst.id, np.asarray(t.v, float), np.asarray(t.f, int))
     for pn, it in bom.items.items():
         if it.kind != "fixture" or it.placement is None:
@@ -288,7 +1073,7 @@ def _bodies(d: AssemblyDraft, meshes: dict) -> tuple[dict[str, Body], list[str]]
             m = _box_mesh(it.box_mm)
         if m is None or len(m.v) == 0:
             continue
-        t = m.transformed(it.placement)
+        t = _oriented(f"fx:{pn}", m).transformed(it.placement)
         out[fixture_key(pn)] = Body(fixture_key(pn), np.asarray(t.v, float), np.asarray(t.f, int))
     return out, unchecked
 
@@ -324,47 +1109,182 @@ def default_path(body_lo: np.ndarray, body_hi: np.ndarray, R: np.ndarray) -> lis
     return [[0.0, 0.0, round(max(MIN_LIFT_MM, LIFT * h), 1)], [0.0, 0.0, 0.0]]
 
 
-def _stations(path_world: list[list[float]], R: np.ndarray, step: float) -> list[tuple[float, np.ndarray]]:
-    """(share of the move done, product-frame offset) every ``step`` mm from staging, not the end."""
+def along_path(path_world: list[list[float]], R: np.ndarray, frac: float) -> np.ndarray:
+    """Product-frame offset at arc-length fraction ``frac`` in ``[0, 1]`` along ``path_world``.
+    Exact Python counterpart of ``web/src/asm/StepPlayer.tsx:along()`` + ``toProduct()``."""
+    pts = [R.T @ np.asarray(p, dtype=float) for p in path_world]
+    if not pts:
+        return np.zeros(3, dtype=float)
+    if len(pts) == 1:
+        return pts[0].copy()
+    seg = [float(np.linalg.norm(pts[i + 1] - pts[i])) for i in range(len(pts) - 1)]
+    total = sum(seg)
+    if total <= 0.0:
+        return pts[-1].copy()
+    f = min(1.0, max(0.0, float(frac)))
+    left = f * total
+    for i, L in enumerate(seg):
+        if left <= L or i == len(seg) - 1:
+            t = min(1.0, left / L) if L > 0.0 else 1.0
+            return pts[i] + t * (pts[i + 1] - pts[i])
+        left -= L
+    return pts[-1].copy()
+
+
+def player_frame_stations(
+    path_world: list[list[float]],
+    R: np.ndarray,
+    n_frames: int = PLAYER_EASE_FRAMES,
+    *,
+    include_end: bool = False,
+) -> list[tuple[float, np.ndarray]]:
+    """Exact ``StepPlayer.tsx`` quadratic ease-out frames ``e = 1 - (1 - k)^2`` along ``path_world``.
+    Returns ``(e, offset_product)`` tuples in forward animation order."""
+    n = max(2, int(n_frames))
+    pts = [R.T @ np.asarray(p, dtype=float) for p in path_world]
+    if len(pts) < 2:
+        return []
+    total = sum(float(np.linalg.norm(pts[i + 1] - pts[i])) for i in range(len(pts) - 1))
+    if total <= 0.0:
+        return []
+    out: list[tuple[float, np.ndarray]] = []
+    limit = n if include_end else (n - 1)
+    for fi in range(limit):
+        k = fi / (n - 1)
+        e = 1.0 - (1.0 - k) ** 2
+        out.append((e, along_path(path_world, R, e)))
+    return out
+
+
+def _stations(
+    path_world: list[list[float]],
+    R: np.ndarray,
+    step: float,
+    *,
+    include_player_frames: bool = True,
+    player_frames: int = PLAYER_EASE_FRAMES,
+) -> list[tuple[float, np.ndarray]]:
+    """(share of the move done, product-frame offset) every ``step`` mm from staging AND at every
+    ``StepPlayer.tsx`` quadratic ease-out frame (not the seated end ``1.0``), sorted forward."""
     pts = [R.T @ np.asarray(p, float) for p in path_world]
     seg = [float(np.linalg.norm(pts[i + 1] - pts[i])) for i in range(len(pts) - 1)]
     total = sum(seg)
     if total <= 0:
         return []
-    out = []
+    raw: list[tuple[float, np.ndarray]] = []
     done = 0.0
     for i, L in enumerate(seg):
         n = max(1, int(math.ceil(L / step)))
         for k in range(n):
             t = k / n
-            out.append(((done + t * L) / total, pts[i] + t * (pts[i + 1] - pts[i])))
+            raw.append(((done + t * L) / total, pts[i] + t * (pts[i + 1] - pts[i])))
         done += L
+    if include_player_frames and player_frames >= 2:
+        raw.extend(player_frame_stations(path_world, R, n_frames=player_frames, include_end=False))
+    raw.sort(key=lambda item: item[0])
+    out: list[tuple[float, np.ndarray]] = []
+    for fr, off in raw:
+        if not out or abs(fr - out[-1][0]) > 1e-4:
+            out.append((fr, off))
     return out
 
 
-def analyse(d: AssemblyDraft, meshes: dict, contacts_key: str = "") -> Collisions:
-    tol = float(d.tolerances.get("interference_mm", INTERFERENCE_MM))
-    step = float(d.tolerances.get("path_step_mm", PATH_STEP_MM))
-    clear = float(d.tolerances.get("path_clearance_mm", 0.0))
-    out = Collisions(key=collisions_key(d, contacts_key), tol_mm=tol, step_mm=step)
-    bodies, out.unchecked = _bodies(d, meshes)
-    if not bodies:
-        return out
-    lo = np.min([b.lo for b in bodies.values()], axis=0)
-    hi = np.max([b.hi for b in bodies.values()], axis=0)
-    spacing = float(np.clip(np.max(hi - lo) / 400.0, SPACING_MM, 10.0))
-    for i, k in enumerate(sorted(bodies)):
-        bodies[k].sample(spacing, seed=i + 1)
+def resolve_op_paths(
+    d: AssemblyDraft,
+    *,
+    bodies: dict[str, Body] | None = None,
+    bounds: scene_mod.Bounds | None = None,
+) -> dict[str, dict[str, list[list[float]]]]:
+    """Canonical shared insertion path map ``{str(seq): {line_id: waypoints_world}}`` used by BOTH
+    the ASM-10 collision checker and the web ``StepPlayer`` scene API.
+
+    Guarantees a single source of truth: explicit ``op.paths[lead]`` when provided, else the exact
+    ``default_path(blo, bhi, R)`` from the part's world bounding box in the op's orientation.
+    """
+    under_bodies: dict[str, list[str]] = {}
+    if bodies is not None:
+        for k in bodies:
+            if not k.startswith("fx:"):
+                for lid in k.split("/"):
+                    under_bodies.setdefault(lid, []).append(k)
+    lboxes = scene_mod.line_boxes(d.mbom, bounds) if (bodies is None and bounds) else {}
+    owners = op_owners(d)
+    orient: dict[str, str] = {}
+    out: dict[str, dict[str, list[list[float]]]] = {}
+    for op in d.ordered_ops():
+        ctx = owners[op.seq]
+        try:
+            name = normal_orientation(op.orientation) or orient.get(ctx, "upright")
+        except ValueError:
+            name = orient.get(ctx, "upright")
+        orient[ctx] = name
+        R = orientation_matrix(name)
+        groups: dict[str, list[str]] = {}
+        for c in op.consumes:
+            groups.setdefault(op.move_with.get(c.line, c.line), []).append(c.line)
+        op_paths: dict[str, list[list[float]]] = {}
+        for lead, lines in groups.items():
+            given = op.paths.get(lead)
+            if given:
+                path = given
+            elif bodies is not None:
+                keys = [k for ln in lines for k in under_bodies.get(ln, [])]
+                if not keys:
+                    continue
+                blo = np.min([bodies[k].lo for k in keys], axis=0)
+                bhi = np.max([bodies[k].hi for k in keys], axis=0)
+                path = default_path(blo, bhi, R)
+            else:
+                boxes = [lboxes[ln] for ln in lines if ln in lboxes]
+                if not boxes:
+                    continue
+                blo = np.min([b[0] for b in boxes], axis=0)
+                bhi = np.max([b[1] for b in boxes], axis=0)
+                path = default_path(blo, bhi, R)
+            for ln in lines:
+                op_paths[ln] = path
+        if op_paths:
+            out[str(op.seq)] = op_paths
+    return out
+
+
+def _plan_tasks(
+    d: AssemblyDraft,
+    bodies: dict[str, Body],
+    tol: float,
+    step: float,
+    clear: float,
+) -> tuple[list[_PathTask], list[_InterTask], dict[str, dict[str, list[list[float]]]]]:
+    """Single lightweight pass over ``d.ordered_ops()`` producing all independent ASM-10 path
+    tasks and ASM-09 static interference tasks in exact deterministic order."""
     under: dict[str, list[str]] = {}  # line id -> body keys under it
     for k in bodies:
         if not k.startswith("fx:"):
             for lid in k.split("/"):
                 under.setdefault(lid, []).append(k)
+
+    # Pre-cache allow_overlap lookups (rarely populated; O(1) when empty)
+    allow_cache: dict[tuple[str, str], str | None] = {}
+
+    def allowed_reason(a: str, b: str) -> str | None:
+        if not d.allow_overlap:
+            return None
+        pair = (a, b) if a <= b else (b, a)
+        if pair not in allow_cache:
+            allow_cache[pair] = _allowed(d, a, b)
+        return allow_cache[pair]
+
     owners = op_owners(d)
     installed: dict[str, list[str]] = {}
     active: dict[str, list[str]] = {}
     orient: dict[str, str] = {}
     seen_pairs: set[tuple[str, str]] = set()
+    path_tasks: list[_PathTask] = []
+    inter_tasks: list[_InterTask] = []
+    used_all: dict[str, dict[str, list[list[float]]]] = {}
+    order_seq = 0
+    path_tol = tol + clear
+
     for op in d.ordered_ops():
         ctx = owners[op.seq]
         try:
@@ -376,12 +1296,20 @@ def analyse(d: AssemblyDraft, meshes: dict, contacts_key: str = "") -> Collision
         if op.fixtures:
             active[ctx] = list(op.fixtures)
         fx = [fixture_key(f) for f in active.get(ctx, []) if fixture_key(f) in bodies]
+        # Optional fixtures_after_insert (clamps/cauls placed after the part is seated):
+        # excluded from this op's insertion sweep, then activated for static seating & subsequent ops.
+        raw_after = getattr(op, "fixtures_after_insert", None) or ()
+        after_pns = [str(f)[3:] if str(f).startswith("fx:") else str(f) for f in raw_after]
+        after_keys = {fixture_key(f) for f in after_pns if fixture_key(f) in bodies}
+        fx_sweep = [f for f in fx if f not in after_keys]
+
         have = installed.setdefault(ctx, [])
         used_paths: dict[str, list[list[float]]] = {}
         placed_now: list[str] = []
         groups: dict[str, list[str]] = {}  # leader line -> lines moving with it
         for c in op.consumes:
             groups.setdefault(op.move_with.get(c.line, c.line), []).append(c.line)
+
         for lead, lines in groups.items():
             keys = [k for ln in lines for k in under.get(ln, []) if k not in have and k not in placed_now]
             if not keys:
@@ -392,65 +1320,352 @@ def analyse(d: AssemblyDraft, meshes: dict, contacts_key: str = "") -> Collision
             path = given or default_path(blo, bhi, R)
             for ln in lines:
                 used_paths[ln] = path
-            obstacles = fx + have + placed_now
-            pts_prod = np.asarray([R.T @ np.asarray(p, float) for p in path], float)
-            s_lo = blo + pts_prod.min(axis=0) - (tol + clear)
-            s_hi = bhi + pts_prod.max(axis=0) + (tol + clear)
-            near_obs = [o for o in obstacles
-                        if not (np.any(bodies[o].hi < s_lo) or np.any(bodies[o].lo > s_hi))]
-            hit = None
-            if near_obs:
-                for frac, off in _stations(path, R, step):
-                    for k in keys:
-                        for o in near_obs:
-                            if _allowed(d, k, o):
-                                continue
-                            dep, at = overlap(bodies[k], bodies[o], tol + clear, shift=off)
-                            if dep > 0:
-                                hit = (frac, k, o, dep, at)
-                                break
-                        if hit:
-                            break
-                    if hit:
-                        break
-            if hit:
-                frac, k, o, dep, at = hit
-                out.clashes.append(Clash(kind="path", op=op.seq, a=lead, b=o, depth_mm=round(dep, 2),
-                                         at=tuple(round(float(x), 1) for x in at) if at is not None else None,
-                                         fraction=round(frac, 3), default_path=not given))
+            obstacles = tuple(fx_sweep + have + placed_now)
+            stations = _stations(path, R, step)
+            if obstacles and stations:
+                allowed_pairs = frozenset(
+                    (k, o) for k in keys for o in obstacles if allowed_reason(k, o)
+                )
+                fracs = tuple(fr for fr, _ in stations)
+                offs = np.asarray([of for _, of in stations], dtype=np.float64)
+                path_tasks.append(_PathTask(
+                    order_idx=order_seq,
+                    op_seq=op.seq,
+                    lead=lead,
+                    keys=tuple(keys),
+                    obstacles=obstacles,
+                    allowed_pairs=allowed_pairs,
+                    fracs=fracs,
+                    offs=offs,
+                    path_tol=path_tol,
+                    default_path=not given,
+                    step_mm=step,
+                    coarse_step_mm=max(COARSE_STEP_MM, step),
+                ))
+                order_seq += 1
             placed_now += keys
-        # what is in after the op: new bodies against everything, and newly active fixtures
+
+        # Activate post-insertion fixtures for the seated static state and subsequent ops
+        if after_pns:
+            cur_fx = list(active.get(ctx, []))
+            for f in after_pns:
+                if f not in cur_fx:
+                    cur_fx.append(f)
+            active[ctx] = cur_fx
+        fx_seated = [fixture_key(f) for f in active.get(ctx, []) if fixture_key(f) in bodies]
+
+        # Static interference pairs after the op (broad-phase AABB filter eliminates disjoint pairs immediately)
         new = placed_now
         for i, k in enumerate(new):
-            for o in fx + have + new[i + 1:]:
+            bk = bodies[k]
+            for o in fx_seated + have + new[i + 1:]:
                 pair = tuple(sorted((k, o)))
                 if pair in seen_pairs:
                     continue
                 seen_pairs.add(pair)
-                dep, at = overlap(bodies[k], bodies[o], tol)
-                if dep > 0:
-                    out.clashes.append(Clash(kind="interference", op=op.seq, a=k, b=o, depth_mm=round(dep, 2),
-                                             at=tuple(round(float(x), 1) for x in at) if at is not None else None,
-                                             allowed=_allowed(d, k, o)))
-        for f in fx:
+                bo = bodies[o]
+                if not (np.any(bk.lo > bo.hi - tol) or np.any(bo.lo > bk.hi - tol)):
+                    inter_tasks.append(_InterTask(
+                        order_idx=order_seq,
+                        op_seq=op.seq,
+                        a=k,
+                        b=o,
+                        tol=tol,
+                        allowed=allowed_reason(k, o),
+                    ))
+                    order_seq += 1
+
+        for f in fx_seated:
+            bf = bodies[f]
             for k in have:
                 pair = tuple(sorted((k, f)))
                 if pair in seen_pairs:
                     continue
                 seen_pairs.add(pair)
-                dep, at = overlap(bodies[k], bodies[f], tol)
-                if dep > 0:
-                    out.clashes.append(Clash(kind="interference", op=op.seq, a=k, b=f, depth_mm=round(dep, 2),
-                                             at=tuple(round(float(x), 1) for x in at) if at is not None else None,
-                                             allowed=_allowed(d, k, f)))
+                bk = bodies[k]
+                if not (np.any(bk.lo > bf.hi - tol) or np.any(bf.lo > bk.hi - tol)):
+                    inter_tasks.append(_InterTask(
+                        order_idx=order_seq,
+                        op_seq=op.seq,
+                        a=k,
+                        b=f,
+                        tol=tol,
+                        allowed=allowed_reason(k, f),
+                    ))
+                    order_seq += 1
+
         have += new
-        # a sub-assembly consumed here brings its own installed bodies into this context
         for c in op.consumes:
-            for sub_ctx, keys in list(installed.items()):
-                if sub_ctx != ctx and any(c.line in k.split("/") for k in keys):
-                    have += [k for k in keys if k not in have]
+            for sub_ctx, sub_keys in list(installed.items()):
+                if sub_ctx != ctx and any(c.line in k.split("/") for k in sub_keys):
+                    have += [k for k in sub_keys if k not in have]
         if used_paths:
-            out.paths[str(op.seq)] = used_paths
+            used_all[str(op.seq)] = used_paths
+
+    return path_tasks, inter_tasks, used_all
+
+
+def _split_station_waves(task: _PathTask, n_workers: int) -> list[list[_PathTask]]:
+    """Split a long single-op path task into ordered waves of station slices across ``n_workers``
+    so earlier waves exit early before later waves are even submitted."""
+    n = len(task.offs)
+    chunk = max(4, min(16, (n + n_workers * 2 - 1) // (n_workers * 2)))
+    slices: list[_PathTask] = []
+    for s in range(0, n, chunk):
+        e = min(n, s + chunk)
+        slices.append(_PathTask(
+            order_idx=task.order_idx,
+            op_seq=task.op_seq,
+            lead=task.lead,
+            keys=task.keys,
+            obstacles=task.obstacles,
+            allowed_pairs=task.allowed_pairs,
+            fracs=task.fracs[s:e],
+            offs=task.offs[s:e],
+            path_tol=task.path_tol,
+            default_path=task.default_path,
+            station_start=s,
+            step_mm=task.step_mm,
+            coarse_step_mm=task.coarse_step_mm,
+            prev_off=(task.offs[s - 1] if s > 0 else task.prev_off),
+            prev_frac=(task.fracs[s - 1] if s > 0 else task.prev_frac),
+        ))
+    return [slices[i:i + n_workers] for i in range(0, len(slices), n_workers)]
+
+
+def analyse(
+    d: AssemblyDraft,
+    meshes: dict,
+    contacts_key: str = "",
+    *,
+    workers: int | None = None,
+    decimate_error_mm: float | None = None,
+) -> Collisions:
+    """Accelerated interference (ASM-09) and two-stage coarse-to-fine swept insertion-path
+    (ASM-10) analysis.
+
+    Uses exact branch-and-bound ``TriBVH.nearest_distance()``, per-body thin-wall sampling,
+    conservative-envelope decimation for broad-phase culling (reporting the certified Hausdorff
+    bound on ``Collisions.decimation_error_mm``; final confirmation always uses full-resolution
+    meshes), two-stage ``40 mm -> 5 mm`` swept path checking, optional ``fixtures_after_insert``,
+    and bounded multiprocessing capped to ``<= 6`` workers.
+    """
+    tol = float(d.tolerances.get("interference_mm", INTERFERENCE_MM))
+    step = float(d.tolerances.get("path_step_mm", PATH_STEP_MM))
+    clear = float(d.tolerances.get("path_clearance_mm", 0.0))
+    out = Collisions(key=collisions_key(d, contacts_key), tol_mm=tol, step_mm=step, decimation_error_mm=0.0)
+    bodies, out.unchecked = _bodies(d, meshes)
+    if not bodies:
+        return out
+
+    max_err = resolve_decimate_error_mm(decimate_error_mm, d.tolerances)
+    dec_errors: dict[str, float] = {}
+    worst_err = 0.0
+    for i, k in enumerate(sorted(bodies)):
+        b = bodies[k]
+        b.sample(None, seed=i + 1)
+        err = b.build_envelope(max_faces=DECIMATE_TARGET_FACES, max_error_mm=max_err)
+        if err > 0.0:
+            dec_errors[k] = round(err, 4)
+            if err > worst_err:
+                worst_err = err
+    out.decimation_error_mm = round(worst_err, 4)
+    out.decimation_errors = dec_errors
+
+    path_tasks, inter_tasks, used_paths = _plan_tasks(d, bodies, tol, step, clear)
+    out.paths = used_paths
+
+    n_workers = resolve_workers(workers, d.tolerances)
+    total_faces = sum(len(b.f) for b in bodies.values())
+    max_stations = max((len(t.offs) for t in path_tasks), default=0)
+    want_parallel = (
+        n_workers > 1
+        and (total_faces >= MP_MIN_FACES or len(path_tasks) + len(inter_tasks) >= MP_MIN_TASKS)
+        and (len(path_tasks) + len(inter_tasks) >= 2 or max_stations >= 16)
+    )
+    use_mp = want_parallel and not _is_daemon_process()
+    use_threads = want_parallel and _is_daemon_process()
+
+    ordered_clashes: list[tuple[int, Clash]] = []
+
+    if not use_mp and not use_threads:
+        obs_cache = _OpObstacleCache(bodies)
+        for pt in path_tasks:
+            oidx, _, clash = _eval_path_task(pt, bodies, obs_cache)
+            if clash is not None:
+                ordered_clashes.append((oidx, clash))
+        if inter_tasks:
+            ordered_clashes.extend(_eval_inter_batch(inter_tasks, bodies))
+    elif use_threads:
+        # Inside a daemon worker (e.g. API background worker), child processes are forbidden:
+        # pre-warm read-only BVHs/planes once and fan out across threads (NumPy/SciPy release GIL).
+        for b in bodies.values():
+            if len(b.f) > 0:
+                _ = b.tri_bvh
+            b.build_envelope()
+            b.convex_planes()
+            for p in b.pieces:
+                if len(p.f) > 0:
+                    _ = p.tri_bvh
+                _ = p.env_bvh
+                p.convex_planes()
+        n_pool = min(n_workers, max(len(path_tasks) + (1 if inter_tasks else 0), min(n_workers, max_stations // 4)))
+        cap = 4 if os.environ.get("MFGR_IN_WORKER") == "1" else DEFAULT_MAX_WORKERS
+        n_pool = max(1, min(n_pool, cap))
+        obs_cache = _OpObstacleCache(bodies)
+        for pt in path_tasks:
+            obs_cache.get(pt.obstacles)
+
+        def _t_run_path(pt: _PathTask) -> tuple[int, int, Clash | None]:
+            return _eval_path_task(pt, bodies, obs_cache)
+
+        def _t_run_inter(batch: list[_InterTask]) -> list[tuple[int, Clash]]:
+            return _eval_inter_batch(batch, bodies)
+
+        with ThreadPoolExecutor(max_workers=n_pool) as pool:
+            sorted_paths = sorted(path_tasks, key=lambda t: len(t.offs) * len(t.keys), reverse=True)
+            path_futs = [pool.submit(_t_run_path, pt) for pt in sorted_paths]
+            inter_futs = []
+            if inter_tasks:
+                sorted_inter = sorted(
+                    inter_tasks,
+                    key=lambda t: len(bodies[t.a].f) + len(bodies[t.b].f),
+                    reverse=True,
+                )
+                n_buckets = min(len(sorted_inter), n_pool * 4)
+                buckets: list[list[_InterTask]] = [[] for _ in range(n_buckets)]
+                for idx_i, it in enumerate(sorted_inter):
+                    buckets[idx_i % n_buckets].append(it)
+                for bucket in buckets:
+                    inter_futs.append(pool.submit(_t_run_inter, bucket))
+            for fut in path_futs:
+                oidx, _, clash = fut.result()
+                if clash is not None:
+                    ordered_clashes.append((oidx, clash))
+            for fut in inter_futs:
+                ordered_clashes.extend(fut.result())
+    else:
+        n_pool = min(n_workers, max(len(path_tasks) + (1 if inter_tasks else 0), min(n_workers, max_stations // 4)))
+        cap = 4 if os.environ.get("MFGR_IN_WORKER") == "1" else DEFAULT_MAX_WORKERS
+        n_pool = max(1, min(n_pool, cap))
+        ctx = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(
+            max_workers=n_pool,
+            mp_context=ctx,
+            initializer=_worker_init,
+            initargs=(bodies,),
+        ) as pool:
+            # When few ops have long paths, parallelize across stations in ordered waves (early exit!)
+            if len(path_tasks) < n_pool * 2 and any(len(t.offs) >= 16 for t in path_tasks):
+                for pt in path_tasks:
+                    if len(pt.offs) < 16:
+                        oidx, _, clash = pool.submit(_worker_run_path, pt).result()
+                        if clash is not None:
+                            ordered_clashes.append((oidx, clash))
+                    else:
+                        best_hit: tuple[int, Clash] | None = None
+                        for wave in _split_station_waves(pt, n_pool):
+                            futs = [pool.submit(_worker_run_path, sl) for sl in wave]
+                            for fut in futs:
+                                _, st_idx, clash = fut.result()
+                                if clash is not None and (best_hit is None or st_idx < best_hit[0]):
+                                    best_hit = (st_idx, clash)
+                            if best_hit is not None:
+                                break
+                        if best_hit is not None:
+                            ordered_clashes.append((pt.order_idx, best_hit[1]))
+            else:
+                # Many ops: submit heaviest path tasks and round-robin balanced interference batches
+                sorted_paths = sorted(path_tasks, key=lambda t: len(t.offs) * len(t.keys), reverse=True)
+                path_futs = [pool.submit(_worker_run_path, pt) for pt in sorted_paths]
+                inter_futs = []
+                if inter_tasks:
+                    sorted_inter = sorted(
+                        inter_tasks,
+                        key=lambda t: len(bodies[t.a].f) + len(bodies[t.b].f),
+                        reverse=True,
+                    )
+                    n_buckets = min(len(sorted_inter), n_pool * 4)
+                    buckets: list[list[_InterTask]] = [[] for _ in range(n_buckets)]
+                    for idx_i, it in enumerate(sorted_inter):
+                        buckets[idx_i % n_buckets].append(it)
+                    for bucket in buckets:
+                        inter_futs.append(pool.submit(_worker_run_inter_batch, bucket))
+                for fut in path_futs:
+                    oidx, _, clash = fut.result()
+                    if clash is not None:
+                        ordered_clashes.append((oidx, clash))
+                for fut in inter_futs:
+                    ordered_clashes.extend(fut.result())
+
+            # Run any remaining interference tasks if the station-wave branch ran above
+            if inter_tasks and len(path_tasks) < n_pool * 2 and any(len(t.offs) >= 16 for t in path_tasks):
+                batch_sz = max(1, (len(inter_tasks) + n_pool - 1) // n_pool)
+                inter_futs = [pool.submit(_worker_run_inter_batch, inter_tasks[s:s + batch_sz])
+                              for s in range(0, len(inter_tasks), batch_sz)]
+                for fut in inter_futs:
+                    ordered_clashes.extend(fut.result())
+
+    ordered_clashes.sort(key=lambda item: item[0])
+    out.clashes = [cl for _, cl in ordered_clashes]
+    return out
+
+
+def analyse_exact(d: AssemblyDraft, meshes: dict, contacts_key: str = "") -> Collisions:
+    """Reference exact single-threaded interference (ASM-09) and insertion-path (ASM-10) analysis
+    without decimation envelopes or BVH ray-casting. Kept for verdict-agreement validation."""
+    tol = float(d.tolerances.get("interference_mm", INTERFERENCE_MM))
+    step = float(d.tolerances.get("path_step_mm", PATH_STEP_MM))
+    clear = float(d.tolerances.get("path_clearance_mm", 0.0))
+    out = Collisions(key=collisions_key(d, contacts_key), tol_mm=tol, step_mm=step, decimation_error_mm=0.0)
+    bodies, out.unchecked = _bodies(d, meshes)
+    if not bodies:
+        return out
+    for i, k in enumerate(sorted(bodies)):
+        bodies[k].sample(None, seed=i + 1)
+
+    path_tasks, inter_tasks, used_paths = _plan_tasks(d, bodies, tol, step, clear)
+    out.paths = used_paths
+    ordered_clashes: list[tuple[int, Clash]] = []
+
+    for pt in path_tasks:
+        hit = None
+        for si in range(len(pt.offs)):
+            off = pt.offs[si]
+            for k in pt.keys:
+                for o in pt.obstacles:
+                    if (k, o) in pt.allowed_pairs:
+                        continue
+                    dep, at = overlap(bodies[k], bodies[o], pt.path_tol, shift=off,
+                                      early_exit=False, exact_winding=True)
+                    if dep > 0.0:
+                        hit = (pt.fracs[si], k, o, dep, at)
+                        break
+                if hit:
+                    break
+            if hit:
+                break
+        if hit:
+            frac, _k, o, dep, at = hit
+            ordered_clashes.append((
+                pt.order_idx,
+                Clash(kind="path", op=pt.op_seq, a=pt.lead, b=o, depth_mm=round(dep, 2),
+                      at=tuple(round(float(x), 1) for x in at) if at is not None else None,
+                      fraction=round(frac, 3), default_path=pt.default_path),
+            ))
+
+    for it in inter_tasks:
+        dep, at = overlap(bodies[it.a], bodies[it.b], it.tol, early_exit=False, exact_winding=True)
+        if dep > 0.0:
+            ordered_clashes.append((
+                it.order_idx,
+                Clash(kind="interference", op=it.op_seq, a=it.a, b=it.b, depth_mm=round(dep, 2),
+                      at=tuple(round(float(x), 1) for x in at) if at is not None else None,
+                      allowed=it.allowed),
+            ))
+
+    ordered_clashes.sort(key=lambda item: item[0])
+    out.clashes = [cl for _, cl in ordered_clashes]
     return out
 
 
@@ -502,15 +1717,20 @@ SIDES = {"front": [0, -1, 0.45], "back": [0, 1, 0.45], "left": [-1, 0, 0.45], "r
          "top": [0.05, -0.1, 1]}
 
 
-def scene_steps(d: AssemblyDraft) -> dict[str, dict]:
+def scene_steps(d: AssemblyDraft, bounds: scene_mod.Bounds | None = None) -> dict[str, dict]:
     """Per op, for the step player: the path each new part moves in on (world frame: the op's
     orientation, +Z up), how it is located, the method statement, the camera side and the clashes
-    (red: the player shows a part stopping where it hits, never passing through)."""
+    (red: the player shows a part stopping where it hits, never passing through).
+
+    Always populates canonical insertion paths (using ``resolve_op_paths`` when ``d.collisions``
+    has not been computed yet) so the player never diverges from the ASM-10 checked path."""
     out: dict[str, dict] = {}
     used = d.collisions.paths if d.collisions else {}
+    fallback = resolve_op_paths(d, bounds=bounds) if bounds is not None else {}
     for op in d.ordered_ops():
         s = str(op.seq)
-        paths = {k: v for k, v in (used.get(s) or {}).items()}
+        paths = dict(fallback.get(s) or {})
+        paths.update(used.get(s) or {})
         paths.update(op.paths)
         sug_paths = sorted({x.line for x in d.suggestions if x.status == "suggested" and x.kind == "path"
                             and x.op == op.seq and x.line})
@@ -534,3 +1754,165 @@ def scene_steps(d: AssemblyDraft) -> dict[str, dict]:
                   "method": [list(r) for r in (op.method.rows() if op.method else [])],
                   "camera": cam, "clashes": clashes}
     return out
+
+
+def check_player_frames(
+    d: AssemblyDraft,
+    meshes: dict,
+    *,
+    n_frames: int = PLAYER_EASE_FRAMES,
+    tol_mm: float | None = None,
+    include_allowed: bool = False,
+) -> list[dict]:
+    """Sample every animated frame of ``StepPlayer.tsx`` across all ops (exact quadratic ease-out
+    ``e = 1 - (1 - k)^2``, shared ``resolve_op_paths`` waypoints, ``fixtures_during_insert`` vs
+    ``fixtures_after_insert`` visibility timing, sequential ``move_with`` groups) and verify exact
+    ``TriBVH`` mesh clearance against every visible part, fixture, and build surface.
+
+    Returns a list of overlap hit dicts exceeding ``tol_mm`` (default ``interference_mm = 0.2 mm``).
+    Empty list means the web player renders zero interpenetrations across the full sequence.
+    """
+    tol = float(d.tolerances.get("interference_mm", INTERFERENCE_MM)) if tol_mm is None else float(tol_mm)
+    bodies, _unchecked = _bodies(d, meshes)
+    if not bodies:
+        return []
+    for i, k in enumerate(sorted(bodies)):
+        bodies[k].sample(None, seed=i + 1)
+        bodies[k].build_envelope()
+
+    under: dict[str, list[str]] = {}
+    for k in bodies:
+        if not k.startswith("fx:"):
+            for lid in k.split("/"):
+                under.setdefault(lid, []).append(k)
+
+    canonical_paths = resolve_op_paths(d, bodies=bodies)
+    owners = op_owners(d)
+    installed: dict[str, list[str]] = {}
+    active: dict[str, list[str]] = {}
+    orient: dict[str, str] = {}
+    hits: list[dict] = []
+
+    for op in d.ordered_ops():
+        ctx = owners[op.seq]
+        try:
+            name = normal_orientation(op.orientation) or orient.get(ctx, "upright")
+        except ValueError:
+            name = orient.get(ctx, "upright")
+        orient[ctx] = name
+        R = orientation_matrix(name)
+
+        if op.fixtures:
+            active[ctx] = list(op.fixtures)
+        act_before = list(active.get(ctx, []))
+        raw_after = getattr(op, "fixtures_after_insert", None) or ()
+        after_pns = [str(f)[3:] if str(f).startswith("fx:") else str(f) for f in raw_after]
+        after_set = set(after_pns)
+        fx_during = [fixture_key(f) for f in act_before if f not in after_set and fixture_key(f) in bodies]
+
+        have = installed.setdefault(ctx, [])
+        placed_now: list[str] = []
+        groups: dict[str, list[str]] = {}
+        for c in op.consumes:
+            groups.setdefault(op.move_with.get(c.line, c.line), []).append(c.line)
+
+        op_paths = canonical_paths.get(str(op.seq), {})
+        for move_idx, (lead, lines) in enumerate(groups.items()):
+            keys = [k for ln in lines for k in under.get(ln, []) if k not in have and k not in placed_now]
+            if not keys:
+                continue
+            path = op_paths.get(lead)
+            if not path:
+                blo = np.min([bodies[k].lo for k in keys], axis=0)
+                bhi = np.max([bodies[k].hi for k in keys], axis=0)
+                path = default_path(blo, bhi, R)
+            obstacles = fx_during + have + placed_now
+            frames = player_frame_stations(path, R, n_frames=n_frames, include_end=True)
+            if not frames or not obstacles:
+                placed_now += keys
+                continue
+            off_arr = np.asarray([of for _, of in frames], dtype=np.float64)
+            min_off = off_arr.min(axis=0)
+            max_off = off_arr.max(axis=0)
+            for k_body in keys:
+                bk = bodies[k_body]
+                sw_lo = bk.lo + min_off
+                sw_hi = bk.hi + max_off
+                cand_obs = [
+                    (obs_key, _allowed(d, k_body, obs_key))
+                    for obs_key in obstacles
+                    if not (np.any(sw_lo > bodies[obs_key].hi - tol) or np.any(bodies[obs_key].lo > sw_hi - tol))
+                ]
+                cand_obs = [(ok, al) for ok, al in cand_obs if include_allowed or not al]
+                if not cand_obs:
+                    continue
+                for frame_idx, (e_frac, off) in enumerate(frames):
+                    k_frac = frame_idx / max(1, len(frames) - 1)
+                    k_lo = bk.lo + off
+                    k_hi = bk.hi + off
+                    for obs_key, allowed in cand_obs:
+                        bo = bodies[obs_key]
+                        if np.any(k_lo > bo.hi - tol) or np.any(bo.lo > k_hi - tol):
+                            continue
+                        dep, at = overlap(bk, bo, tol, shift=off, early_exit=False)
+                        if dep > tol:
+                            hits.append({
+                                "op": op.seq,
+                                "op_title": op.title,
+                                "move_idx": move_idx,
+                                "lead": lead,
+                                "a": k_body,
+                                "b": obs_key,
+                                "frame_idx": frame_idx,
+                                "k": round(k_frac, 4),
+                                "e": round(e_frac, 4),
+                                "depth_mm": round(float(dep), 3),
+                                "at": [round(float(x), 1) for x in at] if at is not None else None,
+                                "is_fixture": obs_key.startswith("fx:"),
+                                "allowed": allowed,
+                            })
+            placed_now += keys
+
+        # Activate post-insertion fixtures and verify seated clearance against all newly revealed fixtures
+        if after_pns:
+            cur_fx = list(active.get(ctx, []))
+            for f in after_pns:
+                if f not in cur_fx:
+                    cur_fx.append(f)
+            active[ctx] = cur_fx
+            after_keys = [fixture_key(f) for f in dict.fromkeys(after_pns) if fixture_key(f) in bodies]
+            seated_parts = have + placed_now
+            for fx_k in after_keys:
+                bf = bodies[fx_k]
+                for pk in seated_parts:
+                    allowed = _allowed(d, pk, fx_k)
+                    if allowed and not include_allowed:
+                        continue
+                    bp = bodies[pk]
+                    if np.any(bp.lo > bf.hi - tol) or np.any(bf.lo > bp.hi - tol):
+                        continue
+                    dep, at = overlap(bp, bf, tol, early_exit=False)
+                    if dep > tol:
+                        hits.append({
+                            "op": op.seq,
+                            "op_title": op.title,
+                            "move_idx": len(groups),
+                            "lead": fx_k,
+                            "a": pk,
+                            "b": fx_k,
+                            "frame_idx": n_frames - 1,
+                            "k": 1.0,
+                            "e": 1.0,
+                            "depth_mm": round(float(dep), 3),
+                            "at": [round(float(x), 1) for x in at] if at is not None else None,
+                            "is_fixture": True,
+                            "allowed": allowed,
+                        })
+
+        have += placed_now
+        for c in op.consumes:
+            for sub_ctx, sub_keys in list(installed.items()):
+                if sub_ctx != ctx and any(c.line in k.split("/") for k in sub_keys):
+                    have += [k for k in sub_keys if k not in have]
+
+    return hits

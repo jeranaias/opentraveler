@@ -25,13 +25,31 @@ VIEW_SHARE_FLOOR = 0.12
 # mostly empty sheet while a smaller sheet or the next standard scale would fill it
 FILL_FLOOR = 0.40
 FILL_CEIL = 0.80
-# the sheets a drawing may use, smallest first (ISO A series; ASME C stays for shops on it)
-SHEET_ORDER = ("A4", "A3", "A2")
+# LAY-13 view-scale rule: largest principal view >= 40% of sheet width (opt-in via v2("viewscale")
+# for part drawings; always enforced by mfgr.drawing.scale.choose_sheet_and_scale)
+VIEW_WIDTH_SHARE_FLOOR = 0.40
+# the sheets a drawing may use, smallest first (ISO A series for metric; ANSI B/C for imperial)
+ISO_ORDER = ("A4", "A3", "A2")
+ANSI_ORDER = ("B", "C")
+SHEET_ORDER = ISO_ORDER
 
 
-def sheet_candidates(requested: str) -> list[str]:
-    """The requested sheet first, then the other ISO sizes, smallest first. A small part
-    goes on A4 at a readable scale, a long part on A2 rather than at 1:10 on A3."""
+def sheet_candidates(requested: str, units: str | None = None) -> list[str]:
+    """The requested sheet first, then the other sheets of the same unit series, smallest first.
+    A small part goes on A4 at a readable scale, a long part on A2 rather than at 1:10 on A3.
+    When `units == 'mm'`, strictly stays on ISO A-series (never falls back to imperial ANSI 'C');
+    when `units == 'in'`, strictly stays on ANSI series."""
+    u = (units or "").strip().lower()
+    if u in ("in", "inch", "inches"):
+        series = ANSI_ORDER
+        out = [requested] if requested in series else []
+        out += [s for s in series if s != requested]
+        return out
+    if u in ("mm", "millimeter", "millimeters"):
+        series = ISO_ORDER
+        out = [requested] if requested in series else []
+        out += [s for s in series if s != requested]
+        return out
     out = [requested]
     if requested in SHEET_ORDER or requested == "C":
         out += [s for s in SHEET_ORDER if s != requested]
@@ -58,6 +76,33 @@ def v2(flag: str) -> bool:
 def half_scale(s: float, scales: list[float]) -> float:
     """The largest standard scale at or below half of s (5:1 -> 2:1, 1:1 -> 1:2)."""
     return max([c for c in scales if c <= s / 2 + 1e-9], default=s / 2)
+
+
+def recommend_sheet_and_scale(
+    view_sizes: dict[str, tuple[float, float]],
+    *,
+    requested_sheet: str = "A3",
+    units: str | None = None,
+    allow_break: bool = True,
+    break_aspect_ratio: float = 6.0,
+):
+    """Bridge choose.py and scale.py: compute the ISO/ANSI sheet size, ISO 5455 scale
+    meeting the 40% view-width target, and optional broken-view plan for slender parts
+    (aspect >= 6:1)."""
+    from .scale import choose_sheet_and_scale
+
+    cands = sheet_candidates(requested_sheet, units=units)
+    layout = "three_view" if len(view_sizes) > 1 else "single"
+    return choose_sheet_and_scale(
+        view_sizes,
+        layout=layout,
+        requested_sheet=cands[0] if cands else requested_sheet,
+        candidate_sheets=cands,
+        min_width_share=VIEW_WIDTH_SHARE_FLOOR,
+        allow_break=allow_break,
+        break_aspect_ratio=break_aspect_ratio,
+        units=units,
+    )
 
 
 @dataclass
@@ -87,6 +132,9 @@ def hard_failures(at: Any, fits: list[str], s: float, scales: list[float]) -> li
     share = getattr(at, "view_share", None)
     if share is not None and share < VIEW_SHARE_FLOOR:
         out.append(f"views span {100 * share:.1f}% of the drawing area, under {100 * VIEW_SHARE_FLOOR:.0f}%")
+    wshare = getattr(at, "view_width_share", None)
+    if wshare is not None and wshare < VIEW_WIDTH_SHARE_FLOOR - 1e-9:
+        out.append(f"largest view spans {100 * wshare:.1f}% of sheet width, under {100 * VIEW_WIDTH_SHARE_FLOOR:.0f}%")
     fill = getattr(at, "fill", None)
     if fill is not None and fill < FILL_FLOOR:
         out.append(f"sheet use {100 * fill:.0f}% is under {100 * FILL_FLOOR:.0f}%")
@@ -98,7 +146,7 @@ def hard_failures(at: Any, fits: list[str], s: float, scales: list[float]) -> li
 def _soft(h: str) -> bool:
     """A failure the linter can still rank (legibility, sheet use): the layout is kept as
     a fallback when no candidate meets every constraint."""
-    return h.startswith(("views span", "sheet use"))
+    return h.startswith(("views span", "largest view spans", "sheet use"))
 
 
 def choose(sizes: list[str], scales: list[float], prefits: Callable[[str, float], bool],

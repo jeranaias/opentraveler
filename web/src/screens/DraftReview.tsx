@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, DraftPending, api, fileName } from "../api";
+import { ApiError, BASE, DraftPending, MOCK, api, fileName, type Answers } from "../api";
 import type { CharacteristicPatch, Draft, Me, OperationPatch, Vec3 } from "../types";
 import { countFlags, facesFor, flaggedLines, lineKey, mergesFor, pendingMerges, independenceBlock, type AnswerField, type LineRef } from "../flags";
 import { ConfirmLineDialog } from "../components/Review";
@@ -20,6 +20,7 @@ import { DecideTab, type DecideActions, type DrawingChoice } from "./DecideTab";
 
 const FAMILY_LABEL: Record<string, string> = {
   routed_panel: "Routed panel", printed: "Printed", moulded_shell: "Moulded shell", wound_tube: "Wound tube",
+  cored_control_surface: "Cored control surface",
 };
 /** The chip for a non-machined process family (null for machined parts). */
 export function familyLabel(f?: string | null): string | null {
@@ -92,7 +93,7 @@ function FlagCounter(props: { n: number; accepted?: boolean }) {
  * drawing, open questions) and draft-level confirmations. */
 function ReviewProgress(props: { draft: Draft; open: number; onOpen: () => void }) {
   const s = reviewSummary(props.draft);
-  const pct = (s.ready / s.lines) * 100;
+  const pct = s.lines > 0 ? Math.max(0, Math.min(100, (s.ready / s.lines) * 100)) : 100;
   return (
     <span className="progress" title={`${s.ready} of ${s.lines} lines ready or confirmed`}>
       <span className="pg-bar"><span style={{ width: `${pct}%` }} /></span>
@@ -126,13 +127,27 @@ function parseKey(k: string | null): LineRef | null {
   return null;
 }
 
-export function DraftReview(props: { id: string; reviewer: string; me: Me | null; toast: (msg: string, err?: boolean) => void }) {
+export function DraftReview(props: {
+  id: string;
+  reviewer: string;
+  me: Me | null;
+  erpLabel?: string;
+  initialDraft?: Draft;
+  toast: (msg: string, err?: boolean) => void;
+}) {
   const { id, toast } = props;
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const erpLabel = props.erpLabel || "ERP";
+  const [draft, setDraft] = useState<Draft | null>(props.initialDraft ?? null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("decide");
   const [drawingChoice, setDrawingChoiceState] = useState<DrawingChoice>(() => loadChoice(id));
-  const setDrawingChoice = useCallback((c: DrawingChoice) => { setDrawingChoiceState(c); saveChoice(id, c); }, [id]);
+  const [drawingWaiverReason, setDrawingWaiverReason] = useState<string>("");
+  const setDrawingChoice = useCallback((c: DrawingChoice, rationale?: string) => {
+    setDrawingChoiceState(c);
+    saveChoice(id, c);
+    if (c === "without" && rationale) setDrawingWaiverReason(rationale);
+    else if (c !== "without") setDrawingWaiverReason("");
+  }, [id]);
   /** "Pick in 3D" for a datum: the next face clicked names it */
   const [datumPick, setDatumPick] = useState<{ letter: string; done: (fid: string) => void } | null>(null);
   const [cardFocus, setCardFocus] = useState<string | null>(null);
@@ -151,7 +166,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
       else setLoadErr(String((e as Error).message ?? e));
     }
   }, [id]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (!props.initialDraft) void load(); }, [load, props.initialDraft]);
   // an upload is drafted in the background; poll until the draft exists
   useEffect(() => {
     if (!pending || pending.state === "failed") return;
@@ -269,6 +284,20 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
     let after = 0;
     const ok = await run(async () => {
       const d = await (await api()).answer(id, { [field]: value });
+      after = pendingMerges(d).length;
+      return d;
+    });
+    if (ok && after > before) {
+      toast(`Re-draft changed ${after} value${after > 1 ? "s" : ""} you edited: keep yours or take the re-draft`);
+    }
+    return ok;
+  }, [draft, id, run, toast]);
+
+  const answerBatch = useCallback(async (answers: Answers) => {
+    const before = draft ? pendingMerges(draft).length : 0;
+    let after = 0;
+    const ok = await run(async () => {
+      const d = await (await api()).answer(id, answers);
       after = pendingMerges(d).length;
       return d;
     });
@@ -508,13 +537,25 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
   const featureFaces = hoverFeature ? draft.geometry.features.find((f) => f.id === hoverFeature)?.face_ids ?? [] : [];
 
   const g = draft.geometry;
+  const stockVol = g.removed_volume_mm3 + g.volume_mm3;
+  const hasStockSize = g.stock_size_mm.some((n) => n > 0);
   const facts = [
     { v: String(g.face_count), l: "faces" },
     { v: String(g.features.length), l: "features" },
-    { v: String(setups.length), l: setups.length === 1 ? "setup" : "setups" },
-    { v: g.stock_size_mm.map((n) => n.toFixed(0)).join("×"), l: `${g.stock.replace("_", " ")} stock` },
-    { v: `${Math.round((g.removed_volume_mm3 / (g.removed_volume_mm3 + g.volume_mm3)) * 100)}%`, l: "removed" },
+    ...(setups.length > 0 ? [{ v: String(setups.length), l: setups.length === 1 ? "setup" : "setups" }] : []),
+    ...(!bought && hasStockSize ? [{ v: g.stock_size_mm.map((n) => n.toFixed(0)).join("×"), l: `${g.stock.replace("_", " ")} stock` }] : []),
+    ...(!bought && stockVol > 0 && Number.isFinite(g.removed_volume_mm3)
+      ? [{ v: `${Math.round((g.removed_volume_mm3 / stockVol) * 100)}%`, l: "removed" }]
+      : []),
   ];
+
+  const encId = encodeURIComponent(draft.id);
+  const expHref = (kind: "traveler" | "quote" | "fai" | "qif" | "print") => `${BASE}/drafts/${encId}/exports/${kind}`;
+  const fileHref = (kind: string) => `${BASE}/drafts/${encId}/files/${kind}`;
+  const isPrinted = draft.routing.family === "printed" || !!draft.routing.print_spec || !!p.print_spec;
+  const hasCutDxf = !!(p.cut_dxf_path || p.dxf_file || p.dxf_controlled);
+  const hasSourceStep = !!(p.step_path || g.source_file);
+  const tdpHref = p.project ? `${BASE}/projects/${encodeURIComponent(p.project)}/package.zip` : null;
 
   // a tab badge means one thing everywhere: what is still open on that tab; none when nothing is
   const tabCount = (t: Tab): { n: number; warn: boolean } | null => {
@@ -579,6 +620,36 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         )}
       </div>
 
+      <div className="exports-bar" role="toolbar" aria-label="Part exports and source downloads">
+        <span className="eb-label">Exports</span>
+        {MOCK ? (
+          <>
+            <button className="btn small" disabled title="Run the server to export">Traveler PDF</button>
+            <button className="btn small" disabled title="Run the server to export">Quote CSV</button>
+            <button className="btn small" disabled title="Run the server to export">{erpLabel} / QIF XML</button>
+            <button className="btn small" disabled title="Run the server to export">Inspection FAI</button>
+            <button className="btn small" disabled title={isPrinted ? "Run the server to export" : "Available for printed parts"}>Shop Packet</button>
+            {hasSourceStep && <button className="btn small" disabled title="Run the server to download">Download Source STEP</button>}
+            {hasCutDxf && <button className="btn small" disabled title="Run the server to download">Download 1:1 Cut DXF</button>}
+            {tdpHref && <button className="btn small" disabled title="Run the server to export">Download TDP ZIP</button>}
+          </>
+        ) : (
+          <>
+            <a className="btn small" href={expHref("traveler")} target="_blank" rel="noreferrer" title="Part traveler PDF">Traveler PDF</a>
+            <a className="btn small" href={expHref("quote")} download title="RFQ quote CSV">Quote CSV</a>
+            <a className="btn small" href={expHref("qif")} download title={`${erpLabel} / QIF 3.0 metrology XML`}>{erpLabel} / QIF XML</a>
+            <a className="btn small" href={expHref("fai")} download title="AS9102 First Article Inspection workbook">Inspection FAI</a>
+            {isPrinted
+              ? <a className="btn small" href={expHref("print")} download title="3D print shop packet (STL, 3MF plates, plates.json)">Shop Packet</a>
+              : <span className="tip" data-tip="Shop Packet ZIP is generated for 3D-printed parts"><button className="btn small" disabled>Shop Packet</button></span>}
+            <span className="eb-sep" aria-hidden="true" />
+            {hasSourceStep && <a className="btn small" href={fileHref("step")} download title="Download uploaded source CAD file">Download Source STEP</a>}
+            {hasCutDxf && <a className="btn small" href={fileHref("cut_dxf")} download title="Download unscaled 1:1 cut profile DXF">Download 1:1 Cut DXF</a>}
+            {tdpHref && <a className="btn small" href={tdpHref} download title={`Download full Technical Data Package ZIP for ${p.project}`}>Download TDP ZIP</a>}
+          </>
+        )}
+      </div>
+
       {(void_ || rel || draft.status === "released") && (
         <div className="review-state">
           {void_ && (
@@ -589,7 +660,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           )}
           {draft.status === "released" && (rel ? (
             <div className="rs-row ok">
-              <b>Released</b> to {rel.backend === "mock" ? "the preview's mock Carbon (nothing left this page)" : "Carbon"} by {rel.requested_by} · {fmtTime(rel.at)}
+              <b>Released</b> to {rel.backend === "mock" ? `the preview's mock ${erpLabel} (nothing left this page)` : erpLabel} by {rel.requested_by} · {fmtTime(rel.at)}
               <span className="rs-ids num">
                 part {rel.part_url ? <a href={rel.part_url} target="_blank" rel="noreferrer">{rel.carbon_item_id}</a> : rel.carbon_item_id}
                 {rel.carbon_make_method_id && <> · make method {rel.carbon_make_method_id}</>}
@@ -599,7 +670,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
               {rel.warnings.map((w) => <span key={w} className="rs-warn">{w}</span>)}
             </div>
           ) : (
-            <div className="rs-row warn">Marked released, but no release record with Carbon ids exists for this draft.</div>
+            <div className="rs-row warn">Marked released, but no release record with {erpLabel} ids exists for this draft.</div>
           ))}
         </div>
       )}
@@ -655,8 +726,9 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
         </div>
         <div className="right">
           <div className="tabs" role="tablist">
-            {TABS.filter((t) => !(bought && t.id === "drawing"))
-              .map((t) => (bought && t.id === "inspection" ? { ...t, label: "Receiving inspection" } : t)).map((t, i) => {
+            {TABS.filter((t) => !(bought && !draft.drawing.svg_path && !draft.drawing.required && t.id === "drawing"))
+              .map((t) => (bought && t.id === "inspection" ? { ...t, label: "Receiving inspection" }
+                : draft.part.make_buy === "consumable" && t.id === "drawing" ? { ...t, label: "Spec sheet" } : t)).map((t, i) => {
               const c = tabCount(t.id);
               return (
                 <button key={t.id} role="tab" aria-selected={tab === t.id} className={`tab${tab === t.id ? " active" : ""}`}
@@ -668,25 +740,25 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           </div>
           {tab === "decide" && (
             <DecideTab draft={draft} cards={cards} actions={actions} locked={locked}
-              drawingChoice={drawingChoice} onDrawingChoice={setDrawingChoice} focusKey={cardFocus}
+              drawingChoice={drawingChoice} drawingWaiverReason={drawingWaiverReason} onDrawingChoice={setDrawingChoice} focusKey={cardFocus}
               canApprove={!approveBlock} approveBlock={approveBlock} onApprove={() => setDialog("approve")}
-              attachedUrl={attachedUrl} />
+              attachedUrl={attachedUrl} erpLabel={erpLabel} />
           )}
           {tab === "routing" && <RoutingTab {...tabProps} onPatch={async (s, p) => { await patchOp(s, p); }} onHoverFeature={setHoverFeature} />}
           {tab === "inspection" && <InspectionTab {...tabProps} onPatch={async (c, p) => { await patchChar(c, p); }} filter={charFilter} onFilter={setCharFilter} />}
-          {tab === "drawing" && bought && (
-            <div className="tabbody"><div className="muted">Bought item: no drawing is drafted. The receiving inspection is on the Receiving inspection tab.</div></div>
-          )}
-          {tab === "drawing" && !bought && (
+          {tab === "drawing" && (draft.drawing.svg_path || draft.drawing.required || !bought) && (
             <DrawingTab draft={draft} selectedCharId={sel?.kind === "char" ? sel.id : null}
               hoverCharIds={hoverChars}
               onHoverChar={(cid) => setHovered(cid ? `char:${cid}` : null)}
               onSelectChar={(cid) => select(`char:${cid}`)}
               onPatchChar={patchChar} locked={locked} onDecide={() => setTab("decide")} />
           )}
+          {tab === "drawing" && bought && !draft.drawing.svg_path && !draft.drawing.required && (
+            <div className="tabbody"><div className="muted">No drawing file drafted yet. Redraw or attach a supplier datasheet PDF.</div></div>
+          )}
           {tab === "questions" && (
             <QuestionsTab draft={draft} locked={locked}
-              onAnswer={answer} focus={qFocus}
+              onAnswer={answer} onAnswerBatch={answerBatch} focus={qFocus}
               onReason={(index, reason) => run(async () => (await api()).answerQuestion(id, index, reason))} />
           )}
           {tab === "history" && <HistoryTab draft={draft} />}
@@ -700,10 +772,12 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           me={props.me}
           reviewer={props.reviewer}
           drawingChoice={drawingChoice}
+          drawingWaiverReason={drawingWaiverReason}
+          erpLabel={erpLabel}
           onClose={() => setDialog(null)}
-          onApprove={async (items, reason, withoutDrawing) => {
+          onApprove={async (items, reason, withoutDrawing, waiverReason) => {
             try {
-              setDraft(await (await api()).approve(id, items, reason || undefined, withoutDrawing));
+              setDraft(await (await api()).approve(id, items, reason || undefined, withoutDrawing, waiverReason));
             } catch (e) {
               return e instanceof ApiError ? e.message : String((e as Error).message ?? e);
             }
@@ -717,7 +791,7 @@ export function DraftReview(props: { id: string; reviewer: string; me: Me | null
           onConfirm={async (reason) => { const key = confirmKey; setConfirmKey(null); await confirmLine(key, { reason }); }} />
       )}
       {dialog === "release" && (
-        <ReleaseDialog draft={draft} onClose={() => { setDialog(null); void load(); }} onDone={() => void load()} />
+        <ReleaseDialog draft={draft} erpLabel={erpLabel} onClose={() => { setDialog(null); void load(); }} onDone={() => void load()} />
       )}
     </div>
   );

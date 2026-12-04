@@ -46,7 +46,8 @@ test("filters by part, approver and result", () => {
   assert.equal(csvQuery({ part: " BRK ", approver: "", result: "failed" }), "?part=BRK&result=failed");
   assert.equal(csvQuery({ part: "", approver: "", result: "" }), "");
   assert.equal(shortHash(null), "—");
-  assert.equal(targetLabel(rec({}).target), "Carbon API · https://carbon.example.com");
+  assert.equal(targetLabel(rec({}).target), "ERP API · https://carbon.example.com");
+  assert.equal(targetLabel(rec({}).target, "MES"), "MES API · https://carbon.example.com");
 });
 
 test("typed names: empty or script-like names are refused", () => {

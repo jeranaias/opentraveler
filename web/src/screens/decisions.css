@@ -1,11 +1,5 @@
 /* Decisions queue (#/decisions) and Shop > Review rules */
 
-.appbar .appnav .nav-count {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 16px; padding: 0 5px;
-  margin-left: 5px; border-radius: 8px; font-size: 10.5px; font-weight: 650; line-height: 1;
-  background: var(--brand-accent); color: #06101c; vertical-align: 1px;
-}
-
 .decisions-page { max-width: 1180px; }
 .decisions-page .page-head .spacer { flex: 1; }
 .q-keys { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11.5px; }

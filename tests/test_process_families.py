@@ -228,7 +228,6 @@ def _text(d) -> str:
 
 def test_e2e_routed_sandwich_panel(tmp_path):
     from mfgr.api.service import lint_drawing
-    from mfgr.model import Draft
 
     step = fp.sandwich_rib(tmp_path / "rib.step")
     client, svc, _ = _real_client(tmp_path)
@@ -246,20 +245,28 @@ def test_e2e_routed_sandwich_panel(tmp_path):
         assert any(lbl.startswith("Panel thickness") for lbl in labels)
         # every plan row is made by an operation and ballooned on the sheet
         assert all(c["operation_seq"] is not None for c in d["inspection"]["characteristics"])
-        found = lint_drawing(Draft.model_validate(d))
+        found = lint_drawing(svc.store.get_draft(d["id"]))
         assert found["critical"] == 0 and found["major"] == 0, found
         svg = client.get(f"/files/{d['id']}/drawing.svg").text
         assert "DRAFT" in svg and "OUTLINE PER DXF" in svg
 
 
 def test_e2e_bought_kit(tmp_path):
+    from mfgr.api.service import lint_drawing
+
     step = fp.kit(tmp_path / "strips.step", n=4)
     client, svc, _ = _real_client(tmp_path)
     with client:
         d = _post(client, step, part_number="STRIP-1", description="Strip set", make_buy="buy", supplier="Acme",
                   mpn="ST-6", mass_kg="0.12")
         assert d["routing"]["family"] == "buy" and d["inspection"]["kind"] == "receiving"
-        assert d["drawing"]["required"] is False and d["drawing_gate"]["not_required"] is True
+        assert d["drawing"]["required"] is True
+        assert d["drawing"]["svg_path"] and d["drawing"]["pdf_path"] and d["drawing"]["dxf_path"]
+        assert d["drawing"]["views"]
+        svg = client.get(f"/files/{d['id']}/drawing.svg").text
+        assert "SOURCE CONTROL" in svg and "ACME" in svg and "ST-6" in svg
+        found = lint_drawing(svc.store.get_draft(d["id"]))
+        assert found["critical"] == 0 and found["major"] == 0, found
         ops = d["routing"]["operations"]
         assert len(ops) == 1 and "kit of 4" in ops[0]["description"].lower()
         text = _text(d)
@@ -321,16 +328,14 @@ def test_mass_note_in_kg_is_not_a_derived_coordinate():
     assert rule_cmp04_decimals(ctx("6. LENGTH 12.345"))
 
 
-def test_faceted_model_gets_no_generated_sheet(tmp_path):
+def test_faceted_model_is_no_longer_denied_a_sheet(tmp_path):
     from api_fakes import analyze
-    from mfgr.pipeline import FACETED_NO_SHEET, faceted_drawing
+    from mfgr.pipeline import faceted_drawing
 
     geo = analyze("x.step", str(tmp_path))
     assert faceted_drawing(part(), geo) is None
     geo = geo.model_copy(update={"warnings": ["faceted model (8000 planar facets, a mesh-derived solid): ..."]})
-    d = faceted_drawing(part(), geo)
-    assert d is not None and d.required and not d.confidence.ready and d.svg_path == ""
-    assert d.confidence.reasons == [FACETED_NO_SHEET]
+    assert faceted_drawing(part(), geo) is None
 
 
 def test_like_strips_laid_across_each_other_are_still_a_kit(tmp_path):
@@ -373,11 +378,10 @@ def test_long_routed_panel_drops_its_end_view_and_reads_at_half_scale(tmp_path):
     assert any((c.label or "").startswith("Panel thickness") for c in d.inspection.characteristics)
 
 
-def test_heavy_faceted_upload_ends_without_a_sheet_and_the_server_keeps_serving(tmp_path):
+def test_heavy_faceted_upload_gets_projected_sheet_and_server_keeps_serving(tmp_path):
     """A mesh-derived solid through the API: analysed in the sandboxed subprocess, flagged
-    as faceted, and never projected in the server process (projecting thousands of facets
-    is what took a server down). The draft ends asking for the drawing or native CAD."""
-    from mfgr.pipeline import FACETED_NO_SHEET
+    as faceted, and projected cleanly via mesh silhouette/crease HLR (never denied a sheet)."""
+    from mfgr.api.service import lint_drawing
 
     step = fp.faceted_strip(tmp_path / "mesh.step", n_u=48, n_v=24)  # 2256 facets
     client, svc, _ = _real_client(tmp_path)
@@ -385,6 +389,15 @@ def test_heavy_faceted_upload_ends_without_a_sheet_and_the_server_keeps_serving(
         d = _post(client, step, part_number="MESH-1", description="Mesh strip", material="PETG")
         assert any(w.startswith("faceted model") for w in d["geometry"]["warnings"])
         dr = d["drawing"]
-        assert dr["required"] and dr["svg_path"] == "" and dr["confidence"]["reasons"] == [FACETED_NO_SHEET]
-        assert not any(f.suffix in (".svg", ".pdf") for f in (tmp_path).rglob("MESH-1*"))
+        assert dr["required"] and dr["svg_path"] and dr["pdf_path"] and dr["dxf_path"]
+        assert set(["front", "top", "iso"]) <= set(dr["views"])
+        # API response sanitizes host paths to basenames; stored draft keeps local workspace paths
+        assert "/" not in dr["svg_path"] and "\\" not in dr["svg_path"]
+        stored = svc.store.get_draft(d["id"])
+        assert Path(stored.drawing.svg_path).is_file() and Path(stored.drawing.pdf_path).is_file()
+        assert Path(stored.drawing.dxf_path).is_file()
+        assert dr["checks"]["views_present"] and dr["checks"]["outputs_valid"] and dr["checks"]["fits_sheet"]
+        assert dr["checks"]["all_characteristics_dimensioned"]
+        found = lint_drawing(stored)
+        assert found["critical"] == 0, found
         assert client.get("/drafts").status_code == 200  # still serving

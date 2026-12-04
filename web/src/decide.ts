@@ -4,8 +4,8 @@ import { hasOwnDrawing, openConfirmations, openQuestions, pendingMerges, questio
 /** What the engineer has to decide for a flag, from its reasons. First matching rule wins,
  * so the rules run from the most specific to the most general. */
 const LINE_RULES: [RegExp, string][] = [
-  [/material unknown/i, "Answer the material on the Questions tab; the times follow from it."],
-  [/lot quantity unknown|lot size/i, "Answer the lot size on the Questions tab; setup and sampling follow from it."],
+  [/material unknown/i, "Answer the material on the Part tab; the times follow from it."],
+  [/lot quantity unknown|lot size/i, "Answer the lot size on the Part tab; setup and sampling follow from it."],
   [/weldment|multi-body/i, "Route it as a weldment (cut, fit, weld, finish) or as one machined part."],
   [/finish .* not routed/i, "Add the finish operation (in house or outside), or take the finish off the part."],
   [/outside processing/i, "Purchasing confirms the supplier, price and lead time."],
@@ -102,12 +102,27 @@ export function drawingGate(d: Draft): DrawingGate {
   };
 }
 
+/** True only when a generated drawing exists, checks actually ran, and zero checks or critical/major checker findings failed. */
+export function drawingChecksPassed(d: Draft): boolean {
+  const hasFile = !!(d.drawing.svg_path || d.assets?.svg);
+  if (!hasFile) return false;
+  const g = drawingGate(d);
+  const checkEntries = Object.keys(d.drawing.checks ?? {});
+  if (checkEntries.length === 0) return false;
+  if (g.checks_failed.length > 0) return false;
+  if (g.checker.ok !== true) return false;
+  if (((g.checker.critical ?? 0) + (g.checker.major ?? 0)) > 0) return false;
+  return !!d.drawing.confidence.ready;
+}
+
 /** The generated sheet cannot be released as it is (its own checks or the checker gate), and no
  * shop drawing replaces it: the approver releases without it or attaches the shop's own PDF. */
 export function drawingNotReady(d: Draft): boolean {
   const g = drawingGate(d);
   if (g.attached || hasOwnDrawing(d)) return false;
-  return g.checks_failed.length > 0 || g.checker.ok !== true || !d.drawing.confidence.ready;
+  const sevFail = ((g.checker.critical ?? 0) + (g.checker.major ?? 0)) > 0;
+  const missingFile = !d.drawing.svg_path && !d.assets?.svg && d.drawing.required !== false;
+  return missingFile || sevFail || g.checks_failed.length > 0 || g.checker.ok !== true || !d.drawing.confidence.ready;
 }
 
 /** "Drawing checks failed: all characteristics dimensioned, no overlaps" or null. */

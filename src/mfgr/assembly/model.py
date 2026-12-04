@@ -330,6 +330,12 @@ class AsmOp(BaseModel):
     method: MethodStatement | None = None  # the op's method statement (ASM-12)
     camera: dict[str, list[float] | str] | None = None  # {"from": [x, y, z], "up": [...]} or {"side": "front"}
     move_with: dict[str, str] = Field(default_factory=dict)  # line id -> the line it moves in with (one path)
+    #: explicit built-assembly owner override (when unset, inferred by support.op_owners)
+    assembly: str = ""
+    #: fixtures installed/clamped AFTER the op's parts have seated (excluded during insertion sweep)
+    fixtures_after_insert: tuple[str, ...] = ()
+    #: unattended cure / dwell minutes (schedule/lead time only; 0.0 attended technician labour)
+    unattended_cure_min: float = 0.0
     source: Literal["sequence", "proposed", "engineer"] = "proposed"
     reasons: list[str] = Field(default_factory=list)  # why the drafter chose what it did
 
@@ -344,7 +350,7 @@ class AsmOp(BaseModel):
         return n
 
     def run_min(self, bom: Bom) -> float:
-        return self.fit_min_per_part * self.parts_count(bom) + self.fixed_min
+        return self.fit_min_per_part * self.parts_count(bom) + self.fixed_min + self.unattended_cure_min
 
     def labour_min(self, bom: Bom) -> float:
         return self.fit_min_per_part * self.parts_count(bom) + self.fixed_min * self.labour_share
@@ -419,6 +425,10 @@ class Collisions(BaseModel):
     clashes: list[Clash] = Field(default_factory=list)
     unchecked: list[str] = Field(default_factory=list)  # lines with no mesh
     paths: dict[str, dict[str, list[list[float]]]] = Field(default_factory=dict)  # op -> line -> path used
+    #: maximum conservative-envelope Hausdorff error bound (mm) across decimated bodies (0.0 = exact meshes)
+    decimation_error_mm: float | None = None
+    #: per-body conservative-envelope Hausdorff error bounds (mm) for decimated bodies
+    decimation_errors: dict[str, float] = Field(default_factory=dict)
 
 
 class AccessResult(BaseModel):
@@ -461,6 +471,7 @@ class CheckResult(BaseModel):
     mode: Literal["block", "warn"] = "block"  # effective shop policy for this gate
     waived: bool = False  # True when all failing findings are covered by a named waiver
     waivers: list[str] = Field(default_factory=list)  # waiver ids on this gate
+    allowed: list[str] = Field(default_factory=list)  # justified informational entries (e.g. allow_overlap)
 
 
 class GateWaiver(BaseModel):
@@ -471,8 +482,11 @@ class GateWaiver(BaseModel):
     gate: str  # "ASM-08" .. "ASM-12"
     ref: str | None = None  # optional scope: "op:20", "op:20:L004", or None (whole gate)
     op: int | None = None  # op seq this waiver applies to (None = assembly-wide)
+    op_seq: int | None = None  # explicit targeted op seq (mirrors op for targeted waivers)
+    part_ref: str = ""  # optional targeted line id or part number
     reason: str
     by: str
+    role: str = ""  # approver / quality role (e.g. "QA Lead", "Chief Engineer")
     at: str
 
 
@@ -485,6 +499,17 @@ class OpSignoff(BaseModel):
     out_of_limit: list[str] = Field(default_factory=list)
     ncr: str | None = None  # nonconformance report reference
     note: str | None = None
+    # structured build traceability fields (all optional with backward-compatible defaults)
+    part_serial_lots: dict[str, str] = Field(default_factory=dict)  # part_number / line_id -> serial or lot
+    adhesive_batch: str | None = None
+    adhesive_expiry: str | None = None  # ISO date YYYY-MM-DD
+    ambient_temp_c: float | None = None
+    ambient_rh_pct: float | None = None
+    cure_log: str | None = None
+    witness_coupon_id: str | None = None
+    calibrated_tool_ids: list[str] = Field(default_factory=list)
+    tech_signoff: str | None = None
+    qa_signoff: str | None = None
 
 
 class SerialUnit(BaseModel):
@@ -493,6 +518,11 @@ class SerialUnit(BaseModel):
     created_at: str
     created_by: str
     ops: dict[str, OpSignoff] = Field(default_factory=dict)  # str(seq) -> sign-off
+    # optional unit-level traceability ledger and final dual sign-offs
+    part_serial_lots: dict[str, str] = Field(default_factory=dict)
+    calibrated_tool_ids: list[str] = Field(default_factory=list)
+    tech_signoff: str | None = None
+    qa_signoff: str | None = None
 
     def done(self) -> int:
         return sum(1 for s in self.ops.values() if s.status == "done")
@@ -564,7 +594,17 @@ _SIGNED = ("root", "revision", "mbom", "operations", "decisions", "declared_mass
            "allow_overlap", "tolerances", "waivers", "process_pack", "suggestions")
 #: fields added after assemblies were first signed: left out of the hash while at their default,
 #: so an existing approval keeps its signature
-_LATER_OP = {"paths": {}, "locate": {}, "method": None, "camera": None, "move_with": {}}
+_LATER_OP = {
+    "paths": {},
+    "locate": {},
+    "method": None,
+    "camera": None,
+    "move_with": {},
+    "assembly": "",
+    "fixtures_after_insert": [],
+    "unattended_cure_min": 0.0,
+}
+_LATER_WAIVER = {"op_seq": None, "part_ref": "", "role": ""}
 _LATER_TOP = {"allow_overlap": [], "tolerances": {}, "waivers": [], "process_pack": None, "suggestions": []}
 
 
@@ -577,6 +617,10 @@ def approval_hash(d: AssemblyDraft) -> str:
         for k, v in _LATER_OP.items():
             if op.get(k) == v:
                 op.pop(k, None)
+    for w in body.get("waivers", []):
+        for k, v in _LATER_WAIVER.items():
+            if w.get(k) == v:
+                w.pop(k, None)
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 

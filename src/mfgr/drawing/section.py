@@ -440,7 +440,7 @@ def weld_members(fs, x, y, z, depth: float) -> list[tuple[str, list[tuple[float,
     return out
 
 
-def apply_section(shape, views: dict, orient, plan) -> bool:
+def apply_section(shape, views: dict, orient, plan, letter: str = "A") -> bool:
     """Replaces the planned view's lines with the section (same frame). Records the
     cutting plane on the other view as `views[cut].cut_plane`. A weldment plan carries
     its member regions, so each member of the cut is hatched its own way."""
@@ -449,7 +449,7 @@ def apply_section(shape, views: dict, orient, plan) -> bool:
     sec = section_view(shape, name, orient.A, orient.V, depth, v)
     if sec is None or not sec.hatch:
         return False
-    v.visible, v.hidden, v.hatch, v.section = sec.visible, [], sec.hatch, "A"
+    v.visible, v.hidden, v.hatch, v.section = sec.visible, [], sec.hatch, letter
     if len(plan) > 3 and plan[3]:
         v.members = plan[3]
     v.circles = list(sec.circles)  # the unsectioned view's circles are gone with the cut half
@@ -457,7 +457,7 @@ def apply_section(shape, views: dict, orient, plan) -> bool:
     w = views[cut]
     p0 = np.asarray(v.zdir, dtype=float) * depth
     look = -np.asarray(v.zdir, dtype=float)
-    w.cut_plane = (w.project(p0), w.project_dir(look), "A")
+    w.cut_plane = (w.project(p0), w.project_dir(look), letter)
     return True
 
 

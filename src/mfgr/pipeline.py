@@ -76,10 +76,11 @@ def _draft_routing(part: PartInput, geo: PartGeometry, shop: ShopConfig,
     return draft_routing(part, geo, shop, history)
 
 
-def _draft_plan(part: PartInput, geo: PartGeometry, routing: Routing) -> InspectionPlan:
+def _draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
+                shop: ShopConfig | None = None) -> InspectionPlan:
     from mfgr.inspection import draft_plan
 
-    return draft_plan(part, geo, routing)
+    return draft_plan(part, geo, routing, shop=shop)
 
 
 #: sheet options from the shop for the drawing stage of the current run (title-block extras,
@@ -108,9 +109,15 @@ def part_from_meta(meta: dict, step_path: str) -> PartInput:
     extra = {}
     if isinstance(meta.get("print"), dict):  # a printed part's print spec (mfgr.families.printing)
         extra["print_spec"] = PrintSpec.model_validate(meta["print"])
-    for k in ("process_family", "mass_kg"):
+    for k in ("make_buy", "supplier", "mpn", "process_family", "mass_kg", "dxf_controlled", "dxf_file",
+              "shell_thickness_mm", "project", "customer", "variant", "spec", "unit", "cure_min",
+              "shelf_life_days", "storage_temp", "receiving_checks", "facility", "unit_cost", "currency",
+              "ply_schedule", "cure_cycle", "kit_qty", "cut_dxf_path", "serialized", "critical",
+              "flight_critical"):
         if meta.get(k) not in (None, ""):
             extra[k] = meta[k]
+    if not extra.get("cut_dxf_path") and meta.get("cut_dxf"):
+        extra["cut_dxf_path"] = str(meta["cut_dxf"])
     return PartInput(part_number=meta["part_number"], revision=meta.get("revision", "A"),
                      description=meta.get("description", ""), material=meta.get("material"),
                      quantity=meta.get("quantity"), finish=meta.get("finish"), step_path=str(step_path),
@@ -170,8 +177,40 @@ class Stages:
 DEFAULT_STAGES = Stages()
 
 
+def _basename_only(p: str | None) -> str:
+    return os.path.basename(p) if p else ""
+
+
+def _sanitize_for_disk(obj: BaseModel) -> BaseModel:
+    """Strip host directory prefixes before writing stage/draft JSON to disk so local
+    host paths never leak into stored JSON artifacts (live in-memory objects keep paths)."""
+    if isinstance(obj, PartGeometry):
+        return obj.model_copy(update={
+            "source_file": _basename_only(obj.source_file),
+            "glb_path": _basename_only(obj.glb_path) if obj.glb_path else None,
+        })
+    if isinstance(obj, Drawing):
+        return obj.model_copy(update={
+            "svg_path": _basename_only(obj.svg_path),
+            "pdf_path": _basename_only(obj.pdf_path),
+            "dxf_path": _basename_only(obj.dxf_path),
+        })
+    if isinstance(obj, Draft):
+        part_clean = obj.part.model_copy(update={
+            "step_path": _basename_only(obj.part.step_path),
+            "drawing_pdf": _basename_only(obj.part.drawing_pdf) if obj.part.drawing_pdf else None,
+            "cut_dxf_path": _basename_only(obj.part.cut_dxf_path),
+        })
+        return obj.model_copy(update={
+            "part": part_clean,
+            "geometry": _sanitize_for_disk(obj.geometry),
+            "drawing": _sanitize_for_disk(obj.drawing),
+        })
+    return obj
+
+
 def _save(out: Path, stage: str, obj: BaseModel) -> None:
-    (out / STAGE_FILES[stage]).write_text(obj.model_dump_json(indent=2), encoding="utf-8")
+    (out / STAGE_FILES[stage]).write_text(_sanitize_for_disk(obj).model_dump_json(indent=2), encoding="utf-8")
 
 
 def _call(stage: str, fn, *args):
@@ -204,17 +243,28 @@ def _prepare(step_path: str, out: Path, mode: str, thickness: float | None = Non
 def _geometry(part: PartInput, out: Path, st: Stages, shop: ShopConfig) -> PartGeometry:
     """Analyse the model as its family needs it (mfgr.families): a shell modelled as a surface
     is thickened to its declared laminate thickness first; a stacked sandwich routed as a panel
-    is fused into the one panel it is; a bought item whose model cannot be analysed still gets
-    its receiving plan (with the envelope unknown)."""
+    is fused into the one panel it is; a bought or consumable item with no 3D model (or whose
+    model cannot be analysed) still gets its receiving plan and source-control / spec sheet."""
     from mfgr.families import resolve_family, stacked_bodies
 
+    if not part.step_path or (st.analyze is _analyze and not os.path.isfile(part.step_path)):
+        if part.make_buy in ("buy", "consumable"):
+            return _envelope_unknown(part, "no 3D model supplied")
+        raise PipelineError("geometry", FileNotFoundError(f"Model file not found: {part.step_path}"))
+
+    ext = Path(part.step_path).suffix.lower()
     try:
-        geo = st.analyze(part.step_path, str(out))
+        if ext in (".dxf", ".svg") and st.analyze is _analyze:
+            from mfgr.geometry import analyze as _geo_analyze
+
+            geo = _geo_analyze(part.step_path, str(out), thickness_mm=part.shell_thickness_mm, material=part.material)
+        else:
+            geo = st.analyze(part.step_path, str(out))
     except Exception as e:  # noqa: BLE001 - families recover two cases below, the rest re-raise
         if part.shell_thickness_mm and "no solid body" in str(e):
             thick = _call("geometry", _prepare, part.step_path, out, "thicken", part.shell_thickness_mm)
             return _call("geometry", st.analyze, thick, str(out))
-        if part.make_buy == "buy":
+        if part.make_buy in ("buy", "consumable"):
             return _envelope_unknown(part, str(e))
         raise PipelineError("geometry", e) from e
     family, _ = resolve_family(part, geo, shop)
@@ -233,11 +283,13 @@ def _envelope_unknown(part: PartInput, why: str) -> PartGeometry:
     from mfgr.model import BBox, StockKind, Vec3
 
     zero = Vec3(x=0.0, y=0.0, z=0.0)
-    return PartGeometry(source_file=part.step_path, bbox=BBox(min=zero, max=zero), volume_mm3=0.0,
+    kind_label = "consumable item" if part.make_buy == "consumable" else "bought item"
+    return PartGeometry(source_file=os.path.basename(part.step_path) if part.step_path else "",
+                        bbox=BBox(min=zero, max=zero), volume_mm3=0.0,
                         surface_area_mm2=0.0, face_count=0, is_rotational=False, is_sheet_metal=False,
                         stock=StockKind.bar_rect, stock_size_mm=(0.0, 0.0, 0.0), removed_volume_mm3=0.0,
-                        features=[], warnings=[f"bought item: the model could not be analysed ({why}); "
-                                               "the receiving plan does not need it"])
+                        features=[], warnings=[f"{kind_label}: {why}; "
+                                               "receiving plan and specification sheet drafted without 3D model"])
 
 
 def redraft(draft: Draft, out_dir: str | os.PathLike, stages: Stages | None = None,
@@ -255,13 +307,7 @@ def redraw(draft: Draft, out_dir: str | os.PathLike, stages: Stages | None = Non
     """Re-run only the drawing stage (after the inspection plan changed)."""
     st = stages or DEFAULT_STAGES
     out = Path(out_dir)
-    if not draft.drawing.required:  # a bought item has no drawing
-        return draft.drawing
-    fac = faceted_drawing(draft.part, draft.geometry)
-    if fac is not None:
-        _save(out, "drawing", fac)
-        return fac
-    sheet_part, step = drawing_inputs(draft.part, draft.geometry, draft.routing)
+    out.mkdir(parents=True, exist_ok=True)
     try:
         shop = st.shop()
     except Exception:  # noqa: BLE001 - the sheet is redrawn without the shop's extras, and the log says so
@@ -269,7 +315,24 @@ def redraw(draft: Draft, out_dir: str | os.PathLike, stages: Stages | None = Non
 
         logging.getLogger(__name__).warning("redraw of %s: shop not loaded; title-block extras left out", draft.id)
         shop = None
-    token = DRAWING_OPTIONS.set(drawing_options(draft.part, draft.geometry, shop))
+    opts = drawing_options(draft.part, draft.geometry, shop)
+    if draft.part.make_buy == "buy":
+        from mfgr.drawing import draft_buy_drawing
+
+        sheet_part, step = drawing_inputs(draft.part, draft.geometry, draft.routing, out)
+        drawing = _call("drawing", draft_buy_drawing, sheet_part, step, draft.geometry, draft.inspection, str(out),
+                        "A3", list(sheet_part.notes), opts)
+        _save(out, "drawing", drawing)
+        return drawing
+    if draft.part.make_buy == "consumable":
+        from mfgr.drawing import draft_consumable_drawing
+
+        drawing = _call("drawing", draft_consumable_drawing, draft.part, draft.geometry, draft.inspection, str(out),
+                        "A3", list(draft.part.notes), opts)
+        _save(out, "drawing", drawing)
+        return drawing
+    sheet_part, step = drawing_inputs(draft.part, draft.geometry, draft.routing, out)
+    token = DRAWING_OPTIONS.set(opts)
     try:
         drawing = _call("drawing", st.draft_drawing, sheet_part, step, draft.geometry, draft.inspection, str(out))
     finally:
@@ -283,15 +346,9 @@ FACETED_NO_SHEET = ("faceted model: no sheet is drafted from mesh facets (every 
 
 
 def faceted_drawing(part: PartInput, geo: PartGeometry) -> Drawing | None:
-    """A mesh-derived solid gets no generated sheet: projecting thousands of facets is slow
-    and the result is unreadable. The drawing is left not ready, with the way out."""
-    from mfgr.model import Confidence
-
-    if not any(w.startswith("faceted model") for w in geo.warnings):
-        return None
-    return Drawing(part_number=part.part_number, revision=part.revision, views=[], dimensions=[], svg_path="",
-                   pdf_path="", dxf_path="", checks={"sheet_drafted": False},
-                   confidence=Confidence(score=0.0, ready=False, reasons=[FACETED_NO_SHEET]))
+    """Retained for backwards compatibility. Faceted / mesh models now receive projected
+    orthographic drawings via ``mfgr.drawing.meshviews`` and are never denied a sheet."""
+    return None
 
 
 def layer_stack_note(geo: PartGeometry) -> str | None:
@@ -310,7 +367,8 @@ def layer_stack_note(geo: PartGeometry) -> str | None:
     return "PANEL LAYERS PER MODEL: " + " / ".join(f"{t} {n}" for t, n in zip(ts, names))
 
 
-def drawing_inputs(part: PartInput, geo: PartGeometry, routing: Routing | None = None) -> tuple[PartInput, str]:
+def drawing_inputs(part: PartInput, geo: PartGeometry, routing: Routing | None = None,
+                   out_dir: Path | None = None) -> tuple[PartInput, str]:
     """The part as the sheet prints it (a DXF-controlled outline adds its note; a printed
     part its print-settings block) and the model the sheet is drawn from (the prepared one:
     a fused panel or a thickened shell)."""
@@ -326,9 +384,35 @@ def drawing_inputs(part: PartInput, geo: PartGeometry, routing: Routing | None =
         notes.append(stack)
     if part.dxf_controlled:
         notes.append(outline_note(part))
+    elif part.cut_dxf_path:
+        notes.append(f"OUTLINE AND HOLES PER 1:1 CUT DXF ({os.path.basename(part.cut_dxf_path)}).")
+    elif Path(part.step_path or "").suffix.lower() in (".dxf", ".svg"):
+        fn = Path(part.step_path).name
+        notes.append(f"OUTLINE AND HOLES PER CUT FILE ({fn}).")
+    if part.cad_controlled and part.step_path:
+        step_fn = Path(part.step_path).name
+        cad_lines = [
+            f"3D CAD MASTER AUTHORITY: STEP FILE {step_fn} CONTROLS ALL LOFTED / CURVED GEOMETRY PER CAD MODEL (ASME Y14.41-2019 BASIC)."
+        ]
+        if part.cad_profile_tol_mm is not None:
+            cad_lines.append(
+                f"UNLESS OTHERWISE SPECIFIED: GENERAL SURFACE PROFILE / TRIM TOLERANCE ±{part.cad_profile_tol_mm:g} MM."
+            )
+        notes.append("\n".join(cad_lines))
     sheet_part = part if notes == list(part.notes) else part.model_copy(update={"notes": notes})
     src = Path(geo.source_file or "")
-    step = str(src) if src.name.startswith("prepared_") and src.is_file() else part.step_path
+    step = part.step_path
+    if src.name.startswith("prepared_"):
+        candidates = []
+        if out_dir is not None:
+            candidates.append(Path(out_dir) / src.name)
+        if geo.glb_path:
+            candidates.append(Path(geo.glb_path).parent / src.name)
+        candidates.append(src)
+        for cand in candidates:
+            if cand.is_file():
+                step = str(cand)
+                break
     return sheet_part, step
 
 
@@ -349,19 +433,52 @@ def drawing_options(part: PartInput, geo: PartGeometry, shop: ShopConfig | None)
         extra.append(("VARIANT", part.variant or "-"))
     if tb.show_mass:
         mass = part.mass_kg
-        if mass is None and geo.volume_mm3 > 0 and part.material:
+        if mass is None and geo is not None and geo.volume_mm3 > 0 and part.material:
             from mfgr.routing.shop import resolve_material
 
             m = resolve_material(part.material, shop)
             mass = geo.volume_mm3 / 1e6 * m.density_g_cm3 if m is not None else None
-        extra.append(("MASS", f"{mass:.3f} kg" if mass else "-"))
+        is_est = bool(part.mass_is_estimate or tb.mass_is_estimate)
+        if mass:
+            if is_est:
+                mass_txt = f"{mass:.3f} kg ({mass * 1000:.1f} g EST)" if mass < 1.0 else f"{mass:.3f} kg EST"
+            else:
+                mass_txt = f"{mass:.3f} kg"
+        else:
+            mass_txt = "-"
+        extra.append(("MASS", mass_txt))
     meta = {k: v for k, v in (("creator", tb.pdf_creator), ("producer", tb.pdf_producer),
                               ("author", tb.pdf_author)) if v}
+    if meta:
+        subj = f"{part.part_number} rev {part.revision} — {part.description or part.part_number}"
+        if part.project:
+            subj += f" ({part.project})"
+        meta["subject"] = subj
     out: dict = dict(base)
     if extra:
         out["title_extra"] = extra
     if tb.draft_watermark:
         out["watermark"] = "DRAFT"
+    if tb.drawn_by:
+        out["drawn_by"] = tb.drawn_by
+    if shop is not None and shop.drafting is not None:
+        out["drafting"] = shop.drafting
+        if shop.drafting.units:
+            out["units"] = shop.drafting.units
+            if str(shop.drafting.units).strip().lower() == "mm":
+                out["iso_sheets_only"] = True
+    if tb.iso_sheets_only:
+        out["iso_sheets_only"] = True
+    if part.revisions:
+        out["revisions"] = list(part.revisions)
+    if part.ply_schedule:
+        out["ply_schedule"] = list(part.ply_schedule) if isinstance(part.ply_schedule, list) else part.ply_schedule
+    if part.warp_direction:
+        out["warp_direction"] = part.warp_direction
+    if part.general_tol_note:
+        out["general_tol_note"] = part.general_tol_note
+    if part.print_spec is not None:
+        out["print_spec"] = part.print_spec
     if meta:
         out["metadata"] = meta
     return out
@@ -370,18 +487,30 @@ def drawing_options(part: PartInput, geo: PartGeometry, shop: ShopConfig | None)
 def _finish(part: PartInput, geo: PartGeometry, out: Path, st: Stages, draft_id: str,
             shop: ShopConfig | None) -> Draft:
     from mfgr import families
+    from mfgr.drawing import draft_buy_drawing, draft_consumable_drawing
     from mfgr.families.geometry import family_geometry
-    from mfgr.families.plans import draft_family_plan, draft_receiving
+    from mfgr.families.plans import draft_consumable, draft_family_plan, draft_receiving
     from mfgr.families.routing import draft_family_routing
 
     shop = shop or _call("shop", st.shop)
     family, why = families.resolve_family(part, geo, shop)
-    token = DRAWING_OPTIONS.set(drawing_options(part, geo, shop))
+    opts = drawing_options(part, geo, shop)
+    token = DRAWING_OPTIONS.set(opts)
     try:
         if family == families.BUY:
-            routing, plan, drawing = _call("routing", draft_receiving, part, geo, shop)
+            routing, plan, _ = _call("routing", draft_receiving, part, geo, shop)
             _save(out, "routing", routing)
             _save(out, "inspection", plan)
+            sheet_part, step = drawing_inputs(part, geo, routing, out)
+            drawing = _call("drawing", draft_buy_drawing, sheet_part, step, geo, plan, str(out),
+                            "A3", list(sheet_part.notes), opts)
+            _save(out, "drawing", drawing)
+        elif family == families.CONSUMABLE:
+            routing, plan, _ = _call("routing", draft_consumable, part, geo, shop)
+            _save(out, "routing", routing)
+            _save(out, "inspection", plan)
+            drawing = _call("drawing", draft_consumable_drawing, part, geo, plan, str(out),
+                            "A3", list(part.notes), opts)
             _save(out, "drawing", drawing)
         elif not families.is_machined(family, shop):
             geo = family_geometry(geo, family)
@@ -389,23 +518,25 @@ def _finish(part: PartInput, geo: PartGeometry, out: Path, st: Stages, draft_id:
             _save(out, "routing", routing)
             plan = _call("inspection", draft_family_plan, part, geo, routing, family, shop)
             _save(out, "inspection", plan)
-            sheet_part, step = drawing_inputs(part, geo, routing)
-            drawing = faceted_drawing(part, geo) or _call("drawing", st.draft_drawing, sheet_part, step, geo, plan,
-                                                          str(out))
+            sheet_part, step = drawing_inputs(part, geo, routing, out)
+            drawing = _call("drawing", st.draft_drawing, sheet_part, step, geo, plan, str(out))
             _save(out, "drawing", drawing)
         else:
             routing = _call("routing", st.draft_routing, part, geo, shop, st.history())
             _save(out, "routing", routing)
-            plan = _call("inspection", st.draft_plan, part, geo, routing)
+            if st.draft_plan is _draft_plan:
+                plan = _call("inspection", _draft_plan, part, geo, routing, shop)
+            else:
+                plan = _call("inspection", st.draft_plan, part, geo, routing)
             _save(out, "inspection", plan)
-            drawing = faceted_drawing(part, geo) or _call("drawing", st.draft_drawing, part, part.step_path, geo,
-                                                          plan, str(out))
+            sheet_part, step = drawing_inputs(part, geo, routing, out)
+            drawing = _call("drawing", st.draft_drawing, sheet_part, step, geo, plan, str(out))
             _save(out, "drawing", drawing)
     finally:
         DRAWING_OPTIONS.reset(token)
     draft = Draft(id=draft_id, part=part, geometry=geo, routing=routing, inspection=plan,
                   drawing=drawing, status=DraftStatus.drafted)
-    (out / "draft.json").write_text(draft.model_dump_json(indent=2), encoding="utf-8")
+    (out / "draft.json").write_text(_sanitize_for_disk(draft).model_dump_json(indent=2), encoding="utf-8")
     return draft
 
 

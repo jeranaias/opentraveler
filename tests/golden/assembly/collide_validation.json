@@ -1,0 +1,79 @@
+{
+ "clashes": [
+  {
+   "a": "L002",
+   "allowed": null,
+   "b": "L001",
+   "default_path": false,
+   "fraction": 0.993,
+   "kind": "path",
+   "op": 20
+  },
+  {
+   "a": "L003",
+   "allowed": null,
+   "b": "L001",
+   "default_path": false,
+   "fraction": 0.993,
+   "kind": "path",
+   "op": 20
+  },
+  {
+   "a": "L002",
+   "allowed": null,
+   "b": "L001",
+   "default_path": false,
+   "fraction": null,
+   "kind": "interference",
+   "op": 20
+  },
+  {
+   "a": "L003",
+   "allowed": null,
+   "b": "L001",
+   "default_path": false,
+   "fraction": null,
+   "kind": "interference",
+   "op": 20
+  },
+  {
+   "a": "L006",
+   "allowed": null,
+   "b": "L004",
+   "default_path": false,
+   "fraction": 0.417,
+   "kind": "path",
+   "op": 50
+  },
+  {
+   "a": "L007",
+   "allowed": null,
+   "b": "L002",
+   "default_path": false,
+   "fraction": 0.373,
+   "kind": "path",
+   "op": 60
+  },
+  {
+   "a": "L007",
+   "allowed": null,
+   "b": "L002",
+   "default_path": false,
+   "fraction": null,
+   "kind": "interference",
+   "op": 60
+  },
+  {
+   "a": "L008",
+   "allowed": "press-fit tab",
+   "b": "L003",
+   "default_path": false,
+   "fraction": null,
+   "kind": "interference",
+   "op": 70
+  }
+ ],
+ "decimated_bodies": [
+  "L001"
+ ]
+}

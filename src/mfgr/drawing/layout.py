@@ -27,16 +27,21 @@ LINE_H = 1.55 * TS
 
 
 def seg_cross(a, b) -> bool:
-    (x1, y1, x2, y2), (x3, y3, x4, y4) = a, b
-
-    def orient(ax, ay, bx, by, cx, cy):
-        return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-
-    d1 = orient(x3, y3, x4, y4, x1, y1)
-    d2 = orient(x3, y3, x4, y4, x2, y2)
-    d3 = orient(x1, y1, x2, y2, x3, y3)
-    d4 = orient(x1, y1, x2, y2, x4, y4)
-    return (d1 * d2 < -1e-9) and (d3 * d4 < -1e-9)
+    x1, y1, x2, y2 = a
+    x3, y3, x4, y4 = b
+    if (x1 <= x3 and x2 <= x3 and x1 <= x4 and x2 <= x4) or (x1 >= x3 and x2 >= x3 and x1 >= x4 and x2 >= x4):
+        return False
+    if (y1 <= y3 and y2 <= y3 and y1 <= y4 and y2 <= y4) or (y1 >= y3 and y2 >= y3 and y1 >= y4 and y2 >= y4):
+        return False
+    dx34, dy34 = x4 - x3, y4 - y3
+    d1 = dx34 * (y1 - y3) - dy34 * (x1 - x3)
+    d2 = dx34 * (y2 - y3) - dy34 * (x2 - x3)
+    if d1 * d2 >= -1e-9:
+        return False
+    dx12, dy12 = x2 - x1, y2 - y1
+    d3 = dx12 * (y3 - y1) - dy12 * (x3 - x1)
+    d4 = dx12 * (y4 - y1) - dy12 * (x4 - x1)
+    return (d3 * d4 < -1e-9)
 
 
 def _row_clear(a: dict, b: dict) -> bool:
@@ -148,6 +153,8 @@ def clip_circle(pts, c, R):
 
 
 class Layout:
+    _GRID_CELL = 24.0
+
     def __init__(self, sheet: Sheet, frame: Rect, keepouts: list[Rect], balloon_no: dict[str, int]):
         self.sheet = sheet
         self.frame = frame
@@ -160,6 +167,138 @@ class Layout:
         self.relaxed: list[str] = []  # callouts whose leader had to cross other lines
         self.strain_why: dict[str, str] = {}
         self.strain_cost: dict[str, float] = {}
+        self._r_cells: dict[tuple[int, int], list[int]] = {}
+        self._r_synced_list: list | None = None
+        self._r_synced_n: int = 0
+        self._s_cells: dict[tuple[int, int], list[int]] = {}
+        self._s_synced_list: list | None = None
+        self._s_synced_n: int = 0
+        self._l_cells: dict[tuple[int, int], list[int]] = {}
+        self._l_synced_list: list | None = None
+        self._l_synced_n: int = 0
+
+    def _sync_rects(self) -> None:
+        if self._r_synced_list is not self.rects or self._r_synced_n > len(self.rects):
+            self._r_cells.clear()
+            self._r_synced_list = self.rects
+            self._r_synced_n = 0
+        n = len(self.rects)
+        if self._r_synced_n < n:
+            c = self._GRID_CELL
+            cells = self._r_cells
+            for i in range(self._r_synced_n, n):
+                q, _ = self.rects[i]
+                gx0, gx1 = int(q[0] // c), int(q[2] // c)
+                gy0, gy1 = int(q[1] // c), int(q[3] // c)
+                for gx in range(gx0, gx1 + 1):
+                    for gy in range(gy0, gy1 + 1):
+                        key = (gx, gy)
+                        bucket = cells.get(key)
+                        if bucket is None:
+                            cells[key] = [i]
+                        else:
+                            bucket.append(i)
+            self._r_synced_n = n
+
+    def _sync_segs(self) -> None:
+        if self._s_synced_list is not self.segs or self._s_synced_n > len(self.segs):
+            self._s_cells.clear()
+            self._s_synced_list = self.segs
+            self._s_synced_n = 0
+        n = len(self.segs)
+        if self._s_synced_n < n:
+            c = self._GRID_CELL
+            cells = self._s_cells
+            for i in range(self._s_synced_n, n):
+                (x1, y1, x2, y2), _ = self.segs[i]
+                gx0, gx1 = int((x1 if x1 < x2 else x2) // c), int((x2 if x2 > x1 else x1) // c)
+                gy0, gy1 = int((y1 if y1 < y2 else y2) // c), int((y2 if y2 > y1 else y1) // c)
+                for gx in range(gx0, gx1 + 1):
+                    for gy in range(gy0, gy1 + 1):
+                        key = (gx, gy)
+                        bucket = cells.get(key)
+                        if bucket is None:
+                            cells[key] = [i]
+                        else:
+                            bucket.append(i)
+            self._s_synced_n = n
+
+    def _sync_leaders(self) -> None:
+        if self._l_synced_list is not self.leaders or self._l_synced_n > len(self.leaders):
+            self._l_cells.clear()
+            self._l_synced_list = self.leaders
+            self._l_synced_n = 0
+        n = len(self.leaders)
+        if self._l_synced_n < n:
+            c = self._GRID_CELL
+            cells = self._l_cells
+            for i in range(self._l_synced_n, n):
+                x1, y1, x2, y2 = self.leaders[i]
+                gx0, gx1 = int((x1 if x1 < x2 else x2) // c), int((x2 if x2 > x1 else x1) // c)
+                gy0, gy1 = int((y1 if y1 < y2 else y2) // c), int((y2 if y2 > y1 else y1) // c)
+                for gx in range(gx0, gx1 + 1):
+                    for gy in range(gy0, gy1 + 1):
+                        key = (gx, gy)
+                        bucket = cells.get(key)
+                        if bucket is None:
+                            cells[key] = [i]
+                        else:
+                            bucket.append(i)
+            self._l_synced_n = n
+
+    def _near_rect_indices(self, r: Rect):
+        self._sync_rects()
+        c = self._GRID_CELL
+        gx0, gx1 = int(r[0] // c), int(r[2] // c)
+        gy0, gy1 = int(r[1] // c), int(r[3] // c)
+        cells = self._r_cells
+        if gx0 == gx1 and gy0 == gy1:
+            return cells.get((gx0, gy0), ())
+        seen: set[int] = set()
+        out: list[int] = []
+        for gx in range(gx0, gx1 + 1):
+            for gy in range(gy0, gy1 + 1):
+                for i in cells.get((gx, gy), ()):
+                    if i not in seen:
+                        seen.add(i)
+                        out.append(i)
+        return out
+
+    def _near_seg_indices(self, x0: float, y0: float, x1: float, y1: float):
+        self._sync_segs()
+        c = self._GRID_CELL
+        gx0, gx1 = int(x0 // c), int(x1 // c)
+        gy0, gy1 = int(y0 // c), int(y1 // c)
+        cells = self._s_cells
+        if gx0 == gx1 and gy0 == gy1:
+            return cells.get((gx0, gy0), ())
+        seen: set[int] = set()
+        out: list[int] = []
+        for gx in range(gx0, gx1 + 1):
+            for gy in range(gy0, gy1 + 1):
+                for i in cells.get((gx, gy), ()):
+                    if i not in seen:
+                        seen.add(i)
+                        out.append(i)
+        return out
+
+    def _near_leader_indices(self, x0: float, y0: float, x1: float, y1: float):
+        self._sync_leaders()
+        c = self._GRID_CELL
+        gx0, gx1 = int(x0 // c), int(x1 // c)
+        gy0, gy1 = int(y0 // c), int(y1 // c)
+        cells = self._l_cells
+        if gx0 == gx1 and gy0 == gy1:
+            return cells.get((gx0, gy0), ())
+        seen: set[int] = set()
+        out: list[int] = []
+        for gx in range(gx0, gx1 + 1):
+            for gy in range(gy0, gy1 + 1):
+                for i in cells.get((gx, gy), ()):
+                    if i not in seen:
+                        seen.add(i)
+                        out.append(i)
+        return out
 
     # ---------- registry ----------
     def basic_box(self, a: Ann, t: Text) -> None:
@@ -208,22 +347,35 @@ class Layout:
         del self.segs[n_s:]
         del self.leaders[n_l:]
         del self.problems[n_pr:]
+        self._r_synced_list = None
+        self._s_synced_list = None
+        self._l_synced_list = None
         for k in set(self.placed) - keys:
             del self.placed[k]
+
+    def reserve_box(self, rect: Rect, owner: str = "keepout") -> None:
+        """Reserve an exact bounding box (Notes, Title Block, General Tolerances, Ply Schedule,
+        Parts List) before placing views, dimension chains, or callouts."""
+        self.rects.append((rect, owner))
 
     def free(self, r: Rect, pad: float = 0.8, ignore_owner: str | None = None, check_segs: bool = True) -> bool:
         f = self.frame
         if r[0] < f[0] + 1 or r[1] < f[1] + 1 or r[2] > f[2] - 1 or r[3] > f[3] - 1:
             return False
-        rp = rect_inflate(r, pad)
-        for q, o in self.rects:
+        rp = (r[0] - pad, r[1] - pad, r[2] + pad, r[3] + pad)
+        rx0, ry0, rx1, ry1 = rp
+        rects = self.rects
+        for i in self._near_rect_indices(rp):
+            q, o = rects[i]
             if ignore_owner is not None and o == ignore_owner:
                 continue
-            if rects_overlap(rp, q):
+            if rx0 < q[2] and q[0] < rx1 and ry0 < q[3] and q[1] < ry1:
                 return False
         if check_segs:
-            for s, o in self.segs:
-                if seg_hits_rect(*s, rp):
+            segs = self.segs
+            for i in self._near_seg_indices(rx0, ry0, rx1, ry1):
+                s, _ = segs[i]
+                if seg_hits_rect(s[0], s[1], s[2], s[3], rp):
                     return False
         return True
 
@@ -367,18 +519,26 @@ class Layout:
             self.sheet.add(arrowhead((ax, ay), (dx, dy), own, length=ARROW, width=1.0))
             # the letter beyond the arrow tip, or beside the arrow when that is taken
             spots = [(ax + dx * 3.5, ay + dy * 3.5)]
-            for k in (3.5, 4.5, 5.5, 7.0, 10.0, 14.0):
-                for back in ((0.0, 2.0, -2.0, 3.5) if k < 6 else (3.5, -3.0, 8.0)):
+            for k in (3.5, 4.5, 5.5, 7.0, 10.0, 14.0, 18.0, 23.0):
+                for back in ((0.0, 2.0, -2.0, 3.5) if k < 6 else (3.5, -3.0, 8.0, -7.0)):
                     spots.append((ax + dx * back + tx * sgn * k, ay + dy * back + ty * sgn * k))
             # close to the arrow first (it must read as the arrow's letter), tighter
             # clearance before going further out
             # one letter height on every cutting plane (5 mm), never a smaller fallback
-            tries = [(p, 0.8, 5.0) for p in spots[:13]] + [(p, 0.2, 5.0) for p in spots[:13]] +                 [(p, 0.0, 5.0) for p in spots[:13]] + [(p, 0.8, 5.0) for p in spots[13:]]
+            tries = (
+                [(p, 0.8, 5.0) for p in spots[:13]]
+                + [(p, 0.2, 5.0) for p in spots[:13]]
+                + [(p, 0.8, 5.0) for p in spots[13:]]
+                + [(p, 0.2, 5.0) for p in spots[13:]]
+                + [(p, 0.0, 5.0) for p in spots[:13]]
+            )
+            chosen_t = None
             for (lx, ly), pad, sz in tries:
-                t = Text(lx, ly, letter, sz, anchor="middle", owner=own, kind="label")
-                if self.free(t.bbox(), pad=pad):
+                cand = Text(lx, ly, letter, sz, anchor="middle", owner=own, kind="label")
+                if self.free(cand.bbox(), pad=pad):
+                    chosen_t = cand
                     break
-            self.text(t)
+            self.text(chosen_t or Text(spots[0][0], spots[0][1], letter, 5.0, anchor="middle", owner=own, kind="label"))
 
     def section_label(self, v: View, below: float) -> None:
         """'SECTION A-A' centred under the view, at the first clear height."""
@@ -683,7 +843,11 @@ class Layout:
             return
         ux, uy = (x2 - x1) / L, (y2 - y1) / L
         x1, y1, x2, y2 = x1 - 2.5 * ux, y1 - 2.5 * uy, x2 + 2.5 * ux, y2 + 2.5 * uy
-        self._cl(x1, y1, x2, y2, own, style="center")
+        # Clip centerline strictly to view bounding box + 3.0 mm max overshoot
+        clipped = _clip_seg_to_rect(x1, y1, x2, y2, rect_inflate(v.sheet_rect(), 3.0))
+        if clipped is None:
+            return
+        self._cl(*clipped, own, style="center")
 
     # ---------- linear dimensions ----------
     def linear_side(self, v: View, side: str, anns: list[Ann], start: float = FIRST_ROW) -> float:
@@ -1291,19 +1455,27 @@ class Layout:
         outline = self._outline_grid(v)
         relaxed_best = None
         weld = getattr(a, "weld", None)
+        weld_tw = (3.4 + text_width(_weld_tail(weld), TS)) if (weld and _weld_tail(weld)) else 0.0
         sh_datum = any(lines[k].count("│") == 2 and not lines[k - 1].strip() and "│" not in lines[k - 2]
                        for k in range(2, n))
+        gap = getattr(a, "gap", None)
+        gap_cos = math.cos(math.radians(gap[2])) if gap is not None else 0.0
+        cone = getattr(a, "cone", None)
+        cone_cos = math.cos(math.radians(cone[2])) if cone is not None else 0.0
+        other_views = [(q, o) for q, o in self.rects if o.startswith("view:") and o != f"view:{v.name}"]
+        ang_vecs = {g: (math.cos(math.radians(g)), math.sin(math.radians(g))) for g in set(self.ANGLES + self.FINE_ANGLES)}
+        rects = self.rects
+        segs = self.segs
+        leaders = self.leaders
         for strict, angles in passes:
+            cand_pairs = [(ang_vecs[g][0], ang_vecs[g][1], t[0], t[1]) for g in angles for t in tgts]
             for d in [4 + 3 * k for k in range(45)]:
                 if relaxed_best is not None and d >= relaxed_best[0]:
                     break
-                gap = getattr(a, "gap", None)
-                for ang, (cx, cy) in [(g, t) for g in angles for t in tgts]:
-                    ux, uy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
-                    if gap is not None and ux * gap[0] + uy * gap[1] > math.cos(math.radians(gap[2])):
+                for ux, uy, cx, cy in cand_pairs:
+                    if gap is not None and ux * gap[0] + uy * gap[1] > gap_cos:
                         continue  # into the keyway's gap in the circle
-                    cone = getattr(a, "cone", None)
-                    if strict and cone is not None and ux * cone[0] + uy * cone[1] < math.cos(math.radians(cone[2])):
+                    if strict and cone is not None and ux * cone[0] + uy * cone[1] < cone_cos:
                         continue  # preferred side first; any side only in the relaxed passes
                     tip = (cx + r * ux, cy + r * uy)
                     el = (cx + (r + d) * ux, cy + (r + d) * uy)
@@ -1316,10 +1488,9 @@ class Layout:
                     block = (tx0, top - TS - (n - 1) * LINE_H, tx0 + w + bw, top)
                     if weld:  # the size and length sit under the reference line (over it too, both sides)
                         block = (tx0, el[1] - 0.8 - TS, tx0 + w + bw, el[1] + (0.8 + TS if weld["both"] else 0.6))
-                        if _weld_tail(weld):  # the tail and its text beyond the far end
-                            tw = 3.4 + text_width(_weld_tail(weld), TS)
-                            block = (block[0] - (0 if right else tw), min(block[1], el[1] - 1.8), block[2] +
-                                     (tw if right else 0), max(block[3], el[1] + 1.8))
+                        if weld_tw:  # the tail and its text beyond the far end
+                            block = (block[0] - (0 if right else weld_tw), min(block[1], el[1] - 1.8), block[2] +
+                                     (weld_tw if right else 0), max(block[3], el[1] + 1.8))
                     if nb:  # balloons are taller than the text line they sit on
                         block = (block[0], min(block[1], el[1] - BALLOON_R - 0.5), block[2],
                                  max(block[3], el[1] + BALLOON_R + 0.5))
@@ -1327,36 +1498,46 @@ class Layout:
                         block = (min(block[0], min(el[0], sh[0]) - 3.5), block[1],
                                  max(block[2], max(el[0], sh[0]) + 3.5), block[3])
                     if not self.free(block, pad=1.0):
-                        no("s:block" if strict else "block:" + self._blocker(block, 1.0))
+                        no("s:block" if strict else "block")
                         continue
-                    legs = [(tip[0], tip[1], el[0], el[1]), (el[0], el[1], sh[0], sh[1])]
+                    legs = ((tip[0], tip[1], el[0], el[1]), (el[0], el[1], sh[0], sh[1]))
                     bad = False
                     for s in legs:
-                        for q, o in self.rects:
+                        sx0, sx1 = (s[0], s[2]) if s[0] < s[2] else (s[2], s[0])
+                        sy0, sy1 = (s[1], s[3]) if s[1] < s[3] else (s[3], s[1])
+                        for ri in self._near_rect_indices((sx0 - 0.5, sy0 - 0.5, sx1 + 0.5, sy1 + 0.5)):
+                            q, o = rects[ri]
                             if o.startswith("view:"):
                                 continue
-                            if seg_hits_rect(*s, rect_inflate(q, 0.5)):
+                            if seg_hits_rect(s[0], s[1], s[2], s[3], (q[0] - 0.5, q[1] - 0.5, q[2] + 0.5, q[3] + 0.5)):
                                 bad = True
                                 no(("" if not strict else "s:") + "leg:" + o)
                                 break
                         if bad:
                             break
-                        if any(seg_cross(s, L) for L in self.leaders):
-                            bad = True
-                            no(("" if not strict else "s:") + "leader")
+                        for li in self._near_leader_indices(sx0, sy0, sx1, sy1):
+                            if seg_cross(s, leaders[li]):
+                                bad = True
+                                no(("" if not strict else "s:") + "leader")
+                                break
+                        if bad:
                             break
-                        if strict and any(seg_cross(s, L) for L, _ in self.segs):
-                            bad = True
-                            no("s:cross")
-                            break
+                        if strict:
+                            for si in self._near_seg_indices(sx0, sy0, sx1, sy1):
+                                if seg_cross(s, segs[si][0]):
+                                    bad = True
+                                    no("s:cross")
+                                    break
+                            if bad:
+                                break
                     if bad:
                         continue
                     if strict and outline.crosses(legs[0]):
                         no("s:outline")
                         continue  # a clear leader does not cut across the part
                     # the leader must not run through another view
-                    for q, o in self.rects:
-                        if o.startswith("view:") and o != f"view:{v.name}" and seg_hits_rect(*legs[0], q):
+                    for q, o in other_views:
+                        if seg_hits_rect(legs[0][0], legs[0][1], legs[0][2], legs[0][3], q):
                             bad = True
                             no(("" if not strict else "s:") + "through " + o)
                             break
@@ -1369,8 +1550,10 @@ class Layout:
                         for s in legs:
                             if cost >= lim:
                                 break
-                            for L, _ in self.segs:
-                                if seg_cross(s, L):
+                            sx0, sx1 = (s[0], s[2]) if s[0] < s[2] else (s[2], s[0])
+                            sy0, sy1 = (s[1], s[3]) if s[1] < s[3] else (s[3], s[1])
+                            for si in self._near_seg_indices(sx0, sy0, sx1, sy1):
+                                if seg_cross(s, segs[si][0]):
                                     # a crossing costs more than a longer leader round the
                                     # dimension stack (LAY-04): ~13 mm of leader per line
                                     cost += CROSS_COST
@@ -1453,7 +1636,7 @@ class Layout:
                 t = Text(tx0 + bw + w, yc, s, TS, layer=DIMS, anchor="end", owner=own)
             self.text(t)
             pl.texts.append(t)
-        self.frame_texts(pl.texts[-n:], own, shoulder=((el[0] + sh[0]) / 2, el[1]))
+        self.frame_texts(pl.texts[-n:], own, shoulder=((el[0] + sh[0]) / 2, el[1]), sh_end=sh)
         if nb:
             first = pl.texts[-n].bbox()
             if right:
@@ -1516,12 +1699,13 @@ class Layout:
                 return True
         return False
 
-    def frame_texts(self, texts: list[Text], own: str, shoulder=None) -> None:
+    def frame_texts(self, texts: list[Text], own: str, shoulder=None, sh_end=None) -> None:
         """Box the feature control frames and datum boxes among a callout's lines (the
         compartment walls are "│" glyphs, drawn as real lines with one text per
         compartment). A datum box after a blank line stands on the frame above it, or,
         under a size callout, on the leader shoulder (Y14.5-2018 6.3.2), by a stem and a
-        filled triangle."""
+        filled triangle. When the first line is a standalone FCF on a leader, connect the
+        leader shoulder directly into the nearest FCF side wall (ASME Y14.5 §6.4)."""
         for k, t in enumerate(texts):
             if "│" not in t.s:
                 continue
@@ -1548,6 +1732,13 @@ class Layout:
                 a = P_(u0 + us[0] + c, base + v)
                 b = P_(u0 + us[-1] + c, base + v)
                 self.sheet.add(Line(a[0], a[1], b[0], b[1], layer=DIMS, style="thin", owner=own))
+            # Connect the leader shoulder directly into a leadered FCF wall (no air gap)
+            if k == 0 and sh_end is not None and not datum and not lead.strip() and not tail.strip():
+                xl = P_(u0 + us[0] + c, 0)[0]
+                xr = P_(u0 + us[-1] + c, 0)[0]
+                x_wall = xl if abs(sh_end[0] - xl) <= abs(sh_end[0] - xr) else xr
+                if 0.05 < abs(x_wall - sh_end[0]) <= 6.0:
+                    self.sheet.add(Line(sh_end[0], sh_end[1], x_wall, sh_end[1], layer=DIMS, style="thin", owner=own))
             cells = [p.strip() for p in t.s.split("│")[1:-1]]
             if t.rot == 0 and len(cells) == len(us) - 1 and t in self.sheet.prims:
                 # one text per compartment between real wall lines (as a CAD frame is
@@ -1641,21 +1832,27 @@ class Layout:
         return (p[0] + (q[0] - p[0]) * best_t, p[1] + (q[1] - p[1]) * best_t)
 
     # ---------- notes ----------
-    def notes(self, x: float, y_top: float, lines: list[tuple[str, Ann | None]], size: float = 3.0) -> None:
+    def notes(self, x: float, y_top: float, lines: list[tuple[str, Ann | None]], size: float = 3.0,
+              start_num: int = 1, heading: str = "NOTES:", pitch: float = 1.75) -> None:
         y = y_top - size / 2
-        t = Text(x, y, "NOTES:", size, layer=TEXT, anchor="start", bold=True, owner="notes", kind="note")
+        t = Text(x, y, heading, size, layer=TEXT, anchor="start", bold=True, owner="notes", kind="note")
         self.sheet.add(t)
         prev_ball = False
-        for i, (s, a) in enumerate(lines, start=1):
+        for i, (s, a) in enumerate(lines, start=start_num):
             own = a.id if a else "notes"
             parts = s.split("\n")
             ball = a is not None and bool(a.char_ids)
             if ball and prev_ball:
                 # two ballooned notes in a row: the balloons are taller than the line pitch
-                y -= max(0.0, 2 * BALLOON_R + 0.8 - size * 1.75)
+                y -= max(0.0, 2 * BALLOON_R + 0.8 - size * pitch)
+            elif pitch < 1.70 and (ball or prev_ball):
+                # at compact pitch, keep balloons clear of adjacent non-ballooned note lines
+                y -= max(0.0, BALLOON_R + size * 0.55 + 0.6 - size * pitch)
             prev_ball = ball
             for k, sub in enumerate(parts):
-                y -= size * 1.75
+                y -= size * pitch
+                if k == 1 and ball and pitch < 1.70:
+                    y -= max(0.0, BALLOON_R + size * 0.55 + 0.6 - size * pitch)
                 prefix = f"{i}. " if k == 0 else "     "
                 t = Text(x, y, prefix + sub.strip() if k else prefix + sub, size, layer=TEXT, anchor="start",
                          owner=own, kind="note")
@@ -1683,8 +1880,8 @@ def _weld_tail(wd: dict) -> str:
     return " ".join(x for x in (wd.get("tol") or "", f"{n}X" if n > 1 else "") if x)
 
 
-def notes_height(n_lines: int, size: float = 3.0) -> float:
-    return size * 1.75 * (n_lines + 1) + 2 * BALLOON_R
+def notes_height(n_lines: int, size: float = 3.0, pitch: float = 1.75) -> float:
+    return size * pitch * (n_lines + 1) + 2 * BALLOON_R
 
 
 def balloon_groups(nums: list[int]) -> list[tuple[int, int]]:
@@ -1706,6 +1903,66 @@ def balloon_width(g: tuple[int, int]) -> float:
     if g[0] == g[1]:
         return 2 * BALLOON_R
     return max(2 * BALLOON_R, text_width(balloon_label(g), BALLOON_TS) + 2 * BALLOON_R * 0.75)
+
+
+def _clip_seg_to_rect(x1: float, y1: float, x2: float, y2: float, r: Rect) -> tuple[float, float, float, float] | None:
+    """Clip segment (x1, y1)-(x2, y2) to closed rectangle r (Liang-Barsky). Returns None if outside."""
+    dx, dy = x2 - x1, y2 - y1
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, x1 - r[0]), (dx, r[2] - x1), (-dy, y1 - r[1]), (dy, r[3] - y1)):
+        if abs(p) < 1e-12:
+            if q < 0:
+                return None
+        else:
+            t = q / p
+            if p < 0:
+                if t > t1:
+                    return None
+                t0 = max(t0, t)
+            else:
+                if t < t0:
+                    return None
+                t1 = min(t1, t)
+    if t1 < t0:
+        return None
+    return (x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy)
+
+
+#: Shared collision-check geometry constants aligned 1:1 with drawing_lint/rules.py (LAY-02).
+LAY02_TEXT_INFLATE = -0.15
+LAY02_TEXT_BALLOON_INFLATE = 0.25
+LAY02_BALLOON_INFLATE = -0.15
+
+
+def no_overlaps(sheet: Sheet, tb: Rect | None = None) -> list[str]:
+    """Check text-to-text and text-to-balloon overlaps using the exact same bounding-box
+    inflation geometry as drawing_lint.rules.rule_lay02_overlaps (LAY-02 parity)."""
+    texts = [p for p in sheet.prims if isinstance(p, Text) and p.kind != "title"]
+    balloons = [p for p in sheet.prims if isinstance(p, Circle) and p.tag and "balloon" in p.tag]
+    if tb is not None:
+        texts = [t for t in texts if not (tb[0] <= t.x <= tb[2] and tb[1] <= t.y <= tb[3])]
+    issues: list[str] = []
+    for i, a in enumerate(texts):
+        if a.kind == "balloon":
+            continue
+        ia = rect_inflate(a.bbox(), LAY02_TEXT_INFLATE)
+        for b in texts[i + 1:]:
+            if b.kind == "balloon":
+                continue
+            if rects_overlap(ia, rect_inflate(b.bbox(), LAY02_TEXT_INFLATE)):
+                issues.append(f"text '{a.s}' overlaps '{b.s}'")
+    for t in texts:
+        if t.kind == "balloon":
+            continue
+        it = rect_inflate(t.bbox(), LAY02_TEXT_BALLOON_INFLATE)
+        tcx = (t.bbox()[0] + t.bbox()[2]) / 2.0
+        tcy = (t.bbox()[1] + t.bbox()[3]) / 2.0
+        for bl in balloons:
+            bb = (bl.cx - bl.r, bl.cy - bl.r, bl.cx + bl.r, bl.cy + bl.r)
+            in_b = bb[0] <= tcx <= bb[2] and bb[1] <= tcy <= bb[3]
+            if rects_overlap(it, rect_inflate(bb, LAY02_BALLOON_INFLATE)) and not in_b:
+                issues.append(f"text '{t.s}' overlaps balloon {bl.tag.get('balloon', '')}")
+    return issues
 
 
 def balloons_extent(nums: list[int]) -> float:

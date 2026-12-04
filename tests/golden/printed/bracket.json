@@ -2,7 +2,7 @@
  "drawing": {
   "part_number": "EX-PRT-101",
   "revision": "A",
-  "sheet": "C",
+  "sheet": "A3",
   "views": [
    "front",
    "top",
@@ -158,7 +158,7 @@
     "characteristic": "C014",
     "balloon": 14,
     "view": "notes",
-    "text": "MASS 0.026 KG (0.0013)"
+    "text": "MASS 0.026 KG (±0.0013 KG)"
    },
    {
     "characteristic": "C015",
@@ -204,22 +204,14 @@
    ],
    [
     "20",
-    "DEBURR-01\nDeburr bench",
-    "Remove the brim and clean up (no supports)",
-    "3.0",
-    "5.00",
-    "3.38"
-   ],
-   [
-    "30",
     "OSP-HT\nOutside: heat treat",
     "anneal 80 C for 4 h, slow cool [OUTSIDE: PO required]",
     "10.0",
-    "120.00",
-    "80.17"
+    "6.00",
+    "0.37"
    ],
    [
-    "40",
+    "30",
     "PRESS-01\nHardware insertion press (self-clinching fasteners)",
     "Fit inserts in 2 hole(s)",
     "5.0",
@@ -227,7 +219,7 @@
     "2.75"
    ],
    [
-    "50",
+    "40",
     "INSP-01\nInspection bench, granite 1200 x 900",
     "First-article proof-load test: 450 N along X (1.5 x the 300 N design load), hold 60 s: no cracks, no layer separation, no permanent set; then 1 part in every 20 of each lot",
     "15.0",
@@ -235,7 +227,7 @@
     "0.92"
    ],
    [
-    "60",
+    "50",
     "INSP-01\nInspection bench, granite 1200 x 900",
     "Final inspection",
     "14.0",
@@ -243,7 +235,7 @@
     "1.37"
    ],
    [
-    "70",
+    "60",
     "PACK-01\nPack and ship",
     "Pack",
     "5.0",
@@ -393,17 +385,17 @@
     "first + last"
    ],
    [
-    60,
+    50,
     "Mass 0.026 kg",
     "first + last"
    ],
    [
-    60,
+    50,
     "Layers fused: no layer separation, gaps between walls or under-extrusion",
     "first + last"
    ],
    [
-    50,
+    40,
     "Proof load 450 N along X, 60 s: no cracks, no layer separation",
     "first + 1 in 20"
    ]
@@ -412,6 +404,6 @@
  "questions": [],
  "confirmations": [
   "Structural printed part: top layers come from the material default, not the part: confirm they carry the load",
-  "Process-family times: 4 operation time(s) come from the shop's time model per work-center kind (bench: fixed, anneal: fixed, insert: per count, proof_test: fixed), with no shop history behind them: confirm the times, or load the shop's job history"
+  "Process-family times: 3 operation time(s) come from the shop's time model per work-center kind (anneal: fixed, insert: per count, proof_test: fixed), with no shop history behind them: confirm the times, or load the shop's job history"
  ]
 }

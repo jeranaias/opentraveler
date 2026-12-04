@@ -6,6 +6,7 @@ import { pkey } from "./RowTable";
 
 export interface SectionCtx {
   view: ShopView;
+  erpLabel: string;
   onSaved: (r: SaveResult, section: Section) => void;
   toast: (msg: string, err?: boolean) => void;
   reload: () => void;

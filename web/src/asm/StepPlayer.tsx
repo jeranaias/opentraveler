@@ -12,13 +12,12 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { cssVar, isDark, reducedMotion } from "../components/theme";
 import { parseGlb } from "../three/glbClient";
 import { asmApi } from "./api";
-import { DEFAULT_DIR, limitLabel, opParts, stepCamera, stepView } from "./logic";
+import { DEFAULT_DIR, deltaFixtures, easeOutQuad, isClashWaived, limitLabel, opParts, resolveMoveLeader, stepAnimTiming, stepCamera, stepView, TURN_MS, waiversForOp } from "./logic";
 import type { AssemblyView, Scene } from "./types";
 
 const NEW = ["#2f6fd6", "#e07b22", "#2e9e66", "#9b51c0", "#d63f59", "#1a9bb3"];
 const AMBER = "#f0b232";
 const FIXTURE = "#6b8cc0";
-const FLY_MS = 900;
 
 /** World-frame waypoints -> product frame (the work group is turned by R: world = R * product). */
 function toProduct(r: number[], p: number[]): THREE.Vector3 {
@@ -48,6 +47,8 @@ interface Props {
   onStep: (seq: number) => void;
   /** compact: no step card (the Routing tab shows the op beside it) */
   compact?: boolean;
+  /** dwell time (ms) after all step animations finish in "Play build" mode (default 600) */
+  playDwellMs?: number;
 }
 
 interface Ctx {
@@ -84,7 +85,7 @@ function matrix(m: number[]): THREE.Matrix4 {
   return M;
 }
 
-export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
+export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 600 }: Props) {
   const compactRef = useRef(!!compact);
   compactRef.current = !!compact;
   const host = useRef<HTMLDivElement>(null);
@@ -220,24 +221,36 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
     const red = new THREE.MeshStandardMaterial({ color: errCol, roughness: 0.5, emissive: errCol, emissiveIntensity: 0.25 });
     const locCol = cssVar("--accent", dark ? "#5ea2ff" : "#2f6fd6");
     // collision on: parts that overlap, and what a blocked part hits, are red; a blocked part stops where it hits
-    const redKeys = new Set<string>();
-    const stopAt = new Map<string, number>();
-    for (const c of st?.clashes ?? []) {
-      if (c.allowed) continue;
-      redKeys.add(c.b);
-      if (c.kind === "path") stopAt.set(c.a, c.fraction ?? 0);
-      else redKeys.add(c.a);
-    }
     const curOp = view.operations.find((o) => o.seq === sv.seq);
     const consumedNow = new Set((curOp?.consumes ?? []).map((x) => x.line));
+    const redKeys = new Set<string>();
+    const stopAt = new Map<string, number>();
+    for (const cl of st?.clashes ?? []) {
+      if (cl.allowed) continue;
+      redKeys.add(cl.b);
+      if (cl.kind === "path") {
+        stopAt.set(cl.a, cl.fraction ?? 0);
+        redKeys.add(cl.a);
+      } else {
+        redKeys.add(cl.a);
+        // Also key by consumed line segment so move_with followers of an overlapping leader turn red too
+        for (const seg of cl.a.split("/").map((s) => s.split("#")[0])) {
+          if (consumedNow.has(seg)) redKeys.add(seg);
+        }
+      }
+    }
     // the parts go in one move at a time, in the op's order (the order the insertion check swept them);
-    // lines that move with another go in with it
+    // lines that move with another go in with it. Orientation turns finish before move 0 starts, and
+    // fixtures_after_insert stay hidden until all moves finish seating.
+    const turned = lastOrient.current != null && lastOrient.current !== sv.orientation;
     const moves: string[] = [];
     for (const cn of curOp?.consumes ?? []) {
       const lead = curOp?.move_with?.[cn.line] ?? cn.line;
       if (!moves.includes(lead)) moves.push(lead);
     }
     const moveOf = (key: string) => Math.max(0, moves.indexOf(curOp?.move_with?.[key] ?? key));
+    const timing = stepAnimTiming(moves.length, turned, reduce);
+    const afterInsertSet = new Set(sv.fixturesAfterInsert);
     const locBy = new Set<string>(Object.values(st?.locate ?? {}).flatMap((l) => l.by));
     for (const inst of scene.instances) {
       const state = sv.pieces.get(inst.id);
@@ -245,20 +258,19 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
       const geo = c.geoms.get(inst.item);
       if (!geo) continue;
       let mat: THREE.Material = state === "worked" ? amber : grey;
-      const segs = inst.id.split("/");
-      const pathKey = segs.find((x) => st?.paths[x]);
-      // one colour (and one move) per consumed line: a sub-assembly goes in as a whole
-      const colKey = segs.find((x) => consumedNow.has(x)) ?? inst.line;
+      const segs = inst.id.split("/").map((s) => s.split("#")[0]);
+      // Resolve move_with leader so followers inherit leader's path, stopAt fraction, and red state
+      const mv = resolveMoveLeader(inst.id, inst.line, consumedNow, curOp?.move_with, st?.paths, stopAt, redKeys);
+      const { colKey, pathKey } = mv;
       if (state === "new") {
-        const col = lineColour.get(colKey) ?? NEW[lineColour.size % NEW.length];
-        lineColour.set(colKey, col);
+        const col = lineColour.get(mv.leadKey) ?? NEW[lineColour.size % NEW.length];
+        lineColour.set(mv.leadKey, col);
         mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.05 });
       } else if (segs.some((x) => locBy.has(x))) {
         // carries the locating feature of a part going in now
         mat = new THREE.MeshStandardMaterial({ color: dark ? "#8b95a3" : "#c9ced6", roughness: 0.6, emissive: locCol, emissiveIntensity: 0.35 });
       }
-      const blocked = pathKey != null && stopAt.has(pathKey);
-      if (redKeys.has(inst.id) || blocked) mat = red;
+      if (mv.isRed) mat = red;
       const g = new THREE.Group();
       g.add(new THREE.Mesh(geo, mat));
       g.add(new THREE.LineSegments(c.edges.get(inst.item)!, edgeMat));
@@ -268,13 +280,13 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
       c.holder.add(g);
       if (state === "new") {
         // along its real path from staging (or the plain approach offset when there is none); a blocked
-        // part stops where it would hit and stays there, red: the player never shows it passing through
+        // part (and any move_with follower) stops where the leader hits and stays there, red
         const pts = pathKey ? st!.paths[pathKey].map((p) => toProduct(r, p))
           : [new THREE.Vector3(...(inst.approach as [number, number, number])), new THREE.Vector3()];
-        const end = blocked ? stopAt.get(pathKey!)! : 1;
-        const delay = moveOf(colKey) * (FLY_MS * 1.4 + 150);
+        const end = mv.blocked ? mv.stopFraction! : 1;
+        const delay = timing.moveStartMs(moveOf(colKey));
         const set = (k: number) => {
-          const e = 1 - Math.pow(1 - k, 2);
+          const e = easeOutQuad(k);
           const o = along(pts, e * end);
           g.matrix.copy(M);
           g.matrix.elements[12] += o.x;
@@ -286,7 +298,7 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
           // not on the bench until its turn: nothing hovers in the way of the moves before it
           g.visible = delay === 0;
           c.anims.add((t) => {
-            const k = Math.min(1, Math.max(0, (t - t0 - delay) / (FLY_MS * 1.4)));
+            const k = Math.min(1, Math.max(0, (t - t0 - delay) / timing.moveDurationMs));
             g.visible = t - t0 >= delay;
             set(k);
             return k < 1;
@@ -312,6 +324,18 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
         : { color: loc ? locCol : FIXTURE, transparent: true, opacity: loc ? 0.5 : 0.3, depthWrite: false }));
       m.matrixAutoUpdate = false;
       m.matrix.copy(M);
+      if (afterInsertSet.has(f) && !reduce && moves.length > 0) {
+        // Post-insertion clamps/cauls/push-rods appear only after all parts finish seating
+        m.visible = false;
+        c.anims.add((t) => {
+          if (t - t0 >= timing.insertDoneMs) {
+            m.visible = true;
+            return false;
+          }
+          m.visible = false;
+          return true;
+        });
+      }
       c.holder.add(m);
       shown.push({ geo, M, surface });
     }
@@ -333,10 +357,9 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
     // the op's orientation: turn the work (animated when it changes, as the shop turns it over)
     const R = new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
     const q1 = new THREE.Quaternion().setFromRotationMatrix(R);
-    const turned = lastOrient.current != null && lastOrient.current !== sv.orientation;
     if (turned && !reduce) {
-      const q0 = c.work.quaternion.clone(), ts = performance.now();
-      c.anims.add((t) => { const k = Math.min(1, (t - ts) / 800); c.work.quaternion.slerpQuaternions(q0, q1, 1 - Math.pow(1 - k, 3)); return k < 1; });
+      const q0 = c.work.quaternion.clone();
+      c.anims.add((t) => { const k = Math.min(1, (t - t0) / TURN_MS); c.work.quaternion.slerpQuaternions(q0, q1, 1 - Math.pow(1 - k, 3)); return k < 1; });
     } else c.work.quaternion.copy(q1);
     lastOrient.current = sv.orientation;
     // the work area in the shop frame: the floor grid under it, and the camera on it
@@ -376,13 +399,44 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
 
   // ---------- play ----------
   useEffect(() => {
-    if (!playing) return;
-    const t = window.setTimeout(() => {
-      if (idx + 1 < ops.length) onStep(ops[idx + 1].seq);
-      else setPlaying(false);
-    }, FLY_MS + 1500);
-    return () => window.clearTimeout(t);
-  }, [playing, idx, ops, onStep]);
+    if (!playing || !loaded) return;
+    let rafId = 0;
+    let timer: number | undefined;
+    let cancelled = false;
+    let settledFrames = 0;
+    const dwell = Math.max(0, playDwellMs);
+
+    const check = () => {
+      if (cancelled) return;
+      const c = ctx.current;
+      // Wait for at least two animation frames so step animations have been queued, then
+      // wait until c.anims.size === 0 before starting the post-animation dwell timer.
+      if (!c || c.anims.size > 0 || settledFrames < 2) {
+        settledFrames = c && c.anims.size === 0 ? settledFrames + 1 : 0;
+        if (timer !== undefined) { window.clearTimeout(timer); timer = undefined; }
+        rafId = requestAnimationFrame(check);
+        return;
+      }
+      if (timer === undefined) {
+        timer = window.setTimeout(() => {
+          if (cancelled) return;
+          if (ctx.current && ctx.current.anims.size > 0) {
+            timer = undefined;
+            rafId = requestAnimationFrame(check);
+            return;
+          }
+          if (idx + 1 < ops.length) onStep(ops[idx + 1].seq);
+          else setPlaying(false);
+        }, dwell);
+      }
+    };
+    rafId = requestAnimationFrame(check);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [playing, loaded, idx, ops, onStep, playDwellMs]);
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -399,7 +453,29 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
   const parts = op ? opParts(op, view) : 0;
   const stp = op ? scene.steps?.[String(op.seq)] : undefined;
   const clashes = (stp?.clashes ?? []).filter((c) => !c.allowed);
-  const opWaivers = op ? (view.waivers ?? []).filter((w) => w.op === op.seq || (w.op == null && !w.ref)) : [];
+  const opWaivers = useMemo(() => (op ? waiversForOp(view, op.seq) : []), [view, op]);
+  const unwaivedClashes = useMemo(() => clashes.filter((c) => !isClashWaived(c, opWaivers)), [clashes, opWaivers]);
+  const waivedClashes = useMemo(() => clashes.filter((c) => isClashWaived(c, opWaivers)), [clashes, opWaivers]);
+  const fxDelta = useMemo(() => (op ? deltaFixtures(view, scene, op.seq) : null), [view, scene, op]);
+  const fxLabel = (pn: string) => view.mbom.items[pn]?.description || pn;
+  const methodRows = useMemo(() => {
+    if (!stp?.method?.length) return [];
+    const out: [string, string][] = [];
+    const seen = new Set<string>();
+    const normText = (op?.text ?? "").trim().toLowerCase();
+    for (const [k, val] of stp.method) {
+      const kl = k.trim().toLowerCase();
+      const vl = val.trim().toLowerCase();
+      if (!vl) continue;
+      if (kl === "notes" && normText && (vl === normText || normText.includes(vl))) continue;
+      if (kl === "notes" && out.some(([ek]) => ek.trim().toLowerCase() === "notes")) continue;
+      const sig = `${kl}::${vl}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      out.push([k, val]);
+    }
+    return out;
+  }, [stp, op]);
 
   return (
     <div className="sp">
@@ -419,7 +495,8 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
           {op.callouts.map((c, i) => <div key={i} className="sp-call">{c}</div>)}
           {opWaivers.map((w) => (
             <div key={w.id} className="sp-waiver" role="note">
-              <b>Waiver {w.id} ({w.gate}):</b> {w.reason} <span className="faint">— {w.by}</span>
+              <b>Waiver {w.id} ({w.gate}{(w.part_ref ?? w.ref) ? ` · ${w.part_ref ?? w.ref}` : ""}):</b> {w.reason}{" "}
+              <span className="faint">— {w.by}{w.role ? ` (${w.role})` : ""}</span>
             </div>
           ))}
           {sv && (
@@ -429,7 +506,23 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
               {op.kind === "flip" ? `Turn to: ${sv.orientationLabel}` : `Orientation: ${sv.orientationLabel}`}
             </div>
           )}
-          {sv && sv.fixtures.length > 0 && <div className="sp-fx">{sv.restsOn.length ? "Rests on" : "Fixture"}: {(sv.restsOn.length ? sv.restsOn : sv.fixtures.map((f) => view.mbom.items[f]?.description || f)).join(", ")}</div>}
+          {sv && sv.restsOn.length > 0 && (
+            <div className="sp-fx">Rests on: {sv.restsOn.join(", ")}</div>
+          )}
+          {fxDelta && (fxDelta.added.length > 0 || fxDelta.removed.length > 0) && (
+            <div className="sp-fx-delta">
+              {fxDelta.added.length > 0 && <div className="sp-fx-add"><b>Added fixtures:</b> {fxDelta.added.map(fxLabel).join(", ")}</div>}
+              {fxDelta.removed.length > 0 && <div className="sp-fx-rem"><b>Removed fixtures:</b> {fxDelta.removed.map(fxLabel).join(", ")}</div>}
+            </div>
+          )}
+          {sv && sv.fixtures.length > 0 && (
+            <details className="sp-fx-drawer">
+              <summary>Active fixtures ({sv.fixtures.length})</summary>
+              <ul>
+                {sv.fixtures.map((f) => <li key={f}><span className="num">{f}</span> {view.mbom.items[f]?.description ? `— ${view.mbom.items[f].description}` : ""}</li>)}
+              </ul>
+            </details>
+          )}
           {op.consumes.length > 0 && (
             <ul className="sp-parts">
               {op.consumes.map((c) => {
@@ -455,11 +548,17 @@ export function StepPlayer({ view, scene, seq, onStep, compact }: Props) {
               })}
             </ul>
           )}
-          {clashes.length > 0 && (
-            <div className="sp-clash" role="alert">{clashes.map((c, i) => <div key={i}>{c.text}</div>)}</div>
+          {unwaivedClashes.length > 0 && (
+            <div className="sp-clash" role="alert">{unwaivedClashes.map((c, i) => <div key={i}>{c.text}</div>)}</div>
           )}
-          {stp && stp.method.length > 0 && (
-            <dl className="sp-method">{stp.method.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+          {waivedClashes.length > 0 && (
+            <div className="sp-clash waived" role="note">
+              <span className="sp-clash-tag">Waived blocker{waivedClashes.length > 1 ? "s" : ""}</span>
+              {waivedClashes.map((c, i) => <div key={i}>{c.text}</div>)}
+            </div>
+          )}
+          {methodRows.length > 0 && (
+            <dl className="sp-method">{methodRows.map(([k, v], i) => <div key={`${k}-${i}`}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
           )}
           {op.inspection.length > 0 && (
             <div className="sp-ips">{op.inspection.map((ip) => <div key={ip.id}><b className="num">{ip.id}</b> {ip.characteristic} <span className="faint">[{limitLabel(ip)}]</span></div>)}</div>

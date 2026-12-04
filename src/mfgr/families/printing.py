@@ -136,11 +136,57 @@ def out_of_layer_deg(load, orientation: str) -> float | None:
     return math.degrees(math.asin(min(1.0, c)))
 
 
+#: wall thickness threshold (mm) below which FDM parts print with 100% solid perimeters/walls
+THIN_WALL_SOLID_MM = 2.5
+
+
+def _feature_flat_orientation(geo: PartGeometry) -> str | None:
+    """Fallback largest-flat-face build orientation from recognised planar_face features
+    when geo.largest_flat_axis was not populated (e.g. legacy or mock PartGeometry)."""
+    from mfgr.model import FeatureKind as K
+
+    best_area = 0.0
+    best_axis: str | None = None
+    for f in geo.features:
+        if f.kind != K.planar_face or f.axis is None:
+            continue
+        area = float(f.params.get("area", 0.0) or 0.0)
+        if area <= best_area:
+            continue
+        vec = (f.axis.x, f.axis.y, f.axis.z)
+        k = max(range(3), key=lambda i: abs(vec[i]))
+        if abs(vec[k]) < 0.99:
+            continue
+        # Outward face normal pointing down sits on build plate -> build-up axis is opposite normal
+        sgn = "+" if vec[k] < 0 else "-"
+        best_area = area
+        best_axis = sgn + "xyz"[k]
+    return best_axis
+
+
 def flat_orientation(geo: PartGeometry) -> str:
-    """The build orientation a part with none stated is drafted in: lying flat, its
-    smallest size up (the largest footprint on the plate, the layers along the part)."""
+    """The build orientation a part with none stated is drafted in: prefer placing the
+    largest flat mounting/flange face on the build plate (Z = 0); fall back to lying flat
+    with the smallest envelope extent up."""
+    if geo.largest_flat_axis:
+        return geo.largest_flat_axis
+    by_feat = _feature_flat_orientation(geo)
+    if by_feat:
+        return by_feat
     s = geo.bbox.size
     return "+" + "xyz"[min(range(3), key=lambda k: s[k])]
+
+
+def _effective_wall_mm(geo: PartGeometry) -> float | None:
+    """Estimate the characteristic wall thickness of a printed part (mm)."""
+    from .geometry import panel_thickness
+
+    if geo.is_planar_constant_thickness:
+        return panel_thickness(geo)
+    if geo.volume_mm3 > 0 and geo.surface_area_mm2 > 0:
+        return 2.0 * geo.volume_mm3 / geo.surface_area_mm2
+    t = panel_thickness(geo)
+    return t if t > 0 else None
 
 
 @dataclass
@@ -229,7 +275,40 @@ def resolve(part: PartInput, geo: PartGeometry, shop: ShopConfig | None,
             src["supports"] = "process"
     if "orientation" not in vals:
         vals["orientation"] = flat_orientation(geo)
-        src["orientation"] = "drafted (lies flat, smallest size up)"
+        if geo.largest_flat_axis or _feature_flat_orientation(geo):
+            src["orientation"] = "drafted (largest flat mounting face on build plate)"
+        else:
+            src["orientation"] = "drafted (lies flat, smallest size up)"
+    # Shell/wall-aware infill for thin FDM parts (<= 2.5 mm walls/covers): solid perimeters
+    # fill the cross-section completely, so arbitrary sparse infill (e.g. 25%) is nonsensical.
+    if vals.get("process", "FDM") == "FDM" and src.get("infill_pct") != "part":
+        wall_t = _effective_wall_mm(geo)
+        if wall_t is not None and 0.0 < wall_t <= THIN_WALL_SOLID_MM + 1e-6:
+            vals["infill_pct"] = 100.0
+            src["infill_pct"] = f"drafted (thin wall {wall_t:.2f} mm <= {THIN_WALL_SOLID_MM:g} mm: solid perimeters)"
+            if src.get("infill_pattern") != "part":
+                vals["infill_pattern"] = "solid perimeters"
+                src["infill_pattern"] = src["infill_pct"]
+    # Overhang-aware supports: when geometry analysis proves zero/negligible overhangs in the
+    # drafted build orientation, avoid unnecessary supports and support-removal operations.
+    if (vals.get("process", "FDM") == "FDM" and src.get("supports") != "part"
+            and geo.needs_supports is False
+            and (geo.largest_flat_axis is None or vals.get("orientation") == geo.largest_flat_axis)):
+        vals["supports"] = "none"
+        src["supports"] = "drafted (no overhangs requiring supports)"
+    # Check build plate / height envelope against the chosen printer
+    if printer is not None:
+        from .geometry import obb_dims
+
+        p_dims = sorted(obb_dims(geo), reverse=True)
+        lim = sorted((float(printer.plate_mm[0]), float(printer.plate_mm[1]),
+                      float(printer.max_height_mm or max(printer.plate_mm))), reverse=True)
+        if any(d > e + 1e-6 for d, e in zip(p_dims, lim)):
+            questions.append(
+                f"envelope_exceeded: part OBB ({p_dims[0]:.1f} x {p_dims[1]:.1f} x {p_dims[2]:.1f} mm) exceeds "
+                f"printer {printer.id} build volume ({printer.plate_mm[0]:.0f} x {printer.plate_mm[1]:.0f} x "
+                f"{(printer.max_height_mm or max(printer.plate_mm)):.0f} mm); split part or assign a larger printer."
+            )
     # structural: stated, else a carbon-fibre nylon, else a declared load
     if own.structural is not None:
         structural, why = bool(own.structural), "stated on the part"
@@ -248,7 +327,8 @@ def resolve(part: PartInput, geo: PartGeometry, shop: ShopConfig | None,
         src["slicer_min"] = "part" if own.slicer_min else "slicer times file"
     src["structural"] = why or "not structural"
     spec = PrintSpec(**vals, structural=structural, load_direction=own.load_direction, load_n=own.load_n,
-                     slicer_min=smin, sources=src)
+                     slicer_min=smin, bed_max_mm=own.bed_max_mm, orientation_note=own.orientation_note,
+                     load_axis_label=own.load_axis_label, proof_note=own.proof_note, sources=src)
     if structural:
         orient = spec.orientation or "+z"
         if not src["orientation"] == "part":
@@ -285,6 +365,18 @@ def resolve(part: PartInput, geo: PartGeometry, shop: ShopConfig | None,
                                  "not the part: confirm they carry the load")
     if printer is None and ps.printers:
         notes.append(f"Printer '{vals.get('printer')}' is not in the shop's printer list")
+    bed = own.bed_max_mm
+    if bed is None and printer is not None and printer.plate_mm:
+        bed = (printer.plate_mm[0], printer.plate_mm[1], printer.max_height_mm or max(printer.plate_mm))
+    if bed is not None:
+        pdims = sorted(geo.bbox.size, reverse=True)
+        bdims = sorted(bed, reverse=True)
+        if any(p > b + 0.5 for p, b in zip(pdims, bdims)):
+            notes.append(
+                f"Oversize for {bed[0]:g}x{bed[1]:g}x{bed[2]:g} mm build volume "
+                f"(part {geo.bbox.size[0]:.1f}x{geo.bbox.size[1]:.1f}x{geo.bbox.size[2]:.1f} mm): "
+                "requires segmentation with keyed bonded joints before production printing"
+            )
     dens = None
     for d in (shop_def, builtin):
         if d is not None and d.density_g_cm3:
@@ -324,7 +416,9 @@ def setting_pairs(spec: PrintSpec) -> list[tuple[str, str]]:
         out.append(("Top / bottom layers", f"{spec.top_layers or '-'} / {spec.bottom_layers or '-'}"))
     if spec.infill_pct is not None and spec.process in (None, "FDM"):
         out.append(("Infill", f"{_g(spec.infill_pct)}%" + (f" {spec.infill_pattern}" if spec.infill_pattern else "")))
-    if spec.orientation:
+    if spec.orientation_note:
+        out.append(("Build orientation", spec.orientation_note))
+    elif spec.orientation:
         out.append(("Build orientation", f"{spec.orientation.upper()} up"))
     if spec.supports:
         out.append(("Supports", spec.supports))
@@ -359,7 +453,9 @@ def drawing_note(spec: PrintSpec, structural: bool, proof: str | None = None) ->
     for k, v in setting_pairs(spec):
         lines.append(f"{k.upper()}: {v.upper()}")
     if structural:
-        if spec.load_direction is not None:
+        if spec.load_axis_label:
+            lines.append(f"STRUCTURAL: {spec.load_axis_label.upper()}")
+        elif spec.load_direction is not None:
             lines.append(f"STRUCTURAL: MAIN LOAD ALONG {load_name(spec.load_direction)}")
         else:
             lines.append("STRUCTURAL: LOAD DIRECTION TO BE STATED")
@@ -407,6 +503,8 @@ def print_note(routing) -> str:
     m = re.search(r"(\d+(?:\.\d+)?) N along (\S+)", op)
     if m:
         proof = f"Proof load {m.group(1)} N along {m.group(2)}, hold 60 s: no cracks or layer separation"
+    elif sp.proof_note:
+        proof = sp.proof_note
     elif "coupon" in op:
         proof = "First article: tensile coupon from each plate, pulled across the layers; record the break load"
     else:
