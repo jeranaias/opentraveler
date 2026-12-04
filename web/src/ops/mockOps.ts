@@ -45,7 +45,7 @@ const SEED_RELEASES: ReleaseRecord[] = [
       ],
       drawing: "attached",
       drawing_withheld: null,
-      notes: ["12/12 ASM gates passed; 0 swept overlaps"],
+      notes: ["13/13 ASM gates passed; 0 swept overlaps"],
     },
   },
   {

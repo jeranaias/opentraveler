@@ -107,7 +107,7 @@ export interface ShopConfig {
   review_rules?: ReviewRule[];
   /** the shop's fixture defaults for flips on a machined profile and 3+2 setups */
   workholding?: WorkholdingRule[];
-  /** per-process-pack assembly gate overrides (ASM-08..12, mfgr.model.AssemblyGatePolicy) */
+  /** per-process-pack assembly gate overrides (ASM-08..13, mfgr.model.AssemblyGatePolicy) */
   assembly_gates?: AssemblyGatePolicy[];
 }
 

@@ -7,12 +7,12 @@ Produces:
   - sample.json   : clean EX-CART-100 fixture (kept compatible with web/tests/asm.test.ts)
   - samples.json  : 3 synthetic multi-project assemblies:
       1. EX-CART-100  (Bracket Kit)           - 10-step shared-path StepPlayer, 0 overlaps,
-                                                12/12 gates, approved, SN 001 & SN 002 travelers
-      2. SYN-BOX-100  (Mini UAV Airframe)     - exact TriBVH ASM-10 collision view (stringer
+                                                13/13 gates, approved, SN 001 & SN 002 travelers
+      2. SYN-BOX-100  (Mini UAV Airframe)     - exact TriBVH ASM-10 / ASM-13 collision view (stringer
                                                 stopped red against closing rib) + clean
                                                 pass_sequence ready for one-click re-draft
       3. SYN-ENC-200  (Sheet-Metal Enclosure) - 3-step shared-path StepPlayer, 0 overlaps,
-                                                12/12 gates, released to mock ERP, SN 001 traveler
+                                                13/13 gates, released to mock ERP, SN 001 traveler
   - meshes/*.glb  : all primitive item meshes for the 3 assemblies
   - outputs/<id>/ : real generated SVG drawing sheets, kits.html, instructions.html,
                     and serial traveler HTML documents
@@ -155,7 +155,7 @@ def _build_cart(c: TestClient, tmp: Path, out_meshes: Path, out_root: Path) -> t
     # Approve and start serial floor travelers for the live demo bundle
     appr = c.post(
         f"/assemblies/{aid}/approve",
-        json={"user": "m.chen", "reason": "All 12 assembly gates verified with zero swept overlaps"},
+        json={"user": "m.chen", "reason": "All 13 assembly gates verified with zero swept overlaps"},
     )
     assert appr.status_code == 200, f"cart approve failed: {appr.status_code} {appr.text}"
     ser = c.post(f"/assemblies/{aid}/serials", json={"user": "m.chen", "serials": ["001", "002"]})
@@ -277,7 +277,7 @@ def _build_rigor_example(
     if approve_and_release:
         appr = c.post(
             f"/assemblies/{aid}/approve",
-            json={"user": actor, "reason": "Sheet-metal enclosure sequence verified: 0 overlaps, 12/12 gates passed"},
+            json={"user": actor, "reason": "Sheet-metal enclosure sequence verified: 0 overlaps, 13/13 gates passed"},
         )
         assert appr.status_code == 200, f"{spec['root']} approve failed: {appr.status_code} {appr.text}"
         rel = c.post(f"/assemblies/{aid}/release", json={"user": actor})

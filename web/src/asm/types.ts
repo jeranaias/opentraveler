@@ -85,6 +85,8 @@ export interface AsmOp {
   assembly?: string | null;
   /** fixtures added only after insertion (e.g. clamping/curing jigs) */
   fixtures_after_insert?: string[];
+  /** line ids formed/wrapped/laid-up in place (ASM-13) */
+  formed_in_place?: string[];
   /** unattended oven/ambient cure minutes separated from attended touch labour */
   unattended_cure_min?: number;
   source: string;
@@ -364,7 +366,7 @@ export interface Scene {
   support?: { checked: boolean; ops: Record<string, SupportOp> };
   /** part number -> immutable mesh URL under /blobs (servers with the asset store) */
   blobs?: Record<string, string>;
-  /** per op: paths, locating, method statement, camera and clashes (ASM-09 .. 12) */
+  /** per op: paths, locating, method statement, camera and clashes (ASM-09 .. 13) */
   steps?: Record<string, SceneStep>;
   ops: { seq: number; title: string; kind: string; fixtures: string[]; fixtures_after_insert?: string[]; works_on: string[]; partner?: string | null }[];
 }

@@ -323,7 +323,7 @@ function Rollups({ v, currency }: { v: AssemblyView; currency?: string | null })
 
 // ---------------------------------------------------------------- To decide
 
-const WAIVABLE_GATES = new Set(["ASM-08", "ASM-09", "ASM-10", "ASM-11", "ASM-12"]);
+const WAIVABLE_GATES = new Set(["ASM-08", "ASM-09", "ASM-10", "ASM-11", "ASM-12", "ASM-13"]);
 
 function DecideTab({ v, act, block, approver, setAsk, onWaive }: {
   v: AssemblyView; act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean>;
@@ -508,7 +508,7 @@ function QuestionCard({ q, v, act }: { q: AsmQuestion; v: AssemblyView; act: (f:
   const send = (value: Record<string, unknown> | null, accept = false) =>
     act(async () => (await asmApi()).answer(v.id, q.id, value, reason || undefined, accept), "Answer recorded");
   const ops = [...v.operations].sort((a, b) => a.seq - b.seq);
-  const isPathBlocked = q.code === "path_blocked";
+  const isPathBlocked = q.code === "path_blocked" || q.code === "feasibility_blocked";
   let control: ReactNode = null;
   if (q.answer_kind === "confirm") {
     control = <button className="btn primary small" onClick={() => void send({ confirm: true })}>Confirm</button>;
