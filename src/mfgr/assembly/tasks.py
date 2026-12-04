@@ -159,3 +159,21 @@ def contacts(args: dict, progress: Progress) -> dict:
     tmp.write_text(c.model_dump_json(), encoding="utf-8")
     tmp.replace(dest)
     return {"path": str(dest), "pairs": len(c.pairs)}
+
+
+def feasibility(args: dict, progress: Progress) -> dict:
+    """Assembly feasibility & topological threading (mfgr.assembly.feasibility.analyse), written to ``dest``."""
+    from mfgr.assembly import feasibility as feas_mod
+    from mfgr.assembly.model import AssemblyDraft
+
+    d = AssemblyDraft.model_validate_json(args["draft"])
+    progress("reading the meshes")
+    meshes = load_meshes(d, args["meshes_dir"])
+    progress(f"checking assembly feasibility and threading ({len(meshes)} meshes)")
+    rep = feas_mod.analyse(d, meshes, args.get("contacts_key", ""))
+    dest = Path(args["dest"])
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(".tmp")
+    tmp.write_text(rep.model_dump_json(), encoding="utf-8")
+    tmp.replace(dest)
+    return {"path": str(dest), "findings": len(rep.findings)}

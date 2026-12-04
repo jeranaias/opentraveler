@@ -10,6 +10,7 @@ on:
     paths:
       - "src/mfgr/drawing/**"
       - "src/mfgr/drawing_lint/**"
+      - "src/mfgr/families/**"
       - "src/mfgr/inspection/**"
       - "src/mfgr/geometry/**"
       - "src/mfgr/model.py"
@@ -27,6 +28,7 @@ on:
     paths:
       - "src/mfgr/drawing/**"
       - "src/mfgr/drawing_lint/**"
+      - "src/mfgr/families/**"
       - "src/mfgr/inspection/**"
       - "src/mfgr/geometry/**"
       - "src/mfgr/model.py"
@@ -38,19 +40,22 @@ on:
       - "tests/golden/drawing/**"
       - "uv.lock"
       - ".github/workflows/drawings.yml"
+  schedule:
+    # Weekly drawing verification (Monday 07:47 UTC) to catch font/renderer or runner drift early.
+    - cron: "47 7 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
   actions: read  # the pixel diff downloads the last successful run's sheets (read only)
 
-# a new push or PR update cancels the stale run on the same ref
+# Cancel stale PR runs on force-push/update, but never cancel main or scheduled runs mid-flight.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  PYPDFIUM2: "pypdfium2>=4.30,<5"
+  PYPDFIUM2: "pypdfium2==4.30.1"
   OMP_NUM_THREADS: "2"
 
 jobs:
@@ -67,8 +72,9 @@ jobs:
       - name: Start clock
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
+          version: "0.13.12"
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: uv sync

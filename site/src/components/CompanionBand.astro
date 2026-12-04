@@ -1,0 +1,74 @@
+---
+// Companion pairing panel shared symmetrically between OpenTraveler and Datum.
+---
+<div class="pair">
+  <div class="pair-col sibling">
+    <p class="label">01 · Design to issue (companion)</p>
+    <h3>Datum</h3>
+    <p>Tracks a hardware design's key parameters, analysis runs, SHA-256 input files, staleness cascades, and 4-pillar release readiness in plain YAML &amp; JSON files committed beside your code.</p>
+    <ul class="pair-list mono">
+      <li>datum rerun --stale [--domain]</li>
+      <li>4-pillar readiness &amp; audited SHA-256 waivers</li>
+      <li>Offline A4 Issue Evidence Pack &amp; 7-tool MCP</li>
+    </ul>
+    <div class="pair-actions">
+      <a class="btn primary" href="https://jeranaias.github.io/datum/">Datum site &rarr;</a>
+      <a class="btn" href="https://jeranaias.github.io/datum/demo/">Try Datum demo</a>
+      <a class="btn" href="https://github.com/jeranaias/datum">Source</a>
+    </div>
+  </div>
+
+  <div class="pair-mid mono" aria-hidden="true">
+    <span class="pm-line">Frozen Issue + SHA-256 &rarr;</span>
+    <span class="pm-line">&larr; ot_gates (mode=ro) &amp; ot_findings</span>
+  </div>
+
+  <div class="pair-col current">
+    <p class="label">02 · Issue to shop floor (this tool)</p>
+    <h3>OpenTraveler</h3>
+    <p>Drafts part routings, ballooned ASME 2D drawings, collision-checked 3D assembly build packages (<code>ASM-01..13</code>), and serial floor travelers straight from CAD and BOMs.</p>
+    <ul class="pair-list mono">
+      <li>Exact TriBVH collision &amp; 3D StepPlayer</li>
+      <li>8/8 checked hero drawings &amp; native engines</li>
+      <li>Carbon ERP read-back &amp; Project TDP ZIP</li>
+    </ul>
+  </div>
+</div>
+
+<style>
+  .pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    border: 1px solid var(--ink);
+    background: var(--paper);
+  }
+  .pair-col { padding: 18px 20px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .pair-col.current { background: var(--paper-2); }
+  .pair-col h3 { margin: 0; font-size: 20px; font-weight: 500; letter-spacing: -0.015em; }
+  .pair-col p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+  .pair-col .label { margin: 0; }
+  .pair-list { list-style: none; padding: 0; margin: 4px 0 0; display: grid; gap: 4px; font-size: 12px; color: var(--ink); }
+  .pair-list li { padding: 4px 8px; border-left: 2px solid var(--accent); background: var(--paper); }
+  .pair-col.sibling .pair-list li { border-left-color: #1e56b3; }
+  :global(:root[data-theme='dark']) .pair-col.sibling .pair-list li { border-left-color: #5ea2ff; }
+  .pair-mid {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 10px;
+    padding: 16px 14px;
+    border-left: 1px solid var(--rule);
+    border-right: 1px solid var(--rule);
+    background: var(--paper);
+    font-size: 11px;
+    color: var(--ink-2);
+    text-align: center;
+  }
+  .pm-line { padding: 4px 8px; border: 1px dashed var(--rule-strong); white-space: nowrap; }
+  .pair-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  @media (max-width: 920px) {
+    .pair { grid-template-columns: 1fr; }
+    .pair-mid { border-left: 0; border-right: 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+    .pm-line { white-space: normal; }
+  }
+</style>

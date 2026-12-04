@@ -698,6 +698,12 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
         # parts the step says are held (clamped, taped) until fixed: their lines in this op
         mine = {c.line for c in op.consumes}
         op.held = [x for ref in (s.get("held") or []) for x in idx.get(str(ref).strip().lower(), []) if x in mine]
+        # parts formed/wrapped/laid-up in place (flat wrap skins, wet-laid plies)
+        fip_raw = s.get("formed_in_place") or []
+        if fip_raw is True:
+            op.formed_in_place = [c.line for c in op.consumes]
+        elif isinstance(fip_raw, (list, tuple)):
+            op.formed_in_place = [x for ref in fip_raw for x in idx.get(str(ref).strip().lower(), []) if x in mine]
         # parts fixed to another by hardware the model does not show: {part: the part it is on}
         for ref, on in (s.get("mounts") or {}).items():
             ons = idx.get(str(on).strip().lower(), [])
@@ -726,6 +732,8 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
                     notes.append(f"step {n} {ref}: {why}")
                 if path:
                     op.paths[lid] = path
+                if sp.get("formed_in_place") and lid not in op.formed_in_place:
+                    op.formed_in_place.append(lid)
                 if sp.get("locate"):
                     op.locate[lid] = _locate(sp["locate"], idx, n, ref, notes, fx_idx=fx_idx, seeds=seeds, seq=seq)
             spec = specs[0] if specs else {}
@@ -912,6 +920,16 @@ def questions(d: AssemblyDraft, shop: ShopConfig | None, seeds: list[dict] | Non
                               "Answer with the op that fits it instead (before what it hits), or give another "
                               "path: waypoints from where it is staged to its place.", "op",
                               [str(o.seq) for o in ops if o.seq != c.op]))
+    # physical feasibility / threading violations (ASM-13)
+    if d.feasibility is not None:
+        for ff in d.feasibility.findings:
+            qref = f"op:{ff.op}:{ff.a}"
+            if waiver_covers_question(d, "feasibility_blocked", qref, shop):
+                continue
+            out.append(_q("feasibility_blocked", qref, ff.detail,
+                          "Reorder the step before the obstructing end-part, split/open the enclosing part, "
+                          "or provide an unobstructed axial insertion path from beyond an open end.", "op",
+                          [str(o.seq) for o in ops if o.seq != ff.op]))
     # inspection points without a method or limit
     for op in ops:
         for ip in op.inspection:

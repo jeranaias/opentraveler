@@ -35,11 +35,19 @@ sys.path.insert(0, str(ROOT / "src"))
 
 # Test files -> pipeline stage. A stage with no test files shows 0.
 STAGES = {
-    "geometry": ("mfgr.geometry", ["test_geometry_"]),
-    "routing": ("mfgr.routing", ["test_routing_"]),
+    "geometry": ("mfgr.geometry", ["test_geometry_", "test_obb_", "test_prismatic_", "test_process_", "test_facility_", "test_shop_"]),
+    "routing": ("mfgr.routing", ["test_routing_", "test_quote_", "test_traveler_"]),
     "inspection": ("mfgr.inspection", ["test_inspection_"]),
-    "drawing": ("mfgr.drawing", ["test_drawing_"]),
-    "review": ("mfgr.api + web", ["test_api_", "test_mcp_", "test_model"]),
+    "drawing": (
+        "mfgr.drawing",
+        [
+            "test_drawing_", "test_all_items_", "test_composite_", "test_cylindrical_",
+            "test_f4_", "test_harness_", "test_kit_", "test_machined_", "test_nest_",
+            "test_source_", "test_tooling_", "test_view_", "test_general_", "test_installation_",
+        ],
+    ),
+    "assembly": ("mfgr.assembly", ["test_assembly_", "test_bvh_", "test_swept_", "test_player_"]),
+    "review": ("mfgr.api + web", ["test_api_", "test_mcp_", "test_model", "test_parts_", "test_wave_", "test_projects_"]),
     "carbon": ("mfgr.carbon", ["test_carbon_"]),
 }
 

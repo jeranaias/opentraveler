@@ -183,8 +183,9 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
             raise HTTPException(409, e.detail) from None
 
     @r.get("/assemblies")
-    def list_assemblies():
-        return svc.list()
+    def list_assemblies(project: str | None = None, q: str | None = None,
+                        status: str | None = None, sort: str = "updated"):
+        return svc.list(project=project, q=q, status=status, sort=sort)
 
     @r.get("/assemblies/jobs")
     def list_assembly_jobs():

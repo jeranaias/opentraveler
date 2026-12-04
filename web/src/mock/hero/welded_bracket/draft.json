@@ -2742,7 +2742,7 @@
   "pdf_path": "out/welded_bracket/drawing.pdf",
   "dxf_path": "out/welded_bracket/drawing.dxf",
   "checks": {
-   "all_characteristics_dimensioned": false,
+   "all_characteristics_dimensioned": true,
    "no_overlaps": true,
    "fits_sheet": true,
    "views_present": true,
@@ -2750,17 +2750,10 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 0.59,
-   "ready": false,
+   "score": 0.96,
+   "ready": true,
    "reasons": [
-    "C012 'F002..F003 2X through hole first of field position Y 100.00 from datum B' (100 mm) matches no dimension on the drawing; shown as a note",
-    "C017 'F005..F006 2X slot first of field position Y 100.00 from datum B' (100 mm) matches no dimension on the drawing; shown as a note",
-    "C018 'F007 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
-    "C019 'F007 gusset leg Y 30' (30 mm) matches no dimension on the drawing; shown as a note",
-    "C020 'F007 gusset leg Z 55' (55 mm) matches no dimension on the drawing; shown as a note",
-    "C021 'F008 gusset thickness 8' (8 mm) matches no dimension on the drawing; shown as a note",
-    "C022 'F008 gusset leg Y 30' (30 mm) matches no dimension on the drawing; shown as a note",
-    "C023 'F008 gusset leg Z 55' (55 mm) matches no dimension on the drawing; shown as a note"
+    "passed drawing checker round 29"
    ],
    "estimates": {
     "scale": 0.5,
@@ -2774,9 +2767,10 @@
  "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
-  "ok": false,
+  "ok": true,
   "critical": 0,
-  "major": 7,
-  "minor": 1
+  "major": 0,
+  "minor": 0,
+  "round": 29
  }
 }

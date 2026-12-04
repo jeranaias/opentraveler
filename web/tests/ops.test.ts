@@ -21,10 +21,18 @@ function rec(over: Partial<ReleaseRecord>): ReleaseRecord {
   };
 }
 
-test("sample data produces no release records", async () => {
+test("sample data seeds only mock-ERP releases with zero readback diff and project filtering", async () => {
   const r = await mockOps.listReleases();
-  assert.deepEqual(r.releases, []);
-  assert.equal(r.total, 0);
+  assert.ok(r.releases.length >= 3);
+  assert.equal(r.total, r.releases.length);
+  for (const row of r.releases) {
+    assert.equal(row.target.backend, "mock");
+    assert.deepEqual(row.readback_diff, []);
+    assert.equal(row.result, "released");
+  }
+  const bk = await mockOps.listReleases({ project: "Bracket Kit" });
+  assert.ok(bk.releases.length >= 1);
+  assert.ok(bk.releases.every((row) => row.project === "Bracket Kit"));
 });
 
 test("sample connection reads as a mock with no secrets", async () => {

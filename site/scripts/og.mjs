@@ -16,11 +16,11 @@ try {
 mkdirSync(out, { recursive: true });
 
 const pages = {
-  index: ['OpenTraveler', 'STEP in. Routing, inspection plan, drawing out. Reviewed, then released to Carbon ERP.'],
-  parts: ['Example parts', 'Eight parts with STEP models, metadata and critical tolerances.'],
-  drawings: ['Drawings', 'Sheets publish after a hostile checker passes them: 0 critical, 0 major, at most 2 minor.'],
-  results: ['Testbench results', 'Releases, escaped errors and first-pass yield over parts with known answers.'],
-  demo: ['Demo', 'The review UI in mock mode.'],
+  index: ['OpenTraveler', 'CAD & BOM in. Routings, 2D drawings, collision-checked 3D assemblies and travelers out.'],
+  parts: ['Example parts', 'Eight synthetic parts with STEP models, metadata, routings and checked 2D drawings.'],
+  drawings: ['Drawings', 'All 8 example sheets pass the drawing checker: 0 critical, 0 major, at most 2 minor.'],
+  results: ['Testbench results', 'Releases, escaped errors and first-pass yield over 1,000 parts with known answers.'],
+  demo: ['Live demo', 'Multi-project switcher, 3D StepPlayer, exact TriBVH collision view, travelers and releases.'],
 };
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const W = 1200, H = 630, m = 28;

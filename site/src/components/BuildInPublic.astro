@@ -25,9 +25,9 @@ const href = (it: any) => (it.issue ? `${gh}${it.issue}` : it.link ? `${base}${i
     ))}
   </ul>
   <div class="try">
-    <p class="label">Try it now, or wait?</p>
-    <p><b>Tinkerers and contributors: try it now.</b> <code>docker compose up --build</code> (<a href={`${base}docs/quickstart/`}>Quickstart</a>), then upload an example STEP file or your own. The review UI, routing, inspection plan, release to the mock Carbon and the exports work today.</p>
-    <p><b>Evaluating it for a shop:</b> run the pilot playbook on five parts you have already made, against your own routings, prints and job actuals. No real shop has used it yet, and the testbench still finds wrong values marked ready (<a href={`${base}results/`}>results</a>).</p>
+    <p class="label">Try it now, or evaluate for a shop?</p>
+    <p><b>Try it in your browser or locally:</b> explore the <a href={`${base}demo/`}>3-project live demo</a> (parts, 3D StepPlayer, collision view, travelers, releases) or run <code>docker compose up --build</code> (<a href={`${base}docs/quickstart/`}>Quickstart</a>).</p>
+    <p><b>Evaluating for a shop:</b> follow the <a href={`${base}docs/pilot-playbook/`}>pilot playbook</a> on five parts you have already made against your routings, prints and actuals. No real shop has run it in production yet, and the testbench still records open escapes (<a href={`${base}docs/status/`}>measured status</a> · <a href={`${base}results/`}>results</a>).</p>
     <p class="links mono"><a href={R.contributing}>How to contribute</a> · <a href={R.good_first}>Good first issues</a> · <a href={R.issues}>Issues</a> · <a href={R.discussions}>Discussions</a></p>
   </div>
 </div>

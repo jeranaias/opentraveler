@@ -6,9 +6,9 @@ An assembly cannot be released in OpenTraveler unless a person can really build 
 
 ---
 
-## Release gates (ASM-08..ASM-12)
+## Release gates (ASM-08..ASM-13)
 
-Every assembly import with meshes runs the physical and shop-floor rigor gates alongside the BOM accounting checks (`ASM-01..07`). By default, **ASM-08 through ASM-12 are blocking for approval and release**:
+Every assembly import with meshes runs the physical and shop-floor rigor gates alongside the BOM accounting checks (`ASM-01..07`). By default, **ASM-08 through ASM-13 are blocking for approval and release**:
 
 | Gate | Name | What it checks |
 |---|---|---|
@@ -17,10 +17,11 @@ Every assembly import with meshes runs the physical and shop-floor rigor gates a
 | **ASM-10** | Insertion path | Every added part is swept along its insertion path (or straight down when none is given) in `path_step_mm` increments against installed parts and active fixtures. Blocked paths stop at the collision point. |
 | **ASM-11** | Locating method | Every added part names how the builder knows where it seats (`slot`, `notch`, `pin`, `hole`, `scribe`, `mark`, `jig_stop`, `template`, `datum_measure`, or `mate`). |
 | **ASM-12** | Method statement | Ops adding parts state how parts are held until fixed (unless self-held by pins/holes/mounts), and `bond` ops state adhesive and cure time/temperature. |
+| **ASM-13** | Physical feasibility & threading | Sweeps every moving part against all currently placed solids (including `allow_overlap` target mates outside their seating engagement zone), rejects degenerate/trapped-cavity spawns, and verifies unobstructed axial threading for enclosing rings, collars, and shells ([docs/ASSEMBLY_FEASIBILITY.md](ASSEMBLY_FEASIBILITY.md)). |
 
 ### Shop overrides per process pack
 
-A shop may configure any gate in `ASM-08..ASM-12` to `"warn"` instead of `"block"` for a given process pack in `ShopConfig.assembly_gates`:
+A shop may configure any gate in `ASM-08..ASM-13` to `"warn"` instead of `"block"` for a given process pack in `ShopConfig.assembly_gates`:
 
 ```json
 {
@@ -40,7 +41,7 @@ Unlisted gates remain `"block"`. BOM accounting checks (`ASM-01..03`) cannot be 
 
 ### Named, audited waivers
 
-When a blocking rigor gate (`ASM-08..ASM-12`) must be waived for a specific op or assembly:
+When a blocking rigor gate (`ASM-08..ASM-13`) must be waived for a specific op or assembly:
 
 - An approver records the waiver (`POST /assemblies/{id}/waivers`) with a **named person** (generic names such as `system`, `auto`, `bot`, or `agent` are refused) and a **written reason**.
 - Every waiver (and revocation) is written to the immutable assembly audit log and included in the signed approval hash.

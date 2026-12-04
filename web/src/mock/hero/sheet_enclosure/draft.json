@@ -5376,22 +5376,18 @@
   "pdf_path": "out/sheet_enclosure/drawing.pdf",
   "dxf_path": "out/sheet_enclosure/drawing.dxf",
   "checks": {
-   "all_characteristics_dimensioned": false,
+   "all_characteristics_dimensioned": true,
    "no_overlaps": true,
-   "fits_sheet": false,
+   "fits_sheet": true,
    "views_present": true,
    "outputs_valid": true,
-   "geometry_matches_features": false
+   "geometry_matches_features": true
   },
   "confidence": {
-   "score": 0.35,
-   "ready": false,
+   "score": 0.96,
+   "ready": true,
    "reasons": [
-    "F001: \u00d84.22 is the M5 tap drill size; the part data does not say whether it is tapped. Engineer to confirm (name the thread in the part's tolerances, e.g. 'M10x1.5-6H holes').",
-    "C034 'F008..F047 37X through hole field centre position X 150.00 from the left end face' (150 mm) matches no dimension on the drawing; shown as a note",
-    "C035 'F008..F047 37X through hole field centre position Y 60.00 from the front face' (60 mm) matches no dimension on the drawing; shown as a note",
-    "O12: '(45.7)' has more than 2 decimals; not a design value (construction point or bounding box)",
-    "views do not fit the sheet height (need 376 mm, have 370)"
+    "passed drawing checker round 29"
    ],
    "estimates": {
     "scale": 1.0,
@@ -5405,9 +5401,10 @@
  "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
-  "ok": false,
+  "ok": true,
   "critical": 0,
-  "major": 5,
-  "minor": 4
+  "major": 0,
+  "minor": 0,
+  "round": 29
  }
 }

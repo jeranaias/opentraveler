@@ -1,29 +1,32 @@
 {
   "groups": [
     {
-      "label": "Run a pilot",
+      "label": "Run a pilot & set up your shop",
       "items": [
-        { "label": "Pilot playbook", "path": "docs/pilot-playbook.md", "fact": "Five parts you have already made, measured against your routings, prints and job actuals. You set the pass rule before you start." },
-        { "label": "Shop setup", "path": "docs/shop-setup.md", "fact": "Work centers, rates and materials as CSV, and job history exported from your ERP. Replaces the fictional demo shop." }
+        { "label": "Pilot playbook", "path": "docs/pilot-playbook.md", "fact": "Benchmark five parts you have already made against your routings, prints and job actuals before rolling out." },
+        { "label": "Shop setup", "path": "docs/shop-setup.md", "fact": "Import work centers, rates, materials and ERP job history via CSV to calibrate conformal P10-P90 time intervals." },
+        { "label": "Assembly rigor & gates", "path": "docs/ASSEMBLY_RIGOR.md", "fact": "ASM-01..13 physical release gates: gravity support, exact TriBVH clearance, swept insertion paths, locating, method statements, and ASM-13 topological threading feasibility." },
+        { "label": "Assembly feasibility (ASM-13)", "path": "docs/ASSEMBLY_FEASIBILITY.md", "fact": "Strict current-state swept paths (including target mates), staging-cavity reachability, 360-ray enclosure / axial threading, and formed_in_place rules." }
       ]
     },
     {
-      "label": "Exports from a draft",
+      "label": "Shop-floor exports & TDP",
       "items": [
-        { "label": "AS9102 Forms 1-3 (.xlsx)", "path": "docs/exports.md", "anchor": "as9102", "fact": "Form 3 has one row per characteristic, numbered by balloon. Serial, PO and signatures are left blank for you." },
-        { "label": "Shop-floor traveler (PDF)", "path": "docs/exports.md", "anchor": "traveler", "fact": "Operations, lot hours, sign-off columns, checks by operation and a barcode. Watermarked NOT APPROVED until approval." },
-        { "label": "QIF 3 characteristics", "path": "docs/exports.md", "anchor": "qif-3", "fact": "Seeds a CMM program's characteristic list. No product geometry or datum frame yet." },
-        { "label": "Quote sheet (CSV)", "path": "docs/exports.md", "anchor": "quote", "fact": "Setup and run cost per operation, cost per part at 1, 5, 25 and 100. Material and outside processing are left blank." }
+        { "label": "AS9102 Forms 1-3 (.xlsx)", "path": "docs/exports.md", "anchor": "as9102", "fact": "One row per characteristic numbered by balloon, with serial, PO and signature fields left clean for inspection." },
+        { "label": "Travelers, kits & booklets (PDF / HTML)", "path": "docs/exports.md", "anchor": "traveler", "fact": "Part and serial-tracked assembly travelers with sign-offs, actual vs planned minutes, kits and barcodes; DRAFT-watermarked until signed." },
+        { "label": "Native drawing types & QIF 3", "path": "docs/native-drawing-types.md", "fact": "ASME Y14.44 wire harnesses, CNC nests, tooling fixtures, composite shells, General Arrangements, broken views, and QIF 3 XML." },
+        { "label": "Quote CSV & Project TDP ZIP", "path": "docs/exports.md", "anchor": "quote", "fact": "Multi-quantity setup/run pricing plus single-click project Technical Data Package with SHA-256 manifest." }
       ]
     },
     {
-      "label": "Deployment and change control",
+      "label": "Deployment & change control",
       "items": [
-        { "label": "On-prem, air-gapped, ITAR / CUI", "path": "docs/on-prem-itar.md", "fact": "No telemetry, model calls or update checks. The only outbound connection is the Carbon backend you configure. Not legal advice." },
-        { "label": "Revisions and ECOs", "path": "docs/revision-eco.md", "fact": "Approval is signed with a content hash. Editing a released draft creates a new revision. Lists what an ECO process still needs." }
+        { "label": "On-prem, air-gapped, ITAR / CUI", "path": "docs/on-prem-itar.md", "fact": "Zero telemetry, external model calls or update checks. Runs offline; only talks to the ERP backend you configure." },
+        { "label": "Revisions, compare & ECOs", "path": "docs/revision-eco.md", "fact": "Named SHA-256 approval hash, optional independent-approver enforcement, append-only SQLite audit log, and revision compare." },
+        { "label": "Measured status & honest limits", "path": "docs/STATUS.md", "fact": "Every test count, Carbon release metric, drawing checker result, and the 951 open testbench escapes in one place." }
       ]
     }
   ],
-  "units": "Exports display inches today (limits converted and rounded inward). Drafts, the review UI and drawings are in millimetres; full inch mode is planned for December 2026.",
+  "units": "Exports and shop CSV imports support inches today (?units=in, limits converted and rounded inward). Drafts, the review UI and drawings use millimetres; full inch mode is open work.",
   "units_path": "docs/units-imperial.md"
 }

@@ -234,16 +234,89 @@ class AssemblyService:
             # the store version /queue reports: open pages refetch when it moves
             self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
 
-    def list(self) -> list[dict]:
+    def list(
+        self,
+        *,
+        project: str | None = None,
+        q: str | None = None,
+        status: str | None = None,
+        sort: str = "updated",
+    ) -> list[dict]:
+        proj_filter = (project or "").strip()
+        status_filter = (status or "").strip().lower()
+        words = (q or "").strip().lower().split()
         out = []
         for r in self.store._q("SELECT id, data, updated_at FROM assemblies ORDER BY created_at DESC"):
             d = AssemblyDraft.model_validate_json(r["data"])
-            out.append({"id": d.id, "root": d.root, "revision": d.revision,
-                        "description": d.mbom.items[d.root].description, "project": d.project, "status": d.status,
-                        "open_questions": len(d.open_questions()),
-                        "checks_failed": len(checks_mod.blocking(d)), "ops": len(d.operations),
-                        "parts": len(d.mbom.lines), "serials": len(d.serials), "updated_at": r["updated_at"],
-                        "sequence_source": d.sequence_source})
+            if proj_filter and (d.project or "").strip() != proj_filter:
+                continue
+            if status_filter and status_filter != "all":
+                if status_filter == "review":
+                    if d.status not in ("drafted", "in_review"):
+                        continue
+                elif status_filter == "approved":
+                    if d.status not in ("approved", "releasing"):
+                        continue
+                elif d.status != status_filter:
+                    continue
+            root_item = d.mbom.items.get(d.root)
+            desc = root_item.description if root_item else ""
+            if words:
+                haystack = " ".join(
+                    [
+                        d.id,
+                        d.root,
+                        d.revision or "",
+                        desc,
+                        d.project or "",
+                        *(f"{pn} {it.description}" for pn, it in d.mbom.items.items()),
+                    ]
+                ).lower()
+                if not all(w in haystack for w in words):
+                    continue
+            chk_total = len(d.checks)
+            chk_passed = sum(1 for c in d.checks if c.ok)
+            chk_waived = sum(1 for c in d.checks if not c.ok and getattr(c, "waived", False))
+            blocking = len(checks_mod.blocking(d))
+            out.append({
+                "id": d.id,
+                "root": d.root,
+                "revision": d.revision,
+                "description": desc,
+                "project": d.project,
+                "status": d.status,
+                "open_questions": len(d.open_questions()),
+                "checks_failed": blocking,
+                "checks_total": chk_total,
+                "checks_passed": chk_passed,
+                "checks_waived": chk_waived,
+                "checks": [
+                    {
+                        "id": c.id,
+                        "name": c.name,
+                        "ok": bool(c.ok),
+                        "waived": bool(getattr(c, "waived", False)),
+                        "severity": c.severity,
+                        "findings": len(c.findings or ()),
+                    }
+                    for c in d.checks
+                ],
+                "ops": len(d.operations),
+                "parts": len(d.mbom.lines),
+                "serials": len(d.serials),
+                "updated_at": r["updated_at"],
+                "sequence_source": d.sequence_source,
+            })
+        if sort == "project":
+            out.sort(key=lambda x: ((x.get("project") or "").lower(), (x.get("root") or "").lower(), x["id"]))
+        elif sort == "root":
+            out.sort(key=lambda x: ((x.get("root") or "").lower(), x["id"]))
+        elif sort == "checks":
+            out.sort(key=lambda x: (-int(x["checks_failed"]), -int(x["open_questions"]), (x.get("root") or "").lower()))
+        elif sort == "ops":
+            out.sort(key=lambda x: (-int(x["ops"]), (x.get("root") or "").lower()))
+        else:
+            out.sort(key=lambda x: (x.get("updated_at") or "", x["id"]), reverse=True)
         return out
 
     def audit(self, asm_id: str, who: str, action: str, field_: str | None = None, old=None, new=None,
@@ -310,11 +383,34 @@ class AssemblyService:
                 log.info("collisions cache %s unreadable (%s); recomputing", p.name, e)
         if not any(it.mesh for it in d.mbom.items.values()):
             return None
-        res = self.work("collisions", {"draft": d.model_dump_json(exclude={"contacts", "collisions"}),
+        res = self.work("collisions", {"draft": d.model_dump_json(exclude={"contacts", "collisions", "feasibility"}),
                                        "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p),
                                        "contacts_key": support_mod.contacts_key(d)},
                         f"checking interference and insertion paths in {d.root}")
         return Collisions.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
+
+    def feasibility(self, d: AssemblyDraft):
+        """Assembly feasibility and topological threading (mfgr.assembly.feasibility), cached on disk."""
+        from . import feasibility as feas_mod
+        from .model import FeasibilityReport
+
+        ck = support_mod.contacts_key(d)
+        key = feas_mod.feasibility_key(d, ck)
+        if d.feasibility is not None and d.feasibility.key == key:
+            return d.feasibility
+        p = self.dir(d.id) / f"feasibility_{key}.json"
+        if p.is_file():
+            try:
+                return FeasibilityReport.model_validate_json(p.read_text(encoding="utf-8"))
+            except ValueError as e:
+                log.info("feasibility cache %s unreadable (%s); recomputing", p.name, e)
+        if not any(it.mesh for it in d.mbom.items.values()):
+            return None
+        res = self.work("feasibility", {"draft": d.model_dump_json(exclude={"contacts", "feasibility"}),
+                                        "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p),
+                                        "contacts_key": ck},
+                        f"checking assembly feasibility and threading in {d.root}")
+        return FeasibilityReport.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
 
     def _load_meshes(self, d: AssemblyDraft) -> dict:
         from . import tasks
@@ -384,6 +480,7 @@ class AssemblyService:
         self._auto_link_drafts(d.mbom)
         d.contacts = self.contacts(d)
         d.collisions = self.collisions(d)
+        d.feasibility = self.feasibility(d)
         shop = self.shop()
         if any(it.mesh for it in d.mbom.items.values()):
             d.access_checks = propose_mod.check_access(d, self._load_meshes(d), shop)
@@ -515,6 +612,7 @@ class AssemblyService:
         elif loaded:
             d2.access_checks = propose_mod.check_access(d2, loaded, shop)
         d2.collisions = self.collisions(d2)
+        d2.feasibility = self.feasibility(d2)
         draft_mod.refresh(d2, shop, bounds, seeds)
         self._save(d2, seeds)
         self.audit(asm_id, actor, "import", None, None,
@@ -653,12 +751,14 @@ class AssemblyService:
             op.paths[target_lid] = pts
             op.source = "engineer"
             t_now = now()
-            qid = f"path_blocked:op:{seq}:{target_lid}"
+            qids = {f"path_blocked:op:{seq}:{target_lid}", f"feasibility_blocked:op:{seq}:{target_lid}"}
             dec = Decision(value={"path": pts}, by=who, at=t_now, reason=reason)
-            if any(q.id == qid for q in d.questions):
-                d.decisions[qid] = dec
-                d.proposals.pop(qid, None)
-                d.questions = [draft_mod.answered_question(q, dec) if q.id == qid else q for q in d.questions]
+            for qid in qids:
+                if any(q.id == qid for q in d.questions):
+                    d.decisions[qid] = dec
+                    d.proposals.pop(qid, None)
+            if any(q.id in qids for q in d.questions):
+                d.questions = [draft_mod.answered_question(q, dec) if q.id in qids else q for q in d.questions]
             for s in d.suggestions:
                 if s.status == "suggested" and s.kind == "path" and s.op == seq and s.line == target_lid:
                     s.status, s.confirmed_by, s.confirmed_at = "confirmed", who, t_now
@@ -974,14 +1074,14 @@ class AssemblyService:
             consumed = {c.line for o in d.operations for c in o.consumes}
             ln = next((x for x in lns if x.id not in consumed), lns[0])
             op.consumes.append(Consume(line=ln.id, qty=ln.qty))
-        elif code == "path_blocked":
+        elif code in ("path_blocked", "feasibility_blocked"):
             _, seq, lid = ref.split(":", 2)
             op = d.op(int(seq))
             if op is None or not any(c.line == lid for c in op.consumes):
                 raise AsmInvalid(f"{ref} no longer exists")
             if value.get("remove"):
                 raise AsmInvalid(
-                    "path_blocked cannot be resolved by deleting from the MBOM; "
+                    f"{code} cannot be resolved by deleting from the MBOM; "
                     "provide {\"path\": [[x, y, z], ...]} waypoints or {\"op\": seq}"
                 )
             raw_path = value.get("path") if value.get("path") is not None else value.get("waypoints")
@@ -1103,7 +1203,7 @@ class AssemblyService:
         part_ref: str = "",
         role: str = "",
     ) -> AssemblyDraft:
-        """Record a named, substantive reasoned waiver on a release gate (ASM-08..ASM-12).
+        """Record a named, substantive reasoned waiver on a release gate (ASM-08..ASM-13).
         Supports gate-level and per-op / per-ref targeted waivers (``op_seq``, ``part_ref``),
         enforces >= 20-char non-placeholder rationale, records ``by`` + ``role`` + timestamp."""
         bad = approver_problem(who)

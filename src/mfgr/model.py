@@ -477,8 +477,8 @@ class ReviewRule(BaseModel):
     reason: str | None = None
 
 
-#: assembly release gates (ASM-08..ASM-12) configurable per process pack (block by default)
-ASSEMBLY_GATES = ("ASM-08", "ASM-09", "ASM-10", "ASM-11", "ASM-12")
+#: assembly release gates (ASM-08..ASM-13) configurable per process pack (block by default)
+ASSEMBLY_GATES = ("ASM-08", "ASM-09", "ASM-10", "ASM-11", "ASM-12", "ASM-13")
 GateMode = Literal["block", "warn"]
 
 
@@ -519,7 +519,7 @@ class ShopConfig(BaseModel):
     receiving_mass_tol_pct: float = 5.0  # mass check band on bought items, +/- percent
     title_block: TitleBlockOptions | None = None
     printing: PrintShop | None = None  # printers, plates and per-material print defaults
-    assembly_gates: list[AssemblyGatePolicy] = Field(default_factory=list)  # ASM-08..12 per process pack
+    assembly_gates: list[AssemblyGatePolicy] = Field(default_factory=list)  # ASM-08..13 per process pack
     insert_hole_max_mm: float = 40.0  # max hole diameter (mm) eligible for potted inserts/bushes
     currency: str = "USD"  # ISO-4217 currency code for quotes & traveler costing
     erp_label: str = "ERP"  # display name for the connected ERP / release target

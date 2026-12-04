@@ -59,11 +59,12 @@ STATUS_GROUPS = {"review": ("drafted", "in_review"), "approved": ("approved", "r
                  "released": ("released",), "failed": ("failed",), "withdrawn": ("withdrawn",)}
 
 SORTS = {
-    # name: (column, direction, tie-break direction)
+    # name: (column, direction)
     "updated": ("updated_at", "DESC"),
     "part": ("part_number", "ASC"),
     "flags": ("work", "DESC"),
     "created": ("created_at", "DESC"),
+    "project": ("project", "ASC"),
 }
 
 
@@ -257,6 +258,7 @@ class DraftIndex:
         """One page of rows (``limit`` None = all), the cursor of the next page and the total
         that matches the filters."""
         col, direction = SORTS.get(sort, SORTS["updated"])
+        col_sql = "COALESCE(project, '')" if col == "project" else col
         where, args = self._where(status, project, q, make_buy, family)
         base_where = list(where)
         base_args = list(args)
@@ -265,10 +267,10 @@ class DraftIndex:
             if s != sort:
                 raise ValueError("cursor is for another sort order")
             op = "<" if direction == "DESC" else ">"
-            where.append(f"({col} {op} ? OR ({col} = ? AND id {op} ?))")
+            where.append(f"({col_sql} {op} ? OR ({col_sql} = ? AND id {op} ?))")
             args += [v, v, last_id]
         sql = f"SELECT * FROM draft_index{' WHERE ' + ' AND '.join(where) if where else ''}" \
-              f" ORDER BY {col} {direction}, id {direction}"
+              f" ORDER BY {col_sql} {direction}, id {direction}"
         if limit is not None:
             sql += " LIMIT ?"
             args.append(int(limit) + 1)
@@ -277,7 +279,8 @@ class DraftIndex:
         if limit is not None and len(rows) > limit:
             rows = rows[:limit]
             last = rows[-1]
-            nxt = _enc([sort, last[col], last["id"]])
+            cur_val = (last.get("project") or "") if col == "project" else last[col]
+            nxt = _enc([sort, cur_val, last["id"]])
         total = self.store._q(f"SELECT COUNT(*) AS n FROM draft_index"
                               f"{' WHERE ' + ' AND '.join(base_where) if base_where else ''}",
                               tuple(base_args))[0]["n"]
@@ -303,6 +306,13 @@ class DraftIndex:
     def projects(self) -> list[str]:
         return [r["project"] for r in self.store._q(
             "SELECT DISTINCT project FROM draft_index WHERE project IS NOT NULL AND project != '' ORDER BY project")]
+
+    def project_counts(self) -> dict[str, int]:
+        rows = self.store._q(
+            "SELECT COALESCE(project, '') AS proj, COUNT(*) AS n FROM draft_index"
+            " WHERE status != 'withdrawn' GROUP BY proj ORDER BY proj"
+        )
+        return {r["proj"]: int(r["n"]) for r in rows}
 
     def manifest(self, draft_id: str) -> dict:
         rows = self.store._q("SELECT assets FROM draft_index WHERE id=?", (draft_id,))

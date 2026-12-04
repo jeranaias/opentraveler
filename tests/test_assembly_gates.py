@@ -240,4 +240,10 @@ def test_waiving_path_blocked_gate_clears_path_question_and_allows_approval(tmp_
                               "user": "m.chen"}).json()
         assert not [q for q in d["questions"] if q["code"] == "path_blocked" and q["status"] != "answered"]
         assert next(c for c in d["checks"] if c["id"] == "ASM-10")["waived"] is True
+        # ASM-13 feasibility / threading check still blocks until explicitly waived
+        assert client.post(f"/assemblies/{aid}/approve", json={"user": "m.chen"}).status_code == 409
+        d = client.post(f"/assemblies/{aid}/waivers",
+                        json={"gate": "ASM-13", "op": 20, "reason": "flexible part springs past closed window per shop test",
+                              "user": "m.chen"}).json()
+        assert next(c for c in d["checks"] if c["id"] == "ASM-13")["waived"] is True
         assert client.post(f"/assemblies/{aid}/approve", json={"user": "m.chen"}).status_code == 200

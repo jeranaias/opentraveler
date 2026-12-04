@@ -16,11 +16,14 @@
 
 import type { Api, DraftsSummary, ListQuery } from "../api";
 import { ApiError, DraftPending, getUser, normalizeJob, pendingRow, summarize } from "../api";
+import type { ProjectDashboard, ShopUsage } from "../projects";
+import { filterProjects, sortProjects } from "../projects";
 import type { AcceptItem, ApprovalVoid, AuditRow, CompareResult, Confidence, Draft, DraftStatus, DraftSummary, HealthInfo, JobState, Me, Merge, ReleaseRecord } from "../types";
 import { acceptableRefs, draftConfirmations, isPrintSpecField, needsConfirm, openQuestions, pendingMerges, questionField, reasonOk, reasonedQuestion, waiverReasonOk } from "../flags";
 import { drawingBlock, drawingGate, hasOperationFor, manualOpQuestion, missingOperations, openDecisions } from "../decide";
 import { DRAFTED_AT, HERO, draftId, heroDraft, heroFiles, heroFolders, heroRedraft } from "./sample";
 import { guardApproverName } from "../names";
+import { mockOps, recordMockRelease } from "../ops/mockOps";
 import type { Affected, ReviewRule, ShopConfig } from "../shopTypes";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -103,18 +106,82 @@ function log(id: string, actor: string, action: string, field: string | null, ol
 const confirm = (c: Confidence): Confidence => ({ ...c, ready: true, reasons: [REVIEWED] });
 const reviewed = (c: Confidence) => c.reasons.includes(REVIEWED) || c.reasons.includes(MERGE_REASON);
 
-/** Seed: every hero part as drafted. Its history is the "drafted" event and nothing
- * else: no seeded confirmations, answers, approvals or releases. */
+const HERO_PROJECT: Record<string, string> = {
+  robot_elbow_bracket: "Bracket Kit",
+  gearbox_housing: "Bracket Kit",
+  quad_motor_mount: "Bracket Kit",
+  spindle_shaft: "Bracket Kit",
+  welded_bracket: "Bracket Kit",
+  uav_motor_firewall: "Mini UAV Airframe",
+  uav_wing_rib: "Mini UAV Airframe",
+  uav_avionics_tray: "Mini UAV Airframe",
+  sheet_enclosure: "Sheet-Metal Enclosure",
+  heatsink_block: "Sheet-Metal Enclosure",
+  pump_hub: "Sheet-Metal Enclosure",
+};
+
+interface SeedState {
+  status: DraftStatus;
+  by: string;
+  at: string;
+  sha?: string;
+}
+
+const SEED_STATE: Record<string, SeedState> = {
+  quad_motor_mount: { status: "released", by: "m.chen", at: "2026-12-01T15:30:00Z", sha: "9a1e4c7f2d8b053a6e9c1f4b7d2a8e5c0f3b6d9a2c5e8f1b4d7a0c3e6f9b2d5a" },
+  spindle_shaft: { status: "released", by: "m.chen", at: "2026-11-30T14:10:00Z", sha: "4e7b0d3a6c9f2158e0b3d6a9c2f5e8b1d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9" },
+  welded_bracket: { status: "approved", by: "m.chen", at: "2026-12-01T13:15:00Z", sha: "1c5e8f2a4b7d9063c8a1e4f7b0d3a6c9e2f5b8d1a4c7e0f3b6d9a2c5e8f1b4d7" },
+  uav_avionics_tray: { status: "released", by: "r.patel", at: "2026-12-03T10:05:00Z", sha: "6d0f3a9e8b2c4175d9e3f0a1c6b8e2d4f7a9c1b3e5d0f2a4c6b8d0e2f4a6c8b0" },
+  sheet_enclosure: { status: "approved", by: "a.lin", at: "2026-12-03T09:10:00Z", sha: "5f8a2c4e6b0d1937f5a8c1e4b7d0a3c6e9f2b5d8a1c4e7f0b3d6a9c2e5f8b1d4" },
+  heatsink_block: { status: "released", by: "a.lin", at: "2026-12-02T17:10:00Z", sha: "2b7e91f4c8a30d6e5f1b4c9a2e7d803f1c6a5e4b9d20f7c3a8e1b6d4f90c2a5e" },
+};
+
+/** Seed: 3 synthetic projects (Bracket Kit, Mini UAV Airframe, Sheet-Metal Enclosure)
+ * spanning in-review, approved, and mock-ERP released states so the demo reflects a live shop. */
 for (const f of heroFolders) {
   const d = heroDraft(f);
-  const at = DRAFTED_AT[f] ?? "2026-11-20T09:00:00Z";
+  const at = DRAFTED_AT[f] ?? "2026-12-01T09:00:00Z";
   d.id = draftId(d);
   folder.set(d.id, f);
+  d.part = { ...d.part, project: d.part.project || HERO_PROJECT[f] || "Bracket Kit" };
   d.status = "drafted";
   d.approved_by = null;
   d.approved_at = null;
   d.edits = [];
   log(d.id, "system", "drafted", null, null, `${d.geometry.source_file}: ${d.geometry.features.length} features, ${d.routing.operations.length} operations, ${d.inspection.characteristics.length} characteristics`, at);
+
+  const st = SEED_STATE[f];
+  if (st) {
+    for (const op of d.routing.operations) {
+      if (!op.confidence.ready) op.confidence = confirm(op.confidence);
+    }
+    for (const ch of d.inspection.characteristics) {
+      if (!ch.confidence.ready) ch.confidence = confirm(ch.confidence);
+    }
+    d.routing.questions = [];
+    d.inspection.confirmations = [];
+    d.status = st.status;
+    d.approved_by = st.by;
+    d.approved_at = st.at;
+    const sha = st.sha ?? "3f9c2b7e41d0a85c6e2f1b94d7a03c58e6b1f2a9d4c7e0b3a5f8d2c1e4b7a690";
+    d.approval = { approved_by: st.by, approved_at: st.at, content_sha256: sha, accepted: [] };
+    log(d.id, st.by, "approve", "status", "in_review", "approved", st.at, "Reviewed routing, tolerances, and checked drawing");
+    if (st.status === "released") {
+      const pnKey = d.part.part_number.replace(/\W/g, "").toLowerCase();
+      releases.set(d.id, {
+        backend: "mock",
+        requested_by: st.by,
+        at: st.at,
+        carbon_item_id: `itm_${pnKey}_${d.part.revision.toLowerCase()}`,
+        carbon_make_method_id: `mm_${pnKey}`,
+        carbon_operation_ids: d.routing.operations.map((o) => `op_${pnKey}_${o.seq}`),
+        carbon_inspection_plan_id: `ip_${pnKey}`,
+        warnings: [],
+        part_url: null,
+      });
+      log(d.id, "system", "released", "status", "approved", "released", st.at, "Released to mock ERP; read-back diff empty");
+    }
+  }
   drafts.set(d.id, d);
 }
 
@@ -236,6 +303,7 @@ function query(q: Omit<ListQuery, "limit" | "cursor" | "signal">): DraftSummary[
     created: (a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? "") || byPart(a, b),
     part: byPart,
     flags: (a, b) => (b.decisions ?? b.flags ?? -1) - (a.decisions ?? a.flags ?? -1) || byPart(a, b),
+    project: (a, b) => (a.project ?? "").localeCompare(b.project ?? "") || byPart(a, b),
   };
   return rows.sort(by[q.sort ?? "updated"]);
 }
@@ -517,12 +585,56 @@ function outsideFixes(d: Draft, shop: ShopConfig) {
 }
 
 /** Open drafts whose outside-processing flags the shop now answers (supplier and lead time set). */
-export function mockAffected(shop: ShopConfig): Affected[] {
-  return [...drafts.values()].filter(isOpen).flatMap((d) => {
+export function mockAffected(shop: ShopConfig, project?: string): Affected[] {
+  const proj = (project ?? "").trim();
+  return [...drafts.values()].filter((d) => isOpen(d) && (!proj || (d.part.project ?? "").trim() === proj)).flatMap((d) => {
     const hits = outsideFixes(d, shop);
-    return hits.length ? [{ draft_id: d.id, part_number: d.part.part_number, revision: d.part.revision, status: d.status,
+    return hits.length ? [{ draft_id: d.id, part_number: d.part.part_number, revision: d.part.revision, project: d.part.project ?? null, status: d.status,
       fixes: [...new Set(hits.map((h) => `Set supplier, lead time and cost for ${h.finish.name}`))] }] : [];
   });
+}
+
+function emptyMockBucket(name: string): ProjectDashboard {
+  return {
+    name, readiness_pct: 0, updated_at: null,
+    parts: { total: 0, drafted: 0, in_review: 0, review: 0, approved: 0, releasing: 0, released: 0, failed: 0, pending: 0, decisions: 0, questions: 0 },
+    drawings: { total: 0, accepted: 0, attached: 0, not_required: 0, checking: 0, pending: 0, critical: 0, major: 0 },
+    assemblies: { total: 0, drafted: 0, in_review: 0, approved: 0, released: 0, ops: 0, parts: 0, checks_total: 0, checks_passed: 0, checks_waived: 0, checks_failed: 0, checks_blocking: 0, open_questions: 0, items: [] },
+    releases: { total: 0, released: 0, refused: 0, failed: 0, in_progress: 0 },
+    shop: { work_centers: [], materials: [], finishes: [], families: [], work_center_counts: {}, material_counts: {}, finish_counts: {} },
+  };
+}
+
+export function mockShopUsage(project?: string): ShopUsage {
+  const projFilter = (project ?? "").trim() || null;
+  const wc: Record<string, { count: number; parts: number; assemblies: number; projects: Set<string>; pc: number }> = {};
+  const mat: Record<string, { count: number; parts: number; assemblies: number; projects: Set<string>; pc: number }> = {};
+  const fin: Record<string, { count: number; parts: number; assemblies: number; projects: Set<string>; pc: number }> = {};
+  const fam: Record<string, { count: number; parts: number; assemblies: number; projects: Set<string>; pc: number }> = {};
+  const allProjects = new Set<string>();
+  const add = (tbl: typeof wc, key: string | null | undefined, p: string) => {
+    const k = (key ?? "").trim();
+    if (!k) return;
+    const e = tbl[k] ?? (tbl[k] = { count: 0, parts: 0, assemblies: 0, projects: new Set(), pc: 0 });
+    e.count++; e.parts++;
+    if (p) e.projects.add(p);
+    if (!projFilter || p === projFilter) e.pc++;
+  };
+  for (const d of drafts.values()) {
+    const p = (d.part.project ?? "").trim();
+    if (p) allProjects.add(p);
+    const seenWc = new Set<string>();
+    for (const op of d.routing.operations) if (op.work_center_id && !seenWc.has(op.work_center_id)) { seenWc.add(op.work_center_id); add(wc, op.work_center_id, p); }
+    add(mat, d.part.material, p);
+    add(fin, d.part.finish, p);
+    add(fam, d.routing.family ?? "machined", p);
+  }
+  const ser = (tbl: typeof wc) => Object.fromEntries(
+    Object.entries(tbl)
+      .filter(([, v]) => !projFilter || v.projects.has(projFilter))
+      .map(([k, v]) => [k, { count: v.count, parts: v.parts, assemblies: v.assemblies, projects: [...v.projects].sort(), ...(projFilter ? { project_count: v.pc } : {}) }]),
+  );
+  return { project: projFilter, projects: [...allProjects].sort(), work_centers: ser(wc), materials: ser(mat), finishes: ser(fin), families: ser(fam) };
 }
 
 /** The re-draft with the current shop: outside operations take the shop's supplier and lead time. */
@@ -588,6 +700,118 @@ export const mockApi: Api = {
       projects: [...new Set(all.map((r) => r.project).filter((x): x is string => !!x))].sort(), pending: SYNTH_JOBS, version: version(),
     };
     return s;
+  },
+
+  async projects(opts) {
+    await wait(50);
+    aborted(opts?.signal);
+    const totals = emptyMockBucket("");
+    const map = new Map<string, ProjectDashboard>();
+    const getB = (name: string) => {
+      let b = map.get(name);
+      if (!b) { b = emptyMockBucket(name); map.set(name, b); }
+      return b;
+    };
+    const bump = (b: ProjectDashboard, ts: string | null) => {
+      if (ts && (!b.updated_at || ts > b.updated_at)) b.updated_at = ts;
+    };
+    for (const r of allRows()) {
+      const p = (r.project ?? "").trim();
+      const targets = p ? [totals, getB(p)] : [totals];
+      const full = drafts.get(r.id);
+      const gate = full ? drawingGate(full) : null;
+      const accepted = gate ? (!!gate.attached || (!gate.checks_failed.length && gate.checker.ok === true))
+        : (r.drawing_checks_failed ?? 0) === 0;
+      const wcs = full ? [...new Set(full.routing.operations.map((o) => o.work_center_id).filter(Boolean))] : [];
+      for (const b of targets) {
+        bump(b, r.updated_at);
+        b.parts.total++;
+        if (r.status === "drafted") { b.parts.drafted++; b.parts.review++; }
+        else if (r.status === "in_review") { b.parts.in_review++; b.parts.review++; }
+        else if (r.status === "approved" || r.status === "releasing") b.parts.approved++;
+        else if (r.status === "released") b.parts.released++;
+        else if (r.status === "failed") b.parts.failed++;
+        if (r.status === "drafted" || r.status === "in_review") {
+          b.parts.decisions += r.decisions ?? r.flags ?? 0;
+          b.parts.questions += r.questions ?? 0;
+        }
+        b.drawings.total++;
+        if (accepted) b.drawings.accepted++;
+        else b.drawings.checking++;
+        b.drawings.critical += r.drawing_checks_critical ?? 0;
+        b.drawings.major += r.drawing_checks_major ?? 0;
+        for (const w of wcs) b.shop.work_center_counts[w] = (b.shop.work_center_counts[w] ?? 0) + 1;
+        if (r.material) b.shop.material_counts[r.material] = (b.shop.material_counts[r.material] ?? 0) + 1;
+        if (full?.part.finish) b.shop.finish_counts[full.part.finish] = (b.shop.finish_counts[full.part.finish] ?? 0) + 1;
+        if (r.family && !b.shop.families.includes(r.family)) b.shop.families.push(r.family);
+      }
+    }
+    // Include mock assembly in its project
+    try {
+      const { asmMock } = await import("./asmMock");
+      const asms = await asmMock.list();
+      for (const a of asms) {
+        const p = (a.project ?? "").trim();
+        const targets = p ? [totals, getB(p)] : [totals];
+        for (const b of targets) {
+          bump(b, a.updated_at);
+          b.assemblies.total++;
+          if (a.status === "drafted") b.assemblies.drafted++;
+          else if (a.status === "in_review") b.assemblies.in_review++;
+          else if (a.status === "approved") b.assemblies.approved++;
+          else if (a.status === "released") b.assemblies.released++;
+          b.assemblies.ops += a.ops;
+          b.assemblies.parts += a.parts;
+          b.assemblies.open_questions += a.open_questions;
+          b.assemblies.checks_total += a.checks_total ?? 0;
+          b.assemblies.checks_passed += a.checks_passed ?? 0;
+          b.assemblies.checks_waived += a.checks_waived ?? 0;
+          b.assemblies.checks_blocking += a.checks_failed;
+          b.assemblies.checks_failed += Math.max(0, (a.checks_total ?? 0) - (a.checks_passed ?? 0) - (a.checks_waived ?? 0));
+          b.assemblies.items.push({
+            id: a.id, root: a.root, revision: a.revision, description: a.description, project: a.project,
+            status: a.status, ops: a.ops, parts: a.parts, open_questions: a.open_questions,
+            checks_total: a.checks_total ?? 0, checks_passed: a.checks_passed ?? 0,
+            checks_waived: a.checks_waived ?? 0, checks_failed: a.checks_failed,
+            updated_at: a.updated_at, checks: a.checks ?? [],
+          });
+        }
+      }
+    } catch { /* assembly mock optional */ }
+    // Include mock ERP release counts per project
+    try {
+      const relRes = await mockOps.listReleases();
+      for (const rel of relRes.releases) {
+        const p = (rel.project ?? "").trim();
+        const targets = p ? [totals, getB(p)] : [totals];
+        for (const b of targets) {
+          bump(b, rel.requested_at);
+          b.releases.total++;
+          if (rel.result === "released") b.releases.released++;
+          else if (rel.result === "refused") b.releases.refused++;
+          else if (rel.result === "failed") b.releases.failed++;
+          else if (rel.result === "in_progress") b.releases.in_progress++;
+        }
+      }
+    } catch { /* ops mock optional */ }
+    for (const b of [totals, ...map.values()]) {
+      b.shop.work_centers = Object.keys(b.shop.work_center_counts).sort();
+      b.shop.materials = Object.keys(b.shop.material_counts).sort();
+      b.shop.finishes = Object.keys(b.shop.finish_counts).sort();
+      b.shop.families.sort();
+      const partsScore = b.parts.total > 0 ? [
+        (100 * (b.parts.approved + b.parts.released)) / b.parts.total,
+        (100 * b.drawings.accepted) / b.parts.total,
+      ] : [];
+      const asmScore = b.assemblies.checks_total > 0
+        ? [(100 * (b.assemblies.checks_passed + b.assemblies.checks_waived)) / b.assemblies.checks_total]
+        : b.assemblies.total > 0 ? [b.assemblies.checks_blocking === 0 ? 100 : 0] : [];
+      const allScores = [...partsScore, ...asmScore];
+      b.readiness_pct = allScores.length ? Math.round((allScores.reduce((x, y) => x + y, 0) / allScores.length) * 10) / 10 : 0;
+    }
+    const list = sortProjects(filterProjects([...map.values()], opts?.q ?? ""), opts?.sort ?? "name");
+    const sel = opts?.project?.trim() ? (map.get(opts.project.trim()) ?? null) : null;
+    return { projects: list, totals, unassigned: { parts: 0, assemblies: 0, releases: 0 }, selected: sel, count: list.length };
   },
 
   async queue(signal) {
@@ -1022,6 +1246,43 @@ export const mockApi: Api = {
         backend: "mock", requested_by: j.by, at, carbon_item_id: result.carbon_item_id,
         carbon_make_method_id: result.carbon_make_method_id, carbon_operation_ids: result.carbon_operation_ids,
         carbon_inspection_plan_id: result.carbon_inspection_plan_id, warnings: result.warnings, part_url: null,
+      });
+      recordMockRelease({
+        id: jobId,
+        job_id: jobId,
+        draft_id: d.id,
+        part_number: d.part.part_number,
+        part_revision: d.part.revision,
+        description: d.part.description,
+        project: d.part.project ?? null,
+        draft_revision: 1,
+        requested_by: j.by,
+        requested_at: at,
+        approved_by: d.approved_by ?? j.by,
+        approved_at: d.approved_at ?? at,
+        approval_auth: me().mode,
+        content_sha256: d.approval?.content_sha256 ?? null,
+        released_at: at,
+        finished_at: at,
+        target: { backend: "mock", instance: "mock-carbon", app_url: null, recorded: true },
+        carbon: {
+          item_id: result.carbon_item_id,
+          make_method_id: result.carbon_make_method_id,
+          inspection_plan_id: result.carbon_inspection_plan_id,
+          operations: n,
+        },
+        links: { part: null, make_method: null, inspection_plan: null },
+        result: "released",
+        reason: null,
+        state: "done",
+        readback_diff: [],
+        warnings: result.warnings,
+        attachments: {
+          files: [],
+          drawing: withheld.get(d.id) ? "withheld" : "attached",
+          drawing_withheld: withheld.get(d.id) ? DRAWING_WITHHELD : null,
+          notes: [],
+        },
       });
       log(d.id, "system", "released", "status", "releasing", "released", at);
     }

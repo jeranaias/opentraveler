@@ -7,11 +7,12 @@ const t: any = (pipeline as any).tests?.stages ?? null;
 const n = (k: string) => (t && t[k] ? t[k].tests : null);
 const m = (k: string, d: string) => (t && t[k] ? t[k].module : d);
 const nodes = [
-  { key: 'step', label: 'STEP', module: 'AP203/AP214/AP242', tests: null, steps: ['part'] },
+  { key: 'step', label: 'CAD / BOM', module: 'STEP / DXF / BOM', tests: null, steps: ['part'] },
   { key: 'geometry', label: 'Geometry', module: m('geometry', 'mfgr.geometry'), tests: n('geometry'), steps: ['features'] },
   { key: 'routing', label: 'Routing', module: m('routing', 'mfgr.routing'), tests: n('routing'), steps: ['routing'] },
   { key: 'inspection', label: 'Inspection', module: m('inspection', 'mfgr.inspection'), tests: n('inspection'), steps: ['inspection'] },
   { key: 'drawing', label: 'Drawing', module: m('drawing', 'mfgr.drawing'), tests: n('drawing'), steps: ['drawing'] },
+  { key: 'assembly', label: 'Assembly', module: m('assembly', 'mfgr.assembly'), tests: n('assembly'), steps: ['release'] },
   { key: 'review', label: 'Review', module: m('review', 'mfgr.api + web'), tests: n('review'), steps: ['release'] },
   { key: 'carbon', label: 'Carbon', module: m('carbon', 'mfgr.carbon'), tests: n('carbon'), steps: ['release'] },
 ];
@@ -35,9 +36,9 @@ const src = P.tests ? `pytest --collect-only on main${P.source_commit ? ` @ ${P.
 
 <style>
   .pipeline { position: relative; border: 1px solid var(--rule); background: var(--paper); padding: 12px 12px 6px; }
-  ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); position: relative; z-index: 1; }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); position: relative; z-index: 1; }
   .node { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 1px; padding: 0 4px; min-width: 0; }
-  .dot { width: 13px; height: 13px; border: 1.5px solid var(--ink-3); background: var(--paper); border-radius: 50%; margin-bottom: 6px; transition: all 0.35s ease; }
+  .dot { width: 13px; height: 13px; border: 1.5px solid var(--ink-3); background: var(--paper); border-radius: 50%; margin-bottom: 6px; transition: border-color 0.25s ease, background-color 0.25s ease, box-shadow 0.25s ease; }
   .nl { font-size: 13px; font-weight: 500; color: var(--ink-2); transition: color 0.3s; }
   .nm { font-size: 10px; color: var(--ink-3); overflow-wrap: anywhere; max-width: 100%; }
   .nt { font-size: 10.5px; color: var(--ink-3); }
@@ -46,7 +47,7 @@ const src = P.tests ? `pytest --collect-only on main${P.source_commit ? ` @ ${P.
   .node.seen .nl { color: var(--ink); }
   .node.active .dot { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
   .node.active .nl { color: var(--accent); }
-  .track { position: absolute; left: calc(12px + (100% - 24px) / 14); right: calc(12px + (100% - 24px) / 14); top: 18px; height: 1px; background: var(--rule-strong); }
+  .track { position: absolute; left: calc(12px + (100% - 24px) / 16); right: calc(12px + (100% - 24px) / 16); top: 18px; height: 1px; background: var(--rule-strong); }
   .pulse { position: absolute; top: -2px; left: 0; width: 28px; height: 5px; border-radius: 3px;
     background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: pulse 4.2s cubic-bezier(.45, 0, .55, 1) infinite; }
   @keyframes pulse { from { left: -28px; opacity: 0; } 8% { opacity: 1; } 92% { opacity: 1; } to { left: 100%; opacity: 0; } }

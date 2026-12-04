@@ -2,6 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { DECISIONS_EVENT, MOCK, api, setUser } from "./api";
 import type { HealthInfo, Me } from "./types";
 import { PartsList } from "./screens/PartsList";
+import { ProjectSwitcher } from "./components/ProjectSwitcher";
+import { readProjectFromUrl, setProjectInHash, withProjectHash, type ProjectsOverview } from "./projects";
 import { nameProblem, setActing } from "./names";
 import { useStoreVersion } from "./live";
 import { loadAssemblies, loadAssembly, loadCompare, loadDecisions, loadReleases, loadReview, loadSettings, loadShop } from "./routes";
@@ -39,7 +41,12 @@ function loadReviewer(): string {
 type Theme = "system" | "light" | "dark";
 const THEME_KEY = "mfgr.theme";
 function loadTheme(): Theme {
-  try { const t = localStorage.getItem(THEME_KEY); return t === "light" || t === "dark" ? t : "system"; } catch { return "system"; }
+  try {
+    const q = new URLSearchParams(location.search).get("theme");
+    if (q === "light" || q === "dark") return q;
+    const t = localStorage.getItem(THEME_KEY);
+    return t === "light" || t === "dark" ? t : "system";
+  } catch { return "system"; }
 }
 function applyTheme(t: Theme) {
   if (t === "system") delete document.documentElement.dataset.theme;
@@ -53,16 +60,28 @@ if (typeof document !== "undefined") {
   if (t !== "system") document.documentElement.dataset.theme = t;
 }
 
-export function App(props: { initialHealth?: HealthInfo | null; initialMe?: Me | null } = {}) {
+export function App(props: { initialHealth?: HealthInfo | null; initialMe?: Me | null; initialProjects?: ProjectsOverview | null; initialHash?: string } = {}) {
   const [theme, setTheme] = useState<Theme>(loadTheme);
   useEffect(() => { applyTheme(theme); try { localStorage.setItem(THEME_KEY, theme); } catch { /* storage unavailable */ } }, [theme]);
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const on = () => window.dispatchEvent(new Event("themechange"));
+    const onMsg = (e: MessageEvent) => {
+      if (e.origin !== location.origin) return;
+      if (e.data?.type === "ot-theme" && (e.data.theme === "light" || e.data.theme === "dark")) setTheme(e.data.theme);
+    };
     mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
+    window.addEventListener("message", onMsg);
+    return () => { mq.removeEventListener("change", on); window.removeEventListener("message", onMsg); };
   }, []);
-  const hash = typeof location !== "undefined" ? useHash() : "#/";
+  const liveHash = typeof location !== "undefined" ? useHash() : "#/";
+  const hash = props.initialHash ?? liveHash;
+  const search = typeof location !== "undefined" ? location.search : "";
+  const project = readProjectFromUrl(hash, search);
+  const onProjectChange = useCallback((next: string) => {
+    if (typeof location === "undefined") return;
+    location.hash = setProjectInHash(location.hash || "#/", next);
+  }, []);
   const m = /^#\/drafts\/([^/?]+)/.exec(hash);
   const draftId = m ? decodeURIComponent(m[1]) : null;
   const am = /^#\/assemblies\/([^/?]+)/.exec(hash);
@@ -97,23 +116,31 @@ export function App(props: { initialHealth?: HealthInfo | null; initialMe?: Me |
   const erpLabel = health?.erp_label || "ERP";
   setActing(local, reviewer);
   const badName = local ? nameProblem(reviewer) : null;
-  // header count: open decisions on every open part (GET /drafts/summary, not the whole list),
-  // refreshed on navigation, after changes made here, and when the store version moves
+  // header count & projects overview: scoped to active project, refreshed on navigation, edits, and version changes
   const [openCount, setOpenCount] = useState<number | null>(null);
+  const [projectsOverview, setProjectsOverview] = useState<ProjectsOverview | null>(props.initialProjects ?? null);
   const version = useStoreVersion();
   useEffect(() => {
+    if (props.initialProjects !== undefined) return;
     let off = false;
     const ctl = new AbortController();
     const run = async () => {
       try {
-        const s = await (await api()).summary(undefined, ctl.signal);
-        if (!off) setOpenCount(s.decisions);
-      } catch { /* older API without the summary: no count */ }
+        const a = await api();
+        const [s, ov] = await Promise.all([
+          a.summary(project || undefined, ctl.signal).catch(() => null),
+          a.projects({ signal: ctl.signal }).catch(() => null),
+        ]);
+        if (!off) {
+          if (s) setOpenCount(s.decisions);
+          if (ov) setProjectsOverview(ov);
+        }
+      } catch { /* older API without summary/projects */ }
     };
     void run();
     window.addEventListener(DECISIONS_EVENT, run);
     return () => { off = true; ctl.abort(); window.removeEventListener(DECISIONS_EVENT, run); };
-  }, [page, draftId, version]);
+  }, [page, draftId, version, project, props.initialProjects]);
   const [armReset, setArmReset] = useState(false);
   const [toast, setToast] = useState<{ msg: string; err: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -132,7 +159,7 @@ export function App(props: { initialHealth?: HealthInfo | null; initialMe?: Me |
   return (
     <div className="app">
       <div className="appbar">
-        <a href="#/" className="brand" title="Parts">
+        <a href={withProjectHash("#/", project)} className="brand" title="Parts">
           <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
             <rect x="1.5" y="1.5" width="15" height="15" rx="3.5" fill="none" stroke="currentColor" strokeWidth="1.3" opacity="0.5" />
             <path d="M4.5 12.5h3l3-7h3" fill="none" stroke="var(--brand-accent)" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
@@ -140,16 +167,17 @@ export function App(props: { initialHealth?: HealthInfo | null; initialMe?: Me |
           </svg>
           OpenTraveler
         </a>
+        <ProjectSwitcher project={project} overview={projectsOverview} onChange={onProjectChange} />
         <nav className="appnav" aria-label="Sections">
-          <a href="#/" className={page === "parts" || page === "draft" ? "cur" : ""}>Parts</a>
-          <a href="#/assemblies" className={page === "assemblies" || page === "assembly" ? "cur" : ""}>Assemblies</a>
-          <a href="#/decisions" className={page === "decisions" ? "cur" : ""} title="Open decisions on every open part">
+          <a href={withProjectHash("#/", project)} className={page === "parts" || page === "draft" ? "cur" : ""}>Parts</a>
+          <a href={withProjectHash("#/assemblies", project)} className={page === "assemblies" || page === "assembly" ? "cur" : ""}>Assemblies</a>
+          <a href={withProjectHash("#/decisions", project)} className={page === "decisions" ? "cur" : ""} title={project ? `Open decisions in ${project}` : "Open decisions on every open part"}>
             <span>Decisions</span>{openCount ? <span className="nav-count num">{openCount}</span> : null}
           </a>
-          <a href="#/compare" className={page === "compare" ? "cur" : ""}>Compare</a>
-          <a href="#/releases" className={page === "releases" ? "cur" : ""}>Releases</a>
-          <a href="#/shop" className={page === "shop" ? "cur" : ""}>Shop</a>
-          <a href="#/settings" className={page === "settings" ? "cur" : ""}>Settings</a>
+          <a href={withProjectHash("#/compare", project)} className={page === "compare" ? "cur" : ""}>Compare</a>
+          <a href={withProjectHash("#/releases", project)} className={page === "releases" ? "cur" : ""}>Releases</a>
+          <a href={withProjectHash("#/shop", project)} className={page === "shop" ? "cur" : ""}>Shop</a>
+          <a href={withProjectHash("#/settings", project)} className={page === "settings" ? "cur" : ""}>Settings</a>
         </nav>
         {draftId && <nav className="crumbs" aria-label="Part"><span className="cur num">{draftId}</span></nav>}
         {asmId && <nav className="crumbs" aria-label="Assembly"><span className="cur num">{asmId}</span></nav>}
@@ -207,13 +235,13 @@ export function App(props: { initialHealth?: HealthInfo | null; initialMe?: Me |
         {draftId
           ? <DraftReview key={draftId} id={draftId} reviewer={local ? reviewer.trim() || "engineer" : me?.user ?? ""} me={me} erpLabel={erpLabel} toast={show} />
           : asmId ? <AssemblyPage key={asmId} id={asmId} me={me} erpLabel={erpLabel} toast={show} />
-          : page === "assemblies" ? <AssembliesList toast={show} />
-          : page === "shop" ? <ShopPage hash={hash} erpLabel={erpLabel} toast={show} />
-            : page === "decisions" ? <DecisionsPage toast={show} />
+          : page === "assemblies" ? <AssembliesList toast={show} project={project} projectsOverview={projectsOverview} onProjectChange={onProjectChange} />
+          : page === "shop" ? <ShopPage hash={hash} erpLabel={erpLabel} toast={show} project={project} projectsOverview={projectsOverview} onProjectChange={onProjectChange} />
+            : page === "decisions" ? <DecisionsPage toast={show} project={project} projectsOverview={projectsOverview} onProjectChange={onProjectChange} />
             : page === "compare" ? <ComparePage />
-            : page === "releases" ? <ReleasesPage erpLabel={erpLabel} />
+            : page === "releases" ? <ReleasesPage erpLabel={erpLabel} project={project} projectsOverview={projectsOverview} onProjectChange={onProjectChange} />
               : page === "settings" ? <SettingsPage tab={/^#\/settings\/people/.test(hash) ? "people" : "connections"} erpLabel={erpLabel} />
-                : <PartsList erpLabel={erpLabel} toast={show} />}
+                : <PartsList erpLabel={erpLabel} toast={show} project={project} projectsOverview={projectsOverview} onProjectChange={onProjectChange} />}
         </Suspense>
       </div>
       {toast && <div className={`toast${toast.err ? " err" : ""}`} role="status">{toast.msg}</div>}

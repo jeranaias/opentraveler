@@ -37,6 +37,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from mfgr.api import auth, ops
 from mfgr.api import decisions as decisions_api
+from mfgr.api import projects as projects_api
 from mfgr.api import shop as shop_api
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
 from mfgr.api.compare import compare_scopes
@@ -1143,6 +1144,23 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                               runner_fn=lambda: svc.runner)
     app.state.assemblies = asm_svc
 
+    # ---------- projects & per-project dashboards ----------
+
+    @r.get("/projects")
+    def list_projects(project: str | None = None, sort: str = "name", q: str | None = None):
+        """All projects with per-project dashboard counts (parts, drawings, assemblies, releases, shop usage)."""
+        if sort not in projects_api.PROJECT_SORTS:
+            raise HTTPException(422, f"sort is one of {', '.join(projects_api.PROJECT_SORTS)}")
+        return projects_api.projects_overview(svc, asm_svc, project=project, sort=sort, q=q)
+
+    @r.get("/projects/{project}/dashboard")
+    def get_project_dashboard(project: str):
+        """Per-project dashboard metrics for one project."""
+        ov = projects_api.projects_overview(svc, asm_svc, project=project)
+        if ov["selected"] is None:
+            raise HTTPException(404, f"project not found: {project}")
+        return ov["selected"]
+
     # ---------- compare & project TDP package ZIP ----------
 
     @r.get("/compare")
@@ -1185,7 +1203,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
 
     asm_r = assembly_api.router(asm_svc, lambda: svc.backend_factory(svc.carbon), svc.carbon.backend,
                                 jobs=asm_jobs)
-    for router in (open_r, r, decisions_api.router(svc), shop_api.router(svc), ops.ops_router(svc), asm_r):
+    for router in (open_r, r, decisions_api.router(svc), shop_api.router(svc, asm_svc=asm_svc), ops.ops_router(svc), asm_r):
         app.include_router(router)
         app.include_router(router, prefix="/api", include_in_schema=False)
 

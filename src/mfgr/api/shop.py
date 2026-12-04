@@ -180,18 +180,22 @@ class ShopApi:
                 continue
             yield st.get_draft(row["id"])
 
-    def affected(self, changes: dict[str, set[str]], shop: ShopConfig | None = None) -> list[dict]:
+    def affected(self, changes: dict[str, set[str]], shop: ShopConfig | None = None,
+                 project: str | None = None) -> list[dict]:
         """Open drafts (drafted / in review, not superseded) with a flag or finding whose
         shop fix one of ``changes`` (section -> changed row ids) addresses."""
         shop = shop or self.shop()
+        proj_filter = (project or "").strip()
         out = []
         for d in self._open_drafts():
+            if proj_filter and (d.part.project or "").strip() != proj_filter:
+                continue
             view = links.annotate({"flags": flags(d)}, d, shop, _carbon(self.svc))
             hits = [fx for fx in links.draft_fixes(view)
                     if any(links.touches(fx, s, rows) for s, rows in changes.items())]
             if hits:
                 out.append({"draft_id": d.id, "part_number": d.part.part_number, "revision": d.part.revision,
-                            "status": d.status.value, "fixes": [h["label"] for h in hits]})
+                            "project": d.part.project, "status": d.status.value, "fixes": [h["label"] for h in hits]})
         return out
 
     def redraft(self, draft_id: str, actor) -> dict:
@@ -282,7 +286,7 @@ class ShopApi:
         return out
 
 
-def router(svc: Service) -> APIRouter:
+def router(svc: Service, asm_svc=None) -> APIRouter:
     api = ShopApi(svc)
     r = APIRouter(dependencies=[Depends(auth.current_identity)])
 
@@ -337,11 +341,18 @@ def router(svc: Service) -> APIRouter:
         return api.import_sheet(who, sheet, b["csv"], b.get("mode") or "merge", bool(b.get("dry_run")),
                                 b.get("base_version"))
 
+    @r.get("/shop/usage")
+    def get_usage(project: str | None = None):
+        """Work center, material, finish, and family usage across all projects or one project."""
+        from mfgr.api.projects import shop_usage
+
+        return shop_usage(svc, asm_svc, project=project)
+
     @r.get("/shop/affected")
-    def get_affected(section: str, rows: str = ""):
+    def get_affected(section: str, rows: str = "", project: str | None = None):
         if section not in SECTIONS and section != "time_history":
             raise HTTPException(404, f"unknown section {section}")
-        return {"affected": api.affected({section: {x for x in rows.split(",") if x}})}
+        return {"affected": api.affected({section: {x for x in rows.split(",") if x}}, project=project)}
 
     @r.post("/shop/redraft/{draft_id}")
     def post_redraft(draft_id: str, body: dict | None = Body(None), ident: Identity = Depends(auth.current_identity)):

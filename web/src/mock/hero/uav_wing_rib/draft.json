@@ -1,0 +1,1933 @@
+{
+ "id": "uav_wing_rib",
+ "part": {
+  "part_number": "UAV-102",
+  "revision": "A",
+  "description": "Milled wing rib bulkhead",
+  "material": "AL7075-T6",
+  "quantity": 20,
+  "finish": "Clear anodize",
+  "step_path": "uploads/uav_wing_rib.step",
+  "requirements": [],
+  "notes": [
+   "1. Break sharp edges 0.25 mm max.",
+   "2. Deburr lightening pocket and mounting bores."
+  ],
+  "drawing_pdf": null,
+  "make_buy": "make",
+  "supplier": null,
+  "mpn": null,
+  "mass_kg": null,
+  "receiving_checks": [],
+  "spec": null,
+  "unit": null,
+  "cure_min": null,
+  "shelf_life_days": null,
+  "storage_temp": null,
+  "process_family": null,
+  "dxf_controlled": false,
+  "dxf_file": null,
+  "cad_controlled": false,
+  "cad_profile_tol_mm": null,
+  "shell_thickness_mm": null,
+  "shell_thickness_tol_mm": null,
+  "mass_tol_pct": null,
+  "mass_is_estimate": false,
+  "ply_schedule": "",
+  "warp_direction": null,
+  "revisions": [],
+  "general_tol_note": null,
+  "project": "Mini UAV Airframe",
+  "customer": null,
+  "variant": null,
+  "print_spec": null,
+  "release_after": [],
+  "facility": "",
+  "unit_cost": null,
+  "currency": "",
+  "cure_cycle": "",
+  "kit_qty": null,
+  "cut_dxf_path": "",
+  "serialized": false,
+  "critical": false,
+  "flight_critical": false
+ },
+ "geometry": {
+  "source_file": "uav_wing_rib.step",
+  "units": "mm",
+  "bbox": {
+   "min": {
+    "x": -75.0,
+    "y": -32.0,
+    "z": 0.0
+   },
+   "max": {
+    "x": 75.0,
+    "y": 32.0,
+    "z": 10.0
+   }
+  },
+  "volume_mm3": 81853.38070170308,
+  "surface_area_mm2": 25003.008760991903,
+  "face_count": 20,
+  "is_rotational": false,
+  "is_sheet_metal": false,
+  "sheet_thickness_mm": null,
+  "stock": "plate",
+  "stock_size_mm": [
+   156.0,
+   70.0,
+   12.0
+  ],
+  "removed_volume_mm3": 49186.61929829692,
+  "features": [
+   {
+    "id": "F001",
+    "kind": "through_hole",
+    "face_ids": [
+     10
+    ],
+    "params": {
+     "diameter": 5.0,
+     "depth": 10.0,
+     "tap_drill_for_M": 6.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": -62.0,
+     "y": -20.0,
+     "z": 10.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F002",
+    "kind": "through_hole",
+    "face_ids": [
+     11
+    ],
+    "params": {
+     "diameter": 5.0,
+     "depth": 10.0,
+     "tap_drill_for_M": 6.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": 62.0,
+     "y": -20.0,
+     "z": 10.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F003",
+    "kind": "through_hole",
+    "face_ids": [
+     12
+    ],
+    "params": {
+     "diameter": 16.0,
+     "depth": 10.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": -25.0,
+     "y": 0.0,
+     "z": 10.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F004",
+    "kind": "through_hole",
+    "face_ids": [
+     13
+    ],
+    "params": {
+     "diameter": 5.0,
+     "depth": 10.0,
+     "tap_drill_for_M": 6.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": -62.0,
+     "y": 20.0,
+     "z": 10.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F005",
+    "kind": "through_hole",
+    "face_ids": [
+     18
+    ],
+    "params": {
+     "diameter": 5.0,
+     "depth": 10.0,
+     "tap_drill_for_M": 6.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": 62.0,
+     "y": 20.0,
+     "z": 10.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F006",
+    "kind": "pocket",
+    "face_ids": [
+     14,
+     15,
+     16,
+     17,
+     19
+    ],
+    "params": {
+     "length": 58.0,
+     "width": 32.0,
+     "depth": 6.0,
+     "area": 1856.0,
+     "floor_thickness": 4.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": 32.0,
+     "y": 0.0,
+     "z": 4.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F007",
+    "kind": "fillet",
+    "face_ids": [
+     2
+    ],
+    "params": {
+     "radius": 5.0,
+     "angle": 90.0,
+     "length": 10.0,
+     "concave": 0.0,
+     "nx": -0.707107,
+     "ny": -0.707107,
+     "nz": 0.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": -73.183099,
+     "y": -30.183099,
+     "z": 5.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F008",
+    "kind": "fillet",
+    "face_ids": [
+     3
+    ],
+    "params": {
+     "radius": 5.0,
+     "angle": 90.0,
+     "length": 10.0,
+     "concave": 0.0,
+     "nx": -0.707107,
+     "ny": 0.707107,
+     "nz": 0.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": -73.183099,
+     "y": 30.183099,
+     "z": 5.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F009",
+    "kind": "fillet",
+    "face_ids": [
+     7
+    ],
+    "params": {
+     "radius": 5.0,
+     "angle": 90.0,
+     "length": 10.0,
+     "concave": 0.0,
+     "nx": 0.707107,
+     "ny": -0.707107,
+     "nz": 0.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": 73.183099,
+     "y": -30.183099,
+     "z": 5.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F010",
+    "kind": "fillet",
+    "face_ids": [
+     8
+    ],
+    "params": {
+     "radius": 5.0,
+     "angle": 90.0,
+     "length": 10.0,
+     "concave": 0.0,
+     "nx": 0.707107,
+     "ny": 0.707107,
+     "nz": -0.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": 73.183099,
+     "y": 30.183099,
+     "z": 5.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F011",
+    "kind": "outer_profile",
+    "face_ids": [
+     0,
+     5,
+     6,
+     9
+    ],
+    "params": {
+     "length": 150.0,
+     "width": 64.0,
+     "height": 10.0,
+     "perimeter": 419.415927,
+     "clamp_flats": 1.0,
+     "flat_minx": -75.0,
+     "flat_minx_area": 540.0,
+     "flat_miny": -32.0,
+     "flat_miny_area": 1400.0,
+     "flat_maxy": 32.0,
+     "flat_maxy_area": 1400.0,
+     "flat_maxx": 75.0,
+     "flat_maxx_area": 540.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 5.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F012",
+    "kind": "planar_face",
+    "face_ids": [
+     1
+    ],
+    "params": {
+     "area": 7442.93807
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": {
+     "x": -7.3043,
+     "y": 0.0,
+     "z": 10.0
+    },
+    "tolerance": null
+   },
+   {
+    "id": "F013",
+    "kind": "planar_face",
+    "face_ids": [
+     4
+    ],
+    "params": {
+     "area": 9298.93807
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": -1.0
+    },
+    "location": {
+     "x": 0.540551,
+     "y": 0.0,
+     "z": 0.0
+    },
+    "tolerance": null
+   }
+  ],
+  "has_pmi": false,
+  "glb_path": "out/uav_wing_rib/model.glb",
+  "pmi": [],
+  "bodies": 1,
+  "members": [],
+  "warnings": [],
+  "obb_size_mm": [
+   150.0,
+   64.0,
+   10.0
+  ],
+  "prismatic_polygonal": false,
+  "arc_sweep_deg": null,
+  "is_planar_constant_thickness": true,
+  "largest_flat_axis": "+z",
+  "needs_supports": false
+ },
+ "routing": {
+  "part_number": "UAV-102",
+  "revision": "A",
+  "family": null,
+  "operations": [
+   {
+    "seq": 10,
+    "work_center_id": "SAW-01",
+    "process_id": "PRC-SAW",
+    "description": "Saw cut plate stock 156 x 70 x 12",
+    "setup_min": 9.17,
+    "run_min_per_part": 1.083,
+    "machine_min_per_part": 1.225,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "physics_run": 0.905,
+      "history_rows_run": 150.0,
+      "physics_cal_run": 1.2239,
+      "model_run": 1.2253,
+      "p10_run": 1.0942,
+      "p90_run": 1.3721,
+      "nearest_run": 1.1138,
+      "nearest_dist_run": 0.4788,
+      "wc_ratio_run": 1.3524,
+      "physics_setup": 10.0,
+      "history_rows_setup": 150.0,
+      "physics_cal_setup": 10.1004,
+      "model_setup": 9.1722,
+      "p10_setup": 7.7927,
+      "p90_setup": 10.796,
+      "nearest_setup": 10.3721,
+      "nearest_dist_setup": 0.4788,
+      "wc_ratio_setup": 1.01,
+      "physics_cut": 0.105,
+      "physics_handling": 0.8
+     }
+    }
+   },
+   {
+    "seq": 20,
+    "work_center_id": "VMC-01",
+    "process_id": "PRC-MILL",
+    "description": "Mill op 1, vise: +Z side, face, profile",
+    "setup_min": 81.68,
+    "run_min_per_part": 2.114,
+    "machine_min_per_part": 7.273,
+    "feature_ids": [
+     "F001",
+     "F002",
+     "F003",
+     "F004",
+     "F005",
+     "F006",
+     "F011",
+     "F012",
+     "F007",
+     "F008",
+     "F009",
+     "F010"
+    ],
+    "inspection_characteristic_ids": [
+     "C004",
+     "C005",
+     "C006",
+     "C007",
+     "C008",
+     "C009",
+     "C010",
+     "C011",
+     "C012",
+     "C013",
+     "C014",
+     "C015",
+     "C016",
+     "C017"
+    ],
+    "confidence": {
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "physics_run": 4.7196,
+      "history_rows_run": 269.0,
+      "physics_cal_run": 6.8543,
+      "model_run": 7.2725,
+      "p10_run": 6.4943,
+      "p90_run": 8.1439,
+      "nearest_run": 6.9999,
+      "nearest_dist_run": 0.7425,
+      "wc_ratio_run": 1.4523,
+      "physics_setup": 67.0,
+      "history_rows_setup": 269.0,
+      "physics_cal_setup": 87.5163,
+      "model_setup": 81.6832,
+      "p10_setup": 69.3975,
+      "p90_setup": 96.1439,
+      "nearest_setup": 89.1343,
+      "nearest_dist_setup": 0.7425,
+      "wc_ratio_setup": 1.3062,
+      "physics_positioning": 0.36,
+      "physics_spot_drill": 0.25,
+      "physics_drill": 0.1236,
+      "physics_pocket_rough": 0.3375,
+      "physics_pocket_finish": 0.135,
+      "physics_fillet": 0.3309,
+      "physics_profile": 0.1446,
+      "physics_face_mill": 0.1909,
+      "physics_bulk_rough": 0.641,
+      "physics_bulk_finish": 0.2462,
+      "physics_tool_change": 0.96
+     }
+    }
+   },
+   {
+    "seq": 30,
+    "work_center_id": "VMC-01",
+    "process_id": "PRC-MILL",
+    "description": "Mill op 2 (flip), vise: -Z side, face to thickness",
+    "setup_min": 77.6,
+    "run_min_per_part": 1.507,
+    "machine_min_per_part": 2.316,
+    "feature_ids": [
+     "F013"
+    ],
+    "inspection_characteristic_ids": [
+     "C001",
+     "C002",
+     "C003"
+    ],
+    "confidence": {
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "physics_run": 1.6347,
+      "history_rows_run": 269.0,
+      "physics_cal_run": 2.374,
+      "model_run": 2.3157,
+      "p10_run": 2.0679,
+      "p90_run": 2.5931,
+      "nearest_run": 2.3692,
+      "nearest_dist_run": 0.6365,
+      "wc_ratio_run": 1.4523,
+      "physics_setup": 56.5,
+      "history_rows_setup": 269.0,
+      "physics_cal_setup": 73.8011,
+      "model_setup": 77.5993,
+      "p10_setup": 65.9279,
+      "p90_setup": 91.337,
+      "nearest_setup": 69.4662,
+      "nearest_dist_setup": 0.6365,
+      "wc_ratio_setup": 1.3062,
+      "physics_positioning": 0.03,
+      "physics_face_mill": 0.2385,
+      "physics_back_face": 0.2462,
+      "physics_tool_change": 0.12
+     }
+    }
+   },
+   {
+    "seq": 40,
+    "work_center_id": "DEBURR-01",
+    "process_id": "PRC-DEBURR",
+    "description": "Deburr all edges",
+    "setup_min": 3.08,
+    "run_min_per_part": 1.641,
+    "machine_min_per_part": 0.0,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "physics_run": 0.9511,
+      "history_rows_run": 200.0,
+      "physics_cal_run": 1.6408,
+      "model_run": 1.641,
+      "p10_run": 1.4654,
+      "p90_run": 1.8376,
+      "nearest_run": 1.5581,
+      "nearest_dist_run": 0.3755,
+      "wc_ratio_run": 1.7252,
+      "physics_setup": 3.0,
+      "history_rows_setup": 200.0,
+      "physics_cal_setup": 3.0536,
+      "model_setup": 3.0765,
+      "p10_setup": 2.6137,
+      "p90_setup": 3.6211,
+      "nearest_setup": 2.991,
+      "nearest_dist_setup": 0.3755,
+      "wc_ratio_setup": 1.0179,
+      "physics_edges": 0.6511
+     }
+    }
+   },
+   {
+    "seq": 50,
+    "work_center_id": "FINISH-01",
+    "process_id": "PRC-WASH",
+    "description": "Wash and dry",
+    "setup_min": 9.33,
+    "run_min_per_part": 0.762,
+    "machine_min_per_part": 0.0,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.717,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "physics_run": 0.65,
+      "history_rows_run": 200.0,
+      "physics_cal_run": 0.7502,
+      "model_run": 0.7623,
+      "p10_run": 0.6807,
+      "p90_run": 0.8536,
+      "nearest_run": 0.6792,
+      "nearest_dist_run": 0.3585,
+      "wc_ratio_run": 1.1541,
+      "physics_setup": 10.0,
+      "history_rows_setup": 200.0,
+      "physics_cal_setup": 10.1619,
+      "model_setup": 9.3258,
+      "p10_setup": 7.9231,
+      "p90_setup": 10.9768,
+      "nearest_setup": 10.7639,
+      "nearest_dist_setup": 0.3585,
+      "wc_ratio_setup": 1.0162,
+      "physics_wash": 0.65
+     }
+    }
+   },
+   {
+    "seq": 60,
+    "work_center_id": "OSP-ANOD",
+    "process_id": "PRC-OSP-ANOD",
+    "description": "Outside processing: anodize (Clear anodize)",
+    "setup_min": 0.0,
+    "run_min_per_part": 0.0,
+    "machine_min_per_part": 0.0,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.8,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "lead_days": 5.0,
+      "unit_cost": 6.5
+     }
+    }
+   },
+   {
+    "seq": 70,
+    "work_center_id": "INSP-01",
+    "process_id": "PRC-INSP",
+    "description": "Final inspection",
+    "setup_min": 20.98,
+    "run_min_per_part": 3.954,
+    "machine_min_per_part": 0.0,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "physics_run": 2.9,
+      "history_rows_run": 299.0,
+      "physics_cal_run": 4.0018,
+      "model_run": 3.9539,
+      "p10_run": 3.5308,
+      "p90_run": 4.4276,
+      "nearest_run": 3.7033,
+      "nearest_dist_run": 0.3935,
+      "wc_ratio_run": 1.3799,
+      "physics_setup": 18.0,
+      "history_rows_setup": 299.0,
+      "physics_cal_setup": 20.4195,
+      "model_setup": 20.9767,
+      "p10_setup": 17.8217,
+      "p90_setup": 24.6903,
+      "nearest_setup": 20.9775,
+      "nearest_dist_setup": 0.3935,
+      "wc_ratio_setup": 1.1344,
+      "physics_visual": 0.5,
+      "physics_sample_checks": 2.4
+     }
+    }
+   },
+   {
+    "seq": 80,
+    "work_center_id": "PACK-01",
+    "process_id": "PRC-PACK",
+    "description": "Pack",
+    "setup_min": 4.54,
+    "run_min_per_part": 0.758,
+    "machine_min_per_part": 0.0,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.727,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "physics_run": 0.5278,
+      "history_rows_run": 200.0,
+      "physics_cal_run": 0.7915,
+      "model_run": 0.7578,
+      "p10_run": 0.6767,
+      "p90_run": 0.8486,
+      "nearest_run": 0.7799,
+      "nearest_dist_run": 0.3595,
+      "wc_ratio_run": 1.4996,
+      "physics_setup": 5.0,
+      "history_rows_setup": 200.0,
+      "physics_cal_setup": 5.016,
+      "model_setup": 4.5433,
+      "p10_setup": 3.86,
+      "p90_setup": 5.3476,
+      "nearest_setup": 5.0612,
+      "nearest_dist_setup": 0.3595,
+      "wc_ratio_setup": 1.0032,
+      "physics_pack": 0.5278
+     }
+    }
+   }
+  ],
+  "questions": [],
+  "confirmations": [],
+  "notes": [],
+  "alternatives": [],
+  "print_spec": null
+ },
+ "inspection": {
+  "part_number": "UAV-102",
+  "revision": "A",
+  "kind": null,
+  "characteristics": [
+   {
+    "id": "C001",
+    "feature_id": null,
+    "description": "Overall size X 150.00",
+    "nominal": 150.0,
+    "plus": 0.4,
+    "minus": 0.4,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 30,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.8
+     }
+    },
+    "feature_ids": [],
+    "source": "general",
+    "count": null,
+    "kind": "outside_size",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Overall size X 150",
+    "measure": {
+     "quantity": "size",
+     "what": "overall",
+     "feature_ids": [],
+     "from_ref": null,
+     "from_face": null,
+     "direction": "x",
+     "scope": "individual",
+     "n": null,
+     "datums": []
+    }
+   },
+   {
+    "id": "C002",
+    "feature_id": null,
+    "description": "Overall size Y 64.00",
+    "nominal": 64.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 30,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [],
+    "source": "general",
+    "count": null,
+    "kind": "outside_size",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Overall size Y 64",
+    "measure": {
+     "quantity": "size",
+     "what": "overall",
+     "feature_ids": [],
+     "from_ref": null,
+     "from_face": null,
+     "direction": "y",
+     "scope": "individual",
+     "n": null,
+     "datums": []
+    }
+   },
+   {
+    "id": "C003",
+    "feature_id": null,
+    "description": "Overall size Z 10.00",
+    "nominal": 10.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 30,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [],
+    "source": "general",
+    "count": null,
+    "kind": "outside_size",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Overall size Z 10",
+    "measure": {
+     "quantity": "size",
+     "what": "overall",
+     "feature_ids": [],
+     "from_ref": null,
+     "from_face": null,
+     "direction": "z",
+     "scope": "individual",
+     "n": null,
+     "datums": []
+    }
+   },
+   {
+    "id": "C004",
+    "feature_id": "F001",
+    "description": "F001..F005 4X hole dia 5.00",
+    "nominal": 5.0,
+    "plus": 0.1,
+    "minus": 0.1,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.2
+     }
+    },
+    "feature_ids": [
+     "F001",
+     "F002",
+     "F004",
+     "F005"
+    ],
+    "source": "general",
+    "count": 4,
+    "kind": "hole_diameter",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "4X hole dia 5",
+    "measure": {
+     "quantity": "size",
+     "what": "diameter",
+     "feature_ids": [
+      "F001",
+      "F002",
+      "F004",
+      "F005"
+     ],
+     "from_ref": null,
+     "from_face": null,
+     "direction": null,
+     "scope": "pattern",
+     "n": 4,
+     "datums": []
+    }
+   },
+   {
+    "id": "C005",
+    "feature_id": "F001",
+    "description": "F001..F005 4X through hole pitch X 124",
+    "nominal": 124.0,
+    "plus": 0.4,
+    "minus": 0.4,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.8
+     }
+    },
+    "feature_ids": [
+     "F001",
+     "F002",
+     "F004",
+     "F005"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "4X through hole pitch 124 (left to right)",
+    "measure": {
+     "quantity": "pitch",
+     "what": "pitch",
+     "feature_ids": [
+      "F001",
+      "F002",
+      "F004",
+      "F005"
+     ],
+     "from_ref": null,
+     "from_face": null,
+     "direction": "x",
+     "scope": "pattern",
+     "n": 4,
+     "datums": []
+    }
+   },
+   {
+    "id": "C006",
+    "feature_id": "F001",
+    "description": "F001..F005 4X through hole pitch Y 40",
+    "nominal": 40.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F001",
+     "F002",
+     "F004",
+     "F005"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "4X through hole pitch 40 (front to back)",
+    "measure": {
+     "quantity": "pitch",
+     "what": "pitch",
+     "feature_ids": [
+      "F001",
+      "F002",
+      "F004",
+      "F005"
+     ],
+     "from_ref": null,
+     "from_face": null,
+     "direction": "y",
+     "scope": "pattern",
+     "n": 4,
+     "datums": []
+    }
+   },
+   {
+    "id": "C007",
+    "feature_id": "F001",
+    "description": "F001..F005 4X through hole first of field position X 13.00 from datum C",
+    "nominal": 13.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [
+     "F001",
+     "F002",
+     "F004",
+     "F005"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "4X through hole pattern, first hole position 13 from datum C",
+    "measure": {
+     "quantity": "location",
+     "what": "offset",
+     "feature_ids": [
+      "F001",
+      "F002",
+      "F004",
+      "F005"
+     ],
+     "from_ref": "C",
+     "from_face": null,
+     "direction": "x",
+     "scope": "pattern",
+     "n": 4,
+     "datums": []
+    }
+   },
+   {
+    "id": "C008",
+    "feature_id": "F001",
+    "description": "F001..F005 4X through hole first of field position Y 12.00 from datum B",
+    "nominal": 12.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [
+     "F001",
+     "F002",
+     "F004",
+     "F005"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "4X through hole pattern, first hole position 12 from datum B",
+    "measure": {
+     "quantity": "location",
+     "what": "offset",
+     "feature_ids": [
+      "F001",
+      "F002",
+      "F004",
+      "F005"
+     ],
+     "from_ref": "B",
+     "from_face": null,
+     "direction": "y",
+     "scope": "pattern",
+     "n": 4,
+     "datums": []
+    }
+   },
+   {
+    "id": "C009",
+    "feature_id": "F003",
+    "description": "F003 hole dia 16.00",
+    "nominal": 16.0,
+    "plus": 0.15,
+    "minus": 0.15,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.3
+     }
+    },
+    "feature_ids": [
+     "F003"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "hole_diameter",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Hole dia 16",
+    "measure": {
+     "quantity": "size",
+     "what": "diameter",
+     "feature_ids": [
+      "F003"
+     ],
+     "from_ref": null,
+     "from_face": null,
+     "direction": null,
+     "scope": "individual",
+     "n": null,
+     "datums": []
+    }
+   },
+   {
+    "id": "C010",
+    "feature_id": "F003",
+    "description": "F003 through hole position X 50.00 from datum C",
+    "nominal": 50.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F003"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Through hole position 50 from datum C",
+    "measure": {
+     "quantity": "location",
+     "what": "offset",
+     "feature_ids": [
+      "F003"
+     ],
+     "from_ref": "C",
+     "from_face": null,
+     "direction": "x",
+     "scope": "individual",
+     "n": null,
+     "datums": []
+    }
+   },
+   {
+    "id": "C011",
+    "feature_id": "F003",
+    "description": "F003 through hole position Y 32.00 from datum B",
+    "nominal": 32.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F003"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Through hole position 32 from datum B",
+    "measure": {
+     "quantity": "location",
+     "what": "offset",
+     "feature_ids": [
+      "F003"
+     ],
+     "from_ref": "B",
+     "from_face": null,
+     "direction": "y",
+     "scope": "individual",
+     "n": null,
+     "datums": []
+    }
+   },
+   {
+    "id": "C012",
+    "feature_id": "F006",
+    "description": "F006 pocket width",
+    "nominal": 32.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F006"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "inside_size",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Pocket width 32",
+    "measure": {
+     "quantity": "size",
+     "what": "width",
+     "feature_ids": [
+      "F006"
+     ],
+     "from_ref": null,
+     "from_face": null,
+     "direction": null,
+     "scope": "individual",
+     "n": null,
+     "datums": []
+    }
+   },
+   {
+    "id": "C013",
+    "feature_id": "F006",
+    "description": "F006 pocket length",
+    "nominal": 58.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F006"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "inside_size",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Pocket length 58",
+    "measure": {
+     "quantity": "size",
+     "what": "length",
+     "feature_ids": [
+      "F006"
+     ],
+     "from_ref": null,
+     "from_face": null,
+     "direction": null,
+     "scope": "individual",
+     "n": null,
+     "datums": []
+    }
+   },
+   {
+    "id": "C014",
+    "feature_id": "F006",
+    "description": "F006 pocket depth",
+    "nominal": 6.0,
+    "plus": 0.1,
+    "minus": 0.1,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.2
+     }
+    },
+    "feature_ids": [
+     "F006"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "depth",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Pocket depth 6",
+    "measure": {
+     "quantity": "size",
+     "what": "depth",
+     "feature_ids": [
+      "F006"
+     ],
+     "from_ref": null,
+     "from_face": null,
+     "direction": "axial",
+     "scope": "individual",
+     "n": null,
+     "datums": []
+    }
+   },
+   {
+    "id": "C015",
+    "feature_id": "F006",
+    "description": "F006 pocket position X 107.00 from datum C",
+    "nominal": 107.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F006"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Pocket position 107 from datum C",
+    "measure": {
+     "quantity": "location",
+     "what": "offset",
+     "feature_ids": [
+      "F006"
+     ],
+     "from_ref": "C",
+     "from_face": null,
+     "direction": "x",
+     "scope": "individual",
+     "n": null,
+     "datums": []
+    }
+   },
+   {
+    "id": "C016",
+    "feature_id": "F006",
+    "description": "F006 pocket position Y 32.00 from datum B",
+    "nominal": 32.0,
+    "plus": 0.25,
+    "minus": 0.25,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 0.5
+     }
+    },
+    "feature_ids": [
+     "F006"
+    ],
+    "source": "general",
+    "count": null,
+    "kind": "position",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "Pocket position 32 from datum B",
+    "measure": {
+     "quantity": "location",
+     "what": "offset",
+     "feature_ids": [
+      "F006"
+     ],
+     "from_ref": "B",
+     "from_face": null,
+     "direction": "y",
+     "scope": "individual",
+     "n": null,
+     "datums": []
+    }
+   },
+   {
+    "id": "C017",
+    "feature_id": "F007",
+    "description": "4X fillets / radii untoleranced, per general note (5)",
+    "nominal": 5.0,
+    "plus": 0.5,
+    "minus": 0.5,
+    "unit": "mm",
+    "gauge": "radius gauge",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {
+      "band": 1.0
+     }
+    },
+    "feature_ids": [
+     "F007",
+     "F008",
+     "F009",
+     "F010"
+    ],
+    "source": "general",
+    "count": 4,
+    "kind": "radius",
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": "4X fillets / radii untoleranced, per general note (5)",
+    "measure": {
+     "quantity": "size",
+     "what": "radius",
+     "feature_ids": [
+      "F007",
+      "F008",
+      "F009",
+      "F010"
+     ],
+     "from_ref": null,
+     "from_face": null,
+     "direction": null,
+     "scope": "pattern",
+     "n": 4,
+     "datums": []
+    }
+   }
+  ],
+  "datums": [
+   {
+    "letter": "A",
+    "kind": "plane",
+    "feature_id": "F013",
+    "origin": {
+     "x": 0.540551,
+     "y": 0.0,
+     "z": 0.0
+    },
+    "direction": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": -1.0
+    },
+    "source": "draft",
+    "note": "largest face",
+    "clocking": false
+   },
+   {
+    "letter": "B",
+    "kind": "plane",
+    "feature_id": "F011",
+    "origin": {
+     "x": -75.0,
+     "y": -32.0,
+     "z": 0.0
+    },
+    "direction": {
+     "x": 0.0,
+     "y": -1.0,
+     "z": 0.0
+    },
+    "source": "draft",
+    "note": "body face -Y",
+    "clocking": false
+   },
+   {
+    "letter": "C",
+    "kind": "plane",
+    "feature_id": "F011",
+    "origin": {
+     "x": -75.0,
+     "y": -32.0,
+     "z": 0.0
+    },
+    "direction": {
+     "x": -1.0,
+     "y": 0.0,
+     "z": 0.0
+    },
+    "source": "draft",
+    "note": "body face -X",
+    "clocking": false
+   }
+  ],
+  "confirmations": [
+   "General tolerance block applies to 17 line(s): confirm the shop's general tolerances (title block / ISO 2768-m) hold for every dimension without its own tolerance",
+   "8 location(s) are drafted as plus/minus dimensions from the part faces: the print gives no complete datum frame (the draft's suggested datums: A largest face, B body face -Y, C body face -X); confirm them, or name the datums on the print to locate by true position"
+  ],
+  "notes": [
+   "No PMI in the model: sizes come from the model and the print requirements"
+  ]
+ },
+ "drawing": {
+  "part_number": "UAV-102",
+  "revision": "A",
+  "sheet": "A3",
+  "views": [
+   "front",
+   "top",
+   "right",
+   "iso"
+  ],
+  "dimensions": [
+   {
+    "characteristic_id": "C003",
+    "view": "front",
+    "text": "10",
+    "balloon": 1
+   },
+   {
+    "characteristic_id": "C004",
+    "view": "top",
+    "text": "4X \u00d85 THRU",
+    "balloon": 12
+   },
+   {
+    "characteristic_id": "C009",
+    "view": "top",
+    "text": "\u00d816 THRU",
+    "balloon": 13
+   },
+   {
+    "characteristic_id": "C012",
+    "view": "top",
+    "text": "58 X 32 POCKET \u21a76",
+    "balloon": 15
+   },
+   {
+    "characteristic_id": "C013",
+    "view": "top",
+    "text": "58 X 32 POCKET \u21a76",
+    "balloon": 14
+   },
+   {
+    "characteristic_id": "C014",
+    "view": "top",
+    "text": "58 X 32 POCKET \u21a76",
+    "balloon": 16
+   },
+   {
+    "characteristic_id": "C007",
+    "view": "top",
+    "text": "13",
+    "balloon": 4
+   },
+   {
+    "characteristic_id": "C010",
+    "view": "top",
+    "text": "50",
+    "balloon": 5
+   },
+   {
+    "characteristic_id": "C015",
+    "view": "top",
+    "text": "107",
+    "balloon": 8
+   },
+   {
+    "characteristic_id": null,
+    "view": "top",
+    "text": "(137)",
+    "balloon": null
+   },
+   {
+    "characteristic_id": null,
+    "view": "top",
+    "text": "0",
+    "balloon": null
+   },
+   {
+    "characteristic_id": "C008",
+    "view": "top",
+    "text": "12",
+    "balloon": 9
+   },
+   {
+    "characteristic_id": "C011",
+    "view": "top",
+    "text": "32",
+    "balloon": 6
+   },
+   {
+    "characteristic_id": "C016",
+    "view": "top",
+    "text": "32",
+    "balloon": 7
+   },
+   {
+    "characteristic_id": null,
+    "view": "top",
+    "text": "(52)",
+    "balloon": null
+   },
+   {
+    "characteristic_id": null,
+    "view": "top",
+    "text": "0",
+    "balloon": null
+   },
+   {
+    "characteristic_id": "C017",
+    "view": "notes",
+    "text": "4X FILLET R5",
+    "balloon": 17
+   },
+   {
+    "characteristic_id": "C001",
+    "view": "top",
+    "text": "150",
+    "balloon": 3
+   },
+   {
+    "characteristic_id": "C002",
+    "view": "top",
+    "text": "64",
+    "balloon": 2
+   },
+   {
+    "characteristic_id": "C005",
+    "view": "top",
+    "text": "124",
+    "balloon": 10
+   },
+   {
+    "characteristic_id": "C006",
+    "view": "top",
+    "text": "40",
+    "balloon": 11
+   },
+   {
+    "characteristic_id": null,
+    "view": "top",
+    "text": "\u2502 B \u2502",
+    "balloon": null
+   },
+   {
+    "characteristic_id": null,
+    "view": "front",
+    "text": "\u2502 C \u2502",
+    "balloon": null
+   }
+  ],
+  "svg_path": "out/uav_wing_rib/drawing.svg",
+  "pdf_path": "out/uav_wing_rib/drawing.pdf",
+  "dxf_path": "out/uav_wing_rib/drawing.dxf",
+  "checks": {
+   "all_characteristics_dimensioned": true,
+   "no_overlaps": true,
+   "fits_sheet": true,
+   "views_present": true,
+   "outputs_valid": true,
+   "geometry_matches_features": false
+  },
+  "confidence": {
+   "score": 0.73,
+   "ready": false,
+   "reasons": [
+    "F001: \u00d85 is the M6 tap drill size; the part data does not say whether it is tapped. Engineer to confirm (name the thread in the part's tolerances, e.g. 'M10x1.5-6H holes')."
+   ],
+   "estimates": {
+    "scale": 1.0,
+    "iso_scale": 0.5,
+    "choose:v1": 1.0,
+    "choose:A3:10:prefit": -2.0,
+    "choose:A4:10:prefit": -2.0,
+    "choose:A2:10:prefit": -2.0,
+    "choose:A3:5:prefit": -2.0,
+    "choose:A4:5:prefit": -2.0,
+    "choose:A2:5:prefit": -2.0,
+    "choose:A3:2:prefit": -2.0,
+    "choose:A4:2:prefit": -2.0,
+    "choose:A2:2:iso0.5": 1.0,
+    "choose:A2:2:iso1": 1.0,
+    "choose:A3:1:iso0.5": 1.0,
+    "choose:A3:1:iso1": 1.0,
+    "choose:score": 1.0,
+    "choose:relint": 1.0
+   }
+  },
+  "required": true,
+  "waivers": []
+ },
+ "status": "drafted",
+ "approved_by": null,
+ "approved_at": null,
+ "approval_sha256": null,
+ "edits": [],
+ "drawing_checker": {
+  "ok": true,
+  "critical": 0,
+  "major": 0,
+  "minor": 1
+ }
+}

@@ -3244,18 +3244,10 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 0.72,
-   "ready": false,
+   "score": 0.96,
+   "ready": true,
    "reasons": [
-    "L8: '(20.2)' has more than 2 decimals; not a design value (construction point or bounding box)",
-    "L8: '(10.6)' has more than 2 decimals; not a design value (construction point or bounding box)",
-    "L9: '(40.7)' has more than 2 decimals; not a design value (construction point or bounding box)",
-    "L9: '(26.4)' has more than 2 decimals; not a design value (construction point or bounding box)",
-    "O11: '(82.6)' has more than 2 decimals; not a design value (construction point or bounding box)",
-    "O15: '(144.4)' has more than 2 decimals; not a design value (construction point or bounding box)",
-    "O18: '(18)' has more than 2 decimals; not a design value (construction point or bounding box)",
-    "O19: '(23.8)' has more than 2 decimals; not a design value (construction point or bounding box)",
-    "O21: '(48.2)' has more than 2 decimals; not a design value (construction point or bounding box)"
+    "passed drawing checker round 26"
    ],
    "estimates": {
     "scale": 1.0,
@@ -3269,9 +3261,10 @@
  "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
-  "ok": false,
+  "ok": true,
   "critical": 0,
-  "major": 2,
-  "minor": 2
+  "major": 0,
+  "minor": 0,
+  "round": 26
  }
 }

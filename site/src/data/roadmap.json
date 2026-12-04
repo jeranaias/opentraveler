@@ -1,5 +1,5 @@
 {
-  "tracker": "https://github.com/jeranaias/opentraveler#roadmap",
+  "tracker": "https://github.com/jeranaias/opentraveler#status-and-roadmap",
   "issues": "https://github.com/jeranaias/opentraveler/issues",
   "contributing": "https://github.com/jeranaias/opentraveler/blob/main/CONTRIBUTING.md",
   "good_first": "https://github.com/jeranaias/opentraveler/labels/good%20first%20issue",
@@ -7,64 +7,65 @@
   "items": [
     {
       "state": "today",
-      "what": "STEP in; draft routing with setup and run times and an inspection plan; per-part To decide list, Decisions page with grouped bulk confirm and shop-level rules, Shop settings; named approval; release to Carbon with read-back, including setup sheets, tools, in-process check steps, traveler and AS9102; AS9102, traveler, QIF and quote exports",
-      "short": "Routing, inspection plan, decisions, shop settings, Carbon release with read-back, exports",
-      "when": "on main now"
+      "what": "Multi-project workspaces & global Project Switcher with per-project readiness dashboards, drawing/assembly gate rails, scoped search & sort, revision Compare, and Project TDP ZIP with SHA-256 manifest",
+      "short": "Multi-project switcher, readiness dashboards, revision compare & TDP ZIP",
+      "when": "now",
+      "link": "demo/"
     },
     {
       "state": "today",
-      "what": "All eight sample drawing sheets pass the drawing checker: gearbox OT-1002 and quad motor mount OT-1003 (round 30), heatsink OT-1006, welded clevis OT-1008 and chassis OT-1005 (round 29), robot bracket OT-1001 (round 26), spindle OT-1004 and pump hub OT-1007 (round 25). The spindle and pump hub were withdrawn in rounds 22 and 23 after the checker found errors it had missed, and pass again after the drawing generator rework. The heatsink (round 21) was withdrawn in round 28 after the checker found two inspection rows with different limits on one printed dimension, and passes again in round 29 with one pitch row",
-      "short": "All 8 drawing sheets pass the checker",
+      "what": "Assemblies with ASM-01..13 physical release gates (including ASM-13 topological threading & strict swept feasibility), exact TriBVH surface distance and swept collision checks, shared-path 3D StepPlayer, deterministic proposer, DFA reports, work instructions, kits, and serial floor travelers",
+      "short": "Assemblies: 3D StepPlayer, exact TriBVH collision, ASM-01..13 gates & travelers",
+      "when": "now",
+      "link": "docs/assembly-rigor/"
+    },
+    {
+      "state": "today",
+      "what": "STEP/DXF/STL/GLB/3MF in; deterministic routing across machined, sheet-metal, weldment, routed panel, 3D-printed, composite and buy/consumable families; ballooned ASME 2D drawings (8/8 hero sheets pass) plus native harnesses, nests, tooling, shells and GAs",
+      "short": "Deterministic routing, 8/8 checked hero drawings & native drawing engines",
       "when": "now",
       "link": "drawings/"
     },
     {
       "state": "today",
-      "what": "OT-1001 re-released into the self-hosted test Carbon on 29 Nov with a named approver, the full floor pack and its checker-passed drawing (PDF and DXF) attached; read-back diff empty",
-      "short": "OT-1001 released to the test Carbon with its checked drawing",
+      "what": "Named SHA-256 approval and Carbon ERP release with read-back verification (100/100 DB test backend, 31/31 OpenAPI-validated HTTP mock), plus AS9102 Forms 1-3, traveler PDF, QIF 3, and quote CSV exports",
+      "short": "Signed Carbon ERP release with read-back & shop-floor exports",
+      "when": "now",
+      "link": "docs/exports/"
+    },
+    {
+      "state": "today",
+      "what": "1,000-part testbench baseline published: 112 passed, 951 escaped errors across 6 named categories, 1,000/1,000 clean releases (997 killed mid-flight and resumed). Cutting the escapes is open contributor work",
+      "short": "Testbench baseline published (951 escapes by category, open work)",
       "when": "29 Nov 2026",
-      "issue": "issues/4"
+      "link": "results/"
     },
     {
       "state": "planned",
-      "what": "Drawing generator community work: templates per part family, far-side and auxiliary views, inch mode on the sheet, dimension-graph closure. Each issue names its entry files and acceptance",
+      "what": "Drawing generator community work: family templates, far-side and auxiliary views, inch sheets, dimension-graph closure",
       "short": "Drawing generator community work (issues #73-#90)",
       "when": "open to contributors",
       "issue": "issues?q=is%3Aissue+label%3Adrawings"
     },
     {
-      "state": "today",
-      "what": "Testbench rerun published: 1000 generated parts, 112 passed, 951 escaped errors in six named categories, first-pass yield 0%. Cutting the escapes is open work",
-      "short": "Testbench rerun published (951 escapes, by category)",
-      "when": "29 Nov 2026",
-      "issue": "issues/8"
-    },
-    {
       "state": "planned",
-      "what": "Full inch mode in drafts, the review UI and drawings (exports already display inches)",
-      "short": "Full inch mode",
-      "when": "December 2026",
+      "what": "Full inch mode in drafts, the review UI and drawings (exports and shop CSV import already support inches)",
+      "short": "Full inch mode in UI & drawings",
+      "when": "open work",
       "issue": "issues/9"
     },
     {
       "state": "planned",
-      "what": "Native Onshape drawings: phased plan, roughly 18-19 engineer-weeks; P0 (auth + read part) starts December 2026",
-      "short": "Native Onshape drawings (P0 starts Dec 2026)",
+      "what": "Native Onshape drawings: phased plan, roughly 18-19 engineer-weeks; P0 (auth + read part) after v0.1",
+      "short": "Native Onshape drawings",
       "when": "after v0.1",
-      "issue": "milestone/3"
-    },
-    {
-      "state": "planned",
-      "what": "Onshape connection card in Settings; user and role management beyond the approver list",
-      "short": "Onshape connection in Settings; user and role management",
-      "when": "after v0.1",
-      "issue": "issues/13"
+      "link": "docs/onshape-plan/"
     },
     {
       "state": "waiting",
-      "what": "Live HTTP release against a licensed Carbon instance",
+      "what": "Live HTTP release against a licensed Carbon instance with API_KEYS entitlement",
       "short": "Live HTTP release to a licensed Carbon",
-      "when": "when an instance with API keys is available",
+      "when": "when API keys are available",
       "issue": "issues/10"
     }
   ]

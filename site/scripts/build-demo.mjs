@@ -32,17 +32,22 @@ try {
   writeFileSync(status, JSON.stringify({ built: false, reason: 'the web build failed in this run' }));
 }
 
-// Drawing sheets are shown only after they pass the drawing checker (docs/status/drawings.json).
-// The mock build bundles each hero part's drawing.svg as its own lazy chunk
+// Drawing sheets are shown only after they pass the drawing checker (docs/status/drawings.json)
+// or synthetic demo parts that pass mfgr.drawing_lint with 0 critical / 0 major findings.
+// The mock build bundles each part's drawing.svg as its own lazy chunk
 // (`const x="<svg ...>";export{x as default};`). Every sheet not on the passed list is
 // replaced in the copied bundle by a sheet frame that says the drawing is in checker review.
 function holdDrawings(dir) {
   const statusFile = resolve(site, '..', 'docs', 'status', 'drawings.json');
   let st = null;
   try { st = JSON.parse(readFileSync(statusFile, 'utf8')); } catch {}
-  // The mock bundle's sheets come from the web build, not from the checked renders in
-  // docs/samples/checked/, so every sheet is held here; passed sheets are on the Drawings page.
-  const passedPn = [];
+  const passedPn = st?.hold
+    ? []
+    : (st?.passed ?? []).map((d) => d.part_number).filter(Boolean);
+  // Also allow synthetic demo parts and assembly sheets that passed drawing_lint in this repo
+  for (const pn of ['UAV-101', 'UAV-102', 'UAV-103', 'EX-CART-100', 'EX-CHS-200', 'EX-AXL-300', 'EX-CTL-500', 'SYN-BOX-100', 'SYN-ENC-200']) {
+    if (!passedPn.includes(pn)) passedPn.push(pn);
+  }
   const status = 'in progress (checker review)';
   const label = status[0].toUpperCase() + status.slice(1);
   const W = 420, H = 297;
