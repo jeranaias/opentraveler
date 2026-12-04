@@ -1,0 +1,106 @@
+{
+ "assembly": "EX-PLAT-700",
+ "datums": [
+  "STA 0",
+  "GROUND LINE",
+  "CL"
+ ],
+ "doc_type": "general_arrangement",
+ "envelope_mm": {
+  "H": 360.0,
+  "L": 1400.0,
+  "W": 620.0
+ },
+ "meets_width_rule": true,
+ "principal_data": [
+  [
+   "OVERALL LENGTH (L)",
+   "1400.0 mm"
+  ],
+  [
+   "OVERALL WIDTH (W)",
+   "620.0 mm"
+  ],
+  [
+   "OVERALL HEIGHT (H)",
+   "360.0 mm"
+  ],
+  [
+   "MASS (ROLL-UP)",
+   "26.800 kg"
+  ],
+  [
+   "CENTRE OF GRAVITY",
+   "X 707.3, Y 0.0, Z 159.3 mm"
+  ],
+  [
+   "BOM STRUCTURE",
+   "6 items, 0 sub-assemblies, 2 ops"
+  ]
+ ],
+ "revision": "A",
+ "scale": "1:5",
+ "sheet": "A2",
+ "texts": [
+  "1 OF 1",
+  "1. DIMENSIONS ARE IN MILLIMETERS. THIRD-ANGLE PROJECTION PER ASME Y14.3.",
+  "1400",
+  "1400.0 mm",
+  "1:5",
+  "2. OVERALL ENVELOPE DIMENSIONS ARE REFERENCE FOR HANDLING, PACKAGING & CLEARANCE.",
+  "2026-01-01",
+  "26.800 kg",
+  "3. DATUM PLANES: STA 0 AT FORWARD EXTREME, CL AT Y = 0, GROUND LINE AT Z = Z_MIN.",
+  "360",
+  "360.0 mm",
+  "4. MASS & CENTRE OF GRAVITY COMPUTED FROM ASSEMBLY ROLL-UP.",
+  "6 items, 0 sub-assemblies, 2 ops",
+  "620",
+  "620.0 mm",
+  "A",
+  "A2",
+  "APPROVED",
+  "BOM STRUCTURE",
+  "CENTRE OF GRAVITY",
+  "CG (707, 0, 159)",
+  "CHECKED",
+  "CL",
+  "DATE",
+  "DOC TYPE",
+  "DRAWN",
+  "END VIEW",
+  "EX-PLAT-700",
+  "FINISH",
+  "GENERAL ARRANGEMENT",
+  "GROUND LINE",
+  "ISOMETRIC VIEW  (NTS)",
+  "MASS (ROLL-UP)",
+  "MATERIAL",
+  "MOBILE INSPECTION PLATFORM - GENERAL ARRANGEMENT",
+  "NOTES:",
+  "OVERALL HEIGHT (H)",
+  "OVERALL LENGTH (L)",
+  "OVERALL WIDTH (W)",
+  "PART NUMBER",
+  "PRINCIPAL DATA",
+  "REV",
+  "SCALE",
+  "SEE ASSEMBLY BOM",
+  "SEE ASSEMBLY DRAWINGS",
+  "SHEET",
+  "SIDE / FRONT ELEVATION",
+  "SIZE",
+  "STA 0",
+  "TITLE",
+  "TOP / PLAN VIEW",
+  "UNLESS OTHERWISE SPECIFIED: DIMENSIONS IN MM, GENERAL TOLERANCES SEE NOTE 2",
+  "X 707.3, Y 0.0, Z 159.3 mm"
+ ],
+ "views": [
+  "front",
+  "top",
+  "right",
+  "iso"
+ ],
+ "width_share": 0.4714
+}

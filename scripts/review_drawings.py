@@ -172,14 +172,38 @@ def chain(part, step: str, out: Path, meta: dict | None = None):
 
 
 def render(pdf: str, out: Path, dpi: int) -> None:
-    import pypdfium2 as pdfium  # Apache-2.0 / BSD-3
+    try:
+        import pypdfium2 as pdfium  # Apache-2.0 / BSD-3
 
-    page = pdfium.PdfDocument(pdf)[0]
-    page.render(scale=dpi / 2 / 72).to_pil().save(str(out / "sheet.png"))
-    w, h = page.get_width() / 2, page.get_height() / 2
-    # crop is (left, bottom, right, top) points trimmed from each edge
-    for k, crop in enumerate(((0, h, w, 0), (w, h, 0, 0), (0, 0, w, h), (w, 0, 0, h)), 1):
-        page.render(scale=dpi / 72, crop=crop).to_pil().save(str(out / f"q{k}.png"))
+        page = pdfium.PdfDocument(pdf)[0]
+        page.render(scale=dpi / 2 / 72).to_pil().save(str(out / "sheet.png"))
+        w, h = page.get_width() / 2, page.get_height() / 2
+        # crop is (left, bottom, right, top) points trimmed from each edge
+        for k, crop in enumerate(((0, h, w, 0), (w, h, 0, 0), (0, 0, w, h), (w, 0, 0, h)), 1):
+            page.render(scale=dpi / 72, crop=crop).to_pil().save(str(out / f"q{k}.png"))
+        return
+    except ModuleNotFoundError:
+        try:
+            import fitz
+        except ModuleNotFoundError:
+            return
+
+        doc = fitz.open(pdf)
+        try:
+            page = doc[0]
+            page.get_pixmap(dpi=max(72, dpi // 2)).save(str(out / "sheet.png"))
+            r = page.rect
+            mx, my = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+            clips = (
+                fitz.Rect(r.x0, r.y0, mx, my),
+                fitz.Rect(mx, r.y0, r.x1, my),
+                fitz.Rect(r.x0, my, mx, r.y1),
+                fitz.Rect(mx, my, r.x1, r.y1),
+            )
+            for k, clip in enumerate(clips, 1):
+                page.get_pixmap(dpi=dpi, clip=clip).save(str(out / f"q{k}.png"))
+        finally:
+            doc.close()
 
 
 def main() -> int:

@@ -2,8 +2,10 @@
 
 This page covers how the drawing generator is being rebuilt, what stays and what goes,
 how a change is tested, and the open work items. A newcomer can pick up any of those items
-from here. Start with [ARCHITECTURE.md](ARCHITECTURE.md) for the whole pipeline and
-[drawing-checklist.md](drawing-checklist.md) for how a sheet is judged.
+from here. Start with [ARCHITECTURE.md](ARCHITECTURE.md) for the whole pipeline,
+[drawing-checklist.md](drawing-checklist.md) for how a sheet is judged, and
+[native-drawing-types.md](native-drawing-types.md) for wire harness drawings (ASME Y14.44),
+manufacturing nest layouts, multi-view general arrangements, and the view-scale / broken-view rules.
 
 > **State at handoff.**
 > Published sheets (passed the checker gate, listed in [`docs/status/drawings.json`](status/drawings.json)):

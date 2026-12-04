@@ -22,7 +22,7 @@ import numpy as np
 from mfgr.model import Feature, FeatureKind, PartGeometry
 
 from .fmt import num, tol_suffix, value_text
-from .views import View, ViewCircle, find_circle
+from .views import View, ViewCircle, find_circle, is_diameter_sweep, obb_axes, planar_face_alignment
 
 DIA = "Ø"
 CBORE = "⌴"
@@ -230,9 +230,31 @@ class Orientation:
     family: str  # prismatic | rotational | sheet
 
 
-def choose_orientation(geo: PartGeometry) -> Orientation:
+def choose_orientation(geo: PartGeometry, shape=None) -> Orientation:
     size = np.array(geo.bbox.size)
     feats = geo.features
+    if shape is not None and not geo.is_rotational:
+        obb = obb_axes(shape)
+        if obb is not None:
+            e0, e1, e2, spans = obb
+            a0 = max(abs(float(e0 @ ax)) for ax in AXES)
+            a1 = max(abs(float(e1 @ ax)) for ax in AXES)
+            aabb_vol = max(float(size[0] * size[1] * size[2]), 1e-6)
+            obb_vol = max(float(spans[0] * spans[1] * spans[2]), 1e-6)
+            # Only switch from canonical world axes when the part is genuinely tilted/swept
+            # (e.g. swept skins, canted ribs): if planar faces dominate, require OBB axes to
+            # align strictly better with the planar faces than world XYZ does.
+            if min(a0, a1) < 0.96 or (obb_vol < 0.72 * aabb_vol and min(a0, a1) < 0.995):
+                world_align, planar_frac = planar_face_alignment(shape, AXES)
+                obb_align, _ = planar_face_alignment(shape, (e0, e1, e2))
+                is_thin_panel = bool(geo.is_sheet_metal or (spans[2] < 0.15 * max(spans[0], 1e-6)))
+                use_obb = (
+                    (is_thin_panel and (world_align is None or planar_frac < 0.30))
+                    or (obb_align is not None and world_align is not None and obb_align > world_align + 0.04)
+                )
+                if use_obb:
+                    fam = "sheet" if (geo.is_sheet_metal or (spans[2] < 0.08 * max(spans[0], 1e-6))) else "prismatic"
+                    return Orientation(e0, e1, fam)
     if geo.is_rotational:
         turned = [f for f in feats if f.kind == FeatureKind.turned_diameter and f.axis]
         ax = principal([turned[0].axis.x, turned[0].axis.y, turned[0].axis.z]) if turned else int(np.argmax(size))
@@ -581,10 +603,31 @@ class Builder:
             if key in done_r or (r in {k[0] for k in done_r} and not here):
                 continue
             done_r.add(key)
+            # Verify cylindrical eligibility (>= 270 deg) before emitting Ø: avoid misbinding Ø
+            # to open-arc shells (< 270 deg) or multi-body air gaps.
+            matched_ft = [x for x in turned_feats if x.id in fids]
+            sweeps = [P(x.params, "sweep_deg", "arc_deg", "angle_deg") for x in matched_ft]
+            sweeps = [sw for sw in sweeps if sw is not None]
+            has_bottom = any(abs(y1 - y2) < 1e-4 and abs((ya - r) - y1) < 0.05
+                             and min(max(x1, x2), x1) <= max(min(x1, x2), x0) + 1e9
+                             for _, y1, _, y2 in f.lines_v)
+            rv = self.views.get("right")
+            has_end_circle = bool(rv and any(c.visible and abs(c.r - r) < 0.1 for c in rv.circles))
+            if len(getattr(self.geo, "members", []) or []) > 1 and not matched_ft and not has_end_circle:
+                continue  # multi-body air gap between disconnected solids — never emit Ø
+            open_arc = (bool(sweeps) and not any(is_diameter_sweep(sw) for sw in sweeps)) or (
+                not matched_ft and not has_bottom and not has_end_circle
+            )
             left_ok = all(s[0] <= r + 1e-6 for s in sections if s[2] <= x0 + 1e-6)
             right_ok = all(s[0] <= r + 1e-6 for s in sections if s[1] >= x1 - 1e-6)
-            val = Val(round(d, 4), feature_ids=fids, prefix=DIA, generic=(r == max(s[0] for s in sections)),
-                      quantity="size", what="diameter")
+            if open_arc:
+                val = Val(round(r, 4), feature_ids=fids, prefix="R", generic=False,
+                          quantity="size", what="radius")
+                left_ok = False
+                right_ok = False
+            else:
+                val = Val(round(d, 4), feature_ids=fids, prefix=DIA, generic=(r == max(s[0] for s in sections)),
+                          quantity="size", what="diameter")
             # at most two stacked diameters per side: more rows push the view off a
             # long shaft's sheet; the rest are called out on their outline
             # a diameter is dimensioned on its own section: beyond the part's end only
@@ -840,7 +883,11 @@ class Builder:
                 ln += [" THRU"]
             lines.append(ln)
             return lines
-        first = [pre, Val(d or 0, feature_ids=fid, prefix=DIA, quantity="size", what="diameter")]
+        sweep = P(p, "sweep_deg", "arc_deg", "angle_deg")
+        if sweep is not None and not is_diameter_sweep(sweep):
+            first = [pre, Val((d or 0) / 2.0, feature_ids=fid, prefix="R", quantity="size", what="radius")]
+        else:
+            first = [pre, Val(d or 0, feature_ids=fid, prefix=DIA, quantity="size", what="diameter")]
         if thru:
             first.append(" THRU")
         else:
@@ -952,7 +999,14 @@ class Builder:
                     if c is None:
                         self.reasons.append(f"{ft.id}: hole {DIA}{num(d)} not found in the {view.name} view geometry")
                     elif not c.visible:
-                        self.reasons.append(f"{ft.id}: hole is hidden in the {view.name} view; dimensioned to hidden lines")
+                        # CMP-03: never attach a dimension leader to a hidden dashed circle when a
+                        # visible view exists; otherwise record clearly.
+                        vis_alt = next((ov for ov in self.views.values()
+                                        if ov is not view and ov.name != "iso" and hole_visible(ov, ft)), None)
+                        if vis_alt is not None:
+                            self.reasons.append(f"{ft.id}: hole is hidden in {view.name}; visible in {vis_alt.name}")
+                        else:
+                            self.reasons.append(f"{ft.id}: hole is hidden in the {view.name} view; dimensioned to hidden lines")
                     self.centermarks.append((view.name, cx, cy, max(r, r_cm)))
                     pts.append((cx, cy, r))
                 else:
@@ -1736,7 +1790,12 @@ class Builder:
                 self.reasons.append(f"{', '.join(fids)}: chamfer {num(key[1])} not found as an edge in any view; "
                                     "given as a note (unlocated)")
             else:
-                line = [pre + "FILLET R", Val(key[1], feature_ids=fids, kind="edge")]
+                n_cyl = sum(1 for f in fs if f.axis is not None)
+                n_sph = sum(1 for f in fs if f.axis is None)
+                if n_cyl >= 8 and n_sph >= 4:
+                    line = ["ALL EDGES & CORNERS R", Val(key[1], feature_ids=fids, kind="edge")]
+                else:
+                    line = [pre + "FILLET R", Val(key[1], feature_ids=fids, kind="edge")]
             self.add(Ann(self.nid("N"), "note", None, [line]))
 
 

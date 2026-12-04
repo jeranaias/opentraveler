@@ -106,6 +106,10 @@ balloons. It does not trust the generator's own self-checks.
 | LAY-08 | The scale is from the standard series (1:1, 1:2, 1:5, 1:10, 1:20, 1:50, 1:100, 2:1, 5:1, 10:1, 20:1) and is the largest that gives a clear sheet. Every view at a scale other than the sheet scale states its own scale. | minor | [L] |
 | LAY-09 | Spacing: the first row of dimensions sits about 10 mm from the outline. Later rows sit 6 to 8 mm apart. Smaller dimensions sit inside larger ones, so that extension lines do not cross dimension lines. | minor | [V] |
 | LAY-10 | Everything is inside the frame and clear of the title block. | major | [L] |
+| LAY-13 | View-scale rule (when enforced via `Config.view_width_share_min=0.40` or `mfgr.drawing.scale`): the widest principal view spans at least 40% of sheet width; use a larger standard scale, a smaller ISO sheet, or a conventional broken view for long slender parts. | major | [L] |
+
+For native wire-harness (`HAR-01..06`), manufacturing nest layout (`NST-01..05`), and multi-view
+general arrangement checks, see [native-drawing-types.md](native-drawing-types.md).
 
 ## 5. Title block and notes (TBN)
 

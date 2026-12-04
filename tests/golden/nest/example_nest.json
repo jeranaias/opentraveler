@@ -1,0 +1,771 @@
+{
+ "checks": [
+  {
+   "findings": [],
+   "id": "NST-01",
+   "name": "Contours inside stock margin",
+   "ok": true,
+   "severity": "critical"
+  },
+  {
+   "findings": [],
+   "id": "NST-02",
+   "name": "Part-to-part clearance >= kerf",
+   "ok": true,
+   "severity": "critical"
+  },
+  {
+   "findings": [],
+   "id": "NST-03",
+   "name": "Part number and revision mapping",
+   "ok": true,
+   "severity": "major"
+  },
+  {
+   "findings": [],
+   "id": "NST-04",
+   "name": "Label clearance from contours and labels",
+   "ok": true,
+   "severity": "major"
+  },
+  {
+   "findings": [],
+   "id": "NST-05",
+   "name": "Inside-before-outside cut order",
+   "ok": true,
+   "severity": "major"
+  }
+ ],
+ "cut_order": [
+  {
+   "kind": "drill",
+   "length_mm": 20.42,
+   "nest_id": "P01",
+   "order": 1,
+   "part_number": "EX-PLT-101",
+   "start_xy": [
+    35.0,
+    35.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 20.42,
+   "nest_id": "P01",
+   "order": 2,
+   "part_number": "EX-PLT-101",
+   "start_xy": [
+    35.0,
+    255.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 20.42,
+   "nest_id": "P02",
+   "order": 3,
+   "part_number": "EX-PLT-102",
+   "start_xy": [
+    35.0,
+    315.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 20.42,
+   "nest_id": "P02",
+   "order": 4,
+   "part_number": "EX-PLT-102",
+   "start_xy": [
+    35.0,
+    560.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 20.42,
+   "nest_id": "P02",
+   "order": 5,
+   "part_number": "EX-PLT-102",
+   "start_xy": [
+    335.0,
+    560.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 20.42,
+   "nest_id": "P05",
+   "order": 6,
+   "part_number": "EX-GUS-105",
+   "start_xy": [
+    405.0,
+    440.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 20.42,
+   "nest_id": "P05",
+   "order": 7,
+   "part_number": "EX-GUS-105",
+   "start_xy": [
+    405.0,
+    325.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 20.42,
+   "nest_id": "P02",
+   "order": 8,
+   "part_number": "EX-PLT-102",
+   "start_xy": [
+    335.0,
+    315.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 20.42,
+   "nest_id": "P01",
+   "order": 9,
+   "part_number": "EX-PLT-101",
+   "start_xy": [
+    335.0,
+    255.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 26.7,
+   "nest_id": "P03",
+   "order": 10,
+   "part_number": "EX-BRK-103",
+   "start_xy": [
+    412.0,
+    225.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 17.28,
+   "nest_id": "P04",
+   "order": 11,
+   "part_number": "EX-BRK-104",
+   "start_xy": [
+    488.0,
+    242.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 20.42,
+   "nest_id": "P05",
+   "order": 12,
+   "part_number": "EX-GUS-105",
+   "start_xy": [
+    520.0,
+    325.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 17.28,
+   "nest_id": "P06",
+   "order": 13,
+   "part_number": "EX-GUS-105",
+   "start_xy": [
+    590.0,
+    315.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 17.28,
+   "nest_id": "P04",
+   "order": 14,
+   "part_number": "EX-BRK-104",
+   "start_xy": [
+    602.0,
+    242.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 26.7,
+   "nest_id": "P07",
+   "order": 15,
+   "part_number": "EX-MNT-106",
+   "start_xy": [
+    665.0,
+    235.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 17.28,
+   "nest_id": "P06",
+   "order": 16,
+   "part_number": "EX-GUS-105",
+   "start_xy": [
+    750.0,
+    315.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 26.7,
+   "nest_id": "P07",
+   "order": 17,
+   "part_number": "EX-MNT-106",
+   "start_xy": [
+    835.0,
+    235.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 26.7,
+   "nest_id": "P07",
+   "order": 18,
+   "part_number": "EX-MNT-106",
+   "start_xy": [
+    835.0,
+    40.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 26.7,
+   "nest_id": "P07",
+   "order": 19,
+   "part_number": "EX-MNT-106",
+   "start_xy": [
+    665.0,
+    40.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 17.28,
+   "nest_id": "P04",
+   "order": 20,
+   "part_number": "EX-BRK-104",
+   "start_xy": [
+    602.0,
+    128.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 26.7,
+   "nest_id": "P03",
+   "order": 21,
+   "part_number": "EX-BRK-103",
+   "start_xy": [
+    555.0,
+    50.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 17.28,
+   "nest_id": "P04",
+   "order": 22,
+   "part_number": "EX-BRK-104",
+   "start_xy": [
+    488.0,
+    128.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 26.7,
+   "nest_id": "P03",
+   "order": 23,
+   "part_number": "EX-BRK-103",
+   "start_xy": [
+    400.0,
+    50.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 20.42,
+   "nest_id": "P01",
+   "order": 24,
+   "part_number": "EX-PLT-101",
+   "start_xy": [
+    335.0,
+    35.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 14.14,
+   "nest_id": "P08",
+   "order": 25,
+   "part_number": "EX-COV-107",
+   "start_xy": [
+    590.0,
+    465.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 14.14,
+   "nest_id": "P08",
+   "order": 26,
+   "part_number": "EX-COV-107",
+   "start_xy": [
+    590.0,
+    560.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 14.14,
+   "nest_id": "P08",
+   "order": 27,
+   "part_number": "EX-COV-107",
+   "start_xy": [
+    840.0,
+    560.0
+   ]
+  },
+  {
+   "kind": "drill",
+   "length_mm": 14.14,
+   "nest_id": "P08",
+   "order": 28,
+   "part_number": "EX-COV-107",
+   "start_xy": [
+    840.0,
+    465.0
+   ]
+  },
+  {
+   "kind": "scribe",
+   "length_mm": 25.0,
+   "nest_id": "P07",
+   "order": 29,
+   "part_number": "EX-MNT-106",
+   "start_xy": [
+    660.0,
+    137.5
+   ]
+  },
+  {
+   "kind": "scribe",
+   "length_mm": 230.0,
+   "nest_id": "P01",
+   "order": 30,
+   "part_number": "EX-PLT-101",
+   "start_xy": [
+    175.0,
+    30.0
+   ]
+  },
+  {
+   "kind": "cutout",
+   "length_mm": 500.0,
+   "nest_id": "P01",
+   "order": 31,
+   "part_number": "EX-PLT-101",
+   "start_xy": [
+    200.0,
+    65.0
+   ]
+  },
+  {
+   "kind": "cutout",
+   "length_mm": 500.0,
+   "nest_id": "P01",
+   "order": 32,
+   "part_number": "EX-PLT-101",
+   "start_xy": [
+    65.0,
+    65.0
+   ]
+  },
+  {
+   "kind": "cutout",
+   "length_mm": 810.0,
+   "nest_id": "P02",
+   "order": 33,
+   "part_number": "EX-PLT-102",
+   "start_xy": [
+    70.0,
+    350.0
+   ]
+  },
+  {
+   "kind": "cutout",
+   "length_mm": 320.0,
+   "nest_id": "P04",
+   "order": 34,
+   "part_number": "EX-BRK-104",
+   "start_xy": [
+    505.0,
+    145.0
+   ]
+  },
+  {
+   "kind": "cutout",
+   "length_mm": 450.0,
+   "nest_id": "P07",
+   "order": 35,
+   "part_number": "EX-MNT-106",
+   "start_xy": [
+    695.0,
+    80.0
+   ]
+  },
+  {
+   "kind": "cutout",
+   "length_mm": 340.0,
+   "nest_id": "P06",
+   "order": 36,
+   "part_number": "EX-GUS-105",
+   "start_xy": [
+    615.0,
+    330.0
+   ]
+  },
+  {
+   "kind": "profile",
+   "length_mm": 1200.0,
+   "nest_id": "P01",
+   "order": 37,
+   "part_number": "EX-PLT-101",
+   "start_xy": [
+    15.0,
+    15.0
+   ]
+  },
+  {
+   "kind": "profile",
+   "length_mm": 1250.0,
+   "nest_id": "P02",
+   "order": 38,
+   "part_number": "EX-PLT-102",
+   "start_xy": [
+    15.0,
+    295.0
+   ]
+  },
+  {
+   "kind": "profile",
+   "length_mm": 609.2,
+   "nest_id": "P05",
+   "order": 39,
+   "part_number": "EX-GUS-105",
+   "start_xy": [
+    375.0,
+    295.0
+   ]
+  },
+  {
+   "kind": "profile",
+   "length_mm": 660.0,
+   "nest_id": "P06",
+   "order": 40,
+   "part_number": "EX-GUS-105",
+   "start_xy": [
+    570.0,
+    295.0
+   ]
+  },
+  {
+   "kind": "profile",
+   "length_mm": 850.0,
+   "nest_id": "P08",
+   "order": 41,
+   "part_number": "EX-COV-107",
+   "start_xy": [
+    570.0,
+    445.0
+   ]
+  },
+  {
+   "kind": "profile",
+   "length_mm": 600.0,
+   "nest_id": "P04",
+   "order": 42,
+   "part_number": "EX-BRK-104",
+   "start_xy": [
+    470.0,
+    110.0
+   ]
+  },
+  {
+   "kind": "profile",
+   "length_mm": 900.0,
+   "nest_id": "P03",
+   "order": 43,
+   "part_number": "EX-BRK-103",
+   "start_xy": [
+    375.0,
+    15.0
+   ]
+  },
+  {
+   "kind": "profile",
+   "length_mm": 930.0,
+   "nest_id": "P07",
+   "order": 44,
+   "part_number": "EX-MNT-106",
+   "start_xy": [
+    640.0,
+    15.0
+   ]
+  }
+ ],
+ "description": "Chassis plate CNC router nest - Sheet 1",
+ "doc_type": "nest_layout",
+ "dxf_path": "",
+ "material": "6061-T6",
+ "meets_width_rule": true,
+ "metrics": {
+  "gross_utilisation_pct": 38.7,
+  "min_part_gap_mm": 20.0,
+  "net_part_area_mm2": 278887.5,
+  "part_count": 8,
+  "remnant_length_mm": 330.0,
+  "remnant_width_mm": 600.0,
+  "stock_area_mm2": 720000.0,
+  "total_cut_length_mm": 10491.0,
+  "used_area_mm2": 522000.0,
+  "used_length_mm": 870.0,
+  "used_utilisation_pct": 53.4
+ },
+ "nest_id": "EX-NEST-101",
+ "parts_index": [
+  {
+   "area_cm2": 596.0,
+   "cut_order": 1,
+   "description": "Deck base plate",
+   "drills": 4,
+   "holes": 2,
+   "nest_id": "P01",
+   "part_number": "EX-PLT-101",
+   "revision": "A",
+   "size_mm": "340 x 260"
+  },
+  {
+   "area_cm2": 566.5,
+   "cut_order": 2,
+   "description": "Bulkhead frame",
+   "drills": 4,
+   "holes": 1,
+   "nest_id": "P02",
+   "part_number": "EX-PLT-102",
+   "revision": "A",
+   "size_mm": "340 x 285"
+  },
+  {
+   "area_cm2": 186.1,
+   "cut_order": 3,
+   "description": "Chassis gusset A",
+   "drills": 3,
+   "holes": 0,
+   "nest_id": "P05",
+   "part_number": "EX-GUS-105",
+   "revision": "A",
+   "size_mm": "175 x 175"
+  },
+  {
+   "area_cm2": 194.0,
+   "cut_order": 4,
+   "description": "Chassis gusset B",
+   "drills": 2,
+   "holes": 1,
+   "nest_id": "P06",
+   "part_number": "EX-GUS-105",
+   "revision": "A",
+   "size_mm": "200 x 130"
+  },
+  {
+   "area_cm2": 391.5,
+   "cut_order": 5,
+   "description": "Access cover",
+   "drills": 4,
+   "holes": 0,
+   "nest_id": "P08",
+   "part_number": "EX-COV-107",
+   "revision": "A",
+   "size_mm": "290 x 135"
+  },
+  {
+   "area_cm2": 161.0,
+   "cut_order": 6,
+   "description": "Corner bracket RH",
+   "drills": 4,
+   "holes": 1,
+   "nest_id": "P04",
+   "part_number": "EX-BRK-104",
+   "revision": "B",
+   "size_mm": "150 x 150"
+  },
+  {
+   "area_cm2": 281.2,
+   "cut_order": 7,
+   "description": "Corner bracket LH",
+   "drills": 3,
+   "holes": 0,
+   "nest_id": "P03",
+   "part_number": "EX-BRK-103",
+   "revision": "B",
+   "size_mm": "210 x 240"
+  },
+  {
+   "area_cm2": 412.5,
+   "cut_order": 8,
+   "description": "Motor mount plate",
+   "drills": 4,
+   "holes": 1,
+   "nest_id": "P07",
+   "part_number": "EX-MNT-106",
+   "revision": "A",
+   "size_mm": "220 x 245"
+  }
+ ],
+ "pdf_path": "",
+ "process": "cnc_router",
+ "revision": "A",
+ "scale": "1:5",
+ "sheet_size": "A3",
+ "stock_mm": [
+  1200.0,
+  600.0,
+  6.0
+ ],
+ "svg_path": "",
+ "texts": [
+  "   CORNER.",
+  "   HOLES ±0.2 mm, ANGLES ±0.5°; KERF Ø6 mm.",
+  "1",
+  "1 OF 1",
+  "1. DIMENSIONS ARE IN MILLIMETRES. INTERPRET PER ASME Y14.5-2018. STOCK ORIGIN (X0, Y0) AT BOTTOM-LEFT",
+  "150 x 150",
+  "161",
+  "175 x 175",
+  "186.1",
+  "194",
+  "1:5",
+  "2",
+  "2. UNLESS OTHERWISE SPECIFIED, GENERAL CNC ROUTER TOLERANCES: PROFILE LINEAR ±0.5 mm, DRILLED",
+  "20.0 mm / 10.49 m",
+  "200 x 130",
+  "2026-01-01",
+  "210 x 240",
+  "220 x 245",
+  "281.2",
+  "290 x 135",
+  "3",
+  "3. VACUUM HOLD-DOWN PLUS 4 MM HOLDING TABS ON PARTS UNDER 200 CM2.",
+  "330 x 600 mm",
+  "340 x 260",
+  "340 x 285",
+  "38.7% (of 1200x600)",
+  "391.5",
+  "4",
+  "4. DEBURR ALL CUT EDGES AND TAG EACH PART WITH NEST CODE BEFORE REMOVAL.",
+  "412.5",
+  "5",
+  "53.4% (used 870 mm)",
+  "566.5",
+  "596",
+  "6",
+  "600",
+  "6061-T6 6 MM",
+  "6061-T6, 6 mm",
+  "7",
+  "8",
+  "8 pcs (44 cut steps)",
+  "A",
+  "A3",
+  "ALL PASS (NST-01..05)",
+  "APPROVED",
+  "Access cover",
+  "B",
+  "Bulkhead frame",
+  "CHASSIS PLATE CNC ROUTER NEST - SHEET 1",
+  "CHECKED",
+  "CHECKS",
+  "CM2",
+  "CNC ROUTER | KERF 6 MM",
+  "CNC ROUTER, Ø6 mm",
+  "CODE",
+  "CUT — THROUGH-CUT PERIMETER / CUTOUT (FULL THK)",
+  "Chassis gusset A",
+  "Chassis gusset B",
+  "Corner bracket LH",
+  "Corner bracket RH",
+  "DATE",
+  "DESCRIPTION",
+  "DOC TYPE",
+  "DRAWN",
+  "DRILL — Ø4.5, Ø5.5, Ø6.5, Ø8.5 mm BORES (DRILL/REAM BEFORE PROFILE)",
+  "Deck base plate",
+  "EX-BRK-103",
+  "EX-BRK-104",
+  "EX-COV-107",
+  "EX-GUS-105",
+  "EX-MNT-106",
+  "EX-NEST-101",
+  "EX-PLT-101",
+  "EX-PLT-102",
+  "FINISH",
+  "GROSS UTILISATION",
+  "MANUFACTURING NEST LAYOUT  |  STOCK 1200 x 600 x 6 MM  |  SCALE 1:5",
+  "MARGIN / USED — STOCK KEEP-IN BORDER & USED-LENGTH LINE",
+  "MATERIAL",
+  "MATERIAL / THK",
+  "METRIC",
+  "MIN GAP / CUT LEN",
+  "Motor mount plate",
+  "NEST LAYOUT",
+  "NEST UTILISATION & CUT DATA",
+  "NESTED PARTS INDEX & CUT ORDER",
+  "NOTES:",
+  "OFFCUT / REMNANT",
+  "ORD",
+  "P01",
+  "P01 [#1]",
+  "P02",
+  "P02 [#2]",
+  "P03",
+  "P03 [#7]",
+  "P04",
+  "P04 [#6]",
+  "P05",
+  "P05 [#3]",
+  "P06",
+  "P06 [#4]",
+  "P07",
+  "P07 [#8]",
+  "P08",
+  "P08 [#5]",
+  "PART NUMBER",
+  "PARTS NESTED",
+  "PROCESS / KERF",
+  "REMNANT / OFFCUT",
+  "REV",
+  "SCALE",
+  "SCRIBE — INK/LASER MARK ONLY (0 CUT PLIES, DO NOT CUT THRU)",
+  "SHEET",
+  "SIZE",
+  "SIZE (mm)",
+  "STOCK LENGTH 1200",
+  "TITLE",
+  "TOOLPATH / LAYER LEGEND",
+  "UNLESS OTHERWISE SPECIFIED: DIMENSIONS IN MM, GENERAL TOLERANCES SEE NOTE 2",
+  "USED 870",
+  "USED UTILISATION",
+  "VALUE",
+  "X0,Y0"
+ ],
+ "width_share": 0.5714
+}

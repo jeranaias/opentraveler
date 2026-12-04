@@ -1,0 +1,91 @@
+"""Wire harness data model, automated checks (HAR-01..HAR-06), and ASME Y14.44 drawing sheets.
+
+Produces a multi-sheet harness drawing set:
+  Sheet 1: Logical wiring diagram with connector symbols, pin numbers, splice/shield symbols,
+           and connector pin-out tables.
+  Sheet 2: True-scale formboard assembly view with branch lengths, clamp points, BOM balloons,
+           and ASME Y14.44 general notes.
+  Sheet 3: Wire list (from/to/gauge/colour/spec/length) and harness BOM.
+"""
+
+from .checks import check_harness
+from .drawing import HarnessDrawingOut, harness_sheets, write_harness_drawings
+from .model import (
+    AWG_TO_CMA,
+    CONTACT_AWG_SPECS,
+    BomItem,
+    Bundle,
+    BundleBranch,
+    ClampPoint,
+    Connector,
+    Domain,
+    ExclusionZone,
+    HarnessAccessory,
+    HarnessCheck,
+    HarnessSpec,
+    Pin,
+    Splice,
+    Wire,
+    bom_find_for_ref,
+    estimate_mass_kg,
+    harness_bom,
+    load_harness,
+    lookup_contact_awg_spec,
+    save_harness,
+    total_wire_length_m,
+)
+from .multisheet import (
+    bom_table_rows,
+    connector_pin_usage,
+    draw_cutting_plane,
+    draw_detail_callout,
+    draw_text_with_halo,
+    draw_wrapped_table,
+    format_length_with_tol,
+    full_connector_pinout_rows,
+    individual_wire_list_rows,
+    normalize_color_code,
+    paginate_rows,
+    rect_box,
+)
+
+__all__ = [
+    "AWG_TO_CMA",
+    "CONTACT_AWG_SPECS",
+    "BomItem",
+    "Bundle",
+    "BundleBranch",
+    "ClampPoint",
+    "Connector",
+    "Domain",
+    "ExclusionZone",
+    "HarnessAccessory",
+    "HarnessCheck",
+    "HarnessDrawingOut",
+    "HarnessSpec",
+    "Pin",
+    "Splice",
+    "Wire",
+    "bom_find_for_ref",
+    "bom_table_rows",
+    "check_harness",
+    "connector_pin_usage",
+    "draw_cutting_plane",
+    "draw_detail_callout",
+    "draw_text_with_halo",
+    "draw_wrapped_table",
+    "estimate_mass_kg",
+    "format_length_with_tol",
+    "full_connector_pinout_rows",
+    "harness_bom",
+    "harness_sheets",
+    "individual_wire_list_rows",
+    "load_harness",
+    "lookup_contact_awg_spec",
+    "normalize_color_code",
+    "paginate_rows",
+    "rect_box",
+    "save_harness",
+    "total_wire_length_m",
+    "write_harness_drawings",
+]

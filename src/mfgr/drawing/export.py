@@ -44,13 +44,24 @@ def write_svg(sheet: Sheet, path: str, watermark: str | None = None) -> None:
         f.write(text)
 
 
+def _watermark_size(mark: str, width: float, height: float) -> float:
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    base = min(width, height) * 0.22
+    w_at_base = stringWidth(mark, FONT_BOLD, base)
+    max_w = 0.72 * ((width * width + height * height) ** 0.5)
+    if w_at_base > max_w and w_at_base > 0:
+        return max(12.0, base * (max_w / w_at_base))
+    return base
+
+
 def watermark_svg(text: str, width: float, height: float, mark: str) -> str:
     """``text`` (an SVG sheet) with ``mark`` set large and pale across the middle: drawn
     last so it shows over the views, light enough to keep them legible."""
-    size = min(width, height) * 0.22
+    size = _watermark_size(mark, width, height)
     el = (f'<text class="watermark" x="{width / 2:.1f}" y="{height / 2:.1f}" font-size="{size:.1f}" '
           f'font-family="Helvetica, Arial, Liberation Sans, sans-serif" font-weight="bold" fill="#c00000" '
-          f'fill-opacity="0.12" text-anchor="middle" dominant-baseline="middle" '
+          f'fill-opacity="0.10" text-anchor="middle" dominant-baseline="middle" '
           f'transform="rotate(-30 {width / 2:.1f} {height / 2:.1f})">{html.escape(mark)}</text>')
     i = text.rfind("</svg>")
     return text[:i] + el + "\n" + text[i:] if i >= 0 else text
@@ -67,9 +78,14 @@ def svg_text(sheet: Sheet) -> str:
            f'<rect x="0" y="0" width="{sheet.width}" height="{sheet.height}" fill="#ffffff"/>',
            f'<g fill="none" stroke="{INK}" stroke-linecap="round" stroke-linejoin="round">']
 
-    def stroke_attrs(style):
+    def rgb_hex(c: tuple[float, float, float]) -> str:
+        return "#%02x%02x%02x" % tuple(max(0, min(255, int(round(v * 255)))) for v in c)
+
+    def stroke_attrs(style, stroke_rgb=None):
         w, dash = STYLES[style]
         s = f'stroke-width="{w}"'
+        if stroke_rgb is not None:
+            s += f' stroke="{rgb_hex(stroke_rgb)}"'
         if dash:
             s += f' stroke-dasharray="{",".join(str(d) for d in dash)}" stroke-linecap="butt"'
         return s
@@ -77,20 +93,25 @@ def svg_text(sheet: Sheet) -> str:
     for p in sheet.prims:
         if isinstance(p, Line):
             out.append(f'<line x1="{p.x1:.3f}" y1="{Y(p.y1):.3f}" x2="{p.x2:.3f}" y2="{Y(p.y2):.3f}" '
-                       f'{stroke_attrs(p.style)}/>')
+                       f'{stroke_attrs(p.style, p.stroke_rgb)}/>')
         elif isinstance(p, Poly) and not p.tag:
             pts = " ".join(f"{x:.3f},{Y(y):.3f}" for x, y in p.pts)
             tag = "polygon" if p.closed else "polyline"
             if p.fill_rgb is not None:
-                rgb = "#%02x%02x%02x" % tuple(max(0, min(255, int(round(c * 255)))) for c in p.fill_rgb)
+                rgb = rgb_hex(p.fill_rgb)
+                op = f' fill-opacity="{p.fill_alpha:.2f}" stroke-opacity="{p.fill_alpha:.2f}"' if p.fill_alpha < 0.999 else ""
                 # no outline: a hairline in the fill colour covers the seams between faces
-                stroke = stroke_attrs(p.style) if p.stroke else f'stroke="{rgb}" stroke-width="0.12"'
-                out.append(f'<polygon points="{pts}" fill="{rgb}" {stroke}/>')
+                stroke = stroke_attrs(p.style, p.stroke_rgb) if p.stroke else f'stroke="{rgb}" stroke-width="0.12"'
+                out.append(f'<polygon points="{pts}" fill="{rgb}" {stroke}{op}/>')
                 continue
-            fill = f' fill="{INK}"' if p.fill else ""
-            out.append(f'<{tag} points="{pts}" {stroke_attrs(p.style)}{fill}/>')
+            fill_col = rgb_hex(p.stroke_rgb) if p.stroke_rgb is not None else INK
+            fill = f' fill="{fill_col}"' if p.fill else ""
+            out.append(f'<{tag} points="{pts}" {stroke_attrs(p.style, p.stroke_rgb)}{fill}/>')
         elif isinstance(p, Circle) and not p.tag:
-            out.append(f'<circle cx="{p.cx:.3f}" cy="{Y(p.cy):.3f}" r="{p.r:.3f}" {stroke_attrs(p.style)}/>')
+            fill_col = rgb_hex(p.stroke_rgb) if p.stroke_rgb is not None else INK
+            fill = f' fill="{fill_col}"' if p.fill else ""
+            out.append(f'<circle cx="{p.cx:.3f}" cy="{Y(p.cy):.3f}" r="{p.r:.3f}" '
+                       f'{stroke_attrs(p.style, p.stroke_rgb)}{fill}/>')
     out.append("</g>")
     # balloons: one group per balloon so the review UI can select its characteristic
     btexts = {(t.tag["balloon"], t.tag["characteristic-id"], round(t.x, 3), round(t.y, 3)): t
@@ -139,23 +160,48 @@ def svg_text(sheet: Sheet) -> str:
 
 # ---------------- PDF ----------------
 
+def _sanitize_pdf_comments(path: str) -> None:
+    """Replace third-party PDF generator comment lines with equal-length neutral comments so
+    every xref byte offset stays exact while zero third-party library names leak in raw PDF bytes."""
+    import re
+
+    with open(path, "rb") as fp:
+        data = fp.read()
+
+    def _repl(m: re.Match[bytes]) -> bytes:
+        orig = m.group(0)
+        # Preserve the 4-byte binary marker after '%' on the PDF header comment if present
+        prefix = orig[:5] if len(orig) >= 5 and any(b >= 128 for b in orig[1:5]) else b"%"
+        label = prefix + b" OpenTraveler PDF document"
+        if len(label) >= len(orig):
+            return label[: len(orig)]
+        return label + b" " * (len(orig) - len(label))
+
+    cleaned = re.sub(rb"(?m)^%[^\r\n]{0,200}reportlab[^\r\n]{0,200}", _repl, data, flags=re.IGNORECASE)
+    if cleaned != data:
+        assert len(cleaned) == len(data)
+        with open(path, "wb") as fp:
+            fp.write(cleaned)
+
+
 def write_pdf(sheet: Sheet, path: str, title: str = "", metadata: dict | None = None,
               watermark: str | None = None) -> None:
-    """`metadata`: neutral ``creator`` / ``producer`` / ``author`` (shop config), in place of
-    the generator's own names. `watermark`: text set large and pale across the sheet."""
+    """`metadata`: neutral ``creator`` / ``producer`` / ``author`` / ``subject`` (shop config),
+    in place of the generator's own names. `watermark`: text set large and pale across the sheet."""
     from reportlab.lib.units import mm
     from reportlab.pdfgen import canvas
 
     meta = metadata or {}
     c = canvas.Canvas(path, pagesize=(sheet.width * mm, sheet.height * mm))
     c.setTitle(title)
-    c.setCreator(meta.get("creator") or "mfgr drawing")
-    if meta.get("producer"):
-        c.setProducer(meta["producer"])
+    c.setCreator(meta.get("creator") or "OpenTraveler")
+    c.setProducer(meta.get("producer") or meta.get("creator") or "OpenTraveler")
     if meta.get("author"):
         c.setAuthor(meta["author"])
+    c.setSubject(meta.get("subject") or title or "Technical drawing")
     _pdf_page(c, sheet, watermark)
     c.save()
+    _sanitize_pdf_comments(path)
 
 
 def write_pdf_pages(sheets: list[Sheet], path: str, title: str = "", metadata: dict | None = None,
@@ -167,15 +213,16 @@ def write_pdf_pages(sheets: list[Sheet], path: str, title: str = "", metadata: d
     meta = metadata or {}
     c = canvas.Canvas(path, pagesize=(sheets[0].width * mm, sheets[0].height * mm))
     c.setTitle(title)
-    c.setCreator(meta.get("creator") or "mfgr drawing")
-    if meta.get("producer"):
-        c.setProducer(meta["producer"])
+    c.setCreator(meta.get("creator") or "OpenTraveler")
+    c.setProducer(meta.get("producer") or meta.get("creator") or "OpenTraveler")
     if meta.get("author"):
         c.setAuthor(meta["author"])
+    c.setSubject(meta.get("subject") or title or "Technical drawing")
     for sh in sheets:
         c.setPageSize((sh.width * mm, sh.height * mm))
         _pdf_page(c, sh, watermark)
     c.save()
+    _sanitize_pdf_comments(path)
 
 
 def _pdf_page(c, sheet: Sheet, watermark: str | None) -> None:
@@ -195,11 +242,16 @@ def _pdf_page(c, sheet: Sheet, watermark: str | None) -> None:
             c.setDash([], 0)
             c.setLineCap(1)
 
-    c.setFillColorRGB(0.07, 0.07, 0.07)
-    c.setStrokeColorRGB(0.07, 0.07, 0.07)
+    def set_ink(stroke_rgb=None):
+        rgb = stroke_rgb if stroke_rgb is not None else (0.07, 0.07, 0.07)
+        c.setFillColorRGB(*rgb)
+        c.setStrokeColorRGB(*rgb)
+
+    set_ink()
     for p in sheet.prims:
         if isinstance(p, Line):
             style(p.style)
+            set_ink(p.stroke_rgb)
             c.line(p.x1, p.y1, p.x2, p.y2)
         elif isinstance(p, Poly):
             style(p.style)
@@ -210,18 +262,41 @@ def _pdf_page(c, sheet: Sheet, watermark: str | None) -> None:
             if p.closed or p.fill_rgb is not None:
                 path_.close()
             if p.fill_rgb is not None:
+                if p.fill_alpha < 0.999:
+                    c.saveState()
+                    c.setFillColorRGB(*p.fill_rgb, alpha=p.fill_alpha)
+                    if not p.stroke:
+                        c.setStrokeColorRGB(*p.fill_rgb, alpha=p.fill_alpha)
+                        c.setLineWidth(0.12)
+                    else:
+                        c.setStrokeColorRGB(*(p.stroke_rgb or (0.07, 0.07, 0.07)), alpha=p.fill_alpha)
+                    c.drawPath(path_, stroke=1, fill=1)
+                    c.restoreState()
+                    set_ink()
+                    continue
                 c.setFillColorRGB(*p.fill_rgb)
                 if not p.stroke:  # a hairline in the fill colour covers the seams between faces
                     c.setStrokeColorRGB(*p.fill_rgb)
                     c.setLineWidth(0.12)
+                else:
+                    set_ink(p.stroke_rgb)
+                    c.setFillColorRGB(*p.fill_rgb)
                 c.drawPath(path_, stroke=1, fill=1)
-                c.setFillColorRGB(0.07, 0.07, 0.07)
-                c.setStrokeColorRGB(0.07, 0.07, 0.07)
+                set_ink()
                 continue
+            set_ink(p.stroke_rgb)
             c.drawPath(path_, stroke=1, fill=1 if p.fill else 0)
         elif isinstance(p, Circle):
             style(p.style)
-            c.circle(p.cx, p.cy, p.r, stroke=1, fill=0)
+            if p.tag:
+                c.setFillColorRGB(1.0, 1.0, 1.0)
+                c.setStrokeColorRGB(*(p.stroke_rgb or (0.07, 0.07, 0.07)))
+                c.circle(p.cx, p.cy, p.r, stroke=1, fill=1)
+                set_ink()
+            else:
+                set_ink(p.stroke_rgb)
+                c.circle(p.cx, p.cy, p.r, stroke=1, fill=1 if p.fill else 0)
+    set_ink()
     for t in sheet.texts():
         font = FONT_BOLD if t.bold else FONT
         for piece in _text_pieces(t):
@@ -244,9 +319,9 @@ def _pdf_page(c, sheet: Sheet, watermark: str | None) -> None:
                     path_.lineTo(*q)
                 c.drawPath(path_, stroke=1, fill=0)
     if watermark:
-        size = min(sheet.width, sheet.height) * 0.22
+        size = _watermark_size(watermark, sheet.width, sheet.height)
         c.saveState()
-        c.setFillColorRGB(0.75, 0.0, 0.0, alpha=0.12)
+        c.setFillColorRGB(0.75, 0.0, 0.0, alpha=0.10)
         c.setFont(FONT_BOLD, size)
         c.translate(sheet.width / 2, sheet.height / 2)
         c.rotate(30)
@@ -268,9 +343,10 @@ LAYERS = {
 APPID = "MFGR"
 
 
-def write_dxf(sheet: Sheet, path: str) -> None:
+def write_dxf(sheet: Sheet, path: str, metadata: dict | None = None) -> None:
     import ezdxf
     from ezdxf.enums import TextEntityAlignment
+    from ezdxf.lldxf.tagwriter import TagWriter
 
     doc = ezdxf.new("R2010")
     doc.units = ezdxf.units.MM
@@ -278,6 +354,8 @@ def write_dxf(sheet: Sheet, path: str) -> None:
     doc.header["$LTSCALE"] = 1.0
     doc.linetypes.add("MFGR_HIDDEN", pattern=[4.5, 3.0, -1.5], description="Hidden __ __ __")
     doc.linetypes.add("MFGR_CENTER", pattern=[15.0, 10.0, -1.5, 2.0, -1.5], description="Center ____ _ ____")
+    doc.linetypes.add("MFGR_PHANTOM", pattern=[22.0, 12.0, -2.0, 2.0, -2.0, 2.0, -2.0],
+                      description="Phantom ____ _ _ ____")
     doc.appids.add(APPID)
     doc.styles.add("MFGR", font="arial.ttf")
     for name, a in LAYERS.items():
@@ -285,10 +363,12 @@ def write_dxf(sheet: Sheet, path: str) -> None:
     msp = doc.modelspace()
 
     def lt(style):
-        if style == "hidden":
+        if style in ("hidden", "hidden_thin", "thin_ref"):
             return {"linetype": "MFGR_HIDDEN"}
-        if style == "center":
+        if style in ("center", "cutting"):
             return {"linetype": "MFGR_CENTER"}
+        if style == "phantom":
+            return {"linetype": "MFGR_PHANTOM"}
         return {}
 
     for p in sheet.prims:
@@ -313,7 +393,24 @@ def write_dxf(sheet: Sheet, path: str) -> None:
                 e.set_xdata(APPID, [(1000, t.s), (1000, t.owner or ""), (1000, t.kind)])
             else:
                 msp.add_lwpolyline(piece[1], dxfattribs={"layer": t.layer})
-    doc.saveas(path)
+
+    # Finalize internal DXF structures, then strip third-party library metadata so client DXFs
+    # carry only neutral owner attribution (L-02 hygiene) while staying 100% AutoCAD/audit valid.
+    meta = metadata or {}
+    saved_by = meta.get("author") or meta.get("creator") or "OpenTraveler"
+    doc.commit_pending_changes()
+    doc.update_all()
+    doc.header["$LASTSAVEDBY"] = saved_by
+    if "EZDXF_META" in doc.rootdict:
+        meta_obj = doc.rootdict.get("EZDXF_META")
+        doc.rootdict.discard("EZDXF_META")
+        if meta_obj is not None:
+            doc.objects.delete_entity(meta_obj)
+    if doc.appids.has_entry("EZDXF"):
+        doc.appids.remove("EZDXF")
+    with open(path, "wt", encoding=doc.output_encoding, errors="dxfreplace") as fp:
+        tw = TagWriter(fp, write_handles=True, dxfversion=doc.dxfversion)
+        doc.export_sections(tw)
 
 
 def read_dxf_texts(path: str) -> list[tuple[str, str, str, str]]:

@@ -11,6 +11,28 @@ from dataclasses import dataclass, field
 
 from reportlab.pdfbase.pdfmetrics import stringWidth
 
+# Standard ISO metric (A-series) and ANSI imperial drawing sheet dimensions (width, height) in mm.
+ISO_SHEET_SERIES: tuple[str, ...] = ("A4", "A3", "A2", "A1", "A0")
+ANSI_SHEET_SERIES: tuple[str, ...] = ("A", "B", "C", "D")
+
+SHEET_DIMENSIONS: dict[str, tuple[float, float]] = {
+    "A4": (297.0, 210.0),
+    "A3": (420.0, 297.0),
+    "A2": (594.0, 420.0),
+    "A1": (841.0, 594.0),
+    "A0": (1189.0, 841.0),
+    "A": (279.4, 215.9),
+    "B": (431.8, 279.4),
+    "C": (558.8, 431.8),
+    "D": (863.6, 558.8),
+}
+
+
+def sheet_series(units: str = "mm") -> tuple[str, ...]:
+    """Return the standard drawing sheet series for `units` ('mm' -> ISO A4..A0, 'in' -> ANSI A..D)."""
+    return ANSI_SHEET_SERIES if (units or "").strip().lower() in ("in", "inch", "inches") else ISO_SHEET_SERIES
+
+
 # Layers (also DXF layer names).
 VISIBLE = "VISIBLE"
 HIDDEN = "HIDDEN"
@@ -23,8 +45,14 @@ BORDER = "BORDER"
 STYLES: dict[str, tuple[float, tuple[float, ...] | None]] = {
     "visible": (0.50, None),
     "hidden": (0.30, (3.0, 1.5)),
+    "hidden_thin": (0.22, (2.2, 1.2)),
     "center": (0.25, (10.0, 1.5, 2.0, 1.5)),
+    "phantom": (0.28, (12.0, 2.0, 2.0, 2.0, 2.0, 2.0)),
+    "thin_ref": (0.20, (4.0, 2.0)),
+    "cutting": (0.60, (12.0, 2.0, 2.5, 2.0, 2.5, 2.0)),
     "thin": (0.25, None),
+    "hatch": (0.16, None),
+    "hairline": (0.13, None),
     "border": (0.70, None),
     "medium": (0.35, None),
 }
@@ -34,8 +62,8 @@ FONT_BOLD = "Helvetica-Bold"
 
 # Characters drawn as vector glyphs (not in the base-14 PDF fonts).
 SYMBOLS = {"⌴": "counterbore", "↧": "depth", "⌵": "countersink", "│": "frame", "⏥": "flatness",
-           "⟂": "perpendicularity", "↗": "runout", "⌰": "total_runout", "∥": "parallelism", "⌖": "position", "√": "surface",
-           "⌓": "profile_surface", "⌒": "profile_line"}
+           "⟂": "perpendicularity", "⊥": "perpendicularity", "↗": "runout", "⌰": "total_runout", "∥": "parallelism", "⌖": "position", "√": "surface",
+           "⌓": "profile_surface", "⌒": "profile_line", "⎯": "straightness", "∠": "angularity", "⌭": "cylindricity", "○": "circularity"}
 SYMBOL_ADVANCE = 0.95  # in units of font size
 
 
@@ -48,6 +76,7 @@ class Line:
     layer: str = VISIBLE
     style: str = "visible"
     owner: str | None = None
+    stroke_rgb: tuple[float, float, float] | None = None
 
 
 @dataclass
@@ -63,6 +92,8 @@ class Poly:
     # only when ``stroke``; the DXF leaves these out (they only hide what lies behind)
     fill_rgb: tuple[float, float, float] | None = None
     stroke: bool = True
+    stroke_rgb: tuple[float, float, float] | None = None
+    fill_alpha: float = 1.0
 
 
 @dataclass
@@ -74,6 +105,8 @@ class Circle:
     style: str = "visible"
     owner: str | None = None
     tag: dict | None = None  # balloon metadata (SVG data- attributes)
+    fill: bool = False
+    stroke_rgb: tuple[float, float, float] | None = None
 
 
 @dataclass
@@ -199,6 +232,19 @@ def symbol_strokes(kind: str, size: float) -> list[list[tuple[float, float]]]:
         c, r = (0.475 * s, 0.08 * s), 0.36 * s
         arc = [(c[0] + r * _m.cos(_m.pi * i / 16), c[1] + r * _m.sin(_m.pi * i / 16)) for i in range(17)]
         return [arc + [arc[0]]] if kind == "profile_surface" else [arc]
+    if kind == "straightness":
+        return [[(0.08 * s, 0.36 * s), (0.87 * s, 0.36 * s)]]
+    if kind == "angularity":
+        return [[(0.85 * s, 0.0), (0.10 * s, 0.0), (0.78 * s, h)]]
+    if kind == "circularity":
+        import math as _m
+        c, r = (0.475 * s, 0.36 * s), 0.30 * s
+        return [[(c[0] + r * _m.cos(2 * _m.pi * i / 20), c[1] + r * _m.sin(2 * _m.pi * i / 20)) for i in range(21)]]
+    if kind == "cylindricity":
+        import math as _m
+        c, r = (0.475 * s, 0.36 * s), 0.24 * s
+        circ = [(c[0] + r * _m.cos(2 * _m.pi * i / 20), c[1] + r * _m.sin(2 * _m.pi * i / 20)) for i in range(21)]
+        return [circ, [(0.08 * s, 0.02 * s), (0.34 * s, h)], [(0.61 * s, 0.02 * s), (0.87 * s, h)]]
     if kind == "depth":
         c = w / 2
         return [[(m, h), (w - m, h)], [(c, h), (c, 0.0)],
@@ -242,11 +288,14 @@ def rect_union(rs) -> Rect | None:
 
 def seg_hits_rect(x1, y1, x2, y2, r: Rect) -> bool:
     """True if the segment passes through the open interior of rect r."""
+    # Fast AABB reject before Liang-Barsky clipping
+    if (x1 <= r[0] and x2 <= r[0]) or (x1 >= r[2] and x2 >= r[2]) or (y1 <= r[1] and y2 <= r[1]) or (y1 >= r[3] and y2 >= r[3]):
+        return False
     # Liang-Barsky clipping
     dx, dy = x2 - x1, y2 - y1
     t0, t1 = 0.0, 1.0
     for p, q in ((-dx, x1 - r[0]), (dx, r[2] - x1), (-dy, y1 - r[1]), (dy, r[3] - y1)):
-        if abs(p) < 1e-12:
+        if -1e-12 < p < 1e-12:
             if q <= 0:
                 return False
         else:
@@ -254,11 +303,13 @@ def seg_hits_rect(x1, y1, x2, y2, r: Rect) -> bool:
             if p < 0:
                 if t > t1:
                     return False
-                t0 = max(t0, t)
+                if t > t0:
+                    t0 = t
             else:
                 if t < t0:
                     return False
-                t1 = min(t1, t)
+                if t < t1:
+                    t1 = t
     return t1 - t0 > 1e-6
 
 
@@ -300,3 +351,38 @@ def arrowhead(tip: tuple[float, float], direction: tuple[float, float], owner: s
     px, py = -dy * width / 2, dx * width / 2
     return Poly([tip, (bx + px, by + py), (bx - px, by - py)], layer=DIMS, style="thin",
                 closed=True, fill=True, owner=owner)
+
+
+def wrap_text(s: str, size: float, max_w: float, bold: bool = False) -> list[str]:
+    """Word-wrap ``s`` so every line fits inside ``max_w`` mm at font ``size`` without ellipsis."""
+    text = " ".join(str(s or "").split())
+    if not text:
+        return [""]
+    if max_w <= 0 or text_width(text, size, bold) <= max_w:
+        return [text]
+    words = text.split(" ")
+    lines: list[str] = []
+    cur = ""
+    for word in words:
+        cand = f"{cur} {word}" if cur else word
+        if text_width(cand, size, bold) <= max_w:
+            cur = cand
+            continue
+        if cur:
+            lines.append(cur)
+            cur = ""
+        if text_width(word, size, bold) <= max_w:
+            cur = word
+        else:
+            # Split an overlong token (e.g. long code or hyphenated spec) without truncating
+            buf = ""
+            for ch in word:
+                if buf and text_width(buf + ch, size, bold) > max_w:
+                    lines.append(buf)
+                    buf = ch
+                else:
+                    buf += ch
+            cur = buf
+    if cur:
+        lines.append(cur)
+    return lines or [text]
