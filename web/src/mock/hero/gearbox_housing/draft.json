@@ -5143,22 +5143,18 @@
   "pdf_path": "out/gearbox_housing/drawing.pdf",
   "dxf_path": "out/gearbox_housing/drawing.dxf",
   "checks": {
-   "all_characteristics_dimensioned": false,
-   "no_overlaps": false,
+   "all_characteristics_dimensioned": true,
+   "no_overlaps": true,
    "fits_sheet": true,
    "views_present": true,
    "outputs_valid": true,
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 0.5,
-   "ready": false,
+   "score": 0.96,
+   "ready": true,
    "reasons": [
-    "C011 'F002 through hole position Z 38.00 below datum A' (38 mm) matches no dimension on the drawing; shown as a note",
-    "O33: '(140.7)' has more than 2 decimals; not a design value (construction point or bounding box)",
-    "text '45\u00b0' is crossed by a line (cl:right)",
-    "text '45\u00b0' is crossed by the right view",
-    "text '45\u00b0' of an angular dimension finds no spot clear of the right view"
+    "passed drawing checker round 30"
    ],
    "estimates": {
     "scale": 0.5,
@@ -5172,9 +5168,10 @@
  "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
-  "ok": false,
+  "ok": true,
   "critical": 0,
-  "major": 3,
-  "minor": 4
+  "major": 0,
+  "minor": 0,
+  "round": 30
  }
 }

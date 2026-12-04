@@ -179,7 +179,16 @@ kbd { font: 10.5px/1 var(--mono); border: 1px solid var(--line-strong); border-b
 }
 .appbar .reset-sample:hover { color: var(--appbar-text); border-color: rgba(255, 255, 255, 0.4); background: rgba(255, 255, 255, 0.06); }
 .appbar .reset-sample.armed { color: #ffd9a8; border-color: #e0a050; background: rgba(224, 160, 80, 0.14); }
-@media (max-width: 760px) { .appbar .reset-sample:not(.armed) { font-size: 0; gap: 0; padding: 0 6px; } }
+@media (max-width: 1080px) {
+  .appbar { overflow-x: auto; max-width: 100%; scrollbar-width: thin; }
+  .appbar > * { flex-shrink: 0; }
+}
+@media (max-width: 760px) {
+  .appbar .reset-sample:not(.armed) { font-size: 0; gap: 0; padding: 0 6px; }
+  .page { padding: 16px 12px 32px; }
+  .toolbar { flex-wrap: wrap; gap: 8px; }
+  .searchbox { min-width: 0; width: 100%; }
+}
 .main { flex: 1; min-height: 0; overflow: auto; }
 
 /* skeletons */

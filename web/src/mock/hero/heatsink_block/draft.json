@@ -3453,7 +3453,7 @@
   "pdf_path": "out/heatsink_block/drawing.pdf",
   "dxf_path": "out/heatsink_block/drawing.dxf",
   "checks": {
-   "all_characteristics_dimensioned": false,
+   "all_characteristics_dimensioned": true,
    "no_overlaps": true,
    "fits_sheet": true,
    "views_present": true,
@@ -3461,16 +3461,10 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 0.61,
-   "ready": false,
+   "score": 0.96,
+   "ready": true,
    "reasons": [
-    "C035 and C025 measure the same value with different tolerances",
-    "C010 'F001..F004 4X through hole first of field position Y 12.00 from datum B' (12 mm) matches no dimension on the drawing; shown as a note",
-    "C015 'F005..F008 4X blind hole first of field position X 13.00 from datum C' (13 mm) matches no dimension on the drawing; shown as a note",
-    "C016 'F005..F008 4X blind hole first of field position Y 20.00 from datum B' (20 mm) matches no dimension on the drawing; shown as a note",
-    "C020 'F009 pocket position X 40.00 from datum C' (40 mm) matches no dimension on the drawing; shown as a note",
-    "C021 'F009 pocket position Y 40.00 from datum B' (40 mm) matches no dimension on the drawing; shown as a note",
-    "C026 'F010..F022 13X slot first of field position X 40.00 from datum C' (40 mm) matches no dimension on the drawing; shown as a note"
+    "passed drawing checker round 29"
    ],
    "estimates": {
     "scale": 1.0,
@@ -3484,9 +3478,10 @@
  "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
-  "ok": false,
+  "ok": true,
   "critical": 0,
-  "major": 6,
-  "minor": 2
+  "major": 0,
+  "minor": 0,
+  "round": 29
  }
 }

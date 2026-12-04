@@ -23,6 +23,7 @@ import { acceptableRefs, draftConfirmations, isPrintSpecField, needsConfirm, ope
 import { drawingBlock, drawingGate, hasOperationFor, manualOpQuestion, missingOperations, openDecisions } from "../decide";
 import { DRAFTED_AT, HERO, draftId, heroDraft, heroFiles, heroFolders, heroRedraft } from "./sample";
 import { guardApproverName } from "../names";
+import { mockOps, recordMockRelease } from "../ops/mockOps";
 import type { Affected, ReviewRule, ShopConfig } from "../shopTypes";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -106,29 +107,81 @@ const confirm = (c: Confidence): Confidence => ({ ...c, ready: true, reasons: [R
 const reviewed = (c: Confidence) => c.reasons.includes(REVIEWED) || c.reasons.includes(MERGE_REASON);
 
 const HERO_PROJECT: Record<string, string> = {
-  robot_elbow_bracket: "Atlas Robotics",
-  quad_motor_mount: "Atlas Robotics",
-  welded_bracket: "Atlas Robotics",
-  gearbox_housing: "Boreal Fluidics",
-  pump_hub: "Boreal Fluidics",
-  spindle_shaft: "Boreal Fluidics",
-  sheet_enclosure: "Helios Motion",
-  heatsink_block: "Helios Motion",
+  robot_elbow_bracket: "Bracket Kit",
+  gearbox_housing: "Bracket Kit",
+  quad_motor_mount: "Bracket Kit",
+  spindle_shaft: "Bracket Kit",
+  welded_bracket: "Bracket Kit",
+  uav_motor_firewall: "Mini UAV Airframe",
+  uav_wing_rib: "Mini UAV Airframe",
+  uav_avionics_tray: "Mini UAV Airframe",
+  sheet_enclosure: "Sheet-Metal Enclosure",
+  heatsink_block: "Sheet-Metal Enclosure",
+  pump_hub: "Sheet-Metal Enclosure",
 };
 
-/** Seed: every hero part as drafted. Its history is the "drafted" event and nothing
- * else: no seeded confirmations, answers, approvals or releases. */
+interface SeedState {
+  status: DraftStatus;
+  by: string;
+  at: string;
+  sha?: string;
+}
+
+const SEED_STATE: Record<string, SeedState> = {
+  quad_motor_mount: { status: "released", by: "m.chen", at: "2026-12-01T15:30:00Z", sha: "9a1e4c7f2d8b053a6e9c1f4b7d2a8e5c0f3b6d9a2c5e8f1b4d7a0c3e6f9b2d5a" },
+  spindle_shaft: { status: "released", by: "m.chen", at: "2026-11-30T14:10:00Z", sha: "4e7b0d3a6c9f2158e0b3d6a9c2f5e8b1d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9" },
+  welded_bracket: { status: "approved", by: "m.chen", at: "2026-12-01T13:15:00Z", sha: "1c5e8f2a4b7d9063c8a1e4f7b0d3a6c9e2f5b8d1a4c7e0f3b6d9a2c5e8f1b4d7" },
+  uav_avionics_tray: { status: "released", by: "r.patel", at: "2026-12-03T10:05:00Z", sha: "6d0f3a9e8b2c4175d9e3f0a1c6b8e2d4f7a9c1b3e5d0f2a4c6b8d0e2f4a6c8b0" },
+  sheet_enclosure: { status: "approved", by: "a.lin", at: "2026-12-03T09:10:00Z", sha: "5f8a2c4e6b0d1937f5a8c1e4b7d0a3c6e9f2b5d8a1c4e7f0b3d6a9c2e5f8b1d4" },
+  heatsink_block: { status: "released", by: "a.lin", at: "2026-12-02T17:10:00Z", sha: "2b7e91f4c8a30d6e5f1b4c9a2e7d803f1c6a5e4b9d20f7c3a8e1b6d4f90c2a5e" },
+};
+
+/** Seed: 3 synthetic projects (Bracket Kit, Mini UAV Airframe, Sheet-Metal Enclosure)
+ * spanning in-review, approved, and mock-ERP released states so the demo reflects a live shop. */
 for (const f of heroFolders) {
   const d = heroDraft(f);
-  const at = DRAFTED_AT[f] ?? "2026-11-20T09:00:00Z";
+  const at = DRAFTED_AT[f] ?? "2026-12-01T09:00:00Z";
   d.id = draftId(d);
   folder.set(d.id, f);
-  d.part = { ...d.part, project: d.part.project || HERO_PROJECT[f] || "Atlas Robotics" };
+  d.part = { ...d.part, project: d.part.project || HERO_PROJECT[f] || "Bracket Kit" };
   d.status = "drafted";
   d.approved_by = null;
   d.approved_at = null;
   d.edits = [];
   log(d.id, "system", "drafted", null, null, `${d.geometry.source_file}: ${d.geometry.features.length} features, ${d.routing.operations.length} operations, ${d.inspection.characteristics.length} characteristics`, at);
+
+  const st = SEED_STATE[f];
+  if (st) {
+    for (const op of d.routing.operations) {
+      if (!op.confidence.ready) op.confidence = confirm(op.confidence);
+    }
+    for (const ch of d.inspection.characteristics) {
+      if (!ch.confidence.ready) ch.confidence = confirm(ch.confidence);
+    }
+    d.routing.questions = [];
+    d.inspection.confirmations = [];
+    d.status = st.status;
+    d.approved_by = st.by;
+    d.approved_at = st.at;
+    const sha = st.sha ?? "3f9c2b7e41d0a85c6e2f1b94d7a03c58e6b1f2a9d4c7e0b3a5f8d2c1e4b7a690";
+    d.approval = { approved_by: st.by, approved_at: st.at, content_sha256: sha, accepted: [] };
+    log(d.id, st.by, "approve", "status", "in_review", "approved", st.at, "Reviewed routing, tolerances, and checked drawing");
+    if (st.status === "released") {
+      const pnKey = d.part.part_number.replace(/\W/g, "").toLowerCase();
+      releases.set(d.id, {
+        backend: "mock",
+        requested_by: st.by,
+        at: st.at,
+        carbon_item_id: `itm_${pnKey}_${d.part.revision.toLowerCase()}`,
+        carbon_make_method_id: `mm_${pnKey}`,
+        carbon_operation_ids: d.routing.operations.map((o) => `op_${pnKey}_${o.seq}`),
+        carbon_inspection_plan_id: `ip_${pnKey}`,
+        warnings: [],
+        part_url: null,
+      });
+      log(d.id, "system", "released", "status", "approved", "released", st.at, "Released to mock ERP; read-back diff empty");
+    }
+  }
   drafts.set(d.id, d);
 }
 
@@ -725,6 +778,22 @@ export const mockApi: Api = {
         }
       }
     } catch { /* assembly mock optional */ }
+    // Include mock ERP release counts per project
+    try {
+      const relRes = await mockOps.listReleases();
+      for (const rel of relRes.releases) {
+        const p = (rel.project ?? "").trim();
+        const targets = p ? [totals, getB(p)] : [totals];
+        for (const b of targets) {
+          bump(b, rel.requested_at);
+          b.releases.total++;
+          if (rel.result === "released") b.releases.released++;
+          else if (rel.result === "refused") b.releases.refused++;
+          else if (rel.result === "failed") b.releases.failed++;
+          else if (rel.result === "in_progress") b.releases.in_progress++;
+        }
+      }
+    } catch { /* ops mock optional */ }
     for (const b of [totals, ...map.values()]) {
       b.shop.work_centers = Object.keys(b.shop.work_center_counts).sort();
       b.shop.materials = Object.keys(b.shop.material_counts).sort();
@@ -1177,6 +1246,43 @@ export const mockApi: Api = {
         backend: "mock", requested_by: j.by, at, carbon_item_id: result.carbon_item_id,
         carbon_make_method_id: result.carbon_make_method_id, carbon_operation_ids: result.carbon_operation_ids,
         carbon_inspection_plan_id: result.carbon_inspection_plan_id, warnings: result.warnings, part_url: null,
+      });
+      recordMockRelease({
+        id: jobId,
+        job_id: jobId,
+        draft_id: d.id,
+        part_number: d.part.part_number,
+        part_revision: d.part.revision,
+        description: d.part.description,
+        project: d.part.project ?? null,
+        draft_revision: 1,
+        requested_by: j.by,
+        requested_at: at,
+        approved_by: d.approved_by ?? j.by,
+        approved_at: d.approved_at ?? at,
+        approval_auth: me().mode,
+        content_sha256: d.approval?.content_sha256 ?? null,
+        released_at: at,
+        finished_at: at,
+        target: { backend: "mock", instance: "mock-carbon", app_url: null, recorded: true },
+        carbon: {
+          item_id: result.carbon_item_id,
+          make_method_id: result.carbon_make_method_id,
+          inspection_plan_id: result.carbon_inspection_plan_id,
+          operations: n,
+        },
+        links: { part: null, make_method: null, inspection_plan: null },
+        result: "released",
+        reason: null,
+        state: "done",
+        readback_diff: [],
+        warnings: result.warnings,
+        attachments: {
+          files: [],
+          drawing: withheld.get(d.id) ? "withheld" : "attached",
+          drawing_withheld: withheld.get(d.id) ? DRAWING_WITHHELD : null,
+          notes: [],
+        },
       });
       log(d.id, "system", "released", "status", "releasing", "released", at);
     }

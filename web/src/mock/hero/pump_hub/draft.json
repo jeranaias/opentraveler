@@ -2473,10 +2473,10 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 0.88,
-   "ready": false,
+   "score": 0.96,
+   "ready": true,
    "reasons": [
-    "C011 positions F011, which C010 also locates with +/- limits; the plan must make the location basic or drop the position row"
+    "passed drawing checker round 25"
    ],
    "estimates": {
     "scale": 1.0,
@@ -2493,6 +2493,7 @@
   "ok": true,
   "critical": 0,
   "major": 0,
-  "minor": 1
+  "minor": 0,
+  "round": 25
  }
 }

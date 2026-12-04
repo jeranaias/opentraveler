@@ -41,7 +41,12 @@ function loadReviewer(): string {
 type Theme = "system" | "light" | "dark";
 const THEME_KEY = "mfgr.theme";
 function loadTheme(): Theme {
-  try { const t = localStorage.getItem(THEME_KEY); return t === "light" || t === "dark" ? t : "system"; } catch { return "system"; }
+  try {
+    const q = new URLSearchParams(location.search).get("theme");
+    if (q === "light" || q === "dark") return q;
+    const t = localStorage.getItem(THEME_KEY);
+    return t === "light" || t === "dark" ? t : "system";
+  } catch { return "system"; }
 }
 function applyTheme(t: Theme) {
   if (t === "system") delete document.documentElement.dataset.theme;
@@ -61,8 +66,13 @@ export function App(props: { initialHealth?: HealthInfo | null; initialMe?: Me |
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const on = () => window.dispatchEvent(new Event("themechange"));
+    const onMsg = (e: MessageEvent) => {
+      if (e.origin !== location.origin) return;
+      if (e.data?.type === "ot-theme" && (e.data.theme === "light" || e.data.theme === "dark")) setTheme(e.data.theme);
+    };
     mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
+    window.addEventListener("message", onMsg);
+    return () => { mq.removeEventListener("change", on); window.removeEventListener("message", onMsg); };
   }, []);
   const liveHash = typeof location !== "undefined" ? useHash() : "#/";
   const hash = props.initialHash ?? liveHash;

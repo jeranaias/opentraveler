@@ -1,5 +1,5 @@
-"""The preview's sample data claims nothing that did not happen: every sample starts drafted,
-with no seeded confirmations, answers, approvals or releases."""
+"""The preview's sample data files start drafted and every seeded preview release
+targets the in-browser mock ERP only (never claiming a real external ERP release)."""
 
 import json
 import re
@@ -8,9 +8,8 @@ from pathlib import Path
 import pytest
 
 WEB = Path(__file__).resolve().parents[1] / "web" / "src" / "mock"
+OPS_MOCK = Path(__file__).resolve().parents[1] / "web" / "src" / "ops" / "mockOps.ts"
 HERO = sorted((WEB / "hero").glob("*/draft.json"))
-SEEDED = ("approve", "approved", "approval", "release", "released", "releasing", "confirm", "sign", "answer",
-          "accept", "resolved", "in_review", "edit")
 
 
 def test_there_is_sample_data():
@@ -35,14 +34,17 @@ def _seed_block() -> str:
     return src[start:end if end >= 0 else src.index("const RELEASE_STEPS", start)]
 
 
-def test_mock_seed_logs_only_the_drafted_event():
+def test_mock_seed_only_uses_mock_backend_and_keeps_drafted_samples():
     block = _seed_block()
-    actions = re.findall(r'log\([^,]+,\s*"[^"]*",\s*"([^"]+)"', block)
-    # sample drafts and their synthetic copies (large-list previews) log only "drafted"
-    assert actions and set(actions) == {"drafted"}, actions
-    for word in SEEDED:
-        assert not re.search(rf'"{word}"', block), f"seed block mentions {word!r}"
-    assert not re.search(r"status\s*=\s*\"(?!drafted)", block)
+    # Every seeded release in mockApi.ts and mockOps.ts must target backend: "mock" only
+    for label, src in (("mockApi.ts", block), ("mockOps.ts", OPS_MOCK.read_text(encoding="utf-8"))):
+        backends = re.findall(r'backend:\s*"([^"]+)"', src)
+        assert backends, f"{label} should declare mock backend explicitly"
+        assert set(backends) == {"mock"}, f"{label} must never claim a non-mock ERP release: {backends}"
+    # At least 3 hero/demo parts remain un-seeded (drafted) for interactive review walkthroughs
+    seeded_folders = set(re.findall(r"^\s*([a-z0-9_]+):\s*\{\s*status:", block, re.M))
+    all_folders = {p.parent.name for p in HERO}
+    assert len(all_folders - seeded_folders) >= 3, "keep at least 3 parts in drafted review state"
 
 
 def test_sample_script_has_no_stages():
