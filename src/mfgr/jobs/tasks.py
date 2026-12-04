@@ -139,7 +139,8 @@ def _analyze_faceted(step_path: str, out_dir: str):
         raise GeometryError(f"geometry analysis failed: {type(exc).__name__}: {exc}") from exc
 
 
-def worker_stages(shop, history, progress: Progress, precheck: dict | None = None):
+def worker_stages(shop, history, progress: Progress, precheck: dict | None = None,
+                  part=None):
     from mfgr import pipeline
 
     kind = (precheck or {}).get("kind")
@@ -147,11 +148,14 @@ def worker_stages(shop, history, progress: Progress, precheck: dict | None = Non
 
     def analyze(step_path: str, out_dir: str):
         progress("analysing the model")
-        if kind == "faceted":
+        ext = os.path.splitext(step_path or "")[1].lower()
+        if kind == "faceted" and ext in (".step", ".stp"):
             return _analyze_faceted(step_path, out_dir)
         from mfgr.geometry import analyze as _an
 
-        return _an(step_path, out_dir, isolate=False)
+        return _an(step_path, out_dir, isolate=False,
+                   thickness_mm=getattr(part, "shell_thickness_mm", None),
+                   material=getattr(part, "material", None))
 
     def routing(*a, **k):
         progress("routing")
@@ -211,7 +215,7 @@ def draft(args: dict, progress: Progress) -> dict:
     def body(p: Progress) -> dict:
         part = PartInput.model_validate(args["part"])
         shop, history = _load(args)
-        st = worker_stages(shop, history, p, args.get("precheck"))
+        st = worker_stages(shop, history, p, args.get("precheck"), part=part)
         d = pipeline.run(part, args["out_dir"], st, draft_id=args["draft_id"], shop=shop)
         return _finish(d, args, p)
 

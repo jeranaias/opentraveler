@@ -17,6 +17,12 @@ from mfgr.model import DraftingProfile, Finish, Material, Process, ShopConfig, S
 from .store import SECTIONS
 
 CUTTING_KINDS = ("mill_3ax", "mill_5ax", "lathe")
+MACHINING_WC_KINDS = ("mill_3ax", "mill_5ax", "lathe", "saw")
+MACHINING_RULES = ("stock_prep", "mill_setup_per_axis", "five_axis_compound", "five_axis_consolidate",
+                   "turn_rotational", "sheet_laser_brake")
+CORE_DENSITY_WORDS = ("foam", "pvc", "core", "sandwich", "honeycomb", "balsa", "nomex", "divinycell",
+                      "airex", "rohacell", "gfrp", "cfrp", "composite", "laminate", "eps", "xps", "syntactic")
+CORE_MIN_DENSITY_G_CM3 = 0.03
 ROW_MODELS: dict[str, type[BaseModel]] = {"work_centers": WorkCenter, "materials": Material,
                                           "processes": Process, "finishes": Finish, "tools": ShopTool}
 FIELD_NAMES = {"labor_rate_per_hr": "labor rate", "machine_rate_per_hr": "machine rate",
@@ -177,8 +183,12 @@ def _materials(shop: ShopConfig) -> list[dict]:
         r = m.code
         if not m.name.strip():
             out.append(P(S, r, "name", "name is empty"))
-        if not _num(m.density_g_cm3) or not (0.5 <= m.density_g_cm3 <= 25):
-            out.append(P(S, r, "density_g_cm3", f"density {m.density_g_cm3} g/cm3 is not plausible (0.5-25); "
+        is_core = m.is_cored or any(w in f"{m.code} {m.name} {' '.join(m.aliases)}".lower()
+                                    for w in CORE_DENSITY_WORDS)
+        min_d = CORE_MIN_DENSITY_G_CM3 if is_core else 0.5
+        if not _num(m.density_g_cm3) or not (min_d <= m.density_g_cm3 <= 25):
+            rng = f"{min_d:g}-25"
+            out.append(P(S, r, "density_g_cm3", f"density {m.density_g_cm3} g/cm3 is not plausible ({rng}); "
                                                 "is it in lb/in3 or kg/m3?"))
         if not _num(m.machinability) or m.machinability <= 0:
             out.append(P(S, r, "machinability", "machinability must be > 0 (1.0 = 6061-T6)"))
@@ -291,10 +301,27 @@ def _drafting(shop: ShopConfig) -> list[dict]:
     return out
 
 
+def _rules_consistency(shop: ShopConfig) -> list[dict]:
+    """Warn when machining work centers exist in the shop while shop.rules omits every
+    machining rule (otherwise machined parts silently receive inspect/pack only)."""
+    if not shop.rules:
+        return []
+    mach_wcs = [w.id for w in shop.work_centers if w.kind in MACHINING_WC_KINDS]
+    if not mach_wcs:
+        return []
+    if set(shop.rules) & set(MACHINING_RULES):
+        return []
+    return [P("general", None, "rules",
+              f"shop has machining work center(s) ({', '.join(sorted(mach_wcs))}) but shop.rules omits all "
+              "machining rules (e.g. stock_prep, mill_setup_per_axis, turn_rotational): machined parts will "
+              "receive no machining operations until machining rules are enabled")]
+
+
 def problems(shop: ShopConfig) -> list[dict]:
     """Every semantic problem in the shop (types are checked by the model)."""
     out = []
     if not shop.name.strip():
         out.append(P("general", None, "name", "the shop needs a name"))
-    out += _work_centers(shop) + _materials(shop) + _processes(shop) + _finishes(shop) + _tools(shop) + _drafting(shop)
+    out += (_rules_consistency(shop) + _work_centers(shop) + _materials(shop)
+            + _processes(shop) + _finishes(shop) + _tools(shop) + _drafting(shop))
     return out

@@ -55,17 +55,26 @@ class GeometryError(ValueError):
 
 
 def _check_file(step_path: str, max_bytes: int) -> None:
+    from ._sources import STEP_SUFFIXES, SUPPORTED_SUFFIXES
+
     if not os.path.isfile(step_path):
-        raise GeometryError(f"STEP file not found: {step_path}")
+        raise GeometryError(f"Model file not found: {step_path}")
     size = os.path.getsize(step_path)
     if size == 0:
-        raise GeometryError("STEP file is empty")
+        raise GeometryError("Model file is empty")
     if size > max_bytes:
-        raise GeometryError(f"STEP file is {size / 1e6:.0f} MB; the limit is {max_bytes / 1e6:.0f} MB")
-    with open(step_path, "rb") as fh:
-        head = fh.read(256).lstrip(b"\xef\xbb\xbf \t\r\n")
-    if not head.startswith(b"ISO-10303-21"):
-        raise GeometryError("not a STEP Part 21 file (missing ISO-10303-21 header)")
+        raise GeometryError(f"Model file is {size / 1e6:.0f} MB; the limit is {max_bytes / 1e6:.0f} MB")
+    ext = os.path.splitext(step_path)[1].lower()
+    if ext not in SUPPORTED_SUFFIXES:
+        raise GeometryError(
+            f"unsupported model format '{ext}': supply a STEP (.step/.stp), mesh (.stl/.obj/.glb/.3mf), "
+            "or flat profile (.dxf/.svg)"
+        )
+    if ext in STEP_SUFFIXES:
+        with open(step_path, "rb") as fh:
+            head = fh.read(256).lstrip(b"\xef\xbb\xbf \t\r\n")
+        if not head.startswith(b"ISO-10303-21"):
+            raise GeometryError("not a STEP Part 21 file (missing ISO-10303-21 header)")
 
 
 #: models with more faces than this get a longer analysis timeout (faceted / mesh-derived solids)
@@ -116,6 +125,8 @@ def analyze(
     *,
     timeout_s: float | None = None,
     isolate: bool = True,
+    thickness_mm: float | None = None,
+    material: str | None = None,
 ) -> PartGeometry:
     timeout = float(timeout_s or os.environ.get("MFGR_GEOMETRY_TIMEOUT_S", DEFAULT_TIMEOUT_S))
     if not timeout_s:
@@ -126,11 +137,12 @@ def analyze(
     _check_file(step_path, max_bytes)
     os.makedirs(out_dir, exist_ok=True)
 
-    if not isolate:
+    ext = os.path.splitext(step_path)[1].lower()
+    if not isolate or ext not in (".step", ".stp"):
         from ._analyze import analyze_in_process
 
         try:
-            return analyze_in_process(step_path, out_dir)
+            return analyze_in_process(step_path, out_dir, thickness_mm=thickness_mm, material=material)
         except Exception as exc:
             raise GeometryError(f"geometry analysis failed: {type(exc).__name__}: {exc}") from exc
 

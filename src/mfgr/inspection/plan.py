@@ -2108,7 +2108,7 @@ def _turning_axis(geo: PartGeometry) -> int:
     return max(range(3), key=lambda k: s[k])
 
 
-def _overall(geo: PartGeometry) -> list[_Draft]:
+def _overall(geo: PartGeometry, part: PartInput | None = None, routing: Routing | None = None) -> list[_Draft]:
     s = geo.bbox.size
     if geo.is_rotational:
         i = _turning_axis(geo)
@@ -2119,7 +2119,11 @@ def _overall(geo: PartGeometry) -> list[_Draft]:
                        measure={"quantity": "size", "what": "diameter", "direction": "radial"})]
     out = [_Draft(None, "outside_size", f"Overall size {n} {v:.2f}", v,
                   measure={"quantity": "size", "what": "overall", "direction": n.lower()}) for n, v in zip("XYZ", s)]
-    if geo.is_sheet_metal and geo.sheet_thickness_mm:
+    is_printed = (
+        (routing is not None and (routing.family == "printed" or routing.print_spec is not None))
+        or (part is not None and (part.process_family == "printed" or part.print_spec is not None))
+    )
+    if geo.is_sheet_metal and geo.sheet_thickness_mm and not is_printed:
         out.append(_Draft(None, "outside_size", f"Sheet thickness {geo.sheet_thickness_mm:g}",
                           geo.sheet_thickness_mm, measure={"quantity": "size", "what": "thickness"}))
     # a body with lugs standing out: the body between its own flat sides is a size of its own
@@ -2604,7 +2608,8 @@ def _runout_per_journal(drafts: list[_Draft], drf: _DRF) -> list[_Draft]:
 
 
 def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
-               engineer_tolerances: list[dict] | None = None) -> InspectionPlan:
+               engineer_tolerances: list[dict] | None = None,
+               shop=None) -> InspectionPlan:
     """Draft the inspection plan. Also writes each characteristic id onto the routing
     operations that make or re-check it (`Operation.inspection_characteristic_ids`).
 
@@ -2624,7 +2629,7 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
     for fs in units:
         derived += _unit_drafts(fs, geo, csk, drf)
     derived += _general_note_drafts(general)
-    drafts = pmi + _overall(geo) + [d for d in derived if not _covered_by_pmi(d, pmi)]
+    drafts = pmi + _overall(geo, part=part, routing=routing) + [d for d in derived if not _covered_by_pmi(d, pmi)]
     drafts += _apply_requirements(part.requirements, drafts, _candidates(geo, units), geo)
     drafts = _one_location_one_row(drafts, geo, drf)
     drafts += _note_orientations(part, drafts, drf)
@@ -2692,7 +2697,7 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
         if why:
             reasons.append(why)
         # sampling
-        if critical:
+        if critical or part.serialized or part.critical or part.flight_critical:
             sampling = SamplingRule(kind="all")
         elif part.quantity is not None and part.quantity >= AQL_LOT_SIZE:
             sampling = SamplingRule(kind="aql", aql=1.0)
@@ -2736,8 +2741,10 @@ def draft_plan(part: PartInput, geo: PartGeometry, routing: Routing,
     _link_routing(routing, chars)
     confirmations, notes = [], []
     if n_general:
+        std = (shop.drafting.standard if (shop is not None and getattr(shop, "drafting", None)
+                                          and shop.drafting.standard) else "ISO 2768-m")
         confirmations.append(f"General tolerance block applies to {n_general} line(s): confirm the shop's general "
-                             "tolerances (title block / ISO 2768-m) hold for every dimension without its own "
+                             f"tolerances (title block / {std}) hold for every dimension without its own "
                              "tolerance")
     if n_pm:
         draft_datums = [d for d in drf.datums if d.source == "draft"]

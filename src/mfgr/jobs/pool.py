@@ -22,6 +22,7 @@ The handler run in the worker is a dotted path ``"package.module:function"`` cal
 
 from __future__ import annotations
 
+import atexit
 import collections
 import importlib
 import itertools
@@ -32,6 +33,7 @@ import queue
 import threading
 import time
 import traceback
+import weakref
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from multiprocessing.connection import wait
@@ -195,6 +197,8 @@ class WorkerPool:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._seq = itertools.count(1)
+        _ref = weakref.ref(self)
+        atexit.register(lambda: (_p := _ref()) is not None and _p.stop(timeout=2.0))
 
     # ----- public -----
 
@@ -250,7 +254,7 @@ class WorkerPool:
     def _spawn(self, interactive: bool) -> _Worker:
         parent, child = self._ctx.Pipe(duplex=True)
         proc = self._ctx.Process(target=worker_main, args=(child, self.cfg.mem_mb, self.cfg.priority, self.warm),
-                                 name="mfgr-worker", daemon=True)
+                                 name="mfgr-worker", daemon=False)
         proc.start()
         child.close()
         w = _Worker(proc=proc, conn=parent, job=WorkerJob(proc.pid, self.cfg.mem_mb, self.cfg.priority),

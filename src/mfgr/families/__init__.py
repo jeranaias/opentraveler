@@ -19,8 +19,9 @@ Built-in families (the shop may override any of them, or add its own, in
   a shell modelled as a surface is accepted with a declared thickness;
 * ``wound_tube``: filament winding on a mandrel, cure, cut to length, inspect.
 
-``buy`` is not a family but a make/buy decision: a bought item gets a receiving-inspection
-plan and no routing or drawing (mfgr.families.receiving).
+``buy`` is a make/buy decision: a bought item gets a receiving-inspection plan and a
+source-control / envelope drawing (mfgr.families.plans + mfgr.drawing.special).
+``consumable`` gets a lot-traceability receiving plan and a consumable specification sheet.
 
 Entry points: :func:`resolve_family`, :func:`catalogue`, :func:`kinds`.
 """
@@ -28,12 +29,14 @@ Entry points: :func:`resolve_family`, :func:`catalogue`, :func:`kinds`.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
-from mfgr.model import (BUILTIN_WC_KINDS, FamilyCheck, FamilyStep, PartGeometry, PartInput, ProcessFamily,
+from mfgr.model import (BUILTIN_WC_KINDS, FamilyCheck, FamilyStep, Material, PartGeometry, PartInput, ProcessFamily,
                         ShopConfig, WorkCenterKind)
 
 MACHINED = "machined"
 BUY = "buy"
+CONSUMABLE = "consumable"
 
 # ---------------------------------------------------------------- work-center kinds
 
@@ -45,7 +48,8 @@ BUILTIN_KINDS: dict[str, WorkCenterKind] = {k.id: k for k in (
                    setup_min=5.0),
     WorkCenterKind(id="pot", name="Insert potting", time_model="per_count", base_min=2.0, rate=3.0, setup_min=5.0),
     WorkCenterKind(id="layup", name="Lay-up", time_model="per_area", base_min=10.0, rate=60.0, setup_min=20.0),
-    WorkCenterKind(id="cure", name="Cure", time_model="fixed", base_min=240.0, setup_min=10.0, labour_share=0.0),
+    WorkCenterKind(id="cure", name="Cure", time_model="fixed", base_min=240.0, setup_min=10.0, labour_share=0.0,
+                   batch_mode=True, cure_batch_capacity=10),
     WorkCenterKind(id="trim", name="Trim and drill", time_model="per_length", base_min=3.0, rate=2.0,
                    setup_min=10.0),
     WorkCenterKind(id="print_fdm", name="FDM printing", time_model="per_mass", base_min=10.0, rate=1500.0,
@@ -54,7 +58,7 @@ BUILTIN_KINDS: dict[str, WorkCenterKind] = {k.id: k for k in (
                    setup_min=30.0, labour_share=0.5),
     WorkCenterKind(id="bench", name="Bench work", time_model="fixed", base_min=5.0, setup_min=0.0),
     WorkCenterKind(id="anneal", name="Annealing", time_model="fixed", base_min=120.0, setup_min=10.0,
-                   labour_share=0.05),
+                   labour_share=0.05, batch_mode=True, cure_batch_capacity=20),
     WorkCenterKind(id="insert", name="Insert fitting", time_model="per_count", base_min=1.0, rate=1.5,
                    setup_min=5.0),
     WorkCenterKind(id="proof_test", name="Proof-load test", time_model="fixed", base_min=20.0, setup_min=15.0),
@@ -94,7 +98,7 @@ BUILTIN_FAMILIES: dict[str, ProcessFamily] = {f.id: f for f in (
         id="routed_panel", name="Routed panel (cut from a qualified sheet)",
         steps=[FamilyStep(kind="router", description="Route from the qualified sheet{sheet}{per_dxf}: outline, "
                                                      "holes and cut-outs; no facing", makes="all"),
-               FamilyStep(kind="edge_seal", description="Seal the cut edges{core}"),
+               FamilyStep(kind="edge_seal", description="Seal the cut edges{core}", when="cored"),
                FamilyStep(kind="pot", description="Pot inserts in {inserts} hole(s)", makes="none", when="inserts"),
                _INSPECT, _PACK],
         checks=[FamilyCheck(description="Panel thickness at 4 points", gauge="micrometer", what="thickness",
@@ -102,9 +106,20 @@ BUILTIN_FAMILIES: dict[str, ProcessFamily] = {f.id: f for f in (
         material_keywords=["sandwich", "core", "gfrp", "cfrp", "g10", "fr4", "fr-4", "skin", "honeycomb",
                            "pvc foam", "laminate sheet"]),
     ProcessFamily(
+        id="cored_control_surface", name="Cored control surface (foam-cored composite skin)",
+        steps=[FamilyStep(kind="layup", description="Shape foam core and lay up {thickness}composite skins ({area})"),
+               FamilyStep(kind="cure", description="Vacuum-bag cure per the laminate specification"),
+               FamilyStep(kind="trim", description="Trim edges, seal exposed core and drill hinge/horn bores",
+                          makes="all"),
+               _INSPECT, _PACK],
+        checks=[FamilyCheck(description="Skin thickness at 6 points", gauge="ultrasonic thickness gauge",
+                            what="thickness", points=6), _TAP],
+        material_keywords=["cored control", "foam-cored", "foam cored", "cored airfoil", "cored wedge",
+                           "gfrp-cored", "cfrp-cored", "control surface"]),
+    ProcessFamily(
         id="printed", name="3D printed (FDM, SLS, MJF)",
         steps=[FamilyStep(kind="print_fdm", description="Print ({process}){material}{mass}{settings}", makes="all"),
-               FamilyStep(kind="bench", description="{cleanup}"),
+               FamilyStep(kind="bench", description="{cleanup}", when="supports"),
                FamilyStep(kind="anneal", description="{anneal}", when="anneal"),
                FamilyStep(kind="insert", description="Fit inserts in {inserts} hole(s)", when="inserts"),
                FamilyStep(kind="proof_test", description="{proof}", when="structural"),
@@ -197,14 +212,47 @@ def stacked_bodies(geo: PartGeometry) -> bool:
     return False
 
 
+_CORED_RE = re.compile(
+    r"\b(?:sandwich|foam|pvc|honeycomb|balsa|nomex|divinycell|airex|rohacell|cored|core)\b", re.I
+)
+_SOLID_LAMI_RE = re.compile(r"\b(?:solid\s+(?:laminate|skin|sheet|gfrp|cfrp)|g10|g-10|fr4|fr-4)\b", re.I)
+
+
+def is_cored_material(part: PartInput, geo: PartGeometry | None = None, mat: Material | None = None) -> bool:
+    """True when the part uses a foam/honeycomb cored sandwich laminate (not a solid skin or G10)."""
+    if mat is not None and mat.is_cored:
+        return True
+    if geo is not None and len(geo.members) >= 2 and stacked_bodies(geo):
+        return True
+    text = " ".join(x for x in (part.material, mat.name if mat else None,
+                                *([*mat.aliases] if mat else [])) if x)
+    if not text.strip():
+        return False
+    if _CORED_RE.search(text):
+        return True
+    if _SOLID_LAMI_RE.search(text):
+        return False
+    return False
+
+
 def _words(text: str) -> str:
     return " " + re.sub(r"[^a-z0-9+./-]+", " ", (text or "").lower()) + " "
 
 
-def _material_family(part: PartInput, cat: dict[str, ProcessFamily]) -> str | None:
-    """A family whose material words the part's material names (whole words)."""
-    t = _words(part.material or "")
-    for fid in ("wound_tube", "printed", "moulded_shell", "routed_panel",
+def _resolve_shop_material(part: PartInput, shop: ShopConfig | None) -> Material | None:
+    if shop is None or not (part.material or "").strip():
+        return None
+    from mfgr.routing.shop import resolve_material
+
+    return resolve_material(part.material, shop)
+
+
+def _material_family(part: PartInput, cat: dict[str, ProcessFamily],
+                     mat: Material | None = None) -> str | None:
+    """A family whose material words the part's material (or resolved shop material name) names."""
+    combined = " ".join(x for x in (part.material, mat.name if mat else None) if x)
+    t = _words(combined)
+    for fid in ("wound_tube", "printed", "cored_control_surface", "moulded_shell", "routed_panel",
                 *[k for k in cat if k not in BUILTIN_FAMILIES]):
         fam = cat.get(fid)
         if fam is None or fam.machined:
@@ -216,18 +264,32 @@ def _material_family(part: PartInput, cat: dict[str, ProcessFamily]) -> str | No
 
 def resolve_family(part: PartInput, geo: PartGeometry | None, shop: ShopConfig | None) -> tuple[str, str]:
     """(family id, why). The engineer's ``process_family`` wins; else a material that names
-    a family, else a stacked-body sandwich (routed panel), else machined."""
+    a family (with a planarity guard preventing 3D curved/tapered parts from falling into
+    flat 2D ``routed_panel``), else a stacked-body sandwich (routed panel), else a 2D
+    flat-cut profile (DXF/SVG), else machined."""
     if part.make_buy == "buy":
         return BUY, "bought item"
+    if part.make_buy == "consumable":
+        return CONSUMABLE, "consumable item"
     cat = catalogue(shop)
+    mat = _resolve_shop_material(part, shop)
     hint = (part.process_family or "").strip()
     if hint:
         if hint in cat:
             return hint, "declared on submission"
         return MACHINED, f"declared family '{hint}' is not known to this shop; routed as machined"
+    if Path(part.step_path or "").suffix.lower() in (".dxf", ".svg"):
+        return "routed_panel", "2D flat-cut profile (DXF/SVG)"
     if part.shell_thickness_mm:
         return "moulded_shell", "a shell thickness was declared"
-    by_mat = _material_family(part, cat)
+    by_mat = _material_family(part, cat, mat)
+    if by_mat == "routed_panel" and geo is not None and geo.is_planar_constant_thickness is False \
+            and not stacked_bodies(geo):
+        if is_cored_material(part, geo, mat):
+            return ("cored_control_surface",
+                    f"material '{part.material}' is cored and geometry is 3D non-planar/tapered (not a flat sheet)")
+        return ("moulded_shell",
+                f"material '{part.material}' on 3D non-planar/curved geometry (planarity guard: not a flat sheet)")
     if by_mat is not None:
         return by_mat, f"material '{part.material}' names it"
     if geo is not None and stacked_bodies(geo):
@@ -238,7 +300,7 @@ def resolve_family(part: PartInput, geo: PartGeometry | None, shop: ShopConfig |
 def is_machined(family: str | None, shop: ShopConfig | None = None) -> bool:
     if family in (None, MACHINED):
         return True
-    if family == BUY:
+    if family in (BUY, CONSUMABLE):
         return False
     f = catalogue(shop).get(family)
     return bool(f and f.machined)

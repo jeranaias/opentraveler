@@ -28,7 +28,6 @@ from ._occ import (
     parallel,
     perpendicular,
     ray_backing_plane,
-    ray_blocked,
     unit,
 )
 from ._step import OCC_ERRORS
@@ -70,9 +69,28 @@ class Ctx:
     feats: list[RawFeature] = field(default_factory=list)
     nb: dict[int, set[int]] = field(default_factory=dict)
     weld_faces: set[int] = field(default_factory=set)  # fillet weld bead faces (find_welds)
+    obb_normal: np.ndarray | None = None  # dominant cap-plane normal when solid is tilted / prismatic
+    prismatic_polygonal: bool = False  # True when constant-thickness 2.5D extrusion with polygonalized contour
+    _intersector: object = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.nb = {r.idx: neighbors(r, self.edges) for r in self.recs}
+
+    def ray_blocked(self, origin: np.ndarray, direction: np.ndarray, start: float = 1e-2) -> bool:
+        """Cached ray intersection against ctx.shape (loads shape once per analysis)."""
+        if self._intersector is None:
+            from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+
+            inter = IntCurvesFace_ShapeIntersector()
+            inter.Load(self.shape, 1e-6)
+            self._intersector = inter
+        from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+
+        d = unit(direction)
+        if float(np.linalg.norm(d)) < 0.5:
+            return False
+        self._intersector.Perform(gp_Lin(gp_Pnt(*map(float, origin)), gp_Dir(*map(float, d))), start, 1e9)
+        return self._intersector.NbPnt() > 0
 
     @property
     def size(self) -> np.ndarray:
@@ -339,6 +357,15 @@ def _above(ctx: Ctx, F: FaceRec, j: int) -> bool:
     return float(np.dot(ctx.recs[j].centroid - F.point, F.normal)) > LIN_TOL
 
 
+def _wall_faces_floor(F: FaceRec, W: FaceRec) -> bool:
+    """True when planar wall W faces into floor F (concave join), never away from it
+    (e.g. top/bottom plate faces meeting a convex outer-contour polygon facet)."""
+    if W.stype != "plane":
+        return True
+    pts = F.vertices or [F.point]
+    return any(float(np.dot(v - W.point, W.normal)) > LIN_TOL for v in pts)
+
+
 def _walls(ctx: Ctx, F: FaceRec, blends: list[int] | None = None) -> list[int]:
     """Faces rising from floor F (perpendicular planes, cylinders along its normal),
     found directly or through the floor fillets between them; the fillets go to
@@ -351,7 +378,7 @@ def _walls(ctx: Ctx, F: FaceRec, blends: list[int] | None = None) -> list[int]:
             continue
         W = ctx.recs[j]
         if _is_wall(ctx, F, W):
-            if _above(ctx, F, j) and j not in out:
+            if _above(ctx, F, j) and (not ctx.prismatic_polygonal or _wall_faces_floor(F, W)) and j not in out:
                 out.append(j)
         elif _is_floor_blend(F, W) and j not in seen_blends:
             seen_blends.append(j)
@@ -359,7 +386,7 @@ def _walls(ctx: Ctx, F: FaceRec, blends: list[int] | None = None) -> list[int]:
                 if k == F.idx or k in ctx.used or k in out:
                     continue
                 V = ctx.recs[k]
-                if _is_wall(ctx, F, V) and _above(ctx, F, k):
+                if _is_wall(ctx, F, V) and _above(ctx, F, k) and (not ctx.prismatic_polygonal or _wall_faces_floor(F, V)):
                     if V.stype == "cylinder" and not V.concave:
                         continue  # behind a blend only a pocket wall counts, not a boss rising from the face
                     out.append(k)
@@ -485,7 +512,7 @@ def find_gussets(ctx: Ctx) -> None:
             continue
         a, b = pair
         t = abs(float(np.dot(b.point - a.point, a.normal)))
-        if t <= LIN_TOL or ray_blocked(ctx.shape, F.point, F.normal):
+        if t <= LIN_TOL or ctx.ray_blocked(F.point, F.normal):
             continue  # the slanted edge of a gusset faces open air (its sides may face a twin gusset)
         k = int(np.argmax(np.abs(a.normal)))
         # the plate's envelope: its sides, the slanted edge and the small end faces at the
@@ -497,6 +524,15 @@ def find_gussets(ctx: Ctx) -> None:
         legs = [float(pts[:, i].max() - pts[:, i].min()) for i in others]
         if min(legs) < 3 * t:
             continue  # a chamfered rib or a bevel, not a plate between two plates
+        # A real gusset's slanted edge spans a major diagonal of the plate, not a tiny facet
+        # of a polygonalized contour on a flat rib or bracket.
+        f_pts = np.array(F.vertices) if F.vertices else np.array([F.centroid])
+        f_span = math.hypot(
+            float(f_pts[:, others[0]].max() - f_pts[:, others[0]].min()),
+            float(f_pts[:, others[1]].max() - f_pts[:, others[1]].min()),
+        )
+        if f_span < 0.4 * min(legs):
+            continue
         lo, hi = pts.min(axis=0), pts.max(axis=0)
         centre = (lo + hi) / 2
         centre[k] = (float(a.point[k]) + float(b.point[k])) / 2
@@ -585,6 +621,37 @@ def find_plates(ctx: Ctx) -> None:
             ctx.feats.append(RawFeature(FeatureKind.plate, sorted({F.idx for F in fa + fb}), params, n, centre))
 
 
+def _solid_extent_along(ctx: Ctx, direction: np.ndarray) -> tuple[float, float]:
+    """(min, max) projection of all solid vertices along unit `direction`."""
+    n = unit(direction)
+    pts = [v for r in ctx.recs for v in r.vertices]
+    if not pts:
+        corners = np.array([[x, y, z] for x in (ctx.bb_min[0], ctx.bb_max[0])
+                            for y in (ctx.bb_min[1], ctx.bb_max[1])
+                            for z in (ctx.bb_min[2], ctx.bb_max[2])], dtype=float)
+        projs = corners @ n
+        return float(projs.min()), float(projs.max())
+    arr = np.asarray(pts, dtype=float)
+    projs = arr @ n
+    return float(projs.min()), float(projs.max())
+
+
+def _slot_depth_valid(ctx: Ctx, floor_pt: np.ndarray, normal: np.ndarray, depth: float,
+                      tol: float = 0.05) -> bool:
+    """Physical depth guard for slots: floor must sit inside the solid's bounds along
+    the entry normal, and slot depth must not exceed the solid extent along that normal."""
+    if depth <= LIN_TOL:
+        return False
+    lo, hi = _solid_extent_along(ctx, normal)
+    extent = hi - lo
+    if extent <= LIN_TOL or depth > extent + tol:
+        return False
+    fp = float(np.dot(floor_pt, unit(normal)))
+    if fp < lo - tol or fp > hi + tol:
+        return False
+    return depth <= (hi - fp) + tol
+
+
 def find_depressions(ctx: Ctx) -> None:
     """Pockets, slots and steps: a planar floor with walls rising from it. (Keyseats
     and flats on turned parts are _grooves.find_shaft_keyseats / find_shaft_flats.)"""
@@ -607,7 +674,7 @@ def find_depressions(ctx: Ctx) -> None:
         blends = [b for b in blends if b not in claimed and b not in ctx.used]
         if not ws:
             continue
-        if ray_blocked(ctx.shape, F.point, F.normal):
+        if ctx.ray_blocked(F.point, F.normal):
             continue
         if ctx.weld_faces & ctx.nb[F.idx]:
             continue  # a plate face a weld bead stands on: a weldment member's face, not a machined step
@@ -622,6 +689,10 @@ def find_depressions(ctx: Ctx) -> None:
         depth = max(
             float(np.dot(v - F.point, F.normal)) for w in ws for v in ctx.recs[w].vertices
         ) if any(ctx.recs[w].vertices for w in ws) else 0.0
+        n_proj = [float(np.dot(v, F.normal)) for r in ctx.recs for v in r.vertices]
+        part_span = (max(n_proj) - min(n_proj)) if n_proj else 0.0
+        if depth <= LIN_TOL or (part_span > 0.0 and depth > part_span + LIN_TOL):
+            continue
         a, b, u = _in_plane_extent(ctx, F)
         length, width = max(a, b), min(a, b)
         planes = [ctx.recs[w] for w in ws if ctx.recs[w].stype == "plane"]
@@ -641,13 +712,24 @@ def find_depressions(ctx: Ctx) -> None:
         except OCC_ERRORS as exc:  # the time model falls back to length x width
             log.warning("pocket floor face %s: area not computed (%s: %s); length x width is used",
                         getattr(F, "idx", "?"), type(exc).__name__, exc)
+        # Opposed walls of a slot must face EACH OTHER across the opening (dot > 0),
+        # never outward away from each other like the two cap faces of a thin plate.
+        parallel_opp = (
+            len(planes) == 2
+            and float(np.dot(planes[0].normal, planes[1].normal)) < -1 + 1e-6
+        )
+        if parallel_opp and float(np.dot(planes[1].point - planes[0].point, planes[0].normal)) < -LIN_TOL:
+            continue
         opposed = (
-            len(planes) == 2 and float(np.dot(planes[0].normal, planes[1].normal)) < -1 + 1e-6
+            parallel_opp
+            and float(np.dot(planes[1].point - planes[0].point, planes[0].normal)) > LIN_TOL
         )
         if opposed:
             gap = abs(float(np.dot(planes[1].point - planes[0].point, planes[0].normal)))
         if closed:
             if opposed and len(cyls) == 2 and all(abs(c.radius - gap / 2) < LIN_TOL for c in cyls):
+                if not _slot_depth_valid(ctx, F.point, F.normal, depth):
+                    continue
                 kind = FeatureKind.slot
                 params["width"] = _r(gap)
             else:
@@ -655,6 +737,8 @@ def find_depressions(ctx: Ctx) -> None:
                 if cyls:
                     params["radius"] = _r(min(c.radius for c in cyls))
         elif opposed and not cyls:
+            if not _slot_depth_valid(ctx, F.point, F.normal, depth):
+                continue
             kind = FeatureKind.slot
             params["width"] = _r(gap)
             # slot length runs along the walls
@@ -663,6 +747,11 @@ def find_depressions(ctx: Ctx) -> None:
             if pts:
                 proj = [float(np.dot(p, wdir)) for p in pts]
                 params["length"] = _r(max(proj) - min(proj))
+            # Reject false blind slots on stepped / multi-body notches where wall height
+            # vastly exceeds the floor's contact length (e.g. narrow end-edge cutout whose
+            # side walls are large outer body faces, not machined slot walls).
+            if params["length"] > LIN_TOL and depth > 4.0 * params["length"] and gap > 4.0 * params["length"]:
+                continue
         else:
             kind = FeatureKind.step
             boss = _boss_top(ctx, F, ws, u, length, width)
@@ -722,15 +811,69 @@ def find_depressions(ctx: Ctx) -> None:
         ctx.add(RawFeature(kind, sorted({F.idx, *ws, *blends}), params, F.normal.copy(), loc))
 
 
+POLY_CIRCLE_MIN_EDGES = 8
+POLY_CIRCLE_RMS_MAX = 0.015  # 1.5% of radius
+POLY_CIRCLE_DEV_MAX = 0.030  # 3.0% of radius
+
+
+def _fit_polygonal_circle(pts_2d: list[tuple[float, float]]) -> tuple[float, float, float] | None:
+    """Fit a circle to unique 2D vertices of a closed polygonalized inner loop.
+    Returns (cx, cy, radius) when >= POLY_CIRCLE_MIN_EDGES unique vertices lie on a circle
+    within RMS <= 1.5% and max deviation <= 3.0% of radius with full angular coverage."""
+    if len(pts_2d) < POLY_CIRCLE_MIN_EDGES:
+        return None
+    # Deduplicate (top/bottom faces share the same 2D projected vertices)
+    buckets: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    for x, y in pts_2d:
+        key = (int(round(x * 1000.0)), int(round(y * 1000.0)))
+        buckets.setdefault(key, []).append((x, y))
+    if len(buckets) < POLY_CIRCLE_MIN_EDGES:
+        return None
+    ring = np.array([[sum(p[0] for p in v) / len(v), sum(p[1] for p in v) / len(v)]
+                     for v in buckets.values()], dtype=float)
+    x, y = ring[:, 0], ring[:, 1]
+    xm, ym = float(x.mean()), float(y.mean())
+    dx, dy = x - xm, y - ym
+    A = np.column_stack([2.0 * dx, 2.0 * dy, np.ones(len(dx))])
+    b = dx * dx + dy * dy
+    try:
+        sol, _, _, _ = np.linalg.lstsq(A, b, rcond=None)
+    except np.linalg.LinAlgError:
+        return None
+    cx, cy = xm + float(sol[0]), ym + float(sol[1])
+    r2 = float(sol[2] + sol[0] ** 2 + sol[1] ** 2)
+    if r2 <= 0.0625:  # radius <= 0.25 mm
+        return None
+    r = math.sqrt(r2)
+    err = np.abs(np.hypot(x - cx, y - cy) - r)
+    rms_rel = float(np.sqrt(np.mean(err ** 2))) / r
+    max_rel = float(np.max(err)) / r
+    if rms_rel > POLY_CIRCLE_RMS_MAX or max_rel > POLY_CIRCLE_DEV_MAX:
+        return None
+    # Require full closed loop around the fitted center (reject arcs / D-shapes)
+    ang = np.sort(np.arctan2(y - cy, x - cx))
+    gaps = np.diff(np.append(ang, ang[0] + TWO_PI))
+    if float(gaps.max()) > math.radians(65.0):
+        return None
+    return cx, cy, r
+
+
 def find_through_cutouts(ctx: Ctx) -> None:
     """Windows and through slots: a closed loop of walls along a principal axis with no
     floor, every wall facing the material across the opening. The plate axis first, then
-    the other two (a slot through the base plate of a tall weldment). (Holes are full
-    cylinders and were taken already; the outer profile faces open air.)"""
+    the other two (a slot through the base plate of a tall weldment), plus the tilted OBB
+    cap normal when the solid is rotated off the global axes."""
     prim = ctx.primary_axis
+    axes: list[np.ndarray] = []
+    if ctx.obb_normal is not None:
+        n = unit(ctx.obb_normal)
+        if not _axis_aligned(n):
+            axes.append(n)
     for k in sorted(range(3), key=lambda k: -abs(float(prim[k]))):
         ax = np.zeros(3)
         ax[k] = 1.0
+        axes.append(ax)
+    for ax in axes:
         _through_cutouts_along(ctx, ax)
 
 
@@ -741,7 +884,11 @@ def _through_cutouts_along(ctx: Ctx, ax: np.ndarray) -> None:
             (r.stype == "plane" and perpendicular(r.normal, ax, 1e-3))
             or (r.stype == "cylinder" and r.concave and parallel(r.axis.dv, ax, 1e-3) and not _full_cylinder([r])))
     }
-    blocked = {i for i in cand if ray_blocked(ctx.shape, ctx.recs[i].point, ctx.recs[i].normal)}
+    if len(cand) < 2:
+        return
+    blocked = {i for i in cand if ctx.ray_blocked(ctx.recs[i].point, ctx.recs[i].normal)}
+    lo_ax, hi_ax = _solid_extent_along(ctx, ax)
+    extent_ax = hi_ax - lo_ax
     seen: set[int] = set()
     for start in sorted(cand):
         if start in seen:
@@ -766,18 +913,35 @@ def _through_cutouts_along(ctx: Ctx, ax: np.ndarray) -> None:
         pts = [v for r in recs for v in r.vertices] or [r.centroid for r in recs]
         t = [float(np.dot(p, ax)) for p in pts]
         depth = max(t) - min(t)
-        if depth <= LIN_TOL:
+        if depth <= LIN_TOL or depth > extent_ax + 0.05:
             continue
         u = unit(np.cross(ax, [1.0, 0.0, 0.0]) if abs(ax[0]) < 0.9 else np.cross(ax, [0.0, 1.0, 0.0]))
         v = unit(np.cross(ax, u))
         pu, pv = [float(np.dot(p, u)) for p in pts], [float(np.dot(p, v)) for p in pts]
+        # Promote polygonalized circular through-bores (regular/near-regular N-gon loops,
+        # N >= 8, RMS <= 1.5%, max dev <= 3%) to recognized circular through_hole features.
+        if not cyls and len(planes) >= POLY_CIRCLE_MIN_EDGES:
+            fit = _fit_polygonal_circle(list(zip(pu, pv)))
+            if fit is not None:
+                cx, cy, radius = fit
+                dia = 2.0 * radius
+                params_h: dict[str, float] = {"diameter": _r(dia), "depth": _r(depth)}
+                d_round = round(dia, 2)
+                for drill, m_size in TAP_DRILLS.items():
+                    if abs(d_round - drill) < 0.051:
+                        params_h["tap_drill_for_M"] = float(m_size)
+                loc_h = cx * u + cy * v + max(t) * ax
+                ctx.add(RawFeature(FeatureKind.through_hole, sorted(group), params_h, ax.copy(), loc_h))
+                continue
         a, b = max(pu) - min(pu), max(pv) - min(pv)
         length, width = max(a, b), min(a, b)
         perim = sum(_profile_length(r, ax) for r in recs)
         params = {"length": _r(length), "width": _r(width), "depth": _r(depth), "perimeter": _r(perim),
                   "through": 1.0}
         kind = FeatureKind.pocket
-        if len(planes) == 2 and len(cyls) == 2 and float(np.dot(planes[0].normal, planes[1].normal)) < -1 + 1e-6:
+        if (len(planes) == 2 and len(cyls) == 2
+                and float(np.dot(planes[0].normal, planes[1].normal)) < -1 + 1e-6
+                and float(np.dot(planes[1].point - planes[0].point, planes[0].normal)) > LIN_TOL):
             gap = abs(float(np.dot(planes[1].point - planes[0].point, planes[0].normal)))
             if all(abs(c.radius - gap / 2) < LIN_TOL for c in cyls):
                 kind = FeatureKind.slot
@@ -933,7 +1097,7 @@ def find_outer_profile(ctx: Ctx) -> None:
             if F.stype == "cylinder" and any(f.kind == FeatureKind.fillet and F.idx in f.face_ids for f in ctx.feats):
                 perim += _profile_length(F, ax)  # rounded corners still count toward the cut length
             continue
-        if ray_blocked(ctx.shape, F.point, F.normal):
+        if ctx.ray_blocked(F.point, F.normal):
             continue
         ids.append(F.idx)
         perim += _profile_length(F, ax)
@@ -966,18 +1130,22 @@ def _body_flats(ctx: Ctx, ids: list[int], ax: np.ndarray) -> dict[str, float]:
         k = int(np.argmax(np.abs(n)))
         if abs(n[k]) < 1 - 1e-6 or abs(ax[k]) > 0.5:
             continue
-        if ray_blocked(ctx.shape, F.point, n):
+        if ctx.ray_blocked(F.point, n):
             continue  # an inside wall
         key = ("min" if n[k] < 0 else "max") + "xyz"[k]
         pk = (key, round(float(F.point[k]), 3))
         tot[pk] = tot.get(pk, 0.0) + float(F.area)
         pts = interior_points(F.face)
-        if pts and 2 * sum(ray_blocked(ctx.shape, p, n) for p in pts) > len(pts):
+        if pts and 2 * sum(ctx.ray_blocked(p, n) for p in pts) > len(pts):
             # most of the face looks into the part: an inside wall (a cavity end wall) whose
             # one test ray left through a bore. Kept (the sheet dimensions it), but marked
             inner.add(pk)
+    h_ax = max(float(np.dot(ctx.size, np.abs(ax))), 0.5)
+    min_flat_area = 2.0 * h_ax  # reject < 2 mm polygonized arc chord facets on circular disks
     best: dict[str, tuple[float, float]] = {}
     for (key, pos), area in tot.items():
+        if area < min_flat_area:
+            continue
         if key not in best or area > best[key][1] + 1e-9:
             best[key] = (pos, area)
     for key, (pos, area) in best.items():
@@ -1066,6 +1234,36 @@ def _rim_thickness(ctx: Ctx, F: FaceRec, height: float) -> float | None:
 
 # ---------------------------------------------------------------- rotational
 
+
+def _outer_angular_coverage(recs: list[FaceRec], line: AxisLine) -> float:
+    """Angular span (radians, in [0, 2*pi]) of outer coaxial cylindrical faces around ``line``."""
+    outer = [r for r in recs if r.stype == "cylinder" and not r.concave and r.axis is not None and r.axis.same(line)]
+    if not outer:
+        return 0.0
+    max_u = max(abs(r.u_span) for r in outer)
+    if max_u >= math.pi - 1e-3:
+        return min(2.0 * math.pi, max_u)
+    d = line.dv
+    ref = np.array([1.0, 0.0, 0.0]) if abs(d[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    e1 = unit(ref - np.dot(ref, d) * d)
+    e2 = np.cross(d, e1)
+    angles: list[float] = []
+    for r in outer:
+        for pt in r.vertices:
+            rad = line.radial(pt)
+            if float(np.linalg.norm(rad)) > LIN_TOL:
+                angles.append(math.atan2(float(np.dot(rad, e2)), float(np.dot(rad, e1))) % (2.0 * math.pi))
+        rad_p = line.radial(r.point)
+        if float(np.linalg.norm(rad_p)) > LIN_TOL:
+            angles.append(math.atan2(float(np.dot(rad_p, e2)), float(np.dot(rad_p, e1))) % (2.0 * math.pi))
+    if len(angles) < 2:
+        return max_u
+    angles.sort()
+    gaps = [angles[i + 1] - angles[i] for i in range(len(angles) - 1)]
+    gaps.append(2.0 * math.pi - (angles[-1] - angles[0]))
+    return max(max_u, 2.0 * math.pi - max(gaps))
+
+
 def rotational_axis(ctx: Ctx) -> AxisLine | None:
     total = sum(r.area for r in ctx.recs) or 1.0
     lines: list[AxisLine] = []
@@ -1085,7 +1283,8 @@ def rotational_axis(ctx: Ctx) -> AxisLine | None:
             elif r.stype == "plane" and parallel(r.normal, L.dv) and _plane_mostly_on(r, L, ctx.edges):
                 ok += r.area  # a turned face, even with bolt holes or a keyway through it
         frac = ok / total
-        if has_outer and frac > best_frac + 1e-9:
+        # Partial-arc cylindrical shells (< 180 deg outer sweep, e.g. curved hatches) are NOT turned solids
+        if has_outer and _outer_angular_coverage(ctx.recs, L) >= math.pi - 1e-3 and frac > best_frac + 1e-9:
             best, best_frac = L, frac
     return best if best_frac >= 0.85 else None
 
@@ -1105,19 +1304,35 @@ def find_turned(ctx: Ctx, line: AxisLine) -> None:
 
 def sheet_analysis(ctx: Ctx) -> SheetInfo | None:
     planes = [r for r in ctx.recs if r.stype == "plane"]
+    # Bucket planes by canonical normal direction so opposing-plane search runs in O(N)
+    # on high-face-count polygonalized extrusions instead of O(N^2).
+    buckets: dict[tuple[int, int, int], list[FaceRec]] = {}
+    for P in planes:
+        n = unit(P.normal)
+        for c in n:
+            if abs(c) > 1e-6:
+                cn = n if c > 0 else -n
+                break
+        else:
+            cn = n
+        key = (int(round(float(cn[0]) * 100.0)), int(round(float(cn[1]) * 100.0)), int(round(float(cn[2]) * 100.0)))
+        buckets.setdefault(key, []).append(P)
     best_pair: dict[int, tuple[float, int]] = {}
-    for A in planes:
-        for B in planes:
-            if B.idx == A.idx or float(np.dot(A.normal, B.normal)) > -1 + 1e-6:
-                continue
-            d = float(np.dot(A.point - B.point, A.normal))
-            if d <= LIN_TOL:
-                continue
-            q = B.point + d * A.normal  # B's interior point projected onto A
-            if classify_point(A.face, q) == "out":
-                continue
-            if A.idx not in best_pair or d < best_pair[A.idx][0] - 1e-9:
-                best_pair[A.idx] = (d, B.idx)
+    for grp in buckets.values():
+        if len(grp) < 2:
+            continue
+        for A in grp:
+            for B in grp:
+                if B.idx == A.idx or float(np.dot(A.normal, B.normal)) > -1 + 1e-6:
+                    continue
+                d = float(np.dot(A.point - B.point, A.normal))
+                if d <= LIN_TOL:
+                    continue
+                q = B.point + d * A.normal  # B's interior point projected onto A
+                if classify_point(A.face, q) == "out":
+                    continue
+                if A.idx not in best_pair or d < best_pair[A.idx][0] - 1e-9:
+                    best_pair[A.idx] = (d, B.idx)
     by_t: dict[float, set[int]] = {}
     for a, (d, b) in best_pair.items():
         if best_pair.get(b, (None, None))[1] != a:
@@ -1250,6 +1465,20 @@ def find_sheet_openings(ctx: Ctx, info: SheetInfo) -> None:
             arcs = [e for e in es if e.kind == "circle" and e.circle_radius]
             other = [e for e in es if e.kind not in ("line", "circle", "degenerate")]
             length, width = max(du, dv), min(du, dv)
+            if (len(lines) >= POLY_CIRCLE_MIN_EDGES and not arcs and not other):
+                fit = _fit_polygonal_circle(list(zip(pu, pv)))
+                if fit is not None:
+                    cx, cy, radius = fit
+                    dia = 2.0 * radius
+                    params_h: dict[str, float] = {"diameter": _r(dia), "depth": _r(info.thickness)}
+                    d_round = round(dia, 2)
+                    for drill, m_size in TAP_DRILLS.items():
+                        if abs(d_round - drill) < 0.051:
+                            params_h["tap_drill_for_M"] = float(m_size)
+                    t_vals = [float(np.dot(p, A.normal)) for p in pts]
+                    loc_h = cx * u + cy * v + (sum(t_vals) / len(t_vals)) * unit(A.normal)
+                    ctx.add(RawFeature(FeatureKind.through_hole, sorted(comp), params_h, A.normal.copy(), loc_h))
+                    continue
             params = {"length": _r(length), "width": _r(width), "depth": _r(info.thickness), "through": 1.0}
             kind = FeatureKind.pocket
             if (len(lines) == 2 and len(arcs) == 2 and not other

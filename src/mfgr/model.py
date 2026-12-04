@@ -86,6 +86,7 @@ class StockKind(str, Enum):
     bar_round = "bar_round"
     bar_rect = "bar_rect"
     sheet = "sheet"
+    tube = "tube"
 
 
 class Member(BaseModel):
@@ -118,6 +119,12 @@ class PartGeometry(BaseModel):
     bodies: int = 1  # solid bodies in the file (more than one: a weldment or an assembly)
     members: list[Member] = Field(default_factory=list)  # the bodies when there is more than one
     warnings: list[str] = Field(default_factory=list)  # geometry problems every downstream line must flag
+    obb_size_mm: tuple[float, float, float] | None = None  # sorted (L, W, T) true oriented bounding box
+    prismatic_polygonal: bool = False  # constant-thickness 2.5D extrusion with polygonalized contour
+    arc_sweep_deg: float | None = None  # dominant cylindrical sweep angle (0..360 deg), when cylindrical
+    is_planar_constant_thickness: bool | None = None  # True when opposing parallel planar caps bound thickness
+    largest_flat_axis: Literal["+x", "-x", "+y", "-y", "+z", "-z"] | None = None  # build-up axis for largest flat face
+    needs_supports: bool | None = None  # whether overhangs in build orientation exceed support threshold
 
 
 # ---------- part / shop ----------
@@ -162,6 +169,10 @@ class PrintSpec(BaseModel):
     load_direction: str | tuple[float, float, float] | None = None
     load_n: float | None = None
     slicer_min: float | None = None  # slicer-reported print time per part, minutes
+    bed_max_mm: tuple[float, float, float] | None = None  # printer build volume (X, Y, Z) for envelope check
+    orientation_note: str | None = None  # explicit build-plate orientation caption for drawing triad/notes
+    load_axis_label: str | None = None  # explicit structural load-path description (replaces generic placeholder)
+    proof_note: str | None = None  # explicit structural proof-load / acceptance note when load_n is pending
     sources: dict[str, str] = Field(default_factory=dict)  # resolved spec: field -> where it came from
 
 
@@ -202,33 +213,60 @@ class PartInput(BaseModel):
     material: str | None = None  # None -> the draft must ask
     quantity: int | None = None  # typical lot size; None -> ask
     finish: str | None = None
-    step_path: str
+    step_path: str = ""
     requirements: list[Requirement] = Field(default_factory=list)  # print tolerances (optional)
     notes: list[str] = Field(default_factory=list)  # print notes ("weld all around", "break edges ...")
     # the shop's own drawing PDF, attached by the engineer: it is released in place of the
     # generated sheet (path on this machine; None == the generated drawing)
     drawing_pdf: str | None = None
-    # make or buy: a bought item gets no stock, routing or drawing, only a receiving-inspection
-    # plan (supplier, MPN, quantity, visual, mass and the shop's receiving checks)
-    make_buy: Literal["make", "buy"] = "make"
-    supplier: str | None = None  # bought items: who supplies it (optional)
-    mpn: str | None = None  # bought items: the manufacturer part number (optional)
+    # make, buy, or consumable:
+    # - make: full manufacturing routing, inspection plan and orthographic drawing
+    # - buy: receiving inspection plan and source-control / envelope drawing
+    # - consumable: receiving / lot-control inspection plan and consumable specification sheet
+    make_buy: Literal["make", "buy", "consumable"] = "make"
+    supplier: str | None = None  # bought / consumable items: who supplies it (optional)
+    mpn: str | None = None  # bought / consumable items: the manufacturer part number (optional)
     mass_kg: float | None = None  # the declared (datasheet / design) mass, checked on receipt
     receiving_checks: list[str] = Field(default_factory=list)  # extra receiving checks for this item
+    # consumable / procurement specification fields (optional)
+    spec: str | None = None  # governing material or process specification (e.g. MIL / ASTM / shop spec)
+    unit: str | None = None  # unit of measure for consumables (e.g. "g", "mL", "m", "ea")
+    cure_min: float | None = None  # cure duration in minutes (adhesives, coatings, potting)
+    shelf_life_days: int | None = None  # shelf life in days for lot/expiry receiving check
+    storage_temp: str | None = None  # storage requirement (e.g. "15-25 C, dry")
     # the process family the engineer declares (mfgr.families): machined, routed_panel, printed,
     # moulded_shell, wound_tube or a shop-declared one. None == detected from geometry + material
     process_family: str | None = None
-    # the in-plane outline is controlled by the cut file (DXF): outline dims are reference,
+    # the in-plane outline is controlled by the cut file (DXF/SVG): outline dims are reference,
     # only overall size, holes and thickness are toleranced
     dxf_controlled: bool = False
     dxf_file: str | None = None  # the controlling cut file's name, printed in the outline note
-    shell_thickness_mm: float | None = None  # moulded shell modelled as a surface: its laminate thickness
+    cad_controlled: bool = False  # Mode 2 ASME Y14.41: 3D STEP model governs untoleranced lofted/curved surfaces
+    cad_profile_tol_mm: float | None = None  # general surface profile / trim tolerance (+/- mm) for CAD-mastered parts
+    shell_thickness_mm: float | None = None  # moulded shell surface or flat profile thickness (mm)
+    shell_thickness_tol_mm: float | None = None  # explicit +/- tolerance on shell_thickness_mm (mm)
+    mass_tol_pct: float | None = None  # per-part mass inspection tolerance (+/- %), overriding shop receiving default
+    mass_is_estimate: bool = False  # label pre-build design/CAD mass as EST / ESTIMATE on sheet
+    ply_schedule: str | list[dict] = ""  # composite layup summary string or ASME Y14.37 ply schedule table rows
+    warp_direction: str | None = None  # 0-deg fiber/warp reference axis & label (e.g. "+X FUSELAGE AXIS")
+    revisions: list[dict] = Field(default_factory=list)  # ASME Y14.35 revision history rows
+    general_tol_note: str | None = None  # optional override for Note 2 general tolerance block
     project: str | None = None  # the project / programme the part belongs to
     customer: str | None = None  # the customer or owner of the part
     variant: str | None = None  # configuration / variant, printed in the title block when the shop asks
     print_spec: PrintSpec | None = None  # printed parts: the print settings the engineer states
     #: strict release order (opt-in): part numbers released before this one (e.g. its fixtures)
     release_after: list[str] = Field(default_factory=list)
+    # optional procurement, facility, composite, cut-profile & traceability fields
+    facility: str = ""
+    unit_cost: float | None = None
+    currency: str = ""
+    cure_cycle: str = ""
+    kit_qty: int | None = None
+    cut_dxf_path: str = ""
+    serialized: bool = False
+    critical: bool = False
+    flight_critical: bool = False
 
 
 class WorkCenter(BaseModel):
@@ -251,11 +289,13 @@ class WorkCenter(BaseModel):
     rates_include_overhead: bool = False  # labor/machine rates are fully burdened: no separate overhead
     axes: int | None = None  # machine axes (capability, shown on the Shop page)
     carbon_id: str | None = None  # the Carbon workCenter this one stands for (overrides the mapping file)
+    facility: str = ""  # facility/site tag for work-center affinity routing
+    cure_batch_capacity: int | None = None  # parts per thermal/cure oven batch (overrides kind default)
 
 
 #: the work-center kinds the machining rules know; a shop may declare more (WorkCenterKind)
 BUILTIN_WC_KINDS = ("saw", "mill_3ax", "mill_5ax", "lathe", "laser", "brake", "weld", "deburr", "finish", "inspect",
-                    "cmm", "pack", "outside", "press")
+                    "cmm", "pack", "outside", "press", "receiving", "proof_test", "ndt", "paint")
 
 
 class WorkCenterKind(BaseModel):
@@ -271,6 +311,9 @@ class WorkCenterKind(BaseModel):
     rate: float = 0.0  # minutes per unit: m2 (area), kg (mass), cm3 (volume), m (length), each (count)
     setup_min: float = 0.0  # setup per lot
     labour_share: float = 1.0  # share of the run time a person attends (0 == unattended, e.g. a cure)
+    batch_mode: bool = False  # True for batch thermal/cure steps: lot cycle scales by ceil(qty / cure_batch_capacity)
+    cure_batch_capacity: int | None = None  # default parts per batch when batch_mode is True
+    load_unload_min_per_part: float = 0.0  # attended per-part load/unload time added to a batch step
 
 
 class FamilyStep(BaseModel):
@@ -282,7 +325,8 @@ class FamilyStep(BaseModel):
     makes: Literal["all", "holes", "none"] = "none"
     # holes: only when the part has holes; inserts: only when the print calls for inserts
     # anneal: the print spec asks for annealing; structural: a load-bearing printed part
-    when: Literal["always", "holes", "inserts", "dxf", "anneal", "structural"] = "always"
+    # cored: only when the material is a cored sandwich; supports: only when supports/depowdering are needed
+    when: Literal["always", "holes", "inserts", "dxf", "anneal", "structural", "cored", "supports"] = "always"
 
 
 class FamilyCheck(BaseModel):
@@ -318,6 +362,9 @@ class TitleBlockOptions(BaseModel):
     pdf_creator: str | None = None  # neutral PDF creator; None == the generator's own name
     pdf_producer: str | None = None  # neutral PDF producer
     pdf_author: str | None = None
+    drawn_by: str | None = None  # populates DRAWN cell in title block
+    iso_sheets_only: bool = False  # keep sheet selection strictly on ISO A4/A3/A2 (never ANSI C)
+    mass_is_estimate: bool = False  # label pre-build mass values as EST / ESTIMATE
 
 
 class StockForm(BaseModel):
@@ -339,6 +386,9 @@ class Material(BaseModel):
     cutting_class: str | None = None  # whose cutting data to use (a code in mfgr.routing.shop.CUTTING_DATA)
     forms: list[StockForm] = Field(default_factory=list)  # empty = any form
     carbon_item: str | None = None  # readable id of the Carbon Material item (overrides the mapping file)
+    stock_price_per_kg: float | None = None  # optional stock material price per kg
+    stock_price_per_m2: float | None = None  # optional sheet/laminate stock price per m2
+    is_cored: bool = False  # True for foam/honeycomb cored sandwich laminates requiring edge sealing
 
 
 class Process(BaseModel):
@@ -470,6 +520,9 @@ class ShopConfig(BaseModel):
     title_block: TitleBlockOptions | None = None
     printing: PrintShop | None = None  # printers, plates and per-material print defaults
     assembly_gates: list[AssemblyGatePolicy] = Field(default_factory=list)  # ASM-08..12 per process pack
+    insert_hole_max_mm: float = 40.0  # max hole diameter (mm) eligible for potted inserts/bushes
+    currency: str = "USD"  # ISO-4217 currency code for quotes & traveler costing
+    erp_label: str = "ERP"  # display name for the connected ERP / release target
 
 
 # ---------- drafts ----------
@@ -679,8 +732,18 @@ APPROVAL_FIELDS = {"status", "approved_by", "approved_at", "approval_sha256", "e
 _LATER_DEFAULTS = {
     "part": {"drawing_pdf": None, "make_buy": "make", "supplier": None, "mpn": None, "mass_kg": None,
              "receiving_checks": [], "process_family": None, "dxf_controlled": False, "dxf_file": None,
-             "shell_thickness_mm": None, "project": None, "customer": None, "variant": None,
-             "print_spec": None, "release_after": []},
+             "cad_controlled": False, "cad_profile_tol_mm": None,
+             "shell_thickness_mm": None, "shell_thickness_tol_mm": None,
+             "mass_tol_pct": None, "mass_is_estimate": False,
+             "warp_direction": None, "revisions": [], "general_tol_note": None,
+             "project": None, "customer": None, "variant": None,
+             "print_spec": None, "release_after": [], "spec": None, "unit": None,
+             "cure_min": None, "shelf_life_days": None, "storage_temp": None,
+             "facility": "", "unit_cost": None, "currency": "", "ply_schedule": "", "cure_cycle": "",
+             "kit_qty": None, "cut_dxf_path": "", "serialized": False, "critical": False,
+             "flight_critical": False},
+    "geometry": {"obb_size_mm": None, "prismatic_polygonal": False, "arc_sweep_deg": None,
+                 "is_planar_constant_thickness": None, "largest_flat_axis": None, "needs_supports": None},
     "routing": {"family": None, "print_spec": None},
     "inspection": {"kind": None},
     "drawing": {"required": True},
