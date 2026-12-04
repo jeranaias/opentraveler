@@ -1,196 +1,196 @@
 # OpenTraveler
 
-OpenTraveler reads a STEP file and drafts a routing with setup and run times, an inspection plan and a 2D drawing. An engineer reviews and approves the draft, and Release writes it into [Carbon ERP](https://carbon.ms) and reads it back.
+OpenTraveler drafts routings, inspection plans, ballooned 2D drawings, and collision-checked assembly build packages straight from CAD and BOMs.
+Engineers settle flagged decisions, clear physical release gates, sign with a SHA-256 content hash, and release to [Carbon ERP](https://carbon.ms) with read-back verification or export a standalone Technical Data Package.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![CI](https://github.com/jeranaias/opentraveler/actions/workflows/ci.yml/badge.svg)](https://github.com/jeranaias/opentraveler/actions/workflows/ci.yml)
+[![Drawings](https://github.com/jeranaias/opentraveler/actions/workflows/drawings.yml/badge.svg)](https://github.com/jeranaias/opentraveler/actions/workflows/drawings.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
 [![Testbench](https://img.shields.io/endpoint?url=https%3A%2F%2Fjeranaias.github.io%2Fopentraveler%2Fstatus%2Ftestbench.json)](https://jeranaias.github.io/opentraveler/results/)
 
-## Who it's for
-
-Small and mid-size machine shops, and the manufacturing engineers in them, who turn customer CAD into routings, inspection plans and travelers by hand. OpenTraveler drafts that paperwork from the model; the engineer checks it, settles what the draft could not know, signs it and releases it to the ERP. Nothing reaches the shop floor without a named approval.
-
-<img alt="Walkthrough: open OT-1003, step through its setups, settle its decisions, approve and release to a mock Carbon, then bulk-confirm a group on the Decisions page" src="docs/media/demo.gif" width="900">
-
-<sub>Recorded from the sample-data build, the same one as the live demo.</sub>
-
-**Try it in your browser:** [live demo](https://jeranaias.github.io/opentraveler/demo/) (sample data, runs entirely in the page, nothing is sent anywhere). Settle a part's decisions, approve it and release it to a mock Carbon.
-
-## Where it stands
-
-It works end to end on our eight example parts. It has not been used in a real shop yet: the parts are our own models, the time calibration in the tests uses synthetic history, and release to Carbon has been proven by direct database writes to a self-hosted instance, with the HTTP path tested against a mock. [docs/STATUS.md](docs/STATUS.md) has what is measured, how, and what is not proven; open work by area is in the [roadmap](#roadmap).
-
-- **Try it now** if you want to tinker or contribute: the demo above, or `docker compose up --build` ([Quickstart](#quickstart)).
-- **Evaluating it for a shop?** The [pilot playbook](docs/pilot-playbook.md) runs it on five parts you have already made, against your own routings, prints and job actuals.
-- **Drawings:** all 8 sample sheets pass the drawing checker ([sheets](https://jeranaias.github.io/opentraveler/drawings/)). Next drawing work is open to contributors, from templates per part family to inch mode ([issues](https://github.com/jeranaias/opentraveler/issues?q=is%3Aissue+label%3Adrawings)).
-- **Want to help?** Pick an area in the [roadmap](#roadmap), then read [CONTRIBUTING.md](CONTRIBUTING.md). Start with the [good first issues](https://github.com/jeranaias/opentraveler/labels/good%20first%20issue).
-
-## The review UI
-
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/media/ui-parts-light.png">
-  <img alt="Parts list: each draft as a card with its model, status, open decisions, cycle time, operation and check counts" src="docs/media/ui-parts-dark.png" width="900">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/part-decide-dark.webp">
+  <img alt="OpenTraveler part review: OT-1001 robot elbow bracket coloured by machining setup beside its To decide cards, live export toolbar, and project switcher" src="docs/images/part-decide-light.webp" width="900">
 </picture>
 
-<sub>Parts. Every draft waits for review before release.</sub>
+<sub>Live server running on the synthetic multi-project demo (`bracket-kit` / `OT-1001`): 3D model coloured by setup, structured **To decide** cards, project switcher in the top bar, and one-click shop-floor exports.</sub>
+
+**Try it in your browser:** [live demo](https://jeranaias.github.io/opentraveler/demo/) (runs in-page on synthetic sample data; nothing is sent anywhere) · **Evaluating for a shop?** See the [pilot playbook](docs/pilot-playbook.md) · **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **Measured status:** [docs/STATUS.md](docs/STATUS.md).
+
+## Feature tour
+
+### Multi-project dashboards & switcher
+
+Organize parts, drawings, assemblies, releases, and shop resource usage across multiple programmes from a global **Project Switcher** in the navigation bar. Switch, search, and sort projects by name, part count, update time, or readiness, and monitor per-project progress rings, drawing-gate meters, and `ASM-01..12` status rails in real time.
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/media/ui-review-light.png">
-  <img alt="OT-1003 review: the 3D model coloured by setup next to the To decide list, one card per decision with its control" src="docs/media/ui-review-dark.png" width="900">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/parts-list-dark.webp">
+  <img alt="OpenTraveler Parts list and All-projects readiness dashboards showing synthetic projects bracket-kit and mini-uav-demo with readiness rings, drawing and assembly check progress bars, and 3D part cards" src="docs/images/parts-list-light.webp" width="900">
 </picture>
 
-<sub>A part opens on its **To decide** list: one card per decision, in shop language, with the control next to it. The model is coloured by setup.</sub>
+<sub>All-projects overview (`#/`): per-project readiness rings, drawing acceptance bars, `ASM-01..12` gate dots, and live 3D part thumbnails with make/buy/family filters across `bracket-kit` and `mini-uav-demo`.</sub>
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/media/ui-decisions-light.png">
-  <img alt="Decisions page: open decisions on all parts grouped by cause, one group expanded with its lines and a single reason field" src="docs/media/ui-decisions-dark.png" width="900">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/projects-switcher-dark.webp">
+  <img alt="Global Project Switcher dropdown open on bracket-kit showing inline project filter, Name/Parts/Updated/Ready sort controls, per-project drawing and assembly check counts, and active project telemetry strip" src="docs/images/projects-switcher-light.webp" width="900">
 </picture>
 
-<sub>The **Decisions** page groups the same question across every part, so a shop-wide answer is given once: confirm a group, always accept a kind, or fix it at the source in Shop.</sub>
+<sub>Scoped project view (`#/?project=bracket-kit`): open switcher with live search and sort, active project telemetry strip, one-click **Download TDP ZIP**, and URL-persisted scoping across Parts, Assemblies, Decisions (`#/decisions`), Compare (`#/compare`), Releases, and Shop.</sub>
+
+### Deterministic routing & setup planning
+
+Upload `.step`/`.stp`, `.stl`, `.obj`, `.glb`, `.3mf`, `.dxf`, or `.svg` parts with optional print requirements (`meta.json` or inline rows) and 1:1 cut profiles. OpenTraveler routes machined, turned, sheet-metal, and welded parts alongside built-in process families (`routed_panel`, `printed` FDM/SLS/MJF, `moulded_shell`, `wound_tube`, `cored_control_surface`) plus `buy` receiving plans and `consumable` specs.
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/media/ui-release-light.png">
-  <img alt="Release dialog: six steps from part to read-back, all green, with the Carbon ids and Matches the approved draft, 0 differences" src="docs/media/ui-release-dark.png" width="640">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/part-routing-dark.webp">
+  <img alt="OT-1001 Routing tab showing the 3D bracket coloured by machining setup beside the lot timeline Gantt bar and operation table with SAW-01, VMC-01 Setup 1 and Setup 2, setup/run/machine minutes, and ready/flagged statuses" src="docs/images/part-routing-light.webp" width="900">
 </picture>
 
-<sub>Release writes the approved draft to Carbon in six steps, then reads it back and compares it; any difference fails the release.</sub>
+<sub>**Routing** tab for `OT-1001`: lot timeline Gantt bar (`14 h 50 min` for lot 25), setup-coloured 3D part matching Setup 1 (`+Z`) and Setup 2 (`-Z`), per-operation setup/run/machine times, and flagged decision indicators.</sub>
+
+### Generated 2D drawings & ballooned inspection
+
+Every part drafts a third-angle orthographic, section, and isometric SVG/PDF/DXF drawing bound to the inspection plan by `Measure` (never guessed by matching numbers) and checked by the SVG linter (`mfgr.drawing_lint`). Clicking any balloon or inspection row highlights the matching callout, gauge, and tolerance.
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/media/ui-shop-light.png">
-  <img alt="Shop page: the sample shop's work centers with rates and limits" src="docs/media/ui-shop-dark.png" width="900">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/part-drawing-dark.webp">
+  <img alt="Drawing tab for OT-1001 showing the generated A3 multi-view and section A-A engineering drawing with 30 linked balloons, balloon 1 highlighted, and All drawing checks passed footer" src="docs/images/part-drawing-light.webp" width="900">
 </picture>
 
-<sub>Shop: work centers, materials, finishes and suppliers, tools and review rules. The demo uses a sample shop.</sub>
+<sub>Generated `OT-1001` drawing in the review UI: 30 balloons synced with the inspection list, `All drawing checks passed`, and direct PDF / DXF / SVG links. Native generators also cover **wire harnesses** (ASME Y14.44, `HAR-01..06`), **CNC nest layouts** (`NST-01..05`), **tooling fixtures**, **multi-view General Arrangements**, **composite/cylindrical shells**, and **broken views** ([docs/native-drawing-types.md](docs/native-drawing-types.md)).</sub>
 
-## Example parts
+### Assemblies: 3D step player & shared insertion paths
 
-Eight parts modelled for testing, from a machined bracket to a weldment and a bent sheet-metal chassis. Each runs through the whole pipeline; STEP files come from `examples/hero/make_all.py`.
+Assemblies combine EBOM/MBOM reconciliation, roll-ups (attended touch labour separated from unattended cure, cost, critical-path lead time, mass, and CG), a collision-checked 3D **StepPlayer** sharing canonical insertion paths with the backend solver, a geometry-only deterministic build proposer, and a Design-for-Assembly (DFA) report with `opentraveler.change_request/1` JSON export ([docs/ASSEMBLY_RIGOR.md](docs/ASSEMBLY_RIGOR.md)).
+
+<img alt="Animated walkthrough of the EX-CART-100 synthetic assembly stepping through all ten build operations in the 3D StepPlayer with shared insertion paths and all twelve ASM-01 through ASM-12 checks passing" src="docs/images/assembly-step-player.gif" width="900">
+
+<sub>3D StepPlayer walking through all 10 build operations of the synthetic `EX-CART-100` cart (frame rails on jig -> bonded deck -> oven cure -> axles & wheels -> control box -> final mount & weigh check).</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/assembly-player-dark.webp">
+  <img alt="EX-CART-100 assembly review showing Step 9 in the 3D StepPlayer with axles, chassis, wheels, and control box assembled beside attended labour, unattended cure, cost, lead time, mass roll-ups, and 12 passing ASM-01 through ASM-12 gates" src="docs/images/assembly-player-light.webp" width="900">
+</picture>
+
+<sub>`EX-CART-100` Step 9 of 10: colour-coded parts landing on the shop floor beside attended labour (`5.3 h`) vs unattended cure (`2.0 h`), cost (`USD 571.34`), critical-path lead time (`15.6 d`), mass (`15.75 kg`), and all 12 green release gates.</sub>
+
+### Exact TriBVH collision detection & physical release gates
+
+By default, physical gates **`ASM-08`–`ASM-12`** block approval until every part is supported under gravity (`ASM-08`), clears installed solids via exact triangle BVH surface distance (`ASM-09`), has a swept collision-free insertion path sampled along the exact StepPlayer ease-out curve (`ASM-10`), declares how the builder locates it (`ASM-11`), and carries a complete method statement (`ASM-12`). Blocked insertions stop red at the exact collision fraction so engineers can re-sequence, edit path waypoints, or record a named, audited gate waiver.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/assembly-collision-dark.webp">
+  <img alt="SYN-BOX-100 slotted-rib box showing an exact TriBVH ASM-10 collision: longitudinal stringer stopped red at 71 percent travel against the closing rib with 2.53 mm overlap, Edit Path Waypoints, and Waive gate controls" src="docs/images/assembly-collision-light.webp" width="900">
+</picture>
+
+<sub>Synthetic collision case (`SYN-BOX-100` in `mini-uav-demo`): `ASM-10` catches the longitudinal stringer hitting the closing rib at 71% of travel (`2.53 mm` overlap) and blocks release until re-sequenced, re-routed with custom waypoints, or waived by name.</sub>
+
+### Shop-floor travelers, work instructions & exports
+
+Every part draft and approved assembly produces shop-floor documentation directly from the UI and REST API—read-only and idempotent on `GET` (with `?units=in` inward-rounded inch conversion) or persisted to the append-only audit log on `POST`. Approved assemblies support serial-tracked floor travelers with sequential operation sign-offs, measured inspection capture, NCR tagging, and planned-vs-actual minute tracking.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/assembly-travelers-dark.webp">
+  <img alt="EX-CART-100 Travelers tab showing serial SN 001 with approval hash, 2 of 10 operations signed off by m.chen with measured inspection values and actual versus planned minutes, tablet view, print PDF, and DRAFT Preview Traveler export" src="docs/images/assembly-travelers-light.webp" width="900">
+</picture>
+
+<sub>**Travelers** tab for `EX-CART-100` (`SN 001`): bound to approval hash `0dfc48681993`, showing completed operation sign-offs with measured values and actual vs planned minutes alongside tablet view, printable PDF, and `DRAFT Preview Traveler (PDF)`.</sub>
+
+| Output | Endpoint | Format | Notes |
+|---|---|---|---|
+| Part exports | `GET /drafts/{id}/exports/{kind}` | PDF, `.xlsx`, `.qif`, CSV, ZIP | `traveler`, `fai` (AS9102 1–3), `qif`, `quote`, `print`, `inspection`, `erp`, `packet`; read-only `GET`, `?units=in` ([docs/exports.md](docs/exports.md)) |
+| Assembly docs | `GET /assemblies/{id}/outputs/{name}` | PDF, HTML, SVG, DXF, CSV | Drawings, work-instruction booklet, DFA report, serial travelers, plus `/kits.pdf`, `/kits.csv`, `/ebom.csv`, `/mbom.csv`, `/traveler/preview.pdf` |
+| Project overview | `GET /projects`, `/projects/{project}/dashboard` | JSON | Cached read-only per-project readiness, drawings, assembly gate counts, and shop usage |
+| Project TDP | `GET /projects/{project}/package.zip` | ZIP + SHA-256 manifest | Bundles BOM, quote, drawings, travelers, cut profiles, assembly docs, and `MANIFEST_SHA256.json` |
+| Revision compare | `GET /compare` (`#/compare`) | JSON & UI | Deterministic diff of added/removed/changed parts, mass/cost deltas, drawing status, and assembly gates |
+
+## Synthetic example catalog
+
+Eight synthetic parts in `examples/hero/` exercise milled, turned, sheet-metal, casting, and welded pipelines (`examples/hero/make_all.py`). Additional synthetic generators live in `examples/printed/parts.py` (3D-printed bracket and cover), `mfgr.assembly.example` (`EX-CART-100` 3-level cart), and `mfgr.assembly.examples_rigor` (`SYN-BOX-100`, `SYN-ENC-200`, `SYN-HRN-300`, `SYN-INV-400`).
 
 <table><tr><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/robot_elbow_bracket_dark.png"><img alt="OT-1001 Robot elbow bracket" src="examples/hero/img/robot_elbow_bracket.png" width="200"></picture><br><sub><b>OT-1001</b> Robot elbow bracket</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/gearbox_housing_dark.png"><img alt="OT-1002 Gearbox housing" src="examples/hero/img/gearbox_housing.png" width="200"></picture><br><sub><b>OT-1002</b> Gearbox housing</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/quad_motor_mount_dark.png"><img alt="OT-1003 Quad motor mount" src="examples/hero/img/quad_motor_mount.png" width="200"></picture><br><sub><b>OT-1003</b> Quad motor mount</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/spindle_shaft_dark.png"><img alt="OT-1004 Spindle shaft" src="examples/hero/img/spindle_shaft.png" width="200"></picture><br><sub><b>OT-1004</b> Spindle shaft</sub></td></tr><tr><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/sheet_enclosure_dark.png"><img alt="OT-1005 Sheet-metal chassis" src="examples/hero/img/sheet_enclosure.png" width="200"></picture><br><sub><b>OT-1005</b> Sheet-metal chassis</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/heatsink_block_dark.png"><img alt="OT-1006 Finned heatsink" src="examples/hero/img/heatsink_block.png" width="200"></picture><br><sub><b>OT-1006</b> Finned heatsink</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/pump_hub_dark.png"><img alt="OT-1007 Pump coupling hub" src="examples/hero/img/pump_hub.png" width="200"></picture><br><sub><b>OT-1007</b> Pump coupling hub</sub></td><td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="examples/hero/img/welded_bracket_dark.png"><img alt="OT-1008 Welded clevis" src="examples/hero/img/welded_bracket.png" width="200"></picture><br><sub><b>OT-1008</b> Welded clevis</sub></td></tr></table>
 
 ## Quickstart
 
+### Local clean venv (Python 3.12 + [uv](https://docs.astral.sh/uv/))
+
 ```sh
 git clone https://github.com/jeranaias/opentraveler && cd opentraveler
-docker compose up --build              # API + review UI on http://localhost:8000, mock Carbon
-uv run python examples/hero/make_all.py   # 8 example STEP files in examples/hero/out/
+uv sync --frozen --python 3.12
+uv run python examples/hero/make_all.py             # 8 synthetic STEP files in examples/hero/out/
+uv run python -m mfgr.assembly.example out/cart     # synthetic EX-CART-100 BOM, sequence, meshes, shop.json
+uv run uvicorn mfgr.api.app:app --host 127.0.0.1 --port 8000
 ```
 
-The second command needs [uv](https://docs.astral.sh/uv/) (it installs the Python dependencies on first run); the first needs only Docker.
-
-Open http://localhost:8000, upload a STEP file from `examples/hero/out/`, answer the draft's questions, review the flagged lines, approve and release. Releases go to an in-process mock Carbon unless you set a backend. The first `--build` takes a few minutes; later starts take seconds.
-
-To release into a real Carbon:
+Build the review UI once so FastAPI serves it at `http://127.0.0.1:8000` (API OpenAPI docs live at `/docs`):
 
 ```sh
-CARBON_BACKEND=http CARBON_API_URL=https://your-carbon-host CARBON_API_KEY=your-api-key docker compose up
+cd web && npm ci && npm run build && cd ..
 ```
 
-More in [docs/QUICKSTART.md](docs/QUICKSTART.md): the HTTP flow step by step, every endpoint, local development without Docker, and the MCP server (`docker compose --profile mcp up`).
+### Docker (single command)
 
-## Built for real shops
+```sh
+git clone https://github.com/jeranaias/opentraveler && cd opentraveler
+docker compose up --build                           # API + review UI on http://127.0.0.1:8000, mock Carbon
+```
 
-| | What it is |
-|---|---|
-| [Pilot playbook](docs/pilot-playbook.md) | Five parts you have already made, measured against your routings, prints and job actuals. You set the pass rule before you start. |
-| [Shop setup](docs/shop-setup.md) | Work centers, rates and materials as CSV, and job history exported from your ERP. Replaces the fictional demo shop. |
-| [AS9102 Forms 1-3](docs/exports.md#as9102) (.xlsx) | Form 3 has one row per characteristic, numbered by balloon. Serial, PO and signatures are left blank for you. |
-| [Shop-floor traveler](docs/exports.md#traveler) (PDF) | Operations, lot hours, sign-off columns, checks by operation and a barcode. Watermarked NOT APPROVED until approval. |
-| [QIF 3 characteristics](docs/exports.md#qif-3) | Seeds a CMM program's characteristic list. No product geometry or datum frame yet. |
-| [Quote sheet](docs/exports.md#quote) (CSV) | Setup and run cost per operation, cost per part at 1, 5, 25 and 100. Material and outside processing are left blank. |
-| [On-prem, air-gapped, ITAR / CUI](docs/on-prem-itar.md) | No telemetry, model calls or update checks. The only outbound connection is the Carbon backend you configure. Not legal advice. |
-| [Revisions and ECOs](docs/revision-eco.md) | Approval is signed with a content hash. Editing a released draft creates a new revision. Lists what an ECO process still needs. |
+To release into a live Carbon instance or start the MCP server:
 
-**Units:** exports display inches today (`?units=in`; limits converted and rounded inward). Drafts, the review UI and drawings are in millimetres; full inch mode is [planned](docs/units-imperial.md) for December 2026 ([#9](https://github.com/jeranaias/opentraveler/issues/9)).
+```sh
+CARBON_BACKEND=http CARBON_API_URL=https://your-carbon-host CARBON_API_KEY=crbn_... docker compose up
+docker compose --profile mcp up                     # adds MCP HTTP server on http://127.0.0.1:8765/mcp
+```
 
-## Pipeline
+Full walkthrough, curl commands for parts, projects, and assemblies, auth proxy setup, and every endpoint: [docs/QUICKSTART.md](docs/QUICKSTART.md).
+
+## Architecture & guardrails
+
+Full module map and data contracts: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/CONTRACTS.md](docs/CONTRACTS.md).
 
 ```mermaid
 flowchart LR
-  A[STEP file] --> B[Geometry<br/>features, stock, setups]
-  B --> C[Routing<br/>operations, setup + run times]
-  B --> D[Inspection plan<br/>characteristics, gauges]
+  A[STEP / DXF / BOM + meshes] --> B[Geometry & Contact<br/>features, stock, setups, TriBVH]
+  B --> C[Routing & Proposer<br/>ops, physics times, sequence]
+  B --> D[Inspection & Gates<br/>balloons, gauges, ASM-01..12]
   C --> D
-  D --> E[Drawing<br/>views, dimensions, balloons]
+  D --> E[Drawings & Docs<br/>SVG/PDF/DXF, booklet, kits, FAI]
   C & D & E --> F{Engineer review}
-  F -- edit / answer / flag --> F
-  F -- approve --> G[Release]
+  F -- edit / answer / waive --> F
+  F -- sign SHA-256 --> G[Release / TDP ZIP]
   G --> H[(Carbon ERP)]
   H -- read back --> I[Diff empty?]
 ```
 
-## How it stays right
+- **Deterministic calculations.** Times, dimensions, tolerances, mass/CG roll-ups, and TriBVH collision sweeps are calculated directly in Python from CAD geometry and shop rules.
+- **Calibrated uncertainty.** With shop actuals (`MFGR_HISTORY_FILE`), run and setup times carry P10–P90 conformal prediction intervals (`mapie`); wide intervals or missing history flag the operation instead of pretending precision.
+- **No silent releases.** Every edit, answer, confirmation, and gate waiver writes to an append-only SQLite audit log. Approval binds a named approver to a SHA-256 content hash, and `MFGR_INDEPENDENT_APPROVAL=1` enforces separation of duties ([docs/on-prem-itar.md](docs/on-prem-itar.md)).
+- **Read-back verification.** Release to Carbon writes item, make method, operations, inspection plan, and attachments, then reads everything back; any diff fails the release.
+- **Air-gapped by default.** Zero telemetry, external calls, or update checks ([docs/on-prem-itar.md](docs/on-prem-itar.md)).
 
-A line marked `ready` has passed every check we have; everything else carries a reason the engineer can act on. The checks still miss things: the testbench counts every wrong value marked ready (see Testbench below).
+## Status and roadmap
 
-- **Numbers come from code.** Times, dimensions and tolerances are calculated from geometry, shop data and fitted models. A language model never writes a number.
-- **Every line has a reason or a pass.** A characteristic whose tolerance comes from shop defaults rather than the print is marked `source: default` and is not ready until the engineer confirms it.
-- **Calibrated confidence.** With shop history, run and setup times carry a P10-P90 prediction interval. If the interval is wider than 60% of the estimate (`MAX_INTERVAL` in `mfgr/routing/draft.py`, not yet configurable per shop), or the estimates disagree, the operation is flagged. Without history every time is flagged.
-- **Cross-checks.** Every hole on the drawing has a characteristic, every characteristic has an operation, every operation fits its work center. A missing link blocks `ready`.
-- **Missing inputs become questions.** No material or lot size means the draft asks instead of guessing.
-- **Nothing is released without a named approval**, and approval is refused while a line is flagged unless the engineer accepts it by name.
-- **Release is read back.** Item, make method, operations and inspection plan are read back from Carbon and compared with the draft. A non-empty diff fails the release.
-- **Testbench.** Parts with known answers run end to end, and escaped errors (a wrong value marked `ready`) are counted. The 29 Nov 2026 run over 1000 generated parts: 112 passed, 951 escaped errors in six named categories (most are plate thickness drafted as a body size, and pockets read between welded plates), first-pass yield 0%. Breakdown on the [results page](https://jeranaias.github.io/opentraveler/results/); cutting them is open work ([#8](https://github.com/jeranaias/opentraveler/issues/8)).
+**Be clear before adopting:** OpenTraveler has **not** run in a real production shop yet. Example parts and calibration histories are synthetic; the drawing checker is our own; Carbon release is verified by direct DB writes to a self-hosted test instance (100/100) and an OpenAPI-validated HTTP mock (31/31), not a licensed production Carbon API key; and the 1,000-part testbench (29 Nov 2026) passed 112/1,000 with 951 escaped errors across six known categories. Full measured tables and open defects live in [docs/STATUS.md](docs/STATUS.md).
 
-<details>
-<summary>What a reviewer sees for a flagged line (format example, not output from a run)</summary>
-
-```
-OP 20  VMC setup 2 (bottom)          setup 35 min   run 6.4 min   FLAGGED
-       reason: 2 holes have no access direction from setup 1 or 2; check fixturing
-C014   Bore dia 47.000 +0.025/-0.000  bore gauge     every part   FLAGGED
-       reason: tolerance from default (no PMI in STEP)
-```
-</details>
-
-## Roadmap
-
-Module-by-module state and measured results: [docs/STATUS.md](docs/STATUS.md). Each item below links its issues; every issue names its entry files and what "done" means.
-
-**Done in v0.1**
-
-- STEP to routing, inspection plan and ballooned 2D drawing, with engineer review and named approval.
-- Release to Carbon with full read-back; OT-1001 released to a self-hosted test Carbon with its checked drawing attached.
-- All 8 sample drawing sheets pass the drawing checker; CI redraws, lints and renders every sheet on each pull request.
-- Testbench of 1000 generated parts with known answers, published by category.
-
-**Now: open to contributors**
-
-| Area | What is wanted | Where |
+| Area | Current state | Open contributor work |
 |---|---|---|
-| Assemblies | Rigorous assembly release gates (ASM-08..12), deterministic proposer, DFA report with change-request export, builder-view work instructions and traveler actuals; next: starter process packs, floor-actual learning and optional AI drafting tools | [assembly rigor](docs/ASSEMBLY_RIGOR.md) · [sequence schema](docs/assembly-sequence.md) |
-| Accuracy | Cut the 951 testbench escapes, one issue per category: plate thickness read as body size (383), weld gaps read as pockets (308), step heights (153), keyway depth (103), PCD rounding, datum placement | [`accuracy`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3Aaccuracy) · [#95-#100](https://github.com/jeranaias/opentraveler/issues/95) |
-| Drawings | Templates per part family (turned, prismatic, casting, sheet metal, weldment), far-side and auxiliary views, inch mode on the sheet, dimension-graph closure, global placement, linter gaps | [`drawings`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3Adrawings) · [#73-#90](https://github.com/jeranaias/opentraveler/issues/73) · [architecture](docs/drawing-architecture.md#community-work-items) |
-| Shop data | Material aliases, testbench generator finishes, compose settings | [`good first issue`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3A%22good+first+issue%22) |
-| Carbon | A live HTTP release against a licensed Carbon instance | [#10](https://github.com/jeranaias/opentraveler/issues/10) |
-| Units | Full inch mode in drafts, the review UI and drawings | [#9](https://github.com/jeranaias/opentraveler/issues/9), [#86](https://github.com/jeranaias/opentraveler/issues/86) |
-| Pilot | Run it on five parts your shop has already made and report the numbers | [pilot playbook](docs/pilot-playbook.md) · [part drafts badly](https://github.com/jeranaias/opentraveler/issues/new?template=part_drafts_badly.yml) |
-
-**Next**
-
-- Native Onshape drawings, built from the shop's own template ([#11](https://github.com/jeranaias/opentraveler/issues/11), [plan](docs/onshape-plan.md)); Onshape auth and part read ([#12](https://github.com/jeranaias/opentraveler/issues/12)) and a connection card in Settings ([#13](https://github.com/jeranaias/opentraveler/issues/13)).
-- User and role management beyond the approver list ([#14](https://github.com/jeranaias/opentraveler/issues/14)).
-
-**Not proven yet:** no real shop has used it; times are calibrated on synthetic history; the drawing checker is our own; Carbon release is proven through direct database writes and an HTTP mock, not a live API. See [docs/STATUS.md](docs/STATUS.md).
+| Parts pipeline | Machined, sheet metal, weldments, composites, 3D-printed, buy/consumable | Cut the 951 testbench escapes ([`accuracy`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3Aaccuracy), [#95–#100](https://github.com/jeranaias/opentraveler/issues/95)) |
+| Projects & UI | Multi-project switcher, per-project readiness dashboards, sort/filter, scoped search, revision compare | Multi-user role UI ([#14](https://github.com/jeranaias/opentraveler/issues/14)) |
+| Drawings | SVG/PDF/DXF + linter gate + harnesses, nests, tooling, shells, GAs, broken views | Family templates, far-side/aux views, inch sheets ([`drawings`](https://github.com/jeranaias/opentraveler/issues?q=is%3Aopen+label%3Adrawings), [#73–#90](https://github.com/jeranaias/opentraveler/issues/73), [plan](docs/drawing-architecture.md#community-work-items)) |
+| Assemblies | `ASM-01..12` gates, exact TriBVH collision, shared-path 3D StepPlayer, proposer, DFA, booklets, kits, serial travelers | Starter process packs, floor-actual time learning ([docs/ASSEMBLY_RIGOR.md](docs/ASSEMBLY_RIGOR.md)) |
+| Units & shop setup | Inch exports (`?units=in`) and CSV shop/history import ([docs/shop-setup.md](docs/shop-setup.md)) | Full inch mode in UI & drawings ([#9](https://github.com/jeranaias/opentraveler/issues/9), [#86](https://github.com/jeranaias/opentraveler/issues/86)) |
+| ERP & CAD integrations | Carbon `http`/`db`/`mock` backends + MCP server ([docs/mcp.md](docs/mcp.md)) | Live HTTP release on licensed Carbon ([#10](https://github.com/jeranaias/opentraveler/issues/10)); Onshape native drawings ([#11](https://github.com/jeranaias/opentraveler/issues/11), [plan](docs/onshape-plan.md)) |
 
 ## Carbon ERP
 
-- Three backends: `http` (the official Carbon API v1; needs an API key, which needs Carbon's API_KEYS entitlement, not included in the community edition), `db` (direct Postgres, for a self-hosted test instance only) and `mock` (default; used by the tests and the demo).
-- The HTTP backend sends releases through a durable queue and retries throttled (429) and failed (5xx, dropped) calls with backoff. The 31/31 HTTP run against the mock injected those faults ([docs/STATUS.md](docs/STATUS.md)).
-- Release is idempotent: releasing the same draft twice creates no duplicates.
+Three backends: `http` (official Carbon API v1 via durable retry queue for 429/5xx/drops; requires Carbon's `API_KEYS` entitlement), `db` (direct Postgres for self-hosted test instances only), and `mock` (default). Releases are idempotent.
 
-<img alt="OT-1001 bill of process in Carbon's own interface after release through the DB test backend, on a self-hosted Carbon instance" src="docs/media/carbon-ot1001-bill-of-process.jpg" width="720">
+<img alt="OT-1001 bill of process in Carbon ERP after DB test-backend release with empty read-back diff" src="docs/media/carbon-ot1001-bill-of-process.jpg" width="720">
 
-<sub>OT-1001 in Carbon's own interface, self-hosted, re-released through the DB test backend on 2026-11-29 from the current draft, approved by a named engineer, read-back diff empty. Released with its drawing attached (PDF and DXF of the sheet that passed the drawing checker in round 26), now make-method version 4.</sub>
+<sub>OT-1001 in a self-hosted Carbon test instance (released 2026-11-29 via the DB test backend with drawing PDF/DXF attached and 0 read-back differences). Not affiliated with Carbon Manufacturing Systems; uses only Carbon's public interface.</sub>
 
-Works with Carbon ERP; not affiliated with Carbon Manufacturing Systems. No Carbon code is used; Carbon is AGPL and this project only uses its public interface (table, column and route names).
+## Licensing & contributing
 
-## Licensing
-
-- Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
-- Dependencies are permissive (MIT, BSD, Apache-2.0). The one exception is OCCT (via OCP / build123d), which is LGPL-2.1 and is used unmodified as a dynamically loaded library. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Contributing
-
-Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md); questions go to [Discussions](https://github.com/jeranaias/opentraveler/discussions). Open work by area is in the [roadmap](#roadmap); comment on an issue before starting so it can be assigned.
+- **License:** Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Dependencies are MIT/BSD/Apache-2.0 except OCCT (via OCP / build123d), dynamically loaded unmodified under LGPL-2.1 ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [good first issues](https://github.com/jeranaias/opentraveler/labels/good%20first%20issue), and [Discussions](https://github.com/jeranaias/opentraveler/discussions).
