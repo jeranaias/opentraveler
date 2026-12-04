@@ -4,6 +4,7 @@ draft preview watermark, and backward-compatible serialization."""
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import shutil
@@ -72,13 +73,31 @@ def _extract_pdf_pages(pdf_path: Path) -> list[dict]:
 
     raw = pdf_path.read_bytes()
     chunks = []
-    for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw, re.S):
+    for m in re.finditer(rb"stream\r?\n(.*?)endstream", raw, re.S):
+        data = m.group(1).strip()
+        if data.endswith(b"~>"):
+            try:
+                data = base64.a85decode(b"".join(data[:-2].split()))
+            except ValueError:
+                pass
         try:
-            chunks.append(zlib.decompress(m.group(1)).decode("latin-1", errors="ignore"))
+            chunks.append(zlib.decompress(data).decode("latin-1", errors="ignore"))
         except zlib.error:
-            chunks.append(m.group(1).decode("latin-1", errors="ignore"))
+            chunks.append(data.decode("latin-1", errors="ignore"))
     full = "\n".join(chunks)
-    tokens = re.findall(r"\(([^()]*)\)", full)
+
+    def _unescape(s: str) -> str:
+        s = re.sub(r"\\([0-7]{1,3})", lambda mm: chr(int(mm.group(1), 8)), s)
+        return (
+            s.replace(r"\n", "\n")
+            .replace(r"\r", "\r")
+            .replace(r"\t", "\t")
+            .replace(r"\(", "(")
+            .replace(r"\)", ")")
+            .replace(r"\\", "\\")
+        )
+
+    tokens = [_unescape(lit[1:-1]) for lit in re.findall(r"\((?:\\.|[^\\()])*\)", full)]
     return [{"text": " ".join(tokens), "lines": []}]
 
 
