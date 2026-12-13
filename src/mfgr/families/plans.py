@@ -324,6 +324,8 @@ def draft_family_plan(part: PartInput, geo: PartGeometry, routing: Routing, fami
     if shaping is not None:
         chars = [c if c.operation_seq is not None else _without(c.model_copy(update={"operation_seq": shaping}), NO_OP)
                  for c in chars]
+        extra = [c if c.operation_seq is not None else _without(c.model_copy(update={"operation_seq": shaping}), NO_OP)
+                 for c in extra]
     if family == "routed_panel" and part.material:
         # the panel thickness is the qualified sheet's: search both material code and resolved mat.name
         t_panel = panel_thickness(geo)
