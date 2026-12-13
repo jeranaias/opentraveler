@@ -50,9 +50,13 @@ def sheet_candidates(requested: str, units: str | None = None) -> list[str]:
         out = [requested] if requested in series else []
         out += [s for s in series if s != requested]
         return out
+    # No unit hint: resolve the series from the requested sheet itself.
+    if requested in ANSI_ORDER:
+        series = ANSI_ORDER
+    else:
+        series = ISO_ORDER
     out = [requested]
-    if requested in SHEET_ORDER or requested == "C":
-        out += [s for s in SHEET_ORDER if s != requested]
+    out += [s for s in series if s != requested]
     return out
 
 
