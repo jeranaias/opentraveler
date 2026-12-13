@@ -24,6 +24,7 @@ line a rule confirms says so: "auto-confirmed by rule <name> (set by <who> <date
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from typing import Any
@@ -77,6 +78,34 @@ def rule_covering(rules: list[ReviewRule], text: str) -> ReviewRule | None:
 
 def rule_note(r: ReviewRule) -> str:
     return f"auto-confirmed by rule {r.name} (set by {r.created_by} {r.created_at[:10]})"
+
+
+def _resolve_confirm_ref(d: Draft, ref: str) -> int:
+    """Resolve a confirm ref to a confirmation index.
+
+    Supports two formats:
+    - ``confirm:<integer>`` -- positional index (legacy)
+    - ``confirm:<sha256-hex-12>`` -- content-derived stable key (REM-OT-0083)
+
+    Raises ``Invalid`` for malformed refs and ``NotFound`` for out-of-range
+    or unrecognised refs.
+    """
+    raw = ref.partition(":")[2]
+    if not raw:
+        raise Invalid(f"bad confirmation ref: {ref}")
+    try:
+        idx = int(raw)
+    except ValueError:
+        # REM-OT-0083: try content-hash-based stable key
+        confs = draft_confirmations(d)
+        for i, text in enumerate(confs):
+            if hashlib.sha256(text.encode()).hexdigest()[:12] == raw:
+                return i
+        raise Invalid(f"bad confirmation ref: {ref}") from None
+    confs = draft_confirmations(d)
+    if not 0 <= idx < len(confs):
+        raise NotFound(f"confirmation {idx}")
+    return idx
 
 
 def _line(d: Draft, ref: str):
@@ -256,7 +285,10 @@ class Decisions:
         if d.status not in OPEN:
             raise Conflict(f"draft is {d.status.value}; only drafted or in-review drafts take a bulk confirm")
         if ref.startswith("confirm:"):
-            idx = int(ref.partition(":")[2])
+            try:
+                idx = _resolve_confirm_ref(d, ref)
+            except ValueError as exc:
+                raise Invalid(str(exc)) from exc
             nd = self.confirm_confirmation(draft_id, idx, actor, reason)
             return {"draft": nd.id}
         if ref == "drawing" or ref.startswith("question:"):
