@@ -33,10 +33,39 @@ def balloons(d: Draft) -> dict[str, tuple[int | None, str]]:
 
 
 def char_number(d: Draft) -> dict[str, str]:
-    """characteristic id -> the number shown on the sheet (balloon if drawn, else the id)."""
+    """characteristic id -> the number shown on the sheet (balloon if drawn, else the id).
+
+    The mapping stays injective: a balloon number carried by more than one characteristic,
+    or a balloon number that would alias another characteristic's own id, falls back to the
+    characteristic id so two distinct rows never collapse onto one ERP number.
+    """
     b = balloons(d)
-    return {c.id: (str(b[c.id][0]) if c.id in b and b[c.id][0] is not None else c.id)
-            for c in d.inspection.characteristics}
+    idset = {c.id for c in d.inspection.characteristics}
+    counts: dict[str, int] = {}
+    for info in b.values():
+        if info[0] is not None:
+            key = str(info[0])
+            counts[key] = counts.get(key, 0) + 1
+    numbers: dict[str, str] = {}
+    for c in d.inspection.characteristics:
+        info = b.get(c.id)
+        bnum = info[0] if info is not None else None
+        key = None if bnum is None else str(bnum)
+        if key is not None and counts.get(key, 0) == 1 and key not in idset:
+            numbers[c.id] = key
+        else:
+            numbers[c.id] = c.id
+    taken: set[str] = set()
+    for cid in numbers:
+        val = numbers[cid]
+        if val in taken:
+            n = 2
+            while f"{cid}#{n}" in taken or f"{cid}#{n}" in numbers.values():
+                n += 1
+            val = f"{cid}#{n}"
+        taken.add(val)
+        numbers[cid] = val
+    return numbers
 
 
 def balloon_sort_key(c: Characteristic, bl_map: dict[str, tuple[int | None, str]]) -> tuple[int, int, int, str]:
@@ -55,10 +84,14 @@ def find_wc(op: Operation, shop: ShopConfig | None) -> WorkCenter | None:
 
 
 def is_outside(op: Operation, shop: ShopConfig | None) -> bool:
+    """True when the operation runs outside the shop. Unset work-center ids and
+    descriptions are treated as in-house rather than raising."""
     wc = find_wc(op, shop)
     if wc is not None:
         return wc.kind == "outside"
-    return op.work_center_id.upper().startswith("OSP") or op.description.lower().startswith("outside")
+    wc_id = (getattr(op, "work_center_id", None) or "").upper()
+    desc = (getattr(op, "description", None) or "").lower()
+    return wc_id.startswith("OSP") or desc.startswith("outside")
 
 
 def outside_ops(d: Draft, shop: ShopConfig | None) -> list[Operation]:
@@ -66,10 +99,12 @@ def outside_ops(d: Draft, shop: ShopConfig | None) -> list[Operation]:
 
 
 def wc_name(op: Operation, shop: ShopConfig | None) -> str:
+    """Display name of the operation's work center; never None, even when the
+    operation carries no work-center id (an older or hand-edited draft)."""
     wc = find_wc(op, shop)
     if wc is not None:
         return wc.name
-    return op.work_center_id
+    return (getattr(op, "work_center_id", None) or getattr(op, "description", None) or "")
 
 
 def lookup_material(part: PartInput, shop: ShopConfig | None) -> Material | None:
@@ -78,7 +113,12 @@ def lookup_material(part: PartInput, shop: ShopConfig | None) -> Material | None
         return None
     from mfgr.routing.shop import resolve_material
 
-    return resolve_material(part.material, shop)
+    try:
+        return resolve_material(part.material, shop)
+    except Exception:
+        # the contract is "without raising": an unresolvable or faulting lookup
+        # degrades to None so the export prints no material rather than dying.
+        return None
 
 
 def shop_units(shop: ShopConfig | None, default: str = "mm") -> str:
@@ -123,12 +163,59 @@ def effective_family(d: Draft) -> str:
     return "machined"
 
 
+_TRUTHY_WORDS = frozenset({"true", "t", "yes", "y", "on", "1"})
+_FALSY_WORDS = frozenset({"false", "f", "no", "n", "off", "0", "", "none", "null", "nan"})
+
+
+def _as_bool(val: object) -> bool | None:
+    """Normalise a flag that may arrive as a bool, a number or a string from an
+    estimates dict ("false", "0", "no", "" are all False, never truthy strings).
+    None means the value is not a recognisable boolean at all."""
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        try:
+            f = float(val)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return None if not math.isfinite(f) else f != 0.0
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s in _TRUTHY_WORDS:
+            return True
+        if s in _FALSY_WORDS:
+            return False
+        return None
+    return None
+
+
+def _as_float(val: object) -> float:
+    """A finite float for arithmetic on estimate values; anything unusable is 0.0."""
+    if isinstance(val, bool) or val is None:
+        return 0.0
+    try:
+        f = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return f if math.isfinite(f) else 0.0
+
+
 def _pos_int(val: object) -> int | None:
+    """A positive whole number, or None. Non-finite and oversized values are
+    rejected instead of raising OverflowError."""
     if val is None or isinstance(val, bool):
         return None
     try:
-        iv = int(float(val))
-    except (TypeError, ValueError):
+        f = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(f):
+        return None
+    try:
+        iv = int(f)
+    except (OverflowError, ValueError):
         return None
     return iv if iv > 0 else None
 
@@ -145,9 +232,14 @@ def is_batch_cure(op: object, wc: object | None = None, qty: int | None = None) 
     """
     est = getattr(getattr(op, "confidence", None), "estimates", None)
     est = est if isinstance(est, dict) else {}
-    amortized_flag = bool(getattr(op, "batch_amortized", False) or est.get("batch_amortized"))
+    amortized_flag = bool(
+        _as_bool(getattr(op, "batch_amortized", False))
+        or _as_bool(est.get("batch_amortized"))
+    )
 
-    eff_batch = bool(getattr(op, "batch_mode", False) or est.get("batch_mode"))
+    eff_batch = bool(
+        _as_bool(getattr(op, "batch_mode", False)) or _as_bool(est.get("batch_mode"))
+    )
     cap = _pos_int(getattr(op, "cure_batch_capacity", None))
     if cap is None:
         cap = _pos_int(getattr(op, "batch_capacity", None))
@@ -174,11 +266,11 @@ def is_batch_cure(op: object, wc: object | None = None, qty: int | None = None) 
         if not has_batch_meta:
             return False, None
         if qty and qty > 0:
-            b_cnt = float(est["batches"] or 0.0)
-            c_min = float(est.get("cycle_min") or 0.0)
-            lot_min = float(est.get("lot_cure_min") or (b_cnt * c_min))
-            mach = float(getattr(op, "machine_min_per_part", 0.0) or 0.0)
-            load_unload = float(est.get("load_unload_min", 0.0) or 0.0)
+            b_cnt = _as_float(est.get("batches"))
+            c_min = _as_float(est.get("cycle_min"))
+            lot_min = _as_float(est.get("lot_cure_min")) or (b_cnt * c_min)
+            mach = _as_float(getattr(op, "machine_min_per_part", 0.0))
+            load_unload = _as_float(est.get("load_unload_min"))
             expected_batches = float(batch_count(qty, cap)) if cap else b_cnt
             if (
                 b_cnt > 0
@@ -265,11 +357,17 @@ class PrintInfo:
     superseded_by: str | None = None
 
     def line(self) -> str:
+        """The print-control line on a document. Provenance is never silent: a missing
+        time reads UNTIMED, a missing printer reads UNKNOWN, and a superseded revision
+        carries its DO NOT USE banner so every consumer inherits it."""
         s = "printed"
-        if self.printed_at:
-            s += f" {self.printed_at}"
-        if self.printed_by:
-            s += f" by {self.printed_by}"
+        when = (self.printed_at or "").strip()
+        s += f" {when}" if when else " UNTIMED"
+        who = (self.printed_by or "").strip() or "UNKNOWN"
+        s += f" by {who}"
+        sup = self.superseded_text()
+        if sup:
+            s += f" - {sup}"
         return s
 
     def superseded_text(self) -> str | None:
