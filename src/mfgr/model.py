@@ -680,7 +680,7 @@ class Drawing(BaseModel):
     pdf_path: str
     dxf_path: str
     checks: dict[str, bool] = Field(default_factory=dict)  # e.g. all_characteristics_dimensioned
-    confidence: Confidence
+    confidence: Confidence = Field(default_factory=lambda: Confidence(score=0.0, ready=False))
     # False: no drawing is needed (a bought item); the drawing gate does not apply
     required: bool = True
     # checker rules the drafter could not meet with a meaningful view, with the reason
@@ -765,21 +765,53 @@ def approval_hash(draft: Draft) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
-def approver_problem(name: str | None) -> str | None:
+_MACHINE_PREFIXES = (
+    "agent:", "svc-", "svc/", "service-", "service/",
+    "bot", "ci-", "ci/", "auto-", "auto/",
+    "system", "openapi-", "openapi/",
+)
+_MACHINE_EXACT = frozenset({
+    "service", "bot", "ci", "system", "auto",
+    "service-account", "auto-approve",
+})
+
+
+def approver_problem(name: str | None, directory: list[dict] | None = None) -> str | None:
     """Why ``name`` cannot sign an approval (None == it can): it must name a person, not a
-    script or a path."""
+    script, path, or machine/service actor."""
     who = (name or "").strip()
     if not who:
         return "no named approver"
     if "/" in who or "\\" in who or who.lower().endswith(".py"):
         return f"approver {who!r} is a script or path, not a person"
+    low = who.lower()
+    if low in _MACHINE_EXACT:
+        return f"approver {who!r} is a machine or service actor, not a person"
+    for prefix in _MACHINE_PREFIXES:
+        if low.startswith(prefix):
+            return f"approver {who!r} is a machine or service actor, not a person"
+    if directory is not None:
+        resolved = False
+        for entry in directory:
+            if entry.get("name", "").lower() == low:
+                resolved = True
+                if entry.get("kind") != "human":
+                    return f"approver {who!r} is not a human identity"
+                break
+        if not resolved:
+            return f"approver {who!r} does not resolve to a known human"
     return None
+
+
+_RELEASABLE_STATUSES = frozenset({
+    DraftStatus.approved, DraftStatus.releasing, DraftStatus.released,
+})
 
 
 def approval_problems(draft: Draft) -> list[str]:
     """Why ``draft`` does not carry a real approval (empty == it does): a named approver, an
-    approval time, and a signed hash that still matches the content. Every release path
-    refuses a draft with problems here, whatever the backend."""
+    approval time, a signed hash that still matches the content, and a releasable status.
+    Every release path refuses a draft with problems here, whatever the backend."""
     from datetime import datetime
 
     out: list[str] = []
@@ -794,6 +826,9 @@ def approval_problems(draft: Draft) -> list[str]:
         out.append("no signed content hash")
     elif draft.approval_sha256 != approval_hash(draft):
         out.append("content changed after it was approved (signed hash does not match); approve again")
+    status = draft.status
+    if status not in _RELEASABLE_STATUSES:
+        out.append(f"draft status {status!r} not releasable")
     return out
 
 
