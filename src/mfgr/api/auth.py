@@ -178,7 +178,11 @@ def current_identity(request: Request) -> Identity:
             return got
         if got:
             return Identity(user=got, roles=frozenset(ROLES), mode="custom")
-        return _local(request)
+        # An installed authenticator that returns nothing has NOT authenticated this
+        # request. Never fall through to local mode here: that would hand the caller
+        # every role (reviewer + approver) with no sign-in at all. The request is
+        # simply unauthenticated.
+        raise HTTPException(401, "the installed authenticator did not authenticate this request")
     cfg = config()
     if cfg.header:
         return identity_from_headers(request.headers, cfg)
