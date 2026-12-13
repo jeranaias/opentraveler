@@ -629,14 +629,24 @@ def _resolve_contained(toks: tuple[str, ...], shop: ShopConfig) -> Material | No
 
 def cutting_data(material: Material) -> CuttingData:
     """Cutting data for a shop material. Materials outside the demo table get a
-    conservative steel-like default scaled by machinability."""
+    conservative steel-like default: the reference steel row (CS1018) scaled by
+    machinability, so a fallback never quotes the aluminium row's much higher
+    speeds under a "steel" label. ``laser_k`` stays None: no verified fibre-laser
+    speed is claimed for a material the table does not cover."""
     cd = CUTTING_DATA.get(material.cutting_class or material.code)  # the shop file may borrow a class
     if cd is not None:
         return cd
     m = max(material.machinability, 0.1)
-    return CuttingData(group="steel", kc11=1500.0 / m ** 0.5, mc=0.25, vc_mill=400.0 * m, vc_drill=120.0 * m,
-                       f_drill_per_mm_dia=0.015, vc_turn=350.0 * m, f_turn_rough=0.25, f_turn_finish=0.10,
-                       vc_tap=20.0 * m, finish_rate_mm2_min=9000.0 * m, saw_rate_cm2_min=90.0 * m, laser_k=None)
+    ref = CUTTING_DATA.get("CS1018")  # the reference steel row every fallback scales
+    if ref is None:  # the demo table always carries it; keep a literal steel row if it ever does not
+        ref = CuttingData(group="steel", kc11=1500.0, mc=0.25, vc_mill=180.0, vc_drill=60.0,
+                          f_drill_per_mm_dia=0.015, vc_turn=220.0, f_turn_rough=0.25, f_turn_finish=0.10,
+                          vc_tap=10.0, finish_rate_mm2_min=4000.0, saw_rate_cm2_min=35.0, laser_k=None)
+    return CuttingData(group="steel", kc11=ref.kc11 / m ** 0.5, mc=ref.mc, vc_mill=ref.vc_mill * m,
+                       vc_drill=ref.vc_drill * m, f_drill_per_mm_dia=ref.f_drill_per_mm_dia,
+                       vc_turn=ref.vc_turn * m, f_turn_rough=ref.f_turn_rough, f_turn_finish=ref.f_turn_finish,
+                       vc_tap=ref.vc_tap * m, finish_rate_mm2_min=ref.finish_rate_mm2_min * m,
+                       saw_rate_cm2_min=ref.saw_rate_cm2_min * m, laser_k=None)
 
 
 # what a cutting machine of each kind has when the shop gave no physics for it
