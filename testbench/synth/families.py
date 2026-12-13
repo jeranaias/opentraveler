@@ -488,6 +488,10 @@ def gen_sheet(rng: random.Random):
                     ok = False
         if ok:
             break
+    if not ok:
+        raise RuntimeError(
+            "gen_sheet: failed to find non-self-intersecting layout in 50 attempts"
+        )
     pieces = []
     corners_x, corners_z = [], []
     for a, b, u in segs:
