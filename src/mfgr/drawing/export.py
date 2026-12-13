@@ -114,8 +114,10 @@ def svg_text(sheet: Sheet) -> str:
                        f'{stroke_attrs(p.style, p.stroke_rgb)}{fill}/>')
     out.append("</g>")
     # balloons: one group per balloon so the review UI can select its characteristic
-    btexts = {(t.tag["balloon"], t.tag["characteristic-id"], round(t.x, 3), round(t.y, 3)): t
-              for t in sheet.texts() if t.tag}
+    btexts: dict[tuple, list] = {}
+    for t in sheet.texts():
+        if t.tag:
+            btexts.setdefault((t.tag["balloon"], t.tag["characteristic-id"]), []).append(t)
     for p in sheet.prims:
         if isinstance(p, (Circle, Poly)) and p.tag:
             no, cid = p.tag["balloon"], p.tag["characteristic-id"]
@@ -129,10 +131,10 @@ def svg_text(sheet: Sheet) -> str:
                 cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
                 pts = " ".join(f"{x:.3f},{Y(y):.3f}" for x, y in p.pts)
                 shape = f'<polygon points="{pts}" fill="#ffffff" stroke="{INK}" {stroke_attrs(p.style)}/>'
-            t = btexts.get((no, cid, round(cx, 3), round(cy, 3)))
+            ts = btexts.get((no, cid), [])
             out.append(f'<g class="balloon" data-balloon="{no}" data-characteristic-id="{html.escape(str(cid))}">'
                        + shape)
-            if t is not None:
+            for t in ts:
                 for piece in _text_pieces(t):
                     if piece[0] == "run":
                         _, s, (x, y) = piece
