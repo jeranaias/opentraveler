@@ -123,12 +123,30 @@ def _level(v: Any, pn_cell: str, row: int) -> int:
 def _placement(r: dict, row: int) -> list[float] | None:
     if "placement" in r:
         p = r["placement"]
-        vals = p if isinstance(p, list) else [float(x) for x in re.split(r"[\s;,]+", str(p).strip()) if x]
-        if isinstance(vals[0], list):
-            vals = [float(x) for rr in vals for x in rr]
+        if isinstance(p, list):
+            if not p:
+                raise BomError(f"row {row}: placement is empty")
+            if isinstance(p[0], list):
+                try:
+                    vals = [float(x) for rr in p for x in rr]
+                except (TypeError, ValueError) as e:
+                    raise BomError(f"row {row}: placement contains non-numeric values: {e}") from None
+            else:
+                try:
+                    vals = [float(x) for x in p]
+                except (TypeError, ValueError) as e:
+                    raise BomError(f"row {row}: placement contains non-numeric values: {e}") from None
+        else:
+            tokens = [x for x in re.split(r"[\s;,]+", str(p).strip()) if x]
+            if not tokens:
+                raise BomError(f"row {row}: placement is empty")
+            try:
+                vals = [float(x) for x in tokens]
+            except (TypeError, ValueError) as e:
+                raise BomError(f"row {row}: placement contains non-numeric values: {e}") from None
         if len(vals) != 16:
             raise BomError(f"row {row}: placement needs 16 numbers (4x4 row-major), got {len(vals)}")
-        return [float(x) for x in vals]
+        return vals
     if any(k in r for k in ("x", "y", "z")):
         x, y, z = (float(_num(r.get(k), k, row) or 0.0) for k in ("x", "y", "z"))
         return [1.0, 0, 0, x, 0, 1.0, 0, y, 0, 0, 1.0, z, 0, 0, 0, 1.0]
@@ -323,12 +341,20 @@ def from_json(data: Any) -> Bom:
             if not parent or not child:
                 raise BomError(f"line {i}: needs parent and child")
             lines.append(BomLine(id=r.get("id") or f"L{i:03d}", parent=str(parent), child=str(child),
-                                 find=int(r.get("find") or i), qty=float(r.get("qty", 1)),
-                                 unit=str(r.get("unit", "ea")), placement=_placement(nr, i),
-                                 ref_des=r.get("ref_des"), notes=r.get("notes")))
-        root = data.get("root") or next(iter({ln.parent for ln in lines} - {ln.child for ln in lines}), None)
+                                 find=int(nr.get("find") or i), qty=float(nr.get("qty", 1)),
+                                 unit=str(nr.get("unit", "ea")), placement=_placement(nr, i),
+                                 ref_des=nr.get("ref_des"), notes=nr.get("notes")))
+        root = data.get("root")
         if not root:
-            raise BomError("BOM JSON needs a root")
+            candidates = sorted({ln.parent for ln in lines} - {ln.child for ln in lines})
+            if len(candidates) == 1:
+                root = candidates[0]
+            elif not candidates:
+                raise BomError("BOM JSON needs a root")
+            else:
+                raise BomError(
+                    f"BOM JSON needs an explicit root: ambiguous candidates {candidates}"
+                )
         return finish(Bom(root=str(root), items=items, lines=lines))
     if "part_number" in data:
         rows: list[dict] = []
