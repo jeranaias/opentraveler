@@ -28,13 +28,24 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+    missing = [name for name, val in (("--plan", a.plan), ("--meta", a.meta),
+                                      ("--geometry", a.geometry)) if not val]
     ok, counts = verdict(found)
+    # A gate that never ran must not be reported as passed: absent required
+    # evidence forces a non-passing verdict regardless of sheet findings.
+    if missing:
+        ok = False
     if a.json:
-        print(json.dumps({"pass": ok, "counts": counts, "findings": [v.to_dict() for v in found]}, indent=1,
-                         ensure_ascii=False))
+        payload = {"pass": ok, "counts": counts, "findings": [v.to_dict() for v in found]}
+        if missing:
+            payload["skipped"] = missing
+            payload["evidence_missing"] = missing
+        print(json.dumps(payload, indent=1, ensure_ascii=False))
     else:
         for v in found:
             print(v)
+        if missing:
+            print(f"SKIPPED checks: required evidence not provided: {', '.join(missing)}")
         print(f"{'PASS' if ok else 'FAIL'}  critical={counts['critical']} major={counts['major']} "
               f"minor={counts['minor']}")
     return 0 if ok else 1
