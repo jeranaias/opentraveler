@@ -24,7 +24,9 @@ the print control: printed at, printed by, draft id and the approval hash.
 from __future__ import annotations
 
 import math
+import os
 import re
+import tempfile
 from pathlib import Path
 from xml.sax.saxutils import escape as _xml_escape
 
@@ -152,9 +154,20 @@ def lot_hours(
 
 
 class _StepProxy:
+    """Minimal Operation duck-type fallback when probing batch-cure rules from timing alone."""
+
+    confidence = None
+    batch_amortized: bool = False
+    batch_mode: bool = False
+    cure_batch_capacity: int | None = None
+    batch_capacity: int | None = None
+
     def __init__(self, run_min: float, machine_min: float) -> None:
         self.run_min_per_part = run_min
         self.machine_min_per_part = machine_min
+
+    def __getattr__(self, _name: str) -> None:
+        return None
 
 
 def material_text(d: Draft, shop: ShopConfig | None = None) -> str:
@@ -299,7 +312,7 @@ def stock_block(d: Draft, shop: ShopConfig | None = None, units: U.Units = "mm")
     if fam == "printed":
         sp = d.routing.print_spec or p.print_spec
         bits = []
-        proc = (sp.process if sp and sp.process else "FDM")
+        proc = (sp.process if sp and sp.process else "TBD (Hold)")
         if sp and sp.printer:
             proc += f" ({sp.printer})"
         bits.append(f"Process: {proc}")
@@ -309,7 +322,7 @@ def stock_block(d: Draft, shop: ShopConfig | None = None, units: U.Units = "mm")
         bits.append(f"Material: {pmat}")
         spec_parts = []
         if sp and sp.layer_mm:
-            spec_parts.append(f"Layer {sp.layer_mm:.2f} mm")
+            spec_parts.append(f"Layer {U.length(sp.layer_mm, units, decimals=2 if units == 'mm' else 3)} {units}")
         if sp and sp.infill_pct is not None:
             pat = f" {sp.infill_pattern}" if sp.infill_pattern else ""
             spec_parts.append(f"Infill {sp.infill_pct:g}%{pat}")
@@ -334,8 +347,14 @@ def stock_block(d: Draft, shop: ShopConfig | None = None, units: U.Units = "mm")
             bits.append(f"Cure: {cure}")
         else:
             cure_min = getattr(p, "cure_min", None)
-            if cure_min:
-                bits.append(f"Cure: {float(cure_min):g} min")
+            if cure_min not in (None, ""):
+                try:
+                    cm = float(cure_min)
+                except (TypeError, ValueError):
+                    bits.append(f"Cure: {cure_min}")
+                else:
+                    if math.isfinite(cm) and cm > 0:
+                        bits.append(f"Cure: {cm:g} min")
         core = (getattr(p, "core_material", None) or "").strip()
         if not core:
             mat = lookup_material(p, shop)
@@ -362,7 +381,16 @@ def stock_block(d: Draft, shop: ShopConfig | None = None, units: U.Units = "mm")
         return "Laminate / Tooling", " | ".join(bits) if bits else "Per laminate specification"
 
     # routed_panel / sheet_metal / machined
-    form = "sheet" if fam in ("routed_panel", "sheet_metal") else g.stock.value.replace("_", " ")
+    if fam not in ("routed_panel", "sheet_metal"):
+        if g.stock is None or not g.stock_size_mm or len(g.stock_size_mm) != 3 or any(
+            not math.isfinite(float(x)) or float(x) <= 0 for x in g.stock_size_mm
+        ):
+            return ("Stock Blank", "TBD (Hold) - confirm billet size")
+        form = g.stock.value.replace("_", " ")
+    else:
+        if not g.stock_size_mm or len(g.stock_size_mm) != 3:
+            return ("Stock Blank", "TBD (Hold) - confirm sheet size")
+        form = "sheet"
     dims = " x ".join(U.length(x, units) for x in g.stock_size_mm)
     val = f"{dims} {units} {form}"
     nom_t = p.shell_thickness_mm or g.sheet_thickness_mm
@@ -470,21 +498,44 @@ def control_text(d: Draft, printed: PrintInfo | None = None, content_sha256: str
         stamp = f"{superseded}. {stamp}"
     footer = f"{d.part.part_number} rev {d.part.revision}  |  draft {d.id}"
     if content_sha256:
-        footer += f"  |  sha256 {content_sha256[:12]}"
+        footer += f"  |  sha256 {content_sha256}"
     footer += f"  |  {printed.line()}"
     watermark = "SUPERSEDED" if superseded else (None if approved else "NOT APPROVED")
     return {"approved": approved, "stamp": stamp, "superseded": superseded, "footer": footer,
             "watermark": watermark}
 
 
+def _print_signoff_headers(d: Draft, shop: ShopConfig | None = None) -> tuple[str, ...]:
+    """Match print sign-off mass column header to the traveler's formatted mass unit."""
+    mass_text = _part_mass_text(d, shop)
+    if mass_text.endswith(" kg"):
+        return tuple("Mass (kg)" if col == "Mass (g)" else col for col in PRINT_SIGNOFF)
+    return PRINT_SIGNOFF
+
+
 def write_traveler(d: Draft, path: str | Path, shop: ShopConfig | None = None, units: U.Units = "mm",
                    page: str | None = None, content_sha256: str | None = None,
-                   printed: PrintInfo | None = None, invariant: bool = False) -> Path:
+                   printed: PrintInfo | None = None, invariant: bool = False,
+                   root: str | Path | None = None) -> Path:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape, letter
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.lib.units import mm
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    raw_path = Path(path)
+    if ".." in raw_path.parts:
+        raise ValueError(f"traveler path must not contain '..' segments: {path!r}")
+    if root is not None:
+        root_dir = Path(root).resolve()
+        if raw_path.is_absolute():
+            p = raw_path.resolve()
+        else:
+            p = (root_dir / raw_path).resolve()
+        if not p.is_relative_to(root_dir):
+            raise ValueError(f"traveler path {path!r} escapes root {str(root_dir)!r}")
+    else:
+        p = raw_path
 
     eff_page = resolve_page(shop, units, page)
     size = landscape(letter if eff_page == "letter" else A4)
@@ -498,7 +549,6 @@ def write_traveler(d: Draft, path: str | Path, shop: ShopConfig | None = None, u
     small = styles["BodyText"].clone("small", fontSize=7.5, leading=9.2)
     cell = styles["BodyText"].clone("cell", fontSize=8, leading=9.8)
     title_style = styles["Heading2"].clone("traveler_title", spaceBefore=0, spaceAfter=0)
-    p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     tb = shop.title_block if shop is not None else None
 
@@ -523,7 +573,9 @@ def write_traveler(d: Draft, path: str | Path, shop: ShopConfig | None = None, u
             canvas.drawCentredString(0, 0, ctl["watermark"])
         canvas.restoreState()
 
-    doc = SimpleDocTemplate(str(p), pagesize=size, leftMargin=margin_lr, rightMargin=margin_lr,
+    fd, tmp_name = tempfile.mkstemp(dir=str(p.parent), prefix=f".{p.stem}.", suffix=".tmp")
+    os.close(fd)
+    doc = SimpleDocTemplate(tmp_name, pagesize=size, leftMargin=margin_lr, rightMargin=margin_lr,
                             topMargin=10 * mm, bottomMargin=12 * mm,
                             title=f"Traveler {d.part.part_number} rev {d.part.revision}",
                             invariant=1 if invariant else None)  # invariant: no creation date or random id
@@ -667,7 +719,8 @@ def write_traveler(d: Draft, path: str | Path, shop: ShopConfig | None = None, u
                                 ("FONT", (0, 1), (-1, -1), "Helvetica", 7.5),
                                 ("BACKGROUND", (0, 0), (-1, 0), colors.Color(0.88, 0.88, 0.88)),
                                 ("GRID", (0, 0), (-1, -1), 0.3, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
-        so = Table([list(PRINT_SIGNOFF)] + [[""] * len(PRINT_SIGNOFF) for _ in range(6)],
+        signoff_cols = list(_print_signoff_headers(d, shop))
+        so = Table([signoff_cols] + [[""] * len(signoff_cols) for _ in range(6)],
                    colWidths=[36 * mm, 44 * mm, 32 * mm, 42 * mm, 28 * mm, usable_w - 182 * mm],
                    rowHeights=[None] + [7 * mm] * 6)
         so.setStyle(TableStyle([("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 7.5),
@@ -688,5 +741,11 @@ def write_traveler(d: Draft, path: str | Path, shop: ShopConfig | None = None, u
                                 ("GRID", (0, 0), (-1, -1), 0.3, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
         story += [Spacer(1, 5 * mm), Paragraph("<b>Questions answered at review</b>", styles["Heading4"]), at]
 
-    doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
+    try:
+        doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
+        os.replace(tmp_name, p)
+    except BaseException:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
     return p

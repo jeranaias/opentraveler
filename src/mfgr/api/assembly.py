@@ -14,6 +14,7 @@ import inspect
 import io
 import json
 import re
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,15 @@ from mfgr.assembly.service import AsmConflict, AsmInvalid, AsmNotFound, Assembly
 MAX_BYTES = 200 * 1024 * 1024
 
 
+_SAFE_CD_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _safe_header_filename(stem: str, suffix: str) -> str:
+    """Return a clean, Content-Disposition-safe filename with no CR/LF/quote/path separators."""
+    clean = _SAFE_CD_RE.sub("_", str(stem or "")).strip("._-") or "assembly"
+    return f"{clean}{suffix}"
+
+
 def _bom_csv_response(d, kind: str) -> Response:
     rows = to_rows(d.ebom if kind == "ebom" else d.mbom)
     buf = io.StringIO()
@@ -55,7 +65,7 @@ def _bom_csv_response(d, kind: str) -> Response:
     return Response(
         buf.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{d.root}_{kind}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="{_safe_header_filename(d.root, f"_{kind}.csv")}"'},
     )
 
 
@@ -266,7 +276,14 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
                            release_after=rel_after, process_pack=process_pack)
             return d.id, view(svc, d.id)
 
-        is_api_prefix = request.url.path.startswith("/api/")
+        raw_path = request.url.path or ""
+        mount_prefix = raw_path.rsplit("/assemblies", 1)[0].rstrip("/") if "/assemblies" in raw_path else ""
+        root_prefix = (request.scope.get("root_path") or "").rstrip("/")
+        if root_prefix and not mount_prefix.startswith(root_prefix):
+            status_prefix = f"{root_prefix}{mount_prefix}"
+        else:
+            status_prefix = mount_prefix
+        is_api_prefix = mount_prefix == "/api" or raw_path.startswith("/api/")
         run_sync = sync if sync is not None else (not is_api_prefix)
         if run_sync:
             loop = asyncio.get_running_loop()
@@ -282,13 +299,12 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
             return JSONResponse(res_view, status_code=201)
 
         rec = job_mgr.submit(_execute)
-        prefix = "/api" if is_api_prefix else ""
         return JSONResponse(
             {
                 "job_id": rec["job_id"],
                 "assembly_id": rec["assembly_id"],
                 "status": rec["status"],
-                "status_url": f"{prefix}/assemblies/jobs/{rec['job_id']}",
+                "status_url": f"{status_prefix}/assemblies/jobs/{rec['job_id']}",
             },
             status_code=202,
         )
@@ -343,7 +359,7 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         rep = dfa_mod.analyse_dfa(d, shop=svc.shop())
         payload = json.dumps(dfa_mod.change_requests(rep), indent=2)
         return Response(payload, media_type="application/json",
-                        headers={"Content-Disposition": f'attachment; filename="{d.root}_dfa_change_requests.json"'})
+                        headers={"Content-Disposition": f'attachment; filename="{_safe_header_filename(d.root, "_dfa_change_requests.json")}"'})
 
     @r.get("/assemblies/{asm_id}/dfa/change-requests/{finding_id}")
     def get_dfa_change_request_one(asm_id: str, finding_id: str):
@@ -352,8 +368,9 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         cr = dfa_mod.change_request_for(rep, finding_id)
         if cr is None:
             raise HTTPException(404, f"no DFA finding {finding_id}")
+        fn = _safe_header_filename(d.root, f"_{cr['id']}.json")
         return Response(json.dumps(cr, indent=2), media_type="application/json",
-                        headers={"Content-Disposition": f'attachment; filename="{d.root}_{cr["id"]}.json"'})
+                        headers={"Content-Disposition": f'attachment; filename="{fn}"'})
 
     @r.post("/assemblies/{asm_id}/mbom/{action}")
     def mbom_edit(asm_id: str, action: str, body: dict[str, Any] = Body(...),
@@ -432,7 +449,18 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
     @r.post("/assemblies/{asm_id}/operations/reorder")
     def reorder(asm_id: str, body: dict[str, Any] = Body(...), ident: Identity = Depends(auth.current_identity)):
         who = _who(ident, body.get("user"), "reordering ops")
-        guard(svc.reorder, asm_id, [int(x) for x in body.get("order") or []], who, str(body.get("reason") or ""))
+        raw_order = body.get("order")
+        if raw_order is None or not isinstance(raw_order, list):
+            raise HTTPException(422, "order must be a list of operation sequence integers")
+        order: list[int] = []
+        for x in raw_order:
+            if isinstance(x, bool):
+                raise HTTPException(422, "order entries must be integers")
+            try:
+                order.append(int(x))
+            except (TypeError, ValueError):
+                raise HTTPException(422, "order entries must be integers") from None
+        guard(svc.reorder, asm_id, order, who, str(body.get("reason") or ""))
         return view(svc, asm_id)
 
     @r.post("/assemblies/{asm_id}/operations")
@@ -532,7 +560,14 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
     def add_waiver(asm_id: str, body: dict[str, Any] = Body(...), ident: Identity = Depends(auth.current_identity)):
         who = _who(ident, body.get("user"), "waiving a release gate", APPROVER)
         op_val = body.get("op") if body.get("op") is not None else body.get("op_seq")
-        op_seq = int(op_val) if op_val is not None and str(op_val).strip() != "" else None
+        op_seq: int | None = None
+        if op_val is not None and str(op_val).strip() != "":
+            if isinstance(op_val, bool):
+                raise HTTPException(422, "op_seq must be an integer")
+            try:
+                op_seq = int(op_val)
+            except (TypeError, ValueError):
+                raise HTTPException(422, "op_seq must be an integer") from None
         ref_val = body.get("ref") or body.get("part_ref")
         guard(svc.waive_gate, asm_id, str(body.get("gate") or ""), str(body.get("reason") or ""), who,
               ref=ref_val, op=op_seq)
@@ -635,7 +670,7 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{d.root}_traveler_preview.pdf"'},
+            headers={"Content-Disposition": f'attachment; filename="{_safe_header_filename(d.root, "_traveler_preview.pdf")}"'},
         )
 
     @r.get("/assemblies/{asm_id}/kits.pdf")
@@ -660,7 +695,7 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{d.root}_kits_{group_by}.pdf"'},
+            headers={"Content-Disposition": f'attachment; filename="{_safe_header_filename(d.root, f"_kits_{group_by}.pdf")}"'},
         )
 
     @r.get("/assemblies/{asm_id}/kits.csv")
@@ -673,7 +708,7 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
         return Response(
             content=csv_text,
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{d.root}_kits_{group_by}.csv"'},
+            headers={"Content-Disposition": f'attachment; filename="{_safe_header_filename(d.root, f"_kits_{group_by}.csv")}"'},
         )
 
     @r.get("/assemblies/{asm_id}/ebom.csv")
@@ -694,6 +729,22 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
     def _key(d) -> str:
         body = json.dumps({"c": approval_hash(d), "s": d.status, "a": d.approved_by}, sort_keys=True)
         return hashlib.sha256(body.encode()).hexdigest()[:16]
+
+    def _evict_stale_outputs(out: Path, current_key: str) -> None:
+        """Evict cached output folders and files belonging to superseded approval-hash keys."""
+        if not out.is_dir():
+            return
+        for entry in out.iterdir():
+            nm = entry.name
+            if nm.startswith("drawing_") and entry.is_dir():
+                if not nm.startswith(f"drawing_{current_key}"):
+                    shutil.rmtree(entry, ignore_errors=True)
+            elif entry.is_file() and entry.suffix in (".html", ".pdf") and nm.startswith(
+                ("instructions_", "kits_", "dfa_")
+            ):
+                _, _, key_part = entry.stem.rpartition("_")
+                if key_part and key_part != current_key:
+                    entry.unlink(missing_ok=True)
 
     @r.get("/assemblies/{asm_id}/outputs/{name}")
     def output(asm_id: str, name: str, exploded: bool = True):
@@ -716,9 +767,10 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
             folder = out / f"drawing_{tag}"
             if not (folder / "assembly_drawing.pdf").is_file():
                 doc("drawing", folder, exploded=exploded, watermark=mark)
+                _evict_stale_outputs(out, k)
             if name == "drawing.pdf":
                 return FileResponse(folder / "assembly_drawing.pdf", media_type="application/pdf",
-                                    filename=f"{d.root}_assembly_drawing.pdf")
+                                    filename=_safe_header_filename(d.root, "_assembly_drawing.pdf"))
             stem, _, ext = name.partition(".")
             try:
                 n = int(stem.split("-", 1)[1])
@@ -733,20 +785,22 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
             p = out / f"{name.split('.')[0]}_{k}.html"
             if not p.is_file():
                 doc(name, p)
+                _evict_stale_outputs(out, k)
             return HTMLResponse(p.read_text(encoding="utf-8"))
         if name in ("instructions.pdf", "kits.pdf", "dfa.pdf"):
             p = out / f"{name.split('.')[0]}_{k}.pdf"
             if not p.is_file():
                 doc(name, p)
-            return FileResponse(p, media_type="application/pdf", filename=f"{d.root}_{name}")
+                _evict_stale_outputs(out, k)
+            return FileResponse(p, media_type="application/pdf", filename=_safe_header_filename(d.root, f"_{name}"))
         if name == "dfa-change-requests.json":
             rep = dfa_mod.analyse_dfa(d, shop=shop)
             return Response(json.dumps(dfa_mod.change_requests(rep), indent=2), media_type="application/json",
-                            headers={"Content-Disposition": f'attachment; filename="{d.root}_dfa_change_requests.json"'})
+                            headers={"Content-Disposition": f'attachment; filename="{_safe_header_filename(d.root, "_dfa_change_requests.json")}"'})
         if name == "traveler-preview.pdf":
             pdf_bytes = render_assembly_preview_traveler_pdf(d, shop)
             return Response(content=pdf_bytes, media_type="application/pdf",
-                            headers={"Content-Disposition": f'attachment; filename="{d.root}_traveler_preview.pdf"'})
+                            headers={"Content-Disposition": f'attachment; filename="{_safe_header_filename(d.root, "_traveler_preview.pdf")}"'})
         if name.startswith("traveler-"):
             sn, _, ext = name[len("traveler-"):].rpartition(".")
             unit = next((s for s in d.serials if s.serial == sn), None)
@@ -755,9 +809,13 @@ def router(svc: AssemblyService, backend_factory, backend_name: str, target_fn=N
             if ext == "html":
                 return HTMLResponse(docs_mod.traveler_html(d, unit, shop))
             if ext == "pdf":
-                p = out / f"traveler_{sn}.pdf"
-                doc("traveler.pdf", p, serial=sn)
-                return FileResponse(p, media_type="application/pdf", filename=f"{d.root}_SN{sn}_traveler.pdf")
+                safe_sn = _safe_header_filename(sn, "")
+                p = (out / f"traveler_{safe_sn}.pdf").resolve()
+                if not p.is_relative_to(out.resolve()):
+                    raise HTTPException(400, "invalid serial filename")
+                doc("traveler.pdf", p, serial=sn, watermark=mark)
+                return FileResponse(p, media_type="application/pdf",
+                                    filename=_safe_header_filename(d.root, f"_SN{safe_sn}_traveler.pdf"))
         if name in ("ebom.csv", "mbom.csv"):
             return _bom_csv_response(d, name[:-4])
         raise HTTPException(404, f"unknown output {name}")
