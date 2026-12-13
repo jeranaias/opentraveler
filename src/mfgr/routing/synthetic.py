@@ -9,9 +9,12 @@ a calibrated model has something real to learn.
 from __future__ import annotations
 
 import datetime as _dt
+import logging
 import math
 
 import numpy as np
+
+_log = logging.getLogger(__name__)
 
 from mfgr.model import BBox, Feature, FeatureKind, PartGeometry, PartInput, ShopConfig, StockKind, Tolerance, Vec3
 
@@ -186,21 +189,36 @@ def synthetic_history(shop: ShopConfig, n_parts: int = 200, seed: int = 0, noise
     rng = np.random.default_rng(seed)
     rb = {**TRUE_RUN_BIAS, **(run_bias or {})}
     sb = {**TRUE_SETUP_BIAS, **(setup_bias or {})}
+    # work-center kind map: outside-processing centres have no internal time and are
+    # excluded; every other centre gets a bias (1.0 when not in the hardcoded dicts).
+    kinds = {wc.id: wc.kind for wc in shop.work_centers}
     day0 = _dt.date.fromisoformat(start)
     parts = parts if parts is not None else [random_part(rng, i) for i in range(n_parts)]
     rows: list[dict] = []
+    unknown: set[str] = set()
     for i, (part, geo) in enumerate(parts):
         date = (day0 + _dt.timedelta(days=i)).isoformat()
         for seq, f in operation_features(part, geo, shop).items():
             wc = f["work_center_id"]
             ps, pr = f["physics_setup_min"], f["physics_run_min"]
-            if wc not in rb or pr <= 0:
-                continue  # outside processing: no internal time
+            if pr <= 0 or kinds.get(wc) == "outside":
+                continue  # outside processing / no internal time
+            if wc not in rb:
+                unknown.add(wc)
+            r_bias = rb.get(wc, 1.0)
+            s_bias = sb.get(wc, 1.0)
             rows.append({
                 "part_number": part.part_number, "seq": seq, "work_center_id": wc, "date": date,
                 "material": part.material, "quantity": part.quantity,
                 "features": {k: v for k, v in f.items() if k != "work_center_id"},
-                "actual_setup_min": ps * sb[wc] * math.exp(rng.normal(0, noise_setup)),
-                "actual_run_min": pr * rb[wc] * true_effect(f) * math.exp(rng.normal(0, noise_run)),
+                "actual_setup_min": ps * s_bias * math.exp(rng.normal(0, noise_setup)),
+                "actual_run_min": pr * r_bias * true_effect(f) * math.exp(rng.normal(0, noise_run)),
             })
+    if unknown:
+        _log.warning(
+            "synthetic_history: %d work-center id(s) not in the bias dicts, defaulted to bias 1.0: %s",
+            len(unknown), sorted(unknown),
+        )
+    if not rows:
+        _log.warning("synthetic_history: produced 0 history rows for shop %r", shop.name)
     return rows
