@@ -83,17 +83,43 @@ TIMEOUT_S_PER_FACE = 0.02
 MAX_TIMEOUT_S = 900.0
 
 
+_FACE_ESTIMATE_CACHE: dict[tuple[str, int, float], int] = {}
+
+
+def _strip_step_comments(text: str) -> str:
+    """Remove STEP Part 21 comments (* ... *) and quoted strings from text."""
+    import re
+    # Remove comments (* ... *) - non-greedy, handles multiline
+    text = re.sub(r'\(\*.*?\*\)', '', text, flags=re.DOTALL)
+    # Remove quoted strings (single quotes in STEP)
+    text = re.sub(r"'[^']*'", '', text)
+    return text
+
+
 def face_estimate(step_path: str) -> int:
     """Faces in a STEP file, counted from its text (no geometry kernel): ADVANCED_FACE and
-    FACE_SURFACE entities. 0 when the file cannot be read."""
+    FACE_SURFACE entities. 0 when the file cannot be read. Results are cached by
+    (abspath, size, mtime) to avoid redundant reads."""
+    try:
+        st = os.stat(step_path)
+        cache_key = (os.path.abspath(step_path), st.st_size, st.st_mtime)
+    except OSError:
+        cache_key = None
+    if cache_key is not None and cache_key in _FACE_ESTIMATE_CACHE:
+        return _FACE_ESTIMATE_CACHE[cache_key]
     n = 0
     try:
         with open(step_path, "rb") as fh:
-            for line in fh:
-                if b"FACE" in line:
-                    n += line.count(b"ADVANCED_FACE") + line.count(b"FACE_SURFACE")
+            raw = fh.read()
+        text = raw.decode("utf-8", errors="replace")
+        text = _strip_step_comments(text)
+        for line in text.splitlines():
+            if "FACE" in line:
+                n += line.count("ADVANCED_FACE") + line.count("FACE_SURFACE")
     except OSError as exc:
         log.warning("face count of %s not read (%s)", step_path, exc)
+    if cache_key is not None:
+        _FACE_ESTIMATE_CACHE[cache_key] = n
     return n
 
 
@@ -132,6 +158,47 @@ def _sha256_file(path: str) -> str | None:
         return None
 
 
+def _parse_env_float(name: str, default: float) -> float:
+    """Parse a float environment variable, raising GeometryError on invalid values."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return float(raw)
+    except (ValueError, TypeError) as exc:
+        raise GeometryError(f"invalid {name} environment variable: {raw!r} ({exc})") from exc
+
+
+def _parse_env_int(name: str, default: int) -> int:
+    """Parse an int environment variable, raising GeometryError on invalid values."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except (ValueError, TypeError) as exc:
+        raise GeometryError(f"invalid {name} environment variable: {raw!r} ({exc})") from exc
+
+
+def _validate_out_dir(out_dir: str) -> str:
+    """Resolve out_dir and validate it is beneath PROJECT_OUT_ROOT if set.
+    Returns the resolved absolute path. Raises GeometryError on traversal."""
+    resolved = os.path.realpath(out_dir)
+    project_root = os.environ.get("PROJECT_OUT_ROOT")
+    if project_root:
+        root_resolved = os.path.realpath(project_root)
+        # Check that resolved path is strictly beneath or equal to root
+        try:
+            if not (resolved == root_resolved or resolved.startswith(root_resolved + os.sep)):
+                raise GeometryError(
+                    f"out_dir {out_dir!r} resolves to {resolved!r} which is outside "
+                    f"the project root {root_resolved!r} (path traversal escape)"
+                )
+        except (OSError, ValueError) as exc:
+            raise GeometryError(f"out_dir {out_dir!r} cannot be validated: {exc}") from exc
+    return resolved
+
+
 def analyze(
     step_path: str,
     out_dir: str,
@@ -143,13 +210,16 @@ def analyze(
 ) -> PartGeometry:
     import uuid
 
-    timeout = float(timeout_s or os.environ.get("MFGR_GEOMETRY_TIMEOUT_S", DEFAULT_TIMEOUT_S))
-    if not timeout_s:
+    timeout = _parse_env_float("MFGR_GEOMETRY_TIMEOUT_S", DEFAULT_TIMEOUT_S)
+    if timeout_s is not None:
+        timeout = float(timeout_s)
+    else:
         timeout = scaled_timeout(step_path, timeout)
-    max_bytes = int(os.environ.get("MFGR_GEOMETRY_MAX_BYTES", DEFAULT_MAX_BYTES))
-    mem_mb = int(os.environ.get("MFGR_GEOMETRY_MEM_MB", DEFAULT_MEM_MB))
+    max_bytes = _parse_env_int("MFGR_GEOMETRY_MAX_BYTES", DEFAULT_MAX_BYTES)
+    mem_mb = _parse_env_int("MFGR_GEOMETRY_MEM_MB", DEFAULT_MEM_MB)
     step_path = os.path.abspath(step_path)
     _check_file(step_path, max_bytes)
+    out_dir = _validate_out_dir(out_dir)
     os.makedirs(out_dir, exist_ok=True)
 
     ext = os.path.splitext(step_path)[1].lower()
@@ -230,29 +300,42 @@ def analyze(
                 log.warning("analysis result %s not removed (%s)", path, exc)
 
 
+_PREPARE_MODES = frozenset({"fuse", "thicken"})
+
+
 def prepare(step_path: str, out_dir: str, mode: str, thickness: float | None = None,
             timeout_s: float | None = None) -> str:
     """Prepare a model for a process family in the sandbox (mfgr.geometry._prep): ``fuse``
     a stack of bodies into one panel, or ``thicken`` a surface shell into a solid of
     ``thickness`` mm. Returns the prepared STEP path in ``out_dir``."""
+    if mode not in _PREPARE_MODES:
+        raise GeometryError(
+            f"invalid prepare mode {mode!r}: must be one of {sorted(_PREPARE_MODES)}"
+        )
     step_path = os.path.abspath(step_path)
-    _check_file(step_path, int(os.environ.get("MFGR_GEOMETRY_MAX_BYTES", DEFAULT_MAX_BYTES)))
+    max_bytes = _parse_env_int("MFGR_GEOMETRY_MAX_BYTES", DEFAULT_MAX_BYTES)
+    _check_file(step_path, max_bytes)
+    out_dir = _validate_out_dir(out_dir)
     os.makedirs(out_dir, exist_ok=True)
     out_step = os.path.join(os.path.abspath(out_dir), f"prepared_{mode}.step")
     fd, result_path = tempfile.mkstemp(prefix=".prep-", suffix=".json", dir=out_dir)
     os.close(fd)
-    mem_mb = int(os.environ.get("MFGR_GEOMETRY_MEM_MB", DEFAULT_MEM_MB))
+    mem_mb = _parse_env_int("MFGR_GEOMETRY_MEM_MB", DEFAULT_MEM_MB)
     src_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     env = dict(os.environ)
     env["PYTHONPATH"] = src_root + os.pathsep + env.get("PYTHONPATH", "")
-    timeout = float(timeout_s or scaled_timeout(step_path, float(os.environ.get("MFGR_GEOMETRY_TIMEOUT_S",
-                                                                                   DEFAULT_TIMEOUT_S))))
+    timeout = _parse_env_float("MFGR_GEOMETRY_TIMEOUT_S", DEFAULT_TIMEOUT_S)
+    if timeout_s is not None:
+        timeout = float(timeout_s)
+    else:
+        timeout = scaled_timeout(step_path, timeout)
     kwargs = {}
     if os.name == "posix":
         kwargs["preexec_fn"] = _limits(mem_mb)
     args = [sys.executable, "-m", "mfgr.geometry._prep", mode, step_path, out_step, result_path]
     if thickness is not None:
         args.append(repr(float(thickness)))
+    success = False
     try:
         try:
             proc = subprocess.run(
@@ -277,8 +360,15 @@ def prepare(step_path: str, out_dir: str, mode: str, thickness: float | None = N
                                 + (f": {' | '.join(tail)}" if tail else ""))
         if not payload.get("ok"):
             raise GeometryError(f"model preparation ({mode}) failed: {payload.get('error', 'unknown error')}")
+        success = True
         return out_step
     finally:
+        # Clean up orphan output file on failure
+        if not success and os.path.exists(out_step):
+            try:
+                os.remove(out_step)
+            except OSError as exc:
+                log.debug("orphan output %s not removed (%s)", out_step, exc)
         for path in (result_path, f"{result_path}.tmp"):
             try:
                 os.remove(path)
