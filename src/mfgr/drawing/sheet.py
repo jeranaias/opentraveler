@@ -317,6 +317,10 @@ def prim_bbox(p) -> Rect:
     if isinstance(p, Line):
         return (min(p.x1, p.x2), min(p.y1, p.y2), max(p.x1, p.x2), max(p.y1, p.y2))
     if isinstance(p, Poly):
+        if not p.pts:
+            # An empty polyline carries no geometry: report a zero-area rect so one
+            # degenerate primitive cannot abort a whole sheet bbox pass.
+            return (0.0, 0.0, 0.0, 0.0)
         xs = [q[0] for q in p.pts]
         ys = [q[1] for q in p.pts]
         return (min(xs), min(ys), max(xs), max(ys))
@@ -331,6 +335,10 @@ def segments(p) -> list[tuple[float, float, float, float]]:
     if isinstance(p, Line):
         return [(p.x1, p.y1, p.x2, p.y2)]
     if isinstance(p, Poly):
+        if not p.pts:
+            # Nothing to draw: an empty polyline contributes no segments and must
+            # not index ``p.pts[0]`` when closing the loop.
+            return []
         pts = p.pts + ([p.pts[0]] if p.closed else [])
         return [(a[0], a[1], b[0], b[1]) for a, b in zip(pts, pts[1:])]
     if isinstance(p, Circle):
