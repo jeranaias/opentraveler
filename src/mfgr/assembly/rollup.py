@@ -3,6 +3,7 @@ lead plus the critical path through the sub-assemblies) and mass / CG."""
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any
 
@@ -13,6 +14,8 @@ from mfgr.model import ShopConfig
 from . import scene as scene_mod
 from . import support as support_mod
 from .model import AssemblyDraft, Bom
+
+log = logging.getLogger(__name__)
 
 # Fallback shift length (hours per day) used only when shop/work-centre context omits shift configuration.
 HOURS_PER_DAY = 8.0
@@ -44,8 +47,8 @@ def _simple_units(bom: Bom, pn: str) -> float:
 
     try:
         return bom.units(pn)
-    except BomError:
-        pass
+    except BomError as exc:
+        log.debug("BOM units fallback to simple path for %s: %s", pn, exc)
 
     def _calc(node: str, path: tuple[str, ...]) -> float:
         if node == bom.root:

@@ -197,6 +197,8 @@ def write_history(rows: list[dict], path: str | Path, append: bool = True) -> Pa
                     kept.append(line)
                     kept_size += lb
                 kept.reverse()
+                if kept and not kept[-1].endswith("\n"):
+                    kept[-1] += "\n"
                 data = "".join(kept).encode("utf-8") + data
             elif needs_nl:
                 data = b"\n" + data

@@ -52,12 +52,24 @@ def write_png(path: str | Path, rgba: np.ndarray) -> None:
     png += chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
     path = Path(path)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+    fd_open = True
     try:
-        os.write(fd, png)
+        view = memoryview(png)
+        written = 0
+        while written < len(view):
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                raise OSError(f"short write to {tmp}")
+            written += n
         os.close(fd)
+        fd_open = False
         os.replace(tmp, str(path))
     except BaseException:
-        os.close(fd) if os.get_inheritable(fd) else None
+        if fd_open:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             os.unlink(tmp)
         except OSError:
@@ -165,9 +177,10 @@ def render(shape, path: str | Path, view=(1.0, -1.3, 1.0), size=(1200, 900), ss=
     # below their surroundings (pocket floors, bores, fin roots, inside corners)
     zfill = np.where(fg, zbuf, zbuf[fg].min() if fg.any() else 0.0)
     occ = np.zeros((H, W))
+    denom = max(0.02 * diag, 1e-12)
     for rad in (max(2, W // 160), max(4, W // 60)):
         blur = _box_blur(_box_blur(zfill, rad, 0), rad, 1)
-        occ += np.clip((blur - zfill) / (0.02 * diag), 0, 1)
+        occ += np.clip((blur - zfill) / denom, 0, 1)
     ao = 1.0 - 0.32 * np.clip(occ / 2, 0, 1)
     shade = (0.36 + diff + sky) * ao
     rgb = np.clip(np.asarray(color) * shade[..., None] + spec[..., None], 0, 1)
@@ -178,22 +191,34 @@ def render(shape, path: str | Path, view=(1.0, -1.3, 1.0), size=(1200, 900), ss=
     for axis in (0, 1):
         a = ibuf
         b = np.empty_like(ibuf)
-        b[:-1] = ibuf[1:]
-        b[-1] = ibuf[0]
         za, zb = zbuf, np.empty_like(zbuf)
-        zb[:-1] = zbuf[1:]
-        zb[-1] = zbuf[0]
         fg_shift = np.empty_like(fg)
-        fg_shift[:-1] = fg[1:]
-        fg_shift[-1] = fg[0]
+        if axis == 0:
+            b[:-1] = ibuf[1:]
+            b[-1] = ibuf[0]
+            zb[:-1] = zbuf[1:]
+            zb[-1] = zbuf[0]
+            fg_shift[:-1] = fg[1:]
+            fg_shift[-1] = fg[0]
+        else:
+            b[:, :-1] = ibuf[:, 1:]
+            b[:, -1] = ibuf[:, 0]
+            zb[:, :-1] = zbuf[:, 1:]
+            zb[:, -1] = zbuf[:, 0]
+            fg_shift[:, :-1] = fg[:, 1:]
+            fg_shift[:, -1] = fg[:, 0]
         e = (a != b) & (fg | fg_shift)
         both = fg & fg_shift
         with np.errstate(invalid="ignore"):
             e |= both & (np.abs(za - zb) > jump)
         edge |= e
         e_back = np.empty_like(e)
-        e_back[1:] = e[:-1]
-        e_back[0] = e[-1]
+        if axis == 0:
+            e_back[1:] = e[:-1]
+            e_back[0] = e[-1]
+        else:
+            e_back[:, 1:] = e[:, :-1]
+            e_back[:, 0] = e[:, -1]
         edge |= e_back
     if ss >= 3:
         e0 = np.empty_like(edge)

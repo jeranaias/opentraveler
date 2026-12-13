@@ -159,7 +159,7 @@ class WorkQueue:
             if row["attempts"] >= self.max_attempts:
                 self.store._db.execute(
                     "UPDATE work_queue SET state='failed', error=?, finished_at=?, updated_at=?"
-                    " WHERE id=? AND state='queued'",
+                    " WHERE id=? AND state IN ('running','queued')",
                     (error or 'max attempts reached', now(), now(), job_id))
             else:
                 self.store._db.execute(

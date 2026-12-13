@@ -1158,7 +1158,7 @@ def _lot_tool_entries(d: AssemblyDraft, u: SerialUnit) -> list[tuple[str, str, s
         rows.append((
             "UNIT",
             f"Unit {u.serial} baseline",
-            ", ".join(f"{k}: {v}" for k, v in sorted(u.part_serial_lots.items())) or "-",
+            ", ".join(f"{k}: {v}" for k, v in sorted((u.part_serial_lots or {}).items())) or "-",
             ", ".join(u.calibrated_tool_ids) or "-",
             u.tech_signoff or "",
         ))
@@ -1169,7 +1169,7 @@ def _lot_tool_entries(d: AssemblyDraft, u: SerialUnit) -> list[tuple[str, str, s
             rows.append((
                 str(o.seq),
                 o.title,
-                ", ".join(f"{k}: {v}" for k, v in sorted(so.part_serial_lots.items())) or "-",
+                ", ".join(f"{k}: {v}" for k, v in sorted((so.part_serial_lots or {}).items())) or "-",
                 ", ".join(so.calibrated_tool_ids) or "-",
                 tech_who,
             ))

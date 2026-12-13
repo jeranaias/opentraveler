@@ -147,7 +147,7 @@ def read_glb(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
                             raise ValueError("GLB primitive triangle indices out of bounds")
                         pos_all.append(p)
                         idx_all.append(ix.reshape(-1, 3) + base)
-                    base += len(p)
+                        base += len(p)
             for c in n.get("children", []):
                 visit(c, m, depth + 1, ancestors)
         finally:

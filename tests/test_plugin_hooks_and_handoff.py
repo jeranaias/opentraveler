@@ -857,7 +857,7 @@ def test_handoff_cli_round_trip(tmp_path):
 
 def test_ast_firewall_zero_proprietary_or_external_imports_in_src_mfgr():
     src_root = Path(__file__).resolve().parents[1] / "src" / "mfgr"
-    forbidden_roots = ("thornveil", "quotepro", "alembic", "datum", "lanchester")
+    forbidden_roots = ("thornveil", "quotepro", "alembic", "datum", "lanchester", "linetwin", "physics_vv", "qa_cell")
     forbidden_strings = ("thornveil", "quotepro", "lanchester")
     violations: list[str] = []
 

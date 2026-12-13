@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -159,7 +160,7 @@ def main(out: Path, *, refresh_status: bool = False) -> int:
 
     if refresh_status:
         status_script = ROOT / "site" / "scripts" / "drawings-status.mjs"
-        if status_script.is_file():
+        if status_script.is_file() and shutil.which("node"):
             subprocess.run(["node", str(status_script), "--force"], cwd=ROOT, check=False)
         status_file = ROOT / "docs" / "status" / "drawings.json"
         if status_file.is_file():

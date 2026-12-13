@@ -157,6 +157,9 @@ def cylinders_from_features(features: list[dict]) -> list[dict]:
     lines = set()
     for f in features:
         k, p = f["kind"], f["params"]
+        if k == "turned_diameter":
+            lines.add(line_key(p["diameter"] / 2, (0, 0, 0), (0, 0, 1)))
+            continue
         loc = f["location"] and (f["location"]["x"], f["location"]["y"], f["location"]["z"])
         ax = f["axis"] and (f["axis"]["x"], f["axis"]["y"], f["axis"]["z"])
         if loc is None or ax is None:
@@ -166,8 +169,6 @@ def cylinders_from_features(features: list[dict]) -> list[dict]:
         elif k == "counterbore":
             lines.add(line_key(p["diameter"] / 2, loc, ax))
             lines.add(line_key(p["cb_diameter"] / 2, loc, ax))
-        elif k == "turned_diameter":
-            lines.add(line_key(p["diameter"] / 2, (0, 0, 0), (0, 0, 1)))
         elif k == "pocket":
             rc = p.get("corner_radius", 0.0)
             hx, hy = p["length"] / 2 - rc, p["width"] / 2 - rc
