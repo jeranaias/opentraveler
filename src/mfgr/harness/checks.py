@@ -155,7 +155,14 @@ def check_bulkhead_feedthroughs(spec: HarnessSpec) -> HarnessCheck:
             bh_pair = {bh.from_bay.strip().lower(), bh.to_bay.strip().lower()}
             if pair != bh_pair:
                 continue
-            allowed = set(bh.pass_through_nodes) | feedthroughs
+            # REM-OT-1300: the allow-set must be scoped to the two bays this bulkhead
+            # actually crosses. A feedthrough declared in an unrelated bay cannot satisfy
+            # the crossing, whether it is cited via via_nodes or sits on the bundle graph.
+            scoped_feedthroughs = {
+                fid for fid in feedthroughs
+                if not node_bay.get(fid) or node_bay[fid] in bh_pair
+            }
+            allowed = set(bh.pass_through_nodes) | scoped_feedthroughs
             # Valid if wire terminates on an allowed feedthrough, explicitly cites one in via_nodes,
             # or its bundle/graph path traverses an allowed feedthrough node
             if w.from_ref in allowed or w.to_ref in allowed:
@@ -531,12 +538,15 @@ def check_harness(
                       d1.min_separation_mm if d1 else 0.0, d2.min_separation_mm if d2 else 0.0)
             if req <= 0:
                 continue
-            if b1.polyline_3d_mm and b2.polyline_3d_mm:
-                dmin = min(
-                    _seg_seg_dist_3d(a, b, c, d)
-                    for a, b in zip(b1.polyline_3d_mm, b1.polyline_3d_mm[1:])
-                    for c, d in zip(b2.polyline_3d_mm, b2.polyline_3d_mm[1:])
-                )
+            segs3d_1 = list(zip(b1.polyline_3d_mm, b1.polyline_3d_mm[1:]))
+            segs3d_2 = list(zip(b2.polyline_3d_mm, b2.polyline_3d_mm[1:]))
+            if b1.polyline_3d_mm or b2.polyline_3d_mm:
+                # REM-OT-1299: a single-point 3D polyline yields zero segments; skip the
+                # comparison instead of raising ValueError from min() over an empty
+                # generator (mirrors the empty-segment guard in the 2D branch below).
+                if not segs3d_1 or not segs3d_2:
+                    continue
+                dmin = min(_seg_seg_dist_3d(a, b, c, d) for a, b in segs3d_1 for c, d in segs3d_2)
             else:
                 segs1 = [(p, q) for br in b1.branches for p, q in zip(br.points_xy, br.points_xy[1:])]
                 segs2 = [(p, q) for br in b2.branches for p, q in zip(br.points_xy, br.points_xy[1:])]
