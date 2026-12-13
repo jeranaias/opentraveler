@@ -16,9 +16,14 @@ setup gaps that do not block approval but would make the Carbon release incomple
 
 from __future__ import annotations
 
+from collections import OrderedDict
+import functools
 import json
 import math
+import os
+from pathlib import Path
 import re
+import threading
 from urllib.parse import quote
 
 from mfgr.model import Draft, ShopConfig
@@ -26,11 +31,103 @@ from mfgr.model import Draft, ShopConfig
 LABELS = {"work_centers": "work centers", "materials": "materials", "processes": "processes",
           "finishes": "finishes", "drafting": "drafting profile", "time_history": "time history"}
 
+MAX_HREF_PREFILL_BYTES = 2048
+
+_RE_MAT_MISSING = re.compile(r"material ['\"]?(.+?)['\"]? is not in the shop material list", re.I)
+_RE_MAT_CARBON = re.compile(
+    r"material (?:'([^']+)'|\"([^\"]+)\"|([A-Za-z0-9._/+-]+?))[,.;:]* is not mapped to a Carbon Material item",
+    re.I,
+)
+_RE_FINISH_UNK = re.compile(r"Finish '(.+?)' is not a process this shop routes")
+_RE_NO_OSP_WC = re.compile(r"No outside-processing work center for ([^.:]+)")
+_RE_NO_WC = re.compile(r"No work center for ([^:]+):")
+_RE_WC_KIND = re.compile(r"of kind '([a-z0-9_]+)'")
+_RE_LASER = re.compile(r"cannot be laser cut here|over the laser limit")
+_RE_OSP_TERMS = re.compile(
+    r"outside processing: supplier, price and lead time|no supplier process mapped|lead time is not set"
+    r"|^purchasing: choose the supplier|^purchasing: the shop's .+ finish has no"
+)
+_RE_OSP_WC = re.compile(r"\b(OSP-[A-Z0-9-]+)")
+_RE_HISTORY = re.compile(r"no history for this work center|history rows at this work center|no shop history", re.I)
+_RE_OVERHEAD = re.compile(r"work center (\S+) has no overhead rate")
+_RE_WS_DASH = re.compile(r"\s+")
+_RE_SLUG_LOWER = re.compile(r"[^a-z0-9]+")
+_RE_SLUG_UPPER = re.compile(r"[^A-Z0-9]+")
+
+_LOW_PRIORITY_PREFILL_FIELDS = (
+    "forms",
+    "notes",
+    "keywords",
+    "aliases",
+    "process_name",
+    "max_envelope_mm",
+    "cutting_class",
+    "mrr_cm3_per_min_baseline",
+    "machinability",
+    "density_g_cm3",
+    "labor_rate_per_hr",
+    "machine_rate_per_hr",
+    "default_setup_min",
+)
+
+_CACHE_LOCK = threading.Lock()
+_MAT_CACHE: OrderedDict[tuple, object] = OrderedDict()
+_MAP_CACHE: OrderedDict[tuple, object] = OrderedDict()
+_CACHE_MAX = 512
+
+
+def _encode_prefill(prefill: dict) -> str:
+    return quote(json.dumps(prefill, separators=(",", ":")), safe="")
+
+
+def _fit_prefill(prefill: dict, budget: int = MAX_HREF_PREFILL_BYTES) -> str | None:
+    encoded = _encode_prefill(prefill)
+    if len(encoded) <= budget:
+        return encoded
+    trimmed = dict(prefill)
+    for list_key in ("aliases", "keywords"):
+        vals = trimmed.get(list_key)
+        if isinstance(vals, list) and vals:
+            kept = list(vals)
+            while kept and len(encoded) > budget:
+                kept.pop()
+                trimmed[list_key] = kept
+                encoded = _encode_prefill(trimmed)
+            if len(encoded) <= budget:
+                return encoded
+    for key in _LOW_PRIORITY_PREFILL_FIELDS:
+        if key in trimmed:
+            trimmed.pop(key)
+            encoded = _encode_prefill(trimmed)
+            if len(encoded) <= budget:
+                return encoded
+    for str_key in ("name", "code", "id"):
+        val = trimmed.get(str_key)
+        if isinstance(val, str) and len(val) > 16:
+            lo, hi = 0, len(val)
+            best = ""
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                trimmed[str_key] = val[:mid]
+                cand = _encode_prefill(trimmed)
+                if len(cand) <= budget:
+                    best = val[:mid]
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+            trimmed[str_key] = best
+            encoded = _encode_prefill(trimmed)
+            if len(encoded) <= budget:
+                return encoded
+    return encoded if len(encoded) <= budget else None
+
 
 def href(section: str, row: str | None = None, prefill: dict | None = None, field: str | None = None) -> str:
     q = []
     if prefill is not None:
-        q.append("add=" + quote(json.dumps(prefill, separators=(",", ":")), safe=""))
+        fitted = _fit_prefill(prefill)
+        if fitted is not None:
+            q.append("add=" + fitted)
     elif row is not None:
         q.append("row=" + quote(row, safe=""))
     if field:
@@ -44,19 +141,35 @@ def fix(section: str, action: str, label: str, row: str | None = None, field: st
             "href": href(section, row, prefill if action == "add" else None, field), "prefill": prefill}
 
 
+@functools.lru_cache(maxsize=1)
+def _demo_shop() -> ShopConfig:
+    from mfgr.routing.shop import demo_shop
+
+    return demo_shop()
+
+
 def material_prefill(text: str) -> dict:
     """A new material row for a name prints use: the library's data when the demo
     library knows it, else the code from the text and the name as its alias."""
-    from mfgr.routing.shop import CUTTING_DATA, demo_shop, resolve_material
+    from mfgr.routing.shop import CUTTING_DATA, resolve_material
 
-    lib = resolve_material(text, demo_shop())
+    cleaned = text.strip()
+    lib = resolve_material(text, _demo_shop())
     if lib is not None:
         cd = CUTTING_DATA.get(lib.code)
-        aliases = list(dict.fromkeys([*(cd.aliases if cd else ()), text.strip()]))
+        aliases = list(dict.fromkeys([*(cd.aliases if cd else ()), cleaned]))
         aliases = [a for a in aliases if a.upper() != lib.code.upper()]
-        return {**lib.model_dump(mode="json"), "aliases": aliases, "cutting_class": lib.code if cd else None}
-    code = re.sub(r"\s+", "-", text.strip().upper())
-    return {"code": code, "name": text.strip(), "aliases": [] if code == text.strip() else [text.strip()]}
+        return {
+            "code": lib.code,
+            "name": lib.name,
+            "density_g_cm3": lib.density_g_cm3,
+            "machinability": lib.machinability,
+            "mrr_cm3_per_min_baseline": lib.mrr_cm3_per_min_baseline,
+            "aliases": aliases,
+            "cutting_class": lib.code if cd else None,
+        }
+    code = _RE_WS_DASH.sub("-", cleaned.upper())
+    return {"code": code, "name": cleaned, "aliases": [] if code == cleaned else [cleaned]}
 
 
 def _wc(shop: ShopConfig | None, wc_id: str | None):
@@ -75,35 +188,37 @@ def fix_for(text: str, shop: ShopConfig | None, wc_id: str | None = None) -> dic
     """The shop fix for one question, reason or release warning; None when the text is
     not about the shop. ``wc_id``: the work center of the flagged line, if any."""
     t = text.strip()
-    m = re.search(r"material ['\"]?(.+?)['\"]? is not in the shop material list", t, re.I)
+    m = _RE_MAT_MISSING.search(t)
     if m:
         name = m.group(1)
         pre = material_prefill(name)
         return fix("materials", "add", f"Add {pre['code']} to the shop's materials", prefill=pre)
-    m = re.search(r"material (\S+) is not mapped to a Carbon Material item", t, re.I)
+    m = _RE_MAT_CARBON.search(t)
     if m:
-        return fix("materials", "edit", f"Map {m.group(1)} to its Carbon item", row=m.group(1), field="carbon_item")
-    m = re.search(r"Finish '(.+?)' is not a process this shop routes", t)
+        row_id = (m.group(1) or m.group(2) or m.group(3) or "").strip("'\",.;:")
+        if row_id:
+            return fix("materials", "edit", f"Map {row_id} to its Carbon item", row=row_id, field="carbon_item")
+    m = _RE_FINISH_UNK.search(t)
     if m:
         tok = m.group(1).strip()
         osp = [w for w in (shop.work_centers if shop else []) if w.kind == "outside"]
-        pre = {"id": re.sub(r"[^a-z0-9]+", "_", tok.lower()).strip("_"), "name": tok[:1].upper() + tok[1:],
+        pre = {"id": _RE_SLUG_LOWER.sub("_", tok.lower()).strip("_"), "name": tok[:1].upper() + tok[1:],
                "keywords": [tok.lower()], "work_center_id": osp[0].id if osp else ""}
         return fix("finishes", "add", f"Add '{tok}' to the shop's finishes", prefill=pre)
-    m = re.search(r"No outside-processing work center for ([^.:]+)", t)
+    m = _RE_NO_OSP_WC.search(t)
     if m:
         what = m.group(1).strip()
-        slug = re.sub(r"[^A-Z0-9]+", "", what.upper())[:6] or "NEW"
+        slug = _RE_SLUG_UPPER.sub("", what.upper())[:6] or "NEW"
         pre = {"id": f"OSP-{slug}", "name": f"Outside: {what}", "kind": "outside", "process_id": f"PRC-OSP-{slug}",
                "process_name": f"{what[:1].upper() + what[1:]} (outside)", "max_envelope_mm": [2400, 1200, 1200],
                "labor_rate_per_hr": 0, "machine_rate_per_hr": 0, "default_setup_min": 0}
         return fix("work_centers", "add", f"Add an outside work center for {what}", prefill=pre)
-    m = re.search(r"No work center for ([^:]+):", t)
+    m = _RE_NO_WC.search(t)
     if m:
-        k = re.search(r"of kind '([a-z0-9_]+)'", t)
+        k = _RE_WC_KIND.search(t)
         pre = {"kind": k.group(1)} if k else {}
         return fix("work_centers", "add", f"Add a work center for {m.group(1).strip()}", prefill=pre)
-    if re.search(r"cannot be laser cut here|over the laser limit", t):
+    if _RE_LASER.search(t):
         w = _by_kind(shop, "laser")
         return fix("work_centers", "edit", f"Check the laser limits of {w.id if w else 'the laser'}",
                    row=w.id if w else None, field="physics.max_sheet_mm")
@@ -111,28 +226,28 @@ def fix_for(text: str, shop: ShopConfig | None, wc_id: str | None = None) -> dic
         w = _by_kind(shop, "saw")
         return fix("work_centers", "edit", f"Check the saw envelope of {w.id if w else 'the saw'}",
                    row=w.id if w else None, field="max_envelope_mm")
-    if re.search(r"outside processing: supplier, price and lead time|no supplier process mapped|lead time is not set"
-                 r"|^purchasing: choose the supplier|^purchasing: the shop's .+ finish has no", t):
+    if _RE_OSP_TERMS.search(t):
         wid = wc_id
         if wid is None:
-            mm = re.search(r"\b(OSP-[A-Z0-9-]+)", t)
+            mm = _RE_OSP_WC.search(t)
             wid = mm.group(1) if mm else None
         f = _finish_for_wc(shop, wid)
         if f is not None:
             return fix("finishes", "edit", f"Set supplier, lead time and cost for {f.name}", row=f.id, field="supplier")
-        if wid:
-            pre = {"id": wid.lower().replace("osp-", ""), "name": (_wc(shop, wid).name if _wc(shop, wid) else wid),
+        w = _wc(shop, wid)
+        if w is not None and w.kind == "outside":
+            pre = {"id": wid.lower().removeprefix("osp-"), "name": w.name,
                    "keywords": [], "work_center_id": wid}
             return fix("finishes", "add", f"Add the outside terms for {wid}", prefill=pre)
         return None
     # per line (older drafts) or the draft-level "No shop history: ..." confirmation (flag policy)
-    if re.search(r"no history for this work center|history rows at this work center|no shop history", t, re.I):
+    if _RE_HISTORY.search(t):
         label = f"Import time history for {wc_id}" if wc_id else "Import the shop's time history"
         return fix("time_history", "import", label, row=wc_id)
     if "standard data is off by" in t and wc_id:
         return fix("work_centers", "edit", f"Review the time standards of {wc_id}", row=wc_id,
                    field="default_setup_min")
-    m = re.search(r"work center (\S+) has no overhead rate", t)
+    m = _RE_OVERHEAD.search(t)
     if m:
         return fix("work_centers", "edit", f"Set the overhead of {m.group(1)}", row=m.group(1),
                    field="physics.overhead_rate_per_hr")
@@ -143,15 +258,80 @@ def _forms_finding(mat_code: str, label: str, message: str) -> dict:
     return {"message": message, "fix": fix("materials", "edit", label, row=mat_code, field="forms")}
 
 
+def _materials_sig(shop: ShopConfig) -> tuple:
+    return tuple(
+        (
+            id(m),
+            getattr(m, "code", None),
+            getattr(m, "name", None),
+            tuple(getattr(m, "aliases", ()) or ()),
+            getattr(m, "carbon_item", None),
+            tuple(
+                (getattr(getattr(f, "form", None), "value", None), tuple(getattr(f, "sizes_mm", ()) or ()))
+                for f in (getattr(m, "forms", ()) or ())
+            ),
+        )
+        for m in (getattr(shop, "materials", ()) or ())
+    )
+
+
+def _resolve_material_cached(material_name: str | None, shop: ShopConfig):
+    from mfgr.routing import shop as routing_shop
+
+    if not material_name or not str(material_name).strip():
+        return None
+    fn = routing_shop.resolve_material
+    key = (id(fn), material_name, _materials_sig(shop))
+    with _CACHE_LOCK:
+        if key in _MAT_CACHE:
+            _MAT_CACHE.move_to_end(key)
+            return _MAT_CACHE[key]
+    resolved = fn(material_name, shop)
+    with _CACHE_LOCK:
+        _MAT_CACHE[key] = resolved
+        if len(_MAT_CACHE) > _CACHE_MAX:
+            _MAT_CACHE.popitem(last=False)
+    return resolved
+
+
+def _load_mapping_cached(shop: ShopConfig):
+    from mfgr.carbon import mapping as carbon_mapping
+
+    fn = carbon_mapping.load_mapping
+    env_path = os.environ.get("MFGR_CARBON_MAPPING") or ""
+    stat_sig = None
+    if env_path:
+        try:
+            st = Path(env_path).stat()
+            stat_sig = (st.st_mtime_ns, getattr(st, "st_ctime_ns", 0), st.st_size, getattr(st, "st_ino", 0))
+        except OSError:
+            stat_sig = None
+    shop_sig = tuple(
+        (getattr(m, "code", None), getattr(m, "carbon_item", None))
+        for m in (getattr(shop, "materials", ()) or ())
+    )
+    key = (id(fn), env_path, stat_sig, shop_sig)
+    with _CACHE_LOCK:
+        if key in _MAP_CACHE:
+            _MAP_CACHE.move_to_end(key)
+            return _MAP_CACHE[key]
+    loaded = fn()
+    with _CACHE_LOCK:
+        _MAP_CACHE[key] = loaded
+        if len(_MAP_CACHE) > 64:
+            _MAP_CACHE.popitem(last=False)
+    return loaded
+
+
 def findings(d: Draft, shop: ShopConfig | None, carbon: bool) -> list[dict]:
     """Shop setup gaps for this draft that do not block approval. ``carbon``: a real
     Carbon backend is configured (mapping gaps matter only then)."""
     if shop is None:
         return []
-    from mfgr.routing.shop import resolve_material
+    from .match import resolve_finish
 
     out: list[dict] = []
-    mat = resolve_material(d.part.material, shop)
+    mat = _resolve_material_cached(d.part.material, shop)
     if mat is not None:
         need = d.geometry.stock.value
         if mat.forms:
@@ -194,16 +374,29 @@ def findings(d: Draft, shop: ShopConfig | None, carbon: bool) -> list[dict]:
                            f"(the shop keeps {', '.join(f'{s:g}' for s in sorted(form.sizes_mm))} mm)")
                     out.append(_forms_finding(mat.code, f"Add a stock size to {mat.code}", msg))
         if carbon and not mat.carbon_item:
-            from mfgr.carbon.mapping import load_mapping
-
             try:
-                mapped = load_mapping().materials.get(mat.code)
+                mapped = _load_mapping_cached(shop).materials.get(mat.code)
             except Exception:  # noqa: BLE001 - a broken mapping file is reported by the release
                 mapped = None
             if not mapped:
                 out.append({"message": f"stock line: material {mat.code} is not mapped to a Carbon Material item",
                             "fix": fix("materials", "edit", f"Map {mat.code} to its Carbon item", row=mat.code,
                                        field="carbon_item")})
+    finish_text = (getattr(d.part, "finish", None) or "").strip()
+    if finish_text and finish_text.lower() != "none":
+        for clause in re.split(r"[;\n]+", finish_text):
+            clause = clause.strip()
+            if not clause:
+                continue
+            _winner, ties = resolve_finish(shop, clause)
+            if ties:
+                ids = ", ".join(str(getattr(f, "id", None) or getattr(f, "name", "")) for f in ties)
+                first_row = getattr(ties[0], "id", None)
+                out.append({
+                    "message": f"finish {clause!r} matches multiple shop finishes ({ids})",
+                    "fix": fix("finishes", "edit", f"Disambiguate finish keywords for {clause}",
+                               row=first_row, field="keywords"),
+                })
     if carbon:
         used = []
         for o in d.routing.operations:
