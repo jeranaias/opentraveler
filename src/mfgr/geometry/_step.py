@@ -275,10 +275,19 @@ def _read_pmi(doc, stool, shape, issues: list[str] | None = None) -> list[PmiIte
                 item.minus = abs(float(obj.GetLowerTolValue()))
             elif obj.IsDimWithRange():
                 lo, hi = float(obj.GetLowerBound()), float(obj.GetUpperBound())
-                if item.value is None or not (lo < item.value < hi):
+                if hi < lo:
+                    lo, hi = hi, lo
+                    issues.append(f"{where}: range bounds reversed: swapped lo/hi")
+                elif hi == lo:
+                    issues.append(f"{where}: range bounds zero-width: lo == hi")
+                if item.value is None or not (lo <= item.value <= hi):
                     item.value = (lo + hi) / 2.0  # limits only: nominal is the mid-limit
                 item.plus = hi - item.value
                 item.minus = item.value - lo
+                if item.plus is not None and item.plus < 0:
+                    issues.append(f"{where}: negative plus tolerance: {item.plus}")
+                if item.minus is not None and item.minus < 0:
+                    issues.append(f"{where}: negative minus tolerance: {item.minus}")
         except OCC_ERRORS as exc:
             miss(f"{where}: tolerance", exc)
         try:
@@ -344,7 +353,7 @@ def _read_pmi(doc, stool, shape, issues: list[str] | None = None) -> list[PmiIte
     return items
 
 
-_THREAD_RE = re.compile(r"\b(M\d+(?:[.,]\d+)?(?:\s*[xX]\s*\d+(?:[.,]\d+)?)?|\d+/\d+-\d+|#\d+-\d+)\b")
+_THREAD_RE = re.compile(r"(?<![\w#])(M\d+(?:[.,]\d+)?(?:\s*[xX]\s*\d+(?:[.,]\d+)?){0,2}|\d+/\d+-\d+|#\d+-\d+)\b")
 
 
 def thread_callout(text: str) -> str | None:
