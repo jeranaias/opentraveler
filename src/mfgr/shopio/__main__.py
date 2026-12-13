@@ -3,24 +3,56 @@
 from __future__ import annotations
 
 import argparse
+import json
+import sqlite3
 import sys
 from pathlib import Path
 
-from mfgr.model import ShopConfig
+from mfgr.model import Draft, ShopConfig
 
 from . import load_shop_csv, rows_from_actuals, rows_from_edits, write_history, write_shop_json
 from .shop_csv import ShopCsvError
 
 
 def _drafts(data_dir: Path) -> dict:
-    """Latest draft per (part number, revision) from the API's store."""
-    from mfgr.api.store import Store
-
-    store = Store(data_dir / "mfgr.sqlite3")
-    out = {}
-    for row in store.list_drafts():
-        d = store.get_draft(row["id"])
-        out[(d.part.part_number, d.part.revision)] = d  # later rows win
+    """Latest draft per (part number, revision) from the API's store (read-only)."""
+    db_path = Path(data_dir) / "mfgr.sqlite3"
+    if not db_path.is_file():
+        return {}
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        rows = conn.execute(
+            "SELECT id, root_id, revision, part_number, data, created_at, updated_at, rowid FROM drafts"
+        ).fetchall()
+    finally:
+        conn.close()
+    ordered = sorted(
+        rows,
+        key=lambda r: (
+            str(r["created_at"] or ""),
+            str(r["updated_at"] or ""),
+            int(r["revision"]),
+            int(r["rowid"]),
+            str(r["id"] or ""),
+        ),
+    )
+    out: dict[tuple[str, str], Draft] = {}
+    for row in ordered:
+        raw_obj = json.loads(row["data"])
+        d = Draft.model_validate(raw_obj)
+        if d.part.part_number != row["part_number"]:
+            raise ValueError(
+                f"draft {row['id']!r} part_number {d.part.part_number!r} != row part_number {row['part_number']!r}"
+            )
+        raw_part_rev = (raw_obj.get("part") or {}).get("revision")
+        if raw_part_rev is not None and d.part.revision != raw_part_rev:
+            raise ValueError(
+                f"draft {row['id']!r} revision {d.part.revision!r} != row revision {raw_part_rev!r}"
+            )
+        out[(d.part.part_number, d.part.revision)] = d  # sorted ascending: later rows win
     return out
 
 

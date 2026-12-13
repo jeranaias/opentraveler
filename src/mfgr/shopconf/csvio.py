@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 
 from pydantic import ValidationError
 
@@ -102,6 +103,9 @@ def _parse_tools(raw: list[dict]) -> tuple[list[ShopTool], list[str]]:
         except ValueError:
             probs.append(f"line {i}: diameter_mm {vals['diameter_mm']!r} is not a number")
             continue
+        if dia is not None and not math.isfinite(dia):
+            probs.append(f"line {i}: diameter_mm {vals['diameter_mm']!r} is not a number")
+            continue
         try:
             rows.append(ShopTool(id=vals["id"], name=vals["name"], kind=vals["kind"], diameter_mm=dia,
                                  carbon_item=vals["carbon_item"] or None))
@@ -114,14 +118,38 @@ def _yes(v: str) -> bool:
     return v.strip().lower() in ("1", "yes", "true", "y", "x")
 
 
+def _safe_rows(text: str) -> tuple[list[dict[str, str]], list[str]]:
+    """Parse CSV text once, turning csv/validation/row-shape errors into line-numbered problems."""
+    try:
+        return _rows(io.StringIO(text)), []
+    except (csv.Error, ValueError, ValidationError) as e:
+        return [], [f"line 1: {e}"]
+    except AttributeError as e:
+        # shop_csv._rows calls .strip() on DictReader values; extra columns produce list under key None
+        if "'list' object has no attribute 'strip'" in str(e):
+            return [], ["line 1: malformed CSV row (more fields than header columns)"]
+        raise
+
+
 def import_csv(shop: ShopConfig, sheet: str, text: str, mode: str = "merge") -> tuple[list, list[str]]:
     """-> (the section's new rows, problems). ``mode``: "merge" updates and adds rows and
     keeps the others; "replace" makes the sheet the whole section."""
+    if sheet not in SHEETS:
+        return [], [f"sheet is {' or '.join(SHEETS)}"]
     if mode not in ("merge", "replace"):
         return [], [f"mode is merge or replace, not {mode!r}"]
-    raw = _rows(io.StringIO(text))
+    if text is None:
+        text = ""
+    elif not isinstance(text, str):
+        return [], ["line 1: csv text must be a string"]
+    raw, parse_probs = _safe_rows(text)
+    if parse_probs:
+        return [], parse_probs
     if sheet == "work_centers":
-        parsed, probs = parse_work_centers(io.StringIO(text))
+        try:
+            parsed, probs = parse_work_centers(io.StringIO(text))
+        except (csv.Error, ValueError, ValidationError) as e:
+            return [], [f"line 1: {e}"]
         old = {w.id: w for w in shop.work_centers}
         extra = {r.get("id", ""): r for r in raw}
         rows: list[WorkCenter] = []
@@ -133,7 +161,7 @@ def import_csv(shop: ShopConfig, sheet: str, text: str, mode: str = "merge") -> 
                 if v:
                     try:
                         upd[f] = int(float(v)) if f == "axes" else v
-                    except ValueError:
+                    except (ValueError, OverflowError):
                         probs.append(f"{w.id}: {f} {v!r} is not a whole number")
                 elif prev is not None:
                     upd[f] = getattr(prev, f)
@@ -143,7 +171,10 @@ def import_csv(shop: ShopConfig, sheet: str, text: str, mode: str = "merge") -> 
                 upd["rates_include_overhead"] = prev.rates_include_overhead
             rows.append(w.model_copy(update=upd))
     elif sheet == "materials":
-        parsed, probs = parse_materials(io.StringIO(text))
+        try:
+            parsed, probs = parse_materials(io.StringIO(text))
+        except (csv.Error, ValueError, ValidationError) as e:
+            return [], [f"line 1: {e}"]
         old = {m.code: m for m in shop.materials}
         extra = {r.get("code", ""): r for r in raw}
         rows: list[Material] = []  # type: ignore[no-redef]
@@ -162,11 +193,9 @@ def import_csv(shop: ShopConfig, sheet: str, text: str, mode: str = "merge") -> 
             elif prev is not None:
                 upd["forms"] = list(prev.forms)
             rows.append(m.model_copy(update=upd))
-    elif sheet == "tools":
+    else:
         parsed, probs = _parse_tools(raw)
         rows = parsed  # type: ignore[assignment]  # every column is on the sheet
-    else:
-        return [], [f"sheet is {' or '.join(SHEETS)}"]
     if not parsed and not probs:
         probs.append("the sheet has no rows")
     if mode == "merge":

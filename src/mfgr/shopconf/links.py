@@ -17,6 +17,7 @@ setup gaps that do not block approval but would make the Carbon release incomple
 from __future__ import annotations
 
 import json
+import math
 import re
 from urllib.parse import quote
 
@@ -138,6 +139,10 @@ def fix_for(text: str, shop: ShopConfig | None, wc_id: str | None = None) -> dic
     return None
 
 
+def _forms_finding(mat_code: str, label: str, message: str) -> dict:
+    return {"message": message, "fix": fix("materials", "edit", label, row=mat_code, field="forms")}
+
+
 def findings(d: Draft, shop: ShopConfig | None, carbon: bool) -> list[dict]:
     """Shop setup gaps for this draft that do not block approval. ``carbon``: a real
     Carbon backend is configured (mapping gaps matter only then)."""
@@ -157,13 +162,37 @@ def findings(d: Draft, shop: ShopConfig | None, carbon: bool) -> list[dict]:
                 out.append({"message": msg, "fix": fix("materials", "edit", f"Add {need.replace('_', ' ')} stock "
                                                         f"to {mat.code}", row=mat.code, field="forms")})
             elif form.sizes_mm:
-                dims = sorted(float(x) for x in d.geometry.stock_size_mm)
-                size = dims[0] if need in ("plate", "sheet", "bar_rect") else dims[1]
-                if not any(s >= size - 1e-6 for s in form.sizes_mm):
+                raw_dims = getattr(d.geometry, "stock_size_mm", None) or []
+                try:
+                    dims = sorted(float(x) for x in raw_dims)
+                except (TypeError, ValueError):
+                    dims = []
+                size: float | None = None
+                if not dims or any(not math.isfinite(x) for x in dims):
+                    out.append(_forms_finding(
+                        mat.code, f"Check stock sizes for {mat.code}",
+                        f"stock size for {mat.code} {need.replace('_', ' ')} is missing or invalid",
+                    ))
+                elif need in ("plate", "sheet", "bar_rect"):
+                    size = dims[0]
+                elif need in ("bar_round", "tube"):
+                    if len(dims) < 2:
+                        out.append(_forms_finding(
+                            mat.code, f"Check stock sizes for {mat.code}",
+                            f"incomplete {mat.code} {need.replace('_', ' ')} stock dimensions "
+                            f"(expected at least 2 dimensions, got {len(dims)})",
+                        ))
+                    else:
+                        size = dims[1]
+                else:
+                    out.append(_forms_finding(
+                        mat.code, f"Check stock form for {mat.code}",
+                        f"unsupported stock form {need!r} for {mat.code}",
+                    ))
+                if size is not None and not any(s >= size - 1e-6 for s in form.sizes_mm):
                     msg = (f"no {mat.code} {need.replace('_', ' ')} stock of {size:g} mm or more "
                            f"(the shop keeps {', '.join(f'{s:g}' for s in sorted(form.sizes_mm))} mm)")
-                    out.append({"message": msg, "fix": fix("materials", "edit", f"Add a stock size to {mat.code}",
-                                                            row=mat.code, field="forms")})
+                    out.append(_forms_finding(mat.code, f"Add a stock size to {mat.code}", msg))
         if carbon and not mat.carbon_item:
             from mfgr.carbon.mapping import load_mapping
 
