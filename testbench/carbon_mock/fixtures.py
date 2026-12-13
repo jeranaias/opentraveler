@@ -6,16 +6,37 @@ import random
 
 from mfgr.model import (BBox, Characteristic, Confidence, Draft, DraftStatus, Drawing, Feature, FeatureKind,
                         InspectionPlan, Material, Operation, PartGeometry, PartInput, Routing, SamplingRule,
-                        ShopConfig, StockKind, Vec3, WorkCenter, approval_hash)
+                        ShopConfig, StockKind, Vec3, WorkCenter, approval_hash, approver_problem)
 
 TEST_APPROVER = "Test Approver"
+_MACHINE_APPROVER_PREFIXES = (
+    "agent:", "svc:", "svc-", "service:", "bot:", "system:", "auto-", "machine:", "worker:",
+)
 
 
-def signed(d: Draft, by: str = TEST_APPROVER, at: str = "2026-11-28T12:00:00Z") -> Draft:
+def signed(d: Draft, by: str = TEST_APPROVER, at: str = "2026-11-28T12:00:00Z", *, strict: bool = False) -> Draft:
     """``d`` as a named test approver signed it (approver, time, content hash). Tests call this
-    again after changing a signed draft, as an approver would have to."""
-    d = d.model_copy(update={"status": DraftStatus.approved, "approved_by": by, "approved_at": at})
-    return d.model_copy(update={"approval_sha256": approval_hash(d)})
+    again after changing a signed draft, as an approver would have to.
+
+    Note: ``mfgr.api.app`` / ``mfgr.model.approval_problems`` is the authoritative production
+    approval gate; this helper rejects explicit machine/agent actors and, when ``strict=True``,
+    enforces full ``approver_problem`` checks while keeping ``strict=False`` backwards-compatible
+    for negative approval-gate tests.
+    """
+    norm = (by or "").strip().lower()
+    if norm in {"agent", "bot", "system", "worker"} or norm.startswith(_MACHINE_APPROVER_PREFIXES):
+        raise ValueError(f"refusing machine/agent approver {by!r} in test fixture")
+    if strict:
+        problem = approver_problem(by)
+        if problem:
+            raise ValueError(f"invalid approver {by!r}: {problem}")
+    base = d.model_copy(update={
+        "status": DraftStatus.approved,
+        "approved_by": by,
+        "approved_at": at,
+        "approval_sha256": None,
+    })
+    return base.model_copy(update={"approval_sha256": approval_hash(base)})
 
 # (our id, name, process id, process name, kind)
 _WCS = [
@@ -26,6 +47,14 @@ _WCS = [
     ("wc_insp", "Inspection bench", "p_insp", "Inspection", "inspect"),
     ("wc_anod", "Anodize vendor", "p_anod", "Anodizing", "outside"),
 ]
+_PTYPE_BY_KIND = {
+    "saw": "Process",
+    "mill_3ax": "Process",
+    "lathe": "Process",
+    "deburr": "Process",
+    "inspect": "Inspection",
+    "outside": "Outside Processing",
+}
 
 
 def shop() -> ShopConfig:
@@ -39,10 +68,15 @@ def shop() -> ShopConfig:
 
 
 def seed_shop(state, company: str) -> None:
-    """Create the shop's processes and work centers in the mock (as a customer's Carbon would have)."""
-    ptype = {"inspect": "Inspection", "outside": "Outside Processing"}
-    state.seed_shop(company, {pn: ptype.get(k, "Process") for _, _, _, pn, k in _WCS},
-                    {n: pn for _, n, _, pn, _ in _WCS})
+    """Create the shop's processes and work centers in the mock by name so ``HttpBackend.ensure_shop`` resolves them."""
+    processes: dict[str, str] = {}
+    work_centers: dict[str, str] = {}
+    for _wid, wname, _pid, pname, kind in _WCS:
+        if kind not in _PTYPE_BY_KIND:
+            raise ValueError(f"unsupported work center kind {kind!r} for {wname!r}")
+        processes[pname] = _PTYPE_BY_KIND[kind]
+        work_centers[wname] = pname
+    state.seed_shop(company, processes, work_centers)
 
 
 def _conf() -> Confidence:
@@ -59,12 +93,13 @@ _OPS = [
 ]
 
 _CHARS = [
-    ("Hole dia 10.00", 10.0, 0.05, 0.0, "pin gauge", SamplingRule(kind="all")),
-    ("Overall length 120.0", 120.0, 0.1, 0.1, "caliper", SamplingRule(kind="first_last")),
-    ("Pocket depth 8.0", 8.0, 0.05, 0.05, "height gauge", SamplingRule(kind="every_n", n=5)),
-    ("Bore dia 25.000", 25.0, 0.021, 0.0, "bore gauge", SamplingRule(kind="aql", aql=1.0)),
-    ("Chamfer angle 45", 45.0, 1.0, 1.0, "protractor", SamplingRule(kind="first_last", n=3)),
-    ("Flatness 0.05", 0.0, 0.05, 0.0, "CMM", SamplingRule(kind="all")),
+    ("Hole dia 10.00", 10.0, 0.05, 0.0, "pin gauge", SamplingRule(kind="all"), "mm"),
+    ("Overall length 120.0", 120.0, 0.1, 0.1, "caliper", SamplingRule(kind="first_last"), "mm"),
+    ("Pocket depth 8.0", 8.0, 0.05, 0.05, "height gauge", SamplingRule(kind="every_n", n=5), "mm"),
+    ("Bore dia 25.000", 25.0, 0.021, 0.0, "bore gauge", SamplingRule(kind="aql", aql=1.0), "mm"),
+    ("Chamfer angle 45", 45.0, 1.0, 1.0, "protractor", SamplingRule(kind="first_last", n=3), "deg"),
+    ("Flatness 0.05", 0.0, 0.05, 0.0, "CMM", SamplingRule(kind="all"), "mm"),
+    ("Sweep arc 90", 90.0, 0.5, 0.5, "protractor", SamplingRule(kind="all"), "deg"),
 ]
 
 
@@ -72,6 +107,10 @@ def draft(part_number: str = "TP-1001", revision: str = "A", *, n_ops: int = 6, 
           variant: int = 0, draft_id: str | None = None, approved: bool = True) -> Draft:
     """A complete draft, signed by a named test approver unless ``approved=False``. ``variant``
     perturbs times and tolerances so re-releases have something to change."""
+    if not (0 <= n_ops <= len(_OPS)):
+        raise ValueError(f"n_ops must be between 0 and {len(_OPS)}, got {n_ops}")
+    if not (0 <= n_chars <= len(_CHARS)):
+        raise ValueError(f"n_chars must be between 0 and {len(_CHARS)}, got {n_chars}")
     rng = random.Random(f"{part_number}/{revision}/{variant}")
     ops = []
     for i, (wc, proc, desc, setup, run, mach) in enumerate(_OPS[:n_ops]):
@@ -81,10 +120,10 @@ def draft(part_number: str = "TP-1001", revision: str = "A", *, n_ops: int = 6, 
                              setup_min=max(0.0, setup + bump * 2), run_min_per_part=max(0.0, run + bump / 4),
                              machine_min_per_part=max(0.0, mach + bump), confidence=_conf()))
     chars = []
-    for i, (desc, nom, plus, minus, gauge, samp) in enumerate(_CHARS[:n_chars]):
+    for i, (desc, nom, plus, minus, gauge, samp, unit) in enumerate(_CHARS[:n_chars]):
         tol = 0.0 if variant == 0 else rng.choice([0.0, 0.0, 0.01, 0.02])
         chars.append(Characteristic(id=f"C{i + 1:03d}", description=desc, nominal=nom, plus=plus + tol,
-                                    minus=minus, unit="deg" if "angle" in desc else "mm", gauge=gauge,
+                                    minus=minus, unit=unit, gauge=gauge,
                                     sampling=samp, operation_seq=50, confidence=_conf()))
     geom = PartGeometry(
         source_file=f"{part_number}.step", bbox=BBox(min=Vec3(x=0, y=0, z=0), max=Vec3(x=120, y=60, z=20)),
