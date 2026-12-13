@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection
+from contextlib import ExitStack
 from typing import Any
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from mfgr.api.auth import REVIEWER, Identity
 from mfgr.api.service import Invalid, Service, drawing_checker_counts, sanitize_payload
@@ -44,6 +46,11 @@ def _draft_mass_kg(d: Draft, shop: ShopConfig | None) -> float | None:
             # mm3 -> cm3 (1e-3), g -> kg (1e-3) => 1e-6
             return round(float(vol_mm3) * float(dens) * 1e-6, 6)
     return None
+
+
+def quote_row_key(qty: int) -> str:
+    """Column key produced by ``mfgr.exports.quote.quote_rows`` for per-part cost at ``qty``."""
+    return f"per_part_{qty}"
 
 
 def _draft_cost(
@@ -77,13 +84,13 @@ def _draft_cost(
     try:
         from mfgr.exports.quote import quote_rows
 
-        qty = d.part.quantity or 1
+        qty = max(int(d.part.quantity or 1), 1)
         rows = quote_rows(d, shop, quantities=(qty,))
         if rows:
-            val = rows[-1].get(f"per_part_{qty}")
+            val = rows[-1].get(quote_row_key(qty))
             if val is not None:
                 out = round(float(val), 4)
-    except Exception as exc:  # noqa: BLE001 - comparison still succeeds if quote cannot price a part
+    except (ImportError, KeyError, TypeError, ValueError, ArithmeticError, AttributeError, OSError) as exc:
         log.warning("compare: quote estimate failed for %s: %s", d.id, exc)
     if quote_cache is not None:
         quote_cache[d.id] = out
@@ -125,6 +132,7 @@ def _part_summary(
     if summary_cache is not None and d.id in summary_cache:
         return summary_cache[d.id]
     dwg_status, crit, maj, failed = _drawing_status(svc, d, gate_cache=gate_cache)
+    cost = _draft_cost(d, shop, quote_cache=quote_cache)
     res = {
         "part_number": d.part.part_number,
         "draft_id": d.id,
@@ -136,7 +144,8 @@ def _part_summary(
         "material": d.part.material,
         "quantity": d.part.quantity,
         "mass_kg": _draft_mass_kg(d, shop),
-        "cost": _draft_cost(d, shop, quote_cache=quote_cache),
+        "cost": cost,
+        "priced": cost is not None,
         "status": d.status.value,
         "drawing_status": dwg_status,
         "drawing_checks_critical": crit,
@@ -191,15 +200,21 @@ def _latest_drafts_by_part(
     )
     latest_ids: dict[str, str] = {}
     for r in rows:
-        latest_ids[r["part_number"]] = r["id"]
+        pn = r["part_number"]
+        if pn:
+            latest_ids[pn] = r["id"]
     if not latest_ids:
         return {}
     blobs = _batch_fetch_rows(svc.store, "drafts", list(latest_ids.values()))
     by_part: dict[str, Draft] = {}
     for pn, did in sorted(latest_ids.items()):
         raw = blobs.get(did)
-        if raw is not None:
+        if not raw:
+            continue
+        try:
             by_part[pn] = Draft.model_validate_json(raw)
+        except (ValidationError, ValueError) as exc:
+            log.warning("compare: skipping corrupt draft %s (%s: %s)", did, type(exc).__name__, exc)
     return by_part
 
 
@@ -237,7 +252,9 @@ def _assemblies_by_root(
     )
     latest_ids: dict[str, str] = {}
     for r in id_rows:
-        latest_ids[r["root"]] = r["id"]
+        root = r["root"]
+        if root:
+            latest_ids[root] = r["id"]
     if not latest_ids:
         return {}
     from mfgr.assembly.model import AssemblyDraft
@@ -246,8 +263,12 @@ def _assemblies_by_root(
     out: dict[str, Any] = {}
     for root, aid in sorted(latest_ids.items()):
         raw = blobs.get(aid)
-        if raw is not None:
+        if not raw:
+            continue
+        try:
             out[root] = AssemblyDraft.model_validate_json(raw)
+        except (ValidationError, ValueError) as exc:
+            log.warning("compare: skipping corrupt assembly %s (%s: %s)", aid, type(exc).__name__, exc)
     return out
 
 
@@ -364,84 +385,127 @@ def compare_scopes(
         if effective_allowed is not None and (proj_name or "") not in effective_allowed:
             raise HTTPException(403, f"access denied for project {proj_name!r}")
 
-    # Resolve convenience base/target aliases
-    if (base is not None or target is not None) and not any(
-        x is not None for x in (base_project, target_project, base_rev, target_rev, base_draft, target_draft)
-    ):
-        if not base or not target:
-            raise Invalid("provide both base and target")
-        projects = set(svc.index.projects())
-        if base in projects or target in projects:
-            base_project, target_project = base, target
-        else:
-            # Check if they are draft IDs
+    def _known_projects() -> set[str]:
+        projs = {
+            str(r["proj"])
+            for r in svc.store._q(
+                "SELECT DISTINCT COALESCE(CAST(json_extract(data, '$.part.project') AS TEXT), '') AS proj "
+                "FROM drafts WHERE status != ?",
+                (DraftStatus.withdrawn.value,),
+            )
+            if r["proj"]
+        }
+        if asm_svc is not None and asm_svc.store._q(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='assemblies'"
+        ):
+            projs.update(
+                str(r["proj"])
+                for r in asm_svc.store._q(
+                    "SELECT DISTINCT COALESCE(CAST(json_extract(data, '$.project') AS TEXT), '') AS proj "
+                    "FROM assemblies"
+                )
+                if r["proj"]
+            )
+        return projs
+
+    def _has_revision(rev: str) -> bool:
+        return bool(
+            svc.store._q(
+                "SELECT 1 FROM drafts WHERE status != ? "
+                "AND COALESCE(CAST(json_extract(data, '$.part.revision') AS TEXT), '') = ? LIMIT 1",
+                (DraftStatus.withdrawn.value, rev),
+            )
+        )
+
+    with ExitStack() as stack:
+        stack.enter_context(svc.store.tx())
+        if asm_svc is not None and asm_svc.store is not svc.store:
+            stack.enter_context(asm_svc.store.tx())
+
+        # Resolve convenience base/target aliases against authoritative DB tables
+        if (base is not None or target is not None) and not any(
+            x is not None for x in (base_project, target_project, base_rev, target_rev, base_draft, target_draft)
+        ):
+            if not base or not target:
+                raise Invalid("provide both base and target")
             has_b = bool(svc.store._q("SELECT 1 FROM drafts WHERE id=?", (base,)))
             has_t = bool(svc.store._q("SELECT 1 FROM drafts WHERE id=?", (target,)))
             if has_b and has_t:
                 base_draft, target_draft = base, target
+            elif has_b or has_t:
+                raise Invalid("cannot compare a draft ID with a project or revision")
             else:
-                base_rev, target_rev = base, target
+                projects = _known_projects()
+                if base in projects and target in projects:
+                    base_project, target_project = base, target
+                elif base in projects or target in projects:
+                    other = target if base in projects else base
+                    if _has_revision(other):
+                        raise Invalid("cannot mix project and revision scopes")
+                    base_project, target_project = base, target
+                else:
+                    base_rev, target_rev = base, target
 
-    mode: str
-    base_label: str
-    target_label: str
-    base_asms: dict[str, Any] = {}
-    target_asms: dict[str, Any] = {}
+        mode: str
+        base_label: str
+        target_label: str
+        base_asms: dict[str, Any] = {}
+        target_asms: dict[str, Any] = {}
 
-    if base_draft is not None or target_draft is not None:
-        if not base_draft or not target_draft:
-            raise Invalid("provide both base_draft and target_draft")
-        bd = svc.store.get_draft(base_draft)
-        td = svc.store.get_draft(target_draft)
-        _require_project_allowed(bd.part.project)
-        _require_project_allowed(td.part.project)
-        if project is not None:
-            _require_project_allowed(project)
-            if (bd.part.project or "") != project or (td.part.project or "") != project:
-                raise Invalid("base_draft and target_draft must belong to the requested project")
-        mode = "draft"
-        base_label, target_label = base_draft, target_draft
-        base_parts = {bd.part.part_number: bd}
-        target_parts = {td.part.part_number: td}
-    elif base_project is not None or target_project is not None:
-        if not base_project or not target_project:
-            raise Invalid("provide both base_project and target_project")
-        _require_project_allowed(base_project)
-        _require_project_allowed(target_project)
-        if project is not None:
-            _require_project_allowed(project)
-            if base_project != project or target_project != project:
-                raise Invalid("base_project and target_project must match the requested project")
-        mode = "project"
-        base_label, target_label = base_project, target_project
-        base_parts = _latest_drafts_by_part(svc, project=base_project, allowed_projects=effective_allowed)
-        target_parts = _latest_drafts_by_part(svc, project=target_project, allowed_projects=effective_allowed)
-        base_asms = _assemblies_by_root(asm_svc, project=base_project, allowed_projects=effective_allowed)
-        target_asms = _assemblies_by_root(asm_svc, project=target_project, allowed_projects=effective_allowed)
-    elif base_rev is not None or target_rev is not None:
-        if not base_rev or not target_rev:
-            raise Invalid("provide both base_rev and target_rev")
-        if project is not None:
-            _require_project_allowed(project)
-        mode = "revision"
-        base_label, target_label = base_rev, target_rev
-        base_parts = _latest_drafts_by_part(
-            svc, project=project, revision=base_rev, allowed_projects=effective_allowed
-        )
-        target_parts = _latest_drafts_by_part(
-            svc, project=project, revision=target_rev, allowed_projects=effective_allowed
-        )
-        base_asms = _assemblies_by_root(
-            asm_svc, project=project, revision=base_rev, allowed_projects=effective_allowed
-        )
-        target_asms = _assemblies_by_root(
-            asm_svc, project=project, revision=target_rev, allowed_projects=effective_allowed
-        )
-    else:
-        raise Invalid(
-            "specify one comparison pair: (base_project, target_project), "
-            "(base_rev, target_rev), (base_draft, target_draft), or (base, target)"
-        )
+        if base_draft is not None or target_draft is not None:
+            if not base_draft or not target_draft:
+                raise Invalid("provide both base_draft and target_draft")
+            bd = svc.store.get_draft(base_draft)
+            td = svc.store.get_draft(target_draft)
+            _require_project_allowed(bd.part.project)
+            _require_project_allowed(td.part.project)
+            if project is not None:
+                _require_project_allowed(project)
+                if (bd.part.project or "") != project or (td.part.project or "") != project:
+                    raise Invalid("base_draft and target_draft must belong to the requested project")
+            mode = "draft"
+            base_label, target_label = base_draft, target_draft
+            base_parts = {bd.part.part_number: bd}
+            target_parts = {td.part.part_number: td}
+        elif base_project is not None or target_project is not None:
+            if not base_project or not target_project:
+                raise Invalid("provide both base_project and target_project")
+            _require_project_allowed(base_project)
+            _require_project_allowed(target_project)
+            if project is not None:
+                _require_project_allowed(project)
+                if base_project != project or target_project != project:
+                    raise Invalid("base_project and target_project must match the requested project")
+            mode = "project"
+            base_label, target_label = base_project, target_project
+            base_parts = _latest_drafts_by_part(svc, project=base_project, allowed_projects=effective_allowed)
+            target_parts = _latest_drafts_by_part(svc, project=target_project, allowed_projects=effective_allowed)
+            base_asms = _assemblies_by_root(asm_svc, project=base_project, allowed_projects=effective_allowed)
+            target_asms = _assemblies_by_root(asm_svc, project=target_project, allowed_projects=effective_allowed)
+        elif base_rev is not None or target_rev is not None:
+            if not base_rev or not target_rev:
+                raise Invalid("provide both base_rev and target_rev")
+            if project is not None:
+                _require_project_allowed(project)
+            mode = "revision"
+            base_label, target_label = base_rev, target_rev
+            base_parts = _latest_drafts_by_part(
+                svc, project=project, revision=base_rev, allowed_projects=effective_allowed
+            )
+            target_parts = _latest_drafts_by_part(
+                svc, project=project, revision=target_rev, allowed_projects=effective_allowed
+            )
+            base_asms = _assemblies_by_root(
+                asm_svc, project=project, revision=base_rev, allowed_projects=effective_allowed
+            )
+            target_asms = _assemblies_by_root(
+                asm_svc, project=project, revision=target_rev, allowed_projects=effective_allowed
+            )
+        else:
+            raise Invalid(
+                "specify one comparison pair: (base_project, target_project), "
+                "(base_rev, target_rev), (base_draft, target_draft), or (base, target)"
+            )
 
     shop = svc._shop_or_none()
     base_keys = set(base_parts)
@@ -465,25 +529,50 @@ def compare_scopes(
     changed: list[dict[str, Any]] = []
     unchanged: list[str] = []
 
+    # Per-unit deltas preserve existing API summary contracts; extended sums multiply by lot quantity.
     total_mass_delta = 0.0
     mass_delta_known = False
     total_cost_delta = 0.0
     cost_delta_known = False
+    total_ext_mass_delta = 0.0
+    ext_mass_known = False
+    total_ext_cost_delta = 0.0
+    ext_cost_known = False
+    unknown_mass_count = 0
+    unknown_cost_count = 0
 
     for a in added:
+        qty = max(int(a.get("quantity") or 1), 1)
         if a["mass_kg"] is not None:
             total_mass_delta += a["mass_kg"]
             mass_delta_known = True
+            total_ext_mass_delta += a["mass_kg"] * qty
+            ext_mass_known = True
+        else:
+            unknown_mass_count += 1
         if a["cost"] is not None:
             total_cost_delta += a["cost"]
             cost_delta_known = True
+            total_ext_cost_delta += a["cost"] * qty
+            ext_cost_known = True
+        else:
+            unknown_cost_count += 1
     for r in removed:
+        qty = max(int(r.get("quantity") or 1), 1)
         if r["mass_kg"] is not None:
             total_mass_delta -= r["mass_kg"]
             mass_delta_known = True
+            total_ext_mass_delta -= r["mass_kg"] * qty
+            ext_mass_known = True
+        else:
+            unknown_mass_count += 1
         if r["cost"] is not None:
             total_cost_delta -= r["cost"]
             cost_delta_known = True
+            total_ext_cost_delta -= r["cost"] * qty
+            ext_cost_known = True
+        else:
+            unknown_cost_count += 1
 
     for pn in sorted(base_keys & target_keys):
         bs = _summarize(base_parts[pn])
@@ -495,25 +584,46 @@ def compare_scopes(
             fields_changed.append("family")
         if bs["material"] != ts["material"]:
             fields_changed.append("material")
+        b_qty = max(int(bs.get("quantity") or 1), 1)
+        t_qty = max(int(ts.get("quantity") or 1), 1)
         mass_delta = None
-        if bs["mass_kg"] is not None and ts["mass_kg"] is not None:
+        mass_unknown = bs["mass_kg"] is None or ts["mass_kg"] is None
+        if not mass_unknown:
             mass_delta = round(ts["mass_kg"] - bs["mass_kg"], 6)
             if abs(mass_delta) > 1e-9:
                 fields_changed.append("mass_kg")
                 total_mass_delta += mass_delta
                 mass_delta_known = True
-        elif bs["mass_kg"] != ts["mass_kg"]:
-            fields_changed.append("mass_kg")
+            ext_m = (ts["mass_kg"] * t_qty) - (bs["mass_kg"] * b_qty)
+            if abs(ext_m) > 1e-9:
+                total_ext_mass_delta += ext_m
+                ext_mass_known = True
+        else:
+            unknown_mass_count += 1
+            if bs["mass_kg"] != ts["mass_kg"]:
+                fields_changed.append("mass_kg")
         cost_delta = None
-        if bs["cost"] is not None and ts["cost"] is not None:
+        cost_unknown = bs["cost"] is None or ts["cost"] is None
+        if not cost_unknown:
             cost_delta = round(ts["cost"] - bs["cost"], 4)
             if abs(cost_delta) > 1e-6:
                 fields_changed.append("cost")
                 total_cost_delta += cost_delta
                 cost_delta_known = True
-        elif bs["cost"] != ts["cost"]:
-            fields_changed.append("cost")
-        if bs["drawing_status"] != ts["drawing_status"] or bs["drawing_checks_failed"] != ts["drawing_checks_failed"]:
+            ext_c = (ts["cost"] * t_qty) - (bs["cost"] * b_qty)
+            if abs(ext_c) > 1e-6:
+                total_ext_cost_delta += ext_c
+                ext_cost_known = True
+        else:
+            unknown_cost_count += 1
+            if bs["cost"] != ts["cost"]:
+                fields_changed.append("cost")
+        if (
+            bs["drawing_status"] != ts["drawing_status"]
+            or bs["drawing_checks_failed"] != ts["drawing_checks_failed"]
+            or bs["drawing_checks_critical"] != ts["drawing_checks_critical"]
+            or bs["drawing_checks_major"] != ts["drawing_checks_major"]
+        ):
             fields_changed.append("drawing_status")
         if bs["status"] != ts["status"]:
             fields_changed.append("status")
@@ -534,13 +644,19 @@ def compare_scopes(
                 "base_mass_kg": bs["mass_kg"],
                 "target_mass_kg": ts["mass_kg"],
                 "mass_delta_kg": mass_delta,
+                "mass_delta_unknown": mass_unknown,
                 "base_cost": bs["cost"],
                 "target_cost": ts["cost"],
                 "cost_delta": cost_delta,
+                "cost_delta_unknown": cost_unknown,
                 "base_drawing_status": bs["drawing_status"],
                 "target_drawing_status": ts["drawing_status"],
                 "base_drawing_checks_failed": bs["drawing_checks_failed"],
                 "target_drawing_checks_failed": ts["drawing_checks_failed"],
+                "base_drawing_checks_critical": bs["drawing_checks_critical"],
+                "target_drawing_checks_critical": ts["drawing_checks_critical"],
+                "base_drawing_checks_major": bs["drawing_checks_major"],
+                "target_drawing_checks_major": ts["drawing_checks_major"],
                 "drawing_checks_delta": ts["drawing_checks_failed"] - bs["drawing_checks_failed"],
                 "base_status": bs["status"],
                 "target_status": ts["status"],
@@ -561,8 +677,15 @@ def compare_scopes(
             "removed_count": len(removed),
             "changed_count": len(changed),
             "unchanged_count": len(unchanged),
+            "totals_basis": "per_unit",
             "total_mass_delta_kg": round(total_mass_delta, 6) if mass_delta_known else None,
             "total_cost_delta": round(total_cost_delta, 4) if cost_delta_known else None,
+            "total_extended_mass_delta_kg": round(total_ext_mass_delta, 6) if ext_mass_known else None,
+            "total_extended_cost_delta": round(total_ext_cost_delta, 4) if ext_cost_known else None,
+            "mass_delta_partial": unknown_mass_count > 0,
+            "cost_delta_partial": unknown_cost_count > 0,
+            "unknown_mass_count": unknown_mass_count,
+            "unknown_cost_count": unknown_cost_count,
         },
         "added": added,
         "removed": removed,

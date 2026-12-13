@@ -62,6 +62,38 @@ class PipelineError(RuntimeError):
         self.cause = cause
 
 
+class UnknownStageError(PipelineError, KeyError):
+    """Requested pipeline stage name is not in STAGE_FILES."""
+
+    def __init__(self, stage: str):
+        msg = f"unknown stage {stage!r}; expected one of {', '.join(STAGE_FILES)}"
+        RuntimeError.__init__(self, msg)
+        self.stage = stage
+        self.cause = KeyError(stage)
+
+    def __str__(self) -> str:
+        return RuntimeError.__str__(self)
+
+
+class StageMissingError(FileNotFoundError, PipelineError):
+    """Stage artifact file does not exist in out_dir."""
+
+    def __init__(self, stage: str, path: Path):
+        msg = f"stage file not found for {stage}: {path}"
+        FileNotFoundError.__init__(self, msg)
+        self.stage = stage
+        self.cause = self
+
+
+class StageCorruptError(PipelineError, ValueError):
+    """Stage artifact file contains unreadable, invalid, or non-object JSON."""
+
+    def __init__(self, stage: str, cause: BaseException | str):
+        RuntimeError.__init__(self, f"{stage} stage file invalid: {cause}")
+        self.stage = stage
+        self.cause = cause if isinstance(cause, BaseException) else ValueError(str(cause))
+
+
 # ---------- default stage implementations (imported lazily) ----------
 
 def _analyze(step_path: str, out_dir: str) -> PartGeometry:
@@ -286,12 +318,14 @@ def _geometry(part: PartInput, out: Path, st: Stages, shop: ShopConfig) -> PartG
             geo = _geo_analyze(part.step_path, str(out), thickness_mm=part.shell_thickness_mm, material=part.material)
         else:
             geo = st.analyze(part.step_path, str(out))
-    except Exception as e:  # noqa: BLE001 - families recover two cases below, the rest re-raise
+    except (OSError, ValueError, EOFError) as e:
         if part.shell_thickness_mm and "no solid body" in str(e):
             thick = _call("geometry", _prepare, part.step_path, out, "thicken", part.shell_thickness_mm)
             return _call("geometry", st.analyze, thick, str(out))
         if part.make_buy in ("buy", "consumable"):
             return _envelope_unknown(part, str(e))
+        raise PipelineError("geometry", e) from e
+    except Exception as e:  # noqa: BLE001 - wrap non-model stage errors uniformly
         raise PipelineError("geometry", e) from e
     family, _ = resolve_family(part, geo, shop)
     if family == "routed_panel" and geo.bodies > 1 and stacked_bodies(geo):
@@ -351,8 +385,9 @@ def redraw(draft: Draft, out_dir: str | os.PathLike, stages: Stages | None = Non
     elif draft.part.make_buy == "consumable":
         from mfgr.drawing import draft_consumable_drawing
 
-        drawing = _call("drawing", draft_consumable_drawing, draft.part, draft.geometry, draft.inspection, str(out),
-                        "A3", list(draft.part.notes), opts)
+        sheet_part, _ = drawing_inputs(draft.part, draft.geometry, draft.routing, out)
+        drawing = _call("drawing", draft_consumable_drawing, sheet_part, draft.geometry, draft.inspection, str(out),
+                        "A3", list(sheet_part.notes), opts)
     else:
         sheet_part, step = drawing_inputs(draft.part, draft.geometry, draft.routing, out)
         token = DRAWING_OPTIONS.set(opts)
@@ -540,8 +575,9 @@ def _finish(part: PartInput, geo: PartGeometry, out: Path, st: Stages, draft_id:
             routing, plan, _ = _call("routing", draft_consumable, part, geo, shop)
             _save(out, "routing", routing)
             _save(out, "inspection", plan)
-            drawing = _call("drawing", draft_consumable_drawing, part, geo, plan, str(out),
-                            "A3", list(part.notes), opts)
+            sheet_part, _ = drawing_inputs(part, geo, routing, out)
+            drawing = _call("drawing", draft_consumable_drawing, sheet_part, geo, plan, str(out),
+                            "A3", list(sheet_part.notes), opts)
             _save(out, "drawing", drawing)
         elif not families.is_machined(family, shop):
             geo = family_geometry(geo, family)
@@ -573,4 +609,19 @@ def _finish(part: PartInput, geo: PartGeometry, out: Path, st: Stages, draft_id:
 
 
 def load_stage(out_dir: str | os.PathLike, stage: str) -> dict:
-    return json.loads((Path(out_dir) / STAGE_FILES[stage]).read_text(encoding="utf-8"))
+    if stage not in STAGE_FILES:
+        raise UnknownStageError(stage)
+    path = Path(out_dir) / STAGE_FILES[stage]
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise StageMissingError(stage, path) from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise StageCorruptError(stage, exc) from exc
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise StageCorruptError(stage, exc) from exc
+    if not isinstance(data, dict):
+        raise StageCorruptError(stage, f"expected JSON object, got {type(data).__name__}")
+    return data

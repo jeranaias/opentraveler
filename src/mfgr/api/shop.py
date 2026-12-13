@@ -30,8 +30,9 @@ import json
 import logging
 import os
 import tempfile
+import types
 from pathlib import Path
-from typing import Any
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
@@ -49,6 +50,7 @@ log = logging.getLogger(__name__)
 
 SHOP_ID = "shop"  # the audit trail's key for shop changes
 OPEN = (DraftStatus.drafted, DraftStatus.in_review)
+OUTSIDE_KIND = "outside"
 
 
 def _carbon(svc: Service) -> bool:
@@ -68,18 +70,35 @@ def meta() -> dict:
     """Pick lists and field definitions for the Shop page."""
     import dataclasses
 
-    from typing import get_args
-
     from mfgr.model import StockKind, ToolKind
     from mfgr.routing.calibration import MIN_ROWS_MODEL, MIN_ROWS_WC
     from mfgr.routing.shop import CUTTING_DATA, WorkCenterData
     from mfgr.shopio.shop_csv import KINDS
 
+    hints = get_type_hints(WorkCenterData)
     phys = []
     for f in dataclasses.fields(WorkCenterData):
-        d = f.default if f.default is not dataclasses.MISSING else None
-        phys.append({"key": f.name, "default": d if not isinstance(d, dict) else None,
-                     "type": "bool" if "bool" in str(f.type) else "map" if "dict" in str(f.type) else "number"})
+        hint = hints.get(f.name, f.type)
+        origin = get_origin(hint)
+        if origin is Union or isinstance(hint, types.UnionType):
+            non_none = [a for a in get_args(hint) if a is not type(None)]
+            base_type = non_none[0] if len(non_none) == 1 else hint
+        else:
+            base_type = hint
+        base_origin = get_origin(base_type) or base_type
+        if base_origin is dict or base_type is dict:
+            ftype = "map"
+        elif base_type is bool:
+            ftype = "bool"
+        else:
+            ftype = "number"
+        if f.default is not dataclasses.MISSING:
+            d = f.default
+        elif f.default_factory is not dataclasses.MISSING:
+            d = f.default_factory()
+        else:
+            d = None
+        phys.append({"key": f.name, "default": None if isinstance(d, dict) else d, "type": ftype})
     from mfgr.families import BUILTIN_KINDS, catalogue
 
     return {"kinds": list(dict.fromkeys([*KINDS, *BUILTIN_KINDS])),
@@ -194,10 +213,38 @@ class ShopApi:
 
     # ---------- drafts a change addresses ----------
 
-    def _open_drafts(self):
+    def _open_drafts(self, project: str | None = None):
         st = self.svc.store
+        q_fn = getattr(st, "_q", None)
+        proj_filter = (project or "").strip() if project else ""
+        if callable(q_fn):
+            from mfgr.model import Draft
+
+            where = ["status IN (?, ?)"]
+            args: list[Any] = [DraftStatus.drafted.value, DraftStatus.in_review.value]
+            if proj_filter:
+                where.append("COALESCE(CAST(json_extract(data, '$.part.project') AS TEXT), '') = ?")
+                args.append(proj_filter)
+            rows = q_fn(
+                f"SELECT id, root_id, revision, data FROM drafts WHERE {' AND '.join(where)} ORDER BY created_at DESC",
+                tuple(args),
+            )
+            max_rev = {
+                r["root_id"]: int(r["max_rev"] or 0)
+                for r in q_fn("SELECT root_id, MAX(revision) AS max_rev FROM drafts GROUP BY root_id")
+            }
+            for r in rows:
+                if int(r["revision"] or 0) < max_rev.get(r["root_id"], 0):
+                    continue
+                d_obj = Draft.model_validate_json(r["data"])
+                if proj_filter and (d_obj.part.project or "").strip() != proj_filter:
+                    continue
+                yield d_obj
+            return
         for row in st.list_drafts():
             if row["status"] not in {s.value for s in OPEN}:
+                continue
+            if proj_filter and (row.get("project") or "").strip() != proj_filter:
                 continue
             if st.draft_meta(row["id"])["superseded_by"]:
                 continue
@@ -210,7 +257,7 @@ class ShopApi:
         shop = shop or self.shop()
         proj_filter = (project or "").strip()
         out = []
-        for d in self._open_drafts():
+        for d in self._open_drafts(project=proj_filter or None):
             if proj_filter and (d.part.project or "").strip() != proj_filter:
                 continue
             view = links.annotate({"flags": flags(d)}, d, shop, _carbon(self.svc))
@@ -240,17 +287,28 @@ class ShopApi:
             # Transition via the validated state returned by svc._editable rather than blindly forcing status.
             new = new.model_copy(update={"status": d.status})
             new, carried, merges = carry_review(d, new, prev, who, at)
+            actor_roles = sorted(actor.roles) if isinstance(actor, Identity) else None
+            if carried["unconfirmed"] and isinstance(actor, Identity) and not actor.has(APPROVER):
+                raise HTTPException(
+                    403,
+                    f"re-draft dropping confirmed confirmation(s) needs the {APPROVER} role; "
+                    f"{actor.user or 'this request'} has {', '.join(actor_roles) or 'no role'}",
+                )
             if carried["char"]:
                 new = svc._redraw(new, who)
             after = flags(new)
             after_sha256 = content_hash(new)
+            audit_new: dict[str, Any] = {
+                "flags": len(after), "questions": new.routing.questions,
+                "kept_lines": sorted(carried["op"] + carried["char"]),
+                "confirmation_dropped": carried["unconfirmed"], "merges": len(merges),
+                "status": new.status.value, "content_sha256": after_sha256,
+            }
+            if actor_roles is not None:
+                audit_new["actor_roles"] = actor_roles
             svc.store.audit(new.id, who, "redraft", "routing,inspection,drawing",
                             {"flags": len(before), "status": prior_status, "content_sha256": prior_sha256},
-                            {"flags": len(after), "questions": new.routing.questions,
-                             "kept_lines": sorted(carried["op"] + carried["char"]),
-                             "confirmation_dropped": carried["unconfirmed"], "merges": len(merges),
-                             "status": new.status.value, "content_sha256": after_sha256},
-                            at=at, reason="shop configuration changed")
+                            audit_new, at=at, reason="shop configuration changed")
             for m in merges:
                 svc.store.audit(new.id, who, "merge_needed", f"{m['path']}.{m['field']}",
                                 {"before": m["before"], "redrafted": m["redrafted"]}, m["engineer"], at=at,
@@ -282,25 +340,41 @@ class ShopApi:
             p = per.pop(w.id, {"actual": 0, "engineer_edit": 0})
             used = p["actual"] + (p["engineer_edit"] if edits_used else 0)
             out.append({"work_center_id": w.id, "name": w.name, "kind": w.kind, **p, "rows": used,
-                        "calibrated": used >= MIN_ROWS_WC and w.kind != "outside"})
+                        "calibrated": used >= MIN_ROWS_WC and w.kind != OUTSIDE_KIND})
         for wid, p in per.items():  # history for a work center no longer in the shop
-            out.append({"work_center_id": wid, "name": None, "kind": None, **p, "rows": 0, "calibrated": False,
+            used = p["actual"] + (p["engineer_edit"] if edits_used else 0)
+            out.append({"work_center_id": wid, "name": None, "kind": None, **p, "rows": used, "calibrated": False,
                         "unknown": True})
         used_total = sum(x["rows"] for x in out)
+        unknown_rows = sum(x["rows"] for x in out if x.get("unknown"))
         return {"file": self.svc.history_path.name, "total": len(rows), "used": used_total,
-                "edits_used": edits_used, "min_rows_wc": MIN_ROWS_WC, "min_rows_model": MIN_ROWS_MODEL,
+                "unknown_rows": unknown_rows, "edits_used": edits_used,
+                "min_rows_wc": MIN_ROWS_WC, "min_rows_model": MIN_ROWS_MODEL,
                 "model": used_total >= MIN_ROWS_MODEL, "first_date": dates[0] if dates else None,
                 "last_date": dates[-1] if dates else None, "work_centers": out}
 
     def import_history(self, actor, text: str, dry_run: bool = False) -> dict:
         from mfgr.shopio.history_csv import rows_from_actuals
+        from mfgr.shopio.shop_csv import _rows
 
         svc = self.svc
         with svc._acting(actor) as who, svc._lock:
+            csv_keys = {
+                (r.get("part_number", ""), r.get("revision", "") or "A")
+                for r in _rows(io.StringIO(text))
+                if r.get("part_number")
+            }
             drafts = {}
-            for row in svc.store.list_drafts()[::-1]:  # oldest first: the latest draft per part wins
-                d = svc.store.get_draft(row["id"])
-                drafts[(d.part.part_number, d.part.revision)] = d
+            if csv_keys:
+                wanted_pns = {pn for pn, _ in csv_keys}
+                for row in svc.store.list_drafts()[::-1]:  # oldest first: the latest draft per part wins
+                    if row["part_number"] not in wanted_pns:
+                        continue
+                    row_rev = row.get("part_revision") or "A"
+                    if (row["part_number"], row_rev) not in csv_keys:
+                        continue
+                    d = svc.store.get_draft(row["id"])
+                    drafts[(d.part.part_number, d.part.revision)] = d
             shop = self.shop()
             imp = rows_from_actuals(io.StringIO(text), drafts, shop)
             out = {"summary": imp.summary(), "imported": len(imp.rows), "skipped": imp.skipped, "dry_run": dry_run}

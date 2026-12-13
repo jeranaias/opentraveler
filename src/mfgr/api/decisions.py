@@ -41,6 +41,7 @@ from mfgr.model import Draft, DraftStatus, ReviewRule
 
 SHOP_ID = "shop"
 OPEN = (DraftStatus.drafted, DraftStatus.in_review)
+OPEN_VALUES = frozenset(s.value for s in OPEN)
 
 RULE_LABEL = {
     "general_tolerance": "General tolerance block confirmations",
@@ -127,6 +128,7 @@ class Decisions:
         return list(self.svc.shop_file.load().review_rules)
 
     def add_rule(self, actor, cause: str, max_gap_pct: Any = None, reason: str | None = None) -> dict:
+        """Add a shop-global review rule and atomically apply it to all open drafts."""
         if cause not in RULE_LABEL:
             raise Invalid(f"a review rule covers one of {sorted(RULE_LABEL)}; failed checks, missing print data, "
                           "the drawing gate and approval are never covered")
@@ -139,58 +141,86 @@ class Decisions:
             if not 0 < pct <= 100:
                 raise Invalid("max_gap_pct is a percent between 0 and 100")
         svc = self.svc
-        with svc._acting(actor) as who, svc._lock:
-            shop = svc.shop_file.load()
-            if any(r.cause == cause and r.max_gap_pct == pct for r in shop.review_rules):
+        with svc._acting(actor) as who, svc._lock, svc.store.tx():
+            old_shop = svc.shop_file.load()
+            if any(r.cause == cause and r.max_gap_pct == pct for r in old_shop.review_rules):
                 raise Conflict("the shop already has this rule")
             rule = ReviewRule(id="rr_" + uuid.uuid4().hex[:8], name=RULE_LABEL[cause].format(pct=pct or 0),
                               cause=cause, max_gap_pct=pct, created_by=who, created_at=now(),
                               reason=clean_reason(reason))
-            svc.shop_file.write(shop.model_copy(update={"review_rules": [*shop.review_rules, rule]}))
-            svc.store.audit(SHOP_ID, who, "review_rule_add", "review_rules", None, rule.model_dump(mode="json"),
-                            reason=rule.reason)
-        applied = self.apply_all()
+            new_rules = [*old_shop.review_rules, rule]
+            svc.shop_file.write(old_shop.model_copy(update={"review_rules": new_rules}))
+            try:
+                svc.store.audit(SHOP_ID, who, "review_rule_add", "review_rules", None, rule.model_dump(mode="json"),
+                                reason=rule.reason)
+                applied = self.apply_all(rules=new_rules)
+                svc.store.audit(
+                    SHOP_ID,
+                    who,
+                    "review_rule_apply",
+                    "review_rule_apply",
+                    rule.id,
+                    {"scope": "shop", "applied": applied, "count": len(applied)},
+                    reason=rule.reason,
+                )
+            except Exception:
+                svc.shop_file.write(old_shop)
+                raise
         return {"rule": rule.model_dump(mode="json"), "applied": applied}
 
     def delete_rule(self, actor, rule_id: str) -> dict:
         svc = self.svc
-        with svc._acting(actor) as who, svc._lock:
-            shop = svc.shop_file.load()
-            rule = next((r for r in shop.review_rules if r.id == rule_id), None)
+        with svc._acting(actor) as who, svc._lock, svc.store.tx():
+            old_shop = svc.shop_file.load()
+            rule = next((r for r in old_shop.review_rules if r.id == rule_id), None)
             if rule is None:
                 raise NotFound(f"review rule {rule_id}")
-            svc.shop_file.write(shop.model_copy(update={"review_rules": [r for r in shop.review_rules if r.id != rule_id]}))
-            svc.store.audit(SHOP_ID, who, "review_rule_delete", "review_rules", rule.model_dump(mode="json"), None)
+            svc.shop_file.write(
+                old_shop.model_copy(update={"review_rules": [r for r in old_shop.review_rules if r.id != rule_id]})
+            )
+            try:
+                svc.store.audit(SHOP_ID, who, "review_rule_delete", "review_rules", rule.model_dump(mode="json"), None)
+            except Exception:
+                svc.shop_file.write(old_shop)
+                raise
         return {"deleted": rule_id}
 
-    def apply_all(self) -> list[dict]:
-        out = []
-        for row in self.svc.store.list_drafts():
-            if row["status"] in {s.value for s in OPEN} and not self.svc.store.draft_meta(row["id"])["superseded_by"]:
-                refs = self.apply(row["id"])
-                if refs:
-                    out.append({"draft_id": row["id"], "refs": refs})
-        return out
-
-    def apply(self, draft_id: str) -> list[str]:
-        """Confirm what the shop's rules cover on one open draft. Returns the refs confirmed."""
-        rules = self.rules()
-        if not rules:
-            return []
+    def apply_all(self, *, rules: list[ReviewRule] | None = None) -> list[dict]:
+        """Apply shop-global review rules across all open, non-superseded drafts."""
         svc = self.svc
         with svc._lock, svc.store.tx():
+            active_rules = list(rules) if rules is not None else self.rules()
+            if not active_rules:
+                return []
+            out = []
+            for row in svc.store.list_drafts():
+                if row["status"] in OPEN_VALUES and not svc.store.draft_meta(row["id"])["superseded_by"]:
+                    refs = self.apply(row["id"], rules=active_rules, _check_open=False)
+                    if refs:
+                        out.append({"draft_id": row["id"], "refs": refs})
+            return out
+
+    def apply(self, draft_id: str, *, rules: list[ReviewRule] | None = None,
+              _check_open: bool = True) -> list[str]:
+        """Confirm what the shop's rules cover on one open draft. Returns the refs confirmed."""
+        svc = self.svc
+        with svc._lock, svc.store.tx():
+            active_rules = list(rules) if rules is not None else self.rules()
+            if not active_rules:
+                return []
             d = svc.store.get_draft(draft_id)
-            if d.status not in OPEN or svc.store.draft_meta(draft_id)["superseded_by"]:
+            if _check_open and (d.status not in OPEN or svc.store.draft_meta(draft_id)["superseded_by"]):
                 return []
             merged = {m["ref"] for m in pending_merges(d)}
             at, done, edits = now(), [], list(d.edits)
-            pre = confirmed_confirmations(d)
+            pre = set(confirmed_confirmations(d))
             for i, c in enumerate(draft_confirmations(d)):
-                r = rule_covering(rules, c) if c not in pre else None
+                r = rule_covering(active_rules, c) if c not in pre else None
                 if r and r.cause == "general_tolerance":
                     edits.append({"kind": "confirmation", "text": c, "by": "system", "at": at,
                                   "reason": rule_note(r), "rule": r.id})
                     svc.store.audit(d.id, "system", "confirm", f"confirmations[{i}]", None, c, at=at, reason=rule_note(r))
+                    pre.add(c)
                     done.append(f"confirm:{i}")
             ops, chars = list(d.routing.operations), list(d.inspection.characteristics)
             for seq_list, prefix, path in ((ops, "op", "routing.operations"), (chars, "char", "inspection.characteristics")):
@@ -200,7 +230,7 @@ class Decisions:
                     if ln.confidence.ready or ref in merged or needs_line_confirmation(d, ref):
                         continue
                     reasons = ln.confidence.reasons
-                    covering = [rule_covering(rules, x) for x in reasons]
+                    covering = [rule_covering(active_rules, x) for x in reasons]
                     if not reasons or not all(covering):
                         continue
                     note = "; ".join(dict.fromkeys(rule_note(r) for r in covering if r))
@@ -270,8 +300,13 @@ class Decisions:
         """Confirm each {draft_id, ref} as drafted with one shared reason; one result per item."""
         if not clean_reason(reason):
             raise Invalid("a bulk confirm needs one reason (at least 3 characters), recorded on every line")
+        if not isinstance(items, list):
+            raise Invalid("items must be a list of {draft_id, ref}")
         out = []
         for it in items:
+            if not isinstance(it, dict):
+                out.append({"draft_id": "", "ref": "", "ok": False, "error": "item must be an object"})
+                continue
             did, ref = str(it.get("draft_id") or ""), str(it.get("ref") or "")
             try:
                 out.append({"draft_id": did, "ref": ref, "ok": True, **self._confirm_one(did, ref, reason, actor)})
@@ -281,32 +316,36 @@ class Decisions:
 
     def _confirm_one(self, draft_id: str, ref: str, reason: str | None, actor) -> dict:
         svc = self.svc
-        d = svc.store.get_draft(draft_id)
-        if d.status not in OPEN:
-            raise Conflict(f"draft is {d.status.value}; only drafted or in-review drafts take a bulk confirm")
-        if ref.startswith("confirm:"):
-            try:
-                idx = _resolve_confirm_ref(d, ref)
-            except ValueError as exc:
-                raise Invalid(str(exc)) from exc
-            nd = self.confirm_confirmation(draft_id, idx, actor, reason)
+        with svc._acting(actor), svc._lock, svc.store.tx():
+            d = svc.store.get_draft(draft_id)
+            if d.status not in OPEN:
+                raise Conflict(f"draft is {d.status.value}; only drafted or in-review drafts take a bulk confirm")
+            if ref.startswith("confirm:"):
+                try:
+                    idx = _resolve_confirm_ref(d, ref)
+                except ValueError as exc:
+                    raise Invalid(str(exc)) from exc
+                nd = self.confirm_confirmation(draft_id, idx, actor, reason)
+                return {"draft": nd.id}
+            if ref == "drawing" or ref.startswith("question:"):
+                raise Conflict("questions and the drawing are never confirmed in bulk")
+            if ref in {m["ref"] for m in pending_merges(d)}:
+                raise Conflict("this line has an open re-draft merge: keep a value on the line itself")
+            if needs_line_confirmation(d, ref):
+                raise Conflict("critical and print lines are confirmed one at a time, with their own reason")
+            ln = _line(d, ref)
+            if ln is None:
+                raise NotFound(ref)
+            if ln.confidence.ready:
+                return {"draft": d.id, "already": True}
+            if ref.startswith("op:"):
+                nd = svc.edit_operation(draft_id, ln.seq, {}, actor, reason)
+            else:
+                nd = svc.edit_characteristic(draft_id, ln.id, {}, actor, reason)
+            updated = _line(nd, ref)
+            if updated is None or not updated.confidence.ready:
+                raise Conflict(f"line {ref} could not be confirmed")
             return {"draft": nd.id}
-        if ref == "drawing" or ref.startswith("question:"):
-            raise Conflict("questions and the drawing are never confirmed in bulk")
-        if ref in {m["ref"] for m in pending_merges(d)}:
-            raise Conflict("this line has an open re-draft merge: keep a value on the line itself")
-        if needs_line_confirmation(d, ref):
-            raise Conflict("critical and print lines are confirmed one at a time, with their own reason")
-        ln = _line(d, ref)
-        if ln is None:
-            raise NotFound(ref)
-        if ln.confidence.ready:
-            return {"draft": d.id, "already": True}
-        if ref.startswith("op:"):
-            nd = svc.edit_operation(draft_id, ln.seq, {}, actor, reason)
-        else:
-            nd = svc.edit_characteristic(draft_id, ln.id, {}, actor, reason)
-        return {"draft": nd.id}
 
 
 def router(svc: Service) -> APIRouter:
