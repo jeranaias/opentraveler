@@ -81,9 +81,16 @@ def _dec(c: str) -> list:
         v = json.loads(base64.urlsafe_b64decode(c + "=" * (-len(c) % 4)))
     except (ValueError, TypeError) as exc:
         raise ValueError("bad cursor") from exc
-    if isinstance(v, list) and len(v) == 3:
-        return v
-    raise ValueError("bad cursor")
+    if not isinstance(v, list) or len(v) != 3:
+        raise ValueError("bad cursor")
+    s, val, last_id = v
+    if not isinstance(s, str):
+        raise ValueError("bad cursor")
+    if val is not None and not isinstance(val, (str, int, float)):
+        raise ValueError("bad cursor")
+    if not isinstance(last_id, str):
+        raise ValueError("bad cursor")
+    return v
 
 
 def _like(q: str) -> str:
@@ -165,6 +172,12 @@ class DraftIndex:
     def set_assets_only(self, draft_id: str, manifest: dict) -> None:
         with self.store._lock:
             self.store._db.execute("UPDATE draft_index SET assets=? WHERE id=?", (json.dumps(manifest), draft_id))
+            self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
+
+    def delete(self, draft_id: str) -> None:
+        """Remove the index row for *draft_id* (no-op if absent) and bump the version."""
+        with self.store._lock:
+            self.store._db.execute("DELETE FROM draft_index WHERE id=?", (draft_id,))
             self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
 
     # ----- backfill -----
