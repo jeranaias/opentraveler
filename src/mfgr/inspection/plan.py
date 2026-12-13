@@ -203,13 +203,20 @@ def _size_drafts(f: Feature, geo: PartGeometry) -> list[_Draft]:
                                  "envelope; take the shape and sizes from the print")
     elif k == K.step and _p(f, "flat"):
         # wrench flats: across-flats size and length
-        d.append(_Draft(f, "outside_size", f"across flats {_p(f, 'across_flats'):g}", _p(f, "across_flats"),
-                        primary=True))
-        d.append(_Draft(f, "outside_size", f"flat length {_p(f, 'length'):g}", _p(f, "length")))
+        af, fl = _p(f, "across_flats"), _p(f, "length")
+        d.append(_Draft(f, "outside_size", f"across flats {af:g}" if af is not None else "across flats",
+                        af, primary=True,
+                        reasons=[] if af is not None else ["wrench flat across-flats size not in model"]))
+        d.append(_Draft(f, "outside_size", f"flat length {fl:g}" if fl is not None else "flat length", fl,
+                        reasons=[] if fl is not None else ["wrench flat length not in model"]))
     elif k == K.step and _p(f, "boss"):
         # a lug standing out of a wall: its thickness and width are what is made and checked
-        d.append(_Draft(f, "height", f"lug thickness {_p(f, 'thickness'):g}", _p(f, "thickness"), primary=True))
-        d.append(_Draft(f, "outside_size", f"lug width {_p(f, 'width'):g}", _p(f, "width")))
+        th, bw = _p(f, "thickness"), _p(f, "width")
+        d.append(_Draft(f, "height", f"lug thickness {th:g}" if th is not None else "lug thickness",
+                        th, primary=True,
+                        reasons=[] if th is not None else ["lug thickness not in model"]))
+        d.append(_Draft(f, "outside_size", f"lug width {bw:g}" if bw is not None else "lug width", bw,
+                        reasons=[] if bw is not None else ["lug width not in model"]))
     elif k == K.step:
         h, w = _p(f, "height", "depth"), _p(f, "width")
         ai, wa = _axis_index(f), f.params.get("width_axis")
@@ -246,15 +253,53 @@ def _size_drafts(f: Feature, geo: PartGeometry) -> list[_Draft]:
     elif k == K.weld:
         # the joint list: throat a (ISO 2553), legs on each plate, length, the faces joined
         a, L = _p(f, "throat"), _p(f, "length")
-        legs = sorted({f.params[x] for x in f.params if re.fullmatch(r"leg_[xyz]", x)})
-        joint = " to ".join(f"{x[-1].upper()} {f.params[x]:g} face" for x in sorted(f.params)
-                            if x.startswith("toe_face_"))
-        d.append(_Draft(f, "weld", f"fillet weld a{round(a, 1):g} (leg {' x '.join(f'{x:g}' for x in legs)}) x "
-                        f"{L:g} long, {joint}", round(a, 1), primary=True,
-                        tol=Tolerance(plus=0.0, minus=0.0, source="default"), default_kind="none",
-                        reasons=["weld size and length from the bead in the model; take them from the weld "
-                                 "symbols on the print; acceptance limits per the print's weld quality class "
-                                 "(none drafted)"]))
+        legs_raw: list[float] = []
+        for x in f.params:
+            if re.fullmatch(r"leg_[xyz]", x):
+                val = f.params[x]
+                if isinstance(val, bool):
+                    continue
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(fv):
+                    legs_raw.append(fv)
+        legs = sorted(set(legs_raw))
+        joint_parts: list[str] = []
+        for x in sorted(f.params):
+            if x.startswith("toe_face_"):
+                val = f.params[x]
+                if isinstance(val, bool):
+                    continue
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(fv):
+                    joint_parts.append(f"{x[-1].upper()} {fv:g} face")
+        joint = " to ".join(joint_parts)
+        leg_txt = f" (leg {' x '.join(f'{x:g}' for x in legs)})" if legs else ""
+        joint_txt = f", {joint}" if joint else ""
+        if a is None or L is None:
+            parts = ["fillet weld"]
+            if a is not None:
+                parts.append(f"a{round(a, 1):g}")
+            if leg_txt:
+                parts.append(leg_txt.strip())
+            if L is not None:
+                parts.append(f"x {L:g} long")
+            d.append(_Draft(f, "weld", " ".join(parts) + joint_txt,
+                            round(a, 1) if a is not None else None, primary=True,
+                            tol=Tolerance(plus=0.0, minus=0.0, source="default"), default_kind="none",
+                            reasons=["weld size not in model: confirm throat and length on the print"]))
+        else:
+            d.append(_Draft(f, "weld", f"fillet weld a{round(a, 1):g}{leg_txt} x {L:g} long{joint_txt}",
+                            round(a, 1), primary=True,
+                            tol=Tolerance(plus=0.0, minus=0.0, source="default"), default_kind="none",
+                            reasons=["weld size and length from the bead in the model; take them from the weld "
+                                     "symbols on the print; acceptance limits per the print's weld quality class "
+                                     "(none drafted)"]))
     elif k == K.bend:
         ang = _p(f, "angle")
         d.append(_Draft(f, "angle", f"bend angle {ang:g} deg" if ang else "bend angle", ang,
@@ -2524,23 +2569,24 @@ def _plate_rows(geo: PartGeometry, drf: _DRF) -> list[_Draft]:
                       and d.direction is not None and d.origin is not None
                       and abs(abs(_xyz(d.direction)[ai]) - 1.0) <= 1e-6), None)
         ref = None
-        a, x = row[0], float(row[0].params.get("face_lo", 0.0))
+        a0, x0 = row[0], float(row[0].params.get("face_lo", 0.0))
+        a_near = a0
         if plane is not None:
             o = _xyz(plane.origin)[ai]
             faces = [(abs(o - float(f.params.get(k, 0.0))), f) for f in row for k in ("face_lo", "face_hi")]
-            dist, a = min(faces, key=lambda t: t[0])
+            dist, a_near = min(faces, key=lambda t: t[0])
             if dist > SAME_MM:
                 ref = (dist, plane.letter)
         if ref is not None:
             v = _snap(ref[0])
-            out.append(_Draft(a, "position", f"{a.id} plate position {n} {v:.2f} from datum {ref[1]} (to its outside face)",
-                              round(v, 4), feature_ids=[a.id], match_kind="location",
+            out.append(_Draft(a_near, "position", f"{a_near.id} plate position {n} {v:.2f} from datum {ref[1]} (to its outside face)",
+                              round(v, 4), feature_ids=[a_near.id], match_kind="location",
                               measure={"quantity": "location", "what": "offset", "from_ref": ref[1],
                                        "direction": "xyz"[ai]}))
         else:
-            v = _snap(x - _xyz(geo.bbox.min)[ai])
-            out.append(_Draft(a, "position", f"{a.id} plate position {n} {v:.2f} from the {_MIN_FACE[n]} "
-                              "(to its outside face)", round(v, 4), feature_ids=[a.id], match_kind="location",
+            v = _snap(x0 - _xyz(geo.bbox.min)[ai])
+            out.append(_Draft(a0, "position", f"{a0.id} plate position {n} {v:.2f} from the {_MIN_FACE[n]} "
+                              "(to its outside face)", round(v, 4), feature_ids=[a0.id], match_kind="location",
                               measure={"quantity": "location", "what": "offset", "from_face": "-" + "xyz"[ai],
                                        "direction": "xyz"[ai]}))
         for p, q in zip(row, row[1:]):

@@ -608,9 +608,18 @@ class Builder:
             matched_ft = [x for x in turned_feats if x.id in fids]
             sweeps = [P(x.params, "sweep_deg", "arc_deg", "angle_deg") for x in matched_ft]
             sweeps = [sw for sw in sweeps if sw is not None]
-            has_bottom = any(abs(y1 - y2) < 1e-4 and abs((ya - r) - y1) < 0.05
-                             and min(max(x1, x2), x1) <= max(min(x1, x2), x0) + 1e9
-                             for _, y1, _, y2 in f.lines_v)
+            bot_ivs = sorted(
+                (min(lx1, lx2), max(lx1, lx2))
+                for lx1, ly1, lx2, ly2 in f.lines_v
+                if abs(ly1 - ly2) < 1e-4 and abs((ya - r) - ly1) < 0.05
+            )
+            merged_bot: list[list[float]] = []
+            for a_x, c_x in bot_ivs:
+                if merged_bot and a_x <= merged_bot[-1][1] + 1e-3:
+                    merged_bot[-1][1] = max(merged_bot[-1][1], c_x)
+                else:
+                    merged_bot.append([a_x, c_x])
+            has_bottom = any(bx0 <= x0 + 0.05 and bx1 >= x1 - 0.05 for bx0, bx1 in merged_bot)
             rv = self.views.get("right")
             has_end_circle = bool(rv and any(c.visible and abs(c.r - r) < 0.1 for c in rv.circles))
             if len(getattr(self.geo, "members", []) or []) > 1 and not matched_ft and not has_end_circle:

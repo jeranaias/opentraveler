@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
+import logging
 import math
 import os
 import re
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 
@@ -39,6 +42,7 @@ ISO_VALID_SHEETS = ("A4", "A3", "A2")
 ANSI_VALID_SHEETS = ("B", "C")
 SCALES = [10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]  # ISO 5455 preferred scales
 VIEW_GAP = 12.0
+log = logging.getLogger(__name__)
 
 
 def _fmt_tol_val(v: float) -> str:
@@ -95,9 +99,17 @@ def _resolve_drafting(opts: dict | None) -> dict | None:
             angular = getattr(raw, "angular_deg", None) or getattr(raw, "angles", None)
     if units is None and standard is None and linear is None and angular is None:
         return None
-    u = (str(units).strip().lower() if units else "mm")
-    u = "in" if u in ("in", "inch", "inches") else "mm"
-    std = str(standard).strip() if standard else ("ASME Y14.5-2018" if u == "in" else "ASME Y14.5-2018")
+    if units is None or not str(units).strip():
+        u = "mm"
+    else:
+        raw_u = str(units).strip().lower()
+        if raw_u in ("in", "inch", "inches"):
+            u = "in"
+        elif raw_u in ("mm", "millimeter", "millimeters", "millimetre", "millimetres"):
+            u = "mm"
+        else:
+            raise ValueError(f"Unsupported drafting units: {units!r}")
+    std = str(standard).strip() if standard else ("ASME Y14.5-2018" if u == "in" else "ISO 2768-m")
     return {"units": u, "standard": std, "linear": linear, "angular_deg": angular}
 
 
@@ -402,19 +414,43 @@ def _project_source_views(part: PartInput, step_path: str, geo: PartGeometry, ou
     from .meshviews import project_mesh_view, project_mesh_views, project_profile_views
 
     ext = Path(step_path or "").suffix.lower()
-    cand_profs = [Path(out_dir) / PROFILE_JSON_NAME]
+    has_live_file = bool(step_path and os.path.isfile(step_path))
+    is_profile_src = ext in PROFILE_SUFFIXES if has_live_file else (
+        ext in PROFILE_SUFFIXES
+        or Path(getattr(geo, "source_file", "") or "").suffix.lower() in PROFILE_SUFFIXES
+    )
+    cand_profs = [Path(out_dir) / PROFILE_JSON_NAME] if out_dir else []
     if geo.glb_path:
         cand_profs.append(Path(geo.glb_path).parent / PROFILE_JSON_NAME)
     prof_path = next((p for p in cand_profs if p.is_file()), None)
 
-    if prof_path is not None:
-        orient = orient or choose_orientation(geo)
-        prof = Profile2D.from_dict(json.loads(prof_path.read_text(encoding="utf-8")))
-        return None, project_profile_views(prof, orient), "profile", None, orient
-    if ext in PROFILE_SUFFIXES and os.path.isfile(step_path):
+    if is_profile_src and has_live_file:
+        src_sha = hashlib.sha256(Path(step_path).read_bytes()).hexdigest()
+        src_mtime = os.path.getmtime(step_path)
+        if prof_path is not None:
+            try:
+                raw_prof = json.loads(prof_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                log.warning("ignoring unreadable cached %s: %s", prof_path, exc)
+                raw_prof = None
+            if (isinstance(raw_prof, dict) and raw_prof.get("source_sha256") == src_sha
+                    and prof_path.stat().st_mtime >= src_mtime - 1e-6
+                    and (not part.shell_thickness_mm
+                         or abs(float(raw_prof.get("thickness_mm", -1.0)) - float(part.shell_thickness_mm)) < 1e-6)):
+                orient = orient or choose_orientation(geo)
+                prof = Profile2D.from_dict(raw_prof)
+                return None, project_profile_views(prof, orient), "profile", None, orient
         orient = orient or choose_orientation(geo)
         prof = (parse_dxf_profile(step_path, part.shell_thickness_mm) if ext == ".dxf"
                 else parse_svg_profile(step_path, part.shell_thickness_mm))
+        if out_dir and os.path.isdir(out_dir):
+            prof_doc = prof.to_dict()
+            prof_doc["source_sha256"] = src_sha
+            Path(out_dir, PROFILE_JSON_NAME).write_text(json.dumps(prof_doc, indent=2), encoding="utf-8")
+        return None, project_profile_views(prof, orient), "profile", None, orient
+    if is_profile_src and prof_path is not None:
+        orient = orient or choose_orientation(geo)
+        prof = Profile2D.from_dict(json.loads(prof_path.read_text(encoding="utf-8")))
         return None, project_profile_views(prof, orient), "profile", None, orient
 
     is_mesh_like = (
@@ -673,17 +709,21 @@ def _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names
     # the smallest enlargement first; then the same enlargement taking in more of the part
     # round the group (its edges, the nearest features), up to the room on the sheet
     tries = [(ds, R * k) for ds in dscales for k in (1.0, 1.5, 2.0, 2.5) if ds * 2 * R * k <= room][:6]
+    fail_notes: list[str] = []
     for ds, Rk in tries:
         d = views[dn]
         d.own_scale_for = lambda _s, ds=ds: ds
         d.clip, d.bbox = (cx, cy, Rk), (cx - Rk, cy - Rk, cx + Rk, cy + Rk)
         d.circles = [k for k in views[parent].circles if k.visible and math.hypot(k.cx - cx, k.cy - cy) + k.r <= Rk]
+        key = f"fill_detail:{ds:g}:R{Rk:.0f}"
         try:
-            at = _render(part, sheet_size, views, b, notes, balloon_no, best.scale, names, sheet_opts=sheet_opts)
-        except Exception:  # pragma: no cover - a failed try keeps the sheet as it was
+            at = _render(part, sheet_size, views, b, notes, balloon_no, best.scale, names, render_opts=sheet_opts)
+        except (ValueError, RuntimeError, ArithmeticError, LookupError) as exc:
+            log.warning("fill_detail %s failed: %s", key, exc)
+            est[key] = -4.0
+            fail_notes.append(f"{key}: {exc}")
             continue
         at.overlaps, at.fits = _check_overlaps(at.sheet, fr, tbr), _check_fits(at.sheet, fr)
-        key = f"fill_detail:{ds:g}:R{Rk:.0f}"
         # as in the chooser: not fitting is hard; overlaps are the checker's to judge (LAY-03)
         if at.fits or any("fit" in p or "no room" in p for p in at.problems):
             est[key] = -1.0  # it did not fit
@@ -700,8 +740,11 @@ def _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names
     if keep is None:
         names.remove(dn)
         del views[dn]
-        waivers.append(f"LAY-07: sheet use {100 * fill:.0f}% at the largest standard scale that fits; "
-                       "an enlarged detail did not lift it without new findings")
+        msg = (f"LAY-07: sheet use {100 * fill:.0f}% at the largest standard scale that fits; "
+               "an enlarged detail did not lift it without new findings")
+        if fail_notes:
+            msg += f" (detail errors: {'; '.join(fail_notes)})"
+        waivers.append(msg)
         est["fill_detail"] = 0.0
         return best, sheet_size, fr, tbr
     est["fill_detail"] = round(keep[2], 3)
@@ -1514,14 +1557,37 @@ def _is_reference(a: Ann, v: Val) -> bool:
     return bool(v.ref or a.ref or (v.unplanned and a._part(v).startswith("(")))
 
 
+_COUNT_PREFIX_RE = re.compile(r"^\d+\s*[xX×](?:\s+|(?=[Ø⌀R(M]))")
+_THREAD_DESIG_RE = re.compile(r"^(?:M\d|UNC\b|UNF\b|G\d|NPT\b|R[cp]?\d|Tr\d)", re.I)
+
+
+def _rendered_nominal_token(rendered: str) -> str | None:
+    """Extract the rendered nominal number string, stripping reference parens '(...)',
+    basic bars '│...│', leading '<n>X ' count prefixes, and diameter/radius prefixes;
+    returns None for thread designations (e.g. 'M4X0.7-6H')."""
+    s = rendered.strip()
+    if s.startswith("│") and s.endswith("│"):
+        s = s[1:-1].strip()
+    if s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+    s = _COUNT_PREFIX_RE.sub("", s).strip()
+    if s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+    s = s.lstrip("Ø⌀R ").strip()
+    if _THREAD_DESIG_RE.match(s):
+        return None
+    m = re.match(r"(\d+(?:\.\d+)?)", s)
+    return m.group(1) if m else None
+
+
 def _rounds_to_print(a: Ann, v: Val) -> bool:
     """The printed reference is the model value rounded to its last printed digit (within
     half a unit of it), not a wrong number."""
-    m = re.search(r"\d+(?:\.(\d+))?", a._part(v))
-    if m is None:
+    tok = _rendered_nominal_token(a._part(v))
+    if tok is None:
         return False
-    shown = float(m.group(0))
-    places = len(m.group(1) or "")
+    shown = float(tok)
+    places = len(tok.split(".")[1]) if "." in tok else 0
     return abs(float(v.nominal) - shown) <= 0.5 * 10 ** -places + 1e-9
 
 
@@ -1529,19 +1595,6 @@ def has_dxf_basis(notes) -> bool:
     """A note puts the outline on a cut file ("OUTLINE PER DXF FILE ..."): the file holds the
     exact geometry, and the sheet prints its values rounded."""
     return any(re.search(r"\bPER DXF\b", str(t).upper()) for t in notes)
-
-
-def _rendered_nominal_token(rendered: str) -> str | None:
-    """Extract the rendered nominal number string, stripping reference parens '(...)',
-    basic bars '│...│', and leading diameter/radius prefixes."""
-    s = rendered.strip()
-    if s.startswith("│") and s.endswith("│"):
-        s = s[1:-1].strip()
-    if s.startswith("(") and s.endswith(")"):
-        s = s[1:-1].strip()
-    s = s.lstrip("Ø⌀R ").strip()
-    m = re.match(r"(\d+(?:\.\d+)?)", s)
-    return m.group(1) if m else None
 
 
 def decimal_reasons(anns: list[Ann], placed: set, model_basis: bool = False, dxf_basis: bool = False) -> list[str]:
@@ -2501,7 +2554,7 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
     if choose_lint is not None and v2("choose") and v2("filldetail"):
         best, sheet_size, fr, tbr = _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names,
                                                       choose_lint, part_notes, plan, sp, choose_est, waivers,
-                                                      sheet_opts=sopts)
+                                                      sheet_opts=render_opts)
     import json
 
     with open(os.path.join(out_dir, f"{part.part_number}_{part.revision}_layout.json"), "w", encoding="utf-8") as fh:
@@ -2511,14 +2564,17 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
     lay = best.layout
     base = os.path.join(out_dir, f"{part.part_number}_{part.revision}")
     svg, pdf, dxf = base + ".svg", base + ".pdf", base + ".dxf"
+    pdf_meta = dict(metadata or {})
+    if step_path and os.path.isfile(step_path):
+        pdf_meta["source_sha256"] = hashlib.sha256(Path(step_path).read_bytes()).hexdigest()
     write_svg(sheet, svg)
-    write_pdf(sheet, pdf, title=f"{part.part_number} rev {part.revision}", metadata=metadata)
+    write_pdf(sheet, pdf, title=f"{part.part_number} rev {part.revision}", metadata=pdf_meta)
     for p_ in (stamped_path(svg), stamped_path(pdf)):
         if os.path.isfile(p_):
             os.remove(p_)  # a stale stamp from an earlier run never stands in for this sheet
     if watermark:
         write_svg(sheet, stamped_path(svg), watermark=watermark)
-        write_pdf(sheet, stamped_path(pdf), title=f"{part.part_number} rev {part.revision}", metadata=metadata,
+        write_pdf(sheet, stamped_path(pdf), title=f"{part.part_number} rev {part.revision}", metadata=pdf_meta,
                   watermark=watermark)
     write_dxf(sheet, dxf)
 
@@ -2539,9 +2595,14 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
         balloons = set()
         for t in dx:
             if t[3] == "balloon":
-                lo, _, hi = t[1].partition("-")
-                if lo.isdigit():
-                    balloons.update(str(n) for n in range(int(lo), int(hi or lo) + 1))
+                text = (t[1] or "").strip()
+                lo, sep, hi = text.partition("-")
+                if lo.isdigit() and ((not sep and not hi)
+                                      or (sep and hi.isdigit() and int(lo) <= int(hi) <= int(lo) + 10000)):
+                    hi_val = int(hi) if hi else int(lo)
+                    balloons.update(str(n) for n in range(int(lo), hi_val + 1))
+                elif text:
+                    reasons.append(f"DXF has malformed balloon label '{text}'")
         for a in b.anns + note_anns:
             pl = lay.placed.get(a.id)
             if pl is None:

@@ -164,8 +164,21 @@ def _circles_about(fs, pts, ax, u, v, level, c, real: bool, taken: set) -> list[
             continue
         mean_r = float(np.mean(r[idx]))
         sub = pts[idx]
-        if np.hypot(*(sub.mean(axis=0) - c)) > TOL and not (real and len(idx) >= 3):
+        if np.hypot(*(sub.mean(axis=0) - c)) > TOL:
             continue  # this subset alone is not centred: not a circle pattern
+        if len(idx) >= 3:
+            # Least-squares algebraic circle fit (sub - c_fit)^2 = R^2; verify centre matches c
+            # and all points lie within TOL of the fitted circle.
+            d_sub = sub - c
+            A = np.column_stack([2.0 * d_sub[:, 0], 2.0 * d_sub[:, 1], np.ones(len(idx))])
+            b_vec = d_sub[:, 0] ** 2 + d_sub[:, 1] ** 2
+            sol, _, rank, _ = np.linalg.lstsq(A, b_vec, rcond=None)
+            if rank < 3:
+                continue
+            dc = np.array([sol[0], sol[1]])
+            r_fit = float(math.sqrt(max(0.0, sol[2] + dc @ dc)))
+            if np.hypot(*dc) > TOL or float(np.max(np.abs(np.hypot(*(d_sub - dc).T) - r_fit))) > TOL:
+                continue
         ang = np.degrees(np.arctan2(sub[:, 1] - c[1], sub[:, 0] - c[0])) % 360.0
         order = np.argsort(ang)
         ang = ang[order]

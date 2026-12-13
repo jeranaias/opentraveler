@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 from .annotate import Ann
 from .sheet import (CENTER, DIMS, HIDDEN, TEXT, VISIBLE, Circle, Line, Poly, Rect, Sheet, Text, arrowhead,  # noqa
-                    rect_inflate, rects_overlap, seg_hits_rect, text_width)
+                    prim_bbox, rect_inflate, rects_overlap, seg_hits_rect, text_width)
 from .views import View
 from .flags import v2
 from .fmt import num
@@ -584,7 +584,7 @@ class Layout:
         if rp[0] < f[0] + 1 or rp[1] < f[1] + 1 or rp[2] > f[2] - 1 or rp[3] > f[3] - 1:
             return False
         for q, o in self.rects:
-            if not o.startswith("view:") and o != "keepout" and rects_overlap(rp, q):
+            if not o.startswith("view:") and rects_overlap(rp, q):
                 return False
         for sg, o in self.segs:
             if seg_hits_rect(*sg, rp):
@@ -1424,12 +1424,10 @@ class Layout:
                 continue
             self.sheet.prims = [p for p in self.sheet.prims if getattr(p, "owner", None) != own]
             self.rects = [(q, o) for q, o in self.rects if o != own]
+            self._r_synced_list = None
             self.placed[a.id].balloons = []
-            n0 = len(self.problems)
             self.balloons_for(a, box, prefer, nudge_first=nf)
             del self.balloon_req[aid]
-            if len(self.problems) > n0:
-                pass  # reported by balloons_for
 
     def draw_balloons(self, a: Ann, ids: list[str], r: Rect) -> None:
         pl = self.placed.setdefault(a.id, Placed(a))
@@ -1975,7 +1973,7 @@ def no_overlaps(sheet: Sheet, tb: Rect | None = None) -> list[str]:
     """Check text-to-text and text-to-balloon overlaps using the exact same bounding-box
     inflation geometry as drawing_lint.rules.rule_lay02_overlaps (LAY-02 parity)."""
     texts = [p for p in sheet.prims if isinstance(p, Text) and p.kind != "title"]
-    balloons = [p for p in sheet.prims if isinstance(p, Circle) and p.tag and "balloon" in p.tag]
+    balloons = [p for p in sheet.prims if isinstance(p, (Circle, Poly)) and p.tag and "balloon" in p.tag]
     if tb is not None:
         texts = [t for t in texts if not (tb[0] <= t.x <= tb[2] and tb[1] <= t.y <= tb[3])]
     issues: list[str] = []
@@ -1995,7 +1993,9 @@ def no_overlaps(sheet: Sheet, tb: Rect | None = None) -> list[str]:
         tcx = (t.bbox()[0] + t.bbox()[2]) / 2.0
         tcy = (t.bbox()[1] + t.bbox()[3]) / 2.0
         for bl in balloons:
-            bb = (bl.cx - bl.r, bl.cy - bl.r, bl.cx + bl.r, bl.cy + bl.r)
+            if isinstance(bl, Poly) and not bl.pts:
+                continue
+            bb = prim_bbox(bl)
             in_b = bb[0] <= tcx <= bb[2] and bb[1] <= tcy <= bb[3]
             if rects_overlap(it, rect_inflate(bb, LAY02_BALLOON_INFLATE)) and not in_b:
                 issues.append(f"text '{t.s}' overlaps balloon {bl.tag.get('balloon', '')}")

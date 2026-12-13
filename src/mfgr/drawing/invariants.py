@@ -23,6 +23,36 @@ from .dimmap import designation_part, val_kind
 
 _COUNT = re.compile(r"^\s*\d+\s*[xX×]")
 _LOC = re.compile(r"\bposition\b|\bfrom\b|\bpitch\b|\bPCD\b", re.I)
+_MODIFIER_RE = re.compile(r"(?:\([MLS]\)|[ⓂⓁⓈ])+$")
+_DATUM_TOKEN_RE = re.compile(r"^[A-Z](?:-[A-Z])*$")
+
+
+def _datum_letters(raw: str) -> list[str]:
+    """Extract datum letters from delimited FCF datum strings, ignoring free prose."""
+    letters: list[str] = []
+    for tok in re.split(r"[│|,;\s]+", raw):
+        cell = _MODIFIER_RE.sub("", tok.strip())
+        if cell and _DATUM_TOKEN_RE.fullmatch(cell):
+            for part in cell.split("-"):
+                if part not in letters:
+                    letters.append(part)
+    return letters
+
+
+def _dir_key(raw_dir):
+    """Normalize Measure.direction to a hashable key for I9 deduplication."""
+    if raw_dir is None or isinstance(raw_dir, str):
+        return raw_dir
+    if hasattr(raw_dir, "x") and hasattr(raw_dir, "y") and hasattr(raw_dir, "z"):
+        return (round(float(raw_dir.x), 3), round(float(raw_dir.y), 3), round(float(raw_dir.z), 3))
+    try:
+        return tuple(round(float(x), 3) for x in raw_dir)
+    except (TypeError, ValueError):
+        try:
+            hash(raw_dir)
+            return raw_dir
+        except TypeError:
+            return repr(raw_dir)
 
 
 def _fids(c) -> set:
@@ -104,7 +134,7 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -
         for v in a.values():
             if not isinstance(v, Fcf) or not v.datums:
                 continue
-            for x in dict.fromkeys(re.findall(r"[A-Z]", v.datums)):
+            for x in _datum_letters(v.datums):
                 d = letters.get(x)
                 who = ", ".join(c.id for c in v.chars) or a.id
                 if d is None:
@@ -186,7 +216,7 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -
         if m is None or m.quantity != "size" or not m.what:
             continue
         raw_dir = getattr(m, "direction", None)
-        dir_key = (tuple(round(float(x), 3) for x in raw_dir) if isinstance(raw_dir, (tuple, list)) else raw_dir)
+        dir_key = _dir_key(raw_dir)
         key = (frozenset(_fids(c)), m.what, dir_key, getattr(m, "from_ref", None),
                getattr(m, "from_face", None), round(c.nominal, 3))
         if key in seen:
