@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Security problems: please use private reporting (Security tab), not an issue.
-        A part whose draft is wrong (times, operations, tolerances, drawing) has its own form: "Part drafts badly".
+        Security problems: please use [private vulnerability reporting](https://github.com/jeranaias/opentraveler/security/advisories/new) (Security tab), not a public issue.
+        A part whose draft is wrong (times, operations, tolerances, drawing) has its own form: [Part drafts badly](https://github.com/jeranaias/opentraveler/issues/new?template=part_drafts_badly.yml).
   - type: textarea
     id: what
     attributes:
@@ -18,10 +18,11 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
+      description: Reference a committed fixture/generator or attach only a sanitized synthetic model. Never upload customer or proprietary CAD files (untrusted STEP files are parsed by OCCT).
       placeholder: |
         1. docker compose up --build
-        2. upload examples/hero/out/pump_hub.step
-        3. ...
+        2. uv run python examples/hero/make_all.py --only pump_hub
+        3. upload the generated sanitized STEP (never customer CAD)
     validations:
       required: true
   - type: input
@@ -29,6 +30,11 @@ body:
     attributes:
       label: Commit or version
       description: Output of `git rev-parse --short HEAD`, or the image tag.
+  - type: input
+    id: release_hash
+    attributes:
+      label: Release SHA-256 or failing gate ID (optional)
+      description: Optional TDP/release SHA-256 digest or failing gate ID (e.g. ASM-01..13, HAR, NST).
   - type: dropdown
     id: how
     attributes:
@@ -38,9 +44,20 @@ body:
     id: backend
     attributes:
       label: Carbon backend
-      options: [mock (default), http, db, not relevant]
+      options: [mock (default), http, db, queue / webhook, not relevant]
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste secrets or PII.** Never paste Carbon API keys (`crbn_...`), tokens, internal hostnames, or customer paths below. If a secret is pasted publicly, rotate it immediately.
   - type: textarea
     id: env
     attributes:
       label: Environment
-      description: OS, Docker or Python version. Remove host names, keys and paths before posting.
+      description: OS, Docker, or Python version only. Redact all hostnames, keys, tokens, and local user paths before posting.
+  - type: checkboxes
+    id: redaction_ack
+    attributes:
+      label: Public issue safety check
+      options:
+        - label: I removed all API keys, tokens, hostnames, local paths, and customer/proprietary CAD from this report.
+          required: true

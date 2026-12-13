@@ -27,20 +27,39 @@ const sizes = '(max-width: 760px) 92vw, 46vw';
   :global(:root[data-theme='dark']) .partview img.l:has(+ img.d) { visibility: hidden; }
 </style>
 <script>
-  import { mountViewer } from '../scripts/viewer';
+  import { mountViewer, type Viewer } from '../scripts/viewer';
+  const viewers = new Set<Viewer>();
+  let disposed = false;
+
   const io = new IntersectionObserver((entries) => {
     for (const e of entries) {
-      if (!e.isIntersecting) continue;
+      if (!e.isIntersecting || disposed) continue;
       io.unobserve(e.target);
       const el = e.target as HTMLElement;
-      mountViewer(el, el.dataset.glb!).then((v) => {
-        if (v) {
-          (el as any).viewer = v;
-          v.setSpin(el.dataset.spin === '1');
-          el.dispatchEvent(new CustomEvent('viewerready'));
-        }
-      }).catch(() => {});
+      const url = el.dataset.glb;
+      if (!url || (el as any)._mounting || (el as any).viewer) continue;
+      (el as any)._mounting = true;
+      mountViewer(el, url).then((v) => {
+        if (!v) return;
+        if (disposed) { v.dispose(); return; }
+        viewers.add(v);
+        (el as any).viewer = v;
+        v.setSpin(el.dataset.spin === '1');
+        el.dispatchEvent(new CustomEvent('viewerready'));
+      }).catch(() => {}).finally(() => {
+        (el as any)._mounting = false;
+      });
     }
   }, { rootMargin: '200px' });
   document.querySelectorAll<HTMLElement>('.partview[data-glb]').forEach((el) => io.observe(el));
+
+  function cleanup() {
+    if (disposed) return;
+    disposed = true;
+    io.disconnect();
+    for (const v of viewers) v.dispose();
+    viewers.clear();
+  }
+  addEventListener('pagehide', cleanup, { once: true });
+  document.addEventListener('astro:before-swap', cleanup, { once: true });
 </script>

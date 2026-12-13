@@ -3,8 +3,10 @@ description: Something OpenTraveler should do. Check the milestones first; it ma
 labels: [enhancement]
 body:
   - type: markdown
+    # Update owner/repo URLs below if using this template in a fork.
     attributes:
       value: |
+        Security problems: please use [private vulnerability reporting](https://github.com/jeranaias/opentraveler/security/advisories/new) per SECURITY.md, never a public issue.
         Planned work and dates: https://github.com/jeranaias/opentraveler/milestones
   - type: textarea
     id: problem
@@ -17,8 +19,13 @@ body:
     id: proposal
     attributes:
       label: What would help
+      description: Describe the proposed behavior, API/CLI surface, or UI change.
+    validations:
+      required: true
   - type: textarea
     id: done
     attributes:
       label: How we would know it works
-      description: Acceptance criteria, if you have them.
+      description: Measurable acceptance criteria (e.g. drawing lint rules, ASM-01..13 gates, or testbench checks).
+    validations:
+      required: true

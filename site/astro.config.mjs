@@ -1,47 +1,36 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { BASE, COMPANION_LINKS, DOCS_SIDEBAR, REPO_URL, SITE } from './scripts/doc-pages.mjs';
+
+const envHosts = (process.env.ASTRO_ALLOWED_HOSTS ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+const allowedHosts = ['localhost', '127.0.0.1', '[::1]', ...envHosts];
 
 // GitHub Pages project site: https://jeranaias.github.io/opentraveler/
 export default defineConfig({
-  site: 'https://jeranaias.github.io',
-  base: '/opentraveler',
+  site: SITE,
+  base: BASE,
   trailingSlash: 'always',
-  // inline the (small) stylesheets so first paint does not wait on CSS requests
-  build: { inlineStylesheets: 'always' },
-  // Allow the LAN preview (astro preview --host) to answer for the build server's hostname.
-  server: { allowedHosts: true },
-  vite: { preview: { allowedHosts: true } },
+  build: { inlineStylesheets: 'auto' },
+  // Explicit Host allowlist for preview/dev; pass ASTRO_ALLOWED_HOSTS=host1,host2 if serving on LAN.
+  server: { allowedHosts },
+  vite: { preview: { allowedHosts } },
   integrations: [
     starlight({
       title: 'OpenTraveler',
       description: 'CAD and BOM in; routings, 2D drawings, collision-checked 3D assemblies and floor travelers out; engineer review; release to Carbon ERP or TDP ZIP.',
       logo: { src: './src/assets/mark.svg', replacesTitle: false },
-      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/jeranaias/opentraveler' }],
+      social: [{ icon: 'github', label: 'GitHub', href: REPO_URL }],
       customCss: ['./src/styles/fonts.css', './src/styles/tokens.css', './src/styles/starlight.css'],
+      // Custom src/pages/404.astro handles 404; sidebar slugs are verified against doc-pages.mjs.
       disable404Route: true,
       sidebar: [
         {
           label: 'Docs',
-          items: [
-            // generated from docs/*.md by scripts/sync-docs.mjs
-            { label: 'Quickstart', slug: 'docs/quickstart' },
-            { label: 'Measured status', slug: 'docs/status' },
-            { label: 'Assembly rigor', slug: 'docs/assembly-rigor' },
-            { label: 'Assembly feasibility (ASM-13)', slug: 'docs/assembly-feasibility' },
-            { label: 'Native drawing types', slug: 'docs/native-drawing-types' },
-            { label: 'Pilot playbook', slug: 'docs/pilot-playbook' },
-            { label: 'Shop setup', slug: 'docs/shop-setup' },
-            { label: 'Exports', slug: 'docs/exports' },
-            { label: 'Carbon setup', slug: 'docs/carbon' },
-            { label: 'On-prem and ITAR', slug: 'docs/on-prem-itar' },
-            { label: 'MCP setup', slug: 'docs/mcp' },
-            { label: 'Testbench', slug: 'docs/testbench' },
-            { label: 'Architecture', slug: 'docs/architecture' },
-            { label: 'Roadmap', slug: 'docs/roadmap' },
-            { label: 'Onshape plan', slug: 'docs/onshape-plan' },
-            { label: 'Licensing', slug: 'docs/licensing' },
-          ],
+          items: DOCS_SIDEBAR.map(([label, slug]) => ({ label, slug: `docs/${slug}` })),
         },
         {
           label: 'Site',
@@ -55,11 +44,7 @@ export default defineConfig({
         },
         {
           label: 'Companion',
-          items: [
-            { label: 'Datum Site', link: 'https://jeranaias.github.io/datum/' },
-            { label: 'Datum Demo', link: 'https://jeranaias.github.io/datum/demo/' },
-            { label: 'Datum Docs', link: 'https://jeranaias.github.io/datum/docs/quickstart/' },
-          ],
+          items: COMPANION_LINKS.map((item) => ({ ...item })),
         },
       ],
     }),

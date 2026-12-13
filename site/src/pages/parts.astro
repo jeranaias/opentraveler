@@ -54,7 +54,7 @@ import { frame, tolText } from '../lib/gdt';
                       <td>{t.feature}{t.note && <span class="note"> {t.note}</span>}</td>
                       {f ? (
                         <td colspan="3" class="fcf-cell"><span class="fcf mono" title={`Geometric tolerance: ${t.note ?? f.text}`}><b>{f.symbol}</b><span>{f.zone}</span>{f.datums.map((d) => <span>{d}</span>)}</span></td>
-                      ) : !t.plus && !t.minus ? (
+                      ) : ((t.plus ?? 0) === 0 && (t.minus ?? 0) === 0) ? (
                         <>
                           <td class="num">{t.nominal}{t.unit === 'deg' ? '°' : ''}</td>
                           <td colspan="2" class="num">{tolText(t)}</td>
@@ -62,8 +62,8 @@ import { frame, tolText } from '../lib/gdt';
                       ) : (
                         <>
                           <td class="num">{t.nominal}{t.unit === 'deg' ? '°' : ''}</td>
-                          <td class="num">{t.plus}</td>
-                          <td class="num">{t.minus}</td>
+                          <td class="num">{t.plus ?? 0}</td>
+                          <td class="num">{t.minus ?? 0}</td>
                         </>
                       )}
                     </tr>

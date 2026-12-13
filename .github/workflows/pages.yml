@@ -10,8 +10,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -21,18 +19,29 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
       # Published testbench results live on the pages-results branch (see scripts/publish_results.sh).
       # They are shown only while docs/status/testbench.json exists on main (site/scripts/sync-data.mjs).
       - name: Fetch published results
+        env:
+          MAIN_COMMIT: ${{ github.sha }}
         run: |
+          rm -rf site/public/results
           if git ls-remote --exit-code --heads origin pages-results >/dev/null; then
             git fetch --depth 1 origin pages-results
-            git checkout FETCH_HEAD -- site/public/results || true
+            results_commit=$(git rev-parse --short FETCH_HEAD)
+            if git cat-file -e FETCH_HEAD:site/public/results 2>/dev/null; then
+              git checkout FETCH_HEAD -- site/public/results
+            else
+              mkdir -p site/public/results
+            fi
+            printf '{"main_commit":"%s","results_commit":"%s"}\n' "$MAIN_COMMIT" "$results_commit" > site/public/results/.provenance.json
           else
             echo "no pages-results branch yet; using placeholders"
           fi
@@ -40,7 +49,7 @@ jobs:
       # Site assets and live mock-demo fixtures from the real pipeline code:
       # hero STEP/GLB/outline/routing assets plus synthetic multi-project assemblies
       # (EX-CART-100, SYN-BOX-100, SYN-ENC-200) and UAV primitive parts (UAV-101..103).
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.12"
           enable-cache: true
@@ -54,8 +63,14 @@ jobs:
           uv run --no-sync python examples/hero/site_assets.py
           uv run --no-sync python web/scripts/asm_sample.py
           uv run --no-sync python web/scripts/demo_uav_parts.py
+          for req in \
+            examples/hero/out/site.json \
+            web/src/mock/asm/samples.json \
+            web/src/mock/hero/uav_motor_firewall/draft.json; do
+            [ -s "$req" ] || { echo "::error::missing expected generated fixture $req" >&2; exit 1; }
+          done
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -65,17 +80,28 @@ jobs:
 
       - name: Install web demo dependencies
         working-directory: web
-        run: npm ci --no-audit --no-fund
+        run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Install site dependencies
         working-directory: site
-        run: npm ci --no-audit --no-fund
+        run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Build site (includes the mock-mode demo when web/ exists)
         working-directory: site
         run: npm run build
 
-      - uses: actions/upload-pages-artifact@v5
+      - name: Verify built site output
+        run: |
+          for page in \
+            site/dist/index.html \
+            site/dist/parts/index.html \
+            site/dist/drawings/index.html \
+            site/dist/results/index.html \
+            site/dist/demo/index.html; do
+            [ -s "$page" ] || { echo "::error::built site missing or empty page: $page" >&2; exit 1; }
+          done
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site/dist
 
@@ -83,6 +109,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -90,21 +120,32 @@ jobs:
       - name: Check GitHub Pages configuration
         id: pages-check
         continue-on-error: true
-        uses: actions/configure-pages@v6
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      - name: Fail with setup instructions if Pages is not enabled
+      - name: Diagnose configure-pages failure
         if: steps.pages-check.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          {
-            echo "## GitHub Pages is not enabled for \`${GITHUB_REPOSITORY}\`"
-            echo ""
-            echo "The site artifact built cleanly, but deployment cannot proceed until GitHub Pages is configured to deploy from GitHub Actions."
-            echo ""
-            echo "**Fix:** Open https://github.com/${GITHUB_REPOSITORY}/settings/pages , set **Build and deployment -> Source** to **GitHub Actions**, save, and re-run this workflow."
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "::error title=GitHub Pages not enabled::Site built cleanly, but GitHub Pages is not enabled (or not set to 'GitHub Actions' source). Enable it at https://github.com/${GITHUB_REPOSITORY}/settings/pages and re-run."
+          set +e
+          pages_info=$(gh api "repos/$REPO/pages" 2>&1)
+          api_rc=$?
+          set -e
+          if [ "$api_rc" -ne 0 ] && printf '%s' "$pages_info" | grep -qiE '404|Not Found'; then
+            {
+              echo "## GitHub Pages is not enabled for \`${REPO}\`"
+              echo ""
+              echo "The site artifact built cleanly, but deployment cannot proceed until GitHub Pages is configured to deploy from GitHub Actions."
+              echo ""
+              echo "**Fix:** Open https://github.com/${REPO}/settings/pages , set **Build and deployment -> Source** to **GitHub Actions**, save, and re-run this workflow."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=GitHub Pages not enabled::Site built cleanly, but GitHub Pages is not enabled (or not set to 'GitHub Actions' source). Enable it at https://github.com/${REPO}/settings/pages and re-run."
+          else
+            echo "::error title=configure-pages failed::actions/configure-pages failed unexpectedly (gh api rc=$api_rc): $pages_info"
+          fi
           exit 1
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
