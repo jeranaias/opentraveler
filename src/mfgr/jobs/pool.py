@@ -58,22 +58,67 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+#: the built-in values; the only thing an unusable environment setting falls back to
+DEFAULTS: dict[str, Any] = {
+    "workers": 2,
+    "interactive_workers": 1,
+    "timeout_s": 900.0,
+    "mem_mb": 6144,
+    "max_jobs": 40,
+    "priority": "below_normal",
+    "idle_stop_s": 300.0,
+}
+
+#: field -> (env var, in-range predicate, why it matters). A value outside the range would
+#: turn the supervisor into a spawn/kill loop (max_jobs=0 retires a brand new worker, whose
+#: ``done`` is 0) or expire every task the moment it starts (timeout_s=0), so it is replaced
+#: by the built-in default with a warning instead of being handed to the pool.
+_VALIDATORS: dict[str, tuple[str, Callable[[Any], bool], str]] = {
+    "workers": ("MFGR_WORKERS", lambda v: v >= 0, "worker count must be 0 or more"),
+    "interactive_workers": ("MFGR_INTERACTIVE_WORKERS", lambda v: v >= 0,
+                            "interactive worker count must be 0 or more"),
+    "timeout_s": ("MFGR_JOB_TIMEOUT_S", lambda v: v > 0, "per-task timeout must be more than 0 s"),
+    "mem_mb": ("MFGR_WORKER_MEM_MB", lambda v: v >= 0, "worker memory cap must be 0 MB (no cap) or more"),
+    "max_jobs": ("MFGR_WORKER_MAX_JOBS", lambda v: v >= 1, "tasks per worker must be 1 or more"),
+    "idle_stop_s": ("MFGR_WORKER_IDLE_S", lambda v: v > 0, "idle stop must be more than 0 s"),
+}
+
+
 @dataclass
 class PoolConfig:
     #: bulk workers (MFGR_WORKERS); 0 = no pool, work runs inline in the caller
-    workers: int = field(default_factory=lambda: _env_int("MFGR_WORKERS", 2))
+    workers: int = field(default_factory=lambda: _env_int("MFGR_WORKERS", DEFAULTS["workers"]))
     #: extra workers only interactive tasks may start (MFGR_INTERACTIVE_WORKERS)
-    interactive_workers: int = field(default_factory=lambda: _env_int("MFGR_INTERACTIVE_WORKERS", 1))
+    interactive_workers: int = field(
+        default_factory=lambda: _env_int("MFGR_INTERACTIVE_WORKERS", DEFAULTS["interactive_workers"]))
     #: default per-task wall-clock limit (MFGR_JOB_TIMEOUT_S)
-    timeout_s: float = field(default_factory=lambda: _env_float("MFGR_JOB_TIMEOUT_S", 900.0))
+    timeout_s: float = field(
+        default_factory=lambda: _env_float("MFGR_JOB_TIMEOUT_S", DEFAULTS["timeout_s"]))
     #: per-worker memory cap, the worker and its children together (MFGR_WORKER_MEM_MB; 0 = none)
-    mem_mb: int = field(default_factory=lambda: _env_int("MFGR_WORKER_MEM_MB", 6144))
+    mem_mb: int = field(default_factory=lambda: _env_int("MFGR_WORKER_MEM_MB", DEFAULTS["mem_mb"]))
     #: tasks per worker before it is replaced (MFGR_WORKER_MAX_JOBS)
-    max_jobs: int = field(default_factory=lambda: _env_int("MFGR_WORKER_MAX_JOBS", 40))
+    max_jobs: int = field(default_factory=lambda: _env_int("MFGR_WORKER_MAX_JOBS", DEFAULTS["max_jobs"]))
     #: idle | below_normal | normal (MFGR_WORKER_PRIORITY)
-    priority: str = field(default_factory=lambda: os.environ.get("MFGR_WORKER_PRIORITY", "below_normal"))
+    priority: str = field(
+        default_factory=lambda: os.environ.get("MFGR_WORKER_PRIORITY", DEFAULTS["priority"]))
     #: a worker that sits idle this long is stopped (it starts again on demand)
-    idle_stop_s: float = field(default_factory=lambda: _env_float("MFGR_WORKER_IDLE_S", 300.0))
+    idle_stop_s: float = field(
+        default_factory=lambda: _env_float("MFGR_WORKER_IDLE_S", DEFAULTS["idle_stop_s"]))
+
+    def __post_init__(self) -> None:
+        """Range-check every knob: an unusable value warns and falls back to the default."""
+        for name, (var, in_range, why) in _VALIDATORS.items():
+            value = getattr(self, name)
+            try:
+                ok = bool(in_range(value))
+            except TypeError:
+                ok = False
+            if ok:
+                continue
+            default = DEFAULTS[name]
+            log.warning("%s=%r is not usable (%s); using the built-in default %r instead", var, value, why,
+                        default)
+            setattr(self, name, default)
 
 
 @dataclass
