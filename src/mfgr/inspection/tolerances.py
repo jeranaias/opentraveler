@@ -9,6 +9,7 @@ that use it are never marked ready until an engineer confirms them.
 
 from __future__ import annotations
 
+import math
 import re
 
 # (upper bound of nominal size in mm, +/- deviation in mm)
@@ -42,6 +43,8 @@ SHEET_BEND_DEG = 1.0  # formed angles on a press brake
 
 
 def _lookup(steps: tuple[tuple[float, float], ...], x: float) -> float:
+    if not math.isfinite(x):
+        raise ValueError("non-finite nominal")
     x = abs(x)
     for upper, dev in steps:
         if x <= upper:
@@ -85,11 +88,13 @@ def design_value(v: float) -> float:
 
 def restate(description: str, old: float | None, new: float) -> str:
     """The description's number re-written at the final nominal (the plan drafts the text
-    from the raw model value, then snaps the nominal)."""
+    from the raw model value, then snaps the nominal).
+
+    Binds only via an explicit ``{nominal}`` placeholder; never guesses by
+    numeric proximity in free text.
+    """
     if old is None or abs(old - new) < 1e-12:
         return description
-    # the number the text was drafted with: the raw value as printed (2 or 3 decimals)
-    for m in re.finditer(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.])", description):
-        if abs(float(m.group(0)) - old) <= 0.0051:
-            return description[:m.start()] + "{:.2f}".format(new) + description[m.end():]
-    return description
+    if "{nominal}" not in description:
+        return description
+    return description.replace("{nominal}", "{:.2f}".format(new))
