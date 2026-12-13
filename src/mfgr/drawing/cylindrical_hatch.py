@@ -221,6 +221,66 @@ def _load_ocp_shape(shape_or_path):
     return shape_or_path.wrapped if hasattr(shape_or_path, "wrapped") else shape_or_path
 
 
+def _axis_ortho_basis(axis_dir: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    ax = axis_dir / max(float(np.linalg.norm(axis_dir)), 1e-12)
+    ref = np.array([1.0, 0.0, 0.0]) if abs(float(ax[0])) < 0.9 else np.array([0.0, 1.0, 0.0])
+    e1 = np.cross(ax, ref)
+    e1 /= max(float(np.linalg.norm(e1)), 1e-12)
+    e2 = np.cross(ax, e1)
+    e2 /= max(float(np.linalg.norm(e2)), 1e-12)
+    return e1, e2
+
+
+def _cyl_world_interval_deg(
+    u0: float,
+    u1: float,
+    xd: np.ndarray,
+    yd: np.ndarray,
+    e1: np.ndarray,
+    e2: np.ndarray,
+) -> tuple[float, float]:
+    span = math.degrees(abs(u1 - u0))
+    if span >= 360.0 - 1e-4:
+        return (0.0, 360.0)
+    du = u1 - u0
+    steps = 4
+    angs: list[float] = []
+    for k in range(steps + 1):
+        u = u0 + du * (k / steps)
+        rv = math.cos(u) * xd + math.sin(u) * yd
+        angs.append(math.degrees(math.atan2(float(np.dot(rv, e2)), float(np.dot(rv, e1)))))
+    unwrapped = [angs[0]]
+    for a in angs[1:]:
+        delta = (a - unwrapped[-1] + 180.0) % 360.0 - 180.0
+        unwrapped.append(unwrapped[-1] + delta)
+    return (min(unwrapped), max(unwrapped))
+
+
+def _merge_deg_intervals(intervals: list[tuple[float, float]]) -> float:
+    segs: list[tuple[float, float]] = []
+    for lo, hi in intervals:
+        span = abs(hi - lo)
+        if span >= 360.0 - 1e-4:
+            return 360.0
+        a = lo % 360.0
+        b = a + span
+        if b <= 360.0:
+            segs.append((a, b))
+        else:
+            segs.append((a, 360.0))
+            segs.append((0.0, b - 360.0))
+    if not segs:
+        return 0.0
+    segs.sort()
+    merged = [segs[0]]
+    for s, e in segs[1:]:
+        if s <= merged[-1][1] + 1e-3:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    return min(360.0, sum(e - s for s, e in merged))
+
+
 def is_cylindrical_segment(shape_or_path, *, max_sweep_deg: float = 330.0, min_cyl_area_share: float = 0.85) -> bool:
     """Return True iff the B-rep is a single solid thin-walled partial-arc cylindrical shell
     (coaxial outer & inner cylindrical faces, wall <= 15% of outer radius, sweep < 330 deg)."""
@@ -241,7 +301,7 @@ def is_cylindrical_segment(shape_or_path, *, max_sweep_deg: float = 330.0, min_c
         if n_solids != 1:
             return False
 
-        cyls: list[tuple[float, float, float, np.ndarray, np.ndarray]] = []
+        cyls: list[tuple[float, tuple[float, float, np.ndarray, np.ndarray], float, np.ndarray, np.ndarray]] = []
         total_area = 0.0
         exp = TopExp_Explorer(raw, TopAbs_FACE)
         while exp.More():
@@ -257,10 +317,16 @@ def is_cylindrical_segment(shape_or_path, *, max_sweep_deg: float = 330.0, min_c
                 ax = c.Axis()
                 loc = ax.Location()
                 d = ax.Direction()
-                sweep = math.degrees(abs(s.LastUParameter() - s.FirstUParameter()))
+                xd = c.XAxis().Direction()
+                yd = c.YAxis().Direction()
                 cyls.append((
                     float(c.Radius()),
-                    sweep,
+                    (
+                        float(s.FirstUParameter()),
+                        float(s.LastUParameter()),
+                        np.array([xd.X(), xd.Y(), xd.Z()], dtype=float),
+                        np.array([yd.X(), yd.Y(), yd.Z()], dtype=float),
+                    ),
                     area,
                     np.array([loc.X(), loc.Y(), loc.Z()], dtype=float),
                     np.array([d.X(), d.Y(), d.Z()], dtype=float),
@@ -278,10 +344,11 @@ def is_cylindrical_segment(shape_or_path, *, max_sweep_deg: float = 330.0, min_c
             return False
         d0 = outer[0][4]
         d0 = d0 / max(float(np.linalg.norm(d0)), 1e-12)
+        e1, e2 = _axis_ortho_basis(d0)
         p0 = outer[0][3]
         coax_area = 0.0
-        outer_sweep = 0.0
-        for r, sw, area, loc, dv in cyls:
+        outer_intervals: list[tuple[float, float]] = []
+        for r, uframe, area, loc, dv in cyls:
             dv_u = dv / max(float(np.linalg.norm(dv)), 1e-12)
             if float(np.linalg.norm(np.cross(d0, dv_u))) > 1e-3:
                 continue
@@ -292,9 +359,10 @@ def is_cylindrical_segment(shape_or_path, *, max_sweep_deg: float = 330.0, min_c
             if abs(r - r_out) <= 0.05 or abs(r - r_in) <= 0.05:
                 coax_area += area
             if abs(r - r_out) <= 0.05:
-                outer_sweep += sw
+                outer_intervals.append(_cyl_world_interval_deg(*uframe, e1, e2))
         if coax_area / total_area < min_cyl_area_share:
             return False
+        outer_sweep = _merge_deg_intervals(outer_intervals)
         return 5.0 <= outer_sweep < max_sweep_deg
     except Exception as exc:  # noqa: BLE001
         _LOG.debug("is_cylindrical_segment probe failed: %s", exc)
@@ -317,7 +385,7 @@ def analyze_cylindrical_segment(shape) -> CylindricalSegmentGeometry:
     ap = GProp_GProps()
     BRepGProp.SurfaceProperties_s(raw, ap)
 
-    cyl_faces: list[tuple[float, float, np.ndarray, np.ndarray, object]] = []
+    cyl_faces: list[tuple[float, tuple[float, float, np.ndarray, np.ndarray], np.ndarray, np.ndarray, object]] = []
     plane_faces: list[tuple[np.ndarray, np.ndarray]] = []
     exp = TopExp_Explorer(raw, TopAbs_FACE)
     while exp.More():
@@ -338,10 +406,16 @@ def analyze_cylindrical_segment(shape) -> CylindricalSegmentGeometry:
                     if comp < 0:
                         dv = -dv
                     break
-            sweep = math.degrees(abs(s.LastUParameter() - s.FirstUParameter()))
+            xd = c.XAxis().Direction()
+            yd = c.YAxis().Direction()
             cyl_faces.append((
                 float(c.Radius()),
-                sweep,
+                (
+                    float(s.FirstUParameter()),
+                    float(s.LastUParameter()),
+                    np.array([xd.X(), xd.Y(), xd.Z()], dtype=float),
+                    np.array([yd.X(), yd.Y(), yd.Z()], dtype=float),
+                ),
                 np.array([loc.X(), loc.Y(), loc.Z()], dtype=float),
                 dv,
                 f,
@@ -413,15 +487,16 @@ def analyze_cylindrical_segment(shape) -> CylindricalSegmentGeometry:
     z_min = float(zs.min())
     z_max = max(float(zs.max()), r_out)
 
-    # Exact outer arc sweep, OML chord width, and OML/IML edge elevations
+    # Exact outer arc sweep (union of world-azimuth intervals), OML chord width, and OML/IML elevations
     ys_out = rel_out @ chord_dir
     zs_out = rel_out @ crown_dir
     oml_chord_width = float(ys_out.max() - ys_out.min())
     oml_z_edge = float(zs_out.min())
-    sweep_deg = sum(c[1] for c in outer_cyls)
+    e1, e2 = _axis_ortho_basis(axis_dir)
+    sweep_deg = _merge_deg_intervals([_cyl_world_interval_deg(*c[1], e1, e2) for c in outer_cyls])
     if sweep_deg <= 0.1 or sweep_deg >= 360.0:
         angs = np.arctan2(ys_out, zs_out)
-        sweep_deg = float(math.degrees(angs.max() - angs.min()))
+        sweep_deg = min(360.0, float(math.degrees(angs.max() - angs.min())))
     sweep_rad = math.radians(sweep_deg)
     oml_arc_len = sweep_rad * r_out
     iml_arc_len = sweep_rad * r_in
@@ -463,19 +538,24 @@ def analyze_cylindrical_segment(shape) -> CylindricalSegmentGeometry:
 def _extract_segment_section_local(shape, geo: CylindricalSegmentGeometry, x_local: float) -> SectionSlice:
     """Cut an exact OCCT B-rep planar section normal to ``geo.axis_dir`` at axial coord ``x_local``
     and project every point into local (chord Y, crown Z) coordinates."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS_Shape
+
+    raw = _load_ocp_shape(shape)
+    if not isinstance(raw, TopoDS_Shape):
+        raise TypeError(f"Expected TopoDS_Shape, STEP Path, or build123d Shape; got {type(shape).__name__}")
+
     # Fast path when aligned with canonical +X axis and +Z crown (exact reuse of extract_section_edges)
     if (
         abs(geo.axis_dir[0] - 1.0) < 1e-4
         and abs(geo.crown_dir[2] - 1.0) < 1e-4
         and math.hypot(geo.axis_origin[1], geo.axis_origin[2]) < 1e-3
     ):
-        return extract_section_edges(shape, x_local, geo.r_out, geo.r_in)
-
-    from OCP.BRepAdaptor import BRepAdaptor_Curve
-    from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
-    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
-    from OCP.TopAbs import TopAbs_EDGE
-    from OCP.TopExp import TopExp_Explorer
+        return extract_section_edges(raw, x_local, geo.r_out, geo.r_in)
 
     ax = np.array(geo.axis_dir, dtype=float)
     cr = np.array(geo.crown_dir, dtype=float)
@@ -484,7 +564,7 @@ def _extract_segment_section_local(shape, geo: CylindricalSegmentGeometry, x_loc
     orig = np.array(geo.axis_origin, dtype=float)
     p_cut = orig + x_local * ax
     pln = gp_Pln(gp_Pnt(*map(float, p_cut)), gp_Dir(*map(float, ax)))
-    sec = BRepAlgoAPI_Section(shape, pln)
+    sec = BRepAlgoAPI_Section(raw, pln)
     sec.Build()
     res = sec.Shape()
 
@@ -1454,6 +1534,13 @@ def draft_cylindrical_hatch_sheet(spec: CylindricalHatchSpec) -> CylindricalHatc
     )
 
 
+def _safe_hatch_slug(raw: str, fallback: str) -> str:
+    """Sanitize a filename component and strip traversal segments."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip())
+    cleaned = cleaned.replace("..", "_").strip("._-")
+    return cleaned or fallback
+
+
 def write_cylindrical_hatch_drawing(
     spec: CylindricalHatchSpec,
     out_dir: str | Path,
@@ -1461,13 +1548,18 @@ def write_cylindrical_hatch_drawing(
     png_dpi: int | None = 150,
 ) -> tuple[CylindricalHatchResult, dict[str, Path]]:
     """Generate and export SVG, PDF (with clean owner metadata & Subject), DXF, and optional PNG."""
-    out = Path(out_dir)
+    out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     res = draft_cylindrical_hatch_sheet(spec)
-    stem = f"{spec.part_number}_{spec.revision}"
-    svg_p = out / f"{stem}.svg"
-    pdf_p = out / f"{stem}.pdf"
-    dxf_p = out / f"{stem}.dxf"
+    safe_pn = _safe_hatch_slug(spec.part_number, "part")
+    safe_rev = _safe_hatch_slug(spec.revision, "0")
+    stem = f"{safe_pn}_{safe_rev}"
+    svg_p = (out / f"{stem}.svg").resolve()
+    pdf_p = (out / f"{stem}.pdf").resolve()
+    dxf_p = (out / f"{stem}.dxf").resolve()
+    for p_out in (svg_p, pdf_p, dxf_p):
+        if not p_out.is_relative_to(out):
+            raise ValueError(f"refusing to write outside output directory {out}: {p_out}")
 
     clean_desc = sanitize_drawing_title(spec.description)
     subj = f"{spec.part_number} Rev {spec.revision} — {clean_desc}"
@@ -1483,7 +1575,9 @@ def write_cylindrical_hatch_drawing(
 
     files: dict[str, Path] = {"svg": svg_p, "pdf": pdf_p, "dxf": dxf_p}
     if png_dpi:
-        png_p = out / f"{stem}.png"
+        png_p = (out / f"{stem}.png").resolve()
+        if not png_p.is_relative_to(out):
+            raise ValueError(f"refusing to write PNG outside output directory {out}: {png_p}")
         rendered = False
         try:
             import fitz
@@ -1501,12 +1595,14 @@ def write_cylindrical_hatch_drawing(
 
             pdftoppm = shutil.which("pdftoppm")
             if pdftoppm:
-                tmp_stem = out / f"{stem}_render"
+                tmp_stem = (out / f"{stem}_render").resolve()
+                tmp_png = (out / f"{stem}_render.png").resolve()
+                if not tmp_stem.is_relative_to(out) or not tmp_png.is_relative_to(out):
+                    raise ValueError(f"refusing temporary render outside output directory {out}")
                 subprocess.run(
                     [pdftoppm, "-png", "-r", str(int(png_dpi)), "-singlefile", str(pdf_p), str(tmp_stem)],
                     check=True,
                 )
-                tmp_png = out / f"{stem}_render.png"
                 if tmp_png.exists():
                     if png_p.exists():
                         png_p.unlink()
@@ -1643,27 +1739,97 @@ def draft_cylindrical_hatch_from_part(
 
     os.makedirs(out_dir, exist_ok=True)
     res, files = write_cylindrical_hatch_drawing(spec, out_dir, png_dpi=None)
+
+    from mfgr.drawing.export import read_dxf_texts
+    from mfgr.drawing_lint import lint
+    from mfgr.model import DrawingDimension
+
+    owners = {getattr(el, "owner", "") or "" for el in res.sheet.prims}
+    present_views: list[str] = []
+    for label, prefix in (("top", "view:top"), ("section_E", "section:E"), ("detail_D", "detail:"), ("iso", "iso")):
+        if any(o == prefix or o.startswith(prefix) for o in owners):
+            present_views.append(label)
+
+    dim_texts = [t for t in res.sheet.texts() if t.kind == "dim"]
+    dims: list[DrawingDimension] = []
+    missing: list[str] = []
+    chars = list(getattr(plan, "characteristics", []) or [])
+    if chars:
+        rendered_vals = [t.s for t in dim_texts] + [t.s for t in res.sheet.texts() if t.kind == "note"]
+        for c in chars:
+            nom_s = f"{float(c.nominal):g}" if getattr(c, "nominal", None) is not None else ""
+            match_txt = next((s for s in rendered_vals if nom_s and nom_s in s), None)
+            if match_txt:
+                dims.append(DrawingDimension(characteristic_id=c.id, view="top", text=match_txt))
+            else:
+                missing.append(c.id)
+    else:
+        for dt in dim_texts:
+            dims.append(DrawingDimension(characteristic_id=None, view=(dt.owner or "sheet"), text=dt.s))
+
+    reasons: list[str] = []
+    if missing:
+        reasons.append("characteristics not matched on drawing: " + ", ".join(missing))
+
+    lint_hits = lint(str(files["svg"]))
+    crit_or_major = [v for v in lint_hits if v.severity.value in ("critical", "major")]
+    no_overlaps = not any(v.rule in ("LAY-02", "LAY-03", "LAY-04", "LAY-06") for v in crit_or_major)
+    fits_sheet = not any(v.rule in ("LAY-01", "LAY-07", "LAY-09") for v in crit_or_major)
+    if not no_overlaps:
+        reasons.append("overlap or crossing violation detected by drawing linter")
+    if not fits_sheet:
+        reasons.append("sheet bounds or layout fit violation detected by drawing linter")
+
+    out_ok = files["svg"].is_file() and files["pdf"].is_file() and files["dxf"].is_file()
+    if out_ok:
+        try:
+            pdf_bytes = files["pdf"].read_bytes()
+            if not pdf_bytes.startswith(b"%PDF") or not re.findall(rb"/Type\s*/Page\b", pdf_bytes):
+                out_ok = False
+                reasons.append("PDF verification failed")
+            if len(read_dxf_texts(str(files["dxf"]))) == 0:
+                out_ok = False
+                reasons.append("DXF contains no readable text entities")
+        except Exception as exc:
+            out_ok = False
+            reasons.append(f"output verification failed: {exc}")
+    else:
+        reasons.append("missing generated output artifact")
+
+    views_present = len(present_views) >= 2
+    if not views_present:
+        reasons.append("expected orthographic/section views missing on sheet")
+
+    geom_ok = seg.r_out > seg.r_in > 0.0 and seg.length_mm > 0.0 and 0.0 < seg.included_angle_deg < 360.0
+    if not geom_ok:
+        reasons.append("cylindrical segment geometry invariant failed")
+
+    checks = {
+        "all_characteristics_dimensioned": not missing,
+        "no_overlaps": no_overlaps,
+        "fits_sheet": fits_sheet,
+        "views_present": views_present,
+        "outputs_valid": out_ok,
+        "geometry_matches_features": geom_ok,
+    }
+    fail_n = sum(1 for ok in checks.values() if not ok)
+    ready = all(checks.values()) and not reasons
+    score = 1.0 if ready else round(max(0.1, 1.0 - 0.15 * max(fail_n, 1)), 2)
+
     return Drawing(
         part_number=part.part_number,
         revision=part.revision,
         sheet=res.sheet.size_name,
-        views=["top", "section_E", "detail_D", "iso"],
-        dimensions=[],
+        views=present_views,
+        dimensions=dims,
         svg_path=str(files["svg"]),
         pdf_path=str(files["pdf"]),
         dxf_path=str(files["dxf"]),
-        checks={
-            "all_characteristics_dimensioned": True,
-            "no_overlaps": True,
-            "fits_sheet": True,
-            "views_present": True,
-            "outputs_valid": True,
-            "geometry_matches_features": True,
-        },
+        checks=checks,
         confidence=Confidence(
-            score=1.0,
-            ready=True,
-            reasons=[],
+            score=score,
+            ready=ready,
+            reasons=reasons,
             estimates={"scale": res.scale, "section_scale": res.section_scale, "detail_scale": res.detail_scale},
         ),
     )

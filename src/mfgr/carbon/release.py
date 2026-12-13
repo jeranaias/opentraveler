@@ -25,6 +25,7 @@ crash mid-way; this function is the in-process equivalent without the queue.
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from mfgr.carbon.base import CarbonBackend
@@ -35,6 +36,18 @@ from mfgr.carbon.queue import CARBON_TIME_DP, diff_readback
 from mfgr.model import Draft, DraftStatus, ReleaseResult, ShopConfig, approval_problems, open_questions
 
 RELEASABLE = {DraftStatus.approved, DraftStatus.releasing, DraftStatus.released}
+
+_ITEM_LOCKS_GUARD = threading.Lock()
+_ITEM_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _item_lock(item_id: str) -> threading.RLock:
+    with _ITEM_LOCKS_GUARD:
+        lock = _ITEM_LOCKS.get(item_id)
+        if lock is None:
+            lock = threading.RLock()
+            _ITEM_LOCKS[item_id] = lock
+        return lock
 
 
 def at_carbon_precision(draft: Draft) -> Draft:
@@ -104,6 +117,8 @@ def diff(draft: Draft, readback: dict, wc_map: dict[str, str], shop: ShopConfig 
     """Differences between the draft and Carbon's read-back. Empty == identical."""
     from mfgr.carbon.floor import diff_floor
 
+    # Keep the unrounded signed draft for approval_record / approval_problems checks inside
+    # _extras_diff and diff_floor (neither reads operation times); round only for diff_readback.
     extras = _extras_diff(draft, readback, shop, documents, mapping) + diff_floor(draft, readback, shop, mapping)
     draft = at_carbon_precision(draft)
     out = diff_readback(draft, readback, wc_map) + extras
@@ -184,11 +199,9 @@ def release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None
     out: dict[str, Any] = {}
     step = "ensure_shop"
     docs: dict[str, int] | None = None
-    mapping = getattr(backend, "mapping", None)
-    if not isinstance(mapping, CarbonMapping):
-        mapping = None
-    else:  # Carbon ids and outside terms set on the Shop page
-        mapping = backend.mapping = with_shop(mapping, shop)
+    after: dict[str, Any] = {}
+    raw_mapping = getattr(backend, "mapping", None)
+    mapping = with_shop(raw_mapping, shop) if isinstance(raw_mapping, CarbonMapping) else None
     try:
         if hook is not None:
             hook(draft_id=draft.id, shop=shop, inspection_plan_id=None, draft=draft)
@@ -196,50 +209,66 @@ def release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None
         step = "upsert_part"
         item_id = backend.upsert_part(draft.part); calls += 1
         res.carbon_item_id = item_id
-        attach = getattr(backend, "attach_documents", None)
-        if attach is not None:  # item files, not versioned: safe before check_current
-            step = "attach_documents"
-            docs = attach(item_id, draft); calls += 1
+        with _item_lock(item_id):
+            attach = getattr(backend, "attach_documents", None)
+            if attach is not None:  # item files, not versioned: safe before check_current
+                step = "attach_documents"
+                docs = attach(item_id, draft); calls += 1
 
-        step = "check_current"
-        live = backend.read_back(item_id); calls += 1
-        if live.get("make_method_id") and not diff(draft, live, wc_map, shop, docs, mapping):
-            res.carbon_make_method_id = live.get("make_method_id")
-            res.carbon_operation_ids = list(live.get("operation_ids") or [])
-            res.carbon_inspection_plan_id = live.get("inspection_plan_id")
-            res.warnings = _warnings(backend, live)
+            step = "check_current"
+            live = backend.read_back(item_id); calls += 1
+            prev_mm = live.get("make_method_id")
+            if prev_mm and not diff(draft, live, wc_map, shop, docs, mapping):
+                res.carbon_make_method_id = prev_mm
+                res.carbon_operation_ids = list(live.get("operation_ids") or [])
+                res.carbon_inspection_plan_id = live.get("inspection_plan_id")
+                res.warnings = _warnings(backend, live)
+                res.documents = docs
+                res.calls, res.ok = calls, True
+                return res
+
+            step = "draft_make_method"
+            mm_id = backend.draft_make_method(item_id); calls += 1
+            step = "replace_inspection_plan"
+            plan_id = backend.replace_inspection_plan(item_id, list(draft.inspection.characteristics)); calls += 1
+            if hook is not None:
+                hook(draft_id=draft.id, shop=shop, inspection_plan_id=plan_id, draft=draft)
+            step = "replace_operations"
+            ops = sorted(draft.routing.operations, key=lambda o: o.seq)
+            out["op_ids"] = backend.replace_operations(mm_id, ops, wc_map); calls += 1
+            step = "pre_activate_check"
+            live_now = backend.read_back(item_id); calls += 1
+            if live_now.get("make_method_id") and not diff(draft, live_now, wc_map, shop, docs, mapping):
+                res.carbon_make_method_id = live_now.get("make_method_id")
+                res.carbon_operation_ids = list(live_now.get("operation_ids") or [])
+                res.carbon_inspection_plan_id = live_now.get("inspection_plan_id")
+                res.warnings = _warnings(backend, live_now)
+                res.documents = docs
+                res.calls, res.ok = calls, True
+                return res
+            if live_now.get("make_method_id") != prev_mm:
+                raise RuntimeError(
+                    f"active make method changed from {prev_mm!r} to {live_now.get('make_method_id')!r} before activate"
+                )
+            step = "activate"
+            backend.activate(mm_id, plan_id); calls += 1
+            step = "read_back"
+            after = backend.read_back(item_id); calls += 1
+            step = "verify_readback"
+            res.calls = calls
+            res.carbon_make_method_id = after.get("make_method_id")
+            res.carbon_operation_ids = list(after.get("operation_ids") or out.get("op_ids") or [])
+            res.carbon_inspection_plan_id = after.get("inspection_plan_id")
+            res.warnings = _warnings(backend, after)
             res.documents = docs
-            res.calls, res.ok = calls, True
-            return res
-
-        step = "draft_make_method"
-        mm_id = backend.draft_make_method(item_id); calls += 1
-        step = "replace_inspection_plan"
-        plan_id = backend.replace_inspection_plan(item_id, list(draft.inspection.characteristics)); calls += 1
-        if hook is not None:
-            hook(draft_id=draft.id, shop=shop, inspection_plan_id=plan_id, draft=draft)
-        step = "replace_operations"
-        ops = sorted(draft.routing.operations, key=lambda o: o.seq)
-        out["op_ids"] = backend.replace_operations(mm_id, ops, wc_map); calls += 1
-        step = "activate"
-        backend.activate(mm_id, plan_id); calls += 1
-        step = "read_back"
-        after = backend.read_back(item_id); calls += 1
+            res.readback_diff = diff(draft, after, wc_map, shop, docs, mapping)
+            res.ok = not res.readback_diff
+            if not res.ok:
+                res.error = f"read-back differs from the draft ({len(res.readback_diff)} differences)"
     except Exception as e:  # surfaced to the reviewer, never swallowed
         res.calls = calls
         res.error = f"{step}: {type(e).__name__}: {e}"
-        res.warnings = _warnings(backend, {})
+        res.warnings = _warnings(backend, after if isinstance(after, dict) else {})
         res.documents = docs
         return res
-
-    res.calls = calls
-    res.carbon_make_method_id = after.get("make_method_id")
-    res.carbon_operation_ids = list(after.get("operation_ids") or out.get("op_ids") or [])
-    res.carbon_inspection_plan_id = after.get("inspection_plan_id")
-    res.warnings = _warnings(backend, after)
-    res.documents = docs
-    res.readback_diff = diff(draft, after, wc_map, shop, docs, mapping)
-    res.ok = not res.readback_diff
-    if not res.ok:
-        res.error = f"read-back differs from the draft ({len(res.readback_diff)} differences)"
     return res

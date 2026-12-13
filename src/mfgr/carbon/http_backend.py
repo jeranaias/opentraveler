@@ -41,6 +41,7 @@ import logging
 import math
 import os
 import random
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -57,10 +58,49 @@ from mfgr.carbon import floor as floor_mod
 from mfgr.carbon.floor import char_labels, doc_text, feature_description, feature_type, paragraph_doc
 from mfgr.carbon.mapping import (STOCK_FLAG, CarbonMapping, approval_record, document_names, drawing_flags,
                                  load_mapping, mapping_fingerprint, overhead_rate, overhead_warning,
-                                 rates_include_overhead, stock_quantity, stock_spec, stock_tag)
+                                 rates_include_overhead, stock_quantity, stock_spec, stock_tag, with_shop)
 from mfgr.model import Characteristic, Operation, PartInput, SamplingRule, ShopConfig
 
 log = logging.getLogger(__name__)
+
+_URL_QUERY_RE = re.compile(r"((?:https?://|/)[^\s'\"?]+)\?[^\s'\"]+")
+_TOKEN_PARAM_RE = re.compile(
+    r"([?&]?(?:token|sig|signature|X-Amz-Signature|X-Amz-Security-Token|X-Amz-Credential)=)[^&\s'\"]+",
+    re.IGNORECASE,
+)
+
+
+def _scrub_url_secrets(text: str, extra_urls: tuple[str, ...] = ()) -> str:
+    out = str(text)
+    for raw_url in extra_urls:
+        if not raw_url:
+            continue
+        parts = urlsplit(raw_url)
+        if parts.query:
+            clean = urlunsplit((parts.scheme, parts.netloc, parts.path, "<redacted>", ""))
+            out = out.replace(raw_url, clean)
+            out = out.replace(parts.query, "<redacted>")
+    out = _URL_QUERY_RE.sub(r"\1?<redacted>", out)
+    out = _TOKEN_PARAM_RE.sub(r"\1<redacted>", out)
+    return out
+
+
+class _UrlTokenFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = _scrub_url_secrets(record.msg)
+        if record.args:
+            if isinstance(record.args, tuple):
+                record.args = tuple(
+                    _scrub_url_secrets(str(a)) if isinstance(a, (str, httpx.URL)) else a
+                    for a in record.args
+                )
+            elif isinstance(record.args, dict):
+                record.args = {
+                    k: (_scrub_url_secrets(str(v)) if isinstance(v, (str, httpx.URL)) else v)
+                    for k, v in record.args.items()
+                }
+        return True
 
 MFGR_KEY = "mfgr"  # our key inside customFields (the DB backend uses the same)
 TIME_DP = 2  # methodOperation setupTime/laborTime/machineTime are NUMERIC(.., 2) in Carbon
@@ -89,11 +129,11 @@ class CarbonApiError(CarbonError):
         self.op = op
         self.status = status
         self.category = category
-        self.message = message
+        self.message = _scrub_url_secrets(message)
         self.body = body
         where = f"HTTP {status}" if status is not None else "no response"
         cat = f" {category}" if category else ""
-        super().__init__(f"Carbon call {op} failed ({where}{cat}): {message}")
+        super().__init__(f"Carbon call {op} failed ({where}{cat}): {self.message}")
 
 
 class CarbonRetriesExhausted(CarbonApiError):
@@ -689,6 +729,12 @@ class HttpBackend(CarbonBackend):
             event_hooks=event_hooks or {},
         )
         # Uploads go to the presigned URL with no API key: the token in the URL is the grant.
+        for _lname in ("httpx", "httpcore"):
+            _lg = logging.getLogger(_lname)
+            if _lg.level == logging.NOTSET:
+                _lg.setLevel(logging.WARNING)
+            if not any(isinstance(f, _UrlTokenFilter) for f in _lg.filters):
+                _lg.addFilter(_UrlTokenFilter())
         self._upload_http = httpx.Client(timeout=max(timeout_s, 60.0), transport=transport)
         self.uploads = 0  # files sent (for tests and the soak evidence)
         # counters (for ReleaseResult.calls and tests)
@@ -702,11 +748,15 @@ class HttpBackend(CarbonBackend):
         self._wc_kind: dict[str, str] = {}
         self._inspection_plan_id: str | None = None
         self._gauge_types: dict[str, str] | None = None
-        self._tool_cache: dict[str, str | None] = {}
+        self._tool_cache: dict[str, str] = {}
         self._file_paths: dict[str, str] = {}  # item file name -> storage path Carbon gave it
         self._floor_item_id: str | None = None
 
     # ------------------------------------------------------------ plumbing
+
+    def _active_mapping(self, shop: ShopConfig | None = None) -> CarbonMapping:
+        s = shop if shop is not None else self._shop
+        return with_shop(self.mapping, s) if s is not None else self.mapping
 
     def close(self) -> None:
         self._http.close()
@@ -943,13 +993,14 @@ class HttpBackend(CarbonBackend):
                 return hits[0]
             return None
 
+        active_mapping = self._active_mapping(shop)
         prows = process_rows()
         seen: set[str] = set()
         for wc in shop.work_centers:
             if wc.process_id in seen:
                 continue
             seen.add(wc.process_id)
-            prow = resolve("process", wc.process_id, wc.process_name, prows, self.mapping.processes)
+            prow = resolve("process", wc.process_id, wc.process_name, prows, active_mapping.processes)
             pid = prow["id"] if prow else None
             if prow is not None:
                 self._master_diffs("process", wc.process_id, prow, {"name": wc.process_name})
@@ -969,7 +1020,7 @@ class HttpBackend(CarbonBackend):
 
         wrows = wc_rows()
         for wc in shop.work_centers:
-            wrow = resolve("work center", wc.id, wc.name, wrows, self.mapping.work_centers)
+            wrow = resolve("work center", wc.id, wc.name, wrows, active_mapping.work_centers)
             wid = wrow["id"] if wrow else None
             if wrow is not None:
                 self._master_diffs("work center", wc.id, wrow, {
@@ -1111,7 +1162,7 @@ class HttpBackend(CarbonBackend):
         """Supplier process, lead time and costs for an outside operation: the mapping first,
         then the Carbon supplier process. The API takes no empty number, so a value we do not
         know is not sent; Carbon then shows its default (0) and a flag says so."""
-        terms = self.mapping.outside.get(op.work_center_id)
+        terms = self._active_mapping().outside.get(op.work_center_id)
         where = f"op {op.seq} outside processing ({op.work_center_id})"
         out: dict[str, Any] = {}
         if terms is None or not terms.supplier_process_id:
@@ -1249,7 +1300,7 @@ class HttpBackend(CarbonBackend):
         """Approval, flags and mapping fingerprint (``customFields.mfgr.release`` on the first op)."""
         d = self._draft
         return {"approval": approval_record(d) if d is not None else None, "flags": list(flags),
-                "mapping": mapping_fingerprint(self.mapping, d, self._shop) if d is not None else None}
+                "mapping": mapping_fingerprint(self._active_mapping(), d, self._shop) if d is not None else None}
 
     def replace_operations(self, make_method_id: str, ops: list[Operation],
                            wc_map: dict[str, str]) -> list[str]:
@@ -1266,7 +1317,7 @@ class HttpBackend(CarbonBackend):
         tool_ids: dict[str, str | None] = {}
         if self._draft is not None:
             flags += drawing_flags(self._draft)
-            view = floor_mod.floor_view(self._draft, self._shop, self.mapping)
+            view = floor_mod.floor_view(self._draft, self._shop, self._active_mapping())
             tool_ids = {r: self._tool_item_id(r) for o in view.ops.values() for r in o.tools.values() if r}
             flags += view.flags + floor_mod.missing_tool_flag(view, {
                 k: r for o in view.ops.values() for k, r in o.tools.items() if r and not tool_ids.get(r)})
@@ -1337,16 +1388,27 @@ class HttpBackend(CarbonBackend):
             if len(got) < page:
                 break
             offset += page
-        hits = [r for r in rows if r.get("readableIdWithRevision") == readable] or \
-            [r for r in rows if r.get("readableId") == readable]
+        exact = [r for r in rows if r.get("readableIdWithRevision") == readable]
+        hits = exact or [r for r in rows if r.get("readableId") == readable]
         found = None
+        if len(hits) > 1 or (
+            hits and not exact and isinstance(hits[0].get("revisions"), list) and len(hits[0]["revisions"]) > 1
+        ):
+            msg = f"{floor_mod.TOOLS_FLAG} more than one Tool item is {readable!r} in Carbon; map one revision"
+            log.warning(msg)
+            if msg not in self.warnings:
+                self.warnings.append(msg)
+            return None
         if len(hits) == 1:
-            rec = self.call("items/getTool", ItemIdArgs(itemId=hits[0].get("itemId") or hits[0]["id"]))
-            if isinstance(rec, dict) and "id" not in rec and isinstance(rec.get("data"), dict):
-                rec = rec["data"]
-            if isinstance(rec, dict) and rec.get("id") and rec.get("active") is not False:
-                found = rec["id"]
-        self._tool_cache[readable] = found
+            tid = hits[0].get("itemId") or hits[0].get("id")
+            if tid:
+                rec = self.call("items/getTool", ItemIdArgs(itemId=tid))
+                if isinstance(rec, dict) and "id" not in rec and isinstance(rec.get("data"), dict):
+                    rec = rec["data"]
+                if isinstance(rec, dict) and rec.get("id") and rec.get("active") is not False:
+                    found = rec["id"]
+        if found is not None:
+            self._tool_cache[readable] = found
         return found
 
     def _op_rows(self, make_method_id: str) -> dict[int, dict]:
@@ -1525,7 +1587,7 @@ class HttpBackend(CarbonBackend):
         spec, flag = stock_spec(self._draft, self._shop)
         want = None
         if spec is not None:
-            readable = self.mapping.materials.get(spec["material_code"])
+            readable = self._active_mapping().materials.get(spec["material_code"])
             if not readable:
                 flag = (f"{STOCK_FLAG} material {spec['material_code']} is not mapped to a Carbon Material "
                         f"item (stock {spec['stock']} {' x '.join(f'{x:g}' for x in spec['size_mm'])} mm); "
@@ -1605,6 +1667,11 @@ class HttpBackend(CarbonBackend):
             if e.status != 404:  # already gone (e.g. our earlier attempt) is fine
                 raise
 
+    def _is_owned_op(self, row: dict) -> bool:
+        if _ours(row):
+            return True
+        return bool(self.draft_id_custom_field and _fields(row.get("customFields")).get(self.draft_id_custom_field))
+
     def _verify_ops(self, make_method_id: str, wanted: dict[int, dict[str, Any]]) -> list[str]:
         """Read back; fix leftovers once (an ambiguous create may have landed twice), then check."""
         for round_ in range(2):
@@ -1618,7 +1685,13 @@ class HttpBackend(CarbonBackend):
                     problems.append(f"unexpected op {s}")
                     if round_ == 0:
                         for r in rs:
-                            self._delete_op(r["id"])
+                            if self._is_owned_op(r):
+                                self._delete_op(r["id"])
+                            else:
+                                log.warning(
+                                    "make method %s: leaving unexpected untagged op %s (%s) untouched",
+                                    make_method_id, s, r.get("id"),
+                                )
                 elif len(rs) > 1:
                     problems.append(f"op {s} appears {len(rs)} times")
                     if round_ == 0:
@@ -1798,20 +1871,23 @@ class HttpBackend(CarbonBackend):
     def _upload(self, name: str, url: str, data: bytes) -> None:
         """PUT the bytes to a presigned upload URL (Carbon signs it with upsert), with retries."""
         ctype = _CTYPES.get(name.rsplit(".", 1)[-1].lower(), "application/octet-stream")
+        signed_url = self._signed(url)
         last = ""
         for attempt in range(1, self.max_attempts + 1):
             try:
-                r = self._upload_http.put(self._signed(url), content=data,
+                r = self._upload_http.put(signed_url, content=data,
                                           headers={"Content-Type": ctype, "x-upsert": "true"})
             except httpx.TransportError as e:
-                last = f"{type(e).__name__}: {e}"
+                last = _scrub_url_secrets(f"{type(e).__name__}: {e}", (url, signed_url))
             else:
                 if r.status_code < 300:
                     self.uploads += 1
                     return
-                last = f"HTTP {r.status_code}: {r.text[:200]}"
+                body_snippet = _scrub_url_secrets(r.text[:200], (url, signed_url))
+                last = f"HTTP {r.status_code}: {body_snippet}"
                 if r.status_code != 429 and r.status_code < 500:
-                    raise CarbonApiError("storage upload", r.status_code, f"{name}: {r.text[:300]}")
+                    err_snippet = _scrub_url_secrets(r.text[:300], (url, signed_url))
+                    raise CarbonApiError("storage upload", r.status_code, f"{name}: {err_snippet}")
             self.retries += 1
             self._sleep(self._backoff(attempt))
         raise CarbonRetriesExhausted("storage upload", None, f"{name}: {last}")
@@ -1823,7 +1899,7 @@ class HttpBackend(CarbonBackend):
         Returns {file name: size} of what should be there."""
         files = document_names(draft)
         self._floor_item_id = item_id
-        files.update(floor_mod.floor_files(draft, self._shop, self.mapping))
+        files.update(floor_mod.floor_files(draft, self._shop, self._active_mapping()))
         if not files:
             self.warnings.append("documents: no drawing or STEP file on this machine to attach")
             return {}

@@ -19,6 +19,7 @@ multiple flat-cut sub-components (skins, ribs, spar webs) across controlled CNC 
 from __future__ import annotations
 
 import datetime as _dt
+import logging
 import math
 import re
 from dataclasses import dataclass, field
@@ -56,6 +57,8 @@ from .sheet import (
     wrap_text,
 )
 from .views import View, project_view
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -200,6 +203,7 @@ def _extract_crisp_elev_edges(shp, is_rh: bool, dihedral_deg: float = 18.0) -> t
     """
     bb = shp.bounding_box()
     x_min, x_max = float(bb.min.X), float(bb.max.X)
+    z_min, z_max = float(bb.min.Z), float(bb.max.Z)
 
     def _proj(x: float, z: float) -> tuple[float, float]:
         return (-x if is_rh else x, z)
@@ -256,9 +260,12 @@ def _extract_crisp_elev_edges(shp, is_rh: bool, dihedral_deg: float = 18.0) -> t
                 if keep:
                     break
         if not keep:
-            # Always keep LE / TE outer silhouette edges
-            if (abs(t0[0] - x_min) < 0.05 and abs(t1[0] - x_min) < 0.05) or (
-                abs(t0[0] - x_max) < 0.05 and abs(t1[0] - x_max) < 0.05
+            # Always keep LE / TE / top / bottom outer silhouette edges
+            if (
+                (abs(t0[0] - x_min) < 0.05 and abs(t1[0] - x_min) < 0.05)
+                or (abs(t0[0] - x_max) < 0.05 and abs(t1[0] - x_max) < 0.05)
+                or (abs(t0[2] - z_min) < 0.05 and abs(t1[2] - z_min) < 0.05)
+                or (abs(t0[2] - z_max) < 0.05 and abs(t1[2] - z_max) < 0.05)
             ):
                 keep = True
         if not keep:
@@ -322,7 +329,7 @@ def _extract_airfoil_section_loop(shp, z_sec: float, is_rh: bool) -> list[tuple[
     if not segs:
         return []
 
-    # Chain segments into largest closed loop (outer airfoil contour, excluding inner bore circle)
+    # Chain segments from both ends and return only the largest genuinely closed loop
     unused = list(segs)
     loops: list[list[tuple[float, float]]] = []
     while unused:
@@ -342,19 +349,67 @@ def _extract_airfoil_section_loop(shp, z_sec: float, is_rh: bool) -> list[tuple[
                     unused.pop(idx)
                     changed = True
                     break
+                if math.hypot(s1[0] - chain[0][0], s1[1] - chain[0][1]) < 0.15:
+                    chain.insert(0, s0)
+                    unused.pop(idx)
+                    changed = True
+                    break
+                if math.hypot(s0[0] - chain[0][0], s0[1] - chain[0][1]) < 0.15:
+                    chain.insert(0, s1)
+                    unused.pop(idx)
+                    changed = True
+                    break
         loops.append(chain)
 
     def _span_u(lp: list[tuple[float, float]]) -> float:
         us = [p[0] for p in lp]
         return max(us) - min(us)
 
-    return max(loops, key=_span_u)
+    closed_loops = [
+        lp for lp in loops
+        if len(lp) >= 3 and math.hypot(lp[0][0] - lp[-1][0], lp[0][1] - lp[-1][1]) < 0.2
+    ]
+    if not closed_loops:
+        _log.warning("Composite shell Section A-A at Z=%.2f produced no closed loop (%d open fragments)", z_sec, len(loops))
+        return []
+    return max(closed_loops, key=_span_u)
+
+
+def _merge_angle_coverage(intervals: list[tuple[float, float]]) -> float:
+    """Compute covered radians in [0, 2*pi] from wrapped angular intervals."""
+    norm: list[tuple[float, float]] = []
+    two_pi = 2.0 * math.pi
+    for a, b in intervals:
+        span = abs(b - a)
+        if span >= two_pi - 1e-4:
+            return two_pi
+        lo = min(a, b) % two_pi
+        hi = lo + span
+        if hi <= two_pi:
+            norm.append((lo, hi))
+        else:
+            norm.append((lo, two_pi))
+            norm.append((0.0, hi - two_pi))
+    if not norm:
+        return 0.0
+    norm.sort()
+    merged = [norm[0]]
+    for s, e in norm[1:]:
+        ps, pe = merged[-1]
+        if s <= pe + 1e-3:
+            merged[-1] = (ps, max(pe, e))
+        else:
+            merged.append((s, e))
+    return sum(e - s for s, e in merged)
 
 
 def analyze_composite_shell(step_path: str) -> CompositeShellGeometry:
     """Analyze a composite shell/tip-fin STEP solid for true dimensions, cutouts, bores,
     mirrored elevation edges, and clean airfoil cross-section."""
     from build123d import import_step
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder
+    from OCP.TopoDS import TopoDS
 
     shp = import_step(step_path)
     raw = shp.wrapped if hasattr(shp, "wrapped") else shp
@@ -366,22 +421,57 @@ def analyze_composite_shell(step_path: str) -> CompositeShellGeometry:
     is_rh = y_mid >= 0.0
     handed = "RH (+Y)" if is_rh else "LH (-Y)"
 
-    # Detect cylindrical through-bores and aft planar through-cutouts
-    bores: list[BoreFeature] = []
+    # Detect full-360 cylindrical through-bores (coaxial face grouping) and aft planar through-cutouts
+    cyl_groups: list[dict] = []
     cutouts: list[CutoutFeature] = []
+    to_f = getattr(TopoDS, "Face_s", TopoDS.Face)
     for fc in shp.faces():
         gt = str(fc.geom_type).upper()
         fbb = fc.bounding_box()
         if "CYLINDER" in gt:
-            dia = 2.0 * float(fc.radius)
-            cx = 0.5 * (float(fbb.min.X) + float(fbb.max.X))
-            cy = 0.5 * (float(fbb.min.Y) + float(fbb.max.Y))
-            if not any(math.hypot(b.cx - cx, b.cy - cy) < 0.5 and abs(b.diameter_mm - dia) < 0.5 for b in bores):
-                bores.append(BoreFeature(
-                    cx=cx, cy=cy,
-                    z_min=float(fbb.min.Z), z_max=float(fbb.max.Z),
-                    diameter_mm=round(dia, 3),
-                ))
+            try:
+                raw_fc = fc.wrapped if hasattr(fc, "wrapped") else fc
+                surf = BRepAdaptor_Surface(to_f(raw_fc))
+                if surf.GetType() != GeomAbs_Cylinder:
+                    continue
+                cyl = surf.Cylinder()
+                radius = float(cyl.Radius())
+                ax_dir = cyl.Axis().Direction()
+                if abs(float(ax_dir.Z())) < 0.9:
+                    continue  # through-bores run normal to the Z section plane
+                loc = cyl.Axis().Location()
+                cx, cy = float(loc.X()), float(loc.Y())
+                xd = cyl.XAxis().Direction()
+                yd = cyl.YAxis().Direction()
+                u0, u1 = float(surf.FirstUParameter()), float(surf.LastUParameter())
+                base_ang = math.atan2(float(xd.Y()), float(xd.X()))
+                sense = 1.0 if (float(xd.X()) * float(yd.Y()) - float(xd.Y()) * float(yd.X())) >= 0.0 else -1.0
+                th0 = base_ang + sense * u0
+                th1 = base_ang + sense * u1
+                zlo_f, zhi_f = float(fbb.min.Z), float(fbb.max.Z)
+            except Exception as exc:
+                _log.warning("Failed to inspect cylindrical face for bore detection: %s", exc)
+                continue
+            grp = next(
+                (
+                    g for g in cyl_groups
+                    if math.hypot(g["cx"] - cx, g["cy"] - cy) < 0.5 and abs(g["r"] - radius) < 0.25
+                ),
+                None,
+            )
+            if grp is None:
+                cyl_groups.append({
+                    "cx": cx,
+                    "cy": cy,
+                    "r": radius,
+                    "z_min": zlo_f,
+                    "z_max": zhi_f,
+                    "intervals": [(th0, th1)],
+                })
+            else:
+                grp["z_min"] = min(grp["z_min"], zlo_f)
+                grp["z_max"] = max(grp["z_max"], zhi_f)
+                grp["intervals"].append((th0, th1))
         elif "PLANE" in gt:
             dx = float(fbb.max.X - fbb.min.X)
             dz = float(fbb.max.Z - fbb.min.Z)
@@ -396,18 +486,51 @@ def analyze_composite_shell(step_path: str) -> CompositeShellGeometry:
                         z_min=zlo,
                         z_max=zhi,
                     ))
-    cutouts.sort(key=lambda c: c.z_min)
 
-    # Pick Section A-A Z-station through the solid bridge between cutouts (or mid-Z if no cutouts)
+    bores: list[BoreFeature] = []
+    for grp in cyl_groups:
+        if _merge_angle_coverage(grp["intervals"]) >= 2.0 * math.pi - 0.1:
+            bores.append(BoreFeature(
+                cx=grp["cx"],
+                cy=grp["cy"],
+                z_min=grp["z_min"],
+                z_max=grp["z_max"],
+                diameter_mm=round(2.0 * grp["r"], 3),
+            ))
+    bores.sort(key=lambda b: (round(b.z_min, 3), round(b.cx, 3), round(b.cy, 3), round(b.diameter_mm, 3)))
+    cutouts.sort(key=lambda c: (round(c.z_min, 3), round(c.z_max, 3), round(c.x_cut, 3)))
+
+    def _in_cutout(z_val: float) -> bool:
+        return any((c.z_min - 0.5) <= z_val <= (c.z_max + 0.5) for c in cutouts)
+
+    # Candidate Z stations: bore midpoint (outside cutouts), solid bridges between cutouts, and mid-Z
+    candidate_zs: list[float] = []
     if bores:
-        z_sec = 0.5 * (bores[0].z_min + bores[0].z_max)
-    elif len(cutouts) >= 2:
-        z_sec = 0.5 * (cutouts[0].z_max + cutouts[1].z_min)
-    else:
-        z_sec = 0.5 * (z_min + z_max)
+        bz = 0.5 * (bores[0].z_min + bores[0].z_max)
+        if not _in_cutout(bz):
+            candidate_zs.append(bz)
+    if cutouts:
+        bounds = [z_min] + [v for c in cutouts for v in (c.z_min, c.z_max)] + [z_max]
+        for k in range(0, len(bounds) - 1, 2):
+            if bounds[k + 1] - bounds[k] > 2.0:
+                zm = 0.5 * (bounds[k] + bounds[k + 1])
+                if not _in_cutout(zm) and all(abs(zm - p) > 0.2 for p in candidate_zs):
+                    candidate_zs.append(zm)
+    mid_z = 0.5 * (z_min + z_max)
+    if all(abs(mid_z - p) > 0.2 for p in candidate_zs):
+        candidate_zs.append(mid_z)
 
     elev_edges, elev_bbox = _extract_crisp_elev_edges(shp, is_rh=is_rh)
-    sec_loop = _extract_airfoil_section_loop(shp, z_sec=z_sec, is_rh=is_rh)
+    z_sec = candidate_zs[0]
+    sec_loop: list[tuple[float, float]] = []
+    for z_try in candidate_zs:
+        loop_try = _extract_airfoil_section_loop(shp, z_sec=z_try, is_rh=is_rh)
+        if loop_try:
+            z_sec = z_try
+            sec_loop = loop_try
+            break
+    if not sec_loop:
+        _log.warning("Unable to extract closed airfoil section loop across candidate Z stations %s", candidate_zs)
 
     # True mirrored isometric orientation (viewing from outboard +Y for RH, -Y for LH)
     A_iso = np.array([-1.0, 0.0, 0.0]) if is_rh else np.array([1.0, 0.0, 0.0])
@@ -670,14 +793,25 @@ def draft_composite_shell_drawing(
         sh.add(Text(ax_c, y_cut + 3.8, "A", 4.0, bold=True, anchor="middle", layer=TEXT, owner="secplane", kind="label"))
 
     # Principal Elevation Dimensions (ZERO false SLOT depth or airfoil chamfer!)
-    # 1. Overall chord 360.0 above Elevation
-    _dim_h(sh, r_elev[0], r_elev[2], r_elev[3], r_elev[3], r_elev[3] + 9.0, _fmt_dim(geo.chord_mm), fs=SHEET_FONT_MM)
+    drawn_chord = eb2 - eb0
+    drawn_height = eb3 - eb1
+    if abs(drawn_chord - geo.chord_mm) > 0.5 or abs(drawn_height - geo.height_mm) > 0.5:
+        _log.warning(
+            "Composite shell elev_bbox span (%.2f x %.2f) differs from solid envelope (%.2f x %.2f)",
+            drawn_chord, drawn_height, geo.chord_mm, geo.height_mm,
+        )
+    chord_x0 = E(-geo.x_max if is_rh else geo.x_min, geo.z_max)[0]
+    chord_x1 = E(-geo.x_min if is_rh else geo.x_max, geo.z_max)[0]
+    height_y0 = E(eb0, geo.z_min)[1]
+    height_y1 = E(eb0, geo.z_max)[1]
+    # 1. Overall chord anchored to true solid LE/TE X coordinates
+    _dim_h(sh, chord_x0, chord_x1, r_elev[3], r_elev[3], r_elev[3] + 9.0, _fmt_dim(geo.chord_mm), fs=SHEET_FONT_MM)
 
-    # 2. Overall height 330.0 on the Leading-Edge side (right for RH, left for LH)
+    # 2. Overall height anchored to true solid Z min/max on the Leading-Edge side (right for RH, left for LH)
     if is_rh:
-        _dim_v(sh, r_elev[1], r_elev[3], r_elev[2], r_elev[2], r_elev[2] + 14.0, _fmt_dim(geo.height_mm), fs=SHEET_FONT_MM)
+        _dim_v(sh, height_y0, height_y1, chord_x1, chord_x1, max(r_elev[2], chord_x1) + 14.0, _fmt_dim(geo.height_mm), fs=SHEET_FONT_MM)
     else:
-        _dim_v(sh, r_elev[1], r_elev[3], r_elev[0], r_elev[0], r_elev[0] - 14.0, _fmt_dim(geo.height_mm), fs=SHEET_FONT_MM)
+        _dim_v(sh, height_y0, height_y1, chord_x0, chord_x0, min(r_elev[0], chord_x0) - 14.0, _fmt_dim(geo.height_mm), fs=SHEET_FONT_MM)
 
     # 3. Rudder through-cutout heights & chordwise depth on Trailing-Edge cutout side (left for RH, right for LH)
     if geo.cutouts:

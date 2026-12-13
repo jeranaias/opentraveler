@@ -119,6 +119,19 @@ def _limits(mem_mb: int):
     return apply
 
 
+def _sha256_file(path: str) -> str | None:
+    import hashlib
+
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
 def analyze(
     step_path: str,
     out_dir: str,
@@ -128,6 +141,8 @@ def analyze(
     thickness_mm: float | None = None,
     material: str | None = None,
 ) -> PartGeometry:
+    import uuid
+
     timeout = float(timeout_s or os.environ.get("MFGR_GEOMETRY_TIMEOUT_S", DEFAULT_TIMEOUT_S))
     if not timeout_s:
         timeout = scaled_timeout(step_path, timeout)
@@ -138,13 +153,17 @@ def analyze(
     os.makedirs(out_dir, exist_ok=True)
 
     ext = os.path.splitext(step_path)[1].lower()
-    if not isolate or ext not in (".step", ".stp"):
+    if not isolate and timeout_s is None:
         from ._analyze import analyze_in_process
 
         try:
             return analyze_in_process(step_path, out_dir, thickness_mm=thickness_mm, material=material)
         except Exception as exc:
             raise GeometryError(f"geometry analysis failed: {type(exc).__name__}: {exc}") from exc
+
+    label = "STEP analysis" if ext in (".step", ".stp") else "geometry analysis"
+    job_id = uuid.uuid4().hex
+    expected_sha = _sha256_file(step_path)
 
     fd, result_path = tempfile.mkstemp(prefix=".geometry-", suffix=".json", dir=out_dir)
     os.close(fd)
@@ -154,10 +173,25 @@ def analyze(
     kwargs = {}
     if os.name == "posix":
         kwargs["preexec_fn"] = _limits(mem_mb)
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "mfgr.geometry._worker",
+        step_path,
+        os.path.abspath(out_dir),
+        result_path,
+        f"--job-id={job_id}",
+    ]
+    if thickness_mm is not None:
+        cmd.append(f"--thickness-mm={float(thickness_mm)!r}")
+    if material is not None:
+        cmd.append(f"--material={material}")
+
     try:
         try:
             proc = subprocess.run(
-                [sys.executable, "-m", "mfgr.geometry._worker", step_path, os.path.abspath(out_dir), result_path],
+                cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 timeout=timeout,
@@ -165,28 +199,35 @@ def analyze(
                 **kwargs,
             )
         except subprocess.TimeoutExpired:
-            raise GeometryError(f"STEP analysis timed out after {timeout:.0f} s") from None
+            raise GeometryError(f"{label} timed out after {timeout:.0f} s") from None
         try:
             with open(result_path, encoding="utf-8") as fh:
                 text = fh.read()
             payload = json.loads(text) if text.strip() else None
         except (OSError, ValueError):
             payload = None
-        if payload is None:
+        if not isinstance(payload, dict) or proc.returncode not in (0, 3):
             tail = (proc.stderr or b"").decode(errors="replace").strip().splitlines()[-3:]
             raise GeometryError(
-                f"STEP analysis crashed (exit code {proc.returncode})" + (f": {' | '.join(tail)}" if tail else "")
+                f"{label} crashed (exit code {proc.returncode})" + (f": {' | '.join(tail)}" if tail else "")
             )
+        if payload.get("job_id") != job_id or payload.get("step_sha256") != expected_sha:
+            raise GeometryError(f"{label} failed: stale or mismatched worker result")
+        if proc.returncode != 0 and payload.get("ok"):
+            raise GeometryError(f"{label} crashed (exit code {proc.returncode})")
         if not payload.get("ok"):
-            raise GeometryError(f"STEP analysis failed: {payload.get('error', 'unknown error')}")
+            raise GeometryError(f"{label} failed: {payload.get('error', 'unknown error')}")
+        if "geometry" not in payload:
+            raise GeometryError(f"{label} failed: worker payload missing geometry")
         return PartGeometry.model_validate(payload["geometry"])
     finally:
-        try:
-            os.remove(result_path)
-        except FileNotFoundError:
-            log.debug("analysis result %s already removed", result_path)
-        except OSError as exc:
-            log.warning("analysis result %s not removed (%s)", result_path, exc)
+        for path in (result_path, f"{result_path}.tmp"):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                log.debug("analysis result %s already removed", path)
+            except OSError as exc:
+                log.warning("analysis result %s not removed (%s)", path, exc)
 
 
 def prepare(step_path: str, out_dir: str, mode: str, thickness: float | None = None,
@@ -200,17 +241,28 @@ def prepare(step_path: str, out_dir: str, mode: str, thickness: float | None = N
     out_step = os.path.join(os.path.abspath(out_dir), f"prepared_{mode}.step")
     fd, result_path = tempfile.mkstemp(prefix=".prep-", suffix=".json", dir=out_dir)
     os.close(fd)
+    mem_mb = int(os.environ.get("MFGR_GEOMETRY_MEM_MB", DEFAULT_MEM_MB))
     src_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     env = dict(os.environ)
     env["PYTHONPATH"] = src_root + os.pathsep + env.get("PYTHONPATH", "")
     timeout = float(timeout_s or scaled_timeout(step_path, float(os.environ.get("MFGR_GEOMETRY_TIMEOUT_S",
                                                                                    DEFAULT_TIMEOUT_S))))
+    kwargs = {}
+    if os.name == "posix":
+        kwargs["preexec_fn"] = _limits(mem_mb)
     args = [sys.executable, "-m", "mfgr.geometry._prep", mode, step_path, out_step, result_path]
     if thickness is not None:
         args.append(repr(float(thickness)))
     try:
         try:
-            proc = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout, env=env)
+            proc = subprocess.run(
+                args,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=timeout,
+                env=env,
+                **kwargs,
+            )
         except subprocess.TimeoutExpired:
             raise GeometryError(f"model preparation ({mode}) timed out after {timeout:.0f} s") from None
         try:
@@ -219,7 +271,7 @@ def prepare(step_path: str, out_dir: str, mode: str, thickness: float | None = N
             payload = json.loads(text) if text.strip() else None
         except (OSError, ValueError):
             payload = None
-        if payload is None:
+        if not isinstance(payload, dict) or proc.returncode not in (0, 3):
             tail = (proc.stderr or b"").decode(errors="replace").strip().splitlines()[-3:]
             raise GeometryError(f"model preparation ({mode}) crashed (exit code {proc.returncode})"
                                 + (f": {' | '.join(tail)}" if tail else ""))
@@ -227,10 +279,13 @@ def prepare(step_path: str, out_dir: str, mode: str, thickness: float | None = N
             raise GeometryError(f"model preparation ({mode}) failed: {payload.get('error', 'unknown error')}")
         return out_step
     finally:
-        try:
-            os.remove(result_path)
-        except OSError as exc:
-            log.debug("prep result %s not removed (%s)", result_path, exc)
+        for path in (result_path, f"{result_path}.tmp"):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                log.debug("prep result %s already removed", path)
+            except OSError as exc:
+                log.debug("prep result %s not removed (%s)", path, exc)
 
 
 def load_shape(step_path: str):

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import struct
 import zipfile
 from dataclasses import dataclass, field
@@ -263,6 +264,26 @@ def _step_of(d: Draft) -> str:
     return str(src) if src.name.startswith("prepared_") and src.is_file() else d.part.step_path
 
 
+_SAFE_KEY_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _validated_key(part_number: str, revision: str) -> str:
+    pn = part_number or ""
+    rev = revision or ""
+    if not pn or any(sep in s or ".." in s or "\x00" in s for s in (pn, rev) for sep in ("/", "\\", ":")):
+        raise ValueError(f"invalid part_number/revision for print output filename: {pn!r} rev {rev!r}")
+    key = f"{pn}_rev{rev}"
+    if key.startswith(".") or ".." in key or not _SAFE_KEY_RE.fullmatch(key):
+        raise ValueError(f"invalid print output filename key: {key!r}")
+    return key
+
+
+def _contained_path(out_resolved: Path, target: Path) -> Path:
+    if not target.resolve().is_relative_to(out_resolved):
+        raise ValueError(f"print output path escapes output directory: {target}")
+    return target
+
+
 def write_print_files(drafts: list[Draft], out_dir: str | Path, shop: ShopConfig | None = None,
                       mesher=mesh_of) -> dict[str, list[Path]]:
     """STL per printed part, the plates (plates.json) and a 3MF per plate. Drafts that are
@@ -271,19 +292,21 @@ def write_print_files(drafts: list[Draft], out_dir: str | Path, shop: ShopConfig
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    out_resolved = out.resolve()
     meshes: dict[str, tuple[Mesh, PrintSpec]] = {}
     items: list[Item] = []
     skipped: list[str] = []
     res: dict[str, list[Path]] = {"stl": [], "3mf": [], "plates": []}
     for d in drafts:
         sp = d.routing.print_spec
-        key = f"{d.part.part_number}_rev{d.part.revision}"
+        key = _validated_key(d.part.part_number, d.part.revision)
         if sp is None:
             skipped.append(f"{key}: not a printed part")
             continue
         m = orient(mesher(_step_of(d)), sp.orientation)
         meshes[key] = (m, sp)
-        res["stl"].append(write_stl(m, out / f"{key}.stl", key))
+        stl_path = _contained_path(out_resolved, out / f"{key}.stl")
+        res["stl"].append(write_stl(m, stl_path, key))
         lo, hi = bounds(m)
         size, pid = plate_size(sp, shop)
         items.append(Item(key=key, w=hi[0] - lo[0], d=hi[1] - lo[1], h=hi[2] - lo[2],
@@ -296,11 +319,12 @@ def write_print_files(drafts: list[Draft], out_dir: str | Path, shop: ShopConfig
         objs = [(k, meshes[k][0], meshes[k][1]) for k in keys]
         its = [(keys.index(p.part), p.x, p.y, p.turned) for p in pl.placements]
         name = f"plate_{i:02d}.3mf"
-        res["3mf"].append(write_3mf(out / name, objs, its, f"Plate {i}: {pl.group}"))
+        mf_path = _contained_path(out_resolved, out / name)
+        res["3mf"].append(write_3mf(mf_path, objs, its, f"Plate {i}: {pl.group}"))
         summary["plates"].append({"file": name, "group": pl.group, "printer": pl.printer, "plate_mm": list(pl.size),
                                   "parts": len(pl.placements),
                                   "placements": [p.__dict__ for p in pl.placements]})
-    pj = out / "plates.json"
+    pj = _contained_path(out_resolved, out / "plates.json")
     pj.write_text(json.dumps(summary, indent=1), encoding="utf-8")
     res["plates"].append(pj)
     return res

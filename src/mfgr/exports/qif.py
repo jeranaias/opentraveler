@@ -25,12 +25,23 @@ import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from mfgr.model import Characteristic, Draft
+from mfgr.model import Characteristic, Draft, ShopConfig
 
-from ._common import balloons
+from . import units as U
+from ._common import balloons, shop_units
 
 NS = "http://qifstandards.org/xsd/qif3"
 QIF_VERSION = "3.0.0"
+ET.register_namespace("", NS)
+
+_UNIT_FACTORS = {
+    "mm": ("meter", "mm", "0.001"),
+    "in": ("meter", "in", "0.0254"),
+}
+
+
+def _qn(tag: str) -> str:
+    return tag if tag.startswith("{") else f"{{{NS}}}{tag}"
 
 
 def qif_type(c: Characteristic) -> str:
@@ -47,14 +58,26 @@ def qif_type(c: Characteristic) -> str:
 
 
 def _el(parent, tag, text=None, **attrs):
-    e = ET.SubElement(parent, tag, {k: str(v) for k, v in attrs.items()})
+    e = ET.SubElement(parent, _qn(tag), {k: str(v) for k, v in attrs.items()})
     if text is not None:
         e.text = str(text)
     return e
 
 
-def build_qif(d: Draft) -> ET.Element:
-    root = ET.Element("QIFDocument", {"xmlns": NS, "versionQIF": QIF_VERSION})
+def _fmt_num(val: float) -> str:
+    return f"{(0.0 if val == 0 else val):.6g}"
+
+
+def build_qif(d: Draft, shop: ShopConfig | None = None, units: U.Units | None = None) -> ET.Element:
+    if units is None:
+        eff_units = shop_units(shop, default="mm")
+    else:
+        eff_units = str(units).strip().lower()
+        if eff_units not in _UNIT_FACTORS:
+            raise ValueError(f"unsupported QIF units: {units!r}")
+    si_name, unit_name, factor = _UNIT_FACTORS[eff_units]
+
+    root = ET.Element(_qn("QIFDocument"), {"versionQIF": QIF_VERSION})
     ver = _el(root, "Version")
     _el(ver, "ThisInstanceQPId", str(uuid.uuid5(uuid.NAMESPACE_URL, f"mfgr:{d.id}:{d.part.part_number}:"
                                                                      f"{d.part.revision}")))
@@ -63,13 +86,13 @@ def build_qif(d: Draft) -> ET.Element:
     _el(app, "Name", "OpenTraveler")
     _el(app, "Organization", "OpenTraveler")
     _el(head, "Scope", f"{d.part.part_number} rev {d.part.revision} inspection plan")
-    units = _el(root, "FileUnits")
-    prim = _el(units, "PrimaryUnits")
+    funits = _el(root, "FileUnits")
+    prim = _el(funits, "PrimaryUnits")
     lin = _el(prim, "LinearUnit")
-    _el(lin, "SIUnitName", "meter")
-    _el(lin, "UnitName", "mm")
+    _el(lin, "SIUnitName", si_name)
+    _el(lin, "UnitName", unit_name)
     conv = _el(lin, "UnitConversion")
-    _el(conv, "Factor", "0.001")
+    _el(conv, "Factor", factor)
     ang = _el(prim, "AngularUnit")
     _el(ang, "SIUnitName", "radian")
     _el(ang, "UnitName", "degree")
@@ -90,15 +113,17 @@ def build_qif(d: Draft) -> ET.Element:
         if t == "Thread":
             # attribute check (go / no-go): no variable tolerance
             _el(de, "ThreadSpecification", c.description)
+            req = None
         else:
+            req = U.requirement(c, eff_units)  # type: ignore[arg-type]
             tol = _el(de, "AngularTolerance" if t == "Angle" else "Tolerance")
-            _el(tol, "MaxValue", f"{c.plus:.6g}")
-            _el(tol, "MinValue", f"{-c.minus:.6g}")
+            _el(tol, "MaxValue", _fmt_num(req.plus))
+            _el(tol, "MinValue", _fmt_num(-req.minus))
             _el(tol, "DefinedAsLimit", "false")
         ne = _el(noms, f"{t}CharacteristicNominal", id=nid)
         _el(ne, "CharacteristicDefinitionId", did)
-        if t != "Thread":
-            _el(ne, "TargetValue", f"{c.nominal:.6g}")
+        if t != "Thread" and req is not None:
+            _el(ne, "TargetValue", _fmt_num(req.nominal))
         ie = _el(items, f"{t}CharacteristicItem", id=iid)
         b = bl.get(c.id)
         _el(ie, "Name", c.id + (f" (balloon {b[0]})" if b and b[0] is not None else "") + f" {c.description}")
@@ -110,10 +135,21 @@ def build_qif(d: Draft) -> ET.Element:
     return root
 
 
-def write_qif(d: Draft, path: str | Path) -> Path:
-    root = build_qif(d)
+def write_qif(d: Draft, path: str | Path, shop: ShopConfig | None = None, units: U.Units | None = None,
+              out_root: str | Path | None = None) -> Path:
+    raw_p = Path(path)
+    if ".." in raw_p.parts:
+        raise ValueError(f"QIF output path must not contain '..': {path}")
+    p = raw_p.resolve()
+    if out_root is not None:
+        if not p.is_relative_to(Path(out_root).resolve()):
+            raise ValueError(f"QIF output path {path!r} escapes output root {out_root!r}")
+    elif not raw_p.is_absolute() and not p.is_relative_to(Path.cwd().resolve()):
+        raise ValueError(f"QIF output path {path!r} escapes working directory")
+    if p.exists() and p.is_dir():
+        raise ValueError(f"QIF output path is a directory: {path}")
+    root = build_qif(d, shop=shop, units=units)
     ET.indent(root)
-    p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode").encode("utf-8"))
     return p

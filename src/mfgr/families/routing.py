@@ -339,6 +339,13 @@ def draft_family_routing(part: PartInput, geo: PartGeometry, shop: ShopConfig, f
         from .slicer_times import lookup
 
         pr = resolve(part, geo, shop, slicer_min=lookup(print_times, part))
+        if shop is not None and shop.printing is not None and shop.printing.sample_every <= 0:
+            questions.append(
+                f"Print shop sample_every={shop.printing.sample_every} is invalid (must be >= 1); "
+                "clamped to 1 (100% lot proof-load testing)."
+            )
+            if pr.sample_every <= 0:
+                pr.sample_every = 1
     if not (part.material or "").strip() and not (pr is not None and pr.spec.material):
         questions.append("Material not given: name the material (qualified sheet, laminate or print material).")
         density = DEFAULT_DENSITY.get(family, 1.5)
@@ -445,7 +452,20 @@ def draft_family_routing(part: PartInput, geo: PartGeometry, shop: ShopConfig, f
             if step.when == "structural" and pr is not None:
                 # tested parts only: the first of the lot and one in every sample_every after it
                 q = max(1, part.quantity or 1)
-                tests = 1 + (q - 1) // pr.sample_every
+                raw_every = getattr(pr, "sample_every", 1)
+                try:
+                    every_val = int(raw_every) if raw_every is not None and not isinstance(raw_every, bool) else 0
+                except (TypeError, ValueError):
+                    every_val = 0
+                if every_val <= 0:
+                    every = 1
+                    msg = (f"Invalid structural sample_every={raw_every!r} (must be >= 1); "
+                           "defaulted to 1 (100% lot proof-load testing).")
+                    questions.append(msg)
+                    reasons.append(msg)
+                else:
+                    every = every_val
+                tests = 1 + (q - 1) // every
                 f = tests / q
                 labour, machine = labour * f, machine * f
                 est = dict(est, tests_per_lot=float(tests), lot=float(q))

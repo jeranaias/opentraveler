@@ -30,6 +30,7 @@ dict ``ensure_shop`` returned).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -80,6 +81,7 @@ CREATE TABLE IF NOT EXISTS releases (
     result_json   TEXT,
     lease_owner   TEXT,
     lease_expires REAL,
+    lease_s       REAL,
     attempts      INTEGER NOT NULL DEFAULT 0,
     created_at    REAL NOT NULL,
     updated_at    REAL NOT NULL
@@ -140,6 +142,9 @@ class ReleaseQueue:
         self._local = threading.local()
         with self._conn() as c:
             c.executescript(_SCHEMA)
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(releases)").fetchall()}
+            if "lease_s" not in cols:
+                c.execute("ALTER TABLE releases ADD COLUMN lease_s REAL")
 
     # ------------------------------------------------------------ plumbing
 
@@ -206,22 +211,34 @@ class ReleaseQueue:
     # ------------------------------------------------------------ enqueue / claim
 
     def enqueue(self, draft: Draft, shop: ShopConfig) -> int:
-        """Queue a release of ``draft``. If one is already queued or running, return its id."""
+        """Queue a release of ``draft``. If one with the same payload is already queued or running, return its id."""
         now = time.time()
+        draft_json = draft.model_dump_json()
+        draft_sha = hashlib.sha256(draft_json.encode()).hexdigest()
         with self._tx() as c:
-            row = c.execute("SELECT id FROM releases WHERE draft_id = ? AND state IN ('queued','running')",
+            row = c.execute("SELECT id, draft_json FROM releases WHERE draft_id = ? AND state IN ('queued','running')",
                             (draft.id,)).fetchone()
             if row is not None:
+                stored_json = row["draft_json"]
+                stored_sha = hashlib.sha256(stored_json.encode()).hexdigest()
+                try:
+                    stored_approval = json.loads(stored_json).get("approval_sha256")
+                except ValueError:
+                    stored_approval = None
+                if stored_sha != draft_sha or stored_approval != draft.approval_sha256:
+                    raise QueueError(
+                        f"draft {draft.id} already has an active release ({row['id']}) with a different payload or approval hash"
+                    )
                 return int(row["id"])
             cur = c.execute(
                 "INSERT INTO releases (draft_id, state, draft_json, shop_json, steps_total, created_at,"
                 " updated_at) VALUES (?, 'queued', ?, ?, ?, ?, ?)",
-                (draft.id, draft.model_dump_json(), shop.model_dump_json(), len(STEPS), now, now))
+                (draft.id, draft_json, shop.model_dump_json(), len(STEPS), now, now))
             return int(cur.lastrowid)
 
     def claim(self, release_id: int, worker_id: str, lease_s: float | None = None) -> None:
         """Take the lease on one release: queued, or running with an expired lease, or already ours."""
-        lease_s = self.lease_s if lease_s is None else lease_s
+        lease_s = float(self.lease_s if lease_s is None else lease_s)
         now = time.time()
         with self._tx() as c:
             row = self._row(c, release_id)
@@ -230,13 +247,13 @@ class ReleaseQueue:
             if (row["state"] == "running" and row["lease_owner"] not in (None, worker_id)
                     and (row["lease_expires"] or 0) > now):
                 raise ReleaseBusy(f"release {release_id} is being run by {row['lease_owner']}")
-            c.execute("UPDATE releases SET state='running', lease_owner=?, lease_expires=?,"
+            c.execute("UPDATE releases SET state='running', lease_owner=?, lease_expires=?, lease_s=?,"
                       " attempts=attempts+1, updated_at=? WHERE id=?",
-                      (worker_id, now + lease_s, now, release_id))
+                      (worker_id, now + lease_s, lease_s, now, release_id))
 
     def claim_next(self, worker_id: str, lease_s: float | None = None) -> int | None:
         """Take the oldest claimable release (queued, or abandoned by a dead worker)."""
-        lease_s = self.lease_s if lease_s is None else lease_s
+        lease_s = float(self.lease_s if lease_s is None else lease_s)
         now = time.time()
         with self._tx() as c:
             row = c.execute(
@@ -244,9 +261,9 @@ class ReleaseQueue:
                 " (lease_expires IS NULL OR lease_expires <= ?)) ORDER BY id LIMIT 1", (now,)).fetchone()
             if row is None:
                 return None
-            c.execute("UPDATE releases SET state='running', lease_owner=?, lease_expires=?,"
+            c.execute("UPDATE releases SET state='running', lease_owner=?, lease_expires=?, lease_s=?,"
                       " attempts=attempts+1, updated_at=? WHERE id=?",
-                      (worker_id, now + lease_s, now, row["id"]))
+                      (worker_id, now + lease_s, lease_s, now, row["id"]))
             return int(row["id"])
 
     def _check_lease(self, c: sqlite3.Connection, release_id: int, worker_id: str) -> sqlite3.Row:
@@ -257,12 +274,14 @@ class ReleaseQueue:
 
     def heartbeat(self, release_id: int, worker_id: str, current_step: str | None = None,
                   lease_s: float | None = None) -> None:
-        lease_s = self.lease_s if lease_s is None else lease_s
         now = time.time()
         with self._tx() as c:
-            self._check_lease(c, release_id, worker_id)
+            row = self._check_lease(c, release_id, worker_id)
+            effective = float(lease_s) if lease_s is not None else (
+                float(row["lease_s"]) if row["lease_s"] is not None else self.lease_s
+            )
             c.execute("UPDATE releases SET lease_expires=?, current_step=COALESCE(?, current_step),"
-                      " updated_at=? WHERE id=?", (now + lease_s, current_step, now, release_id))
+                      " updated_at=? WHERE id=?", (now + effective, current_step, now, release_id))
 
     def abandon(self, release_id: int, worker_id: str) -> None:
         """Give the lease up without finishing (e.g. on Ctrl-C) so another worker can resume now."""
@@ -273,10 +292,13 @@ class ReleaseQueue:
     # ------------------------------------------------------------ steps
 
     def record_step(self, release_id: int, worker_id: str, idx: int, name: str, output: Any,
-                    *, skipped: bool = False, calls: int = 0) -> None:
+                    *, skipped: bool = False, calls: int = 0, lease_s: float | None = None) -> None:
         now = time.time()
         with self._tx() as c:
-            self._check_lease(c, release_id, worker_id)
+            row = self._check_lease(c, release_id, worker_id)
+            effective = float(lease_s) if lease_s is not None else (
+                float(row["lease_s"]) if row["lease_s"] is not None else self.lease_s
+            )
             c.execute("INSERT INTO release_steps (release_id, idx, name, status, output_json, calls,"
                       " completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                       (release_id, idx, name, "skipped" if skipped else "done",
@@ -284,7 +306,7 @@ class ReleaseQueue:
             c.execute("UPDATE releases SET steps_done=?, current_step=?, lease_expires=?, updated_at=?"
                       " WHERE id=?",
                       (idx + 1, STEPS[idx + 1] if idx + 1 < len(STEPS) else None,
-                       now + self.lease_s, now, release_id))
+                       now + effective, now, release_id))
 
     def steps(self, release_id: int) -> list[dict[str, Any]]:
         with self._conn() as c:
@@ -524,13 +546,15 @@ def _run(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worker_id
 
 
 def _full_diff(draft: Draft, readback: dict, out: dict[str, Any], shop: ShopConfig,
-               backend: CarbonBackend) -> list[str]:
+               backend: CarbonBackend, mapping: Any = None) -> list[str]:
     """The same comparison as :func:`mfgr.carbon.release.diff`: operations, characteristics,
     and (where the backend reads them back) approval, stock line, outside terms, documents."""
     from mfgr.carbon.mapping import CarbonMapping
     from mfgr.carbon.release import diff
 
-    mapping = getattr(backend, "mapping", None)
+    if mapping is None:
+        raw = getattr(backend, "mapping", None)
+        mapping = raw if isinstance(raw, CarbonMapping) else None
     return diff(draft, readback, out["ensure_shop"], shop, out.get("attach_documents") or None,
                 mapping if isinstance(mapping, CarbonMapping) else None)
 
@@ -542,8 +566,8 @@ def _execute(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worke
         raise QueueError("draft has no valid approval: " + "; ".join(problems))
     from mfgr.carbon.mapping import CarbonMapping, with_shop
 
-    if isinstance(getattr(backend, "mapping", None), CarbonMapping):  # Carbon ids set on the Shop page
-        backend.mapping = with_shop(backend.mapping, shop)
+    raw_mapping = getattr(backend, "mapping", None)
+    mapping = with_shop(raw_mapping, shop) if isinstance(raw_mapping, CarbonMapping) else None
     done = {s["name"]: s for s in queue.steps(release_id)}
     out: dict[str, Any] = {name: s["output"] for name, s in done.items()}
     hook = getattr(backend, "set_release_context", None)
@@ -575,7 +599,7 @@ def _execute(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worke
                 value = attach(out["upsert_part"], draft)
         elif name == "check_current":
             live = backend.read_back(out["upsert_part"])
-            unchanged = bool(live.get("make_method_id")) and not _full_diff(draft, live, out, shop, backend)
+            unchanged = bool(live.get("make_method_id")) and not _full_diff(draft, live, out, shop, backend, mapping)
             value = {"unchanged": unchanged}
         elif name in ("draft_make_method", "replace_inspection_plan", "replace_operations", "activate") \
                 and unchanged:
@@ -599,7 +623,7 @@ def _execute(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worke
                           calls=_calls(backend) - before)
 
     readback = out["read_back"]
-    diff = _full_diff(draft, readback, out, shop, backend)
+    diff = _full_diff(draft, readback, out, shop, backend, mapping)
     calls = sum(s["calls"] for s in queue.steps(release_id))
     from mfgr.carbon.release import _warnings
 

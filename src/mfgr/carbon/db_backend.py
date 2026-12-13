@@ -41,6 +41,7 @@ role, which bypasses RLS).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from collections.abc import Iterator
@@ -48,7 +49,7 @@ from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import pg8000.native
 
@@ -59,10 +60,21 @@ from mfgr.carbon.http_backend import fmt_num, parse_num, sampling_to_carbon, to_
 from mfgr.carbon.mapping import (
     STOCK_FLAG, CarbonMapping, approval_record, document_names, drawing_flags, load_mapping,
     mapping_fingerprint, overhead_rate, overhead_warning, rates_include_overhead, stock_quantity, stock_spec,
-    stock_tag,
+    stock_tag, with_shop,
 )
 from mfgr.carbon.queue import CARBON_TIME_DP
 from mfgr.model import Characteristic, Draft, Operation, PartInput, ShopConfig, WorkCenter
+
+log = logging.getLogger(__name__)
+
+_ITEM_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_DOC_CTYPES: dict[str, str] = {
+    "pdf": "application/pdf",
+    "dxf": "image/vnd.dxf",
+    "step": "model/step",
+    "png": "image/png",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
 
 # Our work-center kind -> Carbon operationType.
 KIND_TO_OPERATION_TYPE: dict[str, str] = {
@@ -241,6 +253,10 @@ class DbBackend(CarbonBackend):
         self._q("SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(%s::text))",
                 (f"mfgr:{self.company_id}:{key}",))
 
+    def _active_mapping(self, shop: ShopConfig | None = None) -> CarbonMapping:
+        s = shop if shop is not None else self._shop
+        return with_shop(self.mapping, s) if s is not None else self.mapping
+
     def set_release_context(self, *, shop: ShopConfig | None = None, draft: Draft | None = None,
                             draft_id: str | None = None, **_: Any) -> None:
         """Same hook as HttpBackend: the shop (work-center kinds) and the draft being released
@@ -327,7 +343,7 @@ class DbBackend(CarbonBackend):
 
     def _ensure_process(self, pid: str, wc: WorkCenter) -> str | None:
         ptype = operation_type_for(wc.kind)
-        cid = self.mapping.processes.get(pid)
+        cid = self._active_mapping().processes.get(pid)
         if cid:
             row = self._one('SELECT "id", "name", "processType" FROM "process" WHERE "id" = %s AND "companyId" = %s',
                             (cid, self.company_id))
@@ -355,7 +371,7 @@ class DbBackend(CarbonBackend):
         return row["id"]
 
     def _ensure_work_center(self, wc: WorkCenter, process_id: str | None) -> str | None:
-        cid = self.mapping.work_centers.get(wc.id)
+        cid = self._active_mapping().work_centers.get(wc.id)
         cols = '"id", "name", "laborRate", "machineRate", "overheadRate", "locationId", "active", "customFields"'
         if cid:
             row = self._one(f'SELECT {cols} FROM "workCenter" WHERE "id" = %s AND "companyId" = %s',
@@ -515,7 +531,7 @@ class DbBackend(CarbonBackend):
     def _outside_terms(self, op: Operation, carbon_process_id: str, flags: list[str]) -> dict[str, Any]:
         """Supplier process, lead time and costs for an outside operation. Unknown values are
         written as NULL (never 0) and flagged for purchasing."""
-        terms = self.mapping.outside.get(op.work_center_id)
+        terms = self._active_mapping().outside.get(op.work_center_id)
         out: dict[str, Any] = {"operationSupplierProcessId": None, "operationLeadTime": None,
                                "operationMinimumCost": None, "operationUnitCost": None}
         where = f"op {op.seq} outside processing ({op.work_center_id})"
@@ -566,7 +582,8 @@ class DbBackend(CarbonBackend):
             raise CarbonReleaseError("operation seq numbers must be unique")
         flags: list[str] = []
         wanted: list[dict] = []
-        view = floor_mod.floor_view(self._draft, self._shop, self.mapping) if self._draft is not None else None
+        active_mapping = self._active_mapping()
+        view = floor_mod.floor_view(self._draft, self._shop, active_mapping) if self._draft is not None else None
         tool_ids: dict[str, str | None] = {}
         if view is not None:
             tool_ids = {r: self._tool_item_id(r) for o in view.ops.values() for r in o.tools.values() if r}
@@ -840,7 +857,7 @@ class DbBackend(CarbonBackend):
         else:
             spec, flag = stock_spec(self._draft, self._shop)
             if spec is not None:
-                readable = self.mapping.materials.get(spec["material_code"])
+                readable = self._active_mapping().materials.get(spec["material_code"])
                 if not readable:
                     flag = (f"{STOCK_FLAG} material {spec['material_code']} is not mapped to a Carbon Material "
                             f"item (stock {spec['stock']} {' x '.join(f'{x:g}' for x in spec['size_mm'])} mm); "
@@ -897,7 +914,7 @@ class DbBackend(CarbonBackend):
         fields = dict((row or {}).get("customFields") or {})
         ours = {"approval": approval_record(self._draft) if self._draft is not None else None,
                 "flags": list(flags),
-                "mapping": (mapping_fingerprint(self.mapping, self._draft, self._shop)
+                "mapping": (mapping_fingerprint(self._active_mapping(), self._draft, self._shop)
                             if self._draft is not None else None)}
         if fields.get(MFGR_KEY) != ours:
             fields[MFGR_KEY] = ours
@@ -908,23 +925,47 @@ class DbBackend(CarbonBackend):
     # ---------- documents ----------
 
     def _bucket(self) -> str:
-        return self.company_id.strip().strip("/").replace("/", "-")
+        b = self.company_id.strip().strip("/").replace("/", "-")
+        if not b or b in (".", "..") or "\\" in b or ".." in b or "\x00" in b:
+            raise CarbonReleaseError(f"invalid bucket company_id {self.company_id!r}")
+        return b
+
+    @staticmethod
+    def _validate_item_id(item_id: str) -> str:
+        if not isinstance(item_id, str) or not _ITEM_ID_RE.fullmatch(item_id):
+            raise CarbonReleaseError(f"invalid item_id {item_id!r}")
+        return item_id
+
+    @staticmethod
+    def _validate_doc_name(name: str) -> str:
+        if (
+            not isinstance(name, str)
+            or not name
+            or name in (".", "..")
+            or "/" in name
+            or "\\" in name
+            or ".." in name
+            or "\x00" in name
+        ):
+            raise CarbonReleaseError(f"invalid document name {name!r}")
+        return name
 
     def _item_prefix(self, item_id: str) -> str:
         # Carbon keeps an item's files at <companyId>/parts/<itemId>/ in the company's bucket.
-        return f"{self._bucket()}/parts/{item_id}/"
+        safe_id = self._validate_item_id(item_id)
+        return f"{self._bucket()}/parts/{safe_id}/"
 
     def _stored_documents(self, item_id: str) -> dict[str, dict] | None:
+        prefix = self._item_prefix(item_id)
         try:
             with self.tx():
                 rows = self._q(
                     "SELECT name, metadata FROM storage.objects WHERE bucket_id = %s AND name LIKE %s",
-                    (self._bucket(), self._item_prefix(item_id) + "%"),
+                    (self._bucket(), prefix + "%"),
                 )
         except Exception:  # noqa: BLE001 - storage schema not readable with this role
             return None
-        prefix = self._item_prefix(item_id)
-        return {r["name"][len(prefix):]: (r["metadata"] or {}) for r in rows}
+        return {r["name"][len(prefix):]: (r["metadata"] or {}) for r in rows if str(r.get("name") or "").startswith(prefix)}
 
     def attach_documents(self, item_id: str, draft: Draft) -> dict[str, int]:
         """Upload the approved drawing PDF/DXF and the STEP as item files, through Carbon's
@@ -934,17 +975,25 @@ class DbBackend(CarbonBackend):
 
         import httpx
 
+        self._validate_item_id(item_id)
         files = document_names(draft)
-        files.update(floor_mod.floor_files(draft, self._shop, self.mapping))
+        files.update(floor_mod.floor_files(draft, self._shop, self._active_mapping()))
         if not files:
             self.warnings.append("documents: no drawing or STEP file on this machine to attach")
             return {}
+        for name in files:
+            self._validate_doc_name(name)
+            ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+            if ext not in _DOC_CTYPES:
+                log.warning("document %r has unknown extension; uploading as application/octet-stream", name)
         if not (self.storage_url and self.service_key):
             self.warnings.append("documents: not attached (no Carbon storage URL/key configured)")
             return {}
         stored = self._stored_documents(item_id) or {}
         out: dict[str, int] = {}
         headers = {"Authorization": f"Bearer {self.service_key}", "apikey": self.service_key, "x-upsert": "true"}
+        bucket_seg = quote(self._bucket(), safe="")
+        item_seg = quote(item_id, safe="")
         with httpx.Client(timeout=60) as http:
             for name, path in files.items():
                 data = Path(path).read_bytes()
@@ -952,11 +1001,10 @@ class DbBackend(CarbonBackend):
                 etag = str((stored.get(name) or {}).get("eTag") or "").strip('"')
                 if etag == hashlib.md5(data).hexdigest():  # noqa: S324 - S3-style ETag compare
                     continue
-                ctype = {"pdf": "application/pdf", "dxf": "image/vnd.dxf", "step": "model/step", "png": "image/png",
-                         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                         }[name.rsplit(".", 1)[1]]
-                r = http.post(f"{self.storage_url}/object/{self._bucket()}/{self._item_prefix(item_id)}{name}",
-                              content=data, headers={**headers, "Content-Type": ctype})
+                ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+                ctype = _DOC_CTYPES.get(ext, "application/octet-stream")
+                url = f"{self.storage_url}/object/{bucket_seg}/{bucket_seg}/parts/{item_seg}/{quote(name, safe='')}"
+                r = http.post(url, content=data, headers={**headers, "Content-Type": ctype})
                 if r.status_code >= 300:
                     raise CarbonReleaseError(f"uploading {name}: HTTP {r.status_code} {r.text[:200]}")
         return out
@@ -1320,13 +1368,22 @@ class DbBackend(CarbonBackend):
         """Fixture lines per operation (``methodOperationTool``): ours are the rows whose item is
         a Fixture; tool rows written for machined parts are left alone."""
         self.calls += 1
+        norm_tools: dict[int, list[str]] = {}
+        for k, v in (tools or {}).items():
+            try:
+                seq_key = int(k)
+            except (TypeError, ValueError) as exc:
+                raise CarbonReleaseError(f"invalid operation seq {k!r}") from exc
+            if seq_key in norm_tools:
+                raise CarbonReleaseError(f"duplicate operation seq {seq_key}")
+            norm_tools[seq_key] = list(v or [])
         with self.tx():
             ops = self._op_ids_by_seq(make_method_id)
-            for seq in tools:
-                if int(seq) not in ops:
+            for seq in norm_tools:
+                if seq not in ops:
                     raise CarbonReleaseError(f"op {seq} is not on the method")
             for seq, op_id in ops.items():
-                want = sorted(set(tools.get(seq, [])))
+                want = sorted(set(norm_tools.get(seq, [])))
                 have = self._q('SELECT t."id", t."toolId" FROM "methodOperationTool" t JOIN "item" i ON i."id" = t."toolId" '
                                'WHERE t."operationId" = %s AND t."companyId" = %s AND i."type" = \'Fixture\' ORDER BY t."id"',
                                (op_id, self.company_id))

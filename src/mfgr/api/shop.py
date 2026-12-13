@@ -26,6 +26,11 @@ row, field, message}]}``; problems the shop already had before the save are retu
 from __future__ import annotations
 
 import io
+import json
+import logging
+import os
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException
@@ -34,11 +39,13 @@ from fastapi.responses import PlainTextResponse
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
 from mfgr.api.service import Conflict, Invalid, Service, carry_review, clean_reason, flags
-from mfgr.api.store import NotFound, now
+from mfgr.api.store import NotFound, content_hash, now
 from mfgr.model import DraftStatus, ShopConfig
 from mfgr.shopconf import csvio, links
 from mfgr.shopconf.store import SECTIONS, changed_rows, diff_section, get_section, is_empty, normalize, version
 from mfgr.shopconf.validate import P, parse_section, problems, with_section
+
+log = logging.getLogger(__name__)
 
 SHOP_ID = "shop"  # the audit trail's key for shop changes
 OPEN = (DraftStatus.drafted, DraftStatus.in_review)
@@ -128,12 +135,28 @@ class ShopApi:
                 out["version"] = version(old) if not diffs else out["version"]
                 out["affected"] = []
                 return out
+            # Compute affected drafts before mutating shop_file or SQLite so exceptions leave no partial commit.
+            affected = self.affected({s: changed_rows(d) for s, d in diffs.items()}, old)
+            shop_path = svc.shop_file.path
+            had_file = shop_path.is_file()
+            old_bytes = shop_path.read_bytes() if had_file else None
             svc.shop_file.write(new)
             at, why = now(), clean_reason(reason)
-            for s, d in diffs.items():
-                svc.store.audit(SHOP_ID, who, action, s, {"version": version(old)},
-                                {"version": out["version"], "diff": d}, at=at, reason=why)
-            out["affected"] = self.affected({s: changed_rows(d) for s, d in diffs.items()}, old)
+            try:
+                with svc.store.tx():
+                    for s, d in diffs.items():
+                        svc.store.audit(SHOP_ID, who, action, s, {"version": version(old)},
+                                        {"version": out["version"], "diff": d}, at=at, reason=why)
+            except BaseException:
+                try:
+                    if had_file and old_bytes is not None:
+                        shop_path.write_bytes(old_bytes)
+                    elif not had_file and shop_path.exists():
+                        shop_path.unlink()
+                except Exception:
+                    log.exception("failed to restore shop_file %s after audit failure", shop_path)
+                raise
+            out["affected"] = affected
             out["shop"] = new.model_dump(mode="json")
             if section is not None:
                 out["section"] = section
@@ -207,20 +230,26 @@ class ShopApi:
             if cur.status not in OPEN:
                 raise Conflict(f"only a drafted or in-review draft is re-drafted for a shop change "
                                f"(this one is {cur.status.value})")
+            prior_status = cur.status.value
+            prior_sha256 = content_hash(cur)
             d = svc._editable(draft_id, who)
             before = flags(d)
             prev = svc._pipeline_values(d)
             new = svc.redraft_draft(d)  # in a worker when the job runner is on
             at = now()
-            new = new.model_copy(update={"status": DraftStatus.in_review})
+            # Transition via the validated state returned by svc._editable rather than blindly forcing status.
+            new = new.model_copy(update={"status": d.status})
             new, carried, merges = carry_review(d, new, prev, who, at)
             if carried["char"]:
                 new = svc._redraw(new, who)
             after = flags(new)
-            svc.store.audit(new.id, who, "redraft", "routing,inspection,drawing", {"flags": len(before)},
+            after_sha256 = content_hash(new)
+            svc.store.audit(new.id, who, "redraft", "routing,inspection,drawing",
+                            {"flags": len(before), "status": prior_status, "content_sha256": prior_sha256},
                             {"flags": len(after), "questions": new.routing.questions,
                              "kept_lines": sorted(carried["op"] + carried["char"]),
-                             "confirmation_dropped": carried["unconfirmed"], "merges": len(merges)},
+                             "confirmation_dropped": carried["unconfirmed"], "merges": len(merges),
+                             "status": new.status.value, "content_sha256": after_sha256},
                             at=at, reason="shop configuration changed")
             for m in merges:
                 svc.store.audit(new.id, who, "merge_needed", f"{m['path']}.{m['field']}",
@@ -264,26 +293,53 @@ class ShopApi:
                 "last_date": dates[-1] if dates else None, "work_centers": out}
 
     def import_history(self, actor, text: str, dry_run: bool = False) -> dict:
-        from mfgr.shopio.history_csv import rows_from_actuals, write_history
+        from mfgr.shopio.history_csv import rows_from_actuals
 
         svc = self.svc
-        drafts = {}
-        for row in svc.store.list_drafts()[::-1]:  # oldest first: the latest draft per part wins
-            d = svc.store.get_draft(row["id"])
-            drafts[(d.part.part_number, d.part.revision)] = d
-        imp = rows_from_actuals(io.StringIO(text), drafts, self.shop())
-        out = {"summary": imp.summary(), "imported": len(imp.rows), "skipped": imp.skipped, "dry_run": dry_run}
-        if dry_run or not imp.rows:
-            out["affected"] = []
-            return out
         with svc._acting(actor) as who, svc._lock:
-            write_history(imp.rows, svc.history_path)
+            drafts = {}
+            for row in svc.store.list_drafts()[::-1]:  # oldest first: the latest draft per part wins
+                d = svc.store.get_draft(row["id"])
+                drafts[(d.part.part_number, d.part.revision)] = d
+            shop = self.shop()
+            imp = rows_from_actuals(io.StringIO(text), drafts, shop)
+            out = {"summary": imp.summary(), "imported": len(imp.rows), "skipped": imp.skipped, "dry_run": dry_run}
+            if dry_run or not imp.rows:
+                out["affected"] = []
+                return out
             wcs = sorted({r["work_center_id"] for r in imp.rows})
-            svc.store.audit(SHOP_ID, who, "history_import", "time_history", None,
-                            {"rows": len(imp.rows), "work_centers": wcs, "skipped": len(imp.skipped)},
-                            reason="actuals CSV import")
-        out["affected"] = self.affected({"time_history": set(wcs)})
-        return out
+            affected = self.affected({"time_history": set(wcs)}, shop)
+            hist_path = Path(svc.history_path)
+            hist_path.parent.mkdir(parents=True, exist_ok=True)
+            had_file = hist_path.is_file()
+            old_bytes = hist_path.read_bytes() if had_file else b""
+            sep = b"\n" if old_bytes and not old_bytes.endswith(b"\n") else b""
+            new_lines = "".join(json.dumps(r) + "\n" for r in imp.rows).encode("utf-8")
+            fd, tmp_name = tempfile.mkstemp(prefix=".hist_", suffix=".tmp", dir=str(hist_path.parent))
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(old_bytes + sep + new_lines)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                with svc.store.tx():
+                    svc.store.audit(SHOP_ID, who, "history_import", "time_history", None,
+                                    {"rows": len(imp.rows), "work_centers": wcs, "skipped": len(imp.skipped)},
+                                    reason="actuals CSV import")
+                    os.replace(tmp_path, hist_path)
+            except BaseException:
+                try:
+                    if tmp_path.exists():
+                        tmp_path.unlink()
+                    if had_file:
+                        hist_path.write_bytes(old_bytes)
+                    elif hist_path.exists():
+                        hist_path.unlink()
+                except Exception:
+                    log.exception("failed to restore history file %s after import rollback", hist_path)
+                raise
+            out["affected"] = affected
+            return out
 
 
 def router(svc: Service, asm_svc=None) -> APIRouter:

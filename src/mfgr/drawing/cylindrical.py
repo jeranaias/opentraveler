@@ -22,6 +22,8 @@ Architecture:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -228,6 +230,68 @@ class CylindricalShellSpec:
     section_b_x: float | None = None
     sheet_size: Literal["A1", "A2"] = "A1"
     watermark: str | None = None  # auto-populated when checked_by/approved_by blank
+    content_hash: str = ""
+    signer_record: dict | None = None
+
+
+def compute_cylindrical_content_hash(spec: CylindricalShellSpec) -> str:
+    """Compute a deterministic SHA-256 content hash covering spec inputs and STEP geometry."""
+    step_p = Path(spec.step_path)
+    step_digest = ""
+    if step_p.is_file():
+        h_file = hashlib.sha256()
+        with step_p.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h_file.update(chunk)
+        step_digest = h_file.hexdigest()
+    payload = {
+        "part_number": spec.part_number,
+        "revision": spec.revision,
+        "description": spec.description,
+        "material": spec.material,
+        "finish": spec.finish,
+        "step_sha256": step_digest or str(spec.step_path),
+        "length_tol_mm": spec.length_tol_mm,
+        "od_tol_mm": spec.od_tol_mm,
+        "cutout_tol_mm": spec.cutout_tol_mm,
+        "wall_tol_pct": spec.wall_tol_pct,
+        "hoop_bands": [
+            (hb.x0, hb.x1, hb.label, hb.thickness_min_mm, hb.thickness_max_mm)
+            for hb in spec.hoop_bands
+        ],
+        "winding_rows": [
+            (rw.ply_id, rw.material, rw.orientation, rw.thickness_mm, rw.stations)
+            for rw in spec.winding_rows
+        ],
+        "notes": list(spec.notes),
+    }
+    raw_bytes = json.dumps(payload, sort_keys=True, ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(raw_bytes).hexdigest()
+
+
+def _is_verified_cylindrical_release(spec: CylindricalShellSpec) -> bool:
+    """Verify independent checker/approver identities, revision match, and SHA-256 content integrity."""
+    chk = spec.checked_by.strip()
+    app = spec.approved_by.strip()
+    if not chk or not app or chk.lower() == app.lower():
+        return False
+    rec = spec.signer_record
+    if not isinstance(rec, dict):
+        return False
+    if str(rec.get("rev") or spec.revision).strip() != spec.revision.strip():
+        return False
+    rec_chk = str(rec.get("checked_by") or "").strip()
+    rec_app = str(rec.get("approved_by") or "").strip()
+    if rec_chk != chk or rec_app != app:
+        return False
+    rec_hash = str(rec.get("content_hash") or "").strip()
+    spec_hash = spec.content_hash.strip()
+    expected = compute_cylindrical_content_hash(spec)
+    if rec_hash != expected:
+        return False
+    if spec_hash and spec_hash != expected:
+        return False
+    return True
 
 
 @dataclass
@@ -289,25 +353,60 @@ def analyze_cylindrical_shell(shape) -> CylindricalShellGeometry:
     ap = GProp_GProps()
     BRepGProp.SurfaceProperties_s(shape, ap)
 
-    cyl_faces: list[tuple[float, object]] = []
+    cyl_faces: list[tuple[float, float, np.ndarray, np.ndarray, object]] = []
     exp = TopExp_Explorer(shape, TopAbs_FACE)
     while exp.More():
         f = _cast(exp.Current(), "Face")
         exp.Next()
         s = BRepAdaptor_Surface(f)
         if s.GetType() == GeomAbs_Cylinder:
-            cyl_faces.append((float(s.Cylinder().Radius()), f))
+            cyl = s.Cylinder()
+            ax = cyl.Axis()
+            d = ax.Direction()
+            dv = np.array([float(d.X()), float(d.Y()), float(d.Z())], dtype=float)
+            dv /= max(float(np.linalg.norm(dv)), 1e-12)
+            for comp in dv:
+                if abs(comp) > 1e-6:
+                    if comp < 0:
+                        dv = -dv
+                    break
+            loc = ax.Location()
+            loc_v = np.array([float(loc.X()), float(loc.Y()), float(loc.Z())], dtype=float)
+            fap = GProp_GProps()
+            BRepGProp.SurfaceProperties_s(f, fap)
+            cyl_faces.append((float(cyl.Radius()), float(fap.Mass()), loc_v, dv, f))
 
     if not cyl_faces:
         raise ValueError("No cylindrical faces found in B-rep solid")
 
-    r_out = max(r for r, _ in cyl_faces)
-    inner_radii = [r for r, _ in cyl_faces if r < r_out - 0.05]
-    r_in = max(inner_radii) if inner_radii else r_out
+    # Group faces by coaxial shell centerline so transverse bolt holes or fillets never masquerade as barrel radii
+    families: list[dict] = []
+    for rad, area, loc_v, dv, f in cyl_faces:
+        perp_pt = loc_v - float(np.dot(loc_v, dv)) * dv
+        matched = None
+        for fam in families:
+            if abs(float(np.dot(fam["axis_dir"], dv))) > 0.999 and float(np.linalg.norm(fam["perp_pt"] - perp_pt)) <= 0.5:
+                matched = fam
+                break
+        if matched is None:
+            families.append({"axis_dir": dv, "perp_pt": perp_pt, "area": area, "faces": [(rad, area, f)]})
+        else:
+            matched["area"] += area
+            matched["faces"].append((rad, area, f))
 
-    # Sample all edges on the outer cylinder face(s)
+    main_fam = max(families, key=lambda fm: fm["area"])
+    fam_faces = main_fam["faces"]
+    r_out = max(r for r, _, _ in fam_faces)
+    inner_radii = [r for r, _, _ in fam_faces if r < r_out - 0.05]
+    if not inner_radii:
+        raise ValueError(f"Cylindrical shell solid has no coaxial inner bore face (only r_out={r_out:.3f} mm found)")
+    r_in = max(inner_radii)
+    if r_in <= 0.0 or r_out <= r_in:
+        raise ValueError(f"Invalid cylindrical shell radii: r_in={r_in:.3f}, r_out={r_out:.3f}")
+
+    # Sample all edges on the primary coaxial outer cylinder face(s)
     outer_pts_list: list[np.ndarray] = []
-    for r, f in cyl_faces:
+    for r, _, f in fam_faces:
         if abs(r - r_out) <= 0.02:
             eexp = TopExp_Explorer(f, TopAbs_EDGE)
             while eexp.More():
@@ -473,7 +572,7 @@ def analyze_cylindrical_shell(shape) -> CylindricalShellGeometry:
     lower_side_pockets: list[ShellCutout] = []
 
     outer_edges: list[dict] = []
-    for r, f in cyl_faces:
+    for r, _, f in fam_faces:
         if abs(r - r_out) <= 0.02:
             eexp = TopExp_Explorer(f, TopAbs_EDGE)
             while eexp.More():
@@ -653,11 +752,50 @@ def extract_section_edges(shape, x_station: float, r_out: float, r_in: float) ->
     sec.Build()
     res = sec.Shape()
 
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
     polys: list[tuple[list[tuple[float, float]], str]] = []
     outer_pts_all: list[tuple[float, float]] = []
+    outer_intervals: list[tuple[float, float]] = []
+    inner_intervals: list[tuple[float, float]] = []
     outer_arc_len = 0.0
     inner_arc_len = 0.0
     cap_count = 0
+
+    def _edge_angle_span(pts_yz: list[tuple[float, float]]) -> tuple[float, float]:
+        angs = [math.atan2(z, y) for y, z in pts_yz]
+        a0 = angs[0]
+        unwrapped = [a0]
+        for ang in angs[1:]:
+            d = (ang - unwrapped[-1] + math.pi) % (2.0 * math.pi) - math.pi
+            unwrapped.append(unwrapped[-1] + d)
+        return min(unwrapped), max(unwrapped)
+
+    def _cov_fraction(intervals: list[tuple[float, float]]) -> float:
+        two_pi = 2.0 * math.pi
+        segs_2pi: list[tuple[float, float]] = []
+        for lo, hi in intervals:
+            span = abs(hi - lo)
+            if span >= two_pi - 1e-4:
+                return 1.0
+            a = lo % two_pi
+            b = a + span
+            if b <= two_pi:
+                segs_2pi.append((a, b))
+            else:
+                segs_2pi.append((a, two_pi))
+                segs_2pi.append((0.0, b - two_pi))
+        if not segs_2pi:
+            return 0.0
+        segs_2pi.sort()
+        merged = [segs_2pi[0]]
+        for s_ang, e_ang in segs_2pi[1:]:
+            if s_ang <= merged[-1][1] + 1e-4:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], e_ang))
+            else:
+                merged.append((s_ang, e_ang))
+        return sum(e - s for s, e in merged) / two_pi
 
     exp = TopExp_Explorer(res, TopAbs_EDGE)
     while exp.More():
@@ -670,25 +808,34 @@ def extract_section_edges(shape, x_station: float, r_out: float, r_in: float) ->
         pts = [(float(c.Value(u).Y()), float(c.Value(u).Z())) for u in np.linspace(u0, u1, n_pts)]
         rs = [math.hypot(y, z) for y, z in pts]
         rmax, rmin = max(rs), min(rs)
-        seg_len = sum(
-            math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
-            for i in range(len(pts) - 1)
-        )
+        lp = GProp_GProps()
+        BRepGProp.LinearProperties_s(e, lp)
+        true_len = float(lp.Mass())
         if abs(rmax - r_out) < 0.08 and abs(rmin - r_out) < 0.08:
             kind = "outer"
             outer_pts_all.extend(pts)
-            outer_arc_len += seg_len
+            outer_arc_len += true_len
+            outer_intervals.append(_edge_angle_span(pts))
         elif abs(rmax - r_in) < 0.08 and abs(rmin - r_in) < 0.08:
             kind = "inner"
-            inner_arc_len += seg_len
+            inner_arc_len += true_len
+            inner_intervals.append(_edge_angle_span(pts))
         else:
             kind = "cap"
             cap_count += 1
         polys.append((pts, kind))
 
-    outer_cov = outer_arc_len / (2.0 * math.pi * r_out) if r_out > 0 else 0.0
-    inner_cov = inner_arc_len / (2.0 * math.pi * r_in) if r_in > 0 else 0.0
-    is_closed = outer_cov >= 0.99 and inner_cov >= 0.99 and cap_count == 0
+    outer_len_cov = outer_arc_len / (2.0 * math.pi * r_out) if r_out > 0 else 0.0
+    inner_len_cov = inner_arc_len / (2.0 * math.pi * r_in) if r_in > 0 else 0.0
+    outer_cov = max(_cov_fraction(outer_intervals), outer_len_cov)
+    inner_cov = max(_cov_fraction(inner_intervals), inner_len_cov)
+    is_closed = (
+        _cov_fraction(outer_intervals) >= 0.9999
+        and _cov_fraction(inner_intervals) >= 0.9999
+        and cap_count == 0
+        and outer_cov >= 0.9999
+        and inner_cov >= 0.9999
+    )
     y_upper_edge = None
     z_upper_min = None
     z_lower_max = None
@@ -1551,22 +1698,23 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
     v_bot = project_view(raw, "bottom", A, V, hidden=False)
     v_iso = project_view(raw, "iso", A, V, hidden=False)
 
-    # Tighten isometric bbox directly from projected visible vertices
-    iso_pts = [pt for pl in v_iso.visible for pt in pl]
-    if iso_pts:
-        v_iso.bbox = (
-            min(p[0] for p in iso_pts),
-            min(p[1] for p in iso_pts),
-            max(p[0] for p in iso_pts),
-            max(p[1] for p in iso_pts),
-        )
+    # Tighten orthographic and isometric view bboxes directly from projected vertices
+    for vw in (v_side, v_top, v_bot, v_iso):
+        vw_pts = [pt for pl in (*vw.visible, *vw.hidden) for pt in pl]
+        if vw_pts:
+            vw.bbox = (
+                min(p[0] for p in vw_pts),
+                min(p[1] for p in vw_pts),
+                max(p[0] for p in vw_pts),
+                max(p[1] for p in vw_pts),
+            )
 
     # Pick Section E-E station automatically from the widest UNREINFORCED intact 360-deg bare-barrel span!
     bare_intact_spans = _unreinforced_intact_spans(geo.intact_ring_spans, spec.hoop_bands)
     if spec.section_a_x is not None:
         sec_a_x = float(spec.section_a_x)
         in_band = any(hb.x0 <= sec_a_x <= hb.x1 for hb in spec.hoop_bands)
-        if in_band and bare_intact_spans:
+        if in_band:
             raise ValueError(
                 f"section_a_x={sec_a_x:.1f} cuts through a local hoop reinforcement band; "
                 f"place bare-barrel full-ring section inside unreinforced span {bare_intact_spans}"
@@ -1618,7 +1766,7 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
     iso_sc = 0.1 if (v_iso.bbox[2] - v_iso.bbox[0]) * 0.1 <= 170.0 else 0.05
     iso_sc_str = scale_label(iso_sc)
 
-    is_unsigned = not (spec.checked_by.strip() and spec.approved_by.strip())
+    is_unsigned = not _is_verified_cylindrical_release(spec)
     release_status = (
         "PRE-RELEASE / CHECK PRINT — PENDING SIGN-OFF"
         if is_unsigned
@@ -1663,22 +1811,29 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
     y_side_lo = y_top_lo - top_footroom - vh_sh
     y_bot_lo = y_side_lo - 74.0 - vh_sh
 
+    ox_top = ox_main + (v_top.bbox[0] - geo.x_min) * sc
+    oy_top = y_top_lo + (v_top.bbox[1] + geo.r_out) * sc
+    ox_side = ox_main + (v_side.bbox[0] - geo.x_min) * sc
+    oy_side = y_side_lo + (v_side.bbox[1] + geo.r_out) * sc
+    ox_bot = ox_main + (v_bot.bbox[0] - geo.x_min) * sc
+    oy_bot = y_bot_lo + (v_bot.bbox[1] + geo.r_out) * sc
+
     def mx(x_mod: float) -> float:
-        return ox_main + (x_mod - geo.x_min) * sc
+        return ox_side + (x_mod - v_side.bbox[0]) * sc
 
     def my_top(y_mod: float) -> float:
-        return y_top_lo + (y_mod + geo.r_out) * sc
+        return oy_top + (y_mod - v_top.bbox[1]) * sc
 
     def my_side(z_mod: float) -> float:
-        return y_side_lo + (z_mod + geo.r_out) * sc
+        return oy_side + (z_mod - v_side.bbox[1]) * sc
 
     def my_bot(y_mod: float) -> float:
-        # In bottom view, ydir = [0, -1, 0], so py = -y_mod, bbox y in [-r_out, +r_out]
-        return y_bot_lo + (-y_mod + geo.r_out) * sc
+        # In bottom view, ydir = [0, -1, 0], so py = -y_mod
+        return oy_bot + (-y_mod - v_bot.bbox[1]) * sc
 
-    top_rect = _draw_projected_view(sh, v_top, ox_main, y_top_lo, sc, owner="view:top")
-    side_rect = _draw_projected_view(sh, v_side, ox_main, y_side_lo, sc, owner="view:side")
-    bot_rect = _draw_projected_view(sh, v_bot, ox_main, y_bot_lo, sc, owner="view:bottom")
+    top_rect = _draw_projected_view(sh, v_top, ox_top, oy_top, sc, owner="view:top")
+    side_rect = _draw_projected_view(sh, v_side, ox_side, oy_side, sc, owner="view:side")
+    bot_rect = _draw_projected_view(sh, v_bot, ox_bot, oy_bot, sc, owner="view:bottom")
 
     # Centerlines on all three principal views (3.5 mm overrun per CON-04; flush aft on open-slot side view)
     has_aft_open_slot = bool(geo.side_slots and geo.side_slots[0].x1 >= geo.x_max - 1.0)
@@ -1756,7 +1911,7 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
             text_side="right" if (xa - x0_sh) < 42.0 else "auto",
         )
         # Real toleranced chord width (symmetric about BL 0), staggered so left leader runs below right leader (ZERO crossing!)
-        ax_e, ay_e = _snap_to_view_edge(v_top, ox_main, y_top_lo, sc, 0.5 * (xa + xb), my_top(tc.y0))
+        ax_e, ay_e = _snap_to_view_edge(v_top, ox_top, oy_top, sc, 0.5 * (xa + xb), my_top(tc.y0))
         n_top = len(geo.top_cutouts)
         tier_idx = (n_top - 1 - idx)
         ky_e = top_rect[1] - (8.5 + tier_idx * 9.5)
@@ -1774,7 +1929,7 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
         target_tc = geo.top_cutouts[-1]
         # Land strictly on the straight aft edge clear of both corner vertices (Y = 0.50 * y1)
         ax_fcf, ay_fcf = _snap_to_view_edge(
-            v_top, ox_main, y_top_lo, sc, mx(target_tc.x1), my_top(0.50 * target_tc.y1)
+            v_top, ox_top, oy_top, sc, mx(target_tc.x1), my_top(0.50 * target_tc.y1)
         )
         n_open = geo.discrete_opening_count or (
             len(geo.top_cutouts) + len(geo.bottom_cutouts) + 2 * len(geo.side_slots)
@@ -1851,10 +2006,10 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
             sh.add(Line(xba, side_rect[1] - 1.5, xba, side_rect[3] + 1.5, layer=CENTER, style="phantom", owner=f"band:{bi}"))
             sh.add(Line(xbb, side_rect[1] - 1.5, xbb, side_rect[3] + 1.5, layer=CENTER, style="phantom", owner=f"band:{bi}"))
         # Re-stroke side view visible geometry cleanly on top of subtle band shading
-        _draw_projected_view(sh, v_side, ox_main, y_side_lo, sc, owner="view:side_top")
+        _draw_projected_view(sh, v_side, ox_side, oy_side, sc, owner="view:side_top")
         # Leader pointing cleanly to the aft-end hoop band, listing all axial stations right on Side Elevation!
         hb_aft = spec.hoop_bands[-1]
-        ax_hb, ay_hb = _snap_to_view_edge(v_side, ox_main, y_side_lo, sc, mx(0.5 * (hb_aft.x0 + hb_aft.x1)), side_rect[3])
+        ax_hb, ay_hb = _snap_to_view_edge(v_side, ox_side, oy_side, sc, mx(0.5 * (hb_aft.x0 + hb_aft.x1)), side_rect[3])
         sta_summary = ", ".join(f"{hb.x0 - geo.x_min:.0f}-{hb.x1 - geo.x_min:.0f}" for hb in spec.hoop_bands)
         _draw_leader_with_fcf(
             sh,
@@ -1883,7 +2038,7 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
         _draw_dim_h(sh, x_ws0, x_ws1, side_rect[1], side_rect[1], side_rect[1] - 16.5,
                     ws_len_lbl, fs=MIN_SHEET_FONT_MM, owner="dim:ws_len")
         # Peak upper wing-slot Z above WL 0 + forward/aft opening heights
-        ax_pk, ay_pk = _snap_to_view_edge(v_side, ox_main, y_side_lo, sc, mx(ws.peak_x), my_side(ws.peak_z))
+        ax_pk, ay_pk = _snap_to_view_edge(v_side, ox_side, oy_side, sc, mx(ws.peak_x), my_side(ws.peak_z))
         _draw_leader_with_fcf(
             sh,
             ax_pk,
@@ -1943,7 +2098,7 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
         _draw_dim_h(sh, x0_sh, xa, bot_rect[1], bot_rect[1], bot_rect[1] - 21.5,
                     f"{bc.x0 - geo.x_min:.1f} ±{ctol:g} FROM A", fs=MIN_SHEET_FONT_MM, owner=f"dim:bot_off_{bi}")
         # Explicitly show asymmetric PORT / STBD width about BL 0, snapped cleanly to visible cutout edge!
-        ax_b, ay_b = _snap_to_view_edge(v_bot, ox_main, y_bot_lo, sc, 0.5 * (xa + xb), my_bot(bc.y0))
+        ax_b, ay_b = _snap_to_view_edge(v_bot, ox_bot, oy_bot, sc, 0.5 * (xa + xb), my_bot(bc.y0))
         _draw_leader_with_fcf(
             sh,
             ax_b,
@@ -1967,7 +2122,7 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
                     fs=MIN_SHEET_FONT_MM, owner="dim:mg_off")
         # Inboard belly reach from BL 0: reference only (primary keel width is controlled on Section F-F),
         # snapped to the NEAR (upper / PORT -Y) bay edge so the leader never crosses BL 0 or opposite bay!
-        ax_mg, ay_mg = _snap_to_view_edge(v_bot, ox_main, y_bot_lo, sc, mx(mg.peak_x), my_bot(-abs(mg.y0)))
+        ax_mg, ay_mg = _snap_to_view_edge(v_bot, ox_bot, oy_bot, sc, mx(mg.peak_x), my_bot(-abs(mg.y0)))
         _draw_leader_with_fcf(
             sh,
             ax_mg,
@@ -2058,13 +2213,18 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
         owner="dim:secE_od",
     )
 
+    ring_kind = "FULL RING" if sec_a.is_closed_ring else "PARTIAL SECTION (CUTOUT ZONE)"
     sh.add(Text(sec_a_cx, sec_a_cy - r_sec_sh - 12.0,
-                f"SECTION {sec_a_letter}-{sec_a_letter} (STA {sec_a_x:.1f} — FULL RING, TRUE SCALE {sec_sc_str})",
+                f"SECTION {sec_a_letter}-{sec_a_letter} (STA {sec_a_x:.1f} — {ring_kind}, TRUE SCALE {sec_sc_str})",
                 3.6, bold=True, layer=TEXT, owner="section:E", kind="label"))
     sec_e_sub = (
         f"WALL {geo.wall_mm:.2f} mm DRAWN AT TRUE 1.00X SCALE — UNREINFORCED BARREL"
-        if not sec_a_in_band
-        else "WALL DRAWN AT TRUE 1.00X CAD SCALE (REINFORCED ZONE)"
+        if (not sec_a_in_band and sec_a.is_closed_ring)
+        else (
+            "WALL DRAWN AT TRUE 1.00X CAD SCALE (REINFORCED ZONE)"
+            if sec_a_in_band
+            else f"WALL {geo.wall_mm:.2f} mm DRAWN AT TRUE 1.00X SCALE — NON-CLOSED SECTION"
+        )
     )
     sh.add(Text(sec_a_cx, sec_a_cy - r_sec_sh - 17.5, sec_e_sub,
                 MIN_SHEET_FONT_MM, layer=TEXT, owner="section:E", kind="label"))
@@ -2190,6 +2350,13 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
     )
 
 
+def _safe_filename_slug(raw: str, fallback: str) -> str:
+    """Sanitize a filename component and strip path traversal tokens."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip())
+    cleaned = cleaned.replace("..", "_").strip("._-")
+    return cleaned or fallback
+
+
 def write_cylindrical_shell_drawing(
     spec: CylindricalShellSpec,
     out_dir: str | Path,
@@ -2197,13 +2364,18 @@ def write_cylindrical_shell_drawing(
     png_dpi: int | None = 200,
 ) -> tuple[CylindricalShellResult, dict[str, Path]]:
     """Generate and export SVG, PDF (with explicit neutral owner metadata), DXF, and optional PNG."""
-    out = Path(out_dir)
+    out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     res = draft_cylindrical_shell_sheet(spec)
-    stem = f"{spec.part_number}_{spec.revision}"
-    svg_p = out / f"{stem}.svg"
-    pdf_p = out / f"{stem}.pdf"
-    dxf_p = out / f"{stem}.dxf"
+    safe_pn = _safe_filename_slug(spec.part_number, "part")
+    safe_rev = _safe_filename_slug(spec.revision, "0")
+    stem = f"{safe_pn}_{safe_rev}"
+    svg_p = (out / f"{stem}.svg").resolve()
+    pdf_p = (out / f"{stem}.pdf").resolve()
+    dxf_p = (out / f"{stem}.dxf").resolve()
+    for path_obj in (svg_p, pdf_p, dxf_p):
+        if not path_obj.is_relative_to(out):
+            raise ValueError(f"refusing to write outside output directory {out}: {path_obj}")
 
     meta = {
         "author": spec.owner,
@@ -2218,7 +2390,9 @@ def write_cylindrical_shell_drawing(
 
     files: dict[str, Path] = {"svg": svg_p, "pdf": pdf_p, "dxf": dxf_p}
     if png_dpi:
-        png_p = out / f"{stem}.png"
+        png_p = (out / f"{stem}.png").resolve()
+        if not png_p.is_relative_to(out):
+            raise ValueError(f"refusing to write PNG outside output directory {out}: {png_p}")
         rendered = False
         try:
             import fitz
@@ -2238,12 +2412,14 @@ def write_cylindrical_shell_drawing(
 
             pdftoppm = shutil.which("pdftoppm")
             if pdftoppm:
-                tmp_stem = out / f"{stem}_render"
+                tmp_stem = (out / f"{stem}_render").resolve()
+                tmp_png = (out / f"{stem}_render.png").resolve()
+                if not tmp_stem.is_relative_to(out) or not tmp_png.is_relative_to(out):
+                    raise ValueError(f"refusing temporary render outside output directory {out}")
                 subprocess.run(
                     [pdftoppm, "-png", "-r", str(int(png_dpi)), "-singlefile", str(pdf_p), str(tmp_stem)],
                     check=True,
                 )
-                tmp_png = out / f"{stem}_render.png"
                 if tmp_png.exists():
                     if png_p.exists():
                         png_p.unlink()

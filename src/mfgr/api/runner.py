@@ -48,24 +48,17 @@ def _strip_conf(x: Any) -> Any:
     return x
 
 
-_svg_memo: dict[tuple, str] = {}
-
-
 def _file_sha(path: str | None) -> str:
+    """Content SHA-256 of ``path``, or a path-bound missing sentinel on OSError."""
     if not path:
         return ""
     p = Path(path)
+    resolved = str(p.resolve(strict=False))
     try:
-        st = p.stat()
+        with p.open("rb") as fh:
+            return hashlib.file_digest(fh, "sha256").hexdigest()
     except OSError:
-        return "<missing>"
-    key = (str(p), st.st_mtime_ns, st.st_size)
-    got = _svg_memo.get(key)
-    if got is None:
-        if len(_svg_memo) > 4096:
-            _svg_memo.clear()
-        got = _svg_memo[key] = hashlib.sha256(p.read_bytes()).hexdigest()
-    return got
+        return "missing:" + hashlib.sha256(resolved.encode("utf-8")).hexdigest()
 
 
 def gate_key(d: Draft) -> str:

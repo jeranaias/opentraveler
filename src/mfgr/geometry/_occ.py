@@ -9,6 +9,7 @@ drawing module use the same numbering through :func:`face_list`.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field
 
@@ -21,6 +22,7 @@ from OCP.BRepGProp import BRepGProp
 from OCP.BRepLProp import BRepLProp_SLProps
 from OCP.BRepTools import BRepTools
 from OCP.Bnd import Bnd_Box
+from OCP.GCPnts import GCPnts_AbscissaPoint, GCPnts_UniformAbscissa
 from OCP.GeomAbs import (
     GeomAbs_Circle,
     GeomAbs_Cone,
@@ -44,6 +46,8 @@ from OCP.TopAbs import (
 )
 from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopoDS import TopoDS
+
+log = logging.getLogger(__name__)
 
 try:  # OCP < 7.8
     from OCP.TopTools import TopTools_IndexedMapOfShape
@@ -80,15 +84,25 @@ def canon_dir(d: np.ndarray) -> np.ndarray:
     return d
 
 
-def parallel(a: np.ndarray, b: np.ndarray, tol: float = ANG_TOL) -> bool:
+def _valid_vec(v: np.ndarray | None) -> bool:
+    return v is not None and bool(np.all(np.isfinite(v))) and float(np.linalg.norm(v)) > 1e-12
+
+
+def parallel(a: np.ndarray | None, b: np.ndarray | None, tol: float = ANG_TOL) -> bool:
+    if not _valid_vec(a) or not _valid_vec(b):
+        return False
     return float(np.linalg.norm(np.cross(unit(a), unit(b)))) < tol
 
 
-def perpendicular(a: np.ndarray, b: np.ndarray, tol: float = ANG_TOL) -> bool:
+def perpendicular(a: np.ndarray | None, b: np.ndarray | None, tol: float = ANG_TOL) -> bool:
+    if not _valid_vec(a) or not _valid_vec(b):
+        return False
     return abs(float(np.dot(unit(a), unit(b)))) < tol
 
 
-def angle_between(a: np.ndarray, b: np.ndarray) -> float:
+def angle_between(a: np.ndarray | None, b: np.ndarray | None) -> float:
+    if not _valid_vec(a) or not _valid_vec(b):
+        raise ValueError("angle_between requires non-zero finite vectors")
     c = float(np.clip(np.dot(unit(a), unit(b)), -1.0, 1.0))
     return math.acos(c)
 
@@ -230,12 +244,50 @@ def vertices_of(shape) -> list[np.ndarray]:
     return [vec(BRep_Tool.Pnt_s(_VERTEX(v))) for v in sub_shapes(shape, TopAbs_VERTEX)]
 
 
-def edge_samples(edge, n: int = 9) -> list[np.ndarray]:
-    if BRep_Tool.Degenerated_s(_EDGE(edge)):
-        return []
-    c = BRepAdaptor_Curve(_EDGE(edge))
+def _arc_length_midpoint(c: BRepAdaptor_Curve, length: float) -> np.ndarray:
     a, b = c.FirstParameter(), c.LastParameter()
-    return [vec(c.Value(a + (b - a) * k / (n - 1))) for k in range(n)]
+    if length <= 1e-12:
+        return vec(c.Value(0.5 * (a + b)))
+    try:
+        ab = GCPnts_AbscissaPoint(c, 0.5 * length, a)
+        if ab.IsDone():
+            return vec(c.Value(ab.Parameter()))
+        log.warning("GCPnts_AbscissaPoint midpoint did not converge; falling back to parameter midpoint")
+    except Exception as exc:
+        log.warning("GCPnts_AbscissaPoint midpoint failed (%s); falling back to parameter midpoint", exc)
+    return vec(c.Value(0.5 * (a + b)))
+
+
+def _curve_samples(c: BRepAdaptor_Curve, length: float, n: int) -> list[np.ndarray]:
+    if n <= 0:
+        return []
+    a, b = c.FirstParameter(), c.LastParameter()
+    if n == 1:
+        return [_arc_length_midpoint(c, length)]
+    if length <= 1e-12:
+        return [vec(c.Value(a + (b - a) * j / (n - 1))) for j in range(n)]
+    try:
+        ua = GCPnts_UniformAbscissa(c, n)
+        if ua.IsDone() and ua.NbPoints() == n:
+            return [vec(c.Value(ua.Parameter(j))) for j in range(1, n + 1)]
+        pts: list[np.ndarray] = []
+        for j in range(n):
+            ab = GCPnts_AbscissaPoint(c, length * j / (n - 1), a)
+            if not ab.IsDone():
+                raise RuntimeError("GCPnts_AbscissaPoint did not converge")
+            pts.append(vec(c.Value(ab.Parameter())))
+        return pts
+    except Exception as exc:
+        log.warning("arc-length curve resampling failed (%s); falling back to uniform parameter spacing", exc)
+    return [vec(c.Value(a + (b - a) * j / (n - 1))) for j in range(n)]
+
+
+def edge_samples(edge, n: int = 9) -> list[np.ndarray]:
+    e = _EDGE(edge)
+    if BRep_Tool.Degenerated_s(e) or n <= 0:
+        return []
+    c = BRepAdaptor_Curve(e)
+    return _curve_samples(c, edge_length(e), n)
 
 
 def classify_point(face, p: np.ndarray, tol: float = 1e-4) -> str:
@@ -247,8 +299,10 @@ def classify_point(face, p: np.ndarray, tol: float = 1e-4) -> str:
     return "out"
 
 
-def ray_blocked(shape, origin: np.ndarray, direction: np.ndarray, start: float = 1e-2) -> bool:
+def ray_blocked(shape, origin: np.ndarray, direction: np.ndarray | None, start: float = 1e-2) -> bool:
     """True if the ray origin + s*direction (s > start) hits the shape."""
+    if not _valid_vec(direction):
+        return False
     inter = IntCurvesFace_ShapeIntersector()
     inter.Load(shape, 1e-6)
     d = unit(direction)
@@ -256,10 +310,12 @@ def ray_blocked(shape, origin: np.ndarray, direction: np.ndarray, start: float =
     return inter.NbPnt() > 0
 
 
-def ray_backing_plane(shape, origin: np.ndarray, direction: np.ndarray, start: float = 1e-2) -> float | None:
+def ray_backing_plane(shape, origin: np.ndarray, direction: np.ndarray | None, start: float = 1e-2) -> float | None:
     """Distance along the ray to the first face it meets when that face is a plane
     square to the ray (the face behind a pocket floor); None when the first face is
     curved or slanted, or nothing is hit."""
+    if not _valid_vec(direction):
+        return None
     inter = IntCurvesFace_ShapeIntersector()
     inter.Load(shape, 1e-6)
     d = unit(direction)
@@ -298,7 +354,7 @@ class FaceRec:
     stype: str  # plane / cylinder / cone / torus / sphere / other
     area: float
     centroid: np.ndarray
-    normal: np.ndarray  # outward normal at the interior point
+    normal: np.ndarray | None  # outward normal at the interior point (None when undefined)
     point: np.ndarray  # a point inside the face
     edges: list[int] = field(default_factory=list)
     outer_edges: list[int] = field(default_factory=list)
@@ -308,12 +364,13 @@ class FaceRec:
     radius: float = 0.0  # cylinder radius, cone ref radius, torus major radius, sphere radius
     minor_radius: float = 0.0
     semi_angle: float = 0.0
-    concave: bool = False  # material outside the surface (holes, inner fillets)
+    concave: bool | None = False  # material outside the surface (holes, inner fillets); None if normal undefined
     t_range: tuple[float, float] = (0.0, 0.0)  # axial extent along `axis`
     r_range: tuple[float, float] = (0.0, 0.0)  # cone radius range
     u_span: float = 0.0
     center: np.ndarray | None = None  # sphere center
-    plane_d: float = 0.0  # plane: dot(normal, point)
+    plane_d: float | None = None  # plane: dot(normal, point) when normal is defined
+    normal_undefined: bool = False
 
 
 def _normal(ad: BRepAdaptor_Surface, face, u: float, v: float) -> np.ndarray | None:
@@ -369,15 +426,26 @@ def build_records(shape) -> tuple[list[FaceRec], dict[int, EdgeRec]]:
         u, v = _interior_uv(f, ad)
         p = vec(ad.Value(u, v))
         n = _normal(ad, f, u, v)
-        if n is None:
-            n = np.zeros(3)
-        rec = FaceRec(idx=i, face=f, stype="other", area=area, centroid=cen, normal=n, point=p)
+        normal_undef = n is None
+        rec = FaceRec(
+            idx=i,
+            face=f,
+            stype="other",
+            area=area,
+            centroid=cen,
+            normal=n,
+            point=p,
+            concave=None if normal_undef else False,
+            plane_d=None,
+            normal_undefined=normal_undef,
+        )
         u0, u1 = ad.FirstUParameter(), ad.LastUParameter()
         v0, v1 = ad.FirstVParameter(), ad.LastVParameter()
         rec.u_span = u1 - u0
         if st == GeomAbs_Plane:
             rec.stype = "plane"
-            rec.plane_d = float(np.dot(n, p))
+            if n is not None:
+                rec.plane_d = float(np.dot(n, p))
         elif st == GeomAbs_Cylinder:
             cyl = ad.Cylinder()
             ax = cyl.Axis()
@@ -409,15 +477,16 @@ def build_records(shape) -> tuple[list[FaceRec], dict[int, EdgeRec]]:
             rec.t_range = (min(ts), max(ts))
             rs = [float(np.linalg.norm(rec.axis.radial(vec(ad.Value(um, vv))))) for vv in (v0, v1)]
             rec.r_range = (min(rs), max(rs))
-            radial = rec.axis.radial(p)
-            if rec.stype == "torus":
-                # concave if the normal points toward the tube's center circle
-                rn = unit(radial)
-                tube_c = rec.axis.at(rec.axis.t(p)) + rn * rec.radius
-                rec.concave = float(np.dot(n, p - tube_c)) < 0
-            else:
-                rec.concave = float(np.dot(n, radial)) < 0
-        elif rec.stype == "sphere" and rec.center is not None:
+            if n is not None:
+                radial = rec.axis.radial(p)
+                if rec.stype == "torus":
+                    # concave if the normal points toward the tube's center circle
+                    rn = unit(radial)
+                    tube_c = rec.axis.at(rec.axis.t(p)) + rn * rec.radius
+                    rec.concave = float(np.dot(n, p - tube_c)) < 0
+                else:
+                    rec.concave = float(np.dot(n, radial)) < 0
+        elif rec.stype == "sphere" and rec.center is not None and n is not None:
             rec.concave = float(np.dot(n, p - rec.center)) < 0
         # edges
         for e in sub_shapes(f, TopAbs_EDGE):
@@ -447,11 +516,11 @@ def _edge_rec(k: int, e) -> EdgeRec:
     if BRep_Tool.Degenerated_s(edge):
         return EdgeRec(idx=k, length=0.0, kind="degenerate", mid=None)
     c = BRepAdaptor_Curve(edge)
-    a, b = c.FirstParameter(), c.LastParameter()
-    mid = vec(c.Value(0.5 * (a + b)))
+    length = edge_length(edge)
+    mid = _arc_length_midpoint(c, length)
     t = c.GetType()
-    rec = EdgeRec(idx=k, length=edge_length(edge), kind="other", mid=mid)
-    rec.samples = [vec(c.Value(a + (b - a) * j / 8)) for j in range(9)]
+    rec = EdgeRec(idx=k, length=length, kind="other", mid=mid)
+    rec.samples = _curve_samples(c, length, 9)
     if t == GeomAbs_Line:
         rec.kind = "line"
         rec.direction = unit(rec.samples[-1] - rec.samples[0])

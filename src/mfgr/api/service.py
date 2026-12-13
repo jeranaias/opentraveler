@@ -24,6 +24,7 @@ Roles (reviewer, approver) are checked by the HTTP layer; see :mod:`mfgr.api.aut
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import contextlib
 import hashlib
 import inspect
@@ -32,13 +33,14 @@ import os
 import re
 import shutil
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
 from mfgr import pipeline
 from mfgr.api.auth import Identity
-from mfgr.api.carbon import CarbonConfig, basic_release, make_backend, release_fn
+from mfgr.api.carbon import CarbonConfig, basic_release, make_backend, redact_error, release_fn
 from mfgr.api.store import ACTING_AUTH, NotFound, Store, content_hash, now
 from mfgr.carbon.base import CarbonBackend
 from mfgr.model import (Confidence, Draft, DraftStatus, PartInput, PrintSpec, ReleaseResult, answered_questions,
@@ -48,7 +50,10 @@ log = logging.getLogger(__name__)
 
 ENGINEER_CONFIRMED = "engineer confirmed"
 #: audit actions that make someone an author of a draft revision (G047)
-AUTHOR_ACTIONS = ("edit", "confirm", "merge_resolved", "answer")
+AUTHOR_ACTIONS = (
+    "edit", "confirm", "merge_resolved", "answer",
+    "question_answered", "drawing_attached", "drawing_detached",
+)
 
 
 def independent_approval_from_env(env=None) -> bool:
@@ -317,42 +322,113 @@ def lint_drawing(d: Draft) -> dict:
         return {"ok": None, "error": f"{type(e).__name__}: {e}"}
 
 
-_files_hash_memo: dict[tuple, str] = {}
+_MAX_FILES_HASH_MEMO = 256
+_FILES_HASH_TTL_S = 5.0
+_CHUNK_BYTES = 65536
+_LARGE_FILE_BYTES = 1024 * 1024
+_files_hash_lock = threading.RLock()
+_files_hash_memo: OrderedDict[tuple, tuple[float, str]] = OrderedDict()
 
 
-def _stat_key(p: str | None) -> tuple:
+def _sample_head_tail(fh, size: int) -> str:
+    """Hash bounded head+tail chunks so large files get a content-bound cache key without full read."""
+    sh = hashlib.sha256()
+    fh.seek(0)
+    sh.update(fh.read(_CHUNK_BYTES))
+    if size > _CHUNK_BYTES:
+        fh.seek(max(0, size - _CHUNK_BYTES))
+        sh.update(fh.read(_CHUNK_BYTES))
+    return sh.hexdigest()
+
+
+def _single_file_digest(p: str | None) -> tuple[str, tuple]:
+    """Compute a consistent SHA-256 digest and post-check stat signature for one file path."""
     if not p:
-        return ("",)
+        return "", ("",)
+    path = Path(p)
+    resolved = str(path.resolve(strict=False))
     try:
-        st = os.stat(p)
-        return (p, st.st_mtime_ns, st.st_size)
+        st_before = os.stat(path)
     except OSError:
-        return (p, None)
+        missing = "missing:" + hashlib.sha256(resolved.encode("utf-8")).hexdigest()
+        return missing, (resolved, None)
+
+    if st_before.st_size <= _LARGE_FILE_BYTES:
+        try:
+            with path.open("rb") as fh:
+                digest = hashlib.file_digest(fh, "sha256").hexdigest()
+            st_after = os.stat(path)
+        except OSError:
+            missing = "missing:" + hashlib.sha256(resolved.encode("utf-8")).hexdigest()
+            return missing, (resolved, None)
+        if (st_after.st_mtime_ns, st_after.st_ctime_ns, st_after.st_size, st_after.st_ino) != (
+            st_before.st_mtime_ns, st_before.st_ctime_ns, st_before.st_size, st_before.st_ino
+        ):
+            raise OSError("file modified during hash")
+        return digest, (resolved, st_after.st_dev, st_after.st_ino, st_after.st_mtime_ns, st_after.st_size)
+
+    try:
+        with path.open("rb") as fh:
+            sample = _sample_head_tail(fh, st_before.st_size)
+            memo_key = (
+                resolved,
+                st_before.st_dev,
+                st_before.st_ino,
+                st_before.st_mtime_ns,
+                st_before.st_ctime_ns,
+                st_before.st_size,
+                sample,
+            )
+            now_mono = time.monotonic()
+            cached = _files_hash_memo.get(memo_key)
+            if cached is not None and (now_mono - cached[0]) <= _FILES_HASH_TTL_S:
+                _files_hash_memo.move_to_end(memo_key)
+                return cached[1], memo_key
+            fh.seek(0)
+            fh_hash = hashlib.sha256()
+            while chunk := fh.read(_CHUNK_BYTES):
+                fh_hash.update(chunk)
+            digest = fh_hash.hexdigest()
+        st_after = os.stat(path)
+    except OSError:
+        missing = "missing:" + hashlib.sha256(resolved.encode("utf-8")).hexdigest()
+        return missing, (resolved, None)
+    if (st_after.st_mtime_ns, st_after.st_ctime_ns, st_after.st_size, st_after.st_ino) != (
+        st_before.st_mtime_ns, st_before.st_ctime_ns, st_before.st_size, st_before.st_ino
+    ):
+        raise OSError("file modified during hash")
+    _files_hash_memo[memo_key] = (time.monotonic(), digest)
+    _files_hash_memo.move_to_end(memo_key)
+    while len(_files_hash_memo) > _MAX_FILES_HASH_MEMO:
+        _files_hash_memo.popitem(last=False)
+    return digest, memo_key
 
 
 def drawing_files_hash(d: Draft) -> str:
-    """Digest of the drawing files on disk (svg, pdf, dxf): the sheet the approver looked at.
-    Remembered by the files' paths, sizes and modification times (no re-read per view)."""
+    """Consistent SHA-256 digest of the drawing files on disk (svg, pdf, dxf, shop PDF)."""
     paths = [d.drawing.svg_path, d.drawing.pdf_path, d.drawing.dxf_path]
     if d.part.drawing_pdf:
         paths.append(d.part.drawing_pdf)
-    key = tuple(_stat_key(p) for p in paths)
-    got = _files_hash_memo.get(key)
-    if got is None:
-        if len(_files_hash_memo) > 4096:
-            _files_hash_memo.clear()
-        got = _files_hash_memo[key] = _drawing_files_hash(paths)
-    return got
+    with _files_hash_lock:
+        return _drawing_files_hash(paths)
 
 
 def _drawing_files_hash(paths: list) -> str:
+    for _attempt in range(3):
+        try:
+            h = hashlib.sha256()
+            for p in paths:
+                h.update((Path(p).name if p else "").encode("utf-8"))
+                digest, _ = _single_file_digest(p)
+                h.update(digest.encode("utf-8"))
+            return h.hexdigest()
+        except OSError:
+            continue
     h = hashlib.sha256()
     for p in paths:
-        h.update((Path(p).name if p else "").encode())
-        try:
-            h.update(Path(p).read_bytes() if p else b"")
-        except OSError:
-            h.update(b"<missing>")
+        h.update((Path(p).name if p else "").encode("utf-8"))
+        resolved = str(Path(p).resolve(strict=False)) if p else ""
+        h.update(("missing:" + hashlib.sha256(resolved.encode("utf-8")).hexdigest()).encode("utf-8"))
     return h.hexdigest()
 
 
@@ -723,7 +799,7 @@ class Service:
         if d.status == DraftStatus.approved or (d.status == DraftStatus.failed and d.approved_by):
             self.store.audit(d.id, actor, "approval_revoked", "approved_by", d.approved_by, None,
                              reason="draft changed since it was approved")
-            self.store.clear_approval(d.id)
+            self.store.clear_approval(d.id, actor=actor, reason="draft changed since it was approved")
             d = d.model_copy(update={"approved_by": None, "approved_at": None, "approval_sha256": None})
         return d.model_copy(update={"status": DraftStatus.in_review})
 
@@ -743,7 +819,7 @@ class Service:
             if d.approved_by:
                 self.store.audit(d.id, who, "approval_revoked", "approved_by", d.approved_by, None,
                                  reason="draft withdrawn")
-                self.store.clear_approval(d.id)
+                self.store.clear_approval(d.id, actor=who, reason="draft withdrawn")
                 d = d.model_copy(update={"approved_by": None, "approved_at": None, "approval_sha256": None})
             old = d.status.value
             d = d.model_copy(update={"status": DraftStatus.withdrawn})
@@ -1226,8 +1302,13 @@ class Service:
             reason = "no signed approval on record"
         elif appr["content_sha256"] != content_hash(d):
             reason = "draft changed since it was approved"
-        elif terms is not None and terms["files_sha256"] != drawing_files_hash(d):
-            reason = "drawing files changed since it was approved"
+        elif terms is not None:
+            with self._lock:
+                cur_files_sha = drawing_files_hash(d)
+            if terms["files_sha256"] != cur_files_sha:
+                reason = "drawing files changed since it was approved"
+            else:
+                return {"valid": True, "without_drawing": bool(terms and terms["without_drawing"])}
         else:
             return {"valid": True, "without_drawing": bool(terms and terms["without_drawing"])}
         return {"valid": False, "reason": reason}
@@ -1258,7 +1339,7 @@ class Service:
         if d.status != DraftStatus.approved or st is None or st["valid"]:
             return d
         self.store.audit(d.id, actor, "approval_revoked", "approved_by", d.approved_by, None, reason=st["reason"])
-        self.store.clear_approval(d.id)
+        self.store.clear_approval(d.id, actor=actor, reason=st["reason"])
         d = d.model_copy(update={"status": DraftStatus.in_review, "approved_by": None, "approved_at": None})
         self.store.save_draft(d)
         return d
@@ -1282,7 +1363,8 @@ class Service:
             d = self.store.get_draft(draft_id)
             if d.status not in (DraftStatus.drafted, DraftStatus.in_review):
                 return  # the normal checks report the state
-            mine = self.authors(draft_id).get(user)
+            authors_by_cf = {k.strip().casefold(): v for k, v in self.authors(draft_id).items()}
+            mine = authors_by_cf.get(user.strip().casefold())
             if not mine:
                 return
             msg = (f"independent approval is required: {user} edited or confirmed "
@@ -1305,9 +1387,12 @@ class Service:
             raise Invalid(approver_problem(user))
         items = normalize_accept(accept)
         shared = clean_reason(reason)
-        if self.independent_approval:
-            self._check_independent(draft_id, actor, user)
-        with self._acting(actor), self._lock, self.store.tx():
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(self._acting(actor))
+            stack.enter_context(self._lock)
+            if self.independent_approval:
+                self._check_independent(draft_id, actor, user)
+            stack.enter_context(self.store.tx())
             d = self.store.get_draft(draft_id)
             if self.store.draft_meta(draft_id)["superseded_by"]:
                 raise Conflict("draft was superseded by a newer revision")
@@ -1386,7 +1471,8 @@ class Service:
                 pre = confirmed_confirmations(d).get(c)
                 if pre:
                     accepted.append({"ref": f"confirm:{i}", "reason": pre.get("reason") or "", "confirmed": True,
-                                     "by": pre.get("by"), "at": pre.get("at"), **({"rule": pre["rule"]} if pre.get("rule") else {})})
+                                     "by": pre.get("by"), "at": pre.get("at"),
+                                     **({"rule": pre["rule"]} if pre.get("rule") else {})})
             if withheld and waiver_why:
                 accepted.append({
                     "ref": "drawing_waiver",
@@ -1396,8 +1482,10 @@ class Service:
                     "waived_at": at,
                     "confirmed": True,
                 })
-            self.store.record_approval(d.id, user, at, sha, accepted)
-            self.store.record_approval_terms(d.id, drawing_files_hash(d), withheld)
+            self.store.record_approval(d.id, user, at, sha, accepted, actor=user, reason=shared or waiver_why)
+            self.store.record_approval_terms(
+                d.id, drawing_files_hash(d), withheld, actor=user, reason=shared or waiver_why
+            )
             self.store.audit(d.id, user, "approve", "status", "in_review", "approved", at=at,
                              reason=shared or waiver_why)
             self.store.audit(d.id, user, "sign", "content_sha256", None, sha, at=at)
@@ -1406,7 +1494,8 @@ class Service:
                     d.id, user, "release_without_drawing", "drawing", None,
                     {"status": "withheld", "waiver_reason": waiver_why, "waived_by": user, "waived_at": at},
                     at=at,
-                    reason=waiver_why or "the drawing has not passed the checker gate; the release carries the STEP only",
+                    reason=(waiver_why
+                            or "the drawing has not passed the checker gate; the release carries the STEP only"),
                 )
             self.store.save_draft(d)
             return d
@@ -1439,21 +1528,49 @@ class Service:
             return job_id
 
     def run_release(self, job_id: str) -> None:
-        """Background task: push the approved draft into Carbon."""
-        job = self.store.get_job(job_id)
-        d = self.store.get_draft(job["draft_id"])
-        appr = self.store.get_approval(d.id)
-        if not d.approval_sha256 and appr and appr["content_sha256"] == content_hash(d):
-            d = d.model_copy(update={"approval_sha256": appr["content_sha256"]})  # approved before the field
-        terms = self.store.get_approval_terms(d.id)
-        without_drawing = bool(terms and terms["without_drawing"])
+        """Background task: push the approved draft into Carbon (locked, idempotent, closes backend)."""
+        with self._lock, self.store.tx():
+            if hasattr(self.store, "claim_job"):
+                job = self.store.claim_job(job_id)
+            else:
+                job = self.store.get_job(job_id)
+                if job["state"] != "queued":
+                    job = None
+                else:
+                    self.store.set_job(job_id, "running")
+            if job is None:
+                log.info("release job %s already claimed or finished; skipping duplicate run", job_id)
+                return
+            d = self.store.get_draft(job["draft_id"])
+            appr = self.store.get_approval(d.id)
+            if not d.approval_sha256 and appr and appr["content_sha256"] == content_hash(d):
+                d = d.model_copy(update={"approval_sha256": appr["content_sha256"]})  # approved before the field
+            terms = self.store.get_approval_terms(d.id)
+            without_drawing = bool(terms and terms["without_drawing"])
+            st = self.approval_state(d)
+            invalid_reason: str | None = None
+            if d.status != DraftStatus.releasing:
+                invalid_reason = f"draft status is {d.status.value}, expected releasing"
+            elif appr is None or appr["content_sha256"] != content_hash(d):
+                invalid_reason = "draft content no longer matches the signed approval"
+            elif st is not None and not st["valid"]:
+                invalid_reason = f"the signed approval no longer holds: {st['reason']}"
+            if invalid_reason is not None:
+                res = ReleaseResult(draft_id=d.id, ok=False, error=invalid_reason)
+                if d.status == DraftStatus.releasing:
+                    self.store.save_draft(d.model_copy(update={"status": DraftStatus.failed}))
+                    self.store.audit(d.id, "system", "release_failed", "status", "releasing", "failed",
+                                     reason=invalid_reason)
+                self.store.set_job(job_id, "failed", res.model_dump(mode="json"), invalid_reason)
+                return
+
         # approved as "release without drawing": the sheet has not passed the checker gate, so the
         # release carries the STEP only. The signed draft goes as it is (its hash must match the
         # approval); the drawing review is made to fail for this release, so no PDF/DXF is attached.
         from mfgr.carbon.mapping import drawing_withheld
 
         sent = d
-        self.store.set_job(job_id, "running")
+        backend = None
         try:
             backend = self.backend_factory(self.carbon)
             fn = self.release_impl or release_fn()
@@ -1466,15 +1583,38 @@ class Service:
                     result = fn(sent, backend)
             if not isinstance(result, ReleaseResult):
                 result = ReleaseResult.model_validate(result)
+            if result.error:
+                result = result.model_copy(update={"error": redact_error(result.error, self.carbon)})
             if without_drawing and not any(w.startswith("drawing") for w in result.warnings):
                 result.warnings.append(DRAWING_WITHHELD)
-        except Exception as e:  # noqa: BLE001 - reported in the job
-            result = ReleaseResult(draft_id=d.id, ok=False, error=f"{type(e).__name__}: {e}")
+        except Exception as e:  # noqa: BLE001 - logged server-side, scrubbed before storing
+            log.exception("release job %s for draft %s failed", job_id, d.id)
+            result = ReleaseResult(
+                draft_id=d.id,
+                ok=False,
+                error=redact_error(f"{type(e).__name__}: {e}", self.carbon),
+            )
+        finally:
+            if backend is not None:
+                close_fn = getattr(backend, "close", None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception:  # noqa: BLE001 - backend close errors never mask release outcome
+                        log.exception("failed closing Carbon backend after release job %s", job_id)
         ok = result.ok and not result.readback_diff
         if ok and not (result.carbon_item_id and result.carbon_make_method_id):
             ok = False
             result.error = result.error or "Carbon returned no part or make-method id; nothing is released"
         with self._lock, self.store.tx():
+            cur_job = self.store.get_job(job_id)
+            cur_d = self.store.get_draft(d.id)
+            if cur_job["state"] != "running" or cur_d.status != DraftStatus.releasing:
+                log.warning(
+                    "release job %s finished in unexpected state (job=%s, draft=%s)",
+                    job_id, cur_job["state"], cur_d.status.value,
+                )
+                return
             status = DraftStatus.released if ok else DraftStatus.failed
             self.store.save_draft(d.model_copy(update={"status": status}))
             self.store.audit(d.id, "system", "released" if ok else "release_failed", "status",

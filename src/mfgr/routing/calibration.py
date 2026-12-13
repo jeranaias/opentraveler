@@ -90,14 +90,28 @@ class _Target:
     # -- fitting --------------------------------------------------------
     def fit(self, rows: list[dict], seed: int = 0) -> None:
         data = []
-        for r in rows:
+        for idx_row, r in enumerate(rows):
+            if not isinstance(r, dict):
+                log.warning("calibration %s: skipping non-dict history row %s", self.name, idx_row)
+                continue
             f = _feats(r)
+            if not isinstance(f, dict):
+                log.warning("calibration %s: skipping malformed history row %s", self.name, r.get("part_number", idx_row))
+                continue
             phys = f.get(f"physics_{self.name}_min")
             act = r.get(f"actual_{self.name}_min")
             wc = r.get("work_center_id")
             if wc is None or phys is None or act is None:
                 continue
-            phys, act = float(phys), float(act)
+            try:
+                phys, act = float(phys), float(act)
+            except (TypeError, ValueError):
+                row_id = r.get("id") or r.get("part_number") or idx_row
+                log.warning(
+                    "calibration %s: skipping history row %s (%s) with non-numeric times (%r, %r)",
+                    self.name, row_id, wc, phys, act,
+                )
+                continue
             if not (phys > 0 and act > 0 and math.isfinite(phys) and math.isfinite(act)):
                 continue
             data.append((str(wc), _vec(f), phys, act, str(r.get("date") or "")))

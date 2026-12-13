@@ -857,10 +857,18 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
 
     # ---------- files ----------
 
+    def _acting_or_local_anon(ident: Identity, user: str | None, what: str, role: str,
+                              *, require_named: bool = False) -> Identity:
+        if not require_named and ident.mode == "local" and not ident.user and not (user or "").strip():
+            ident = Identity(user="anonymous", roles=ident.roles, mode="local")
+        return auth.acting(ident, user, what, role)
+
     @r.get("/drafts/{draft_id}/files/{kind:path}")
-    def get_draft_file(draft_id: str, kind: str, request: Request):
+    def get_draft_file(draft_id: str, kind: str, request: Request,
+                       ident: Identity = Depends(auth.current_identity)):
         """Read-only download of a draft's source or generated artifact (step, dxf, svg, cut_dxf,
         drawing_pdf, drawing_svg, drawing_dxf, glb) with strict workspace containment."""
+        _acting_or_local_anon(ident, None, "a draft file", REVIEWER)
         if not kind or ".." in kind or "/" in kind or "\\" in kind:
             raise HTTPException(400, "invalid file kind")
         k = kind.strip().lower()
@@ -903,7 +911,9 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         return view(d.id)
 
     @r.get("/files/{draft_id}/{name}")
-    def get_file(draft_id: str, name: str, request: Request):
+    def get_file(draft_id: str, name: str, request: Request,
+                 ident: Identity = Depends(auth.current_identity)):
+        _acting_or_local_anon(ident, None, "a draft file", REVIEWER)
         if not name or ".." in name or "/" in name or "\\" in name:
             raise HTTPException(404, "invalid file name")
         d = svc.store.get_draft(draft_id)
@@ -967,23 +977,31 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         "evidence": "evidence_json",
     }
 
-    def _render_inspection_csv(d) -> tuple[bytes, str]:
+    def _render_inspection_csv(d, units: str = "mm") -> tuple[bytes, str]:
+        from mfgr.exports import units as U
+
         buf = io.StringIO()
         cols = ["id", "feature_id", "description", "nominal", "plus", "minus", "unit", "gauge",
                 "sampling", "operation_seq", "critical", "ready"]
         w = csv.DictWriter(buf, fieldnames=cols, lineterminator="\n")
         w.writeheader()
         for c in d.inspection.characteristics:
+            try:
+                req = U.requirement(c, units)  # type: ignore[arg-type]
+            except U.UnitsError:
+                req = U.requirement(c, "mm")
             w.writerow({
                 "id": c.id, "feature_id": c.feature_id or "", "description": c.label or c.description,
-                "nominal": c.nominal, "plus": c.plus, "minus": c.minus, "unit": c.unit,
-                "gauge": c.gauge, "sampling": c.sampling.kind, "operation_seq": c.operation_seq or "",
-                "critical": c.critical, "ready": c.confidence.ready,
+                "nominal": req.fmt(req.nominal), "plus": req.fmt(req.plus), "minus": req.fmt(req.minus),
+                "unit": req.unit, "gauge": c.gauge, "sampling": c.sampling.kind,
+                "operation_seq": c.operation_seq or "", "critical": c.critical, "ready": c.confidence.ready,
             })
         base = f"{d.part.part_number}_rev{d.part.revision}"
         return buf.getvalue().encode("utf-8"), f"{base}_inspection.csv"
 
     def _render_erp_csv(d) -> tuple[bytes, str]:
+        """Render routing bill-of-operations CSV (setup/run/machine minutes and part counts are
+        invariant across mm and inch display units)."""
         buf = io.StringIO()
         cols = ["part_number", "revision", "make_buy", "material", "quantity", "seq", "work_center_id",
                 "process_id", "description", "setup_min", "run_min_per_part", "machine_min_per_part", "status"]
@@ -1015,7 +1033,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
 
         internal = _EXPORT_KINDS[kind]
         if internal == "inspection_csv":
-            data, fname = _render_inspection_csv(d)
+            data, fname = _render_inspection_csv(d, units)
             return data, fname, "text/csv"
         if internal == "erp_csv":
             data, fname = _render_erp_csv(d)
@@ -1095,7 +1113,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                     for paths in res.values():
                         for fp in paths:
                             zf.write(fp, fp.name)
-                    insp_b, insp_n = _render_inspection_csv(d)
+                    insp_b, insp_n = _render_inspection_csv(d, units)
                     zf.writestr(insp_n, insp_b)
                     erp_b, erp_n = _render_erp_csv(d)
                     zf.writestr(erp_n, erp_b)
@@ -1116,13 +1134,18 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                     zf.write(p, p.name)
             return zbuf.getvalue(), f"{d.part.part_number}_rev{d.part.revision}_{kind}.zip", "application/zip"
 
-    def _prepare_export(draft_id: str, kind: str, units: str, user: str | None, ident: Identity):
+    _APPROVER_EXPORTS = frozenset({"quote", "erp", "erp_csv", "packet", "shop_packet"})
+
+    def _prepare_export(draft_id: str, kind: str, units: str, user: str | None, ident: Identity,
+                        *, require_named: bool = False):
         from mfgr.exports import PrintInfo
 
         if kind not in _EXPORT_KINDS:
             raise HTTPException(404, f"exports are {', '.join(sorted(_EXPORT_KINDS))}")
         if units not in ("mm", "in"):
             raise HTTPException(422, "units is mm or in")
+        need_role = APPROVER if kind in _APPROVER_EXPORTS else REVIEWER
+        actor = _acting_or_local_anon(ident, user, "an export", need_role, require_named=require_named)
         d = svc.store.get_draft(draft_id)
         appr = svc.store.get_approval(draft_id)
         shop = svc._shop_or_none()
@@ -1130,12 +1153,11 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
             raise HTTPException(409, "quote needs a shop config")
         if kind == "print" and d.routing.print_spec is None:
             raise HTTPException(409, "print files are for printed parts")
-        who = ident.user or ((user or "").strip() if ident.mode == "local" else "") or "unnamed (local mode)"
         sup = svc.store.draft_meta(draft_id)["superseded_by"]
         at = now()
-        printed = PrintInfo(printed_by=who, printed_at=at, superseded_by=sup[-1] if sup else None)
+        printed = PrintInfo(printed_by=actor.user, printed_at=at, superseded_by=sup[-1] if sup else None)
         sha = appr["content_sha256"] if appr else None
-        return d, shop, sha, who, at, printed
+        return d, shop, sha, actor, at, printed
 
     @r.get("/drafts/{draft_id}/exports/{kind}")
     def get_export(draft_id: str, kind: str, units: str = "mm", user: str | None = None,
@@ -1143,7 +1165,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         """Read-only, idempotent export download (fai, traveler, qif, quote, print, inspection,
         erp, packet). Never writes files to disk in the workspace or mutates SQLite. Use
         ``POST /drafts/{id}/exports/{kind}`` to persist and audit an export bundle."""
-        d, shop, sha, _who, _at, printed = _prepare_export(draft_id, kind, units, user, ident)
+        d, shop, sha, _actor, _at, printed = _prepare_export(draft_id, kind, units, user, ident)
         data, fname, media_type = _render_export(d, kind, units, shop, sha, printed)
         return Response(content=data, media_type=media_type,
                         headers={"Content-Disposition": f'attachment; filename="{fname}"'})
@@ -1153,7 +1175,7 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                     ident: Identity = Depends(auth.current_identity)):
         """Persist a generated export artifact under the draft directory, record an append-only
         audit entry (who, units, SHA-256), and return the file."""
-        d, shop, sha, who, at, printed = _prepare_export(draft_id, kind, units, user, ident)
+        d, shop, sha, actor, at, printed = _prepare_export(draft_id, kind, units, user, ident, require_named=True)
         data, fname, media_type = _render_export(d, kind, units, shop, sha, printed)
         out_dir = svc.draft_dir(draft_id) / "exports" / units
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -1162,10 +1184,10 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
             raise HTTPException(400, "invalid export filename")
         dest.write_bytes(data)
         digest = hashlib.sha256(data).hexdigest()
-        svc.store.audit(draft_id, who, "export", kind, None,
+        svc.store.audit(draft_id, actor.user, "export", kind, None,
                         {"units": units, "file": dest.name, "sha256": digest, "approval_sha256": sha,
                          "status": d.status.value, "superseded_by": printed.superseded_by},
-                        at=at, auth=ident.stamp())
+                        at=at, auth=actor.stamp())
         return Response(content=data, media_type=media_type,
                         headers={"Content-Disposition": f'attachment; filename="{dest.name}"'})
 
@@ -1182,21 +1204,28 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         req_kinds = b.get("kinds") or (["traveler", "fai", "qif"] + (["quote"] if shop is not None else []))
         if not isinstance(req_kinds, list) or not req_kinds:
             raise HTTPException(422, "kinds must be a non-empty list of export kinds")
-        files_meta = []
+        out_dir = svc.draft_dir(draft_id) / "exports" / units
+        out_root = out_dir.resolve()
+        staged = []
         for k in req_kinds:
             ks = str(k).strip().lower()
-            d, s_obj, sha, who, at, printed = _prepare_export(draft_id, ks, units, user, ident)
+            d, s_obj, sha, actor, at, printed = _prepare_export(draft_id, ks, units, user, ident, require_named=True)
             data, fname, _media = _render_export(d, ks, units, s_obj, sha, printed)
-            out_dir = svc.draft_dir(draft_id) / "exports" / units
-            out_dir.mkdir(parents=True, exist_ok=True)
             dest = (out_dir / sanitize_path_value(fname)).resolve()
-            dest.write_bytes(data)
+            if not dest.is_relative_to(out_root):
+                raise HTTPException(400, "invalid export filename")
             digest = hashlib.sha256(data).hexdigest()
-            svc.store.audit(draft_id, who, "export", ks, None,
-                            {"units": units, "file": dest.name, "sha256": digest, "approval_sha256": sha,
-                             "status": d.status.value, "superseded_by": printed.superseded_by},
-                            at=at, auth=ident.stamp())
-            files_meta.append({"kind": ks, "filename": dest.name, "bytes": len(data), "sha256": digest})
+            staged.append((ks, d, sha, actor, at, printed, dest, data, digest))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        files_meta = []
+        with svc.store.tx():
+            for ks, d, sha, actor, at, printed, dest, data, digest in staged:
+                dest.write_bytes(data)
+                svc.store.audit(draft_id, actor.user, "export", ks, None,
+                                {"units": units, "file": dest.name, "sha256": digest, "approval_sha256": sha,
+                                 "status": d.status.value, "superseded_by": printed.superseded_by},
+                                at=at, auth=actor.stamp())
+                files_meta.append({"kind": ks, "filename": dest.name, "bytes": len(data), "sha256": digest})
         return {"draft_id": draft_id, "units": units, "files": files_meta}
 
     # ---------- shop validation shortcut ----------
@@ -1243,14 +1272,17 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     def compare_revisions(base_project: str | None = None, target_project: str | None = None,
                           base_rev: str | None = None, target_rev: str | None = None,
                           base_draft: str | None = None, target_draft: str | None = None,
-                          project: str | None = None, base: str | None = None, target: str | None = None):
+                          project: str | None = None, base: str | None = None, target: str | None = None,
+                          ident: Identity = Depends(auth.current_identity)):
         """Deterministic JSON diff between two projects, revisions, or drafts."""
+        actor = _acting_or_local_anon(ident, None, "compare", REVIEWER)
         return compare_scopes(
             svc, asm_svc,
             base_project=base_project, target_project=target_project,
             base_rev=base_rev, target_rev=target_rev,
             base_draft=base_draft, target_draft=target_draft,
             project=project, base=base, target=target,
+            identity=actor,
         )
 
     @r.get("/projects/{project}/package.zip")
@@ -1259,8 +1291,9 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         """Read-only in-memory Technical Data Package (TDP) ZIP with MANIFEST_SHA256.json."""
         if units not in ("mm", "in"):
             raise HTTPException(422, "units is mm or in")
-        who = ident.user or ((user or "").strip() if ident.mode == "local" else "") or "unnamed (local mode)"
-        zip_bytes, _manifest = build_project_package_zip(svc, project, asm_svc, printed_by=who, units=units)
+        need_role = APPROVER if svc._shop_or_none() is not None else REVIEWER
+        actor = _acting_or_local_anon(ident, user, "a project package", need_role)
+        zip_bytes, _manifest = build_project_package_zip(svc, project, asm_svc, printed_by=actor.user, units=units)
         safe_proj = re.sub(r"[^A-Za-z0-9._-]+", "_", project).strip("_") or "project"
         return Response(content=zip_bytes, media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{safe_proj}_TDP.zip"'})
@@ -1271,8 +1304,9 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         """Build and stream the project Technical Data Package (TDP) ZIP with MANIFEST_SHA256.json."""
         if units not in ("mm", "in"):
             raise HTTPException(422, "units is mm or in")
-        who = ident.user or ((user or "").strip() if ident.mode == "local" else "") or "unnamed (local mode)"
-        zip_bytes, _manifest = build_project_package_zip(svc, project, asm_svc, printed_by=who, units=units)
+        need_role = APPROVER if svc._shop_or_none() is not None else REVIEWER
+        actor = _acting_or_local_anon(ident, user, "a project package", need_role, require_named=True)
+        zip_bytes, _manifest = build_project_package_zip(svc, project, asm_svc, printed_by=actor.user, units=units)
         safe_proj = re.sub(r"[^A-Za-z0-9._-]+", "_", project).strip("_") or "project"
         return Response(content=zip_bytes, media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{safe_proj}_TDP.zip"'})

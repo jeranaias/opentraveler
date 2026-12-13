@@ -271,6 +271,29 @@ def _draw_splice_symbol(sh: Sheet, sp: Splice, cx: float, cy: float) -> tuple[fl
     return (cx, cy)
 
 
+def _find_unrouted_wires(spec: HarnessSpec) -> list[tuple[Wire, list[str]]]:
+    """Identify any wires whose from/to connector-pin or splice endpoints do not resolve."""
+    pin_keys = {(c.id, pin.pin) for c in spec.connectors for pin in c.pins}
+    splice_keys = {sp.id for sp in spec.splices}
+    unrouted: list[tuple[Wire, list[str]]] = []
+    for w in spec.wires:
+        missing: list[str] = []
+        if not ((w.from_ref, w.from_pin) in pin_keys or w.from_ref in splice_keys):
+            missing.append(f"{w.from_ref}:{w.from_pin}")
+        if not ((w.to_ref, w.to_pin) in pin_keys or w.to_ref in splice_keys):
+            missing.append(f"{w.to_ref}:{w.to_pin}")
+        if missing:
+            unrouted.append((w, missing))
+    return unrouted
+
+
+def _safe_harness_slug(raw: str, fallback: str) -> str:
+    """Sanitize a filename component and strip traversal segments."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip())
+    cleaned = cleaned.replace("..", "_").strip("._-")
+    return cleaned or fallback
+
+
 def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str, total_sheets: int) -> Sheet:
     total_pins = sum(max(len(c.pins), 1) for c in spec.connectors)
     size = "A3" if total_pins <= 26 and len(spec.connectors) <= 6 else "A2"
@@ -346,12 +369,19 @@ def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str
     n_wires = max(len(spec.wires), 1)
     ch_span = max(chan_x1 - chan_x0 - 10.0, 20.0)
     routed_wires: list[tuple[Wire, list[tuple[float, float]]]] = []
+    unrouted_wires: list[tuple[Wire, list[str]]] = []
     vert_segs: list[tuple[float, float, float, float]] = []
     shield_pts: dict[str, list[tuple[float, float]]] = {}
     for wi, w in enumerate(spec.wires):
         p0 = pin_pos.get((w.from_ref, w.from_pin)) or splice_pos.get(w.from_ref)
         p1 = pin_pos.get((w.to_ref, w.to_pin)) or splice_pos.get(w.to_ref)
         if p0 is None or p1 is None:
+            missing: list[str] = []
+            if p0 is None:
+                missing.append(f"{w.from_ref}:{w.from_pin}")
+            if p1 is None:
+                missing.append(f"{w.to_ref}:{w.to_pin}")
+            unrouted_wires.append((w, missing))
             continue
         x_a, y_a = p0
         x_b, y_b = p1
@@ -442,6 +472,19 @@ def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str
                         layer=BORDER, style="thin", closed=True, fill_rgb=(1.0, 1.0, 1.0), stroke=False,
                         owner=f"wirelbl:{w.id}"))
             sh.add(t_lbl)
+
+    if unrouted_wires:
+        miss_desc = ", ".join(f"{w.id} ({'/'.join(m)})" for w, m in unrouted_wires)
+        sh.add(Text(
+            fx0 + 6.0,
+            fy0 + 6.0,
+            f"UNROUTED / MISSING ENDPOINTS: {miss_desc}",
+            2.4,
+            bold=True,
+            anchor="start",
+            owner="warning:unrouted",
+            kind="note",
+        ))
 
     # ---- Right column: Connector Pin-Out Tables (stacked top-down above title block)
     pw_map = _pin_wire_lookup(spec)
@@ -675,6 +718,7 @@ def _sheet2_formboard(
         placed_boxes.append(rect_inflate((ex0, ey0, ex1, ey1), 3.0))
 
     # ---- Bundles and Branches (double-wall harness envelope + centreline + branch length dims)
+    multi_seg_totals: list[str] = []
     for b_idx, bundle in enumerate(spec.bundles):
         for br_idx, br in enumerate(bundle.branches):
             if len(br.points_xy) < 2:
@@ -695,16 +739,25 @@ def _sheet2_formboard(
                 sh.add(Line(a[0], a[1], b_pt[0], b_pt[1],
                             layer=CENTER, style="center", owner=f"cl:{br.id}"))
 
-            # Dimension the longest straight segment of the branch with true branch length
-            best_seg = max(zip(spts, spts[1:]), key=lambda ab: math.hypot(ab[1][0] - ab[0][0], ab[1][1] - ab[0][1]))
-            a_s, b_s = best_seg
+            # Dimension the longest straight segment with true segment length; emit separate total when multi-segment
+            seg_idx, (p_a, p_b) = max(
+                enumerate(zip(br.points_xy, br.points_xy[1:])),
+                key=lambda item: math.hypot(item[1][1][0] - item[1][0][0], item[1][1][1] - item[1][0][1]),
+            )
+            a_s, b_s = spts[seg_idx], spts[seg_idx + 1]
+            seg_len = round(math.hypot(p_b[0] - p_a[0], p_b[1] - p_a[1]), 1)
             # Put upper bundle dimensions above, lower bundle dimensions below
             mid_y = (a_s[1] + b_s[1]) / 2.0
             dim_off = 12.0 if mid_y >= oy + drawn_h * 0.45 else -12.0
             if abs(b_s[0] - a_s[0]) < abs(b_s[1] - a_s[1]):
                 dim_off = -12.0
             blen = br.computed_length_mm()
-            dim_lbl = f"{br.id}: {blen:g} mm"
+            is_multi = len(br.points_xy) > 2 or abs(seg_len - blen) > 0.5
+            if is_multi:
+                dim_lbl = f"{br.id} SEG: {seg_len:g} mm"
+                multi_seg_totals.append(f"{br.id}={blen:g} mm")
+            else:
+                dim_lbl = f"{br.id}: {blen:g} mm"
             _draw_dim_segment(sh, a_s, b_s, dim_off, dim_lbl, owner=f"dim:{br.id}")
             # Register branch dim text box so clamp labels AND leader shafts stay completely clear
             dm_x = (a_s[0] + b_s[0]) / 2.0
@@ -869,7 +922,10 @@ def _sheet2_formboard(
         f"DIMENSIONS IN MILLIMETERS. BRANCH LENGTH TOLERANCE +/- {spec.length_tol_mm:g} MM UNLESS NOTED.",
         "CRIMP CONTACTS WITH CALIBRATED TOOL; PULL-TEST SAMPLE PER IPC/WHMA-A-620.",
         "BALLOON NUMBERS CORRESPOND TO FIND NUMBERS IN HARNESS BOM (SHEET 3).",
-    ] + [n.upper() for n in spec.notes]
+    ]
+    if multi_seg_totals:
+        notes.append("TOTAL MULTI-SEGMENT BRANCH LENGTHS: " + ", ".join(multi_seg_totals) + ".")
+    notes += [n.upper() for n in spec.notes]
     ny = fy0 + 5.0
     lh = 4.6
     max_nw = tbr[0] - fx0 - 16.0
@@ -957,6 +1013,7 @@ def _sheet3_wire_list_and_bom(
     sum_top = tbr[3]
     all_ok = all(c.ok for c in checks)
     s_cols = [("PARAMETER", 68.0, "start"), ("VALUE", sum_w - 68.0, "start")]
+    unrouted = _find_unrouted_wires(spec)
     s_rows = [
         ["TOTAL WIRES / CONDUCTOR LENGTH", f"{len(spec.wires)} wires  /  {total_wire_length_m(spec):.3f} m"],
         ["CONNECTORS / SPLICES / BUNDLES",
@@ -966,6 +1023,11 @@ def _sheet3_wire_list_and_bom(
          "ALL PASS" if all_ok else ", ".join(f"{c.id} FAIL" for c in checks if not c.ok)],
         ["GOVERNING STANDARD", spec.standard],
     ]
+    if unrouted:
+        s_rows.append([
+            "WIRES NOT SHOWN (SHEET 1)",
+            ", ".join(f"{w.id} (missing {'/'.join(m)})" for w, m in unrouted),
+        ])
     _draw_table(sh, x0, sum_top, "HARNESS SUMMARY & VERIFICATION", s_cols, s_rows,
                 row_h=5.2, head_h=5.4, font_size=2.1, owner="summary")
     return sh
@@ -986,8 +1048,35 @@ def harness_sheets(
     s2, choice = _sheet2_formboard(spec, bom, shop, date, total_sheets)
     # Run HAR-01..09 including layout collision check and R3 checks before writing summary on sheet 3
     all_pre = check_harness(spec, [s1, s2], parent_mass_budget_kg=parent_mass_budget_kg, include_extended=True)
+    unrouted = _find_unrouted_wires(spec)
+    if unrouted:
+        unrouted_msgs = [
+            f"wire {w.id} dropped from sheet 1 wiring diagram: unresolved endpoint(s) {', '.join(m)}"
+            for w, m in unrouted
+        ]
+        har02 = next((c for c in all_pre if c.id == "HAR-02"), None)
+        if har02 is not None:
+            har02.ok = False
+            har02.findings.extend(unrouted_msgs)
+        else:
+            all_pre.append(HarnessCheck(id="HAR-02", name="Wire continuity", ok=False,
+                                        severity="critical", findings=unrouted_msgs))
     s3 = _sheet3_wire_list_and_bom(spec, bom, all_pre, shop, date, total_sheets)
     all_checks = check_harness(spec, [s1, s2, s3], parent_mass_budget_kg=parent_mass_budget_kg, include_extended=True)
+    if unrouted:
+        unrouted_msgs = [
+            f"wire {w.id} dropped from sheet 1 wiring diagram: unresolved endpoint(s) {', '.join(m)}"
+            for w, m in unrouted
+        ]
+        har02_f = next((c for c in all_checks if c.id == "HAR-02"), None)
+        if har02_f is not None:
+            har02_f.ok = False
+            for msg in unrouted_msgs:
+                if msg not in har02_f.findings:
+                    har02_f.findings.append(msg)
+        else:
+            all_checks.append(HarnessCheck(id="HAR-02", name="Wire continuity", ok=False,
+                                           severity="critical", findings=unrouted_msgs))
     # Keep HAR-07..09 in checks whenever any fails, or bulkheads/components are defined, or caller opts in
     ext_active = (
         include_all_checks
@@ -1033,10 +1122,11 @@ def write_harness_drawings(
     watermark: str | None = None,
 ) -> tuple[HarnessDrawingOut, dict[str, list[Path] | Path]]:
     """Write per-sheet SVG and DXF files plus one combined multi-page PDF."""
-    out = Path(out_dir)
+    out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     res = harness_sheets(spec, shop=shop, date=date)
-    safe_pn = re.sub(r"[^A-Za-z0-9._-]+", "_", spec.part_number)
+    safe_pn = _safe_harness_slug(spec.part_number, "harness")
+    safe_rev = _safe_harness_slug(spec.revision, "0")
     meta = None
     if shop and shop.title_block:
         t = shop.title_block
@@ -1044,14 +1134,18 @@ def write_harness_drawings(
     svgs: list[Path] = []
     dxfs: list[Path] = []
     for i, (sh, nm) in enumerate(zip(res.sheets, res.sheet_names), start=1):
-        stem = f"{safe_pn}_{spec.revision}_sheet{i}_{nm}"
-        p_svg = out / f"{stem}.svg"
-        p_dxf = out / f"{stem}.dxf"
+        stem = f"{safe_pn}_{safe_rev}_sheet{i}_{nm}"
+        p_svg = (out / f"{stem}.svg").resolve()
+        p_dxf = (out / f"{stem}.dxf").resolve()
+        if not p_svg.is_relative_to(out) or not p_dxf.is_relative_to(out):
+            raise ValueError(f"refusing to write outside output directory {out}: {stem}")
         write_svg(sh, str(p_svg), watermark=watermark)
         write_dxf(sh, str(p_dxf))
         svgs.append(p_svg)
         dxfs.append(p_dxf)
-    p_pdf = out / f"{safe_pn}_{spec.revision}_harness.pdf"
+    p_pdf = (out / f"{safe_pn}_{safe_rev}_harness.pdf").resolve()
+    if not p_pdf.is_relative_to(out):
+        raise ValueError(f"refusing to write PDF outside output directory {out}: {p_pdf}")
     write_pdf_pages(res.sheets, str(p_pdf), title=f"{spec.part_number} rev {spec.revision} wire harness",
                     metadata=meta, watermark=watermark)
     return res, {"svg": svgs, "dxf": dxfs, "pdf": p_pdf}

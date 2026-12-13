@@ -25,13 +25,31 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
+import logging
 import os
 import re
 import tempfile
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from mfgr.model import DraftingProfile, Finish, Process, ShopConfig, ShopTool, ToleranceStep, WorkholdingRule
+
+log = logging.getLogger(__name__)
+
+SHOP_SCHEMA_VERSION = 1
+
+
+class ShopConfigError(ValueError):
+    """Raised when a shop configuration file cannot be validated or migrated."""
+
+    def __init__(self, message: str, *, path: Path | None = None, quarantine_path: Path | None = None):
+        super().__init__(message)
+        self.path = path
+        self.quarantine_path = quarantine_path
 
 #: section name -> (ShopConfig attribute, row key); None key = a single object
 SECTIONS: dict[str, tuple[str | None, str | None]] = {
@@ -187,6 +205,119 @@ def version(shop: ShopConfig) -> str:
     return hashlib.sha256(shop.model_dump_json().encode()).hexdigest()[:16]
 
 
+_TOP_KEY_ALIASES = {
+    "shop_name": "name",
+    "workCenters": "work_centers",
+    "workCenterKinds": "work_center_kinds",
+    "processFamilies": "process_families",
+    "reviewRules": "review_rules",
+    "titleBlock": "title_block",
+    "ratesIncludeOverhead": "rates_include_overhead",
+    "receivingChecks": "receiving_checks",
+    "receivingMassTolPct": "receiving_mass_tol_pct",
+    "assemblyGates": "assembly_gates",
+}
+_WC_KEY_ALIASES = {
+    "work_center_id": "id",
+    "code": "id",
+    "processId": "process_id",
+    "processName": "process_name",
+    "max_envelope": "max_envelope_mm",
+    "envelope_mm": "max_envelope_mm",
+    "maxEnvelopeMm": "max_envelope_mm",
+    "labor_rate": "labor_rate_per_hr",
+    "laborRatePerHr": "labor_rate_per_hr",
+    "machine_rate": "machine_rate_per_hr",
+    "machineRatePerHr": "machine_rate_per_hr",
+    "setup_min": "default_setup_min",
+    "defaultSetupMin": "default_setup_min",
+    "ratesIncludeOverhead": "rates_include_overhead",
+    "carbonId": "carbon_id",
+}
+_MAT_KEY_ALIASES = {
+    "material_code": "code",
+    "id": "code",
+    "density": "density_g_cm3",
+    "densityGcm3": "density_g_cm3",
+    "baseline_mrr": "mrr_cm3_per_min_baseline",
+    "mrr": "mrr_cm3_per_min_baseline",
+    "cuttingClass": "cutting_class",
+    "carbonItem": "carbon_item",
+}
+_FINISH_KEY_ALIASES = {
+    "workCenterId": "work_center_id",
+    "leadDays": "lead_days",
+    "unitCost": "unit_cost",
+    "minimumCost": "minimum_cost",
+    "costBasis": "cost_basis",
+    "carbonSupplierProcessId": "carbon_supplier_process_id",
+}
+_TOOL_KEY_ALIASES = {
+    "diameterMm": "diameter_mm",
+    "carbonItem": "carbon_item",
+}
+_NULL_LIST_FIELDS = (
+    "rules", "processes", "finishes", "review_rules", "workholding",
+    "tools", "work_center_kinds", "process_families", "assembly_gates",
+)
+
+
+def _rename_keys(obj: dict, aliases: dict[str, str]) -> dict:
+    out = dict(obj)
+    for old_k, new_k in aliases.items():
+        if new_k not in out and old_k in out:
+            out[new_k] = out.pop(old_k)
+    return out
+
+
+def _migrate_shop_dict(raw_data: dict) -> dict:
+    """Attempt non-destructive field-level migration for legacy/renamed shop JSON payloads."""
+    data = _rename_keys(raw_data, _TOP_KEY_ALIASES)
+    for fld in _NULL_LIST_FIELDS:
+        if fld in data and data[fld] is None:
+            data[fld] = []
+    if isinstance(data.get("work_centers"), list):
+        wcs = []
+        for item in data["work_centers"]:
+            if isinstance(item, dict):
+                wc = _rename_keys(item, _WC_KEY_ALIASES)
+                if "process_name" not in wc and "process_id" in wc:
+                    wc["process_name"] = wc["process_id"]
+                wcs.append(wc)
+            else:
+                wcs.append(item)
+        data["work_centers"] = wcs
+    if isinstance(data.get("materials"), list):
+        mats = []
+        for item in data["materials"]:
+            if isinstance(item, dict):
+                mat = _rename_keys(item, _MAT_KEY_ALIASES)
+                if mat.get("aliases") is None and "aliases" in mat:
+                    mat["aliases"] = []
+                elif isinstance(mat.get("aliases"), str):
+                    mat["aliases"] = [a.strip() for a in mat["aliases"].split(";") if a.strip()]
+                if mat.get("forms") is None and "forms" in mat:
+                    mat["forms"] = []
+                mats.append(mat)
+            else:
+                mats.append(item)
+        data["materials"] = mats
+    if isinstance(data.get("finishes"), list):
+        fins = []
+        for item in data["finishes"]:
+            if isinstance(item, dict):
+                fin = _rename_keys(item, _FINISH_KEY_ALIASES)
+                if fin.get("keywords") is None and "keywords" in fin:
+                    fin["keywords"] = []
+                fins.append(fin)
+            else:
+                fins.append(item)
+        data["finishes"] = fins
+    if isinstance(data.get("tools"), list):
+        data["tools"] = [_rename_keys(t, _TOOL_KEY_ALIASES) if isinstance(t, dict) else t for t in data["tools"]]
+    return data
+
+
 class ShopFile:
     """One shop file. ``load()`` seeds it when missing."""
 
@@ -196,6 +327,51 @@ class ShopFile:
         self._key: tuple[int, int] | None = None
         self._shop: ShopConfig | None = None
 
+    def _quarantine(self) -> Path | None:
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        target = self.path.with_name(f"{self.path.name}.bad-{ts}")
+        n = 1
+        while target.exists():
+            target = self.path.with_name(f"{self.path.name}.bad-{ts}-{n}")
+            n += 1
+        try:
+            os.replace(self.path, target)
+        except OSError as exc:
+            log.warning("failed to quarantine %s to %s: %s", self.path, target, exc)
+            return None
+        self._shop, self._key = None, None
+        return target
+
+    def _parse_and_migrate(self, raw: str) -> ShopConfig:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            qpath = self._quarantine()
+            raise ShopConfigError(f"corrupt JSON in shop config {self.path}: {exc}",
+                                  path=self.path, quarantine_path=qpath) from exc
+        if not isinstance(data, dict):
+            qpath = self._quarantine()
+            raise ShopConfigError(f"shop config {self.path} must be a JSON object",
+                                  path=self.path, quarantine_path=qpath)
+        sv = data.get("schema_version")
+        if sv is not None and (isinstance(sv, bool) or not isinstance(sv, int) or sv < 0 or sv > SHOP_SCHEMA_VERSION):
+            qpath = self._quarantine()
+            raise ShopConfigError(
+                f"unsupported shop schema_version {sv!r} in {self.path} (supported <= {SHOP_SCHEMA_VERSION})",
+                path=self.path, quarantine_path=qpath)
+        try:
+            return ShopConfig.model_validate(data)
+        except ValidationError:
+            migrated = _migrate_shop_dict(data)
+            try:
+                shop = ShopConfig.model_validate(migrated)
+            except ValidationError as exc2:
+                qpath = self._quarantine()
+                raise ShopConfigError(f"invalid shop config {self.path}: {exc2}",
+                                      path=self.path, quarantine_path=qpath) from exc2
+            log.info("migrated legacy shop config %s", self.path)
+            return shop
+
     def load(self) -> ShopConfig:
         with self._lock:
             if not self.path.is_file():
@@ -203,17 +379,25 @@ class ShopFile:
             st = self.path.stat()
             key = (st.st_mtime_ns, st.st_size)
             if self._shop is None or key != self._key:
-                self._shop = normalize(ShopConfig.model_validate_json(self.path.read_text(encoding="utf-8")))
+                try:
+                    raw = self.path.read_text(encoding="utf-8")
+                except UnicodeDecodeError as exc:
+                    qpath = self._quarantine()
+                    raise ShopConfigError(f"unreadable UTF-8 in shop config {self.path}: {exc}",
+                                          path=self.path, quarantine_path=qpath) from exc
+                self._shop = normalize(self._parse_and_migrate(raw))
                 self._key = key
             return self._shop.model_copy(deep=True)
 
     def write(self, shop: ShopConfig) -> None:
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {"schema_version": SHOP_SCHEMA_VERSION, **shop.model_dump(mode="json")}
+            text = json.dumps(payload, indent=2)
             fd, tmp = tempfile.mkstemp(prefix=".shop-", suffix=".json", dir=self.path.parent)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    fh.write(shop.model_dump_json(indent=2))
+                    fh.write(text)
                 os.replace(tmp, self.path)
             except BaseException:
                 Path(tmp).unlink(missing_ok=True)
@@ -243,10 +427,17 @@ def shop_path(env=None) -> Path | None:
     return None
 
 
-def load_shop() -> ShopConfig:
-    """The configured shop file, or the demo shop when none is configured."""
+def load_shop(*, normalized: bool = False) -> ShopConfig:
+    """The configured shop file, or the demo shop when none is configured.
+
+    Pass ``normalized=True`` to return ``seed_shop(sample=False)`` so ``processes``,
+    ``physics``, and ``drafting`` match file-backed loads; the default preserves
+    ``demo_shop()`` parity for existing unconfigured callers.
+    """
     p = shop_path()
     if p is None:
+        if normalized:
+            return seed_shop(sample=False)
         from mfgr.routing.shop import demo_shop
 
         return demo_shop()
