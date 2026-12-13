@@ -7,9 +7,10 @@ prismatic: pockets/slots/steps) -> chamfers -> fillets -> outer profile -> plana
 
 from __future__ import annotations
 
+from bisect import bisect_left
+from dataclasses import dataclass, field
 import logging
 import math
-from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -37,8 +38,18 @@ log = logging.getLogger(__name__)
 TWO_PI = 2.0 * math.pi
 K_FACTOR = 0.44  # neutral-axis factor for flat-pattern estimates
 
-# metric coarse tap drills -> nominal thread size (flag only, never asserted as a thread)
+# ISO 2306 metric coarse tap drills -> nominal thread size (flag only, never asserted as a thread)
 TAP_DRILLS = {2.5: 3, 3.3: 4, 4.2: 5, 5.0: 6, 6.8: 8, 8.5: 10, 10.2: 12, 12.0: 14, 14.0: 16, 17.5: 20}
+_SHEET_OPPOSE_COS_TOL = 1.5e-4  # ~1.0 deg anti-parallel plane gate aligned with 0.01 normal bucketing
+
+
+def _tag_tap_drill(params: dict[str, float], dia: float, table: dict[float, int] | None = None) -> None:
+    """Attach tap_drill_for_M when diameter matches a metric coarse tap drill within 0.05 mm."""
+    d_round = round(float(dia), 2)
+    for drill, m_size in (TAP_DRILLS if table is None else table).items():
+        if abs(d_round - drill) < 0.051:
+            params["tap_drill_for_M"] = float(m_size)
+            return
 
 
 @dataclass
@@ -113,9 +124,10 @@ class Ctx:
         a[k] = 1.0
         return a
 
-    def add(self, f: RawFeature) -> None:
+    def add(self, f: RawFeature, *, claim: bool = True) -> None:
         self.feats.append(f)
-        self.used.update(f.face_ids)
+        if claim:
+            self.used.update(f.face_ids)
 
 
 # ---------------------------------------------------------------- helpers
@@ -315,10 +327,7 @@ def _emit_hole(ctx: Ctx, st: list[_Seg]) -> None:
         params["depth"] = _r(t1 - t0)
         if len(ordered) > 1:
             params["stepped"] = 1.0
-        d = round(2 * rmin, 2)
-        for drill, m in TAP_DRILLS.items():
-            if abs(d - drill) < 0.051:
-                params["tap_drill_for_M"] = float(m)
+        _tag_tap_drill(params, 2 * rmin)
     else:
         kind = FeatureKind.counterbore
         params["cbore_diameter"] = _r(2 * ordered[0].radius)
@@ -632,7 +641,8 @@ def find_plates(ctx: Ctx) -> None:
                       "extent_" + "xyz"[others[0]]: _r(spans[0]), "extent_" + "xyz"[others[1]]: _r(spans[1])}
             n = np.zeros(3)
             n[k] = 1.0
-            ctx.feats.append(RawFeature(FeatureKind.plate, sorted({F.idx for F in fa + fb}), params, n, centre))
+            # Plate faces deliberately stay unclaimed so downstream recognizers (depressions, extremes) still see them.
+            ctx.add(RawFeature(FeatureKind.plate, sorted({F.idx for F in fa + fb}), params, n, centre), claim=False)
 
 
 def _solid_extent_along(ctx: Ctx, direction: np.ndarray) -> tuple[float, float]:
@@ -674,18 +684,18 @@ def find_depressions(ctx: Ctx) -> None:
     for F in ctx.recs:
         if F.stype != "plane" or F.idx in ctx.used:
             continue
-        ws = _walls(ctx, F)
+        raw_blends: list[int] = []
+        ws = _walls(ctx, F, raw_blends)
         if ws:
-            cands.append((F, ws))
+            cands.append((F, ws, raw_blends))
     cands.sort(key=lambda c: (-round(abs(float(np.dot(c[0].normal, prim))), 6), -round(c[0].area, 6), c[0].idx))
     claimed: set[int] = set()
     boss_walls: set[int] = set()  # the faces lugs stand out of: not a step floor
-    for F, ws in cands:
+    for F, raw_ws, raw_blends in cands:
         if F.idx in claimed or F.idx in ctx.used or F.idx in boss_walls:
             continue
-        blends: list[int] = []
-        ws = [w for w in _walls(ctx, F, blends) if w not in claimed and w not in ctx.used]
-        blends = [b for b in blends if b not in claimed and b not in ctx.used]
+        ws = [w for w in raw_ws if w not in claimed and w not in ctx.used]
+        blends = [b for b in raw_blends if b not in claimed and b not in ctx.used]
         if not ws:
             continue
         if ctx.ray_blocked(F.point, F.normal):
@@ -852,9 +862,7 @@ def _fit_polygonal_circle(pts_2d: list[tuple[float, float]]) -> tuple[float, flo
     """Fit a circle to unique 2D vertices of a closed polygonalized inner loop.
     Returns (cx, cy, radius) when >= POLY_CIRCLE_MIN_EDGES unique vertices lie on a circle
     within RMS <= 1.5% and max deviation <= 3.0% of radius with full angular coverage."""
-    if len(pts_2d) < POLY_CIRCLE_MIN_EDGES:
-        return None
-    # Deduplicate (top/bottom faces share the same 2D projected vertices)
+    # Deduplicate (top/bottom faces share the same 2D projected vertices); enforce min unique count post-dedup
     buckets: dict[tuple[int, int], list[tuple[float, float]]] = {}
     for x, y in pts_2d:
         key = (int(round(x * 1000.0)), int(round(y * 1000.0)))
@@ -960,10 +968,7 @@ def _through_cutouts_along(ctx: Ctx, ax: np.ndarray) -> None:
                 cx, cy, radius = fit
                 dia = 2.0 * radius
                 params_h: dict[str, float] = {"diameter": _r(dia), "depth": _r(depth)}
-                d_round = round(dia, 2)
-                for drill, m_size in TAP_DRILLS.items():
-                    if abs(d_round - drill) < 0.051:
-                        params_h["tap_drill_for_M"] = float(m_size)
+                _tag_tap_drill(params_h, dia)
                 loc_h = cx * u + cy * v + max(t) * ax
                 ctx.add(RawFeature(FeatureKind.through_hole, sorted(group), params_h, ax.copy(), loc_h))
                 continue
@@ -1001,8 +1006,9 @@ def _through_cutouts_along(ctx: Ctx, ax: np.ndarray) -> None:
 # ---------------------------------------------------------------- chamfers / fillets
 
 def _normal_params(F: FaceRec) -> dict[str, float]:
-    """Outward surface normal at a point inside the face: the side a tool reaches an
-    edge break from (nx, ny, nz). `axis` of a fillet is its cylinder axis, not access."""
+    """Outward unit surface normal at a point inside the face in the model's right-handed
+    STEP Cartesian frame (matching PartGeometry coordinates, mm): the side a tool reaches
+    an edge break from (nx, ny, nz). `axis` of a fillet is its cylinder axis, not access."""
     n = unit(np.asarray(F.normal, dtype=float))
     if float(np.linalg.norm(n)) < 0.5:
         return {}
@@ -1262,16 +1268,21 @@ def find_planar_extremes(ctx: Ctx, axis: np.ndarray) -> None:
 def _rim_thickness(ctx: Ctx, F: FaceRec, height: float) -> float | None:
     """The material under an end face at its rim (a flange's thickness below its face):
     straight in from a point just inside the face's outermost corner to the first plane
-    face square to it. None when that is not a plane or not thin against the part."""
+    face square to it, with centroid fallback on narrow flanges. None when not planar or
+    not thin against the part."""
     if not F.vertices:
         return None
     c = np.array(F.centroid, dtype=float)
     n = unit(F.normal)
     far = max((np.array(p, dtype=float) for p in F.vertices), key=lambda p: float(np.linalg.norm((p - c) - np.dot(p - c, n) * n)))
     d = (c - far) - np.dot(c - far, n) * n
-    if float(np.linalg.norm(d)) < 2.0:
+    d_norm = float(np.linalg.norm(d))
+    if d_norm < 0.5:
         return None
-    t = ray_backing_plane(ctx.shape, far + unit(d) * 1.0, -n)
+    step = min(1.0, 0.25 * d_norm)
+    t = ray_backing_plane(ctx.shape, far + (d / d_norm) * step, -n)
+    if t is None:
+        t = ray_backing_plane(ctx.shape, c, -n)
     return t if t is not None and LIN_TOL < t < 0.5 * height else None
 
 
@@ -1333,6 +1344,13 @@ def rotational_axis(ctx: Ctx) -> AxisLine | None:
 
 
 def find_turned(ctx: Ctx, line: AxisLine) -> None:
+    """Group coaxial outer cylindrical runs into turned_diameter RawFeatures.
+
+    Emits numeric geometry dimensions (``diameter``, ``length``); surface-finish and
+    ISO tolerance-class metadata remain on ``PartGeometry.pmi`` and
+    ``PartInput.requirements`` and are joined downstream by ``face_ids`` in
+    ``mfgr.inspection.plan``.
+    """
     outer = [
         r for r in ctx.recs
         if r.stype == "cylinder" and not r.concave and r.axis.same(line) and r.idx not in ctx.used
@@ -1347,26 +1365,36 @@ def find_turned(ctx: Ctx, line: AxisLine) -> None:
 
 def sheet_analysis(ctx: Ctx) -> SheetInfo | None:
     planes = [r for r in ctx.recs if r.stype == "plane"]
-    # Bucket planes by canonical normal direction so opposing-plane search runs in O(N)
-    # on high-face-count polygonalized extrusions instead of O(N^2).
-    buckets: dict[tuple[int, int, int], list[FaceRec]] = {}
+    # Bucket planes by canonical normal direction and split by sign/projection so
+    # opposing-plane lookup runs in O(k log k) sweep-line/bisect per bucket.
+    buckets: dict[tuple[int, int, int], tuple[np.ndarray, list[FaceRec]]] = {}
     for P in planes:
         n = unit(P.normal)
-        for c in n:
-            if abs(c) > 1e-6:
-                cn = n if c > 0 else -n
-                break
+        j_dom = int(np.argmax(np.abs(n)))
+        cn = n if n[j_dom] >= 0.0 else -n
+        key = (int(round(float(cn[0]) * 25.0)), int(round(float(cn[1]) * 25.0)), int(round(float(cn[2]) * 25.0)))
+        if key not in buckets:
+            buckets[key] = (cn, [P])
         else:
-            cn = n
-        key = (int(round(float(cn[0]) * 100.0)), int(round(float(cn[1]) * 100.0)), int(round(float(cn[2]) * 100.0)))
-        buckets.setdefault(key, []).append(P)
+            buckets[key][1].append(P)
     best_pair: dict[int, tuple[float, int]] = {}
-    for grp in buckets.values():
+    tilt_slack = 0.02 * ctx.max_dim + 1.0
+    for cn, grp in buckets.values():
         if len(grp) < 2:
             continue
-        for A in grp:
-            for B in grp:
-                if B.idx == A.idx or float(np.dot(A.normal, B.normal)) > -1 + 1e-6:
+        pos = sorted(((float(np.dot(P.point, cn)), P) for P in grp if float(np.dot(P.normal, cn)) > 0.0), key=lambda x: x[0])
+        neg = sorted(((float(np.dot(P.point, cn)), P) for P in grp if float(np.dot(P.normal, cn)) < 0.0), key=lambda x: x[0])
+        if not pos or not neg:
+            continue
+        neg_p = [x[0] for x in neg]
+        pos_p = [x[0] for x in pos]
+        for pa, A in pos:
+            hi = bisect_left(neg_p, pa + tilt_slack)
+            for idx in range(min(hi, len(neg) - 1), -1, -1):
+                pb, B = neg[idx]
+                if A.idx in best_pair and (pa - pb) > best_pair[A.idx][0] + tilt_slack:
+                    break
+                if float(np.dot(A.normal, B.normal)) > -1.0 + _SHEET_OPPOSE_COS_TOL:
                     continue
                 d = float(np.dot(A.point - B.point, A.normal))
                 if d <= LIN_TOL:
@@ -1376,6 +1404,22 @@ def sheet_analysis(ctx: Ctx) -> SheetInfo | None:
                     continue
                 if A.idx not in best_pair or d < best_pair[A.idx][0] - 1e-9:
                     best_pair[A.idx] = (d, B.idx)
+        for pb, B in neg:
+            lo = bisect_left(pos_p, pb - tilt_slack)
+            for idx in range(max(0, lo), len(pos)):
+                pa, A = pos[idx]
+                if B.idx in best_pair and (pa - pb) > best_pair[B.idx][0] + tilt_slack:
+                    break
+                if float(np.dot(B.normal, A.normal)) > -1.0 + _SHEET_OPPOSE_COS_TOL:
+                    continue
+                d = float(np.dot(B.point - A.point, B.normal))
+                if d <= LIN_TOL:
+                    continue
+                q = A.point + d * B.normal
+                if classify_point(B.face, q) == "out":
+                    continue
+                if B.idx not in best_pair or d < best_pair[B.idx][0] - 1e-9:
+                    best_pair[B.idx] = (d, A.idx)
     by_t: dict[float, set[int]] = {}
     for a, (d, b) in best_pair.items():
         if best_pair.get(b, (None, None))[1] != a:
@@ -1439,8 +1483,11 @@ def find_bends(ctx: Ctx, info: SheetInfo) -> None:
     all_bends = {x for pair in info.bends for x in pair}
     for i, o in info.bends:
         I = ctx.recs[i]
-        t0 = max(I.t_range[0], ctx.recs[o].t_range[0])
-        t1 = min(I.t_range[1], ctx.recs[o].t_range[1])
+        O = ctx.recs[o]
+        if I.axis is None or O.axis is None:
+            continue
+        t0 = max(I.t_range[0], O.t_range[0])
+        t1 = min(I.t_range[1], O.t_range[1])
         params = {
             "radius": _r(I.radius),  # inside bend radius
             "thickness": _r(info.thickness),
@@ -1477,7 +1524,8 @@ def find_sheet_openings(ctx: Ctx, info: SheetInfo) -> None:
         A = ctx.recs[a]
         if A.stype != "plane":
             continue
-        inner = [e for e in A.edges if e not in set(A.outer_edges) and e in ctx.edges]
+        outer = set(A.outer_edges)
+        inner = [e for e in A.edges if e not in outer and e in ctx.edges]
         cut_of: dict[int, set[int]] = {}
         for e in inner:
             for f in ctx.edges[e].faces:
@@ -1499,7 +1547,7 @@ def find_sheet_openings(ctx: Ctx, info: SheetInfo) -> None:
             if all(i in ctx.used for i in comp) or any(i in done for i in comp):
                 continue  # a round hole (already a feature) or seen from the other side
             done.update(comp)
-            es = [ctx.edges[e] for i in comp for e in cut_of[i]]
+            es = [ctx.edges[e] for i in comp for e in cut_of[i] if ctx.edges[e].kind != "degenerate"]
             es = list({id(e): e for e in es}.values())
             pts = [p for e in es for p in (e.samples or ([e.mid] if e.mid is not None else []))]
             if not pts:
@@ -1509,7 +1557,7 @@ def find_sheet_openings(ctx: Ctx, info: SheetInfo) -> None:
             du, dv = max(pu) - min(pu), max(pv) - min(pv)
             lines = [e for e in es if e.kind == "line"]
             arcs = [e for e in es if e.kind == "circle" and e.circle_radius]
-            other = [e for e in es if e.kind not in ("line", "circle", "degenerate")]
+            other = [e for e in es if e.kind not in ("line", "circle")]
             length, width = max(du, dv), min(du, dv)
             if (len(lines) >= POLY_CIRCLE_MIN_EDGES and not arcs and not other):
                 fit = _fit_polygonal_circle(list(zip(pu, pv)))
@@ -1517,10 +1565,7 @@ def find_sheet_openings(ctx: Ctx, info: SheetInfo) -> None:
                     cx, cy, radius = fit
                     dia = 2.0 * radius
                     params_h: dict[str, float] = {"diameter": _r(dia), "depth": _r(info.thickness)}
-                    d_round = round(dia, 2)
-                    for drill, m_size in TAP_DRILLS.items():
-                        if abs(d_round - drill) < 0.051:
-                            params_h["tap_drill_for_M"] = float(m_size)
+                    _tag_tap_drill(params_h, dia)
                     t_vals = [float(np.dot(p, A.normal)) for p in pts]
                     loc_h = cx * u + cy * v + (sum(t_vals) / len(t_vals)) * unit(A.normal)
                     ctx.add(RawFeature(FeatureKind.through_hole, sorted(comp), params_h, A.normal.copy(), loc_h))
@@ -1533,7 +1578,7 @@ def find_sheet_openings(ctx: Ctx, info: SheetInfo) -> None:
                 kind = FeatureKind.slot
                 params["radius"] = _r(width / 2)
                 params["area"] = _r((length - width) * width + math.pi * width * width / 4.0)
-            elif (len(lines) == 4 and not other and len(arcs) in (0, 4)
+            elif (len(lines) == 4 and not other and len(arcs) <= 4
                   and all(perpendicular(x.direction, u, 1e-3) or perpendicular(x.direction, v, 1e-3) for x in lines)
                   and all(c.circle_radius < 0.5 * width for c in arcs)):
                 params["cutout"] = 1.0
@@ -1544,7 +1589,7 @@ def find_sheet_openings(ctx: Ctx, info: SheetInfo) -> None:
                 params["unrecognised"] = 1.0
                 params["area"] = _r(du * dv)
             params["perimeter"] = _r(sum(e.length for e in es))
-            c =np.mean(np.array(pts), axis=0)
+            c = np.mean(np.array(pts), axis=0)
             ctx.add(RawFeature(kind, sorted(comp), params, A.normal.copy(), c))
 
 
@@ -1555,11 +1600,23 @@ def find_sheet_profile(ctx: Ctx, info: SheetInfo) -> None:
     if not ids:
         return
     perim = sum(ctx.recs[i].area for i in ids) / info.thickness
-    holes = sum(
-        math.pi * f.params.get("diameter", 0.0)
-        for f in ctx.feats
-        if f.kind in (FeatureKind.through_hole, FeatureKind.counterbore)
-    )
+    sheet_faces = skip | set(ids)
+    by_loc: dict[tuple[float, float, float], float] = {}
+    holes = 0.0
+    for f in ctx.feats:
+        if f.kind not in (FeatureKind.through_hole, FeatureKind.counterbore):
+            continue
+        # Only count holes whose faces lie in or adjoin the sheet surfaces/cut edges.
+        if f.face_ids and not any((fid in sheet_faces) or (ctx.nb.get(fid, set()) & sheet_faces) for fid in f.face_ids):
+            continue
+        dia = float(f.params.get("diameter", 0.0))
+        if f.location is None:
+            holes += math.pi * dia
+        else:
+            lk = (round(float(f.location[0]), 2), round(float(f.location[1]), 2), round(float(f.location[2]), 2))
+            if dia > by_loc.get(lk, 0.0):
+                by_loc[lk] = dia
+    holes += sum(math.pi * dia for dia in by_loc.values())
     params = {"perimeter": _r(perim), "hole_perimeter": _r(holes), "thickness": _r(info.thickness)}
     ctx.add(RawFeature(FeatureKind.outer_profile, ids, params, None, 0.5 * (ctx.bb_min + ctx.bb_max)))
 
@@ -1572,12 +1629,30 @@ def flat_pattern(ctx: Ctx, info: SheetInfo) -> tuple[float, float]:
     for i, o in info.bends:
         I = ctx.recs[i]
         side += I.u_span * (I.radius + K_FACTOR * info.thickness) * (I.t_range[1] - I.t_range[0])
-    axes = [ctx.recs[i].axis.dv for i, _ in info.bends]
+    axes = [ctx.recs[i].axis.dv for i, _ in info.bends if ctx.recs[i].axis is not None]
     if axes and all(parallel(a, axes[0], 1e-3) for a in axes):
         d = axes[0]
         p = [float(np.dot(v, d)) for r in ctx.recs for v in r.vertices]
-        width = max(p) - min(p)
-        if width > LIN_TOL:
-            return side / width, width
+        if p:
+            width = max(p) - min(p)
+            if width > LIN_TOL:
+                return side / width, width
+    if side > LIN_TOL and info.pairs:
+        # Multi-axis bends (or zero parallel bends): estimate flat blank dimensions from
+        # developed flat area `side` and primary sheet plane aspect ratio rather than raw folded bbox.
+        pair_ids = sorted({i for p in info.pairs for i in p})
+        dom_idx = max(pair_ids, key=lambda idx: ctx.recs[idx].area)
+        u_dom, v_dom = _in_plane_axes(ctx.recs[dom_idx].normal)
+        pts = [pt for idx in pair_ids for pt in ctx.recs[idx].vertices]
+        if pts:
+            pu = [float(np.dot(pt, u_dom)) for pt in pts]
+            pv = [float(np.dot(pt, v_dom)) for pt in pts]
+            du, dv = max(pu) - min(pu), max(pv) - min(pv)
+            if du > LIN_TOL and dv > LIN_TOL:
+                span_hi, span_lo = max(du, dv), min(du, dv)
+                ratio = span_hi / span_lo
+                w_est = math.sqrt(side / ratio)
+                return side / w_est, w_est
+    log.warning("flat_pattern falling back to folded bounding box extents")
     s = sorted(ctx.size, reverse=True)
     return float(s[0]), float(s[1])
