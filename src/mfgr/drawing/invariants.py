@@ -65,7 +65,7 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -
         for ln in a.lines:
             for i, v in enumerate(ln):
                 if (not isinstance(v, Val) or isinstance(v, (Fcf, DatumBox)) or v.chars or v.no_tol or v.basic
-                        or v.shares):
+                        or v.ref or v.shares):
                     continue
                 t = a._part(v)
                 if t.startswith("(") or designation_part(*val_kind(a, ln, i, v)):

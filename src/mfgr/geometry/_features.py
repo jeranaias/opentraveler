@@ -69,6 +69,7 @@ class Ctx:
     feats: list[RawFeature] = field(default_factory=list)
     nb: dict[int, set[int]] = field(default_factory=dict)
     weld_faces: set[int] = field(default_factory=set)  # fillet weld bead faces (find_welds)
+    l_inner_faces: set[int] = field(default_factory=set)  # open 90-deg L-bracket inner corner faces
     obb_normal: np.ndarray | None = None  # dominant cap-plane normal when solid is tilted / prismatic
     prismatic_polygonal: bool = False  # True when constant-thickness 2.5D extrusion with polygonalized contour
     _intersector: object = field(default=None, init=False, repr=False)
@@ -555,6 +556,19 @@ def find_gussets(ctx: Ctx) -> None:
         n = np.zeros(3)
         n[k] = 1.0
         ctx.add(RawFeature(FeatureKind.gusset, sorted({F.idx, a.idx, b.idx}), params, n, centre))
+        comp: set[int] = {F.idx}
+        stack = [F.idx]
+        while stack and len(comp) <= 8:
+            cur = stack.pop()
+            for nb_i in ctx.nb[cur]:
+                if nb_i not in comp:
+                    comp.add(nb_i)
+                    stack.append(nb_i)
+        if len(comp) <= 7 and all(ctx.recs[j].stype == "plane" for j in comp):
+            # Claim all faces (incl. back/bottom heels) of a standalone gusset prism so
+            # weld-gap rays or datums never misclassify them as pockets or body faces.
+            ctx.used.update(comp)
+            ctx.weld_faces.update(comp)
 
 
 PLATE_MAX_T = 40.0  # mm: thicker than this between two welded faces is a block, not a plate
@@ -763,6 +777,24 @@ def find_depressions(ctx: Ctx) -> None:
                 claimed.add(F.idx)
                 boss_walls |= set(ws)
                 continue
+            in_planes = [w for w in planes if _wall_faces_floor(F, w)]
+            if len(in_planes) == 1 and not cyls and not blends:
+                fn, wn = unit(F.normal), unit(in_planes[0].normal)
+                if abs(float(np.dot(fn, wn))) < 1e-4 and _axis_aligned(fn) and _axis_aligned(wn):
+                    ax_f = int(np.argmax(np.abs(fn)))
+                    ax_w = int(np.argmax(np.abs(wn)))
+                    ax_k = 3 - ax_f - ax_w
+                    f_pts = F.vertices or [F.centroid]
+                    w_span = max(float(p[ax_k]) for p in f_pts) - min(float(p[ax_k]) for p in f_pts)
+                    f_len = max(float(p[ax_w]) for p in f_pts) - min(float(p[ax_w]) for p in f_pts)
+                    t_floor = float(ctx.size[ax_f]) - depth
+                    t_wall = float(ctx.size[ax_w]) - f_len
+                    if (abs(w_span - float(ctx.size[ax_k])) < 1.0
+                            and abs(t_floor - t_wall) <= 0.1
+                            and depth > 0.5 * float(ctx.size[ax_f])
+                            and f_len > 0.5 * float(ctx.size[ax_w])):
+                        ctx.l_inner_faces.update((F.idx, in_planes[0].idx))
+                        continue
         if blends and kind == FeatureKind.pocket:
             # the floor fillets narrow the floor: size the pocket at its walls
             wp = [p for w in ws for p in ctx.recs[w].vertices]
@@ -904,6 +936,8 @@ def _through_cutouts_along(ctx: Ctx, ax: np.ndarray) -> None:
                     todo.append(j)
         if len(group) < 2 or not all(i in blocked for i in group):
             continue
+        if len(group) < 3 and all(ctx.recs[i].stype == "plane" for i in group):
+            continue  # two flat planes (e.g. a weld gap or open L-corner) cannot enclose a pocket
         gset = set(group)
         if not all(len(ctx.nb[i] & gset) >= 2 for i in group) and len(group) > 2:
             continue  # not a closed loop
@@ -1123,8 +1157,17 @@ def _body_flats(ctx: Ctx, ids: list[int], ax: np.ndarray) -> dict[str, float]:
     out: dict[str, float] = {}
     tot: dict[tuple[str, float], float] = {}
     inner: set[tuple[str, float]] = set()
+    skip_faces = (ctx.weld_faces | ctx.l_inner_faces
+                  | {i for ft in ctx.feats if ft.kind in (FeatureKind.gusset, FeatureKind.weld) for i in ft.face_ids})
+    pocket_faces = {i for ft in ctx.feats if ft.kind == FeatureKind.pocket for i in ft.face_ids}
+    pocket_floors = {
+        i for ft in ctx.feats
+        if ft.kind == FeatureKind.pocket and ft.axis is not None
+        for i in ft.face_ids
+        if float(np.dot(unit(ctx.recs[i].normal), unit(ft.axis))) > 0.5
+    }
     for F in ctx.recs:
-        if F.stype != "plane":
+        if F.stype != "plane" or F.idx in skip_faces or F.idx in pocket_floors:
             continue
         n = unit(F.normal)
         k = int(np.argmax(np.abs(n)))
@@ -1136,9 +1179,9 @@ def _body_flats(ctx: Ctx, ids: list[int], ax: np.ndarray) -> dict[str, float]:
         pk = (key, round(float(F.point[k]), 3))
         tot[pk] = tot.get(pk, 0.0) + float(F.area)
         pts = interior_points(F.face)
-        if pts and 2 * sum(ctx.ray_blocked(p, n) for p in pts) > len(pts):
-            # most of the face looks into the part: an inside wall (a cavity end wall) whose
-            # one test ray left through a bore. Kept (the sheet dimensions it), but marked
+        if F.idx in pocket_faces or (pts and 2 * sum(ctx.ray_blocked(p, n) for p in pts) > len(pts)):
+            # most of the face looks into the part (or belongs to a pocket wall whose ray
+            # left through a bore): kept as wall thickness, never a body size.
             inner.add(pk)
     h_ax = max(float(np.dot(ctx.size, np.abs(ax))), 0.5)
     min_flat_area = 2.0 * h_ax  # reject < 2 mm polygonized arc chord facets on circular disks
@@ -1372,7 +1415,7 @@ def is_sheet(info: SheetInfo | None, ctx: Ctx) -> bool:
     return info.thickness <= 3.0 and info.paired_fraction >= 0.85
 
 
-def _free_flange(ctx: Ctx, o: int, outers: set[int]) -> float | None:
+def _free_flange(ctx: Ctx, i: int, o: int, all_bends: set[int]) -> float | None:
     """The outside length of a bend's free leg (a return lip or a flange that ends in a
     free edge, no other bend on it): from the outside of the other leg (the outer mold
     line) to the free edge, = the flat's run across the bend + the outside bend radius.
@@ -1381,7 +1424,10 @@ def _free_flange(ctx: Ctx, o: int, outers: set[int]) -> float | None:
     if O.axis is None:
         return None
     legs = [ctx.recs[j] for j in ctx.nb[o] if ctx.recs[j].stype == "plane"]
-    free = [P for P in legs if not (ctx.nb[P.idx] & (outers - {o}))]
+    # Check both inner and outer bend cylinders of other bends so S/Z bends (opposite turns)
+    # do not mistake an internal web between two bends for a free flange.
+    other_bends = all_bends - {i, o}
+    free = [P for P in legs if not (ctx.nb[P.idx] & other_bends)]
     if len(free) != 1 or len(legs) < 2 or not free[0].vertices:
         return None
     P = free[0]
@@ -1390,7 +1436,7 @@ def _free_flange(ctx: Ctx, o: int, outers: set[int]) -> float | None:
 
 
 def find_bends(ctx: Ctx, info: SheetInfo) -> None:
-    outers = {o for _, o in info.bends}
+    all_bends = {x for pair in info.bends for x in pair}
     for i, o in info.bends:
         I = ctx.recs[i]
         t0 = max(I.t_range[0], ctx.recs[o].t_range[0])
@@ -1401,7 +1447,7 @@ def find_bends(ctx: Ctx, info: SheetInfo) -> None:
             "angle": _r(math.degrees(I.u_span)),
             "length": _r(t1 - t0),
         }
-        fl = _free_flange(ctx, o, outers)
+        fl = _free_flange(ctx, i, o, all_bends)
         if fl is not None:
             params["flange"] = _r(fl)
         ctx.add(RawFeature(FeatureKind.bend, [i, o], params, I.axis.dv, I.axis.at(0.5 * (t0 + t1))))

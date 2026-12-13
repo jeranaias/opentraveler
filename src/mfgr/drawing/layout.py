@@ -880,13 +880,19 @@ class Layout:
                 inner, outer = w / 2, w / 2 + bw
             items.append(dict(a=a, s1=s1, s2=s2, lo=lo, hi=hi, txt=txt, w=w, inside=inside, t_mid=t_mid, horiz=horiz,
                               ilo=ilo, ihi=ihi, inner=inner, outer=outer, rank=a.rank))
-        items.sort(key=lambda it: (it["rank"] >= 2, it["rank"], it["hi"] - it["lo"]))
+        items.sort(key=lambda it: (
+            it["rank"] >= 2,
+            bool(it["a"].ref or not it["a"].char_ids),
+            it["rank"],
+            it["hi"] - it["lo"],
+        ))
         # a short dim whose high end is a neighbour's low end (a chain): its text goes on
         # the low side so both stand in one row
         for it in items:
             if it["inside"]:
                 continue
-            if any(o is not it and abs(o["lo"] - it["hi"]) < 0.5 and o["rank"] == it["rank"] for o in items)                     and not any(o is not it and abs(o["hi"] - it["lo"]) < 0.5 for o in items):
+            if any(o is not it and abs(o["lo"] - it["hi"]) < 0.5 and o["rank"] == it["rank"] for o in items) \
+                    and not any(o is not it and abs(o["hi"] - it["lo"]) < 0.5 for o in items):
                 L = it["w"] if horiz else TS
                 it["t_mid"] = it["lo"] - ARROW - 1.5 - L / 2
                 it["ilo"], it["ihi"], it["chain_hi"] = it["t_mid"] - L / 2, it["hi"], True
@@ -946,6 +952,37 @@ class Layout:
             for it in row:
                 it["off"] = off
             prev_outer = outer
+        # avoid outer-row extension lines cutting through an inner row's centered text
+        for r_idx, row in enumerate(rows):
+            outer_ext = [e for r2 in rows[r_idx + 1:] for o in r2 for e in (o["lo"], o["hi"])]
+            if not outer_ext:
+                continue
+            for it in row:
+                if not it["inside"]:
+                    continue
+                L = it["w"] if horiz else TS
+                margin = L / 2 + 1.2
+                if not any(abs(e - it["t_mid"]) < margin for e in outer_ext):
+                    continue
+                lim_lo = it["lo"] + L / 2 + ARROW + 1.2
+                lim_hi = it["hi"] - L / 2 - ARROW - 1.2
+                for o in row:
+                    if o is it:
+                        continue
+                    Lo = o["w"] if horiz else TS
+                    if o["t_mid"] < it["t_mid"]:
+                        lim_lo = max(lim_lo, o["t_mid"] + Lo / 2 + 2.0 + L / 2)
+                    else:
+                        lim_hi = min(lim_hi, o["t_mid"] - Lo / 2 - 2.0 - L / 2)
+                if lim_lo > lim_hi:
+                    continue
+                cands = [it["t_mid"]]
+                for e in outer_ext:
+                    cands += [e - margin - 0.5, e + margin + 0.5]
+                valid = [c for c in cands if lim_lo - 1e-6 <= c <= lim_hi + 1e-6
+                         and not any(abs(e - c) < margin for e in outer_ext)]
+                if valid:
+                    it["t_mid"] = min(valid, key=lambda c: abs(c - it["t_mid"]))
         extent = off + (prev_outer or 0.0)
         for row in rows:
             for it in row:
