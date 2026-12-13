@@ -21,6 +21,8 @@ assistant acting for a reviewer cannot approve. ``whoami`` shows who the API see
 """
 
 import argparse
+import hmac
+import logging
 import os
 import time
 from pathlib import Path
@@ -29,6 +31,8 @@ from typing import Any
 import httpx
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+
+log = logging.getLogger(__name__)
 
 DEFAULT_API = "http://localhost:8000"
 
@@ -85,27 +89,92 @@ def _summary(d: dict) -> dict:
     }
 
 
+def _get_header(incoming: Any, name: str) -> str | None:
+    if incoming is None or not name:
+        return None
+    val = incoming.get(name) if hasattr(incoming, "get") else None
+    if val is None and isinstance(incoming, dict):
+        lower = name.lower()
+        for k, v in incoming.items():
+            if isinstance(k, str) and k.lower() == lower:
+                val = v
+                break
+    return None if val is None else str(val)
+
+
+def _clean_header_value(val: str | None) -> str | None:
+    if val is None:
+        return None
+    if "\r" in val or "\n" in val:
+        return None
+    stripped = val.strip()
+    return stripped or None
+
+
+def _validate_id(value: str, label: str) -> str:
+    cleaned = (value or "").strip()
+    if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned or "?" in cleaned or "#" in cleaned:
+        raise ToolError(f"invalid {label}")
+    return cleaned
+
+
 class IdentitySource:
     """Headers that carry the acting person's identity to the API."""
 
-    def __init__(self, env: dict | None = None, user: str | None = None, bearer: str | None = None):
+    def __init__(
+        self,
+        env: dict | None = None,
+        user: str | None = None,
+        bearer: str | None = None,
+        inbound_secret: str | None = None,
+        require_inbound_secret: bool | None = None,
+    ):
         e = os.environ if env is None else env
         self.header = (e.get("MFGR_AUTH_HEADER") or "").strip() or None
         self.roles_header = (e.get("MFGR_AUTH_ROLES_HEADER") or "").strip() or None
         self.secret = (e.get("MFGR_AUTH_PROXY_SECRET") or "").strip() or None
+        self.inbound_secret = (
+            inbound_secret if inbound_secret is not None else e.get("MFGR_MCP_PROXY_SECRET") or ""
+        ).strip() or None
+        self.require_inbound_secret = (
+            bool(self.inbound_secret) if require_inbound_secret is None else bool(require_inbound_secret)
+        )
         self.user = (user if user is not None else e.get("MFGR_MCP_USER") or "").strip() or None
         self.bearer = (bearer if bearer is not None else e.get("MFGR_MCP_BEARER") or "").strip() or None
 
     def headers(self, incoming: Any = None) -> dict[str, str]:
         """``incoming``: the HTTP headers of the MCP request, when there is one."""
         out: dict[str, str] = {}
-        if incoming is not None and self.header and incoming.get(self.header):
-            out[self.header] = incoming.get(self.header)
-            if self.roles_header and incoming.get(self.roles_header) is not None:
-                out[self.roles_header] = incoming.get(self.roles_header)
-            if self.secret:
-                out["X-Proxy-Secret"] = self.secret
-            return out
+        raw_user = _get_header(incoming, self.header) if (incoming is not None and self.header) else None
+        clean_user = _clean_header_value(raw_user)
+        if incoming is not None and self.header and clean_user is not None:
+            supplied_secret = _clean_header_value(
+                _get_header(incoming, "X-MCP-Proxy-Secret") or _get_header(incoming, "X-Proxy-Secret")
+            )
+            if self.require_inbound_secret or self.inbound_secret is not None:
+                expected = self.inbound_secret
+                if not expected or not supplied_secret or not hmac.compare_digest(supplied_secret, expected):
+                    log.warning("rejecting unauthenticated proxy identity header %s on MCP request", self.header)
+                    clean_user = None
+            elif supplied_secret is not None:
+                if not self.secret or not hmac.compare_digest(supplied_secret, self.secret):
+                    log.warning("rejecting proxy identity header %s with invalid proxy secret", self.header)
+                    clean_user = None
+            if clean_user is not None:
+                out[self.header] = clean_user
+                if self.roles_header:
+                    raw_roles = _get_header(incoming, self.roles_header)
+                    if raw_roles is not None:
+                        if "\r" in raw_roles or "\n" in raw_roles:
+                            log.warning("rejecting proxy roles header %s containing newline characters", self.roles_header)
+                            out.clear()
+                            clean_user = None
+                        else:
+                            out[self.roles_header] = raw_roles
+                if clean_user is not None:
+                    if self.secret:
+                        out["X-Proxy-Secret"] = self.secret
+                    return out
         if self.bearer:
             out["Authorization"] = f"Bearer {self.bearer}"
         if self.user:
@@ -124,11 +193,21 @@ def _incoming_headers(ctx: Context | None):
     return getattr(req, "headers", None)
 
 
-def build_server(client: httpx.Client | None = None, api_url: str | None = None,
-                 poll_interval: float = 1.0, identity: IdentitySource | None = None) -> FastMCP:
+def build_server(
+    client: httpx.Client | None = None,
+    api_url: str | None = None,
+    poll_interval: float = 1.0,
+    identity: IdentitySource | None = None,
+    require_human_approval: bool | None = None,
+) -> FastMCP:
     api = client or httpx.Client(base_url=api_url or os.environ.get("MFGR_API_URL", DEFAULT_API),
                                  timeout=60.0)
     ident = identity or IdentitySource()
+    require_approval = (
+        (os.environ.get("MFGR_MCP_REQUIRE_HUMAN_APPROVAL", "").strip().lower() in ("1", "true", "yes"))
+        if require_human_approval is None
+        else bool(require_human_approval)
+    )
     mcp = FastMCP("OpenTraveler", instructions=INSTRUCTIONS)
 
     def h(ctx: Context | None) -> dict[str, str]:
@@ -234,10 +313,27 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
                                               "without_drawing": bool(release_without_drawing)})))
 
     @mcp.tool()
-    def release_draft(draft_id: str, ctx: Context = None) -> dict:
+    def release_draft(draft_id: str, human_approved: bool | None = None, ctx: Context = None) -> dict:
         """Release an APPROVED draft into Carbon ERP as the signed-in engineer. Only approved
         drafts are accepted and the approver role is needed; the engineer must have asked for
-        the release. Returns a job id for release_status."""
+        the release (pass ``human_approved=true`` when prompted; ``false`` always refuses).
+        Returns a job id for release_status."""
+        draft_id = _validate_id(draft_id, "draft_id")
+        if human_approved is False:
+            raise ToolError("refused: release needs the engineer's explicit go-ahead (human_approved=true)")
+        if require_approval and human_approved is not True:
+            d = _check(api.get(f"/drafts/{draft_id}", headers=h(ctx)))
+            if d.get("status") != "approved" or not d.get("approved_by"):
+                raise ToolError(
+                    f"409 refused: {draft_id} is {d.get('status')}; a person must approve it in the review UI"
+                )
+            raise ToolError("refused: release needs the engineer's explicit go-ahead (human_approved=true)")
+        if human_approved is True:
+            d = _check(api.get(f"/drafts/{draft_id}", headers=h(ctx)))
+            if d.get("status") != "approved" or not d.get("approved_by"):
+                raise ToolError(
+                    f"409 refused: {draft_id} is {d.get('status')}; a person must approve it in the review UI"
+                )
         return _check(api.post(f"/drafts/{draft_id}/release", headers=h(ctx), json={}))
 
     @mcp.tool()
@@ -328,6 +424,7 @@ def build_server(client: httpx.Client | None = None, api_url: str | None = None,
         ops, fixtures and consumables as items). REFUSED unless a person approved the assembly in
         the review UI AND the signed-in engineer asked you, in this conversation, to release it
         (human_approved=true). Returns a job id for release_status."""
+        asm_id = _validate_id(asm_id, "asm_id")
         d = _check(api.get(f"/assemblies/{asm_id}", headers=h(ctx)))
         if d.get("status") != "approved" or not d.get("approved_by"):
             raise ToolError(f"refused: {asm_id} is {d.get('status')}; a person must approve it in the review UI")
@@ -346,7 +443,14 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--port", type=int, default=int(os.environ.get("MFGR_MCP_PORT", "8765")))
     ap.add_argument("--user", default=None, help="identity for stdio in local mode (MFGR_MCP_USER)")
     args = ap.parse_args(argv)
-    server = build_server(api_url=args.api_url, identity=IdentitySource(user=args.user))
+    ident = IdentitySource(user=args.user)
+    if args.transport != "stdio" and ident.header and not ident.inbound_secret:
+        if args.host not in ("127.0.0.1", "::1", "localhost"):
+            raise SystemExit(
+                "refusing non-loopback HTTP MCP server with MFGR_AUTH_HEADER without MFGR_MCP_PROXY_SECRET"
+            )
+        log.warning("HTTP MCP transport enabled with MFGR_AUTH_HEADER but MFGR_MCP_PROXY_SECRET is unset")
+    server = build_server(api_url=args.api_url, identity=ident)
     if args.transport == "stdio":
         server.run(transport="stdio")
     else:

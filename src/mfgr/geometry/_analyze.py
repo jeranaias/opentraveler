@@ -3,6 +3,8 @@ which runs this in a sandboxed subprocess."""
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 import math
 import os
 import re
@@ -27,6 +29,8 @@ from ._occ import (
     volume,
 )
 from ._step import PmiItem, load_step, thread_callout
+
+log = logging.getLogger(__name__)
 
 KIND_ORDER = [
     FeatureKind.through_hole,
@@ -90,13 +94,44 @@ _SIZE_PARAM = {
 }
 
 
-def _attach_pmi(feats: list[Feature], pmi: list[PmiItem]) -> list[PmiAnnotation]:
+_PMI_KIND_MAP: dict[str, str] = {
+    "dimension": "dimension",
+    "geom_tolerance": "geometric_tolerance",
+    "geometric_tolerance": "geometric_tolerance",
+    "datum": "datum",
+}
+
+
+def _has_valid_normal(rec) -> bool:
+    n = getattr(rec, "normal", None)
+    if n is None or getattr(rec, "normal_undefined", False):
+        return False
+    arr = np.asarray(n, dtype=float)
+    return bool(np.all(np.isfinite(arr))) and float(np.linalg.norm(arr)) > 1e-12
+
+
+def _attach_pmi(
+    feats: list[Feature],
+    pmi: list[PmiItem],
+    warnings: list[str] | None = None,
+) -> list[PmiAnnotation]:
     """Map every PMI item onto the features whose faces it references, and put a size
     tolerance onto the feature it sizes. A tolerance only goes onto a feature when the
     PMI value equals that feature's size parameter (a distance between two faces is
     never read as a diameter)."""
     out: list[PmiAnnotation] = []
     for item in pmi:
+        kind = _PMI_KIND_MAP.get(item.kind)
+        if kind is None:
+            log.warning(
+                "unsupported PMI kind %r (type=%r, name=%r); skipping annotation",
+                item.kind,
+                item.type_name,
+                item.name,
+            )
+            if warnings is not None:
+                warnings.append(f"skipped unsupported PMI item of kind {item.kind!r}")
+            continue
         matches = [f for f in feats if set(f.face_ids) & set(item.face_ids)]
         if item.kind == "dimension":
             if item.value is None or item.value <= 0:
@@ -113,7 +148,7 @@ def _attach_pmi(feats: list[Feature], pmi: list[PmiItem]) -> list[PmiAnnotation]
                         f.tolerance = Tolerance(plus=float(item.plus), minus=float(item.minus), source="pmi")
                     f.params.setdefault("pmi_nominal", float(item.value))
                     break
-        elif item.kind == "geom_tolerance":
+        elif item.kind in ("geom_tolerance", "geometric_tolerance"):
             key = "gdt_" + re.sub(r"[^a-z0-9]+", "_", item.type_name.lower()).strip("_")
             if item.value is not None:
                 for f in matches:
@@ -128,7 +163,6 @@ def _attach_pmi(feats: list[Feature], pmi: list[PmiItem]) -> list[PmiAnnotation]
                         f.params["thread_nominal"] = float(m.group(1).replace(",", "."))
                         if m.group(2):
                             f.params["pitch"] = float(m.group(2).replace(",", "."))
-        kind = {"dimension": "dimension", "geom_tolerance": "geometric_tolerance", "datum": "datum"}[item.kind]
         out.append(PmiAnnotation(
             kind=kind, type=item.type_name, name=item.name, value=item.value,
             plus=item.plus, minus=item.minus, unit="deg" if item.unit == "deg" else "mm", zone=item.zone,
@@ -253,7 +287,7 @@ def _dominant_cap_pair(recs) -> tuple[np.ndarray, float, float] | None:
     # Group coplanar faces by quantized signed normal & plane offset
     groups: dict[tuple[int, int, int, int], list] = {}
     for r in recs:
-        if r.stype != "plane" or r.area <= 1e-9:
+        if r.stype != "plane" or r.area <= 1e-9 or not _has_valid_normal(r):
             continue
         n = unit(r.normal)
         d = float(np.dot(n, r.point))
@@ -310,7 +344,7 @@ def _arc_sweep_deg(recs) -> float | None:
     if not groups:
         return None
     # Prefer outer (convex) cylindrical groups; fall back to any cylindrical group
-    outer_groups = [g for g in groups if not g[0].concave]
+    outer_groups = [g for g in groups if g[0].concave is False]
     pool = outer_groups or groups
     best = max(pool, key=lambda g: sum(r.area for r in g))
     # Only report arc sweep when cylindrical surfaces are a major share of the solid
@@ -355,7 +389,7 @@ def _build_orientation_and_supports(recs, lo: np.ndarray, hi: np.ndarray) -> tup
         contact_area = 0.0
         overhang_area = 0.0
         for r in recs:
-            if r.area <= 1e-9:
+            if r.area <= 1e-9 or not _has_valid_normal(r):
                 continue
             n = unit(r.normal)
             dn = float(np.dot(n, up))
@@ -767,11 +801,24 @@ def analyze_in_process(step_path: str, out_dir: str, write_glb: bool = True,
         lo, hi = bbox(shape)
     vol = abs(volume(shape))
     recs, edges = build_records(shape)
+    undef_faces = [r.idx for r in recs if not _has_valid_normal(r)]
+    if undef_faces:
+        warnings.append(
+            f"{len(undef_faces)} degenerate face(s) had undefined surface normals and were excluded from surface classification"
+        )
+        ctx_recs = [
+            dataclasses.replace(r, stype="other", axis=None, concave=False, normal=np.zeros(3))
+            if not _has_valid_normal(r)
+            else r
+            for r in recs
+        ]
+    else:
+        ctx_recs = recs
     obb_size, obb_normal, is_planar_const, sweep_deg, flat_axis, needs_sup = _analyze_obb_and_meta(
         shape, recs, edges, lo, hi
     )
     ctx = fx.Ctx(
-        shape=shape, recs=recs, edges=edges, bb_min=lo, bb_max=hi,
+        shape=shape, recs=ctx_recs, edges=edges, bb_min=lo, bb_max=hi,
         obb_normal=obb_normal, prismatic_polygonal=prismatic_poly,
     )
 
@@ -851,7 +898,7 @@ def analyze_in_process(step_path: str, out_dir: str, write_glb: bool = True,
     annotations: list[PmiAnnotation] = []
     if loaded.pmi:
         try:
-            annotations = _attach_pmi(feats, loaded.pmi)
+            annotations = _attach_pmi(feats, loaded.pmi, warnings=warnings)
         except Exception as exc:  # never fail the geometry on PMI; say so instead
             warnings.append(f"PMI present but could not be mapped onto features ({type(exc).__name__}: {exc})")
     has_pmi = bool(annotations)
