@@ -7,7 +7,9 @@ Writes an RGBA PNG with a transparent background. No GPU, no display needed.
 
 from __future__ import annotations
 
+import os
 import struct
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -19,7 +21,10 @@ SIL_LIGHT = np.array([0.62, 0.66, 0.71])
 
 def _unit(v):
     v = np.asarray(v, dtype=float)
-    return v / np.linalg.norm(v)
+    n = np.linalg.norm(v)
+    if n < 1e-12:
+        raise ValueError("cannot normalize near-zero vector")
+    return v / n
 
 
 def _box_blur(a, r, axis):
@@ -30,6 +35,13 @@ def _box_blur(a, r, axis):
 
 
 def write_png(path: str | Path, rgba: np.ndarray) -> None:
+    if rgba.ndim != 3:
+        raise ValueError(f"rgba must be 3-D, got ndim={rgba.ndim}")
+    if rgba.shape[2] != 4:
+        raise ValueError(f"rgba must have 4 channels, got {rgba.shape[2]}")
+    if rgba.dtype != np.uint8:
+        raise TypeError(f"rgba must be uint8, got {rgba.dtype}")
+    rgba = np.ascontiguousarray(rgba)
     h, w, _ = rgba.shape
     raw = b"".join(b"\x00" + rgba[y].tobytes() for y in range(h))
 
@@ -38,7 +50,19 @@ def write_png(path: str | Path, rgba: np.ndarray) -> None:
 
     png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
     png += chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
-    Path(path).write_bytes(png)
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+    try:
+        os.write(fd, png)
+        os.close(fd)
+        os.replace(tmp, str(path))
+    except BaseException:
+        os.close(fd) if os.get_inheritable(fd) else None
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _mesh(shape, tol):
@@ -60,30 +84,44 @@ def _mesh(shape, tol):
         tris.append(t + base)
         fids.append(np.full(len(t), fid))
         base += len(v)
+    if not verts:
+        raise ValueError("no tessellated faces for mesh")
     return np.vstack(verts), np.vstack(norms), np.vstack(tris), np.concatenate(fids)
 
 
 def render(shape, path: str | Path, view=(1.0, -1.3, 1.0), size=(1200, 900), ss=3,
-           color=(0.74, 0.77, 0.81), dark_variant: str | Path | None = None, tol=None) -> None:
+           color=(0.74, 0.77, 0.81), dark_variant: str | Path | None = None, tol=None,
+           out_dir: str | Path | None = None) -> None:
+    if out_dir is not None:
+        out_dir = Path(out_dir).resolve()
+        resolved = Path(path).resolve()
+        if not resolved.is_relative_to(out_dir):
+            raise ValueError(f"output path {resolved} is outside out_dir {out_dir}")
+        if dark_variant is not None:
+            resolved_dv = Path(dark_variant).resolve()
+            if not resolved_dv.is_relative_to(out_dir):
+                raise ValueError(f"dark_variant path {resolved_dv} is outside out_dir {out_dir}")
     bb = shape.bounding_box()
     diag = float(np.linalg.norm([bb.size.X, bb.size.Y, bb.size.Z]))
     V, N, T, F = _mesh(shape, tol or max(diag / 1500.0, 0.02))
 
     d = _unit(view)                     # toward the camera
     up = np.array([0.0, 0.0, 1.0])
+    if abs(np.dot(d, up)) > 0.99:
+        up = np.array([1.0, 0.0, 0.0])
     right = _unit(np.cross(-d, up))
     cup = np.cross(right, -d)
 
     sx, sy, dz = V @ right, V @ cup, V @ d
     W, H = size[0] * ss, size[1] * ss
     margin = 0.035
-    span = max((sx.max() - sx.min()) / (W * (1 - 2 * margin)), (sy.max() - sy.min()) / (H * (1 - 2 * margin)))
+    span = max((sx.max() - sx.min()) / (W * (1 - 2 * margin)), (sy.max() - sy.min()) / (H * (1 - 2 * margin)), 1e-9)
     px = (sx - (sx.max() + sx.min()) / 2) / span + W / 2
     py = H / 2 - (sy - (sy.max() + sy.min()) / 2) / span
 
-    zbuf = np.full((H, W), -np.inf)
-    nbuf = np.zeros((H, W, 3))
-    ibuf = np.full((H, W), -1, dtype=np.int64)
+    zbuf = np.full((H, W), -np.inf, dtype=np.float32)
+    nbuf = np.zeros((H, W, 3), dtype=np.float32)
+    ibuf = np.full((H, W), -1, dtype=np.int32)
 
     for tri, fid in zip(T, F):
         x, y, z = px[tri], py[tri], dz[tri]
@@ -139,16 +177,32 @@ def render(shape, path: str | Path, view=(1.0, -1.3, 1.0), size=(1200, 900), ss=
     jump = 0.012 * diag
     for axis in (0, 1):
         a = ibuf
-        b = np.roll(ibuf, -1, axis=axis)
-        za, zb = zbuf, np.roll(zbuf, -1, axis=axis)
-        e = (a != b) & (fg | np.roll(fg, -1, axis=axis))
-        both = fg & np.roll(fg, -1, axis=axis)
+        b = np.empty_like(ibuf)
+        b[:-1] = ibuf[1:]
+        b[-1] = ibuf[0]
+        za, zb = zbuf, np.empty_like(zbuf)
+        zb[:-1] = zbuf[1:]
+        zb[-1] = zbuf[0]
+        fg_shift = np.empty_like(fg)
+        fg_shift[:-1] = fg[1:]
+        fg_shift[-1] = fg[0]
+        e = (a != b) & (fg | fg_shift)
+        both = fg & fg_shift
         with np.errstate(invalid="ignore"):
             e |= both & (np.abs(za - zb) > jump)
         edge |= e
-        edge |= np.roll(e, 1, axis=axis)
+        e_back = np.empty_like(e)
+        e_back[1:] = e[:-1]
+        e_back[0] = e[-1]
+        edge |= e_back
     if ss >= 3:
-        edge = edge | np.roll(edge, 1, axis=0) | np.roll(edge, 1, axis=1)
+        e0 = np.empty_like(edge)
+        e0[1:] = edge[:-1]
+        e0[0] = edge[-1]
+        e1 = np.empty_like(edge)
+        e1[:, 1:] = edge[:, :-1]
+        e1[:, 0] = edge[:, -1]
+        edge = edge | e0 | e1
     sil = edge & ~fg
 
     def compose(sil_color):
