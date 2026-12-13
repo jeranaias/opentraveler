@@ -608,9 +608,18 @@ class Builder:
             matched_ft = [x for x in turned_feats if x.id in fids]
             sweeps = [P(x.params, "sweep_deg", "arc_deg", "angle_deg") for x in matched_ft]
             sweeps = [sw for sw in sweeps if sw is not None]
-            has_bottom = any(abs(y1 - y2) < 1e-4 and abs((ya - r) - y1) < 0.05
-                             and min(max(x1, x2), x1) <= max(min(x1, x2), x0) + 1e9
-                             for _, y1, _, y2 in f.lines_v)
+            bot_ivs = sorted(
+                (min(lx1, lx2), max(lx1, lx2))
+                for lx1, ly1, lx2, ly2 in f.lines_v
+                if abs(ly1 - ly2) < 1e-4 and abs((ya - r) - ly1) < 0.05
+            )
+            merged_bot: list[list[float]] = []
+            for a_x, c_x in bot_ivs:
+                if merged_bot and a_x <= merged_bot[-1][1] + 1e-3:
+                    merged_bot[-1][1] = max(merged_bot[-1][1], c_x)
+                else:
+                    merged_bot.append([a_x, c_x])
+            has_bottom = any(bx0 <= x0 + 0.05 and bx1 >= x1 - 0.05 for bx0, bx1 in merged_bot)
             rv = self.views.get("right")
             has_end_circle = bool(rv and any(c.visible and abs(c.r - r) < 0.1 for c in rv.circles))
             if len(getattr(self.geo, "members", []) or []) > 1 and not matched_ft and not has_end_circle:
@@ -993,8 +1002,8 @@ class Builder:
                     if c is None:
                         # thread holes may be modelled at the tap drill size: accept any circle centred here
                         c = next((k for k in view.circles if math.hypot(k.cx - cx, k.cy - cy) < 0.05 and k.r <= r + 0.05), None)
-                    if c is None and P(ft.params, "keyed"):
-                        # a keyed bore is an arc broken by its keyway, not a full circle
+                    if c is None and (P(ft.params, "keyed") or P(ft.params, "split")):
+                        # a keyed or split clamp bore is an arc broken by its slot/keyway, not a full circle
                         c = ViewCircle(cx, cy, r, True)
                     if c is None:
                         self.reasons.append(f"{ft.id}: hole {DIA}{num(d)} not found in the {view.name} view geometry")
@@ -1233,6 +1242,12 @@ class Builder:
 
     def _pattern_lines(self, view: View, pat, g: list[Feature], pos_pts) -> list[list]:
         ids = tuple(ft.id for ft in g)
+        if pat.kind == "rect_grid":
+            wu = "XYZ"[int(np.argmax(np.abs(pat.direction)))] if pat.direction is not None else ""
+            wv = "XYZ"[int(np.argmax(np.abs(pat.direction_y)))] if getattr(pat, "direction_y", None) is not None else ""
+            return [["ON ", Val(pat.pitch, feature_ids=ids, role="pitch", quantity="pitch", what="pitch", waxis=wu),
+                     " X ", Val(pat.pitch_y, feature_ids=ids, role="pitch", quantity="pitch", what="pitch", waxis=wv),
+                     " PITCH"]]
         if pat.kind == "grid":
             if self.o.family != "rotational":
                 # the field is located by its centre (the plan's 'field centre position' rows)
@@ -1448,9 +1463,24 @@ class Builder:
         r = shaft_d / 2
         fid = (ft.id,)
         if keyseat:
+            wants_t1 = any(
+                ft.id in (c.feature_ids or ([c.feature_id] if c.feature_id else []))
+                and getattr(c, "kind", None) == "depth"
+                and (
+                    any(w in ((c.requirement or "") + " " + (c.description or "")).lower()
+                        for w in ("t1", "t2", "across", "over"))
+                    or abs(c.nominal - (shaft_d - size)) < 0.05
+                )
+                for c in self.plan_chars
+            )
             p1 = (cx + n[0] * (r - size) + q[0] * width / 2, cy + n[1] * (r - size) + q[1] * width / 2)
-            p2 = (cx - n[0] * r, cy - n[1] * r)
-            val = Val(size, feature_ids=fid, remain=shaft_d, kind="explicit")
+            if wants_t1:
+                p2 = (cx - n[0] * r, cy - n[1] * r)
+                val = Val(size, feature_ids=fid, remain=shaft_d, kind="explicit")
+            else:
+                # Direct keyseat depth from shaft crest down to floor when print does not ask for t1
+                p2 = (cx + n[0] * r, cy + n[1] * r)
+                val = Val(size, feature_ids=fid)
         else:
             half = math.sqrt(max(0.0, r * r - (size / 2) ** 2))
             p1 = (cx + n[0] * size / 2 + q[0] * half, cy + n[1] * size / 2 + q[1] * half)

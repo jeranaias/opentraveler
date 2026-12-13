@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 from .annotate import Ann
 from .sheet import (CENTER, DIMS, HIDDEN, TEXT, VISIBLE, Circle, Line, Poly, Rect, Sheet, Text, arrowhead,  # noqa
-                    rect_inflate, rects_overlap, seg_hits_rect, text_width)
+                    prim_bbox, rect_inflate, rects_overlap, seg_hits_rect, text_width)
 from .views import View
 from .flags import v2
 from .fmt import num
@@ -584,7 +584,7 @@ class Layout:
         if rp[0] < f[0] + 1 or rp[1] < f[1] + 1 or rp[2] > f[2] - 1 or rp[3] > f[3] - 1:
             return False
         for q, o in self.rects:
-            if not o.startswith("view:") and o != "keepout" and rects_overlap(rp, q):
+            if not o.startswith("view:") and rects_overlap(rp, q):
                 return False
         for sg, o in self.segs:
             if seg_hits_rect(*sg, rp):
@@ -880,13 +880,19 @@ class Layout:
                 inner, outer = w / 2, w / 2 + bw
             items.append(dict(a=a, s1=s1, s2=s2, lo=lo, hi=hi, txt=txt, w=w, inside=inside, t_mid=t_mid, horiz=horiz,
                               ilo=ilo, ihi=ihi, inner=inner, outer=outer, rank=a.rank))
-        items.sort(key=lambda it: (it["rank"] >= 2, it["rank"], it["hi"] - it["lo"]))
+        items.sort(key=lambda it: (
+            it["rank"] >= 2,
+            bool(it["a"].ref or not it["a"].char_ids),
+            it["rank"],
+            it["hi"] - it["lo"],
+        ))
         # a short dim whose high end is a neighbour's low end (a chain): its text goes on
         # the low side so both stand in one row
         for it in items:
             if it["inside"]:
                 continue
-            if any(o is not it and abs(o["lo"] - it["hi"]) < 0.5 and o["rank"] == it["rank"] for o in items)                     and not any(o is not it and abs(o["hi"] - it["lo"]) < 0.5 for o in items):
+            if any(o is not it and abs(o["lo"] - it["hi"]) < 0.5 and o["rank"] == it["rank"] for o in items) \
+                    and not any(o is not it and abs(o["hi"] - it["lo"]) < 0.5 for o in items):
                 L = it["w"] if horiz else TS
                 it["t_mid"] = it["lo"] - ARROW - 1.5 - L / 2
                 it["ilo"], it["ihi"], it["chain_hi"] = it["t_mid"] - L / 2, it["hi"], True
@@ -946,6 +952,37 @@ class Layout:
             for it in row:
                 it["off"] = off
             prev_outer = outer
+        # avoid outer-row extension lines cutting through an inner row's centered text
+        for r_idx, row in enumerate(rows):
+            outer_ext = [e for r2 in rows[r_idx + 1:] for o in r2 for e in (o["lo"], o["hi"])]
+            if not outer_ext:
+                continue
+            for it in row:
+                if not it["inside"]:
+                    continue
+                L = it["w"] if horiz else TS
+                margin = L / 2 + 1.2
+                if not any(abs(e - it["t_mid"]) < margin for e in outer_ext):
+                    continue
+                lim_lo = it["lo"] + L / 2 + ARROW + 1.2
+                lim_hi = it["hi"] - L / 2 - ARROW - 1.2
+                for o in row:
+                    if o is it:
+                        continue
+                    Lo = o["w"] if horiz else TS
+                    if o["t_mid"] < it["t_mid"]:
+                        lim_lo = max(lim_lo, o["t_mid"] + Lo / 2 + 2.0 + L / 2)
+                    else:
+                        lim_hi = min(lim_hi, o["t_mid"] - Lo / 2 - 2.0 - L / 2)
+                if lim_lo > lim_hi:
+                    continue
+                cands = [it["t_mid"]]
+                for e in outer_ext:
+                    cands += [e - margin - 0.5, e + margin + 0.5]
+                valid = [c for c in cands if lim_lo - 1e-6 <= c <= lim_hi + 1e-6
+                         and not any(abs(e - c) < margin for e in outer_ext)]
+                if valid:
+                    it["t_mid"] = min(valid, key=lambda c: abs(c - it["t_mid"]))
         extent = off + (prev_outer or 0.0)
         for row in rows:
             for it in row:
@@ -1387,12 +1424,10 @@ class Layout:
                 continue
             self.sheet.prims = [p for p in self.sheet.prims if getattr(p, "owner", None) != own]
             self.rects = [(q, o) for q, o in self.rects if o != own]
+            self._r_synced_list = None
             self.placed[a.id].balloons = []
-            n0 = len(self.problems)
             self.balloons_for(a, box, prefer, nudge_first=nf)
             del self.balloon_req[aid]
-            if len(self.problems) > n0:
-                pass  # reported by balloons_for
 
     def draw_balloons(self, a: Ann, ids: list[str], r: Rect) -> None:
         pl = self.placed.setdefault(a.id, Placed(a))
@@ -1938,7 +1973,7 @@ def no_overlaps(sheet: Sheet, tb: Rect | None = None) -> list[str]:
     """Check text-to-text and text-to-balloon overlaps using the exact same bounding-box
     inflation geometry as drawing_lint.rules.rule_lay02_overlaps (LAY-02 parity)."""
     texts = [p for p in sheet.prims if isinstance(p, Text) and p.kind != "title"]
-    balloons = [p for p in sheet.prims if isinstance(p, Circle) and p.tag and "balloon" in p.tag]
+    balloons = [p for p in sheet.prims if isinstance(p, (Circle, Poly)) and p.tag and "balloon" in p.tag]
     if tb is not None:
         texts = [t for t in texts if not (tb[0] <= t.x <= tb[2] and tb[1] <= t.y <= tb[3])]
     issues: list[str] = []
@@ -1958,7 +1993,9 @@ def no_overlaps(sheet: Sheet, tb: Rect | None = None) -> list[str]:
         tcx = (t.bbox()[0] + t.bbox()[2]) / 2.0
         tcy = (t.bbox()[1] + t.bbox()[3]) / 2.0
         for bl in balloons:
-            bb = (bl.cx - bl.r, bl.cy - bl.r, bl.cx + bl.r, bl.cy + bl.r)
+            if isinstance(bl, Poly) and not bl.pts:
+                continue
+            bb = prim_bbox(bl)
             in_b = bb[0] <= tcx <= bb[2] and bb[1] <= tcy <= bb[3]
             if rects_overlap(it, rect_inflate(bb, LAY02_BALLOON_INFLATE)) and not in_b:
                 issues.append(f"text '{t.s}' overlaps balloon {bl.tag.get('balloon', '')}")
