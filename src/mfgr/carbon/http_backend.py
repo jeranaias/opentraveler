@@ -36,6 +36,7 @@ Design points:
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -44,7 +45,8 @@ import random
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -456,6 +458,7 @@ OPERATIONS: dict[str, tuple[type[_Args], Kind]] = {
     "items/createItemDocumentUploadUrl": (ItemDocumentArgs, "write"),  # mints a URL; safe to repeat
     "items/setMethodOperationWorkInstruction": (SetWorkInstructionArgs, "write"),  # replaces: safe to repeat
     "items/getTools": (GetToolsArgs, "read"),
+    # Verified against Carbon OpenAPI + scripts/gen_carbon_ops.py: getTool accepts ItemIdArgs (itemId).
     "items/getTool": (ItemIdArgs, "read"),
     "items/createMethodOperationTool": (MethodOperationToolArgs, "create"),
     "items/updateMethodOperationTool": (UpdateMethodOperationToolArgs, "write"),
@@ -516,7 +519,7 @@ class TokenBucket:
         self._tokens = min(self.capacity, self._tokens + (now - self._last) * self.rate / self.per)
         self._last = now
 
-    def acquire(self) -> float:
+    def acquire(self, max_wait_s: float | None = None) -> float:
         """Take one token, sleeping as needed. Returns seconds waited."""
         waited = 0.0
         while True:
@@ -529,6 +532,8 @@ class TokenBucket:
                 need = max(self._blocked_until - now,
                            (1 - self._tokens) * self.per / self.rate, 0.0)
             wait = max(need, 0.001)
+            if max_wait_s is not None and waited + wait > max_wait_s:
+                raise TimeoutError(f"rate limit wait ({waited + wait:.3f}s) would exceed deadline ({max_wait_s:.3f}s)")
             self._sleep(wait)
             waited += wait
 
@@ -539,7 +544,6 @@ class TokenBucket:
             self._refill(now)
             self._blocked_until = max(self._blocked_until, now + max(seconds, 0.0))
             self._tokens = 0.0
-            self._last = max(now, self._last)
 
 
 # ---------------------------------------------------------------- helpers
@@ -552,19 +556,23 @@ _PER_PIECE_TO_MIN: dict[str, float] = {
 }
 
 
-def to_minutes(value: Any, unit: str | None, default_unit: str) -> float:
+def to_minutes(value: Any, unit: str | None, default_unit: str | None) -> float:
     """Convert a Carbon time + unit (``factor`` enum) to minutes."""
     if value is None:
         return 0.0
     v = float(value)
-    unit = unit or default_unit
-    if unit in _PER_PIECE_TO_MIN:
-        return v * _PER_PIECE_TO_MIN[unit]
-    if unit == "Pieces/Hour":
-        return 60.0 / v if v else 0.0
-    if unit == "Pieces/Minute":
-        return 1.0 / v if v else 0.0
-    raise ValueError(f"unknown Carbon time unit {unit!r}")
+    if not math.isfinite(v) or v < 0:
+        raise CarbonConfigError(f"invalid Carbon time value {value!r}")
+    resolved_unit = unit or default_unit
+    if not resolved_unit:
+        raise CarbonConfigError("Carbon time unit is missing and no default_unit was provided")
+    if resolved_unit in _PER_PIECE_TO_MIN:
+        return v * _PER_PIECE_TO_MIN[resolved_unit]
+    if resolved_unit in ("Pieces/Hour", "Pieces/Minute"):
+        if v <= 0:
+            raise CarbonConfigError(f"rate unit {resolved_unit!r} requires value > 0, got {value!r}")
+        return (60.0 if resolved_unit == "Pieces/Hour" else 1.0) / v
+    raise ValueError(f"unknown Carbon time unit {resolved_unit!r}")
 
 
 def fmt_num(x: float) -> str:
@@ -583,11 +591,37 @@ def parse_num(s: Any) -> float | None:
     return v if math.isfinite(v) else None
 
 
+def _as_float(val: Any, context: str, default: float | None = 0.0) -> float:
+    if val is None or val == "":
+        if default is not None:
+            return default
+        raise CarbonApiError(context, None, f"expected numeric value, got {val!r}")
+    parsed = parse_num(val)
+    if parsed is None:
+        raise CarbonApiError(context, None, f"expected numeric value, got {val!r}")
+    return parsed
+
+
+def _as_int_order(val: Any, context: str) -> int:
+    return int(round(_as_float(val, context, 0.0)))
+
+
+def _cf_equal(a: Any, b: Any) -> bool:
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_cf_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_cf_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, (int, float)) and not isinstance(a, bool) and isinstance(b, (int, float)) and not isinstance(b, bool):
+        return _close(float(a), float(b))
+    return a == b
+
+
 def sampling_to_carbon(rule: SamplingRule) -> dict[str, Any]:
     """Map our sampling rule onto Carbon's per-feature sampling columns.
 
-    every_n -> Percentage (100/n); first_last -> First with n samples (default
-    2: the first and last piece); aql -> AQL at General level II, Normal.
+    Carbon supports only ``All``, ``First``, ``Percentage`` and ``AQL``: ``every_n`` maps to
+    ``Percentage`` (100/n); ``first_last`` maps to ``First`` with n samples (default 2); ``aql``
+    maps to ``AQL`` at General level II, Normal.
     """
     blank: dict[str, Any] = {
         "samplingPlanType": None, "samplingSampleSize": None, "samplingPercentage": None,
@@ -596,14 +630,18 @@ def sampling_to_carbon(rule: SamplingRule) -> dict[str, Any]:
     if rule.kind == "all":
         return {**blank, "samplingPlanType": "All"}
     if rule.kind == "first_last":
-        return {**blank, "samplingPlanType": "First", "samplingSampleSize": rule.n or 2}
+        n = 2 if rule.n is None else rule.n
+        if n <= 0:
+            raise CarbonConfigError(f"sampling rule 'first_last' requires n > 0, got {n!r}")
+        return {**blank, "samplingPlanType": "First", "samplingSampleSize": n}
     if rule.kind == "every_n":
-        n = rule.n or 1
-        return {**blank, "samplingPlanType": "Percentage",
-                "samplingPercentage": round(100.0 / max(n, 1), 6)}
+        n = 1 if rule.n is None else rule.n
+        if n <= 0:
+            raise CarbonConfigError(f"sampling rule 'every_n' requires n > 0, got {n!r}")
+        return {**blank, "samplingPlanType": "Percentage", "samplingPercentage": round(100.0 / n, 6)}
     if rule.kind == "aql":
-        if not rule.aql:
-            raise CarbonConfigError("sampling rule 'aql' needs an aql value")
+        if not rule.aql or rule.aql <= 0:
+            raise CarbonConfigError("sampling rule 'aql' needs a positive aql value")
         return {**blank, "samplingPlanType": "AQL", "samplingAql": rule.aql,
                 "samplingInspectionLevel": "II", "samplingSeverity": "Normal"}
     raise CarbonConfigError(f"unknown sampling rule {rule.kind!r}")
@@ -656,6 +694,23 @@ def _ours(row: dict) -> dict:
 
 _CTYPES = {"pdf": "application/pdf", "dxf": "image/vnd.dxf", "step": "model/step", "png": "image/png",
            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+_ITEM_TRACKING_TYPES = ("Inventory", "Non-Inventory", "Serial", "Batch")
+_LOOPBACK_HOSTS = frozenset(("127.0.0.1", "localhost", "::1"))
+_MAX_PAGES = 50
+
+
+def _validate_upload_origin_or_url(raw: str, what: str) -> None:
+    if raw.startswith("//"):
+        raise CarbonConfigError(f"invalid {what} {raw!r}: protocol-relative URLs are not allowed")
+    parts = urlsplit(raw)
+    host = (parts.hostname or "").lower()
+    if parts.scheme == "https" and parts.netloc:
+        return
+    if parts.scheme == "http" and parts.netloc and host in _LOOPBACK_HOSTS:
+        return
+    raise CarbonConfigError(
+        f"invalid {what} {raw!r}: must use https:// (or loopback http:// for local tests)"
+    )
 
 
 # ---------------------------------------------------------------- backend
@@ -682,7 +737,7 @@ class HttpBackend(CarbonBackend):
         call_deadline_s: float = 900.0,
         ambiguity_rounds: int = 8,
         unit_of_measure: str = "EA",
-        item_tracking_type: str = "Inventory",
+        item_tracking_type: Literal["Inventory", "Non-Inventory", "Serial", "Batch"] = "Inventory",
         location_id: str | None = None,
         allow_create_resources: bool = False,
         draft_id_custom_field: str | None = None,
@@ -698,6 +753,13 @@ class HttpBackend(CarbonBackend):
         api_key = api_key or os.environ.get("CARBON_API_KEY")
         if not api_key:
             raise CarbonConfigError("no Carbon API key: pass api_key or set CARBON_API_KEY")
+        if item_tracking_type not in _ITEM_TRACKING_TYPES:
+            raise CarbonConfigError(
+                f"invalid item_tracking_type {item_tracking_type!r}; expected one of {_ITEM_TRACKING_TYPES}"
+            )
+        origin = signed_url_origin or os.environ.get("CARBON_SIGNED_URL_ORIGIN") or None
+        if origin is not None:
+            _validate_upload_origin_or_url(origin, "signed_url_origin")
         self.base_url = base_url.rstrip("/")
         self.bucket = bucket or TokenBucket(rate_limit, rate_period_s, burst)
         self.max_attempts = max_attempts
@@ -713,12 +775,12 @@ class HttpBackend(CarbonBackend):
         self.allow_create_resources = allow_create_resources or self.mapping.create_missing
         self.draft_id_custom_field = draft_id_custom_field
         self.approval_custom_field = approval_custom_field
-        self._draft: Any = None
-        self._shop: ShopConfig | None = None
+        # Thread-local release context prevents concurrent releases sharing one HttpBackend from interleaving.
+        self._rel_local = threading.local()
         # A presigned upload URL is used as Carbon returns it. A self-hosted Carbon may sign
         # with an origin only its own containers can reach; ``signed_url_origin`` (e.g.
         # "https://carbon.example.com:54321") replaces scheme and host for the upload.
-        self.signed_url_origin = signed_url_origin or os.environ.get("CARBON_SIGNED_URL_ORIGIN") or None
+        self.signed_url_origin = origin
         self._rng = rng or random.Random()
         self._sleep = sleep
         self._http = httpx.Client(
@@ -728,14 +790,21 @@ class HttpBackend(CarbonBackend):
             transport=transport,
             event_hooks=event_hooks or {},
         )
-        # Uploads go to the presigned URL with no API key: the token in the URL is the grant.
-        for _lname in ("httpx", "httpcore"):
-            _lg = logging.getLogger(_lname)
-            if _lg.level == logging.NOTSET:
-                _lg.setLevel(logging.WARNING)
-            if not any(isinstance(f, _UrlTokenFilter) for f in _lg.filters):
-                _lg.addFilter(_UrlTokenFilter())
-        self._upload_http = httpx.Client(timeout=max(timeout_s, 60.0), transport=transport)
+        try:
+            # Uploads go to the presigned URL with no API key: the token in the URL is the grant.
+            for _lname in ("httpx", "httpcore"):
+                _lg = logging.getLogger(_lname)
+                if _lg.level == logging.NOTSET:
+                    _lg.setLevel(logging.WARNING)
+                if not any(isinstance(f, _UrlTokenFilter) for f in _lg.filters):
+                    _lg.addFilter(_UrlTokenFilter())
+            self._upload_http = httpx.Client(timeout=max(timeout_s, 60.0), transport=transport)
+        except BaseException:
+            try:
+                self._http.close()
+            except Exception as close_exc:  # noqa: BLE001
+                log.warning("closing HttpBackend HTTP client after init failure: %s", close_exc)
+            raise
         self.uploads = 0  # files sent (for tests and the soak evidence)
         # counters (for ReleaseResult.calls and tests)
         self.calls = 0
@@ -743,14 +812,100 @@ class HttpBackend(CarbonBackend):
         self.retries = 0
         self.ambiguous = 0
         self.warnings: list[str] = []
-        # release context (set by queue.release_via_queue before each step)
-        self._draft_id: str | None = None
-        self._wc_kind: dict[str, str] = {}
-        self._inspection_plan_id: str | None = None
         self._gauge_types: dict[str, str] | None = None
         self._tool_cache: dict[str, str] = {}
-        self._file_paths: dict[str, str] = {}  # item file name -> storage path Carbon gave it
-        self._floor_item_id: str | None = None
+
+    # ------------------------------------------------------------ release context (thread-local)
+
+    def _rel_state(self) -> dict[str, Any]:
+        state = getattr(self._rel_local, "state", None)
+        if state is None:
+            state = {
+                "draft": None,
+                "shop": None,
+                "draft_id": None,
+                "wc_kind": {},
+                "inspection_plan_id": None,
+                "file_paths": {},
+                "floor_item_id": None,
+            }
+            self._rel_local.state = state
+        return state
+
+    @property
+    def _draft(self) -> Any:
+        return self._rel_state()["draft"]
+
+    @_draft.setter
+    def _draft(self, val: Any) -> None:
+        self._rel_state()["draft"] = val
+
+    @property
+    def _shop(self) -> ShopConfig | None:
+        return self._rel_state()["shop"]
+
+    @_shop.setter
+    def _shop(self, val: ShopConfig | None) -> None:
+        self._rel_state()["shop"] = val
+
+    @property
+    def _draft_id(self) -> str | None:
+        return self._rel_state()["draft_id"]
+
+    @_draft_id.setter
+    def _draft_id(self, val: str | None) -> None:
+        self._rel_state()["draft_id"] = val
+
+    @property
+    def _wc_kind(self) -> dict[str, str]:
+        return self._rel_state()["wc_kind"]
+
+    @_wc_kind.setter
+    def _wc_kind(self, val: dict[str, str]) -> None:
+        self._rel_state()["wc_kind"] = val
+
+    @property
+    def _inspection_plan_id(self) -> str | None:
+        return self._rel_state()["inspection_plan_id"]
+
+    @_inspection_plan_id.setter
+    def _inspection_plan_id(self, val: str | None) -> None:
+        self._rel_state()["inspection_plan_id"] = val
+
+    @property
+    def _file_paths(self) -> dict[str, str]:
+        return self._rel_state()["file_paths"]
+
+    @_file_paths.setter
+    def _file_paths(self, val: dict[str, str]) -> None:
+        self._rel_state()["file_paths"] = val
+
+    @property
+    def _floor_item_id(self) -> str | None:
+        return self._rel_state()["floor_item_id"]
+
+    @_floor_item_id.setter
+    def _floor_item_id(self, val: str | None) -> None:
+        self._rel_state()["floor_item_id"] = val
+
+    @contextmanager
+    def release_context(self, **kwargs: Any) -> Iterator[None]:
+        """Scoped release context preserving prior thread-local context on exit."""
+        st = self._rel_state()
+        snap = {
+            "draft": st["draft"],
+            "shop": st["shop"],
+            "draft_id": st["draft_id"],
+            "wc_kind": dict(st["wc_kind"]),
+            "inspection_plan_id": st["inspection_plan_id"],
+            "file_paths": dict(st["file_paths"]),
+            "floor_item_id": st["floor_item_id"],
+        }
+        try:
+            self.set_release_context(**kwargs)
+            yield
+        finally:
+            self._rel_local.state = snap
 
     # ------------------------------------------------------------ plumbing
 
@@ -804,6 +959,44 @@ class HttpBackend(CarbonBackend):
         except (TypeError, ValueError, IndexError, OverflowError):
             return None
 
+    def _acquire_within_deadline(self, op: str, started: float, last: str) -> None:
+        remaining = self.call_deadline_s - (time.monotonic() - started)
+        if remaining <= 0:
+            raise CarbonRetriesExhausted(op, None, f"deadline exceeded; last: {last}")
+        try:
+            if "max_wait_s" in inspect.signature(self.bucket.acquire).parameters:
+                self.bucket.acquire(max_wait_s=remaining)
+            else:
+                self.bucket.acquire()
+        except TimeoutError as e:
+            raise CarbonRetriesExhausted(op, None, f"deadline exceeded waiting for rate limit; last: {last}") from e
+
+    @staticmethod
+    def _row_fp(row: dict) -> Any:
+        ident = row.get("id") or row.get("itemId") or row.get("readableIdWithRevision") or row.get("readableId")
+        if ident is not None:
+            return ident
+        return json.dumps(row, sort_keys=True, default=str)
+
+    def _paginate_iter(self, op: str, args_fn: Callable[[int, int], _Args], what: str,
+                       page_size: int = 100, max_pages: int = _MAX_PAGES) -> Iterator[list[dict]]:
+        offset = 0
+        seen: set[Any] = set()
+        for page_num in range(1, max_pages + 1):
+            got = _rows(self.call(op, args_fn(page_size, offset)))
+            if not got:
+                return
+            fps = {self._row_fp(r) for r in got}
+            if fps <= seen:
+                raise CarbonApiError(op, None, f"pagination stalled while querying {what!r} at offset {offset}")
+            seen |= fps
+            yield got
+            if len(got) < page_size:
+                return
+            if page_num >= max_pages:
+                raise CarbonApiError(op, None, f"pagination exceeded {max_pages} pages while querying {what!r}")
+            offset += page_size
+
     def call(self, op: str, args: _Args | None = None) -> Any:
         """Call one Carbon operation (``module/operation``) with retries; returns the decoded body."""
         if op not in OPERATIONS:
@@ -820,9 +1013,7 @@ class HttpBackend(CarbonBackend):
         limited = 0
         last = ""
         while True:
-            if time.monotonic() - started > self.call_deadline_s:
-                raise CarbonRetriesExhausted(op, None, f"deadline exceeded; last: {last}")
-            self.bucket.acquire()
+            self._acquire_within_deadline(op, started, last)
             self.calls += 1
             try:
                 resp = self._http.post(url, json=body)
@@ -1060,10 +1251,11 @@ class HttpBackend(CarbonBackend):
         """Return (item id of this revision, item id of any revision of the part)."""
         want = _norm_rev(revision)
         any_rev: str | None = None
-        offset, page = 0, 100
-        while True:
-            data = self.call("items/getParts", GetPartsArgs(search=part_number, limit=page, offset=offset))
-            rows = _rows(data)
+        for rows in self._paginate_iter(
+            "items/getParts",
+            lambda page, offset: GetPartsArgs(search=part_number, limit=page, offset=offset),
+            part_number,
+        ):
             for row in rows:
                 if str(row.get("readableId", row.get("id"))) != part_number:
                     continue
@@ -1076,9 +1268,7 @@ class HttpBackend(CarbonBackend):
                     if _norm_rev(r.get("revision")) == want and r.get("id"):
                         return r["id"], r["id"]
                 any_rev = any_rev or row.get("itemId")
-            if len(rows) < page:
-                return None, any_rev
-            offset += page
+        return None, any_rev
 
     def upsert_part(self, part: PartInput) -> str:
         """Find the item for (part number, revision), creating the part or revision if missing."""
@@ -1231,7 +1421,7 @@ class HttpBackend(CarbonBackend):
     def normalize_operation(row: dict) -> dict[str, Any]:
         """A Carbon methodOperation row in our units (minutes)."""
         return {
-            "seq": int(round(float(row.get("order") or 0))),
+            "seq": _as_int_order(row.get("order"), "normalize_operation.order"),
             "work_center_id": row.get("workCenterId"),
             "process_id": row.get("processId"),
             "description": row.get("description") or "",
@@ -1268,7 +1458,7 @@ class HttpBackend(CarbonBackend):
         n = HttpBackend.normalize_operation(row)
         have_cf = _fields(row.get("customFields"))
         return (
-            n["seq"] == int(args["order"])
+            n["seq"] == _as_int_order(args["order"], "_op_matches.order")
             and n["work_center_id"] == args["workCenterId"]
             and n["process_id"] == args["processId"]
             and n["description"] == args["description"]
@@ -1281,7 +1471,7 @@ class HttpBackend(CarbonBackend):
             and all(row.get(f) == args[f] if f == "operationSupplierProcessId"
                     else _close(parse_num(row.get(f)), args[f])
                     for f in OSP_FIELDS if f in args)
-            and all(have_cf.get(k) == v for k, v in (args.get("customFields") or {}).items())
+            and all(_cf_equal(have_cf.get(k), v) for k, v in (args.get("customFields") or {}).items())
         )
 
     @staticmethod
@@ -1318,23 +1508,43 @@ class HttpBackend(CarbonBackend):
         if self._draft is not None:
             flags += drawing_flags(self._draft)
             view = floor_mod.floor_view(self._draft, self._shop, self._active_mapping())
-            tool_ids = {r: self._tool_item_id(r) for o in view.ops.values() for r in o.tools.values() if r}
-            flags += view.flags + floor_mod.missing_tool_flag(view, {
-                k: r for o in view.ops.values() for k, r in o.tools.items() if r and not tool_ids.get(r)})
-            for seq, args in wanted.items():
-                if seq in view.ops:
-                    vo = view.ops[seq]
-                    args["customFields"][MFGR_KEY]["floor"] = floor_mod.tool_record(
-                        vo, {k: tool_ids.get(r) for k, r in vo.tools.items() if r})
+            if isinstance(getattr(view, "ops", None), dict):
+                bad_floor_ops: list[int] = []
+                for seq, vo in view.ops.items():
+                    tools_map = getattr(vo, "tools", None)
+                    if not isinstance(tools_map, dict):
+                        bad_floor_ops.append(seq)
+                        continue
+                    for r in tools_map.values():
+                        if r and r not in tool_ids:
+                            tool_ids[r] = self._tool_item_id(r)
+                if bad_floor_ops:
+                    log.warning("make method %s: malformed floor view ops %s; skipping floor metadata",
+                                make_method_id, sorted(bad_floor_ops))
+                    flags.append(f"{floor_mod.TOOLS_FLAG} malformed floor view for ops {sorted(bad_floor_ops)}")
+                    view = None
+                else:
+                    flags += view.flags + floor_mod.missing_tool_flag(view, {
+                        k: r for o in view.ops.values() for k, r in o.tools.items() if r and not tool_ids.get(r)})
+                    for seq, args in wanted.items():
+                        if seq in view.ops:
+                            vo = view.ops[seq]
+                            args["customFields"][MFGR_KEY]["floor"] = floor_mod.tool_record(
+                                vo, {k: tool_ids.get(r) for k, r in vo.tools.items() if r})
+            else:
+                log.warning("make method %s: floor_view returned invalid ops; skipping floor metadata", make_method_id)
+                view = None
         if wanted:
             wanted[min(wanted)]["customFields"][MFGR_KEY]["release"] = self._release_record(flags)
 
         existing = self._list_ops(make_method_id)
-        prev_floor = {int(round(float(r.get("order") or 0))): (_ours(r).get("floor") or {}) for r in existing}
+        prev_floor = {_as_int_order(r.get("order"), "replace_operations.order"): (_ours(r).get("floor") or {})
+                      for r in existing}
         by_seq: dict[int, dict] = {}
         extras: list[dict] = []
-        for row in sorted(existing, key=lambda r: (float(r.get("order") or 0), str(r.get("id")))):
-            s = int(round(float(row.get("order") or 0)))
+        for row in sorted(existing, key=lambda r: (_as_float(r.get("order"), "replace_operations.order"),
+                                                   str(r.get("id")))):
+            s = _as_int_order(row.get("order"), "replace_operations.order")
             if s in wanted and s not in by_seq and not self._stale_osp(row, wanted[s]):
                 by_seq[s] = row
             else:
@@ -1343,30 +1553,40 @@ class HttpBackend(CarbonBackend):
         for row in extras:  # delete first: frees Op Nos, never leaves surplus ops
             self._delete_op(row["id"])
 
+        ops_snapshot: list[dict] | None = None
+
+        def _lookup_op_after_first(seq: int) -> Callable[[], str | None]:
+            first = [True]
+
+            def look() -> str | None:
+                nonlocal ops_snapshot
+                if first[0]:  # already listed in existing; skip extra read on initial create attempt
+                    first[0] = False
+                    return None
+                if ops_snapshot is None:
+                    ops_snapshot = self._list_ops(make_method_id)
+                for r in ops_snapshot:
+                    if _as_int_order(r.get("order"), "replace_operations.lookup") == seq:
+                        return r["id"]
+                return None
+
+            return look
+
         for seq, args in wanted.items():
             row = by_seq.get(seq)
             if row is not None:
                 if not self._op_matches(row, args):
                     self._update_op(row, args)
+                    ops_snapshot = None
                 continue
 
-            def lookup(seq=seq) -> str | None:
-                for r in self._list_ops(make_method_id):
-                    if int(round(float(r.get("order") or 0))) == seq:
-                        return r["id"]
-                return None
+            def _create_op(a=args) -> str | None:
+                nonlocal ops_snapshot
+                ops_snapshot = None
+                return (self.call("items/createMethodOperation", MethodOperationArgs(**a)) or {}).get("id")
 
-            first = [True]
-
-            def lookup_after_first(seq=seq) -> str | None:
-                if first[0]:  # we just listed; skip the extra read on the happy path
-                    first[0] = False
-                    return None
-                return lookup(seq)
-
-            self._ensure(f"operation {seq} on make method {make_method_id}", lookup_after_first,
-                         lambda a=args: (self.call("items/createMethodOperation",
-                                                   MethodOperationArgs(**a)) or {}).get("id"))
+            self._ensure(f"operation {seq} on make method {make_method_id}",
+                         _lookup_op_after_first(seq), _create_op)
 
         self._write_stock_line(make_method_id, stock)
         ids = self._verify_ops(make_method_id, wanted)
@@ -1381,13 +1601,12 @@ class HttpBackend(CarbonBackend):
         if readable in self._tool_cache:
             return self._tool_cache[readable]
         rows: list[dict] = []
-        offset, page = 0, 100
-        while True:
-            got = _rows(self.call("items/getTools", GetToolsArgs(search=readable, limit=page, offset=offset)))
+        for got in self._paginate_iter(
+            "items/getTools",
+            lambda page, offset: GetToolsArgs(search=readable, limit=page, offset=offset),
+            readable,
+        ):
             rows += got
-            if len(got) < page:
-                break
-            offset += page
         exact = [r for r in rows if r.get("readableIdWithRevision") == readable]
         hits = exact or [r for r in rows if r.get("readableId") == readable]
         found = None
@@ -1414,7 +1633,7 @@ class HttpBackend(CarbonBackend):
     def _op_rows(self, make_method_id: str) -> dict[int, dict]:
         out: dict[int, dict] = {}
         for r in sorted(self._list_ops(make_method_id), key=lambda r: str(r.get("id"))):
-            out.setdefault(int(round(float(r.get("order") or 0))), r)
+            out.setdefault(_as_int_order(r.get("order"), "_op_rows.order"), r)
         return out
 
     def _image_path(self, name: str) -> str:
@@ -1472,15 +1691,24 @@ class HttpBackend(CarbonBackend):
             if tid and tid not in want:
                 want.append(tid)
         ours_before = {v[1] for v in (prev.get("tools") or {}).values() if isinstance(v, list) and len(v) > 1}
+        ours_readables = {v[0] for v in (prev.get("tools") or {}).values() if isinstance(v, list) and len(v) > 1} | {
+            r for r in vo.tools.values() if r
+        }
         kept: set[str] = set()
         for t in sorted(row.get("methodOperationTool") or [], key=lambda t: str(t.get("id"))):
             tid = t.get("toolId")
+            nested = t.get("tool") if isinstance(t.get("tool"), dict) else t.get("item")
+            t_readable = None
+            if isinstance(nested, dict):
+                t_readable = nested.get("readableIdWithRevision") or nested.get("readableId")
+            if not t_readable:
+                t_readable = t.get("readableIdWithRevision") or t.get("readableId")
             if tid in want and tid not in kept:
                 kept.add(tid)
                 if parse_num(t.get("quantity")) != 1:
                     self.call("items/updateMethodOperationTool", UpdateMethodOperationToolArgs(
                         id=t["id"], operationId=op_id, toolId=tid, quantity=1))
-            elif tid in want or tid in ours_before:
+            elif tid in want or tid in ours_before or (t_readable and t_readable in ours_readables):
                 self._delete_quiet("items/deleteMethodOperationTool", t["id"])
         for tid in want:
             if tid in kept:
@@ -1559,13 +1787,12 @@ class HttpBackend(CarbonBackend):
     def _material_item(self, readable: str) -> tuple[dict | None, str | None]:
         """The active Material item the mapping names (by readable id, or id with revision)."""
         rows: list[dict] = []
-        offset, page = 0, 100
-        while True:
-            got = _rows(self.call("items/getMaterials", GetMaterialsArgs(search=readable, limit=page, offset=offset)))
+        for got in self._paginate_iter(
+            "items/getMaterials",
+            lambda page, offset: GetMaterialsArgs(search=readable, limit=page, offset=offset),
+            readable,
+        ):
             rows += got
-            if len(got) < page:
-                break
-            offset += page
         exact = [r for r in rows if r.get("readableIdWithRevision") == readable]
         hits = exact or [r for r in rows if r.get("readableId") == readable]
         missing = f"{STOCK_FLAG} mapped material item {readable!r} is not an active Material item in Carbon"
@@ -1678,7 +1905,7 @@ class HttpBackend(CarbonBackend):
             rows = self._list_ops(make_method_id)
             by_seq: dict[int, list[dict]] = {}
             for r in rows:
-                by_seq.setdefault(int(round(float(r.get("order") or 0))), []).append(r)
+                by_seq.setdefault(_as_int_order(r.get("order"), "_verify_ops.order"), []).append(r)
             problems: list[str] = []
             for s, rs in by_seq.items():
                 if s not in wanted:
@@ -1719,15 +1946,18 @@ class HttpBackend(CarbonBackend):
         groups: dict[str, list[dict]] = {}
         for d in ours:
             groups.setdefault(d.get("rootInspectionDocumentId") or d["id"], []).append(d)
-        root = min(groups)  # one group only; a stray second group is ignored, never extended
-        return groups[root]
+        if len(groups) > 1:
+            raise CarbonVerifyError(
+                f"item {item_id} has {len(groups)} inspection plan groups named {PLAN_NAME!r}: {sorted(groups)}"
+            )
+        return next(iter(groups.values()))
 
     def _draft_plan(self, item_id: str) -> str:
         def lookup() -> str | None:
             drafts = [d for d in self._plans(item_id) if d.get("status") == "Draft"]
             if not drafts:
                 return None
-            return max(drafts, key=lambda d: float(d.get("version") or 0))["id"]
+            return max(drafts, key=lambda d: _as_float(d.get("version"), "_draft_plan.version"))["id"]
 
         def create() -> str | None:
             group = self._plans(item_id)
@@ -1736,7 +1966,7 @@ class HttpBackend(CarbonBackend):
                                 UpsertInspectionDocumentArgs(partId=item_id, name=PLAN_NAME))
                 return (res or {}).get("id")
             active = [d for d in group if d.get("status") == "Active"]
-            source = max(active or group, key=lambda d: float(d.get("version") or 0))
+            source = max(active or group, key=lambda d: _as_float(d.get("version"), "_draft_plan.version"))
             self.call("quality/createInspectionDocumentVersion", CopyFromIdArgs(copyFromId=source["id"]))
             return None
 
@@ -1774,10 +2004,12 @@ class HttpBackend(CarbonBackend):
                 if not _close(parse_num(got), parse_num(v)):
                     return False
             elif k in ("samplingPercentage", "samplingAql"):
-                if not _close(None if got is None else float(got), v):
+                num = None if got is None or got == "" else _as_float(got, f"_feature_matches.{k}", None)
+                if not _close(num, v):
                     return False
             elif k == "pageNumber":
-                if int(got or 0) != v:
+                pno = _as_float(got, "_feature_matches.pageNumber", 0.0)
+                if int(round(pno)) != v:
                     return False
             elif (got if got != "" else None) != v:
                 return False
@@ -1860,34 +2092,55 @@ class HttpBackend(CarbonBackend):
                 if r.get("name") and not str(r["name"]).startswith(".")}
 
     def _signed(self, url: str) -> str:
+        if url.startswith("//"):
+            raise CarbonConfigError("invalid upload URL: protocol-relative URLs are not allowed")
         if not urlsplit(url).scheme:
             url = urljoin(self.base_url + "/", url.lstrip("/"))
         if self.signed_url_origin:
+            _validate_upload_origin_or_url(self.signed_url_origin, "signed_url_origin")
+            # Intentionally forward the presigned query signature to the admin-configured origin.
             o, u = urlsplit(self.signed_url_origin), urlsplit(url)
             url = urlunsplit((o.scheme, o.netloc, (o.path.rstrip("/") + u.path) if o.path.strip("/") else u.path,
                               u.query, u.fragment))
+        _validate_upload_origin_or_url(url, "presigned upload URL")
         return url
 
     def _upload(self, name: str, url: str, data: bytes) -> None:
         """PUT the bytes to a presigned upload URL (Carbon signs it with upsert), with retries."""
         ctype = _CTYPES.get(name.rsplit(".", 1)[-1].lower(), "application/octet-stream")
         signed_url = self._signed(url)
+        started = time.monotonic()
+        attempt = 0
+        limited = 0
         last = ""
-        for attempt in range(1, self.max_attempts + 1):
+        while True:
+            self._acquire_within_deadline("storage upload", started, last)
             try:
                 r = self._upload_http.put(signed_url, content=data,
                                           headers={"Content-Type": ctype, "x-upsert": "true"})
             except httpx.TransportError as e:
                 last = _scrub_url_secrets(f"{type(e).__name__}: {e}", (url, signed_url))
+                attempt += 1
             else:
                 if r.status_code < 300:
                     self.uploads += 1
                     return
                 body_snippet = _scrub_url_secrets(r.text[:200], (url, signed_url))
                 last = f"HTTP {r.status_code}: {body_snippet}"
-                if r.status_code != 429 and r.status_code < 500:
+                if r.status_code == 429:
+                    limited += 1
+                    self.rate_limited += 1
+                    if limited > self.max_rate_limited:
+                        raise CarbonRetriesExhausted("storage upload", 429, f"{name}: rate limited {limited} times")
+                    wait = self._retry_after(r)
+                    self.bucket.pause(wait if wait is not None else self._backoff(min(limited, 6)))
+                    continue
+                if r.status_code < 500:
                     err_snippet = _scrub_url_secrets(r.text[:300], (url, signed_url))
                     raise CarbonApiError("storage upload", r.status_code, f"{name}: {err_snippet}")
+                attempt += 1
+            if attempt >= self.max_attempts:
+                break
             self.retries += 1
             self._sleep(self._backoff(attempt))
         raise CarbonRetriesExhausted("storage upload", None, f"{name}: {last}")
@@ -1931,9 +2184,9 @@ class HttpBackend(CarbonBackend):
                                "mapping": None}
         active = [m for m in self._methods(item_id) if m.get("status") == "Active"]
         if active:
-            mm = max(active, key=lambda m: float(m.get("version") or 0))
+            mm = max(active, key=lambda m: _as_float(m.get("version"), "read_back.makeMethodVersion"))
             out["make_method_id"], out["make_method_version"] = mm["id"], mm.get("version")
-            rows = sorted(self._list_ops(mm["id"]), key=lambda r: float(r.get("order") or 0))
+            rows = sorted(self._list_ops(mm["id"]), key=lambda r: _as_float(r.get("order"), "read_back.order"))
             out["operations"] = [self.normalize_operation(r) for r in rows]
             out["operation_ids"] = [r["id"] for r in rows]
             rec = next((_ours(r)["release"] for r in rows if isinstance(_ours(r).get("release"), dict)), None)
@@ -1946,14 +2199,17 @@ class HttpBackend(CarbonBackend):
                 "readable_id": (r.get("item") or {}).get("readableId") if isinstance(r.get("item"), dict) else None,
                 "quantity": parse_num(r.get("quantity")), "unit": r.get("unitOfMeasureCode"),
                 "mfgr": _ours(r) or None,
-            } for r in sorted(mats, key=lambda r: (float(r.get("order") or 0), str(r.get("id"))))]
+            } for r in sorted(mats, key=lambda r: (_as_float(r.get("order"), "read_back.materialOrder"), str(r.get("id"))))]
         plans = [d for d in self._plans(item_id) if d.get("status") == "Active"]
         if plans:
-            plan = max(plans, key=lambda d: float(d.get("version") or 0))
+            plan = max(plans, key=lambda d: _as_float(d.get("version"), "read_back.planVersion"))
             out["inspection_plan_id"] = plan["id"]
             rows = _rows(self.call("quality/getInspectionFeatures",
                                    InspectionDocumentIdArgs(inspectionDocumentId=plan["id"])))
             out["characteristics"] = sorted((self.normalize_feature(r) for r in rows),
                                             key=lambda c: str(c["id"]))
-        out["documents"] = {n: int(parse_num(m.get("size")) or 0) for n, m in sorted(self._item_files(item_id).items())}
+        out["documents"] = {
+            n: int(_as_float(m.get("size"), "read_back.documentSize", 0.0))
+            for n, m in sorted(self._item_files(item_id).items())
+        }
         return out

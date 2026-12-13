@@ -8,6 +8,7 @@ import logging
 import math
 import os
 import re
+from typing import Literal
 
 import numpy as np
 
@@ -110,6 +111,34 @@ def _has_valid_normal(rec) -> bool:
     return bool(np.all(np.isfinite(arr))) and float(np.linalg.norm(arr)) > 1e-12
 
 
+_PMI_UNIT_SCALE: dict[str, tuple[float, Literal["mm", "deg"]]] = {
+    "mm": (1.0, "mm"),
+    "um": (0.001, "mm"),
+    "µm": (0.001, "mm"),
+    "cm": (10.0, "mm"),
+    "m": (1000.0, "mm"),
+    "in": (25.4, "mm"),
+    "inch": (25.4, "mm"),
+    "inches": (25.4, "mm"),
+    "ft": (304.8, "mm"),
+    "foot": (304.8, "mm"),
+    "feet": (304.8, "mm"),
+    "deg": (1.0, "deg"),
+    "degree": (1.0, "deg"),
+    "degrees": (1.0, "deg"),
+    "rad": (180.0 / math.pi, "deg"),
+    "radian": (180.0 / math.pi, "deg"),
+    "radians": (180.0 / math.pi, "deg"),
+}
+
+
+def _normalize_pmi_unit(raw_unit: str | None) -> tuple[float, Literal["mm", "deg"]] | None:
+    u = (raw_unit or "mm").strip().lower()
+    if not u:
+        return (1.0, "mm")
+    return _PMI_UNIT_SCALE.get(u)
+
+
 def _attach_pmi(
     feats: list[Feature],
     pmi: list[PmiItem],
@@ -132,27 +161,37 @@ def _attach_pmi(
             if warnings is not None:
                 warnings.append(f"skipped unsupported PMI item of kind {item.kind!r}")
             continue
+        unit_info = _normalize_pmi_unit(item.unit)
+        if unit_info is None:
+            log.warning("unrecognized PMI unit %r on item %r; skipping annotation", item.unit, item.name)
+            if warnings is not None:
+                warnings.append(f"skipped PMI item {item.name!r} with unrecognized unit {item.unit!r}")
+            continue
+        scale, target_unit = unit_info
+        val = float(item.value) * scale if item.value is not None else None
+        plus = float(item.plus) * scale if item.plus is not None else None
+        minus = float(item.minus) * scale if item.minus is not None else None
         matches = [f for f in feats if set(f.face_ids) & set(item.face_ids)]
         if item.kind == "dimension":
-            if item.value is None or item.value <= 0:
+            if val is None or val <= 0:
                 continue  # a location with no value carries nothing to inspect
-            if item.type_name.startswith("Size") and item.plus is not None and item.minus is not None:
+            if item.type_name.startswith("Size") and plus is not None and minus is not None:
                 for f in sorted(matches, key=lambda f: KIND_ORDER.index(f.kind)):
                     keys = _SIZE_PARAM.get(f.kind, ())
-                    hit = next((k for k in keys if abs(f.params.get(k, -1.0) - item.value) < 1e-3), None)
+                    hit = next((k for k in keys if abs(f.params.get(k, -1.0) - val) < 1e-3), None)
                     if hit is None and "Radius" in item.type_name:
-                        hit = next((k for k in keys if abs(f.params.get(k, -1.0) - 2 * item.value) < 1e-3), None)
+                        hit = next((k for k in keys if abs(f.params.get(k, -1.0) - 2 * val) < 1e-3), None)
                     if hit is None:
                         continue
                     if f.tolerance is None and hit == keys[0]:
-                        f.tolerance = Tolerance(plus=float(item.plus), minus=float(item.minus), source="pmi")
-                    f.params.setdefault("pmi_nominal", float(item.value))
+                        f.tolerance = Tolerance(plus=plus, minus=minus, source="pmi")
+                    f.params.setdefault("pmi_nominal", val)
                     break
         elif item.kind in ("geom_tolerance", "geometric_tolerance"):
             key = "gdt_" + re.sub(r"[^a-z0-9]+", "_", item.type_name.lower()).strip("_")
-            if item.value is not None:
+            if val is not None:
                 for f in matches:
-                    f.params[key] = float(item.value)
+                    f.params[key] = val
         call = thread_callout(item.name)
         if call:
             for f in matches:
@@ -164,8 +203,8 @@ def _attach_pmi(
                         if m.group(2):
                             f.params["pitch"] = float(m.group(2).replace(",", "."))
         out.append(PmiAnnotation(
-            kind=kind, type=item.type_name, name=item.name, value=item.value,
-            plus=item.plus, minus=item.minus, unit="deg" if item.unit == "deg" else "mm", zone=item.zone,
+            kind=kind, type=item.type_name, name=item.name, value=val,
+            plus=plus, minus=minus, unit=target_unit, zone=item.zone,
             datums=list(item.datums), face_ids=sorted(set(item.face_ids)),
             feature_ids=sorted({f.id for f in matches})))
     return out
@@ -300,7 +339,13 @@ def _dominant_cap_pair(recs) -> tuple[np.ndarray, float, float] | None:
     planes = []
     for grp in groups.values():
         area = sum(r.area for r in grp)
-        n = unit(sum(r.area * unit(r.normal) for r in grp))
+        if area <= 1e-9:
+            continue
+        n_sum = sum(r.area * unit(r.normal) for r in grp)
+        n_len = float(np.linalg.norm(n_sum))
+        if n_len < 1e-12:
+            continue
+        n = n_sum / n_len
         d = sum(r.area * float(np.dot(n, r.point)) for r in grp) / area
         planes.append((area, n, d))
     planes.sort(key=lambda x: -x[0])
@@ -368,7 +413,10 @@ def _arc_sweep_deg(recs) -> float | None:
     return round(math.degrees(span_rad), 2)
 
 
-def _build_orientation_and_supports(recs, lo: np.ndarray, hi: np.ndarray) -> tuple[str | None, bool | None]:
+AxisSign = Literal["+x", "-x", "+y", "-y", "+z", "-z"]
+
+
+def _build_orientation_and_supports(recs, lo: np.ndarray, hi: np.ndarray) -> tuple[AxisSign | None, bool | None]:
     """Choose the build-up axis (+x/-x/+y/-y/+z/-z) that places the largest flat extreme
     face on the build plate (Z = 0), and estimate whether overhangs exceed the support threshold."""
     if not recs:
@@ -376,7 +424,7 @@ def _build_orientation_and_supports(recs, lo: np.ndarray, hi: np.ndarray) -> tup
     total_area = sum(r.area for r in recs)
     if total_area <= 1e-9:
         return None, None
-    axes = (
+    axes: tuple[tuple[AxisSign, np.ndarray, float, float, int], ...] = (
         ("+z", np.array([0.0, 0.0, 1.0]), float(lo[2]), float(hi[2] - lo[2]), 0),
         ("-z", np.array([0.0, 0.0, -1.0]), float(-hi[2]), float(hi[2] - lo[2]), 1),
         ("+y", np.array([0.0, 1.0, 0.0]), float(lo[1]), float(hi[1] - lo[1]), 2),
@@ -444,7 +492,7 @@ def _analyze_obb_and_meta(shape, recs, edges, lo: np.ndarray, hi: np.ndarray):
     return obb_size, obb_normal, is_planar_const, sweep, flat_ax, needs_sup
 
 
-def _members(shape) -> list[Member]:
+def _members(shape, warnings: list[str] | None = None) -> list[Member]:
     """Each solid of a multi-body model with its envelope and a coarse kind: a plate is
     thin (a rectangle or a profile such as a gusset), a bar is full and not thin, a tube
     is a long hollow section. When one body holds DOMINANT_SHARE of the volume the small
@@ -452,11 +500,14 @@ def _members(shape) -> list[Member]:
     from OCP.TopAbs import TopAbs_SOLID
 
     out: list[Member] = []
+    skipped: list[int] = []
     for i, sol in enumerate(sub_shapes(shape, TopAbs_SOLID)):
         try:
             lo, hi = bbox(sol)
             v = abs(volume(sol))
-        except Exception:
+        except Exception as exc:
+            log.warning("member solid %d unreadable: %s", i, exc)
+            skipped.append(i)
             continue
         dims = sorted(float(x) for x in hi - lo)
         env = max(dims[0] * dims[1] * dims[2], 1e-9)
@@ -477,6 +528,11 @@ def _members(shape) -> list[Member]:
             kind = "other"
         out.append(Member(index=i, kind=kind, bbox=BBox(min=_v(lo), max=_v(hi)), volume_mm3=round(v, 3),
                           thickness_mm=round(min(dims[0], obb_t) if obb_t > 0 else dims[0], 4)))
+    if skipped and warnings is not None:
+        warnings.append(
+            f"{len(skipped)} solid bod{'y' if len(skipped) == 1 else 'ies'} unreadable "
+            f"(indices {skipped[:5]}{'...' if len(skipped) > 5 else ''}), excluded from member analysis"
+        )
     return _mark_hardware(out)
 
 
@@ -516,7 +572,9 @@ def _mesh_only(step_path: str, out_dir: str, shape, lo, hi, n_solids: int, warni
                            "were recognised and stock/volume are from the mesh; supply an exact (B-rep) STEP"]
     try:
         vol = mesh_volume(shape)
-    except Exception:
+    except Exception as exc:
+        log.warning("mesh-only volume could not be computed: %s", exc)
+        warnings.append(f"mesh volume could not be computed ({type(exc).__name__}: {exc}); using 0")
         vol = 0.0
     a, b, c = sorted((float(x) for x in hi - lo), reverse=True)
     stock_size = (_up(a + BAR_LEN_ALLOW), _up(b + BAR_SECTION_ALLOW), _up(c + BAR_SECTION_ALLOW))
@@ -526,7 +584,12 @@ def _mesh_only(step_path: str, out_dir: str, shape, lo, hi, n_solids: int, warni
             os.makedirs(out_dir, exist_ok=True)
             glb_path = os.path.join(out_dir, "model.glb")
             export_glb(shape, glb_path)
-        except Exception:
+            from ._sources import write_glb_meta
+
+            write_glb_meta(glb_path, step_path)
+        except Exception as exc:
+            log.warning("GLB export failed on mesh-only model: %s", exc)
+            warnings.append(f"GLB export failed ({type(exc).__name__}: {exc}); continuing without viewer mesh")
             glb_path = None
     return PartGeometry(
         source_file=os.path.basename(step_path), bbox=BBox(min=_v(lo), max=_v(hi)), volume_mm3=vol,
@@ -544,62 +607,77 @@ PRISMATIC_POLY_MIN_SIDE_FACES = 12  # polygonalized contour/bores have >= 12 ort
 PRISMATIC_POLY_MAX_FACES = 15000  # guard against huge sewn 3D meshes
 
 
-def is_prismatic_polygonal(shape) -> bool:
-    """True when ``shape`` is a constant-thickness 2.5D prismatic extrusion whose curved
-    outline/bores were polygonalized into planar side quads (two parallel opposing cap
-    planes hold >= 50% of total surface area, >= 95% of remaining face area consists of
-    planar side walls orthogonal to the cap normal, and vertex extent along the cap normal
-    matches the cap separation). Such solids are NOT arbitrary triangle meshes and should
-    run through normal B-rep feature extraction so circular bores and dimensions are kept."""
+@dataclasses.dataclass(frozen=True, slots=True)
+class _PolyFaceInfo:
+    is_planar: bool
+    area: float
+    edge_count: int
+    normal: np.ndarray | None
+    d_off: float
+
+
+def _inspect_poly_faces(faces, *, need_mass: bool) -> list[_PolyFaceInfo]:
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.BRepGProp import BRepGProp
     from OCP.GeomAbs import GeomAbs_Plane
     from OCP.GProp import GProp_GProps
-    from OCP.TopAbs import TopAbs_REVERSED
-
-    from ._occ import face_list
-
-    faces = face_list(shape)
-    nf = len(faces)
-    if nf < PRISMATIC_POLY_MIN_SIDE_FACES + 2 or nf > PRISMATIC_POLY_MAX_FACES:
-        return False
-
-    non_planar = 0
-    max_non_planar = max(2, int(0.10 * nf))
-    planes: list[tuple[np.ndarray, float, float, int]] = []  # (outward unit normal, d, area, edge_count_capped)
-    total_area = 0.0
-    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_REVERSED
     from OCP.TopExp import TopExp_Explorer
 
+    infos: list[_PolyFaceInfo] = []
     for f in faces:
         try:
             ad = BRepAdaptor_Surface(f)
             is_pl = ad.GetType() == GeomAbs_Plane
         except Exception:  # noqa: BLE001 - unreadable face counts as non-planar
             is_pl = False
-        props = GProp_GProps()
-        BRepGProp.SurfaceProperties_s(f, props)
-        area = float(props.Mass())
-        total_area += area
-        if not is_pl:
-            non_planar += 1
-            if non_planar > max_non_planar:
-                return False
-            continue
+        area = 0.0
+        if need_mass:
+            props = GProp_GProps()
+            BRepGProp.SurfaceProperties_s(f, props)
+            area = float(props.Mass())
         ec = 0
         e_exp = TopExp_Explorer(f, TopAbs_EDGE)
         while e_exp.More() and ec <= 5:
             ec += 1
             e_exp.Next()
-        pln = ad.Plane()
-        d_vec = pln.Axis().Direction()
-        n = np.array([d_vec.X(), d_vec.Y(), d_vec.Z()], dtype=float)
-        if f.Orientation() == TopAbs_REVERSED:
-            n = -n
-        n = unit(n)
-        loc = pln.Location()
-        d_off = float(n[0] * loc.X() + n[1] * loc.Y() + n[2] * loc.Z())
-        planes.append((n, d_off, area, ec))
+        normal: np.ndarray | None = None
+        d_off = 0.0
+        if is_pl and need_mass:
+            try:
+                pln = ad.Plane()
+                d_vec = pln.Axis().Direction()
+                raw_n = np.array([d_vec.X(), d_vec.Y(), d_vec.Z()], dtype=float)
+                if f.Orientation() == TopAbs_REVERSED:
+                    raw_n = -raw_n
+                n_len = float(np.linalg.norm(raw_n))
+                if n_len >= 1e-12:
+                    normal = raw_n / n_len
+                    loc = pln.Location()
+                    d_off = float(normal[0] * loc.X() + normal[1] * loc.Y() + normal[2] * loc.Z())
+            except Exception as exc:
+                log.debug("failed reading plane frame on face: %s", exc)
+                normal = None
+        infos.append(_PolyFaceInfo(is_planar=is_pl, area=area, edge_count=ec, normal=normal, d_off=d_off))
+    return infos
+
+
+def _prismatic_from_info(shape, infos: list[_PolyFaceInfo]) -> bool:
+    nf = len(infos)
+    if nf < PRISMATIC_POLY_MIN_SIDE_FACES + 2 or nf > PRISMATIC_POLY_MAX_FACES:
+        return False
+    non_planar = 0
+    max_non_planar = max(2, int(0.10 * nf))
+    planes: list[tuple[np.ndarray, float, float, int]] = []
+    total_area = 0.0
+    for info in infos:
+        total_area += info.area
+        if not info.is_planar or info.normal is None:
+            non_planar += 1
+            if non_planar > max_non_planar:
+                return False
+            continue
+        planes.append((info.normal, info.d_off, info.area, info.edge_count))
 
     if total_area <= 1e-9 or len(planes) < PRISMATIC_POLY_MIN_SIDE_FACES + 2:
         return False
@@ -617,7 +695,11 @@ def is_prismatic_polygonal(shape) -> bool:
         area = sum(planes[i][2] for i in idxs)
         if area <= 1e-9:
             continue
-        n = unit(sum(planes[i][2] * planes[i][0] for i in idxs))
+        n_sum = sum(planes[i][2] * planes[i][0] for i in idxs)
+        n_len = float(np.linalg.norm(n_sum))
+        if n_len < 1e-12:
+            continue
+        n = n_sum / n_len
         d_off = sum(planes[i][2] * planes[i][1] for i in idxs) / area
         g_info.append((area, n, d_off, key))
     g_info.sort(key=lambda x: -x[0])
@@ -680,82 +762,191 @@ def is_prismatic_polygonal(shape) -> bool:
     return True
 
 
+def _faceted_from_info(shape, infos: list[_PolyFaceInfo], prismatic: bool) -> int:
+    nf = len(infos)
+    if nf < FACETED_MIN_FACES:
+        return 0
+    flat = sum(1 for info in infos if info.is_planar and info.edge_count <= 4)
+    if flat < FACETED_SHARE * nf:
+        return 0
+    if prismatic:
+        return 0
+    return nf
+
+
+def _classify_faceted_and_prismatic(shape) -> tuple[int, bool]:
+    from ._occ import face_list
+
+    faces = face_list(shape)
+    nf = len(faces)
+    if nf < PRISMATIC_POLY_MIN_SIDE_FACES + 2:
+        return 0, False
+    need_mass = nf <= PRISMATIC_POLY_MAX_FACES
+    infos = _inspect_poly_faces(faces, need_mass=need_mass)
+    prismatic = _prismatic_from_info(shape, infos) if need_mass else False
+    return _faceted_from_info(shape, infos, prismatic), prismatic
+
+
+def is_prismatic_polygonal(shape) -> bool:
+    """True when ``shape`` is a constant-thickness 2.5D prismatic extrusion whose curved
+    outline/bores were polygonalized into planar side quads (two parallel opposing cap
+    planes hold >= 50% of total surface area, >= 95% of remaining face area consists of
+    planar side walls orthogonal to the cap normal, and vertex extent along the cap normal
+    matches the cap separation). Such solids are NOT arbitrary triangle meshes and should
+    run through normal B-rep feature extraction so circular bores and dimensions are kept."""
+    from ._occ import face_list
+
+    faces = face_list(shape)
+    if len(faces) < PRISMATIC_POLY_MIN_SIDE_FACES + 2 or len(faces) > PRISMATIC_POLY_MAX_FACES:
+        return False
+    return _prismatic_from_info(shape, _inspect_poly_faces(faces, need_mass=True))
+
+
 def faceted_faces(shape) -> int:
     """Face count when the solid is a sewn triangle / quad mesh (FACETED_SHARE of at least
     FACETED_MIN_FACES faces are planar with at most 4 edges, and NOT a constant-thickness
     2.5D prismatic polygonal extrusion), else 0. Recognising features on an arbitrary sewn
     mesh takes minutes and finds nothing a print would dimension, whereas prismatic 2.5D
     extrusions preserve genuine through-bores and sheet dimensions through B-rep analysis."""
-    from OCP.BRepAdaptor import BRepAdaptor_Surface
-    from OCP.GeomAbs import GeomAbs_Plane
-    from OCP.TopAbs import TopAbs_EDGE
-    from OCP.TopExp import TopExp_Explorer
+    n_facets, _ = _classify_faceted_and_prismatic(shape)
+    return n_facets
 
+
+def _shape_mesh(shape, lo: np.ndarray, hi: np.ndarray, glb_path: str | None):
+    from ._sources import Mesh, read_cad_glb
+
+    if glb_path and os.path.isfile(glb_path):
+        return read_cad_glb(glb_path)
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+
+    from ._glb import _face_mesh
     from ._occ import face_list
 
-    faces = face_list(shape)
-    if len(faces) < FACETED_MIN_FACES:
-        return 0
-    flat = 0
-    for f in faces:
-        try:
-            if BRepAdaptor_Surface(f).GetType() != GeomAbs_Plane:
-                continue
-        except Exception:  # noqa: BLE001 - an unreadable face is not a facet
+    diag = float(np.linalg.norm(hi - lo)) or 1.0
+    BRepMesh_IncrementalMesh(shape, max(0.01, diag * 1e-3), False, 0.35, True)
+    vs, fs = [], []
+    offset = 0
+    for face in face_list(shape):
+        fm = _face_mesh(face)
+        if fm is None:
             continue
-        n = 0
-        exp = TopExp_Explorer(f, TopAbs_EDGE)
-        while exp.More() and n <= 4:
-            n += 1
-            exp.Next()
-        if n <= 4:
-            flat += 1
-    if flat < FACETED_SHARE * len(faces):
-        return 0
-    if is_prismatic_polygonal(shape):
-        return 0
-    return len(faces)
+        pts, idx = fm
+        vs.append(pts)
+        fs.append(idx + offset)
+        offset += len(pts)
+    return Mesh(
+        v=np.vstack(vs) if vs else np.zeros((0, 3), dtype=float),
+        f=np.vstack(fs) if fs else np.zeros((0, 3), dtype=np.int32),
+    )
+
+
+def _mesh_orientation_and_supports(mesh, lo: np.ndarray, hi: np.ndarray) -> tuple[AxisSign | None, bool | None]:
+    if len(mesh.f) == 0 or len(mesh.v) == 0:
+        return None, None
+    tri = mesh.v[mesh.f]
+    cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    twice_area = np.linalg.norm(cross, axis=1)
+    valid = twice_area > 1e-12
+    if not np.any(valid):
+        return None, None
+    areas = 0.5 * twice_area[valid]
+    total_area = float(areas.sum())
+    if total_area <= 1e-9:
+        return None, None
+    normals = cross[valid] / twice_area[valid, None]
+    tri_valid = tri[valid]
+    centroids = tri_valid.mean(axis=1)
+    axes: tuple[tuple[AxisSign, np.ndarray, float, float, int], ...] = (
+        ("+z", np.array([0.0, 0.0, 1.0]), float(lo[2]), float(hi[2] - lo[2]), 0),
+        ("-z", np.array([0.0, 0.0, -1.0]), float(-hi[2]), float(hi[2] - lo[2]), 1),
+        ("+y", np.array([0.0, 1.0, 0.0]), float(lo[1]), float(hi[1] - lo[1]), 2),
+        ("-y", np.array([0.0, -1.0, 0.0]), float(-hi[1]), float(hi[1] - lo[1]), 3),
+        ("+x", np.array([1.0, 0.0, 0.0]), float(lo[0]), float(hi[0] - lo[0]), 4),
+        ("-x", np.array([-1.0, 0.0, 0.0]), float(-hi[0]), float(hi[0] - lo[0]), 5),
+    )
+    scores = []
+    for label, up, plate_t, height, tie in axes:
+        dn = normals @ up
+        c_proj = centroids @ up
+        contact_area = float(areas[(dn < -0.999) & (np.abs(c_proj - plate_t) <= 0.15)].sum())
+        v_min = (tri_valid @ up).min(axis=1)
+        overhang_area = float(areas[(dn < -0.7071) & (v_min > plate_t + 0.5)].sum())
+        scores.append((label, contact_area, overhang_area, height, tie))
+    max_contact = max(s[1] for s in scores)
+    if max_contact <= 1e-3:
+        return None, None
+    near_max = [s for s in scores if s[1] >= 0.99 * max_contact]
+    best = min(near_max, key=lambda s: (round(s[2], 2), round(s[3], 2), s[4]))
+    needs_sup = best[2] > max(15.0, 0.01 * total_area)
+    return best[0], bool(needs_sup)
 
 
 def _faceted(step_path: str, out_dir: str, shape, lo, hi, n_solids: int, n_faces: int, warnings: list[str],
-             write_glb: bool) -> PartGeometry:
+             write_glb: bool, pmi_items: list[PmiItem] | None = None) -> PartGeometry:
     """A faceted solid: exact volume and area, envelope stock, no features (fast path)."""
     from OCP.BRepGProp import BRepGProp
     from OCP.GProp import GProp_GProps
 
-    warnings = warnings + [FACETED_WARNING.format(n=n_faces)]
-    vol = abs(volume(shape))
-    props = GProp_GProps()
-    BRepGProp.SurfaceProperties_s(shape, props)
-    area = float(props.Mass())
+    warnings = list(warnings) + [FACETED_WARNING.format(n=n_faces)]
+    try:
+        vol = abs(volume(shape))
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(shape, props)
+        area = float(props.Mass())
+    except Exception as exc:
+        log.warning("faceted mass properties failed on %s: %s", step_path, exc)
+        warnings.append(f"faceted mass properties could not be computed ({type(exc).__name__}: {exc}); using envelope only")
+        vol = 0.0
+        area = 0.0
     a, b, c = sorted((float(x) for x in hi - lo), reverse=True)
     stock_size = (_up(a + BAR_LEN_ALLOW), _up(b + BAR_SECTION_ALLOW), _up(c + BAR_SECTION_ALLOW))
     glb_path = None
     if write_glb:
-        os.makedirs(out_dir, exist_ok=True)
-        glb_path = os.path.join(out_dir, "model.glb")
-        export_glb(shape, glb_path)
-    members = _members(shape) if n_solids > 1 else []
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+            glb_path = os.path.join(out_dir, "model.glb")
+            export_glb(shape, glb_path)
+            from ._sources import write_glb_meta
+
+            write_glb_meta(glb_path, step_path)
+        except Exception as exc:
+            log.warning("GLB export failed on faceted model %s: %s", step_path, exc)
+            warnings.append(f"GLB export failed ({type(exc).__name__}: {exc}); continuing without viewer mesh")
+            glb_path = None
+    members = _members(shape, warnings=warnings) if n_solids > 1 else []
     holes: list[Feature] = []
     obb_size: tuple[float, float, float] | None = None
-    if glb_path and os.path.isfile(glb_path):
-        try:
-            from ._sources import extract_mesh_holes, read_cad_glb
+    flat_axis: AxisSign | None = None
+    needs_sup: bool | None = None
+    try:
+        from ._sources import extract_mesh_holes
 
-            mesh = read_cad_glb(glb_path)
-            if len(mesh.v) >= 4:
-                obb_size = compute_obb_from_points(mesh.v, (a, b, c))
-            if n_faces <= 12000:
-                holes = extract_mesh_holes(mesh)
-        except Exception:
-            holes = []
+        mesh = _shape_mesh(shape, lo, hi, glb_path)
+        if len(mesh.v) >= 4:
+            obb_size = compute_obb_from_points(mesh.v, (a, b, c))
+        flat_axis, needs_sup = _mesh_orientation_and_supports(mesh, lo, hi)
+        if n_faces <= 12000:
+            holes = extract_mesh_holes(mesh)
+        else:
+            warnings.append(f"mesh hole extraction skipped: faceted model has {n_faces} faces (> 12000 limit)")
+    except Exception as exc:
+        log.warning("mesh hole/OBB extraction failed on faceted model %s: %s", step_path, exc)
+        warnings.append(f"mesh hole extraction skipped ({type(exc).__name__}: {exc})")
+        holes = []
+    annotations: list[PmiAnnotation] = []
+    if pmi_items:
+        try:
+            annotations = _attach_pmi(holes, pmi_items, warnings=warnings)
+        except Exception as exc:
+            warnings.append(f"PMI present but could not be mapped onto features ({type(exc).__name__}: {exc})")
     return PartGeometry(
         source_file=os.path.basename(step_path), bbox=BBox(min=_v(lo), max=_v(hi)), volume_mm3=vol,
         surface_area_mm2=area, face_count=n_faces, is_rotational=False, is_sheet_metal=False,
         stock=StockKind.bar_rect, stock_size_mm=stock_size,
         removed_volume_mm3=max(0.0, stock_size[0] * stock_size[1] * stock_size[2] - vol),
-        features=holes, has_pmi=False, glb_path=glb_path, bodies=n_solids, members=members,
-        warnings=warnings, obb_size_mm=obb_size, is_planar_constant_thickness=False)
+        features=holes, has_pmi=bool(annotations), glb_path=glb_path, pmi=annotations, bodies=n_solids,
+        members=members, warnings=warnings, obb_size_mm=obb_size, is_planar_constant_thickness=False,
+        largest_flat_axis=flat_axis, needs_supports=needs_sup)
 
 
 def analyze_in_process(step_path: str, out_dir: str, write_glb: bool = True,
@@ -786,17 +977,21 @@ def analyze_in_process(step_path: str, out_dir: str, write_glb: bool = True,
     lo, hi = bbox(shape)
     if mesh_only_share(shape) > 0.5:
         return _mesh_only(step_path, out_dir, shape, lo, hi, n_solids, warnings, write_glb)
-    n_facets = faceted_faces(shape)
+    n_facets, prismatic_poly = _classify_faceted_and_prismatic(shape)
     if n_facets:
-        return _faceted(step_path, out_dir, shape, lo, hi, n_solids, n_facets, warnings, write_glb)
-    prismatic_poly = is_prismatic_polygonal(shape)
-    members = _members(shape) if n_solids > 1 else []
+        return _faceted(step_path, out_dir, shape, lo, hi, n_solids, n_facets, warnings, write_glb,
+                        pmi_items=loaded.pmi)
+    members = _members(shape, warnings=warnings) if n_solids > 1 else []
     full_shape = shape
     main = _dominant_solid(shape, members)
     if main is not None:  # features and stock from the main body; the small bodies are listed as hardware
         hw = [m for m in members if m.kind == "hardware"]
-        warnings.append(f"{len(hw)} small solid bod{'y' if len(hw) == 1 else 'ies'} beside the main body "
-                        f"(inserts / pins / fasteners?) were left out of the feature analysis; confirm on the print")
+        warnings.append(
+            f"{len(hw)} small solid bod{'y' if len(hw) == 1 else 'ies'} beside the main body "
+            "(inserts / pins / fasteners?) were left out of the feature analysis; "
+            f"bbox, volume, surface area and stock exclude these {len(hw)} hardware "
+            f"bod{'y' if len(hw) == 1 else 'ies'} — confirm on the print"
+        )
         shape = main
         lo, hi = bbox(shape)
     vol = abs(volume(shape))
@@ -856,6 +1051,16 @@ def analyze_in_process(step_path: str, out_dir: str, write_glb: bool = True,
     # stock
     if rot_axis is not None:
         pts = [p for e in edges.values() for p in e.samples] or [v for r in recs for v in r.vertices]
+        if not pts:
+            pts = vertices_of(shape)
+        if not pts:
+            pts = [
+                np.array([float(x), float(y), float(z)], dtype=float)
+                for x in (lo[0], hi[0])
+                for y in (lo[1], hi[1])
+                for z in (lo[2], hi[2])
+            ]
+            warnings.append("rotational stock: no sampled edge or vertex points; derived stock bounds from bounding box")
         rmax = max(float(np.linalg.norm(rot_axis.radial(p))) for p in pts)
         ts = [rot_axis.t(p) for p in pts]
         length = max(ts) - min(ts)
@@ -908,6 +1113,9 @@ def analyze_in_process(step_path: str, out_dir: str, write_glb: bool = True,
         os.makedirs(out_dir, exist_ok=True)
         glb_path = os.path.join(out_dir, "model.glb")
         export_glb(full_shape, glb_path)
+        from ._sources import write_glb_meta
+
+        write_glb_meta(glb_path, step_path)
 
     area = sum(r.area for r in recs)
     return PartGeometry(
@@ -933,6 +1141,6 @@ def analyze_in_process(step_path: str, out_dir: str, write_glb: bool = True,
         prismatic_polygonal=prismatic_poly,
         arc_sweep_deg=sweep_deg,
         is_planar_constant_thickness=is_planar_const,
-        largest_flat_axis=flat_axis,  # type: ignore[arg-type]
+        largest_flat_axis=flat_axis,
         needs_supports=needs_sup,
     )

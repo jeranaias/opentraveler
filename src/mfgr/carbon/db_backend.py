@@ -44,6 +44,7 @@ import json
 import logging
 import os
 import re
+import ssl
 from collections.abc import Iterator
 from contextlib import contextmanager
 from decimal import Decimal
@@ -112,13 +113,41 @@ def _jsonable(v: Any) -> Any:
     return v
 
 
+def _order_key(order: Any) -> int | float:
+    f = float(order)
+    return int(f) if f.is_integer() else f
+
+
 def connect(dsn: str, timeout: int = 10) -> pg8000.native.Connection:
     """Open a pg8000 connection from a ``postgresql://`` URL."""
     u = urlparse(dsn)
     if u.scheme not in ("postgresql", "postgres"):
         raise CarbonReleaseError("CARBON_DSN must be a postgresql:// URL")
     q = parse_qs(u.query)
-    ssl = None if q.get("sslmode", ["disable"])[0] in ("disable", "allow", "prefer") else True
+    sslmode = q.get("sslmode", ["disable"])[0]
+    sslrootcert = q.get("sslrootcert", [None])[0]
+    if sslmode in ("disable", "allow", "prefer"):
+        ssl_ctx: ssl.SSLContext | bool | None = None
+    elif sslmode == "require":
+        if sslrootcert:
+            ctx = ssl.create_default_context(cafile=sslrootcert)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_REQUIRED
+            ssl_ctx = ctx
+        else:
+            ssl_ctx = True
+    elif sslmode == "verify-ca":
+        ctx = ssl.create_default_context(cafile=sslrootcert)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ssl_ctx = ctx
+    elif sslmode == "verify-full":
+        ctx = ssl.create_default_context(cafile=sslrootcert)
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ssl_ctx = ctx
+    else:
+        raise CarbonReleaseError(f"unsupported sslmode {sslmode!r}")
     return pg8000.native.Connection(
         user=unquote(u.username or "postgres"),
         password=unquote(u.password) if u.password else None,
@@ -126,7 +155,7 @@ def connect(dsn: str, timeout: int = 10) -> pg8000.native.Connection:
         port=u.port or 5432,
         database=(u.path or "/postgres").lstrip("/") or "postgres",
         timeout=timeout,
-        ssl_context=ssl,
+        ssl_context=ssl_ctx,
     )
 
 
@@ -176,11 +205,19 @@ class DbBackend(CarbonBackend):
         self.test_instance = bool(test_instance)
         self.conn = connect(dsn, connect_timeout)
         self._depth = 0
-        self.company_id = company_id or self._only_company()
-        self.user_id = user_id or self._company_user()
-        self.mapping = mapping or load_mapping()
-        if location_id:
-            self.mapping = self.mapping.model_copy(update={"location_id": location_id})
+        try:
+            self.company_id = company_id or self._only_company()
+            self.user_id = user_id or self._company_user()
+            self._require_audit_identity()
+            self.mapping = mapping or load_mapping()
+            if location_id:
+                self.mapping = self.mapping.model_copy(update={"location_id": location_id})
+        except BaseException:
+            try:
+                self.conn.close()
+            except Exception as close_exc:  # noqa: BLE001
+                log.warning("closing DbBackend connection after init failure: %s", close_exc)
+            raise
         self._location_id: str | None = None
         self.storage_url = (storage_url or "").rstrip("/") or None  # e.g. http://127.0.0.1:54321/storage/v1
         self.service_key = service_key
@@ -191,6 +228,12 @@ class DbBackend(CarbonBackend):
         self.calls = 0  # backend method calls, for ReleaseResult.calls
 
     # ---------- plumbing ----------
+
+    def _require_audit_identity(self) -> None:
+        if not isinstance(getattr(self, "company_id", None), str) or not self.company_id.strip():
+            raise CarbonReleaseError("company_id is required for Carbon DB operations")
+        if not isinstance(getattr(self, "user_id", None), str) or not self.user_id.strip():
+            raise CarbonReleaseError("user_id is required for Carbon DB writes")
 
     def close(self) -> None:
         self.conn.close()
@@ -306,6 +349,7 @@ class DbBackend(CarbonBackend):
         names and rates are never changed; differences become ``self.warnings``. Missing
         records are created only with ``mapping.create_missing``; otherwise the release stops
         and names every missing record."""
+        self._require_audit_identity()
         self.calls += 1
         self.warnings = []
         self._shop = shop
@@ -409,6 +453,7 @@ class DbBackend(CarbonBackend):
             return row["id"]
         if not self.mapping.create_missing or process_id is None:
             return None
+        # Carbon's workCenter table has no processType column; process linkage lives in workCenterProcess below.
         fields = json.dumps({MFGR_KEY: {"id": wc.id, "kind": wc.kind}})
         row = self._one(
             'INSERT INTO "workCenter" ("name", "description", "locationId", "laborRate", "machineRate", '
@@ -431,6 +476,7 @@ class DbBackend(CarbonBackend):
     # ---------- part ----------
 
     def upsert_part(self, part: PartInput) -> str:
+        self._require_audit_identity()
         self.calls += 1
         name = (part.description or part.part_number).strip()
         with self.tx():
@@ -490,6 +536,7 @@ class DbBackend(CarbonBackend):
     # ---------- make method ----------
 
     def draft_make_method(self, item_id: str) -> str:
+        self._require_audit_identity()
         self.calls += 1
         with self.tx():
             self._item(item_id)
@@ -563,8 +610,10 @@ class DbBackend(CarbonBackend):
             flags.append(f"{where}: lead time is not set (Carbon supplier process has 0); left empty")
         if terms is not None and terms.minimum_cost is not None:
             out["operationMinimumCost"] = Decimal(str(terms.minimum_cost))
-        elif sp is not None:
+        elif sp is not None and sp["minimumCost"] is not None:
             out["operationMinimumCost"] = Decimal(str(sp["minimumCost"]))
+        elif sp is not None:
+            flags.append(f"{where}: minimum cost is not set; left empty")
         if terms is not None and terms.unit_cost is not None:
             out["operationUnitCost"] = Decimal(str(terms.unit_cost))
         elif sp is not None:
@@ -576,6 +625,7 @@ class DbBackend(CarbonBackend):
         """Make the Draft method's operations exactly ``ops`` (by Op No). In the same
         transaction: the stock line (``methodMaterial``) and the approval record and flags on
         the make-method version, from the draft given to :meth:`set_release_context`."""
+        self._require_audit_identity()
         self.calls += 1
         seqs = [o.seq for o in ops]
         if len(set(seqs)) != len(seqs):
@@ -586,7 +636,10 @@ class DbBackend(CarbonBackend):
         view = floor_mod.floor_view(self._draft, self._shop, active_mapping) if self._draft is not None else None
         tool_ids: dict[str, str | None] = {}
         if view is not None:
-            tool_ids = {r: self._tool_item_id(r) for o in view.ops.values() for r in o.tools.values() if r}
+            for o in view.ops.values():
+                for r in o.tools.values():
+                    if r and r not in tool_ids:
+                        tool_ids[r] = self._tool_item_id(r)
         for op in sorted(ops, key=lambda o: o.seq):
             if op.seq <= 0:
                 raise CarbonReleaseError(f"op {op.seq}: seq must be positive")
@@ -695,9 +748,9 @@ class DbBackend(CarbonBackend):
             if view is not None:
                 flags += view.flags + floor_mod.missing_tool_flag(view, {
                     k: r for o in view.ops.values() for k, r in o.tools.items() if r and not tool_ids.get(r)})
-                prev = {int(round(float(r["order"]))): ((r["customFields"] or {}).get(MFGR_KEY) or {}).get("floor") or {}
+                prev = {_order_key(r["order"]): ((r["customFields"] or {}).get(MFGR_KEY) or {}).get("floor") or {}
                         for r in existing}
-                self._write_floor(mm["itemId"], dict(zip([int(w["order"]) for w in wanted], ids)), view, tool_ids,
+                self._write_floor(mm["itemId"], dict(zip([_order_key(w["order"]) for w in wanted], ids)), view, tool_ids,
                                   prev)
             self._record_approval(make_method_id, flags)
         return ids
@@ -748,8 +801,8 @@ class DbBackend(CarbonBackend):
             out[st["operationId"]]["steps"].append(st)
         return out
 
-    def _write_floor(self, item_id: str, op_ids: dict[int, str], view, tool_ids: dict[str, str | None],
-                     prev: dict[int, dict]) -> None:
+    def _write_floor(self, item_id: str, op_ids: dict[int | float, str], view, tool_ids: dict[str, str | None],
+                     prev: dict[int | float, dict]) -> None:
         """Setup sheet, tool lines and steps with the setup picture, in the operations'
         transaction. Only differences are written; rows that are not ours are left alone."""
         have = self._floor_rows(list(op_ids.values()))
@@ -851,60 +904,63 @@ class DbBackend(CarbonBackend):
     def _replace_stock_line(self, make_method_id: str, flags: list[str]) -> None:
         """One ``methodMaterial`` line for the stock the part is cut from, tagged as ours. Other
         lines (added in Carbon) are left alone. Unmapped material: no line, a flag."""
-        want: dict | None = None
-        if self._draft is None:
-            flags.append(f"{STOCK_FLAG} release context has no draft; not written")
-        else:
-            spec, flag = stock_spec(self._draft, self._shop)
-            if spec is not None:
-                readable = self._active_mapping().materials.get(spec["material_code"])
-                if not readable:
-                    flag = (f"{STOCK_FLAG} material {spec['material_code']} is not mapped to a Carbon Material "
-                            f"item (stock {spec['stock']} {' x '.join(f'{x:g}' for x in spec['size_mm'])} mm); "
-                            "no stock line written")
-                else:
-                    item, flag = self._material_item(readable)
-                    if item is not None:
-                        qty = stock_quantity(spec, item["unitOfMeasureCode"])
-                        if qty is None:
-                            flag = (f"{STOCK_FLAG} material item {readable!r} is counted in "
-                                    f"{item['unitOfMeasureCode']!r}, which a blank cannot be converted to")
-                        else:
-                            want = {"itemId": item["id"], "quantity": Decimal(str(qty)),
-                                    "unitOfMeasureCode": item["unitOfMeasureCode"],
-                                    "customFields": {MFGR_KEY: stock_tag(spec)}}
-            if flag:
-                flags.append(flag)
-        have = self._q(
-            'SELECT "id", "itemId", "quantity", "unitOfMeasureCode", "customFields" FROM "methodMaterial" '
-            "WHERE \"makeMethodId\" = %s AND \"companyId\" = %s AND (\"customFields\"->'mfgr'->>'stock') = 'true' "
-            'ORDER BY "id"',
-            (make_method_id, self.company_id),
-        )
-        keep = have[0] if (have and want) else None
-        for row in have:
-            if row is not keep:
-                self._q('DELETE FROM "methodMaterial" WHERE "id" = %s AND "companyId" = %s',
-                        (row["id"], self.company_id))
-        if want is None:
-            return
-        if keep is not None:
-            if (keep["itemId"], Decimal(str(keep["quantity"])), keep["unitOfMeasureCode"], keep["customFields"]) != (
-                    want["itemId"], want["quantity"], want["unitOfMeasureCode"], want["customFields"]):
-                self._q(
-                    'UPDATE "methodMaterial" SET "itemId" = %s, "quantity" = %s, "unitOfMeasureCode" = %s, '
-                    '"customFields" = %s::jsonb, "updatedBy" = %s, "updatedAt" = now() WHERE "id" = %s AND "companyId" = %s',
-                    (want["itemId"], want["quantity"], want["unitOfMeasureCode"], json.dumps(want["customFields"]),
-                     self.user_id, keep["id"], self.company_id),
-                )
-            return
-        self._q(
-            'INSERT INTO "methodMaterial" ("makeMethodId", "methodType", "itemType", "itemId", "quantity", '
-            '"unitOfMeasureCode", "order", "customFields", "companyId", "createdBy") '
-            "VALUES (%s, 'Pull from Inventory', 'Material', %s, %s, %s, 1, %s::jsonb, %s, %s)",
-            (make_method_id, want["itemId"], want["quantity"], want["unitOfMeasureCode"],
-             json.dumps(want["customFields"]), self.company_id, self.user_id),
-        )
+        self._require_audit_identity()
+        with self.tx():
+            self._lock(f"stock:{make_method_id}")
+            want: dict | None = None
+            if self._draft is None:
+                flags.append(f"{STOCK_FLAG} release context has no draft; not written")
+            else:
+                spec, flag = stock_spec(self._draft, self._shop)
+                if spec is not None:
+                    readable = self._active_mapping().materials.get(spec["material_code"])
+                    if not readable:
+                        flag = (f"{STOCK_FLAG} material {spec['material_code']} is not mapped to a Carbon Material "
+                                f"item (stock {spec['stock']} {' x '.join(f'{x:g}' for x in spec['size_mm'])} mm); "
+                                "no stock line written")
+                    else:
+                        item, flag = self._material_item(readable)
+                        if item is not None:
+                            qty = stock_quantity(spec, item["unitOfMeasureCode"])
+                            if qty is None:
+                                flag = (f"{STOCK_FLAG} material item {readable!r} is counted in "
+                                        f"{item['unitOfMeasureCode']!r}, which a blank cannot be converted to")
+                            else:
+                                want = {"itemId": item["id"], "quantity": Decimal(str(qty)),
+                                        "unitOfMeasureCode": item["unitOfMeasureCode"],
+                                        "customFields": {MFGR_KEY: stock_tag(spec)}}
+                if flag:
+                    flags.append(flag)
+            have = self._q(
+                'SELECT "id", "itemId", "quantity", "unitOfMeasureCode", "customFields" FROM "methodMaterial" '
+                "WHERE \"makeMethodId\" = %s AND \"companyId\" = %s AND (\"customFields\"->'mfgr'->>'stock') = 'true' "
+                'ORDER BY "id" FOR UPDATE',
+                (make_method_id, self.company_id),
+            )
+            keep = have[0] if (have and want) else None
+            for row in have:
+                if row is not keep:
+                    self._q('DELETE FROM "methodMaterial" WHERE "id" = %s AND "companyId" = %s',
+                            (row["id"], self.company_id))
+            if want is None:
+                return
+            if keep is not None:
+                if (keep["itemId"], Decimal(str(keep["quantity"])), keep["unitOfMeasureCode"], keep["customFields"]) != (
+                        want["itemId"], want["quantity"], want["unitOfMeasureCode"], want["customFields"]):
+                    self._q(
+                        'UPDATE "methodMaterial" SET "itemId" = %s, "quantity" = %s, "unitOfMeasureCode" = %s, '
+                        '"customFields" = %s::jsonb, "updatedBy" = %s, "updatedAt" = now() WHERE "id" = %s AND "companyId" = %s',
+                        (want["itemId"], want["quantity"], want["unitOfMeasureCode"], json.dumps(want["customFields"]),
+                         self.user_id, keep["id"], self.company_id),
+                    )
+                return
+            self._q(
+                'INSERT INTO "methodMaterial" ("makeMethodId", "methodType", "itemType", "itemId", "quantity", '
+                '"unitOfMeasureCode", "order", "customFields", "companyId", "createdBy") '
+                "VALUES (%s, 'Pull from Inventory', 'Material', %s, %s, %s, 1, %s::jsonb, %s, %s)",
+                (make_method_id, want["itemId"], want["quantity"], want["unitOfMeasureCode"],
+                 json.dumps(want["customFields"]), self.company_id, self.user_id),
+            )
 
     def _record_approval(self, make_method_id: str, flags: list[str]) -> None:
         """Approver, approval time, draft id and content hash, plus the release flags, on the
@@ -958,14 +1014,41 @@ class DbBackend(CarbonBackend):
     def _stored_documents(self, item_id: str) -> dict[str, dict] | None:
         prefix = self._item_prefix(item_id)
         try:
-            with self.tx():
-                rows = self._q(
-                    "SELECT name, metadata FROM storage.objects WHERE bucket_id = %s AND name LIKE %s",
-                    (self._bucket(), prefix + "%"),
-                )
-        except Exception:  # noqa: BLE001 - storage schema not readable with this role
+            if self._depth:
+                # Isolate storage.objects probes inside an existing transaction so permission errors do not abort it.
+                sp = "mfgr_stored_docs"
+                self.conn.run(f"SAVEPOINT {sp}")
+                try:
+                    rows = self._q(
+                        "SELECT name, metadata FROM storage.objects WHERE bucket_id = %s AND name LIKE %s",
+                        (self._bucket(), prefix + "%"),
+                    )
+                except Exception:
+                    try:
+                        self.conn.run(f"ROLLBACK TO SAVEPOINT {sp}")
+                    except Exception as rb_exc:  # noqa: BLE001
+                        log.warning("rolling back storage.objects savepoint failed: %s", rb_exc)
+                    raise
+                self.conn.run(f"RELEASE SAVEPOINT {sp}")
+            else:
+                with self.tx():
+                    rows = self._q(
+                        "SELECT name, metadata FROM storage.objects WHERE bucket_id = %s AND name LIKE %s",
+                        (self._bucket(), prefix + "%"),
+                    )
+        except Exception as exc:  # noqa: BLE001 - storage schema not readable with this role
+            log.debug("storage.objects not readable for item %s: %s", item_id, exc)
             return None
         return {r["name"][len(prefix):]: (r["metadata"] or {}) for r in rows if str(r.get("name") or "").startswith(prefix)}
+
+    @staticmethod
+    def _cleanup_uploaded_documents(http: Any, urls: list[str], headers: dict[str, str]) -> None:
+        del_headers = {k: v for k, v in headers.items() if k.lower() != "x-upsert"}
+        for url in reversed(urls):
+            try:
+                http.delete(url, headers=del_headers)
+            except Exception as exc:  # noqa: BLE001 - best-effort partial upload rollback
+                log.warning("rolling back uploaded document %s failed: %s", url, exc)
 
     def attach_documents(self, item_id: str, draft: Draft) -> dict[str, int]:
         """Upload the approved drawing PDF/DXF and the STEP as item files, through Carbon's
@@ -994,9 +1077,15 @@ class DbBackend(CarbonBackend):
         headers = {"Authorization": f"Bearer {self.service_key}", "apikey": self.service_key, "x-upsert": "true"}
         bucket_seg = quote(self._bucket(), safe="")
         item_seg = quote(item_id, safe="")
+        uploaded_urls: list[str] = []
         with httpx.Client(timeout=60) as http:
             for name, path in files.items():
-                data = Path(path).read_bytes()
+                try:
+                    data = Path(path).read_bytes()
+                except OSError as exc:
+                    self._cleanup_uploaded_documents(http, uploaded_urls, headers)
+                    self.warnings.append(f"documents: failed reading {name}: {exc}")
+                    raise CarbonReleaseError(f"reading {name}: {exc}") from exc
                 out[name] = len(data)
                 etag = str((stored.get(name) or {}).get("eTag") or "").strip('"')
                 if etag == hashlib.md5(data).hexdigest():  # noqa: S324 - S3-style ETag compare
@@ -1004,9 +1093,18 @@ class DbBackend(CarbonBackend):
                 ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
                 ctype = _DOC_CTYPES.get(ext, "application/octet-stream")
                 url = f"{self.storage_url}/object/{bucket_seg}/{bucket_seg}/parts/{item_seg}/{quote(name, safe='')}"
-                r = http.post(url, content=data, headers={**headers, "Content-Type": ctype})
+                try:
+                    r = http.post(url, content=data, headers={**headers, "Content-Type": ctype})
+                except Exception as exc:
+                    self._cleanup_uploaded_documents(http, uploaded_urls, headers)
+                    self.warnings.append(f"documents: upload of {name} failed: {exc}")
+                    raise CarbonReleaseError(f"uploading {name}: {exc}") from exc
                 if r.status_code >= 300:
-                    raise CarbonReleaseError(f"uploading {name}: HTTP {r.status_code} {r.text[:200]}")
+                    self._cleanup_uploaded_documents(http, uploaded_urls, headers)
+                    msg = f"uploading {name}: HTTP {r.status_code} {r.text[:200]}"
+                    self.warnings.append(f"documents: {msg}")
+                    raise CarbonReleaseError(msg)
+                uploaded_urls.append(url)
         return out
 
     # ---------- inspection plan ----------
@@ -1092,6 +1190,7 @@ class DbBackend(CarbonBackend):
         return True
 
     def replace_inspection_plan(self, item_id: str, chars: list[Characteristic]) -> str:
+        self._require_audit_identity()
         self.calls += 1
         with self.tx():
             item = self._item(item_id)
@@ -1128,17 +1227,24 @@ class DbBackend(CarbonBackend):
             have = {h["label"]: h for h in self._feature_rows(plan_id)}
             wanted_labels = [w["label"] for w in wanted]
             gone = [h["id"] for lbl, h in have.items() if lbl not in wanted_labels]
-            # Order is part of the plan: if surviving rows are out of order, rebuild them.
+            # Carbon lists features by createdAt, so new rows can only keep their order after
+            # existing ones when surviving rows already form an in-order prefix of wanted_labels.
             surviving = [lbl for lbl in have if lbl in wanted_labels]
-            if surviving != [lbl for lbl in wanted_labels if lbl in have]:
+            if surviving != wanted_labels[:len(surviving)]:
                 gone += [have[lbl]["id"] for lbl in surviving]
                 for lbl in surviving:
                     del have[lbl]
-            for fid in gone:
+            if len(gone) == 1:
                 self._q(
                     'DELETE FROM "inspectionFeature" WHERE "id" = %s AND "companyId" = %s '
                     'AND "inspectionDocumentId" = %s',
-                    (fid, self.company_id, plan_id),
+                    (gone[0], self.company_id, plan_id),
+                )
+            elif gone:
+                self._q(
+                    'DELETE FROM "inspectionFeature" WHERE "id" = ANY(%s::text[]) AND "companyId" = %s '
+                    'AND "inspectionDocumentId" = %s',
+                    (gone, self.company_id, plan_id),
                 )
             cols = self.FEATURE_COLS
             for i, w in enumerate(wanted):
@@ -1176,6 +1282,7 @@ class DbBackend(CarbonBackend):
     # ---------- activate ----------
 
     def activate(self, make_method_id: str, inspection_plan_id: str) -> None:
+        self._require_audit_identity()
         self.calls += 1
         with self.tx():
             mm = self._method(make_method_id)
@@ -1276,6 +1383,7 @@ class DbBackend(CarbonBackend):
         return rows[0]["code"]
 
     def upsert_item(self, item: dict) -> str:
+        self._require_audit_identity()
         self.calls += 1
         pn, rev = item["part_number"], item.get("revision") or ""
         typ = item.get("type", "Part")
@@ -1321,54 +1429,102 @@ class DbBackend(CarbonBackend):
                         (pn, self.company_id, self.user_id, pn, self.company_id))
         return item_id
 
-    def _op_ids_by_seq(self, make_method_id: str) -> dict[int, str]:
-        return {int(round(float(r["order"]))): r["id"] for r in self._q(
+    def _op_ids_by_seq(self, make_method_id: str) -> dict[int | float, str]:
+        return {_order_key(r["order"]): r["id"] for r in self._q(
             'SELECT "id", "order" FROM "methodOperation" WHERE "makeMethodId" = %s AND "companyId" = %s',
             (make_method_id, self.company_id))}
+
+    def _uoms(self, units: list[str]) -> dict[str, str]:
+        """Batch-resolve company unit-of-measure codes for lowercase unit strings."""
+        wants = sorted({(u or "ea").strip().lower() for u in units})
+        if not wants:
+            return {}
+        by_lower: dict[str, list[str]] = {}
+        for r in self._q('SELECT "code" FROM "unitOfMeasure" WHERE "companyId" = %s '
+                         'AND lower("code") = ANY(%s::text[]) ORDER BY "code"',
+                         (self.company_id, wants)):
+            by_lower.setdefault(str(r["code"]).lower(), []).append(r["code"])
+        out: dict[str, str] = {}
+        for orig in units:
+            key = (orig or "ea").strip().lower()
+            codes = by_lower.get(key, [])
+            if len(codes) != 1:
+                raise CarbonReleaseError(f"unit {orig!r} is not one unit of measure in Carbon; add it there first")
+            out[key] = codes[0]
+        return out
 
     def replace_bom(self, make_method_id: str, lines: list[dict]) -> list[str]:
         """Our BOM lines on the Draft method, tagged ``customFields.mfgr.bom``; the stock line and
         lines added in Carbon are left alone."""
+        self._require_audit_identity()
         self.calls += 1
         with self.tx():
             m = self._method(make_method_id, lock=True)
             if m["status"] != "Draft":
                 raise CarbonReleaseError(f"make method {make_method_id} is {m['status']}, not Draft")
             ops = self._op_ids_by_seq(make_method_id)
-            for r in self._q("SELECT \"id\" FROM \"methodMaterial\" WHERE \"makeMethodId\" = %s AND \"companyId\" = %s "
-                             "AND (\"customFields\"->'mfgr'->>'bom') IS NOT NULL", (make_method_id, self.company_id)):
-                self._q('DELETE FROM "methodMaterial" WHERE "id" = %s AND "companyId" = %s', (r["id"], self.company_id))
-            out = []
+            self._q(
+                "DELETE FROM \"methodMaterial\" WHERE \"makeMethodId\" = %s AND \"companyId\" = %s "
+                "AND (\"customFields\"->'mfgr'->>'bom') IS NOT NULL",
+                (make_method_id, self.company_id),
+            )
+            if not lines:
+                return []
+            item_ids = sorted({ln["item_id"] for ln in lines})
+            items_by_id = {
+                r["id"]: r
+                for r in self._q('SELECT "id", "type" FROM "item" WHERE "id" = ANY(%s::text[]) AND "companyId" = %s',
+                                 (item_ids, self.company_id))
+            }
+            mto_ids = sorted({ln["item_id"] for ln in lines if ln.get("method_type") == "Make to Order"})
+            mto_by_item: dict[str, str] = {}
+            if mto_ids:
+                for r in self._q(
+                    'SELECT DISTINCT ON ("itemId") "itemId", "id" FROM "makeMethod" '
+                    'WHERE "itemId" = ANY(%s::text[]) AND "companyId" = %s ORDER BY "itemId", "version" DESC',
+                    (mto_ids, self.company_id),
+                ):
+                    mto_by_item[r["itemId"]] = r["id"]
+            uom_by_lower = self._uoms([ln.get("unit") or "ea" for ln in lines])
+            rows_params: list[tuple] = []
             for i, ln in enumerate(lines, start=1):
-                it = self._one('SELECT "id", "type" FROM "item" WHERE "id" = %s AND "companyId" = %s',
-                               (ln["item_id"], self.company_id))
+                it = items_by_id.get(ln["item_id"])
                 if not it:
                     raise CarbonReleaseError(f"BOM line {i}: item {ln['item_id']} not found")
                 seq = ln.get("operation_seq")
                 if seq is not None and int(seq) not in ops:
                     raise CarbonReleaseError(f"BOM line {i}: op {seq} is not on the method")
-                sub = None
-                if ln.get("method_type") == "Make to Order":
-                    r = self._one('SELECT "id" FROM "makeMethod" WHERE "itemId" = %s AND "companyId" = %s '
-                                  'ORDER BY "version" DESC LIMIT 1', (it["id"], self.company_id))
-                    sub = r["id"] if r else None
-                out.append(self._one(
+                sub = mto_by_item.get(it["id"]) if ln.get("method_type") == "Make to Order" else None
+                uom = uom_by_lower[(ln.get("unit") or "ea").strip().lower()]
+                rows_params.append((
+                    make_method_id, ln.get("method_type") or "Pull from Inventory", it["type"], it["id"],
+                    Decimal(str(ln["quantity"])), uom, float(i + 1),
+                    ops.get(int(seq)) if seq is not None else None, sub,
+                    json.dumps({MFGR_KEY: {"bom": True, "find": ln.get("find"), "seq": seq}}),
+                    self.company_id, self.user_id,
+                ))
+            out: list[str] = []
+            placeholder = "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)"
+            chunk_size = 500
+            for start in range(0, len(rows_params), chunk_size):
+                chunk = rows_params[start:start + chunk_size]
+                sql = (
                     'INSERT INTO "methodMaterial" ("makeMethodId", "methodType", "itemType", "itemId", "quantity", '
                     '"unitOfMeasureCode", "order", "methodOperationId", "materialMakeMethodId", "customFields", '
-                    '"companyId", "createdBy") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s) '
-                    'RETURNING "id"',
-                    (make_method_id, ln.get("method_type") or "Pull from Inventory", it["type"], it["id"],
-                     Decimal(str(ln["quantity"])), self._uom(ln.get("unit") or "ea"), float(i + 1),
-                     ops.get(int(seq)) if seq is not None else None, sub,
-                     json.dumps({MFGR_KEY: {"bom": True, "find": ln.get("find"), "seq": seq}}),
-                     self.company_id, self.user_id))["id"])
+                    '"companyId", "createdBy") VALUES '
+                    + ", ".join([placeholder] * len(chunk))
+                    + ' RETURNING "id"'
+                )
+                flat_params = tuple(v for row in chunk for v in row)
+                out.extend(r["id"] for r in self._q(sql, flat_params))
         return out
 
     def replace_op_tools(self, make_method_id: str, tools: dict[int, list[str]]) -> None:
         """Fixture lines per operation (``methodOperationTool``): ours are the rows whose item is
         a Fixture; tool rows written for machined parts are left alone."""
+        self._require_audit_identity()
         self.calls += 1
-        norm_tools: dict[int, list[str]] = {}
+        norm_tools: dict[int | float, list[str]] = {}
         for k, v in (tools or {}).items():
             try:
                 seq_key = int(k)
@@ -1382,22 +1538,53 @@ class DbBackend(CarbonBackend):
             for seq in norm_tools:
                 if seq not in ops:
                     raise CarbonReleaseError(f"op {seq} is not on the method")
+            if not ops:
+                return
+            op_id_list = list(ops.values())
+            # Single-op uses `= %s` to preserve row-stub compatibility while >1 ops batch in one query.
+            # Selecting without `i."type" = 'Fixture'` ensures non-Fixture toolIds already present are not re-inserted.
+            if len(op_id_list) == 1:
+                rows = self._q(
+                    'SELECT t."id", t."operationId", t."toolId", i."type" AS "itemType" '
+                    'FROM "methodOperationTool" t LEFT JOIN "item" i ON i."id" = t."toolId" '
+                    'WHERE t."operationId" = %s AND t."companyId" = %s ORDER BY t."id"',
+                    (op_id_list[0], self.company_id),
+                )
+            else:
+                rows = self._q(
+                    'SELECT t."id", t."operationId", t."toolId", i."type" AS "itemType" '
+                    'FROM "methodOperationTool" t LEFT JOIN "item" i ON i."id" = t."toolId" '
+                    'WHERE t."operationId" = ANY(%s::text[]) AND t."companyId" = %s ORDER BY t."id"',
+                    (op_id_list, self.company_id),
+                )
+            by_op: dict[str, list[dict]] = {oid: [] for oid in op_id_list}
+            for r in rows:
+                by_op.setdefault(r.get("operationId", op_id_list[0]), []).append(r)
+            del_ids: list[str] = []
+            inserts: list[tuple[str, str]] = []
             for seq, op_id in ops.items():
                 want = sorted(set(norm_tools.get(seq, [])))
-                have = self._q('SELECT t."id", t."toolId" FROM "methodOperationTool" t JOIN "item" i ON i."id" = t."toolId" '
-                               'WHERE t."operationId" = %s AND t."companyId" = %s AND i."type" = \'Fixture\' ORDER BY t."id"',
-                               (op_id, self.company_id))
-                kept = set()
-                for r in have:
-                    if r["toolId"] in want and r["toolId"] not in kept:
-                        kept.add(r["toolId"])
-                    else:
-                        self._q('DELETE FROM "methodOperationTool" WHERE "id" = %s AND "companyId" = %s',
-                                (r["id"], self.company_id))
+                want_set = set(want)
+                kept: set[str] = set()
+                for r in by_op.get(op_id, []):
+                    tid = r["toolId"]
+                    is_fixture = r.get("itemType", "Fixture") == "Fixture"
+                    if tid in want_set and tid not in kept:
+                        kept.add(tid)
+                    elif is_fixture:
+                        del_ids.append(r["id"])
                 for tid in want:
                     if tid not in kept:
-                        self._q('INSERT INTO "methodOperationTool" ("operationId", "toolId", "quantity", "companyId", '
-                                '"createdBy") VALUES (%s, %s, 1, %s, %s)', (op_id, tid, self.company_id, self.user_id))
+                        inserts.append((op_id, tid))
+            if len(del_ids) == 1:
+                self._q('DELETE FROM "methodOperationTool" WHERE "id" = %s AND "companyId" = %s',
+                        (del_ids[0], self.company_id))
+            elif del_ids:
+                self._q('DELETE FROM "methodOperationTool" WHERE "id" = ANY(%s::text[]) AND "companyId" = %s',
+                        (del_ids, self.company_id))
+            for op_id, tid in inserts:
+                self._q('INSERT INTO "methodOperationTool" ("operationId", "toolId", "quantity", "companyId", '
+                        '"createdBy") VALUES (%s, %s, 1, %s, %s)', (op_id, tid, self.company_id, self.user_id))
 
     def read_back_bom(self, item_id: str) -> dict:
         self.calls += 1
@@ -1413,15 +1600,19 @@ class DbBackend(CarbonBackend):
                              "WHERE m.\"makeMethodId\" = %s AND m.\"companyId\" = %s "
                              "AND (m.\"customFields\"->'mfgr'->>'bom') IS NOT NULL ORDER BY m.\"order\", m.\"id\"",
                              (mm["id"], self.company_id)):
+                # Assembly release diffs lowercase MBOM units ("ea", "g") case-sensitively here.
                 out["materials"].append({
-                    "item_id": r["itemId"], "quantity": float(r["quantity"]), "unit": r["unitOfMeasureCode"].lower(),
+                    "item_id": r["itemId"], "quantity": float(r["quantity"] or 0),
+                    "unit": (r["unitOfMeasureCode"] or "").lower(),
                     "method_type": r["methodType"], "operation_seq": seqs.get(r["methodOperationId"]),
                     "find": ((r["customFields"] or {}).get(MFGR_KEY) or {}).get("find")})
             if seqs:
                 for r in self._q('SELECT t."operationId", t."toolId" FROM "methodOperationTool" t JOIN "item" i '
                                  'ON i."id" = t."toolId" WHERE t."operationId" = ANY(%s::text[]) AND t."companyId" = %s '
                                  'AND i."type" = \'Fixture\'', (list(seqs), self.company_id)):
-                    out["tools"].setdefault(seqs[r["operationId"]], []).append(r["toolId"])
+                    seq = seqs.get(r["operationId"])
+                    if seq is not None:
+                        out["tools"].setdefault(seq, []).append(r["toolId"])
                 out["tools"] = {k: sorted(v) for k, v in out["tools"].items()}
             ids = sorted({m["item_id"] for m in out["materials"]})
             if ids:
@@ -1430,7 +1621,8 @@ class DbBackend(CarbonBackend):
                                  (ids, self.company_id)):
                     out["items"][r["id"]] = {"part_number": r["readableId"], "revision": r["revision"],
                                              "type": r["type"], "replenishment": r["replenishmentSystem"],
-                                             "unit": r["unitOfMeasureCode"].lower(), "description": r["name"]}
+                                             "unit": (r["unitOfMeasureCode"] or "").lower(),
+                                             "description": r["name"]}
         return out
 
     def read_back(self, item_id: str) -> dict:
@@ -1455,9 +1647,10 @@ class DbBackend(CarbonBackend):
                 ours_mm = (mm["customFields"] or {}).get(MFGR_KEY) or {}
                 out["approval"], out["flags"] = ours_mm.get("approval"), list(ours_mm.get("flags") or [])
                 out["mapping"] = ours_mm.get("mapping")
+                # Preserve raw Carbon UOM code (e.g. "EA") on part read_back to match HttpBackend and release assertions.
                 out["materials"] = [{
                     "id": r["id"], "item_id": r["itemId"], "readable_id": r["readableId"],
-                    "quantity": float(r["quantity"]), "unit": r["unitOfMeasureCode"],
+                    "quantity": float(r["quantity"] or 0), "unit": (r["unitOfMeasureCode"] or ""),
                     "mfgr": (r["customFields"] or {}).get(MFGR_KEY),
                 } for r in self._q(
                     'SELECT m."id", m."itemId", i."readableId", m."quantity", m."unitOfMeasureCode", m."customFields" '
@@ -1475,7 +1668,7 @@ class DbBackend(CarbonBackend):
                 ):
                     ours = (r["customFields"] or {}).get(MFGR_KEY) or {}
                     out["operations"].append({
-                        "seq": int(round(float(r["order"]))),
+                        "seq": _order_key(r["order"]),
                         "work_center_id": r["workCenterId"],
                         "process_id": r["processId"],
                         "description": r["description"] or "",
@@ -1497,14 +1690,15 @@ class DbBackend(CarbonBackend):
                     out["operation_ids"].append(r["id"])
                 fl = self._floor_rows(out["operation_ids"])
                 for o, oid in zip(out["operations"], out["operation_ids"]):
-                    h = fl[oid]
+                    h = fl.get(oid) or {"tools": [], "steps": []}
                     o["floor"].update({
                         "work_instruction": h.get("work_instruction"),
-                        "tools": [{"tool_id": t["toolId"], "quantity": float(t["quantity"])} for t in h["tools"]],
-                        "steps": [{"name": st["name"], "type": st["type"], "min": _jsonable(st["minValue"]),
-                                   "max": _jsonable(st["maxValue"]), "description": st["description"],
-                                   "slides": [{"image_path": sl["imagePath"], "caption": sl["caption"]}
-                                              for sl in st["slides"]]} for st in h["steps"]],
+                        "tools": [{"tool_id": t["toolId"], "quantity": float(t["quantity"] or 0)}
+                                  for t in h.get("tools", ())],
+                        "steps": [{"name": st["name"], "type": st["type"], "min": _jsonable(st.get("minValue")),
+                                   "max": _jsonable(st.get("maxValue")), "description": st.get("description"),
+                                   "slides": [{"image_path": sl["imagePath"], "caption": sl.get("caption")}
+                                              for sl in st.get("slides", ())]} for st in h.get("steps", ())],
                     })
             active = [g for g in self._plan_group(item, lock=False) if g["status"] == "Active"]
             if active:
@@ -1512,23 +1706,23 @@ class DbBackend(CarbonBackend):
                 out["inspection_plan_id"] = plan["id"]
                 chars = []
                 for f in self._feature_rows(plan["id"]):
-                    s = {k: _jsonable(f[k]) for k in SAMPLING_COLS}
+                    s = {k: _jsonable(f.get(k)) for k in SAMPLING_COLS}
                     if s["samplingSampleSize"] is not None:
                         s["samplingSampleSize"] = int(s["samplingSampleSize"])
                     chars.append({
-                        "id": f["label"],
-                        "description": f["description"] or "",
-                        "nominal": parse_num(f["nominalValue"]),
-                        "plus": parse_num(f["tolerancePlus"]),
-                        "minus": parse_num(f["toleranceMinus"]),
-                        "unit": f["unit"],
-                        "type": f["type"],
-                        "gauge_type_id": f["gaugeTypeId"],
-                        "gauge": f["gauge"],
+                        "id": f.get("label"),
+                        "description": f.get("description") or "",
+                        "nominal": parse_num(f.get("nominalValue")),
+                        "plus": parse_num(f.get("tolerancePlus")),
+                        "minus": parse_num(f.get("toleranceMinus")),
+                        "unit": f.get("unit"),
+                        "type": f.get("type"),
+                        "gauge_type_id": f.get("gaugeTypeId"),
+                        "gauge": f.get("gauge"),
                         "sampling": s,
                     })
                 out["characteristics"] = sorted(chars, key=lambda c: str(c["id"]))
-        docs = self._stored_documents(item_id)
-        out["documents"] = None if docs is None else {
-            n: int((m or {}).get("size") or 0) for n, m in sorted(docs.items())}
+            docs = self._stored_documents(item_id)
+            out["documents"] = None if docs is None else {
+                n: int((m or {}).get("size") or 0) for n, m in sorted(docs.items())}
         return out

@@ -33,16 +33,27 @@ They are a starting prior: `mfgr.routing.calibration` corrects them from actuals
 
 from __future__ import annotations
 
+import logging
+import re
+from collections import Counter
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
+from types import MappingProxyType
 
 from mfgr.model import Material, ShopConfig, WorkCenter
 
+log = logging.getLogger(__name__)
+
 # --- labor: BLS OEWS May 2025 median hourly wage x burden ---------------------
 BURDEN = 1.38
-WAGE = {"machinist": 28.24, "welder": 25.84, "inspector": 23.35, "press_setter": 22.27}
+WAGE: MappingProxyType[str, float] = MappingProxyType(
+    {"machinist": 28.24, "welder": 25.84, "inspector": 23.35, "press_setter": 22.27}
+)
 
 
 def labor_rate(trade: str) -> float:
+    if trade not in WAGE:
+        raise ValueError(f"Unknown trade {trade!r}; expected one of {sorted(WAGE)}")
     return round(WAGE[trade] * BURDEN, 2)
 
 
@@ -52,6 +63,14 @@ def machine_rate_per_hr(price: float, years: float = 7.0, maint_frac: float = 0.
     """Cost of ownership per utilised hour (excludes labor and plant overhead).
     Example: a $150k VMC, 7 years, 6% maintenance, $8k/yr tooling, 15 kW at 70%
     average draw, 150 ft2 -> about $20/h."""
+    if price < 0:
+        raise ValueError(f"price must be >= 0, got {price!r}")
+    if years <= 0:
+        raise ValueError(f"years must be > 0, got {years!r}")
+    if hours_per_yr <= 0:
+        raise ValueError(f"hours_per_yr must be > 0, got {hours_per_yr!r}")
+    if any(v < 0 for v in (maint_frac, tooling_per_yr, power_kw, kwh_price, floor_ft2, ft2_cost_per_yr)):
+        raise ValueError("machine cost parameters must be >= 0")
     yearly = (price / years + maint_frac * price + tooling_per_yr
               + power_kw * kwh_price * hours_per_yr + floor_ft2 * ft2_cost_per_yr)
     return round(yearly / hours_per_yr, 2)
@@ -220,6 +239,9 @@ _WC: list[tuple[WorkCenter, WorkCenterData]] = [
                    default_setup_min=5.0),
         WorkCenterData(load_unload_min=0.0, fixture_min=0.0, tool_load_min=0.0, prove_out_min=0.0),
     ),
+    # Outside-processing (OSP-*) centers carry 0.0 in-house labor/machine/setup rates
+    # intentionally: subcontract pricing comes from Finish terms / vendor quotes, and
+    # shopconf.validate exempts kind == "outside" from positive in-house rate checks.
     (
         WorkCenter(id="OSP-ANOD", name="Outside: anodize", process_id="PRC-OSP-ANOD", process_name="Anodize (outside)",
                    kind="outside", max_envelope_mm=(2400.0, 1200.0, 1200.0),
@@ -291,7 +313,7 @@ _WC: list[tuple[WorkCenter, WorkCenterData]] = [
     ),
 ]
 
-WORK_CENTER_DATA: dict[str, WorkCenterData] = {wc.id: d for wc, d in _WC}
+WORK_CENTER_DATA: MappingProxyType[str, WorkCenterData] = MappingProxyType({wc.id: d for wc, d in _WC})
 
 # ---------------------------------------------------------------------------
 # Materials
@@ -424,6 +446,9 @@ _MATERIALS: list[tuple[Material, CuttingData]] = [
                     anodizable=False, heat_treatable=False,
                     aliases=("303", "SS 303", "AISI 303", "STAINLESS 303", "303 STAINLESS", "1.4305", "S30300", "X8CrNiS18-9",)),
     ),
+    # 304/304L and 316/316L share machinability and cutting parameters as dual-certified
+    # mill stock; each pair stays a single canonical Material row so alias normalization
+    # (e.g. "316L", "1.4404") never triggers duplicate-alias conflicts across rows.
     (
         Material(code="SS304", name="Stainless steel 304", density_g_cm3=8.00, machinability=0.30,
                  mrr_cm3_per_min_baseline=10.0),
@@ -507,33 +532,43 @@ _MATERIALS: list[tuple[Material, CuttingData]] = [
     ),
 ]
 
-CUTTING_DATA: dict[str, CuttingData] = {m.code: c for m, c in _MATERIALS}
+CUTTING_DATA: MappingProxyType[str, CuttingData] = MappingProxyType({m.code: c for m, c in _MATERIALS})
+
+_ALUMINUM_GAUGE_MM: dict[int, float] = {
+    6: 4.115, 8: 3.264, 10: 2.588, 11: 2.305, 12: 2.053, 14: 1.628,
+    16: 1.291, 18: 1.024, 20: 0.813, 22: 0.643, 24: 0.511, 26: 0.404,
+}
 
 # Sheet gauge -> thickness (mm). Steel: manufacturers' standard gauge; stainless: the
 # stainless sheet table; aluminium and brass: Brown & Sharpe (AWG).
-SHEET_GAUGE_MM: dict[str, dict[int, float]] = {
-    "steel": {7: 4.554, 8: 4.176, 9: 3.797, 10: 3.416, 11: 3.038, 12: 2.657, 13: 2.278, 14: 1.897, 15: 1.709,
-              16: 1.519, 17: 1.367, 18: 1.214, 19: 1.062, 20: 0.912, 22: 0.759, 24: 0.607, 26: 0.455, 28: 0.378},
-    "stainless": {7: 4.763, 8: 4.191, 10: 3.571, 11: 3.175, 12: 2.778, 14: 1.984, 16: 1.588, 18: 1.270, 20: 0.953,
-                  22: 0.794, 24: 0.635, 26: 0.476, 28: 0.397},
-    "aluminum": {6: 4.115, 8: 3.264, 10: 2.588, 11: 2.305, 12: 2.053, 14: 1.628, 16: 1.291, 18: 1.024, 20: 0.813,
-                 22: 0.643, 24: 0.511, 26: 0.404},
-}
-SHEET_GAUGE_MM["brass"] = SHEET_GAUGE_MM["aluminum"]
+SHEET_GAUGE_MM: MappingProxyType[str, MappingProxyType[int, float]] = MappingProxyType({
+    "steel": MappingProxyType({
+        7: 4.554, 8: 4.176, 9: 3.797, 10: 3.416, 11: 3.038, 12: 2.657, 13: 2.278, 14: 1.897, 15: 1.709,
+        16: 1.519, 17: 1.367, 18: 1.214, 19: 1.062, 20: 0.912, 22: 0.759, 24: 0.607, 26: 0.455, 28: 0.378,
+    }),
+    "stainless": MappingProxyType({
+        7: 4.763, 8: 4.191, 10: 3.571, 11: 3.175, 12: 2.778, 14: 1.984, 16: 1.588, 18: 1.270, 20: 0.953,
+        22: 0.794, 24: 0.635, 26: 0.476, 28: 0.397,
+    }),
+    "aluminum": MappingProxyType(dict(_ALUMINUM_GAUGE_MM)),
+    "brass": MappingProxyType(dict(_ALUMINUM_GAUGE_MM)),
+})
+
+_GAUGE_RE = re.compile(r"(?:#\s*)?\b(\d{1,2})\s*(?:-\s*)?(?:ga|gauge|gage|swg|awg)\b", re.I)
+_TOKEN_RE = re.compile(r"[A-Z]+|[0-9]+")
 
 
 def sheet_gauge_mm(text: str | None, group: str | None) -> tuple[int, float | None] | None:
     """A gauge named in the text ("16 ga", "14 gauge", "#18 gage") -> (gauge, mm for the
     material group). The mm is None when the group has no gauge table; None when no gauge."""
-    import re
-
     if not text:
         return None
-    m = re.search(r"(?:#\s*)?\b(\d{1,2})\s*(?:-\s*)?(?:ga|gauge|gage|swg|awg)\b", text, re.I)
+    m = _GAUGE_RE.search(text)
     if not m:
         return None
     g = int(m.group(1))
-    return g, SHEET_GAUGE_MM.get(group or "", {}).get(g)
+    table = SHEET_GAUGE_MM.get(group or "")
+    return g, (table.get(g) if table is not None else None)
 
 
 
@@ -551,6 +586,7 @@ def demo_shop() -> ShopConfig:
     )
 
 
+@lru_cache(maxsize=2048)
 def _norm(s: str) -> str:
     return "".join(ch for ch in s.upper() if ch.isalnum())
 
@@ -560,21 +596,35 @@ _SYNONYMS: dict[str, tuple[str, ...]] = {
     "ALUMINIUM": ("ALUMINUM",), "ALU": ("ALUMINUM",), "AL": ("ALUMINUM",),
     "SS": ("STAINLESS", "STEEL"), "INOX": ("STAINLESS", "STEEL"),
 }
-_FILLER = {"ALLOY", "GRADE"}
+_FILLER = frozenset({"ALLOY", "GRADE"})
 
 
+@lru_cache(maxsize=2048)
 def _tokens(s: str) -> tuple[str, ...]:
     """Order-free token key: upper case, split at every non-alphanumeric and at each
     letter/digit boundary, synonyms expanded, filler words dropped. "6061-T6 aluminium",
     "Aluminum 6061-T6" and "AL6061-T6" all give the same key; "6061" alone does not."""
-    import re
-
     out: list[str] = []
-    for word in re.findall(r"[A-Z]+|[0-9]+", s.upper()):
+    for word in _TOKEN_RE.findall(s.upper()):
         if word in _FILLER:
             continue
         out += list(_SYNONYMS.get(word, (word,)))
     return tuple(sorted(out))
+
+
+_CUTTING_NORMS: MappingProxyType[str, frozenset[str]] = MappingProxyType(
+    {code: frozenset(_norm(t) for t in cd.aliases) for code, cd in CUTTING_DATA.items()}
+)
+_CUTTING_TOKENS: MappingProxyType[str, tuple[tuple[str, ...], ...]] = MappingProxyType(
+    {code: tuple(dict.fromkeys(_tokens(t) for t in cd.aliases)) for code, cd in CUTTING_DATA.items()}
+)
+
+
+def _material_keys(m: Material) -> tuple[frozenset[str], tuple[tuple[str, ...], ...]]:
+    own = (m.code, m.name, *m.aliases)
+    norms = frozenset(_norm(t) for t in own) | _CUTTING_NORMS.get(m.code, frozenset())
+    toks = tuple(dict.fromkeys([*(_tokens(t) for t in own), *_CUTTING_TOKENS.get(m.code, ())]))
+    return norms, toks
 
 
 def resolve_material(name: str | None, shop: ShopConfig) -> Material | None:
@@ -587,11 +637,8 @@ def resolve_material(name: str | None, shop: ShopConfig) -> Material | None:
     key, toks = _norm(name), _tokens(name)
     hits: list[Material] = []
     for m in shop.materials:
-        texts = [m.code, m.name, *m.aliases]
-        cd = CUTTING_DATA.get(m.code)
-        if cd:
-            texts += list(cd.aliases)
-        if key in {_norm(t) for t in texts} or toks in {_tokens(t) for t in texts}:
+        norms, m_toks = _material_keys(m)
+        if key in norms or toks in m_toks:
             hits.append(m)
     if hits:
         return hits[0] if len(hits) == 1 else None
@@ -605,14 +652,12 @@ def _resolve_contained(toks: tuple[str, ...], shop: ShopConfig) -> Material | No
     is the longest wins, and only when every other matching material's names are covered
     by the winner's (4140 annealed is covered by "42CrMo4 Q&T" + "AISI 4140 Q&T"); "7075
     replacing 6061" or a bare "17-4" (H900 or H1150?) gives None, not a guess."""
-    from collections import Counter
-
     have = Counter(toks)
+    have_set = frozenset(have)
     found: list[tuple[int, Material, list[tuple[str, ...]]]] = []
     for m in shop.materials:
-        cd = CUTTING_DATA.get(m.code)
-        names = [m.code, m.name, *m.aliases] + list(cd.aliases if cd else ())  # shop-file aliases too
-        got = [t for t in {_tokens(n) for n in names} if t and not Counter(t) - have]
+        _, m_toks = _material_keys(m)
+        got = [t for t in m_toks if t and frozenset(t) <= have_set and not Counter(t) - have]
         if got:
             found.append((max(len(t) for t in got), m, got))
     if not found:
@@ -627,13 +672,56 @@ def _resolve_contained(toks: tuple[str, ...], shop: ShopConfig) -> Material | No
     return best
 
 
+_DUAL_CERT_CLASS: MappingProxyType[str, str] = MappingProxyType({
+    "SS304L": "SS304",
+    "SS316L": "SS316",
+})
+
+_GROUP_REF: dict[str, tuple[CuttingData, float]] = {}
+for _mat, _cd in _MATERIALS:
+    _GROUP_REF.setdefault(_cd.group, (_cd, _mat.machinability))
+
+
+def _scale_cutting_data(ref: CuttingData, scale: float) -> CuttingData:
+    return CuttingData(
+        group=ref.group,
+        kc11=ref.kc11 / scale ** 0.5,
+        mc=ref.mc,
+        vc_mill=ref.vc_mill * scale,
+        vc_drill=ref.vc_drill * scale,
+        f_drill_per_mm_dia=ref.f_drill_per_mm_dia,
+        vc_turn=ref.vc_turn * scale,
+        f_turn_rough=ref.f_turn_rough,
+        f_turn_finish=ref.f_turn_finish,
+        vc_tap=ref.vc_tap * scale,
+        finish_rate_mm2_min=ref.finish_rate_mm2_min * scale,
+        saw_rate_cm2_min=ref.saw_rate_cm2_min * scale,
+        laser_k=None,
+        anodizable=ref.anodizable,
+        heat_treatable=ref.heat_treatable,
+    )
+
+
 def cutting_data(material: Material) -> CuttingData:
     """Cutting data for a shop material. Materials outside the demo table get a
-    conservative steel-like default: the reference steel row (CS1018) scaled by
+    conservative steel-like default (or group-scaled row when `cutting_class`
+    names a material group like "aluminum"): the reference row scaled by
     machinability, so a fallback never quotes the aluminium row's much higher
     speeds under a "steel" label. ``laser_k`` stays None: no verified fibre-laser
     speed is claimed for a material the table does not cover."""
-    cd = CUTTING_DATA.get(material.cutting_class or material.code)  # the shop file may borrow a class
+    cls = material.cutting_class.strip() if material.cutting_class else ""
+    if cls:
+        cd = CUTTING_DATA.get(cls) or CUTTING_DATA.get(_DUAL_CERT_CLASS.get(cls.upper(), ""))
+        if cd is not None:
+            return cd
+        grp = _GROUP_REF.get(cls.lower())
+        if grp is not None:
+            ref_cd, ref_mach = grp
+            m = max(material.machinability, 0.1)
+            scale = m / max(ref_mach, 0.1)
+            return _scale_cutting_data(ref_cd, scale)
+        raise ValueError(f"Unknown cutting_class {material.cutting_class!r} for material {material.code!r}")
+    cd = CUTTING_DATA.get(material.code) or CUTTING_DATA.get(_DUAL_CERT_CLASS.get(material.code.upper(), ""))
     if cd is not None:
         return cd
     m = max(material.machinability, 0.1)
@@ -642,15 +730,14 @@ def cutting_data(material: Material) -> CuttingData:
         ref = CuttingData(group="steel", kc11=1500.0, mc=0.25, vc_mill=180.0, vc_drill=60.0,
                           f_drill_per_mm_dia=0.015, vc_turn=220.0, f_turn_rough=0.25, f_turn_finish=0.10,
                           vc_tap=10.0, finish_rate_mm2_min=4000.0, saw_rate_cm2_min=35.0, laser_k=None)
-    return CuttingData(group="steel", kc11=ref.kc11 / m ** 0.5, mc=ref.mc, vc_mill=ref.vc_mill * m,
-                       vc_drill=ref.vc_drill * m, f_drill_per_mm_dia=ref.f_drill_per_mm_dia,
-                       vc_turn=ref.vc_turn * m, f_turn_rough=ref.f_turn_rough, f_turn_finish=ref.f_turn_finish,
-                       vc_tap=ref.vc_tap * m, finish_rate_mm2_min=ref.finish_rate_mm2_min * m,
-                       saw_rate_cm2_min=ref.saw_rate_cm2_min * m, laser_k=None)
+    return _scale_cutting_data(ref, m)
 
 
 # what a cutting machine of each kind has when the shop gave no physics for it
-_KIND_DEFAULT = {wc.kind: d for wc, d in reversed(_WC)}
+_KIND_DEFAULT: MappingProxyType[str, WorkCenterData] = MappingProxyType(
+    {wc.kind: d for wc, d in reversed(_WC)}
+)
+_WC_DATA_FIELDS: frozenset[str] = frozenset(WorkCenterData.__dataclass_fields__)
 
 
 def wc_data(wc: WorkCenter) -> WorkCenterData:
@@ -659,7 +746,13 @@ def wc_data(wc: WorkCenter) -> WorkCenterData:
     VMC with a new id therefore keeps a spindle power limit instead of none."""
     base = WORK_CENTER_DATA.get(wc.id) or _KIND_DEFAULT.get(wc.kind) or WorkCenterData()
     if not wc.physics:
-        return base
-    known = {f for f in WorkCenterData.__dataclass_fields__}
-    upd = {k: v for k, v in wc.physics.items() if k in known and v is not None}
+        return replace(base, max_sheet_mm=dict(base.max_sheet_mm))
+    unknown = [k for k in wc.physics if k not in _WC_DATA_FIELDS]
+    if unknown:
+        log.warning("WorkCenter %r ignoring unknown physics keys: %s", wc.id, ", ".join(sorted(unknown)))
+    upd = {k: v for k, v in wc.physics.items() if k in _WC_DATA_FIELDS and v is not None}
+    if "max_sheet_mm" in upd and isinstance(upd["max_sheet_mm"], dict):
+        upd["max_sheet_mm"] = dict(upd["max_sheet_mm"])
+    else:
+        upd["max_sheet_mm"] = dict(base.max_sheet_mm)
     return replace(base, **upd)
