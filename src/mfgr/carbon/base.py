@@ -67,3 +67,13 @@ class CarbonBackend(ABC):
     def read_back_bom(self, item_id: str) -> dict:
         """The active make method's BOM lines and op tools: {"materials": [...], "tools": {seq: [...]}}."""
         raise NotImplementedError(f"{type(self).__name__} cannot release assemblies yet")
+
+    # ---- optional capabilities: a backend without them refuses the step ----
+
+    def attach_documents(self, item_id: str, documents: dict[str, bytes]) -> None:
+        """Ask Carbon to hold these files for the item (published name -> bytes)."""
+        raise NotImplementedError(f"{type(self).__name__} cannot attach documents yet")
+
+    def set_release_context(self, context: dict) -> None:
+        """Set the release context (project, partner, approver) for this release."""
+        raise NotImplementedError(f"{type(self).__name__} cannot set a release context yet")
