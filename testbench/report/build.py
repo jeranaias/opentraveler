@@ -8,60 +8,126 @@ Works with only a synth directory (cards show the part and its ground truth with
 
 from __future__ import annotations
 
-import html
 import json
+import os
 import shutil
+import tempfile
 from pathlib import Path
+
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _valid_cached_png(png_p: Path, step_p: Path) -> bool:
+    if not png_p.exists() or not step_p.exists():
+        return False
+    try:
+        png_st = png_p.stat()
+        step_st = step_p.stat()
+        if png_st.st_size <= len(_PNG_MAGIC) or png_st.st_mtime < step_st.st_mtime:
+            return False
+        with open(png_p, "rb") as f:
+            return f.read(len(_PNG_MAGIC)) == _PNG_MAGIC
+    except OSError:
+        return False
 
 
 def _thumb(args):
     step, png = args
-    if Path(png).exists():
+    step_p, png_p = Path(step), Path(png)
+    if _valid_cached_png(png_p, step_p):
         return png, None
+    tmp_p: Path | None = None
     try:
         from testbench.report.render import render_step
 
-        render_step(step, png)
+        png_p.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=png_p.parent, delete=False, prefix=f".{png_p.name}.", suffix=".png.tmp"
+        ) as f:
+            tmp_p = Path(f.name)
+        render_step(step, str(tmp_p))
+        os.replace(tmp_p, png_p)
+        tmp_p = None
         return png, None
     except Exception as e:  # noqa: BLE001
         return png, f"{type(e).__name__}: {e}"
+    finally:
+        if tmp_p is not None:
+            tmp_p.unlink(missing_ok=True)
 
 
 def _load(p: Path):
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 
 
+def _pick_metric(m: dict, key: str, fields: tuple[str, ...]) -> dict | None:
+    sub = m.get(key)
+    if not isinstance(sub, dict):
+        return None
+    return {f: sub.get(f) for f in fields}
+
+
 def _card_data(t: dict, r: dict | None, assets: Path, out: Path) -> dict:
-    pid = t["part_id"]
+    pid = t.get("part_id", "?")
+    pin = t.get("part_input") or {}
+    stock = t.get("stock") or {}
+    ops_exp = t.get("operations_expected") or []
     d = {
-        "id": pid, "family": t["family"], "desc": t["part_input"]["description"],
-        "material": t["part_input"]["material"], "qty": t["part_input"]["quantity"],
-        "finish": t["part_input"]["finish"],
+        "id": pid,
+        "family": t.get("family", "?"),
+        "desc": pin.get("description", ""),
+        "material": pin.get("material"),
+        "qty": pin.get("quantity"),
+        "finish": pin.get("finish"),
         "thumb": f"assets/thumbs/{pid}.png",
-        "truth": {"bbox": t["bbox_size"], "stock": t["stock"]["kind"], "bodies": t["bodies"],
-                  "features": t["feature_counts"], "chars": t["characteristic_count"],
-                  "drawing_dims": len(t["drawing_required_dims"]),
-                  "ops": [{"seq": o["seq"], "kind": o["kind"], "desc": o["description"]} for o in t["operations_expected"]],
-                  "questions": t.get("expected_questions", [])},
+        "truth": {
+            "bbox": t.get("bbox_size") or [0, 0, 0],
+            "stock": stock.get("kind", "?") if isinstance(stock, dict) else "?",
+            "bodies": t.get("bodies", 1),
+            "features": t.get("feature_counts") or {},
+            "chars": t.get("characteristic_count", 0),
+            "drawing_dims": len(t.get("drawing_required_dims") or ()),
+            "ops": [
+                {"seq": o.get("seq"), "kind": o.get("kind", "?"), "desc": o.get("description", "")}
+                for o in ops_exp if isinstance(o, dict)
+            ],
+            "questions": t.get("expected_questions") or [],
+        },
     }
     if r is None:
         d.update(status="not run", stages={}, chips={})
         return d
-    v = r.get("verdict", {})
-    m = r.get("metrics", {})
-    d.update(status=v.get("status", "?"), first_pass=v.get("first_pass"), chips=v.get("chips", {}),
-             stages={k: {"status": s["status"], "detail": s.get("detail", "")} for k, s in r.get("stages", {}).items()},
-             rows=r.get("routing_rows", []), errors=r.get("errors", []), escapes=r.get("escapes", []),
-             flags=len(r.get("flags", [])), flag_detail=[f"{f['where']}: {'; '.join(f['reasons'])}" for f in r.get("flags", [])][:12],
-             metrics={
-                 "features": {k: m["features"][k] for k in ("recall", "precision", "missed", "extra")} if "features" in m else None,
-                 "routing": {k: m["routing"][k] for k in ("sequence_match", "sequence_score", "missing_questions")} if "routing" in m else None,
-                 "time": m.get("time"),
-                 "inspection": {k: m["inspection"][k] for k in ("coverage", "covered", "expected", "drafted", "missed")} if "inspection" in m else None,
-                 "drawing": {k: m["drawing"][k] for k in ("coverage", "missing", "checks")} if "drawing" in m else None,
-             })
+    v = r.get("verdict") or {}
+    m = r.get("metrics") or {}
+    raw_stages = r.get("stages") or {}
+    raw_flags = r.get("flags") or []
+    d.update(
+        status=v.get("status", "?"),
+        first_pass=v.get("first_pass"),
+        chips=v.get("chips") or {},
+        stages={
+            k: {"status": s.get("status", "?") if isinstance(s, dict) else "?",
+                "detail": s.get("detail", "") if isinstance(s, dict) else ""}
+            for k, s in raw_stages.items()
+        },
+        rows=r.get("routing_rows") or [],
+        errors=r.get("errors") or [],
+        escapes=r.get("escapes") or [],
+        flags=len(raw_flags),
+        flag_detail=[
+            f"{f.get('where', '?')}: {'; '.join(str(x) for x in (f.get('reasons') or ()))}"
+            for f in raw_flags if isinstance(f, dict)
+        ][:12],
+        metrics={
+            "features": _pick_metric(m, "features", ("recall", "precision", "missed", "extra")),
+            "routing": _pick_metric(m, "routing", ("sequence_match", "sequence_score", "missing_questions")),
+            "time": m.get("time"),
+            "inspection": _pick_metric(m, "inspection", ("coverage", "covered", "expected", "drafted", "missed")),
+            "drawing": _pick_metric(m, "drawing", ("coverage", "missing", "checks")),
+        },
+    )
     rel = r.get("release")
-    if rel:
+    if isinstance(rel, dict):
         d["release"] = {k: rel.get(k) for k in ("ok", "error", "calls", "item_id", "readback_diff", "kill",
                                                 "carbon_link", "carbon_counts", "second")}
     if r.get("webhooks"):
@@ -75,6 +141,8 @@ def _card_data(t: dict, r: dict | None, assets: Path, out: Path) -> dict:
 
 
 def build(parts_dir, run_dir=None, golden=None, out=None, workers: int = 8) -> str:
+    if workers < 1:
+        raise ValueError(f"workers must be >= 1, got {workers}")
     parts_dir = Path(parts_dir)
     run_dir = Path(run_dir) if run_dir else None
     out = Path(out) if out else ((run_dir or parts_dir) / "gallery")
@@ -85,25 +153,38 @@ def build(parts_dir, run_dir=None, golden=None, out=None, workers: int = 8) -> s
 
     truths = load_truths(parts_dir)
     jobs = [(str(parts_dir / "parts" / t["step_file"]), str(assets / "thumbs" / f"{t['part_id']}.png")) for t in truths]
-    errs = {}
+    errs: dict[str, str] = {}
     from testbench.pool import deadline_from_env, run_all
 
     for png, err in run_all(_thumb, [(j,) for j in jobs], workers, deadline_from_env()):
         if err:
-            errs[png] = err
-    results = {}
+            errs[Path(png).name] = err
+    results: dict[str, dict] = {}
+    skipped_results: list[dict[str, str]] = []
     if run_dir and (run_dir / "results").exists():
-        for p in (run_dir / "results").glob("*.json"):
-            r = json.loads(p.read_text(encoding="utf-8"))
-            results[r["part_id"]] = r
+        for p in sorted((run_dir / "results").glob("*.json")):
+            try:
+                r = json.loads(p.read_text(encoding="utf-8"))
+                if not isinstance(r, dict) or not isinstance(r.get("part_id"), str) or not r["part_id"]:
+                    raise ValueError("result JSON missing string part_id")
+                results[r["part_id"]] = r
+            except (OSError, ValueError, TypeError) as exc:
+                skipped_results.append({"file": p.name, "error": f"{type(exc).__name__}: {exc}"})
     cards = [_card_data(t, results.get(t["part_id"]), assets, out) for t in truths]
     summary = _load(run_dir / "e2e_summary.json") if run_dir else None
     synth = _load(parts_dir / "synth_summary.json")
     gold = None
     if golden:
         gold = _load(Path(golden) / "golden_results.json")
-    data = {"summary": summary, "synth": synth and {k: synth[k] for k in ("n", "ok", "seed", "validated")},
-            "cards": cards, "golden": gold, "thumb_errors": len(errs)}
+    data = {
+        "summary": summary,
+        "synth": synth and {k: synth.get(k) for k in ("n", "ok", "seed", "validated")},
+        "cards": cards,
+        "golden": gold,
+        "thumb_errors": errs,
+        "thumb_error_count": len(errs),
+        "skipped_results": skipped_results,
+    }
     page = TEMPLATE.replace("/*DATA*/null", json.dumps(data).replace("</", "<\\/"))
     (out / "index.html").write_text(page, encoding="utf-8")
     return str(out / "index.html")
@@ -173,10 +254,11 @@ a{color:var(--accent)}.hist rect{fill:var(--accent)}.hist text{fill:var(--muted)
 <script>
 const D=JSON.parse(document.getElementById('data').textContent);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const safeUrl=u=>{try{const p=new URL(String(u||''));return(p.protocol==='http:'||p.protocol==='https:')?p.href:null}catch(_){return null}};
 const pct=x=>x==null?'n/a':(100*x).toFixed(1)+'%';
 const num=(x,d=1)=>x==null?'n/a':Number(x).toFixed(d);
 function chip(label,v){const c=v===true?'ok':v===false?'bad':'';return `<span class="chip ${c}" title="${v===null||v===undefined?'stage did not run':''}">${esc(label)}${v===null||v===undefined?': n/a':''}</span>`}
-function kpi(label,val,cls){return `<div class="kpi ${cls||''}"><b>${val}</b><span>${esc(label)}</span></div>`}
+function kpi(label,val,cls){const safeCls=(cls==='good'||cls==='badk')?cls:'';return `<div class="kpi ${safeCls}"><b>${esc(val)}</b><span>${esc(label)}</span></div>`}
 function hist(vals){if(!vals||!vals.length)return '<div class="ph">No routing times yet.</div>';
  const lo=-1,hi=2,nb=30,b=new Array(nb).fill(0);vals.forEach(v=>{let i=Math.floor((Math.max(lo,Math.min(hi-1e-9,v))-lo)/(hi-lo)*nb);b[i]++});
  const m=Math.max(...b),W=600,H=110;let s=`<svg class="hist" viewBox="0 0 ${W} ${H+18}" width="100%" style="max-width:${W}px">`;
@@ -205,7 +287,11 @@ function renderSummary(){const S=D.summary,el=document.getElementById('summary')
  h+=`<div class="panel"><b>Time error distribution</b>${hist(S.time_rel_error&&S.time_rel_error.values)}</div>`;
  const st=S.stages||{};h+='<div class="panel"><b>Stages</b><table><tr><th>stage</th><th>ok</th><th>error</th><th>missing</th><th>skipped</th></tr>';
  ['geometry','routing','inspection','drawing'].forEach(k=>{const v=st[k]||{};h+=`<tr><td>${k}</td><td class="num">${v.ok||0}</td><td class="num">${v.error||0}</td><td class="num">${v.missing||0}</td><td class="num">${v.skipped||0}</td></tr>`});
- h+=`</table><div class="sub">pass ${S.pass} · fail ${S.fail} · incomplete ${S.incomplete} (a stage not merged yet) · ${S.seconds} s · ${S.config.workers} workers · backend ${esc(S.config.backend)}</div></div>`;
+ h+=`</table><div class="sub">pass ${S.pass} · fail ${S.fail} · incomplete ${S.incomplete} (a stage not merged yet) · ${S.seconds} s · ${esc((S.config||{}).workers??'?')} workers · backend ${esc((S.config||{}).backend||'?')}</div></div>`;
+ const te=D.thumb_errors&&typeof D.thumb_errors==='object'?Object.entries(D.thumb_errors):[];
+ if(te.length)h+=`<div class="panel err"><b>Thumbnail errors (${te.length})</b><div class="meta">${te.map(([k,v])=>esc(k+': '+v)).join('<br>')}</div></div>`;
+ const sk=D.skipped_results||[];
+ if(sk.length)h+=`<div class="panel err"><b>Skipped result files (${sk.length})</b><div class="meta">${sk.map(x=>esc(x.file+': '+x.error)).join('<br>')}</div></div>`;
  el.innerHTML=h}
 function renderGolden(){const G=D.golden,el=document.getElementById('golden');
  if(!G){el.innerHTML='';return}
@@ -239,7 +325,7 @@ function card(c){const t=c.truth,m=c.metrics||{};const fails=c.status==='fail';
  h+=stageBox(c,'routing',()=>routingTable(c)+(m.time?`<div class="meta">${num(m.time.routing_min,2)} min/part drafted vs ${num(m.time.reference_min,2)} reference (${m.time.rel_error>0?'+':''}${pct(m.time.rel_error)})</div>`:'')+(m.routing&&m.routing.missing_questions.length?`<div class="err">did not ask about: ${esc(m.routing.missing_questions.join(', '))}</div>`:''));
  h+=stageBox(c,'inspection',()=>{const i=m.inspection;return i?`<div class="meta">Characteristics: ${i.covered}/${i.expected} expected covered · ${i.drafted} drafted</div><div class="cov"><i style="width:${100*i.coverage}%"></i></div>`+(i.missed.length?`<details><summary>${i.missed.length} not covered</summary><div class="meta">${i.missed.map(esc).join('<br>')}</div></details>`:''):''});
  h+=stageBox(c,'drawing',()=>(c.drawing_svg?`<img class="dwg" loading="lazy" src="${esc(c.drawing_svg)}" alt="drawing">`:'')+(m.drawing?`<div class="meta">Drawing dims ${pct(m.drawing.coverage)}${m.drawing.missing.length?' · missing '+esc(m.drawing.missing.slice(0,6).join(', ')):''}</div>`:''));
- const r=c.release;if(r){h+=`<div class="meta">Release: ${r.ok?'ok':'<span class="err">failed</span>'} · ${r.calls??'?'} calls${r.kill?(r.kill.killed?` · killed after response ${r.kill.after_response}, resumed`:' · kill point not reached'):''}${r.item_id?' · item '+esc(r.item_id):''}${r.carbon_link?` · <a href="${esc(r.carbon_link)}" target="_blank" rel="noopener">open in Carbon</a>`:''}</div>`;
+ const r=c.release;if(r){const cl=safeUrl(r.carbon_link);h+=`<div class="meta">Release: ${r.ok?'ok':'<span class="err">failed</span>'} · ${r.calls??'?'} calls${r.kill?(r.kill.killed?` · killed after response ${r.kill.after_response}, resumed`:' · kill point not reached'):''}${r.item_id?' · item '+esc(r.item_id):''}${cl?` · <a href="${esc(cl)}" target="_blank" rel="noopener">open in Carbon</a>`:''}</div>`;
   if(r.error)h+=`<div class="err">${esc(r.error)}</div>`;if(r.readback_diff&&r.readback_diff.length)h+=`<div class="err">read-back diff: ${esc(r.readback_diff.slice(0,5).join('; '))}</div>`}
  else if(c.status!=='not run')h+='<div class="ph">release: not run</div>';
  if(c.escapes&&c.escapes.length)h+=`<div class="err"><b>Escaped:</b> ${c.escapes.map(esc).join('<br>')}</div>`;

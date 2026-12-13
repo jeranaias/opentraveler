@@ -22,22 +22,59 @@ Tests call :func:`cleanup` on teardown for the records of their own run.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import logging
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "src"))
+log = logging.getLogger(__name__)
 
 TEST_ITEM_PREFIX = "TB-"
 TEST_WC_TAG = "T-"
 TEST_PROCESS_TAG = "T-P-"
 TEST_SUPPLIER = "TB Anodizer"
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _ensure_src_on_path() -> None:
+    if importlib.util.find_spec("mfgr") is None:
+        src = str(ROOT / "src")
+        if src not in sys.path:
+            sys.path.append(src)
 
 
 def _like(prefix: str) -> str:
     return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _query_blockers(b, wcs: list[dict], procs: list[dict], ids: list[str]) -> list[str]:
+    wc_ids = [w["id"] for w in wcs]
+    proc_ids = [p["id"] for p in procs]
+    clauses: list[str] = []
+    params: list[object] = []
+    if wc_ids:
+        clauses.append('o."workCenterId" = ANY(%s)')
+        params.append(wc_ids)
+    if proc_ids:
+        clauses.append('o."processId" = ANY(%s)')
+        params.append(proc_ids)
+    if not clauses:
+        return []
+    sql = (
+        'SELECT DISTINCT i."readableId" FROM "methodOperation" o '
+        'JOIN "makeMethod" m ON m."id" = o."makeMethodId" '
+        'JOIN "item" i ON i."id" = m."itemId" '
+        f'WHERE ({" OR ".join(clauses)})'
+    )
+    if ids:
+        sql += ' AND NOT (i."id" = ANY(%s))'
+        params.append(ids)
+    rows = b._q(sql, tuple(params))
+    return [r["readableId"] for r in rows]
 
 
 def plan(b, item_prefix: str = TEST_ITEM_PREFIX, shared: bool = True) -> dict:
@@ -50,7 +87,14 @@ def plan(b, item_prefix: str = TEST_ITEM_PREFIX, shared: bool = True) -> dict:
         if not shared:  # keep the shared stock item out of a per-run cleanup
             items = [i for i in items if i["type"] != "Material"]
         ids = [i["id"] for i in items]
-        n = {"make_methods": 0, "operations": 0, "stock_lines": 0, "inspection_plans": 0, "files": 0}
+        n: dict[str, int | None] = {
+            "make_methods": 0,
+            "operations": 0,
+            "stock_lines": 0,
+            "inspection_plans": 0,
+            "part_rows": 0,
+            "files": 0,
+        }
         if ids:
             n["make_methods"] = b._one('SELECT count(*) AS n FROM "makeMethod" WHERE "itemId" = ANY(%s)', (ids,))["n"]
             n["operations"] = b._one('SELECT count(*) AS n FROM "methodOperation" o JOIN "makeMethod" m ON m."id" = '
@@ -59,14 +103,19 @@ def plan(b, item_prefix: str = TEST_ITEM_PREFIX, shared: bool = True) -> dict:
                                       'mm."makeMethodId" WHERE m."itemId" = ANY(%s)', (ids,))["n"]
             n["inspection_plans"] = b._one('SELECT count(*) AS n FROM "inspectionDocument" WHERE "partId" = ANY(%s)',
                                            (ids,))["n"]
-            n["part_rows"] = b._one('SELECT count(*) AS n FROM "part" WHERE "companyId" = %s AND "id" = ANY(%s)',
-                                    (co, [i["readableId"] for i in items if i["type"] != "Material"] or [""]))["n"]
+            non_mat_readables = [i["readableId"] for i in items if i["type"] != "Material"]
+            if non_mat_readables:
+                n["part_rows"] = b._one(
+                    'SELECT count(*) AS n FROM "part" WHERE "companyId" = %s AND "id" = ANY(%s)',
+                    (co, non_mat_readables),
+                )["n"]
             try:
                 n["files"] = b._one("SELECT count(*) AS n FROM storage.objects WHERE bucket_id = %s AND "
                                     "split_part(name, '/', 3) = ANY(%s)", (b._bucket(), ids))["n"]
-            except Exception:  # noqa: BLE001 - storage schema not readable with this role
+            except Exception as exc:  # noqa: BLE001 - storage schema not readable with this role
+                log.warning("cleanup plan: storage.objects count unavailable: %s: %s", type(exc).__name__, exc)
                 n["files"] = None
-        wcs = procs = sups = []
+        wcs, procs, sups = [], [], []
         if shared:
             wcs = b._q('SELECT "id", "name", "customFields"->\'mfgr\'->>\'id\' AS tag, "overheadRate" FROM "workCenter" '
                        'WHERE "companyId" = %s AND "customFields"->\'mfgr\'->>\'id\' LIKE %s ORDER BY "name"',
@@ -78,15 +127,9 @@ def plan(b, item_prefix: str = TEST_ITEM_PREFIX, shared: bool = True) -> dict:
             sups = b._q('SELECT "id", "name" FROM "supplier" WHERE "companyId" = %s AND "name" = %s',
                         (co, TEST_SUPPLIER))
         # Anything outside the set that still uses a test work center or process blocks the cleanup.
-        blockers = []
-        if wcs or procs:
-            blockers = b._q(
-                'SELECT DISTINCT i."readableId" FROM "methodOperation" o JOIN "makeMethod" m ON m."id" = o."makeMethodId" '
-                'JOIN "item" i ON i."id" = m."itemId" WHERE (o."workCenterId" = ANY(%s) OR o."processId" = ANY(%s)) '
-                'AND NOT (i."id" = ANY(%s))',
-                ([w["id"] for w in wcs] or [""], [p["id"] for p in procs] or [""], ids or [""]))
+        blockers = _query_blockers(b, wcs, procs, ids)
     return {"company_id": co, "item_prefix": item_prefix, "items": items, "counts": n, "work_centers": wcs,
-            "processes": procs, "suppliers": sups, "blockers": [r["readableId"] for r in blockers]}
+            "processes": procs, "suppliers": sups, "blockers": blockers}
 
 
 def report(p: dict) -> str:
@@ -106,35 +149,114 @@ def report(p: dict) -> str:
     return "\n".join(lines)
 
 
-def _delete_files(b, ids: list[str]) -> int:
-    """Item files through the storage API (the test instance's own key), not by editing its tables."""
-    if not (ids and b.storage_url and b.service_key):
-        return 0
+def _list_storage_files(b, ids: list[str]) -> tuple[list[str], str | None]:
+    """Read object paths for ``ids`` from ``storage.objects`` without breaking the delete tx on role error."""
+    if not ids:
+        return [], None
+    try:
+        with b.tx():
+            rows = b._q(
+                "SELECT name FROM storage.objects WHERE bucket_id = %s AND split_part(name, '/', 3) = ANY(%s)",
+                (b._bucket(), ids),
+            )
+    except Exception as exc:  # noqa: BLE001 - storage schema may be inaccessible to this DB role
+        msg = f"storage.objects lookup skipped ({type(exc).__name__}: {exc})"
+        log.warning("cleanup: %s", msg)
+        return [], msg
+    return [r["name"] for r in rows], None
+
+
+def _delete_storage_objects(b, names: list[str]) -> tuple[int, list[str], list[str]]:
+    """Best-effort delete of storage object names after DB commit; returns (deleted, orphaned, errors)."""
+    if not names or not (b.storage_url and b.service_key):
+        return 0, list(names), ["storage credentials unavailable"] if names else []
     import httpx
 
-    with b.tx():
-        rows = b._q("SELECT name FROM storage.objects WHERE bucket_id = %s AND split_part(name, '/', 3) = ANY(%s)",
-                    (b._bucket(), ids))
-    names = [r["name"] for r in rows]
     headers = {"Authorization": f"Bearer {b.service_key}", "apikey": b.service_key}
+    deleted = 0
+    orphaned: list[str] = []
+    errors: list[str] = []
     with httpx.Client(timeout=60) as http:
         for i in range(0, len(names), 100):
-            r = http.request("DELETE", f"{b.storage_url}/object/{b._bucket()}", headers=headers,
-                             json={"prefixes": names[i:i + 100]})
+            batch = names[i:i + 100]
+            try:
+                r = http.request(
+                    "DELETE",
+                    f"{b.storage_url}/object/{b._bucket()}",
+                    headers=headers,
+                    json={"prefixes": batch},
+                )
+            except Exception as exc:  # noqa: BLE001 - record failed batch after DB commit
+                orphaned.extend(batch)
+                errors.append(f"storage delete failed ({type(exc).__name__}: {exc})")
+                continue
             if r.status_code >= 300:
-                raise RuntimeError(f"storage delete: HTTP {r.status_code} {r.text[:200]}")
-    return len(names)
+                orphaned.extend(batch)
+                errors.append(f"storage delete: HTTP {r.status_code} {r.text[:200]}")
+            else:
+                deleted += len(batch)
+    return deleted, orphaned, errors
+
+
+def _delete_files(b, ids: list[str]) -> int:
+    """Item files through the storage API (the test instance's own key), not by editing its tables."""
+    if not ids:
+        return 0
+    if not (b.storage_url and b.service_key):
+        log.warning("cleanup _delete_files: storage credentials unconfigured for %d item(s)", len(ids))
+        return 0
+    names, err = _list_storage_files(b, ids)
+    if err or not names:
+        return 0
+    deleted, _orphaned, errors = _delete_storage_objects(b, names)
+    if errors:
+        raise RuntimeError("; ".join(errors))
+    return deleted
+
+
+def _delete_supplier_processes(b, sup_ids: list[str], proc_ids: list[str]) -> None:
+    clauses: list[str] = []
+    params: list[object] = []
+    if sup_ids:
+        clauses.append('"supplierId" = ANY(%s)')
+        params.append(sup_ids)
+    if proc_ids:
+        clauses.append('"processId" = ANY(%s)')
+        params.append(proc_ids)
+    if not clauses:
+        return
+    params.append(b.company_id)
+    b._q(f'DELETE FROM "supplierProcess" WHERE ({" OR ".join(clauses)}) AND "companyId" = %s', tuple(params))
 
 
 def delete(b, p: dict) -> dict:
-    """Remove what :func:`plan` listed, in one transaction (files first, through storage)."""
-    if p["blockers"]:
+    """Remove what :func:`plan` listed: DB rows inside a transaction (re-validating blockers),
+    then storage objects after commit (best-effort, recording any orphans instead of raising)."""
+    if p.get("blockers"):
         raise RuntimeError(f"not deleting: other items use the test work centers/processes: {p['blockers'][:20]}")
     ids = [i["id"] for i in p["items"]]
-    files = _delete_files(b, ids)
     parts = [i["id"] for i in p["items"] if i["type"] != "Material"]
     mats = [i["id"] for i in p["items"] if i["type"] == "Material"]
+    wcs = p.get("work_centers", [])
+    procs = p.get("processes", [])
+    sups = p.get("suppliers", [])
+    notes: list[str] = []
+    file_names: list[str] = []
+    if ids:
+        file_names, lookup_err = _list_storage_files(b, ids)
+        if lookup_err:
+            notes.append(lookup_err)
+        if not (b.storage_url and b.service_key):
+            known_files = (p.get("counts") or {}).get("files")
+            if file_names or known_files is None or (isinstance(known_files, int) and known_files > 0):
+                raise RuntimeError(
+                    "not deleting DB rows: storage credentials unavailable and item blobs may remain"
+                )
+            notes.append("storage deletion skipped: storage credentials unavailable (0 indexed blobs)")
     with b.tx():
+        live_blockers = _query_blockers(b, wcs, procs, ids)
+        if live_blockers:
+            raise RuntimeError(f"not deleting: other items use the test work centers/processes: {live_blockers[:20]}")
         # inspection plans hold their part (RESTRICT); deleting an item cascades its make methods,
         # their operations and stock lines; the stock item goes once no stock line uses it.
         if ids:
@@ -151,24 +273,53 @@ def delete(b, p: dict) -> dict:
                 b._q(f'DELETE FROM "{side}" WHERE "id" = ANY(%s) AND "companyId" = %s', (readable, b.company_id))
         if mats:
             b._q('DELETE FROM "item" WHERE "id" = ANY(%s) AND "companyId" = %s', (mats, b.company_id))
-        if p["suppliers"]:
-            b._q('DELETE FROM "supplier" WHERE "id" = ANY(%s) AND "companyId" = %s',
-                 ([s["id"] for s in p["suppliers"]], b.company_id))
-        if p["work_centers"]:
+        sup_ids = [s["id"] for s in sups]
+        proc_ids = [x["id"] for x in procs]
+        if sup_ids or proc_ids:
+            _delete_supplier_processes(b, sup_ids, proc_ids)
+        if sup_ids:
+            b._q('DELETE FROM "supplier" WHERE "id" = ANY(%s) AND "companyId" = %s', (sup_ids, b.company_id))
+        if wcs:
             b._q('DELETE FROM "workCenter" WHERE "id" = ANY(%s) AND "companyId" = %s',
-                 ([w["id"] for w in p["work_centers"]], b.company_id))
-        if p["processes"]:
-            b._q('DELETE FROM "process" WHERE "id" = ANY(%s) AND "companyId" = %s',
-                 ([x["id"] for x in p["processes"]], b.company_id))
-    return {"items": len(ids), "files": files, "work_centers": len(p["work_centers"]),
-            "processes": len(p["processes"]), "suppliers": len(p["suppliers"])}
+                 ([w["id"] for w in wcs], b.company_id))
+        if proc_ids:
+            b._q('DELETE FROM "process" WHERE "id" = ANY(%s) AND "companyId" = %s', (proc_ids, b.company_id))
+    files_deleted = 0
+    orphaned_files: list[str] = []
+    if file_names and b.storage_url and b.service_key:
+        files_deleted, orphaned_files, del_errs = _delete_storage_objects(b, file_names)
+        if del_errs:
+            notes.extend(del_errs)
+        if orphaned_files:
+            notes.append(f"orphaned storage blobs left behind after DB commit: {len(orphaned_files)}")
+    return {
+        "items": len(ids),
+        "files": files_deleted,
+        "work_centers": len(wcs),
+        "processes": len(procs),
+        "suppliers": len(sups),
+        "orphaned_files": orphaned_files,
+        "notes": notes,
+    }
+
+
+def _merge_delete_result(done: dict, res: dict, notes: list[str]) -> None:
+    for k, v in res.items():
+        if k == "notes":
+            notes.extend(v)
+        elif k == "orphaned_files":
+            if v:
+                done.setdefault("orphaned_files", []).extend(v)
+        elif isinstance(v, int):
+            done[k] = done.get(k, 0) + v
 
 
 def cleanup(b, item_prefix: str, shared: bool = True) -> tuple[dict, list[str]]:
     """Test teardown: remove one run's items, then the shared test records if nothing else
     still uses them. Returns (what was removed, notes)."""
     notes: list[str] = []
-    done = delete(b, plan(b, item_prefix, shared=False))
+    done: dict = {}
+    _merge_delete_result(done, delete(b, plan(b, item_prefix, shared=False)), notes)
     if shared:
         p = plan(b, TEST_ITEM_PREFIX, shared=True)
         if any(i["type"] != "Material" for i in p["items"]):
@@ -176,23 +327,57 @@ def cleanup(b, item_prefix: str, shared: bool = True) -> tuple[dict, list[str]]:
                          "test parts from other runs still exist (run cleanup_test_records.py)")
         else:
             try:
-                for k, v in delete(b, p).items():
-                    done[k] = done.get(k, 0) + v
+                _merge_delete_result(done, delete(b, p), notes)
             except Exception as e:  # noqa: BLE001 - leave them; the report says why
                 notes.append(f"shared test records kept: {type(e).__name__}: {e}")
     return done, notes
 
 
+def _derive_storage_url(dsn_str: str) -> str:
+    parsed = urlparse(dsn_str)
+    host = (parsed.hostname or "127.0.0.1").strip("[]")
+    api_port = int(os.environ.get("MFGR_CARBON_API_PORT", "54321"))
+    explicit = os.environ.get("CARBON_STORAGE_URL") or os.environ.get("MFGR_CARBON_STORAGE_URL")
+    if explicit:
+        ex_parsed = urlparse(explicit)
+        ex_host = (ex_parsed.hostname or "").strip("[]").lower()
+        if ex_host != host.lower():
+            raise RuntimeError(f"storage URL host {ex_host!r} drifts from DSN host {host!r}")
+        if ex_parsed.scheme == "http" and ex_host not in _LOOPBACK_HOSTS:
+            raise RuntimeError(f"refusing plaintext http:// storage_url to non-loopback host {ex_host!r}")
+        return explicit.rstrip("/")
+    if host.lower() not in _LOOPBACK_HOSTS:
+        raise RuntimeError(
+            f"refusing plaintext http:// storage URL with service_role_key to non-loopback host {host!r}"
+        )
+    fmt_host = f"[{host}]" if ":" in host else host
+    return f"http://{fmt_host}:{api_port}/storage/v1"
+
+
 def _backend():
-    from release_hero import dsn
+    _ensure_src_on_path()
+    if importlib.util.find_spec("testbench") is None:
+        root_s = str(ROOT)
+        if root_s not in sys.path:
+            sys.path.append(root_s)
+    from testbench.carbon.release_hero import dsn
 
     from mfgr.carbon.db_backend import DbBackend
 
+    dsn_str = dsn()
+    host = (urlparse(dsn_str).hostname or "").strip("[]").lower()
+    env_test = os.environ.get("CARBON_ENV", "").strip().lower() == "test"
+    if host not in _LOOPBACK_HOSTS and not env_test:
+        raise RuntimeError(f"refusing cleanup backend on non-loopback DSN host {host!r} without CARBON_ENV=test")
     state = Path(os.environ.get("MFGR_CARBON_STATE", Path.home() / ".mfgr-carbon"))
     key_file = state / "secrets" / "service_role_key"
-    key = key_file.read_text().strip() if key_file.exists() else None
-    return DbBackend(dsn(), storage_url="http://127.0.0.1:54321/storage/v1" if key else None, service_key=key,
+    key = key_file.read_text(encoding="utf-8").strip() if key_file.exists() else None
+    storage_url = _derive_storage_url(dsn_str) if key else None
+    return DbBackend(dsn_str, storage_url=storage_url, service_key=key,
                      test_instance=True, connect_timeout=600)
+
+
+backend = _backend
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -202,7 +387,6 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if not a.prefix.startswith(TEST_ITEM_PREFIX):
         raise SystemExit(f"--prefix must start with {TEST_ITEM_PREFIX!r}")
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     with _backend() as b:
         p = plan(b, a.prefix, shared=a.prefix == TEST_ITEM_PREFIX)
         print(report(p))

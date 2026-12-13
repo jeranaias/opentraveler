@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hmac
 import itertools
 import json
+import logging
 import math
 import random
 import re
@@ -27,7 +29,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse
+
+log = logging.getLogger(__name__)
+_UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
 
 # ------------------------------------------------------------------ request schemas (JSON Schema subset)
 
@@ -111,7 +117,8 @@ _REVISION_ITEM = _obj({
      "defaultMethodType", "itemTrackingType", "mpn", "replenishmentSystem", "sourcingType", "thumbnailPath"))
 
 SPEC: dict[str, dict] = {
-    "items/getParts": _obj({"limit": {"type": "integer"}, "offset": {"type": "integer"},
+    "items/getParts": _obj({"limit": {"type": "integer", "minimum": 0},
+                            "offset": {"type": "integer", "minimum": 0},
                             "search": _null(_s()), "supplierId": _null(_s())}),
     "items/createPart": _obj({
         "id": _s(minLength=1, maxLength=255), "revision": _s(minLength=1), "name": _s(minLength=1, maxLength=255),
@@ -126,7 +133,8 @@ SPEC: dict[str, dict] = {
     "items/createRevision": _obj({"item": _REVISION_ITEM, "revision": _s(), "active": {"type": "boolean"}},
                                  ("item", "revision")),
     "items/getItem": _obj({"id": _s()}, ("id",)),
-    "items/getMaterials": _obj({"limit": _n(), "offset": _n(), "search": _null(_s()), "supplierId": _null(_s()),
+    "items/getMaterials": _obj({"limit": _n(minimum=0), "offset": _n(minimum=0),
+                                "search": _null(_s()), "supplierId": _null(_s()),
                                 "filters": {"type": "array"}, "sorts": {"type": "array"}}),
     "items/getMethodMaterialsByMakeMethod": _obj({"makeMethodId": _s()}, ("makeMethodId",)),
     "items/createMethodMaterial": _obj(_METHOD_MATERIAL, _METHOD_MATERIAL_REQ),
@@ -187,7 +195,8 @@ _SLIDE = {"stepId": _s(), "imagePath": _s(), "modelUploadId": _s(), "caption": _
 _OP_TOOL = {"operationId": _s(), "toolId": _s(), "quantity": _n(), "id": _s(), "updatedAt": _s()}
 SPEC.update({
     "items/setMethodOperationWorkInstruction": _obj({"id": _s(), "text": _s()}, ("id", "text"), additional=False),
-    "items/getTools": _obj({"limit": _n(), "offset": _n(), "search": _null(_s()), "supplierId": _null(_s()),
+    "items/getTools": _obj({"limit": _n(minimum=0), "offset": _n(minimum=0),
+                            "search": _null(_s()), "supplierId": _null(_s()),
                             "filters": {"type": "array"}, "sorts": {"type": "array"}}),
     "items/getTool": _obj({"itemId": _s()}, ("itemId",)),
     "items/createMethodOperationTool": _obj(_OP_TOOL, ("operationId", "toolId", "quantity")),
@@ -252,9 +261,19 @@ def _type_ok(t: str, v: Any) -> bool:
     if t == "boolean":
         return isinstance(v, bool)
     if t == "number":
-        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            return False
+        try:
+            return math.isfinite(v)
+        except OverflowError:
+            return False
     if t == "integer":
-        return isinstance(v, (int, float)) and not isinstance(v, bool) and float(v).is_integer()
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            return False
+        try:
+            return math.isfinite(v) and float(v).is_integer()
+        except OverflowError:
+            return False
     if t == "object":
         return isinstance(v, dict)
     if t == "array":
@@ -263,7 +282,7 @@ def _type_ok(t: str, v: Any) -> bool:
 
 
 def validate(schema: dict, value: Any, path: tuple = ()) -> list[dict]:
-    """A small JSON-Schema subset: type, enum, min/max, length, pattern, required, properties, items."""
+    """A small JSON-Schema subset: type, anyOf/oneOf, enum, min/max, length, pattern, required, properties, items."""
     issues: list[dict] = []
 
     def bad(msg: str) -> list[dict]:
@@ -271,6 +290,17 @@ def validate(schema: dict, value: Any, path: tuple = ()) -> list[dict]:
 
     if not schema:
         return issues
+    if "anyOf" in schema:
+        branches = schema["anyOf"]
+        if not any(not validate(branch, value, path) for branch in branches):
+            issues += bad("must match at least one allowed schema")
+            return issues
+    if "oneOf" in schema:
+        branches = schema["oneOf"]
+        matched = sum(1 for branch in branches if not validate(branch, value, path))
+        if matched != 1:
+            issues += bad(f"must match exactly one schema (matched {matched})")
+            return issues
     types = schema.get("type")
     if types is not None:
         types = [types] if isinstance(types, str) else types
@@ -336,9 +366,17 @@ def openapi_spec() -> dict:
 
 # ------------------------------------------------------------------ errors
 
-_CODES = {400: ("BAD_REQUEST", "validation"), 404: ("NOT_FOUND", "notFound"), 409: ("CONFLICT", "conflict"),
-          422: ("UNPROCESSABLE_CONTENT", "rule"), 500: ("INTERNAL_SERVER_ERROR", "internal"),
-          503: ("SERVICE_UNAVAILABLE", "unavailable")}
+_CODES = {
+    400: ("BAD_REQUEST", "validation"),
+    401: ("UNAUTHORIZED", "unauthorized"),
+    404: ("NOT_FOUND", "notFound"),
+    409: ("CONFLICT", "conflict"),
+    422: ("UNPROCESSABLE_CONTENT", "rule"),
+    429: ("TOO_MANY_REQUESTS", "rateLimited"),
+    500: ("INTERNAL_SERVER_ERROR", "internal"),
+    502: ("BAD_GATEWAY", "badGateway"),
+    503: ("SERVICE_UNAVAILABLE", "unavailable"),
+}
 
 
 class ApiRefusal(Exception):
@@ -346,7 +384,7 @@ class ApiRefusal(Exception):
         self.status, self.message, self.issues = status, message, issues
 
     def body(self) -> dict:
-        code, cat = _CODES[self.status]
+        code, cat = _CODES.get(self.status, (f"HTTP_{self.status}", "error"))
         data: dict[str, Any] = {"category": cat}
         if self.issues:
             data["issues"] = self.issues
@@ -375,6 +413,12 @@ class MockConfig:
     timeout_sleep_s: float = 2.0  # how long a timeout fault stalls
     fault_retry_after: str = "1"  # Retry-After on an injected 429
     seed: int = 0
+    debug_endpoints: bool = True
+    mock_token: str | None = None
+    max_outbox: int = 1000
+    max_upload_tokens: int = 1000
+    max_blobs: int = 500
+    max_blob_bytes: int = 128 * 1024 * 1024
 
 
 class Faults:
@@ -391,16 +435,32 @@ class Faults:
     def set(self, rates: dict[str, float] | None = None, forced: list[str | None] | None = None,
             only_ops: set[str] | None = None) -> None:
         with self._lock:
-            for k in (rates or {}):
+            clean_rates: dict[str, float] = {}
+            for k, p in (rates or {}).items():
                 if k not in FAULT_KINDS:
                     raise ValueError(f"unknown fault {k}")
-            self.rates = dict(rates or {})
-            self.forced = deque(forced or [])
-            self.only_ops = only_ops
+                if not isinstance(p, (int, float)) or isinstance(p, bool) or not math.isfinite(p) or p < 0.0:
+                    raise ValueError(f"invalid rate for fault {k!r}: {p!r}")
+                clean_rates[k] = float(p)
+            clean_forced: list[str | None] = []
+            for f in (forced or []):
+                if f is not None and f not in FAULT_KINDS:
+                    raise ValueError(f"unknown forced fault {f!r}")
+                clean_forced.append(f)
+            if only_ops is not None:
+                if isinstance(only_ops, str):
+                    raise ValueError("only_ops must be a collection of operation names, not str")
+                clean_ops: set[str] | None = {str(op).strip("/") for op in only_ops}
+            else:
+                clean_ops = None
+            self.rates = clean_rates
+            self.forced = deque(clean_forced)
+            self.only_ops = clean_ops
 
     def pick(self, op: str) -> str | None:
+        norm_op = op.strip("/")
         with self._lock:
-            if self.only_ops is not None and op not in self.only_ops:
+            if self.only_ops is not None and norm_op not in self.only_ops:
                 return None
             if self.forced:
                 f = self.forced.popleft()
@@ -414,7 +474,7 @@ class Faults:
                         f = k
                         break
             if f is not None:
-                self.injected[f] += 1
+                self.injected[f] = self.injected.get(f, 0) + 1
             return f
 
 
@@ -480,6 +540,9 @@ class Company:
         self.files: dict[str, dict] = {}  # storage key "<cid>/parts/<itemId>/<name>" -> {data, eTag, ...}
         self.upload_tokens: dict[str, str] = {}  # token -> storage key
         self.blobs: dict[str, bytes] = {}  # storage key -> bytes
+        self.blob_bytes: int = 0
+        self.evicted_upload_tokens: int = 0
+        self.evicted_blobs: int = 0
 
 
 class CarbonState:
@@ -492,7 +555,8 @@ class CarbonState:
         self._ids = itertools.count(1)
         self._seq = itertools.count(1)  # createdAt order
         self._event_ids = itertools.count(1000)
-        self.webhook_outbox: list[dict] = []
+        self.webhook_outbox: deque[dict] = deque(maxlen=cfg.max_outbox if cfg.max_outbox > 0 else None)
+        self.webhook_dropped: int = 0
         self.applied: dict[str, int] = {}
 
     def _id(self, prefix: str) -> str:
@@ -527,6 +591,8 @@ class CarbonState:
                                         "processes": [by_name[pname]]}
 
     def emit(self, co: Company, type_: str, table: str, record: dict, old: dict | None = None) -> None:
+        if self.webhook_outbox.maxlen is not None and len(self.webhook_outbox) >= self.webhook_outbox.maxlen:
+            self.webhook_dropped += 1
         self.webhook_outbox.append({"type": type_, "table": table, "companyId": co.id,
                                     "eventId": str(next(self._event_ids)), "record": copy.deepcopy(record),
                                     "old": copy.deepcopy(old)})
@@ -600,14 +666,28 @@ class CarbonState:
                 "name": latest["name"], "active": latest["active"],
                 "revisions": [{"id": i["id"], "revision": i["revision"], "active": i["active"]} for i in items]}
 
-    def op_items_getParts(self, co: Company, a: dict) -> dict:
-        s = (a.get("search") or "").casefold()
-        pns = sorted(pn for pn in co.parts if s in pn.casefold())
-        rows = [self._part_row(co, pn) for pn in pns]
+    @staticmethod
+    def _page_slice(rows: list, a: dict) -> list:
         off = int(a.get("offset") or 0)
         lim = a.get("limit")
-        page = rows[off:] if lim is None else rows[off:off + int(lim)]
-        return {"results": page, "count": len(rows)}
+        if off < 0:
+            raise ApiRefusal(400, "offset must be >= 0")
+        if lim is None:
+            return rows[off:]
+        lim_i = int(lim)
+        if lim_i < 0:
+            raise ApiRefusal(400, "limit must be >= 0")
+        return rows[off:off + lim_i]
+
+    def op_items_getParts(self, co: Company, a: dict) -> dict:
+        s = (a.get("search") or "").casefold()
+        pns = sorted(
+            pn for pn in co.parts
+            if s in pn.casefold()
+            or any(s in (i.get("name") or "").casefold() for i in co.items.values() if i["readableId"] == pn)
+        )
+        rows = [self._part_row(co, pn) for pn in pns]
+        return {"results": self._page_slice(rows, a), "count": len(rows)}
 
     def _new_item(self, co: Company, pn: str, rev: str, fields: dict) -> dict:
         iid = self._id("item")
@@ -647,19 +727,40 @@ class CarbonState:
                 sid = self._id("slide")
                 co.step_slides[sid] = {**copy.deepcopy(sl), "id": sid, "stepId": nid, "_seq": next(self._seq)}
 
+    _CREATE_PART_KEYS = frozenset(SPEC["items/createPart"]["properties"].keys())
+    _CREATE_REV_KEYS = frozenset(SPEC["items/createRevision"]["properties"].keys())
+
     def op_items_createPart(self, co: Company, a: dict) -> dict:
+        unknown = set(a) - self._CREATE_PART_KEYS
+        if unknown:
+            raise ApiRefusal(422, f"Unsupported createPart field(s): {sorted(unknown)}")
         pn = a["id"]
-        if pn in co.parts or any(i["readableId"] == pn for i in co.items.values()):
+        readable = a.get("readableId") or pn
+        if pn in co.parts or any(i["readableId"] == readable or i["readableId"] == pn for i in co.items.values()):
             raise ApiRefusal(409, f"Part {pn} already exists")
-        co.parts[pn] = {"id": pn, "customFields": a.get("customFields")}
-        fields = {k: a.get(k) for k in ("name", "description", "replenishmentSystem", "defaultMethodType",
-                                        "itemTrackingType", "unitOfMeasureCode", "lotSize", "customFields")}
-        item = self._new_item(co, pn, a["revision"], fields)
+        part_fields = {
+            k: a.get(k) for k in ("postingGroupId", "unitCost", "lotSize", "mpn", "modelUploadId", "customFields")
+            if k in a
+        }
+        co.parts[readable] = {"id": readable, "customFields": a.get("customFields"), **part_fields}
+        persisted_keys = (
+            "name", "description", "mpn", "replenishmentSystem", "defaultMethodType",
+            "itemTrackingType", "unitOfMeasureCode", "postingGroupId", "unitCost", "lotSize",
+            "modelUploadId", "customFields",
+        )
+        fields = {k: a.get(k) for k in persisted_keys if k in a or k in (
+            "name", "description", "replenishmentSystem", "defaultMethodType",
+            "itemTrackingType", "unitOfMeasureCode", "lotSize", "customFields",
+        )}
+        item = self._new_item(co, readable, a["revision"], fields)
         self._new_method(co, item["id"], 1)
         self.emit(co, "INSERT", "item", {k: v for k, v in item.items() if not k.startswith("_")})
         return {"id": item["id"]}
 
     def op_items_createRevision(self, co: Company, a: dict) -> dict:
+        unknown = set(a) - self._CREATE_REV_KEYS
+        if unknown:
+            raise ApiRefusal(422, f"Unsupported createRevision field(s): {sorted(unknown)}")
         given = a["item"]
         src = co.items.get(given["id"])
         if src is None:
@@ -672,6 +773,11 @@ class CarbonState:
             raise ApiRefusal(409, f"Revision {a['revision']} already exists")
         fields = {k: v for k, v in src.items() if k not in ("id", "revision", "readableIdWithRevision", "_seq",
                                                            "createdAt", "readableId", "type", "active")}
+        for k in ("name", "description", "unitOfMeasureCode", "defaultMethodType",
+                  "itemTrackingType", "mpn", "modelUploadId", "sourcingType", "thumbnailPath"):
+            if k in given:
+                fields[k] = given[k]
+        fields["active"] = bool(a["active"]) if "active" in a else True
         item = self._new_item(co, src["readableId"], a["revision"], fields)
         mm = self._new_method(co, item["id"], 1)
         srcs = [m for m in co.methods.values() if m["itemId"] == src["id"] and m["status"] != "Archived"]
@@ -691,19 +797,26 @@ class CarbonState:
             raise ApiRefusal(404, "Item not found")
         return self._pub(item)
 
-    def op_items_getMaterials(self, co: Company, a: dict) -> list:
+    def op_items_getMaterials(self, co: Company, a: dict) -> dict:
         s = (a.get("search") or "").casefold()
-        mats = sorted((i for i in co.items.values() if i["type"] == "Material"
-                       and s in i["readableIdWithRevision"].casefold()), key=lambda i: i["_seq"])
+        mats = sorted(
+            (
+                i for i in co.items.values()
+                if i["type"] == "Material" and (
+                    s in i["readableIdWithRevision"].casefold()
+                    or s in i["readableId"].casefold()
+                    or s in (i.get("name") or "").casefold()
+                )
+            ),
+            key=lambda i: i["_seq"],
+        )
         rows = []
         for i in mats:
             revs = [{"id": j["id"], "revision": j["revision"]} for j in co.items.values()
                     if j["type"] == "Material" and j["readableId"] == i["readableId"]]
             rows.append({k: i.get(k) for k in ("id", "readableId", "readableIdWithRevision", "revision", "name",
                                                 "unitOfMeasureCode", "active", "companyId")} | {"revisions": revs})
-        off = int(a.get("offset") or 0)
-        lim = a.get("limit")
-        return rows[off:] if lim is None else rows[off:off + int(lim)]
+        return {"results": self._page_slice(rows, a), "count": len(rows)}
 
     # -------------------------------------------------------------- method materials
 
@@ -716,7 +829,7 @@ class CarbonState:
                                                      if item else None)})
         return out
 
-    def _check_material(self, co: Company, a: dict) -> None:
+    def _check_material(self, co: Company, a: dict) -> float:
         mm = co.methods.get(a["makeMethodId"])
         if mm is None:
             raise ApiRefusal(404, "Make method not found")
@@ -727,26 +840,35 @@ class CarbonState:
             raise ApiRefusal(422, f"Item {a.get('itemId')} does not exist")
         if item["type"] != a["itemType"]:
             raise ApiRefusal(422, f"Item {item['id']} is a {item['type']}, not a {a['itemType']}")
-        if a["quantity"] <= 0:
+        raw_qty = a.get("quantity")
+        if isinstance(raw_qty, bool):
+            raise ApiRefusal(422, "Quantity must be a positive number")
+        try:
+            qty = float(raw_qty)
+        except (TypeError, ValueError) as exc:
+            raise ApiRefusal(422, "Quantity must be a positive number") from exc
+        if not math.isfinite(qty) or qty <= 0:
             raise ApiRefusal(422, "Quantity must be positive")
+        return qty
 
     _MAT_FIELDS = tuple(k for k in _METHOD_MATERIAL if k != "id")
 
     def op_items_createMethodMaterial(self, co: Company, a: dict) -> dict:
-        self._check_material(co, a)
+        qty = self._check_material(co, a)
         mid = a.get("id") or self._id("mmat")
-        co.materials[mid] = {**{k: a.get(k) for k in self._MAT_FIELDS}, "kit": bool(a.get("kit")), "id": mid,
-                             "_seq": next(self._seq)}
+        co.materials[mid] = {**{k: a.get(k) for k in self._MAT_FIELDS}, "quantity": qty,
+                             "kit": bool(a.get("kit")), "id": mid, "_seq": next(self._seq)}
         return {"id": mid}
 
     def op_items_updateMethodMaterial(self, co: Company, a: dict) -> dict:
         old = co.materials.get(a["id"])
         if old is None:
             raise ApiRefusal(404, "Method material not found")
-        self._check_material(co, a)
+        qty = self._check_material(co, a)
         if old["makeMethodId"] != a["makeMethodId"]:
             raise ApiRefusal(422, "A method material cannot move to another make method")
         old.update({k: a[k] for k in self._MAT_FIELDS if k in a})
+        old["quantity"] = qty
         return {"id": a["id"]}
 
     def op_items_deleteMethodMaterial(self, co: Company, a: dict) -> dict:
@@ -760,6 +882,18 @@ class CarbonState:
 
     # -------------------------------------------------------------- item files (storage)
 
+    @staticmethod
+    def _validate_upload_name(name: Any) -> str:
+        if (
+            not isinstance(name, str)
+            or ".." in name
+            or "/" in name
+            or "\\" in name
+            or not _UPLOAD_NAME_RE.fullmatch(name)
+        ):
+            raise ApiRefusal(422, "Invalid upload document name")
+        return name
+
     def _file_key(self, co: Company, item_id: str, name: str) -> str:
         return f"{co.id}/parts/{item_id}/{name}"
 
@@ -771,7 +905,13 @@ class CarbonState:
     def op_items_createItemDocumentUploadUrl(self, co: Company, a: dict) -> dict:
         if a["itemId"] not in co.items:
             raise ApiRefusal(404, "Item not found")
-        key = self._file_key(co, a["itemId"], a["name"])
+        name = self._validate_upload_name(a.get("name"))
+        key = self._file_key(co, a["itemId"], name)
+        if self.cfg.max_upload_tokens > 0:
+            while len(co.upload_tokens) >= self.cfg.max_upload_tokens:
+                oldest_tok = next(iter(co.upload_tokens))
+                del co.upload_tokens[oldest_tok]
+                co.evicted_upload_tokens += 1
         token = f"tok_{next(self._ids):06d}_{random.Random(key).getrandbits(48):012x}"
         co.upload_tokens[token] = key
         return {"signedUrl": f"/storage/v1/object/upload/sign/{co.id}/{key}?token={token}", "token": token,
@@ -788,12 +928,25 @@ class CarbonState:
                     continue
                 if path != f"{co.id}/{key}":
                     return 400, {"statusCode": "400", "error": "InvalidSignature", "message": "path mismatch"}
+                if key in co.blobs:
+                    co.blob_bytes -= len(co.blobs.pop(key))
+                max_blobs = self.cfg.max_blobs
+                max_bytes = self.cfg.max_blob_bytes
+                while co.blobs and (
+                    (max_blobs > 0 and len(co.blobs) >= max_blobs)
+                    or (max_bytes > 0 and co.blob_bytes + len(data) > max_bytes)
+                ):
+                    evicted_key = next(iter(co.blobs))
+                    co.blob_bytes -= len(co.blobs.pop(evicted_key))
+                    co.files.pop(evicted_key, None)
+                    co.evicted_blobs += 1
                 old = co.files.get(key)
                 co.files[key] = {"id": old["id"] if old else self._id("obj"), "metadata": {
                     "eTag": f'"{hashlib.md5(data).hexdigest()}"', "size": len(data), "mimetype": mimetype,  # noqa: S324
                     "cacheControl": "max-age=3600", "lastModified": _now_iso(), "contentLength": len(data),
                     "httpStatusCode": 200}}
                 co.blobs[key] = data
+                co.blob_bytes += len(data)
                 return 200, {"Key": key}
         return 400, {"statusCode": "403", "error": "Unauthorized", "message": "invalid token"}
 
@@ -827,22 +980,39 @@ class CarbonState:
         mm["status"] = "Active"
         return {"id": mm["id"]}
 
-    def _op_out(self, co: Company, o: dict) -> dict:
+    def _op_indexes(self, co: Company) -> tuple[dict[str, list[dict]], dict[str, list[dict]], dict[str, list[dict]]]:
+        tools_by_op: dict[str, list[dict]] = {}
+        for t in sorted(co.op_tools.values(), key=lambda t: t["_seq"]):
+            tools_by_op.setdefault(t["operationId"], []).append(self._pub(t))
+        slides_by_step: dict[str, list[dict]] = {}
+        for sl in sorted(co.step_slides.values(), key=lambda x: x["_seq"]):
+            slides_by_step.setdefault(sl["stepId"], []).append(self._pub(sl))
+        steps_by_op: dict[str, list[dict]] = {}
+        for st in sorted(co.op_steps.values(), key=lambda x: (x.get("sortOrder") or 0, x["_seq"])):
+            steps_by_op.setdefault(st["operationId"], []).append({
+                **self._pub(st),
+                "methodOperationStepSlide": list(slides_by_step.get(st["id"], ())),
+            })
+        return tools_by_op, steps_by_op, slides_by_step
+
+    def _op_out(self, co: Company, o: dict, *, tools_by_op: dict[str, list[dict]] | None = None,
+                steps_by_op: dict[str, list[dict]] | None = None) -> dict:
         row = self._pub(o)
         row.setdefault("workInstruction", {})
-        row["methodOperationTool"] = [self._pub(t) for t in sorted(co.op_tools.values(), key=lambda t: t["_seq"])
-                                      if t["operationId"] == o["id"]]
+        if tools_by_op is None or steps_by_op is None:
+            tools_by_op, steps_by_op, _ = self._op_indexes(co)
+        row["methodOperationTool"] = list(tools_by_op.get(o["id"], ()))
         row["methodOperationParameter"] = []
-        row["methodOperationStep"] = [
-            {**self._pub(st), "methodOperationStepSlide": [
-                self._pub(sl) for sl in sorted(co.step_slides.values(), key=lambda x: x["_seq"]) if sl["stepId"] == st["id"]]}
-            for st in sorted(co.op_steps.values(), key=lambda x: (x.get("sortOrder") or 0, x["_seq"]))
-            if st["operationId"] == o["id"]]
+        row["methodOperationStep"] = list(steps_by_op.get(o["id"], ()))
         return row
 
     def op_items_getMethodOperationsByMakeMethodId(self, co: Company, a: dict) -> list:
-        return [self._op_out(co, o) for o in sorted(co.ops.values(), key=lambda o: (o["order"], o["_seq"]))
-                if o["makeMethodId"] == a["makeMethodId"]]
+        tools_by_op, steps_by_op, _ = self._op_indexes(co)
+        return [
+            self._op_out(co, o, tools_by_op=tools_by_op, steps_by_op=steps_by_op)
+            for o in sorted(co.ops.values(), key=lambda o: (o["order"], o["_seq"]))
+            if o["makeMethodId"] == a["makeMethodId"]
+        ]
 
     def _draft_op(self, co: Company, op_id: str) -> dict:
         op = co.ops.get(op_id)
@@ -860,12 +1030,11 @@ class CarbonState:
     def op_items_getTools(self, co: Company, a: dict) -> dict:
         s = (a.get("search") or "").casefold()
         tools = sorted((i for i in co.items.values() if i["type"] == "Tool"
-                        and s in i["readableIdWithRevision"].casefold()), key=lambda i: i["_seq"])
+                        and (s in i["readableIdWithRevision"].casefold() or s in (i.get("name") or "").casefold())),
+                       key=lambda i: i["_seq"])
         rows = [{k: i.get(k) for k in ("id", "readableId", "readableIdWithRevision", "revision", "name", "active")}
                 | {"itemId": i["id"]} for i in tools]
-        off = int(a.get("offset") or 0)
-        lim = a.get("limit")
-        return {"results": rows[off:] if lim is None else rows[off:off + int(lim)], "count": len(rows)}
+        return {"results": self._page_slice(rows, a), "count": len(rows)}
 
     def op_items_getTool(self, co: Company, a: dict) -> dict:
         item = co.items.get(a["itemId"])
@@ -873,20 +1042,28 @@ class CarbonState:
             raise ApiRefusal(404, "Tool not found")
         return self._pub(item)
 
-    def _check_tool(self, co: Company, a: dict) -> None:
+    def _check_tool(self, co: Company, a: dict) -> int:
         self._draft_op(co, a["operationId"])
         item = co.items.get(a["toolId"])
         if item is None or item["type"] != "Tool":
             raise ApiRefusal(422, f"Tool {a['toolId']} does not exist")
-        if float(a["quantity"]) != int(float(a["quantity"])) or float(a["quantity"]) < 1:
+        raw_qty = a.get("quantity")
+        if isinstance(raw_qty, bool):
             raise ApiRefusal(400, "quantity is a whole number of tools")
+        try:
+            qty = float(raw_qty)
+        except (TypeError, ValueError) as exc:
+            raise ApiRefusal(400, "quantity is a whole number of tools") from exc
+        if not math.isfinite(qty) or qty != int(qty) or qty < 1:
+            raise ApiRefusal(400, "quantity is a whole number of tools")
+        return int(qty)
 
     def op_items_createMethodOperationTool(self, co: Company, a: dict) -> dict:
-        self._check_tool(co, a)
+        qty = self._check_tool(co, a)
         tid = a.get("id") or self._id("mot")
         old = co.op_tools.get(tid)
         co.op_tools[tid] = {"id": tid, "operationId": a["operationId"], "toolId": a["toolId"],
-                            "quantity": int(float(a["quantity"])), "_seq": old["_seq"] if old else next(self._seq)}
+                            "quantity": qty, "_seq": old["_seq"] if old else next(self._seq)}
         return {"id": tid}
 
     def op_items_updateMethodOperationTool(self, co: Company, a: dict) -> dict:
@@ -1009,7 +1186,7 @@ class CarbonState:
             old = co.ops[oid]
             if co.methods[old["makeMethodId"]]["status"] != "Draft":
                 raise ApiRefusal(422, "Only a Draft make method can be edited")
-            self._write_op(co, oid, a, old["_seq"])
+            self._write_op(co, oid, a, old["_seq"], old)
         else:
             oid = oid or self._id("mop")
             self._write_op(co, oid, a)
@@ -1067,6 +1244,12 @@ class CarbonState:
         return [d for d in co.docs.values() if (d["rootInspectionDocumentId"] or d["id"]) == root]
 
     def op_quality_createInspectionDocumentVersion(self, co: Company, a: dict) -> dict:
+        """Clone a plan version (keeping its name and features) into a new Draft.
+
+        Contract (activation-only rebind, matching ``DbBackend``): features clone at
+        version creation while operations keep pointing at the previous plan until
+        ``activateInspectionDocumentVersion`` promotes this Draft and re-points ops.
+        """
         src = co.docs.get(a["copyFromId"])
         if src is None:
             raise ApiRefusal(404, "Inspection plan not found")
@@ -1083,6 +1266,7 @@ class CarbonState:
         return {"id": did}
 
     def op_quality_activateInspectionDocumentVersion(self, co: Company, a: dict) -> dict:
+        """Promote ``a['id']`` to Active, archive prior Active versions, and rebind operations."""
         doc = co.docs.get(a["id"])
         if doc is None:
             raise ApiRefusal(404, "Inspection plan not found")
@@ -1108,29 +1292,41 @@ class CarbonState:
             raise ApiRefusal(422, "Only a Draft inspection plan can be edited; create a new version")
         feats = a.get("features") or {}
         creates, updates, deletes = feats.get("create", []), feats.get("update", []), feats.get("delete", [])
-        # validate everything first: the save is atomic
+        # validate everything first against a pre-mutation snapshot: the save is atomic
+        plan_feature_ids = {fid for fid, f in co.features.items() if f["inspectionDocumentId"] == doc["id"]}
+        delete_ids: list[str] = []
+        seen_deletes: set[str] = set()
+        for d in deletes:
+            if d not in plan_feature_ids:
+                raise ApiRefusal(404, f"Characteristic {d} not found on this plan")
+            if d not in seen_deletes:
+                seen_deletes.add(d)
+                delete_ids.append(d)
+        update_ids: set[str] = set()
+        for u in updates:
+            uid = u["id"]
+            if uid in seen_deletes:
+                raise ApiRefusal(422, f"Cannot both update and delete characteristic {uid}")
+            f = co.features.get(uid)
+            if f is None or f["inspectionDocumentId"] != doc["id"]:
+                raise ApiRefusal(404, f"Characteristic {uid} not found on this plan")
+            if u.get("gaugeTypeId") and u["gaugeTypeId"] not in co.gauge_types:
+                raise ApiRefusal(422, "Gauge type is not this company's")
+            update_ids.add(uid)
         new_ids: list[str] = []
         for c in creates:
             if not c.get("id") and not c.get("tempId"):
                 raise ApiRefusal(400, "id or tempId is required", [{"path": ["features", "create"],
                                                                      "message": "id or tempId is required"}])
             if c.get("id"):
-                if c["id"] in co.features or c["id"] in new_ids:
+                if (c["id"] in co.features and c["id"] not in seen_deletes) or c["id"] in new_ids:
                     raise ApiRefusal(409, f"Characteristic id {c['id']} is taken")
                 new_ids.append(c["id"])
             if c.get("gaugeTypeId") and c["gaugeTypeId"] not in co.gauge_types:
                 raise ApiRefusal(422, "Gauge type is not this company's")
-        for u in updates:
-            f = co.features.get(u["id"])
-            if f is None or f["inspectionDocumentId"] != doc["id"]:
-                raise ApiRefusal(404, f"Characteristic {u['id']} not found on this plan")
-            if u.get("gaugeTypeId") and u["gaugeTypeId"] not in co.gauge_types:
-                raise ApiRefusal(422, "Gauge type is not this company's")
         id_map = {}
-        for d in deletes:
-            f = co.features.get(d)
-            if f is not None and f["inspectionDocumentId"] == doc["id"]:
-                del co.features[d]
+        for d in delete_ids:
+            del co.features[d]
         for u in updates:
             f = co.features[u["id"]]
             for k in self._FEATURE_KEYS:
@@ -1264,15 +1460,22 @@ class CarbonMock:
         self.state = CarbonState(self.cfg)
         self.limits = RateLimiter(self.cfg)
         self.faults = Faults(self.cfg.seed)
+        self._req_lock = threading.Lock()
         self.requests = 0
         self.uploads = 0
+        self.fault_errors: deque[str] = deque(maxlen=200)
         self.fastapi = self._build_fastapi()
         self.asgi = _FaultLayer(self.fastapi, self)
+
+    def requests_snapshot(self) -> int:
+        with self._req_lock:
+            return self.requests
 
     def reset(self) -> None:
         self.state = CarbonState(self.cfg)
         self.limits = RateLimiter(self.cfg)
         self.faults = Faults(self.cfg.seed)
+        self.fault_errors.clear()
 
     def _build_fastapi(self) -> FastAPI:
         app = FastAPI(title="Carbon API mock", openapi_url=None, docs_url=None, redoc_url=None)
@@ -1314,17 +1517,48 @@ class CarbonMock:
 
         @app.get("/_mock/stats")
         def stats() -> JSONResponse:
-            return JSONResponse({"requests": mock.requests, "rate_limited": mock.limits.refused,
-                                 "injected": mock.faults.injected, "applied": mock.state.applied})
+            return JSONResponse({
+                "requests": mock.requests_snapshot(),
+                "rate_limited": mock.limits.refused,
+                "injected": mock.faults.injected,
+                "applied": mock.state.applied,
+                "webhook_dropped": mock.state.webhook_dropped,
+                "fault_errors": list(mock.fault_errors),
+            })
 
         @app.get("/_mock/webhooks")
-        def webhooks() -> JSONResponse:
-            return JSONResponse(mock.state.webhook_outbox)
+        def webhooks(offset: int = 0, limit: int | None = None) -> JSONResponse:
+            if offset < 0 or (limit is not None and limit < 0):
+                return JSONResponse(_error_body(400, "offset and limit must be >= 0"), status_code=400)
+            with mock.state.lock:
+                items = list(mock.state.webhook_outbox)
+            page = items[offset:] if limit is None else items[offset:offset + limit]
+            return JSONResponse(page)
 
         @app.post("/_mock/faults")
         async def faults(request: Request) -> JSONResponse:
-            body = await request.json()
-            mock.faults.set(body.get("rates"), body.get("forced"), set(body["only_ops"]) if body.get("only_ops") else None)
+            try:
+                body = json.loads(await request.body() or b"{}")
+            except (UnicodeDecodeError, ValueError):
+                return JSONResponse(_error_body(400, "body must be valid JSON"), status_code=400)
+            if not isinstance(body, dict):
+                return JSONResponse(_error_body(400, "body must be a JSON object"), status_code=400)
+            rates = body.get("rates")
+            forced = body.get("forced")
+            only_ops_raw = body.get("only_ops")
+            if rates is not None and not isinstance(rates, dict):
+                return JSONResponse(_error_body(400, "rates must be an object"), status_code=400)
+            if forced is not None and not isinstance(forced, list):
+                return JSONResponse(_error_body(400, "forced must be an array"), status_code=400)
+            only_ops: set[str] | None = None
+            if only_ops_raw is not None:
+                if not isinstance(only_ops_raw, list) or not all(isinstance(x, str) for x in only_ops_raw):
+                    return JSONResponse(_error_body(400, "only_ops must be an array of strings"), status_code=400)
+                only_ops = set(only_ops_raw)
+            try:
+                mock.faults.set(rates, forced, only_ops)
+            except ValueError as exc:
+                return JSONResponse(_error_body(400, str(exc)), status_code=400)
             return JSONResponse({"ok": True})
 
         return app
@@ -1336,6 +1570,16 @@ class _FaultLayer:
     def __init__(self, app, mock: CarbonMock):
         self.app = app
         self.mock = mock
+
+    @staticmethod
+    async def _drain_body(receive) -> None:
+        while True:
+            msg = await receive()
+            mtype = msg.get("type")
+            if mtype == "http.disconnect":
+                return
+            if mtype == "http.request" and not msg.get("more_body", False):
+                return
 
     @staticmethod
     async def _text(send, status: int, text: str, headers: dict[str, str] | None = None) -> None:
@@ -1359,38 +1603,111 @@ class _FaultLayer:
                     "headers": [(b"content-type", b"application/json"), (b"content-length", b"4096")]})
         await send({"type": "http.response.body", "body": b'{"trunc', "more_body": True})
 
+    @staticmethod
+    def _parse_headers(raw_headers) -> tuple[dict[str, str] | None, str | None]:
+        parsed: dict[str, str] = {}
+        seen_auth: dict[str, int] = {}
+        for k_b, v_b in raw_headers:
+            try:
+                k = k_b.decode("utf-8").lower()
+                v = v_b.decode("utf-8")
+            except UnicodeDecodeError:
+                return None, "Malformed request header encoding"
+            if k in ("authorization", "carbon-key"):
+                seen_auth[k] = seen_auth.get(k, 0) + 1
+                if seen_auth[k] > 1:
+                    return None, f"Duplicate {k} header"
+            parsed[k] = v
+        return parsed, None
+
+    @staticmethod
+    def _is_loopback_client(scope: dict) -> bool:
+        client = scope.get("client")
+        if not client:
+            return False
+        host = str(client[0]).strip("[]").lower()
+        return host in _LOOPBACK_HOSTS
+
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["method"] != "POST" or not scope["path"].startswith("/api/v1/"):
+        if scope["type"] != "http":
             return await self.app(scope, receive, send)
         mock = self.mock
-        mock.requests += 1
-        headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
+        path = scope["path"]
+        method = scope.get("method", "")
+
+        if path.startswith("/_mock"):
+            headers, hdr_err = self._parse_headers(scope.get("headers", ()))
+            if hdr_err:
+                await self._drain_body(receive)
+                return await self._text(send, 401, hdr_err)
+            assert headers is not None
+            if not mock.cfg.debug_endpoints:
+                await self._drain_body(receive)
+                return await self._text(send, 404, "Mock debug endpoints disabled")
+            if not self._is_loopback_client(scope):
+                await self._drain_body(receive)
+                return await self._text(send, 403, "Mock debug endpoints require loopback client")
+            if mock.cfg.mock_token is not None:
+                tok = headers.get("x-mock-token") or ""
+                if not tok and headers.get("authorization", "").lower().startswith("bearer "):
+                    tok = headers["authorization"][7:].strip()
+                if not hmac.compare_digest(tok, mock.cfg.mock_token):
+                    await self._drain_body(receive)
+                    return await self._text(send, 401, "Invalid mock control token")
+            return await self.app(scope, receive, send)
+
+        if not path.startswith("/api/v1/"):
+            return await self.app(scope, receive, send)
+        if method == "GET" and path == "/api/v1/openapi.json":
+            return await self.app(scope, receive, send)
+
+        with mock._req_lock:
+            mock.requests += 1
+        headers, hdr_err = self._parse_headers(scope.get("headers", ()))
+        if hdr_err:
+            await self._drain_body(receive)
+            return await self._text(send, 401, hdr_err)
+        assert headers is not None
         auth = headers.get("authorization", "")
         key = auth[7:].strip() if auth.lower().startswith("bearer ") else headers.get("carbon-key", "")
         company = mock.cfg.api_keys.get(key) if key.startswith("crbn_") else None
         if company is None:
+            await self._drain_body(receive)
             return await self._text(send, 401, "Invalid API key")
+        scope = {**scope, "carbon.company": company}
+        if method != "POST":
+            return await self.app(scope, receive, send)
+
         if mock.cfg.latency_s:
             await asyncio.sleep(mock.cfg.latency_s)
         retry, rl_headers = mock.limits.check(key, company)
         if retry is not None:
+            await self._drain_body(receive)
             return await self._text(send, 429, "Rate limit exceeded", rl_headers)
-        scope = {**scope, "carbon.company": company}
-        op = scope["path"][len("/api/v1/"):]
-        fault = mock.faults.pick(op)
+
+        raw_op = path[len("/api/v1/"):]
+        op = raw_op.strip("/")
+        if raw_op != op and op in SPEC:
+            scope = {**scope, "path": f"/api/v1/{op}"}
+        fault = mock.faults.pick(op) if op in SPEC else None
         if fault is None:
             return await self.app(scope, receive, send)
         if fault == "429":
+            await self._drain_body(receive)
             return await self._text(send, 429, "Rate limit exceeded",
                                     {"Retry-After": mock.cfg.fault_retry_after, "X-RateLimit-Remaining": "0"})
         if fault == "500_before":
+            await self._drain_body(receive)
             return await self._json(send, 500, _error_body(500, "Injected failure"))
         if fault == "503_before":
+            await self._drain_body(receive)
             return await self._json(send, 503, _error_body(503, "Injected outage"))
         if fault == "timeout_before":
+            await self._drain_body(receive)
             await asyncio.sleep(mock.cfg.timeout_sleep_s)
             return await self._json(send, 503, _error_body(503, "Injected timeout"))
         if fault == "drop_before":
+            await self._drain_body(receive)
             return await self._drop(send)
         captured: list[dict] = []
 
@@ -1404,10 +1721,20 @@ class _FaultLayer:
             return await self._drop(send)
         if fault == "timeout_after":
             await asyncio.sleep(mock.cfg.timeout_sleep_s)
+            has_start = any(m.get("type") == "http.response.start" for m in captured)
+            last_body = [m for m in captured if m.get("type") == "http.response.body"]
+            complete = has_start and bool(last_body) and not last_body[-1].get("more_body", False)
+            if not complete:
+                msg = f"timeout_after captured incomplete response for {op}: {len(captured)} events"
+                mock.fault_errors.append(msg)
+                log.warning(msg)
+                raise RuntimeError(msg)
             try:
                 for m in captured:
                     await send(m)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - client typically already timed out and closed socket
+                msg = f"timeout_after replay error on {op}: {type(exc).__name__}: {exc}"
+                mock.fault_errors.append(msg)
+                log.warning(msg)
             return
         raise RuntimeError(f"unhandled fault {fault}")  # pragma: no cover

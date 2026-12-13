@@ -40,29 +40,63 @@ def build_step(name: str, out: Path) -> Path:
     return save(shape, name, out)
 
 
+def _unit_scale(val: float, unit: str) -> tuple[float, str]:
+    u = (unit or "mm").strip().lower()
+    if u == "in":
+        return float(val) * 25.4, "mm"
+    if u in ("rad", "radian", "radians"):
+        import math
+        return math.degrees(float(val)), "deg"
+    if u in ("deg", "degree", "degrees"):
+        return float(val), "deg"
+    return float(val), u
+
+
+def _requirement_carried(req, chars) -> bool:
+    r_plus, r_unit = _unit_scale(req.plus, getattr(req, "unit", "mm"))
+    r_minus, _ = _unit_scale(req.minus, getattr(req, "unit", "mm"))
+    tol = 1e-3 if r_unit == "deg" else 1e-6
+    for c in chars:
+        if getattr(c, "requirement", None) != req.feature:
+            continue
+        c_plus, c_unit = _unit_scale(c.plus, getattr(c, "unit", "mm"))
+        c_minus, _ = _unit_scale(c.minus, getattr(c, "unit", "mm"))
+        if c_unit == r_unit and abs(c_plus - r_plus) <= tol and abs(c_minus - r_minus) <= tol:
+            return True
+    return False
+
+
+def _validate_default_meta(meta: dict, shop) -> dict:
+    codes = {m.code for m in shop.materials}
+    if meta.get("material") not in codes:
+        raise ValueError(f"default demo meta material {meta.get('material')!r} not stocked in demo shop")
+    return meta
+
+
 def run_part(name: str, out: Path, features: bool = False, step_path: str | None = None) -> dict:
-    from mfgr.pipeline import PipelineError, load_shop, run
+    from mfgr.pipeline import PipelineError, Stages, load_shop, part_from_meta, run
 
     from testbench.e2e import _placeholder_drawing
     from testbench.metrics import routing_rows
     from testbench.stages import NOT_MERGED, probe
 
-    if step_path:  # any STEP: demo-shop defaults
-        meta = {"part_number": name.upper(), "material": "AL6061-T6", "quantity": 20, "finish": "none"}
+    shop = load_shop()
+    if step_path:  # any STEP: demo-shop defaults aligned with meta schema
+        meta = _validate_default_meta(
+            {"part_number": name.upper(), "revision": "A", "description": name, "material": "AL6061-T6",
+             "quantity": 20, "finish": "none"},
+            shop,
+        )
     else:
         meta = json.loads((HERO / f"{name}.meta.json").read_text(encoding="utf-8"))
     d = out / name
     d.mkdir(parents=True, exist_ok=True)
     step = Path(step_path) if step_path else build_step(name, d)
-    from mfgr.pipeline import part_from_meta
-
     part = part_from_meta(meta, str(step))
-    from mfgr.pipeline import Stages
 
     st = Stages()
     if probe("drawing")[1]:
         st = st.with_(draft_drawing=lambda p, *_a: _placeholder_drawing(p, f"drawing {NOT_MERGED}"))
-    shop = load_shop()
     t0 = time.time()
     try:
         dr = run(part, str(d / "draft"), stages=st, draft_id=f"hero-{name}", shop=shop)
@@ -89,9 +123,7 @@ def run_part(name: str, out: Path, features: bool = False, step_path: str | None
         "ready_ops": sum(1 for r in rows if r["ready"]),
         "critical_characteristics": sum(c.critical for c in chars),
         "requirements": len(part.requirements),
-        "requirements_carried": sum(1 for r in part.requirements
-                                    if any(c.requirement == r.feature and abs(c.plus - r.plus) < 1e-9
-                                           and abs(c.minus - r.minus) < 1e-9 for c in chars)),
+        "requirements_carried": sum(1 for r in part.requirements if _requirement_carried(r, chars)),
         "requirements_unlocated": [c.requirement for c in chars
                                    if c.requirement and c.feature_id is None and not c.feature_ids],
         "datums": [f"{d.letter} {d.kind} {d.feature_id or '-'} ({d.note})" for d in dr.inspection.datums],
@@ -120,7 +152,15 @@ def main(argv=None) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     names = [n for n in a.only.split(",") if n] or ([] if a.no_hero else hero_names())
-    jobs = [(n, None) for n in names] + [tuple(x.split("=", 1)) for x in a.step]
+    step_jobs: list[tuple[str, str]] = []
+    for x in a.step:
+        if "=" not in x:
+            ap.error(f"invalid --step entry {x!r}: expected name=path")
+        name_part, path_part = x.split("=", 1)
+        if not name_part.strip() or not path_part.strip():
+            ap.error(f"invalid --step entry {x!r}: expected non-empty name=path")
+        step_jobs.append((name_part.strip(), path_part.strip()))
+    jobs = [(n, None) for n in names] + step_jobs
     results = []
     for n, path in jobs:
         try:
