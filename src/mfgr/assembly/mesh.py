@@ -94,25 +94,52 @@ def orient_outward(mesh: Mesh) -> Mesh:
     if nf == 0:
         return Mesh(v, f)
 
-    # Fast check: if all undirected edges have multiplicity 2 AND opposite directed half-edges
-    # AND every component has positive signed volume, return early with minimal work.
-    edge_map: dict[tuple[int, int], list[tuple[int, int]]] = {}
-    for fi in range(nf):
-        a, b, c = int(f[fi, 0]), int(f[fi, 1]), int(f[fi, 2])
-        for u, w in ((a, b), (b, c), (c, a)):
-            if u < w:
-                edge_map.setdefault((u, w), []).append((fi, 1))
-            else:
-                edge_map.setdefault((w, u), []).append((fi, -1))
-
-    # Build manifold adjacency: (neighbor_face, needs_flip_if_same_dir)
-    adj: list[list[tuple[int, bool]]] = [[] for _ in range(nf)]
-    for inc in edge_map.values():
-        if len(inc) == 2:
-            (f1, d1), (f2, d2) = inc
-            same_dir = d1 == d2  # consistent winding requires opposite half-edge directions
-            adj[f1].append((f2, same_dir))
-            adj[f2].append((f1, same_dir))
+    # Vectorized edge extraction: build all directed half-edges, normalize to (min, max)
+    e01 = f[:, [0, 1]]  # (nf, 2)
+    e12 = f[:, [1, 2]]
+    e20 = f[:, [2, 0]]
+    all_edges = np.concatenate([e01, e12, e20], axis=0)  # (3*nf, 2)
+    all_face_idx = np.tile(np.arange(nf, dtype=np.int64), 3)  # (3*nf,)
+    # Direction: +1 if u < w (first col < second col), -1 otherwise
+    u_col = all_edges[:, 0]
+    w_col = all_edges[:, 1]
+    dirs = np.where(u_col < w_col, 1, -1).astype(np.int64)
+    # Normalize to (min, max)
+    edge_min = np.minimum(u_col, w_col)
+    edge_max = np.maximum(u_col, w_col)
+    # Unique undirected edges
+    edge_keys = edge_min.astype(np.int64) * (int(v.shape[0]) + 1) + edge_max.astype(np.int64)
+    uniq_keys, inverse, counts = np.unique(edge_keys, return_inverse=True, return_counts=True)
+    # For manifold edges (count == 2), build adjacency
+    manifold_mask = counts == 2
+    manifold_uniq = uniq_keys[manifold_mask]
+    # Find which half-edges belong to manifold edges
+    is_manifold = manifold_mask[inverse]
+    mf_edge_ids = inverse[is_manifold]  # index into manifold_uniq
+    mf_face_idx = all_face_idx[is_manifold]
+    mf_dirs = dirs[is_manifold]
+    # Sort by edge_id so pairs are adjacent
+    sort_order = np.argsort(mf_edge_ids, kind="stable")
+    mf_edge_ids = mf_edge_ids[sort_order]
+    mf_face_idx = mf_face_idx[sort_order]
+    mf_dirs = mf_dirs[sort_order]
+    # Pairs: consecutive entries with same edge_id
+    pair_mask = np.zeros(len(mf_edge_ids), dtype=bool)
+    pair_mask[:-1] = mf_edge_ids[:-1] == mf_edge_ids[1:]
+    pair_starts = np.where(pair_mask)[0]
+    if len(pair_starts) > 0:
+        f1_arr = mf_face_idx[pair_starts]
+        f2_arr = mf_face_idx[pair_starts + 1]
+        d1_arr = mf_dirs[pair_starts]
+        d2_arr = mf_dirs[pair_starts + 1]
+        same_dir = d1_arr == d2_arr
+        # Build adjacency lists
+        adj: list[list[tuple[int, bool]]] = [[] for _ in range(nf)]
+        for i in range(len(f1_arr)):
+            adj[int(f1_arr[i])].append((int(f2_arr[i]), bool(same_dir[i])))
+            adj[int(f2_arr[i])].append((int(f1_arr[i]), bool(same_dir[i])))
+    else:
+        adj = [[] for _ in range(nf)]
 
     visited = np.zeros(nf, dtype=bool)
     flip = np.zeros(nf, dtype=bool)
@@ -207,7 +234,11 @@ def tube(r_out: float, r_in: float, h: float, axis: str = "z", center: tuple[flo
 # ---------------------------------------------------------------- STL
 
 def read_stl(path: str | Path) -> Mesh:
-    data = Path(path).read_bytes()
+    p = Path(path)
+    _MAX_STL_BYTES = 500 * 1024 * 1024  # 500 MB
+    if p.stat().st_size > _MAX_STL_BYTES:
+        raise ValueError(f"{path}: file exceeds maximum allowed size of {_MAX_STL_BYTES} bytes")
+    data = p.read_bytes()
     if len(data) >= 84:
         n = struct.unpack("<I", data[80:84])[0]
         if 84 + 50 * n == len(data):
@@ -220,6 +251,8 @@ def read_stl(path: str | Path) -> Mesh:
         s = line.strip().split()
         if s[:1] == ["vertex"] and len(s) >= 4:
             pts.append([float(s[1]), float(s[2]), float(s[3])])
+    if not pts:
+        raise ValueError(f"{path}: no vertex lines found in ASCII STL")
     return _weld(np.asarray(pts, dtype=float).reshape(-1, 3))
 
 
@@ -282,7 +315,11 @@ _NC = {"SCALAR": 1, "VEC3": 3, "VEC4": 4, "VEC2": 2, "MAT4": 16}
 
 def read_glb(path: str | Path) -> Mesh:
     """Every triangle primitive of every node, with the node transforms applied."""
-    data = Path(path).read_bytes()
+    p = Path(path)
+    _MAX_GLB_BYTES = 500 * 1024 * 1024  # 500 MB
+    if p.stat().st_size > _MAX_GLB_BYTES:
+        raise ValueError(f"{path}: file exceeds maximum allowed size of {_MAX_GLB_BYTES} bytes")
+    data = p.read_bytes()
     magic, _ver, _len = struct.unpack("<III", data[:12])
     if magic != 0x46546C67:
         raise ValueError(f"{path}: not a GLB file")
@@ -299,8 +336,20 @@ def read_glb(path: str | Path) -> Mesh:
         raise ValueError(f"{path}: GLB has no JSON chunk")
 
     def acc(i: int) -> np.ndarray:
+        if i < 0 or i >= len(gltf["accessors"]):
+            raise ValueError(f"GLB accessor index {i} out of range (have {len(gltf['accessors'])})")
         a = gltf["accessors"][i]
-        bv = gltf["bufferViews"][a["bufferView"]]
+        for key in ("bufferView", "componentType", "count", "type"):
+            if key not in a:
+                raise ValueError(f"GLB accessor {i} missing required key '{key}'")
+        if a["componentType"] not in _CT:
+            raise ValueError(f"GLB accessor {i} has unknown componentType {a['componentType']}")
+        if a["type"] not in _NC:
+            raise ValueError(f"GLB accessor {i} has unknown type '{a['type']}'")
+        bv_idx = a["bufferView"]
+        if bv_idx < 0 or bv_idx >= len(gltf["bufferViews"]):
+            raise ValueError(f"GLB accessor {i} references bufferView {bv_idx} out of range")
+        bv = gltf["bufferViews"][bv_idx]
         dt = np.dtype(_CT[a["componentType"]])
         nc = _NC[a["type"]]
         start = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
@@ -319,6 +368,10 @@ def read_glb(path: str | Path) -> Mesh:
             M = np.diag([*nd["scale"], 1.0]) @ M
         if "rotation" in nd:
             x, y, z, w = nd["rotation"]
+            n = math.sqrt(x * x + y * y + z * z + w * w)
+            if n < 1e-12:
+                raise ValueError("GLB node has zero-magnitude quaternion rotation")
+            x, y, z, w = x / n, y / n, z / n, w / n
             R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
                           [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                           [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
@@ -406,6 +459,8 @@ def read_step_solids(path: str | Path, deflection: float = 0.5) -> list[Mesh]:
         if tris:
             solids.append(_weld(np.asarray(tris, dtype=float)))
         ex_s.Next()
+    if not solids:
+        raise ValueError(f"{path}: STEP file contains no solid bodies (or no tessellatable faces)")
     return solids
 
 
