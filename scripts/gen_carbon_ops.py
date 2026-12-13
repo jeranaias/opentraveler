@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import keyword
 import os
@@ -29,6 +30,7 @@ import sys
 import typing
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
@@ -37,42 +39,88 @@ if str(ROOT / "src") not in sys.path:
 
 # ---------------------------------------------------------------- spec loading
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
 
 def load_spec(src: str, api_key: str | None = None) -> dict:
-    if re.match(r"^https?://", src):
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", src):
         import httpx
+
+        parsed = urlsplit(src)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in ("https", "http"):
+            raise ValueError(f"unsupported spec URL scheme {parsed.scheme!r}")
+        if parsed.scheme != "https" and host not in _LOOPBACK_HOSTS:
+            raise ValueError(f"refusing non-HTTPS remote spec URL: {src!r}")
         headers = {"Accept": "application/json"}
         if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+            allowed_base = (os.environ.get("CARBON_API_URL") or "").strip()
+            if allowed_base:
+                allowed = urlsplit(allowed_base)
+                if (
+                    parsed.scheme == allowed.scheme
+                    and parsed.netloc.lower() == allowed.netloc.lower()
+                    and (parsed.scheme == "https" or host in _LOOPBACK_HOSTS)
+                ):
+                    headers["Authorization"] = f"Bearer {api_key}"
+                else:
+                    print("warning: omitting Carbon bearer token for non-matching --spec origin", file=sys.stderr)
+            else:
+                print("warning: CARBON_API_URL not set; omitting Carbon bearer token for --spec URL", file=sys.stderr)
         r = httpx.get(src, headers=headers, timeout=30)
         r.raise_for_status()
-        return r.json()
+        data = r.json()
+        if not isinstance(data, dict):
+            raise ValueError("spec URL must return a JSON object")
+        return data
     return json.loads(Path(src).read_text(encoding="utf-8"))
 
 
-def _resolve(spec: dict, node: Any, depth: int = 0) -> Any:
+def _resolve(spec: dict, node: Any, depth: int = 0, _seen_refs: frozenset[str] = frozenset()) -> Any:
     if depth > 50:
         raise ValueError("schema $ref nesting too deep")
     if isinstance(node, dict) and "$ref" in node:
         ref = node["$ref"]
-        if not ref.startswith("#/"):
+        if not isinstance(ref, str) or not ref.startswith("#/"):
             raise ValueError(f"external $ref not supported: {ref}")
+        if ref in _seen_refs:
+            raise ValueError(f"cyclic $ref detected: {ref}")
         target: Any = spec
         for part in ref[2:].split("/"):
             target = target[part.replace("~1", "/").replace("~0", "~")]
-        return _resolve(spec, target, depth + 1)
+        return _resolve(spec, target, depth + 1, _seen_refs | {ref})
     return node
 
 
-def _merge_all_of(spec: dict, schema: dict) -> dict:
+def _merge_all_of(spec: dict, schema: dict, _seen: frozenset[int] = frozenset()) -> dict:
     schema = _resolve(spec, schema)
-    if "allOf" not in schema:
+    if not isinstance(schema, dict) or "allOf" not in schema:
         return schema
-    out: dict[str, Any] = {"type": "object", "properties": {}, "required": []}
-    for part in schema["allOf"]:
-        p = _merge_all_of(spec, part)
-        out["properties"].update(p.get("properties", {}))
-        out["required"] += p.get("required", [])
+    parts = schema["allOf"]
+    if not isinstance(parts, list):
+        raise ValueError(f"allOf must be a list, got {type(parts).__name__}")
+    out: dict[str, Any] = {
+        k: copy.deepcopy(v) if isinstance(v, (dict, list)) else v
+        for k, v in schema.items()
+        if k != "allOf"
+    }
+    out.setdefault("type", "object")
+    props = dict(out.get("properties") or {})
+    req = list(out.get("required") or [])
+    for part in parts:
+        if not isinstance(part, dict):
+            raise ValueError(f"allOf entry must be a schema object, got {type(part).__name__}")
+        p = _merge_all_of(spec, part, _seen)
+        if not isinstance(p, dict):
+            raise ValueError(f"resolved allOf entry must be a schema object, got {type(p).__name__}")
+        props.update(p.get("properties", {}))
+        for r in p.get("required", []):
+            if r not in req:
+                req.append(r)
+        if "additionalProperties" in p and "additionalProperties" not in out:
+            out["additionalProperties"] = p["additionalProperties"]
+    out["properties"] = props
+    out["required"] = req
     return out
 
 
@@ -118,7 +166,16 @@ def _non_null(spec: dict, s: dict) -> tuple[list[dict], bool]:
 # ---------------------------------------------------------------- generation
 
 
-def _py_type(spec: dict, s: dict, name_hint: str, extra_models: list[str]) -> str:
+def _py_type(
+    spec: dict,
+    s: dict,
+    name_hint: str,
+    extra_models: list[str],
+    _seen: frozenset[int] = frozenset(),
+    _depth: int = 0,
+) -> str:
+    if _depth > 20:
+        return "dict[str, Any]"
     vs, nullable = _non_null(spec, s)
     parts = []
     for v in vs:
@@ -136,10 +193,20 @@ def _py_type(spec: dict, s: dict, name_hint: str, extra_models: list[str]) -> st
         elif t == "boolean":
             parts.append("bool")
         elif t == "array":
-            parts.append(f"list[{_py_type(spec, v.get('items', {}), name_hint + 'Item', extra_models)}]")
+            item_schema = _resolve(spec, v.get("items", {}))
+            if isinstance(item_schema, dict) and id(item_schema) in _seen:
+                parts.append("list[dict[str, Any]]")
+            else:
+                parts.append(
+                    f"list[{_py_type(spec, item_schema, name_hint + 'Item', extra_models, _seen, _depth + 1)}]"
+                )
         elif t == "object" and v.get("properties"):
-            extra_models.append(_model(spec, name_hint, v, extra_models))
-            parts.append(name_hint)
+            vid = id(v)
+            if vid in _seen:
+                parts.append("dict[str, Any]")
+            else:
+                extra_models.append(_model(spec, name_hint, v, extra_models, _seen | {vid}, _depth + 1))
+                parts.append(name_hint)
         elif t == "object":
             parts.append("dict[str, Any]")
         else:
@@ -160,22 +227,49 @@ def _field_args(s: dict) -> list[str]:
     return out
 
 
-def _model(spec: dict, name: str, schema: dict, extra_models: list[str]) -> str:
+def _safe_field_name(prop: str, used: set[str]) -> tuple[str, bool]:
+    """Return a valid Python identifier for `prop` and whether an alias is needed."""
+    if prop.isidentifier() and not keyword.iskeyword(prop) and prop not in used:
+        used.add(prop)
+        return prop, False
+    cand = re.sub(r"\W+", "_", prop).strip("_") or "field"
+    if cand[0].isdigit() or keyword.iskeyword(cand):
+        cand = f"f_{cand}"
+    base = cand
+    idx = 2
+    while cand in used or keyword.iskeyword(cand):
+        cand = f"{base}_{idx}"
+        idx += 1
+    used.add(cand)
+    return cand, True
+
+
+def _model(
+    spec: dict,
+    name: str,
+    schema: dict,
+    extra_models: list[str],
+    _seen: frozenset[int] = frozenset(),
+    _depth: int = 0,
+) -> str:
     schema = _merge_all_of(spec, schema)
+    sid = id(schema)
+    next_seen = _seen | {sid}
     req = set(schema.get("required", []))
     lines = [f"class {name}(_Args):"]
     props = schema.get("properties", {})
     if not props:
         lines.append("    pass")
+    used_names: set[str] = set()
     for prop, ps in props.items():
-        py_name = prop if prop.isidentifier() and not keyword.iskeyword(prop) else None
-        if py_name is None:
-            lines.append(f"    # skipped {prop!r}: not a Python identifier")
-            continue
+        py_name, needs_alias = _safe_field_name(prop, used_names)
         sub = name + prop[:1].upper() + prop[1:]
-        t = _py_type(spec, ps, sub, extra_models)
+        sub = re.sub(r"\W+", "_", sub)
+        t = _py_type(spec, ps, sub, extra_models, next_seen, _depth + 1)
         vs, _ = _non_null(spec, ps)
         fargs = _field_args(vs[0]) if len(vs) == 1 else []
+        if needs_alias:
+            fargs.append(f"alias={prop!r}")
         if prop in req:
             lines.append(f"    {py_name}: {t}" + (f" = Field({', '.join(fargs)})" if fargs else ""))
         else:
@@ -186,31 +280,45 @@ def _model(spec: dict, name: str, schema: dict, extra_models: list[str]) -> str:
 
 
 def class_name(op: str) -> str:
-    _, name = op.split("/")
-    return name[:1].upper() + name[1:] + "Args"
+    if "/" not in op:
+        raise ValueError(f"operation must have 'module/name' form, got {op!r}")
+    module, name = op.split("/", 1)
+    return module[:1].upper() + module[1:] + name[:1].upper() + name[1:] + "Args"
 
 
-def generate(spec: dict, ops: list[str]) -> str:
+def generate_with_missing(spec: dict, ops: list[str]) -> tuple[str, list[str]]:
     header = [
         '"""Request models generated by scripts/gen_carbon_ops.py from Carbon\'s OpenAPI spec. Do not edit."""',
         "", "from typing import Any, Literal", "",
         "from pydantic import BaseModel, ConfigDict, Field", "", "",
-        "class _Args(BaseModel):", '    model_config = ConfigDict(extra="forbid")', "", "",
+        "class _Args(BaseModel):", '    model_config = ConfigDict(extra="forbid", populate_by_name=True)', "", "",
     ]
+    cls_names: dict[str, str] = {}
+    for op in ops:
+        cname = class_name(op)
+        if cname in cls_names:
+            raise ValueError(f"class name collision {cname!r} between {cls_names[cname]!r} and {op!r}")
+        cls_names[cname] = op
+
     body: list[str] = []
-    missing = []
+    missing: list[str] = []
     for op in ops:
         schema = args_schema(spec, op)
         if schema is None:
             missing.append(op)
             continue
         extra: list[str] = []
-        main = _model(spec, class_name(op), schema, extra)
-        body += extra + [main]
+        main_cls = _model(spec, class_name(op), schema, extra)
+        body += extra + [main_cls]
     table = ["REQUEST_MODELS = {"] + [f"    {op!r}: {class_name(op)}," for op in ops if op not in missing] + ["}"]
     text = "\n".join(header) + "\n\n\n".join(body) + "\n\n\n" + "\n".join(table) + "\n"
     if missing:
         text += "\n# operations not in the spec: " + ", ".join(missing) + "\n"
+    return text, missing
+
+
+def generate(spec: dict, ops: list[str]) -> str:
+    text, _ = generate_with_missing(spec, ops)
     return text
 
 
@@ -252,6 +360,11 @@ def check_model(spec: dict, model, schema: dict, where: str) -> list[str]:
             key = f.alias or name
             if key not in props:
                 problems.append(f"{where}: we send {key!r}, the spec has no such field")
+    elif fields:
+        print(
+            f"warning: {where}: unverifiable extra-field check (spec schema has no properties and allows additionalProperties)",
+            file=sys.stderr,
+        )
     for r in sorted(required - {f.alias or n for n, f in fields.items()}):
         problems.append(f"{where}: the spec requires {r!r}, our model cannot send it")
     for name, f in fields.items():
@@ -263,8 +376,10 @@ def check_model(spec: dict, model, schema: dict, where: str) -> list[str]:
         for v in vs:
             if "enum" in v:
                 allowed = (allowed or set()) | {x for x in v["enum"] if x is not None}
-            elif v.get("type") == "array" and "enum" in _resolve(spec, v.get("items", {})):
-                pass
+            elif v.get("type") == "array":
+                items = _resolve(spec, v.get("items", {}))
+                if isinstance(items, dict) and "enum" in items:
+                    allowed = (allowed or set()) | {x for x in items["enum"] if x is not None}
         ours = _literal_values(f.annotation)
         if allowed is not None and ours is not None and not ours <= allowed:
             problems.append(f"{where}.{key}: we may send {sorted(ours - allowed)}, the spec allows {sorted(allowed)}")
@@ -314,8 +429,12 @@ def main(argv: list[str] | None = None) -> int:
     from mfgr.carbon.http_backend import REQUEST_MODELS
     rc = 0
     if a.out:
-        Path(a.out).write_text(generate(spec, list(REQUEST_MODELS)), encoding="utf-8")
+        text, missing = generate_with_missing(spec, list(REQUEST_MODELS))
+        Path(a.out).write_text(text, encoding="utf-8")
         print(f"wrote {a.out} ({len(REQUEST_MODELS)} operations)")
+        if missing:
+            print(f"error: {len(missing)} operation(s) missing from spec: {', '.join(missing)}", file=sys.stderr)
+            rc = 1
     problems: list[str] = []
     if a.check:
         problems += check(spec)
@@ -325,7 +444,8 @@ def main(argv: list[str] | None = None) -> int:
         print("DRIFT", p)
     if a.check or a.manifest:
         print(f"{len(problems)} problems in {len(REQUEST_MODELS)} operations")
-        rc = 1 if problems else 0
+        if problems:
+            rc = 1
     return rc
 
 
