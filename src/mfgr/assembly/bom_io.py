@@ -27,6 +27,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -100,9 +101,12 @@ def _num(v: Any, what: str, row: int) -> float | None:
     if v is None or v == "":
         return None
     try:
-        return float(v)
+        result = float(v)
     except (TypeError, ValueError):
         raise BomError(f"row {row}: {what} {v!r} is not a number") from None
+    if not math.isfinite(result):
+        raise BomError(f"row {row}: {what} {v!r} is not a finite number")
+    return result
 
 
 def _level(v: Any, pn_cell: str, row: int) -> int:
@@ -273,7 +277,7 @@ def from_rows(rows: list[dict[str, Any]]) -> Bom:
         find = _num(r.get("find"), "find number", i)
         finds[parent] = int(find) if find is not None else finds.get(parent, 0) + 1
         n += 1
-        unit = str(r.get("unit", "")).strip() or (it.unit if it.kind == "consumable" else "ea")
+        unit = str(r.get("unit", "")).strip().lower() or (it.unit if it.kind == "consumable" else "ea")
         lines.append(BomLine(id=f"L{n:03d}", parent=parent, child=it.part_number, find=finds[parent],
                              qty=1.0 if qty is None else qty, unit=unit, placement=_placement(r, i),
                              ref_des=r.get("ref_des"), notes=r.get("notes")))
@@ -300,14 +304,31 @@ def finish(bom: Bom) -> Bom:
     missing = {ln.child for ln in bom.lines} - set(bom.items)
     for pn in missing:
         bom.items[pn] = AsmItem(part_number=pn)
-    # loops
-    def walk(pn: str, path: tuple[str, ...]) -> None:
-        if pn in path:
-            raise BomError(f"the BOM loops: {' > '.join(path + (pn,))}")
-        for ln in bom.children(pn):
-            walk(ln.child, path + (pn,))
-    walk(bom.root, ())
+    # loops — iterative DFS with memoization to avoid exponential blowup on diamond BOMs
+    _UNVISITED, _IN_PROGRESS, _DONE = 0, 1, 2
+    state: dict[str, int] = {}
+    stack: list[tuple[str, list, int]] = [(bom.root, [], 0)]
+    while stack:
+        pn, path, ci = stack[-1]
+        if ci == 0:
+            if state.get(pn) == _IN_PROGRESS:
+                raise BomError(f"the BOM loops: {' > '.join(path + [pn])}")
+            if state.get(pn) == _DONE:
+                stack.pop()
+                continue
+            state[pn] = _IN_PROGRESS
+        children = bom.children(pn)
+        if ci < len(children):
+            stack[-1] = (pn, path, ci + 1)
+            child = children[ci].child
+            if state.get(child) != _DONE:
+                stack.append((child, path + [pn], 0))
+        else:
+            state[pn] = _DONE
+            stack.pop()
     for ln in bom.lines:
+        if not math.isfinite(ln.qty):
+            raise BomError(f"line {ln.id} ({ln.parent} > {ln.child}): quantity must be a finite number")
         if ln.qty <= 0:
             raise BomError(f"line {ln.id} ({ln.parent} > {ln.child}): quantity must be above zero")
         it = bom.items[ln.child]
@@ -340,9 +361,12 @@ def from_json(data: Any) -> Bom:
             parent, child = r.get("parent"), r.get("child") or nr.get("part_number")
             if not parent or not child:
                 raise BomError(f"line {i}: needs parent and child")
+            _qty = float(nr.get("qty", 1))
+            if not math.isfinite(_qty):
+                raise BomError(f"line {i}: qty must be a finite number")
             lines.append(BomLine(id=r.get("id") or f"L{i:03d}", parent=str(parent), child=str(child),
-                                 find=int(nr.get("find") or i), qty=float(nr.get("qty", 1)),
-                                 unit=str(nr.get("unit", "ea")), placement=_placement(nr, i),
+                                 find=int(nr.get("find") or i), qty=_qty,
+                                 unit=str(nr.get("unit", "ea")).strip().lower(), placement=_placement(nr, i),
                                  ref_des=nr.get("ref_des"), notes=nr.get("notes")))
         root = data.get("root")
         if not root:
@@ -382,11 +406,19 @@ def from_xlsx(data: bytes) -> Bom:
     from openpyxl import load_workbook
 
     wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    ws = wb.worksheets[0]
-    it = ws.iter_rows(values_only=True)
-    header = [str(h or "") for h in next(it)]
-    rows = [dict(zip(header, r)) for r in it if any(c not in (None, "") for c in r)]
-    return from_rows(rows)
+    try:
+        if not wb.worksheets:
+            raise BomError("empty workbook: no worksheets")
+        ws = wb.worksheets[0]
+        it = ws.iter_rows(values_only=True)
+        first = next(it, None)
+        if first is None:
+            raise BomError("empty workbook: no rows")
+        header = [str(h or "") for h in first]
+        rows = [dict(zip(header, r)) for r in it if any(c not in (None, "") for c in r)]
+        return from_rows(rows)
+    finally:
+        wb.close()
 
 
 def load_bom(data: bytes, filename: str) -> Bom:
