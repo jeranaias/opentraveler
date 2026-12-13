@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
+import logging
 import sqlite3
 import threading
 import uuid
@@ -23,6 +24,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from mfgr.model import Draft, DraftStatus, approval_hash
+
+log = logging.getLogger(__name__)
 
 #: how the current actor was identified; Service sets it around each state change
 ACTING_AUTH: contextvars.ContextVar[dict | None] = contextvars.ContextVar("acting_auth", default=None)
@@ -101,6 +104,10 @@ class FrozenDraft(RuntimeError):
     pass
 
 
+class RevisionConflict(RuntimeError):
+    pass
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
@@ -120,6 +127,7 @@ class Store:
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._tx_depth = 0
         #: called with each draft after it is inserted or saved (the service's index refresh)
         self.listeners: list[Callable[[Draft], None]] = []
         # reads outside a transaction go through a per-thread connection (WAL: readers never wait
@@ -160,14 +168,52 @@ class Store:
         store = self
 
         class _Tx:
+            def __init__(self_inner):
+                self_inner._entered = False
+                self_inner._sp_name: str | None = None
+
             def __enter__(self_inner):
                 store._lock.acquire()
-                store._db.execute("BEGIN IMMEDIATE")
-                return store
+                try:
+                    if store._tx_depth == 0:
+                        store._db.execute("BEGIN IMMEDIATE")
+                    else:
+                        sp = f"ot_tx_{store._tx_depth}"
+                        store._db.execute(f"SAVEPOINT {sp}")
+                        self_inner._sp_name = sp
+                    store._tx_depth += 1
+                    self_inner._entered = True
+                    return store
+                except BaseException:
+                    store._lock.release()
+                    raise
 
             def __exit__(self_inner, et, ev, tb):
+                if not self_inner._entered:
+                    return False
                 try:
-                    store._db.execute("ROLLBACK" if et else "COMMIT")
+                    store._tx_depth -= 1
+                    if self_inner._sp_name is not None:
+                        sp = self_inner._sp_name
+                        if et:
+                            store._db.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                        store._db.execute(f"RELEASE SAVEPOINT {sp}")
+                    else:
+                        if et:
+                            try:
+                                store._db.execute("ROLLBACK")
+                            except sqlite3.Error as exc:
+                                log.debug("ROLLBACK skipped/failed: %s", exc)
+                        else:
+                            try:
+                                store._db.execute("COMMIT")
+                            except BaseException:
+                                if store._db.in_transaction:
+                                    try:
+                                        store._db.execute("ROLLBACK")
+                                    except sqlite3.Error as exc:
+                                        log.debug("ROLLBACK after COMMIT error failed: %s", exc)
+                                raise
                 finally:
                     store._lock.release()
                 return False
@@ -264,20 +310,41 @@ class Store:
         return out
 
     def new_revision(self, draft: Draft, actor: str) -> Draft:
-        """Copy a frozen draft into a new, editable revision."""
-        meta = self.draft_meta(draft.id)
-        with self._lock:
-            top = self._db.execute("SELECT MAX(revision) AS r FROM drafts WHERE root_id=?",
-                                   (meta["root_id"],)).fetchone()["r"]
-        rev = int(top) + 1
-        new_id = f"{meta['root_id']}-r{rev}"
-        new = draft.model_copy(update={"id": new_id, "status": DraftStatus.in_review,
-                                       "approved_by": None, "approved_at": None, "approval_sha256": None,
-                                       "edits": list(draft.edits)}, deep=True)
-        self.insert_draft(new, root_id=meta["root_id"], revision=rev, parent_id=draft.id)
-        self.audit(new_id, actor, "new_revision", None, draft.id, new_id)
-        self.audit(draft.id, actor, "superseded", None, None, new_id)
-        return new
+        """Copy a frozen draft into a new, editable revision atomically."""
+        last_err: sqlite3.IntegrityError | None = None
+        for _attempt in range(3):
+            try:
+                with self.tx():
+                    meta = self.draft_meta(draft.id)
+                    top = self._db.execute(
+                        "SELECT MAX(revision) AS r FROM drafts WHERE root_id=?",
+                        (meta["root_id"],),
+                    ).fetchone()["r"]
+                    rev = int(top or 0) + 1
+                    new_id = f"{meta['root_id']}-r{rev}"
+                    while self._db.execute("SELECT 1 FROM drafts WHERE id=?", (new_id,)).fetchone():
+                        rev += 1
+                        new_id = f"{meta['root_id']}-r{rev}"
+                    new = draft.model_copy(
+                        update={
+                            "id": new_id,
+                            "status": DraftStatus.in_review,
+                            "approved_by": None,
+                            "approved_at": None,
+                            "approval_sha256": None,
+                            "edits": list(draft.edits),
+                        },
+                        deep=True,
+                    )
+                    self.insert_draft(new, root_id=meta["root_id"], revision=rev, parent_id=draft.id)
+                    self.audit(new_id, actor, "new_revision", None, draft.id, new_id)
+                    self.audit(draft.id, actor, "superseded", None, None, new_id)
+                    return new
+            except sqlite3.IntegrityError as exc:
+                last_err = exc
+                if self._tx_depth > 0:
+                    raise RevisionConflict(f"revision conflict for {draft.id}: {exc}") from exc
+        raise RevisionConflict(f"revision conflict for {draft.id}: {last_err}") from last_err
 
     # ---------- audit ----------
 
@@ -309,22 +376,124 @@ class Store:
 
     # ---------- approvals ----------
 
-    def record_approval(self, draft_id: str, user: str, at: str, sha: str, accepted: list) -> None:
+    def record_approval(
+        self,
+        draft_id: str,
+        user: str,
+        at: str,
+        sha: str,
+        accepted: list,
+        *,
+        actor: str | None = None,
+        reason: str | None = None,
+    ) -> None:
         with self._lock:
+            prev = self._db.execute(
+                "SELECT approved_by, approved_at, content_sha256 FROM approvals WHERE draft_id=?",
+                (draft_id,),
+            ).fetchone()
+            old_val = (
+                {
+                    "approved_by": prev["approved_by"],
+                    "approved_at": prev["approved_at"],
+                    "content_sha256": prev["content_sha256"],
+                }
+                if prev is not None
+                else None
+            )
             self._db.execute(
                 "INSERT OR REPLACE INTO approvals (draft_id, approved_by, approved_at, content_sha256,"
-                " accepted) VALUES (?,?,?,?,?)", (draft_id, user, at, sha, json.dumps(accepted)))
+                " accepted) VALUES (?,?,?,?,?)",
+                (draft_id, user, at, sha, json.dumps(accepted)),
+            )
+            self.audit(
+                draft_id,
+                actor or user,
+                "approval_recorded",
+                "content_sha256",
+                old_val,
+                {"approved_by": user, "approved_at": at, "content_sha256": sha},
+                at=at,
+                reason=reason,
+            )
 
-    def clear_approval(self, draft_id: str) -> None:
+    def clear_approval(self, draft_id: str, *, actor: str = "system", reason: str | None = None) -> None:
         with self._lock:
+            prev_appr = self._db.execute(
+                "SELECT approved_by, approved_at, content_sha256 FROM approvals WHERE draft_id=?",
+                (draft_id,),
+            ).fetchone()
+            prev_terms = self._db.execute(
+                "SELECT files_sha256, without_drawing FROM approval_terms WHERE draft_id=?",
+                (draft_id,),
+            ).fetchone()
             self._db.execute("DELETE FROM approvals WHERE draft_id=?", (draft_id,))
             self._db.execute("DELETE FROM approval_terms WHERE draft_id=?", (draft_id,))
+            if prev_appr is not None or prev_terms is not None:
+                old_val = {
+                    **(
+                        {
+                            "approved_by": prev_appr["approved_by"],
+                            "approved_at": prev_appr["approved_at"],
+                            "content_sha256": prev_appr["content_sha256"],
+                        }
+                        if prev_appr is not None
+                        else {}
+                    ),
+                    **(
+                        {
+                            "files_sha256": prev_terms["files_sha256"],
+                            "without_drawing": bool(prev_terms["without_drawing"]),
+                        }
+                        if prev_terms is not None
+                        else {}
+                    ),
+                }
+                self.audit(
+                    draft_id,
+                    actor,
+                    "approval_cleared",
+                    "content_sha256",
+                    old_val,
+                    None,
+                    reason=reason,
+                )
 
-    def record_approval_terms(self, draft_id: str, files_sha256: str, without_drawing: bool) -> None:
+    def record_approval_terms(
+        self,
+        draft_id: str,
+        files_sha256: str,
+        without_drawing: bool,
+        *,
+        actor: str = "system",
+        reason: str | None = None,
+    ) -> None:
         with self._lock:
+            prev = self._db.execute(
+                "SELECT files_sha256, without_drawing FROM approval_terms WHERE draft_id=?",
+                (draft_id,),
+            ).fetchone()
+            old_val = (
+                {
+                    "files_sha256": prev["files_sha256"],
+                    "without_drawing": bool(prev["without_drawing"]),
+                }
+                if prev is not None
+                else None
+            )
             self._db.execute(
                 "INSERT OR REPLACE INTO approval_terms (draft_id, files_sha256, without_drawing) VALUES (?,?,?)",
-                (draft_id, files_sha256, int(bool(without_drawing))))
+                (draft_id, files_sha256, int(bool(without_drawing))),
+            )
+            self.audit(
+                draft_id,
+                actor,
+                "approval_terms_recorded",
+                "without_drawing",
+                old_val,
+                {"files_sha256": files_sha256, "without_drawing": bool(without_drawing)},
+                reason=reason,
+            )
 
     def get_approval_terms(self, draft_id: str) -> dict | None:
         rows = self._q("SELECT files_sha256, without_drawing FROM approval_terms WHERE draft_id=?", (draft_id,))
@@ -385,6 +554,20 @@ class Store:
         with self._lock:
             self._db.execute("UPDATE jobs SET state=?, result=?, error=?, updated_at=? WHERE id=?",
                              (state, _j(result), error, now(), job_id))
+
+    def claim_job(self, job_id: str) -> dict | None:
+        """Atomically claim a queued release job (queued -> running). Returns the job row or None."""
+        with self._lock:
+            cur = self._db.execute(
+                "UPDATE jobs SET state='running', updated_at=? WHERE id=? AND state='queued'",
+                (now(), job_id),
+            )
+            if cur.rowcount != 1:
+                row = self._db.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone()
+                if row is None:
+                    raise NotFound(job_id)
+                return None
+            return self._job_row(self._db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
 
     def get_job(self, job_id: str) -> dict:
         rows = self._q("SELECT * FROM jobs WHERE id=?", (job_id,))

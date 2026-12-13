@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import weakref
 from typing import Any
 
 from mfgr.api import ops
@@ -120,35 +121,70 @@ def _readiness_score(p: dict[str, Any]) -> float:
     return round(sum(scores) / len(scores), 1) if scores else 0.0
 
 
-def _cache_key(svc: Service) -> tuple[int, int, int, int, int]:
-    """Lightweight tuple that changes whenever drafts, assemblies, submissions, jobs, or audit change."""
+def _cache_key(svc: Service) -> tuple:
+    """Lightweight fingerprint that changes whenever drafts, assemblies, submissions, jobs, gate_cache, or audit change."""
     kv_rows = svc.store._q("SELECT value FROM kv WHERE key='version'")
     kv = int(kv_rows[0]["value"]) if kv_rows else 0
-    sub_n = int(svc.store._q("SELECT COUNT(*) AS n FROM submissions")[0]["n"])
-    job_n = int(svc.store._q("SELECT COUNT(*) AS n FROM jobs")[0]["n"])
-    aud_row = svc.store._q("SELECT COALESCE(MAX(seq), 0) AS m FROM audit")[0]
-    aud_max = int(aud_row["m"] or 0)
-    gc_n = int(svc.store._q("SELECT COUNT(*) AS n FROM gate_cache")[0]["n"])
-    return (kv, sub_n, job_n, aud_max, gc_n)
+    dr_row = svc.store._q("SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), '') AS m FROM drafts")[0]
+    di_row = svc.store._q("SELECT COUNT(*) AS n, COALESCE(MAX(indexed_at), '') AS m FROM draft_index")[0]
+    sub_row = svc.store._q(
+        "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), '') AS m,"
+        " COALESCE(SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END), 0) AS p,"
+        " COALESCE(SUM(CASE WHEN state='running' THEN 1 ELSE 0 END), 0) AS r,"
+        " COALESCE(SUM(CASE WHEN state='failed' THEN 1 ELSE 0 END), 0) AS f"
+        " FROM submissions"
+    )[0]
+    job_row = svc.store._q(
+        "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), '') AS m,"
+        " COALESCE(SUM(CASE WHEN state='done' THEN 1 ELSE 0 END), 0) AS d,"
+        " COALESCE(SUM(CASE WHEN state='failed' THEN 1 ELSE 0 END), 0) AS f,"
+        " COALESCE(SUM(CASE WHEN state IN ('queued','running') THEN 1 ELSE 0 END), 0) AS p"
+        " FROM jobs"
+    )[0]
+    aud_row = svc.store._q("SELECT COUNT(*) AS n, COALESCE(MAX(seq), 0) AS m FROM audit")[0]
+    gc_row = svc.store._q(
+        "SELECT COUNT(*) AS n, COALESCE(MAX(at), '') AS m, COALESCE(SUM(LENGTH(result)), 0) AS sz FROM gate_cache"
+    )[0]
+    has_asm = bool(svc.store._q("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assemblies'"))
+    if has_asm:
+        asm_row = svc.store._q(
+            "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), '') AS m, COALESCE(SUM(LENGTH(data)), 0) AS sz"
+            " FROM assemblies"
+        )[0]
+        asm_sig = (int(asm_row["n"]), str(asm_row["m"] or ""), int(asm_row["sz"] or 0))
+    else:
+        asm_sig = (0, "", 0)
+    return (
+        kv,
+        (int(dr_row["n"]), str(dr_row["m"] or "")),
+        (int(di_row["n"]), str(di_row["m"] or "")),
+        (int(sub_row["n"]), str(sub_row["m"] or ""), int(sub_row["p"]), int(sub_row["r"]), int(sub_row["f"])),
+        (int(job_row["n"]), str(job_row["m"] or ""), int(job_row["d"]), int(job_row["f"]), int(job_row["p"])),
+        (int(aud_row["n"]), int(aud_row["m"] or 0)),
+        (int(gc_row["n"]), str(gc_row["m"] or ""), int(gc_row["sz"] or 0)),
+        asm_sig,
+    )
 
 
 class _Cache:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._entries: dict[int, tuple[tuple[int, int, int, int, int], dict[str, Any]]] = {}
+        self._entries: dict[int, tuple[weakref.ref, tuple, dict[str, Any]]] = {}
 
-    def get(self, store_id: int, key: tuple[int, int, int, int, int]) -> dict[str, Any] | None:
+    def get(self, store: object, key: tuple) -> dict[str, Any] | None:
+        sid = id(store)
         with self._lock:
-            hit = self._entries.get(store_id)
-            if hit is not None and hit[0] == key:
-                return hit[1]
+            hit = self._entries.get(sid)
+            if hit is not None and hit[0]() is store and hit[1] == key:
+                return hit[2]
             return None
 
-    def put(self, store_id: int, key: tuple[int, int, int, int, int], val: dict[str, Any]) -> None:
+    def put(self, store: object, key: tuple, val: dict[str, Any]) -> None:
+        sid = id(store)
         with self._lock:
             if len(self._entries) > 16:
                 self._entries.clear()
-            self._entries[store_id] = (key, val)
+            self._entries[sid] = (weakref.ref(store), key, val)
 
 
 _SNAPSHOT_CACHE = _Cache()
@@ -419,12 +455,11 @@ def _build_snapshot(svc: Service, asm_svc) -> dict[str, Any]:
 
 def get_snapshot(svc: Service, asm_svc) -> dict[str, Any]:
     key = _cache_key(svc)
-    sid = id(svc.store)
-    hit = _SNAPSHOT_CACHE.get(sid, key)
+    hit = _SNAPSHOT_CACHE.get(svc.store, key)
     if hit is not None:
         return hit
     snap = _build_snapshot(svc, asm_svc)
-    _SNAPSHOT_CACHE.put(sid, key, snap)
+    _SNAPSHOT_CACHE.put(svc.store, key, snap)
     return snap
 
 

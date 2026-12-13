@@ -78,6 +78,43 @@ def redact_dsn(dsn: str | None) -> str | None:
     return f"postgresql://{kv['host']}{port}/{kv.get('dbname', '')}".rstrip("/")
 
 
+_URL_IN_TEXT_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s\"'<>]+)")
+_KV_SECRET_RE = re.compile(
+    r"(?i)\b(password|passwd|pwd|api[_-]?key|service[_-]?key|secret|token)\s*([:=])\s*('[^']*'|\"[^\"]*\"|[^\s,;)\]}]+)"
+)
+_KV_USER_RE = re.compile(r"(?i)\b(user)\s*(=)\s*('[^']*'|\"[^\"]*\"|[^\s,;)\]}]+)(?=\s+(?:password|host|dbname|port)\b)")
+_CRBN_KEY_RE = re.compile(r"\bcrbn_[A-Za-z0-9._-]+\b")
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+
+
+def redact_error(text: str | None, cfg: CarbonConfig | None = None) -> str:
+    """Scrub embedded credentials, DSN passwords, URL query strings, and API keys from error text."""
+    if not text:
+        return ""
+    out = str(text)
+    if cfg is not None:
+        for secret in (cfg.api_key, cfg.db_url):
+            if secret:
+                out = out.replace(secret, "[redacted]")
+        if cfg.api_url:
+            clean_api = redact_url(cfg.api_url)
+            if clean_api and cfg.api_url != clean_api:
+                out = out.replace(cfg.api_url, clean_api)
+    out = _BEARER_RE.sub("Bearer [redacted]", out)
+    out = _CRBN_KEY_RE.sub("[redacted]", out)
+
+    def _scrub_url(m: re.Match[str]) -> str:
+        raw = m.group(1)
+        trimmed = raw.rstrip(".,;)")
+        suffix = raw[len(trimmed):]
+        return (redact_url(trimmed) or "[redacted]") + suffix
+
+    out = _URL_IN_TEXT_RE.sub(_scrub_url, out)
+    out = _KV_SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[redacted]", out)
+    out = _KV_USER_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[redacted]", out)
+    return out
+
+
 @dataclass
 class CarbonConfig:
     backend: str = "mock"
@@ -171,21 +208,53 @@ def release_fn() -> Callable[[Draft, CarbonBackend], ReleaseResult]:
     return basic_release
 
 
+def _rollback_activation(backend: CarbonBackend, mm_id: str | None, plan_id: str | None) -> tuple[bool, int, list[str]]:
+    """Best-effort compensating deactivation when read-back mismatches or fails after activate()."""
+    if not mm_id and not plan_id:
+        return False, 0, []
+    for meth in ("deactivate", "rollback"):
+        fn = getattr(backend, meth, None)
+        if not callable(fn):
+            continue
+        try:
+            try:
+                fn(mm_id, plan_id)
+            except TypeError:
+                fn(mm_id)
+            return True, 1, [f"rollback_performed: {meth}({mm_id}, {plan_id}) after read-back failure"]
+        except Exception as exc:  # noqa: BLE001 - report rollback failure without masking primary error
+            log.exception("Carbon %s(%s, %s) failed during rollback", meth, mm_id, plan_id)
+            return False, 0, [f"rollback_failed: {redact_error(f'{type(exc).__name__}: {exc}')}"]
+    return False, 0, ["rollback_unavailable: backend has no deactivate/rollback method; verify Carbon active state"]
+
+
 def basic_release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None) -> ReleaseResult:
     """The release order from ``mfgr.carbon.base``: shop, item, draft method, operations,
-    inspection plan, activate last, then read back."""
+    inspection plan, activate last, then read back (deactivating on read-back mismatch)."""
     problems = approval_problems(draft)
     if problems:  # no write without a real approval, on any backend
         return ReleaseResult(draft_id=draft.id, ok=False, error="approval: " + "; ".join(problems))
     calls = 0
+    item_id: str | None = None
+    mm_id: str | None = None
+    plan_id: str | None = None
+    activated = False
+    warnings: list[str] = []
     try:
         if shop is None:
             from mfgr.pipeline import load_shop
 
             shop = load_shop()
         ctx = getattr(backend, "set_release_context", None)
-        if callable(ctx):  # labels (balloon numbers) and the floor view come from the draft
-            ctx(draft_id=draft.id, draft=draft, shop=shop)
+        has_custom_ctx = (
+            "set_release_context" in getattr(backend, "__dict__", {})
+            or getattr(type(backend), "set_release_context", None) is not CarbonBackend.set_release_context
+        )
+        if callable(ctx) and has_custom_ctx:  # labels (balloon numbers) and the floor view come from the draft
+            try:
+                ctx(draft_id=draft.id, draft=draft, shop=shop)
+            except NotImplementedError:
+                log.debug("backend %s does not implement set_release_context", type(backend).__name__)
         wc_map = backend.ensure_shop(shop); calls += 1
         item_id = backend.upsert_part(draft.part); calls += 1
         mm_id = backend.draft_make_method(item_id); calls += 1
@@ -193,14 +262,38 @@ def basic_release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None 
         op_ids = backend.replace_operations(mm_id, ops, wc_map); calls += 1
         plan_id = backend.replace_inspection_plan(item_id, draft.inspection.characteristics); calls += 1
         backend.activate(mm_id, plan_id); calls += 1
+        activated = True
         back = backend.read_back(item_id); calls += 1
         diff = readback_diff(draft, back, wc_map)
-        return ReleaseResult(draft_id=draft.id, ok=not diff, carbon_item_id=item_id,
+        if diff:
+            rolled_back, rb_calls, rb_notes = _rollback_activation(backend, mm_id, plan_id)
+            calls += rb_calls
+            warnings.extend(rb_notes)
+            return ReleaseResult(
+                draft_id=draft.id,
+                ok=False,
+                carbon_item_id=item_id,
+                carbon_make_method_id=None if rolled_back else mm_id,
+                carbon_operation_ids=[] if rolled_back else op_ids,
+                carbon_inspection_plan_id=None if rolled_back else plan_id,
+                calls=calls,
+                readback_diff=diff,
+                warnings=warnings,
+                error="read-back differs from the draft (rollback performed)"
+                if rolled_back
+                else "read-back differs from the draft",
+            )
+        return ReleaseResult(draft_id=draft.id, ok=True, carbon_item_id=item_id,
                              carbon_make_method_id=mm_id, carbon_operation_ids=op_ids,
-                             carbon_inspection_plan_id=plan_id, calls=calls, readback_diff=diff,
-                             error="read-back differs from the draft" if diff else None)
-    except Exception as e:  # noqa: BLE001 - reported in the job
-        return ReleaseResult(draft_id=draft.id, ok=False, calls=calls, error=f"{type(e).__name__}: {e}")
+                             carbon_inspection_plan_id=plan_id, calls=calls, readback_diff=[], warnings=warnings)
+    except Exception as e:  # noqa: BLE001 - reported in the job (redacted)
+        log.exception("Carbon release failed for draft %s", draft.id)
+        if activated:
+            _rb_ok, rb_calls, rb_notes = _rollback_activation(backend, mm_id, plan_id)
+            calls += rb_calls
+            warnings.extend(rb_notes)
+        return ReleaseResult(draft_id=draft.id, ok=False, carbon_item_id=item_id, calls=calls,
+                             warnings=warnings, error=redact_error(f"{type(e).__name__}: {e}"))
 
 
 def readback_diff(draft: Draft, back: dict, wc_map: dict[str, str] | None = None) -> list[str]:
@@ -318,6 +411,17 @@ class InMemoryBackend(CarbonBackend):
         for r in mm["ops"]:
             if r["operation_type"] == "Inspection":
                 r["inspection_document_id"] = inspection_plan_id
+
+    def deactivate(self, make_method_id: str, inspection_plan_id: str | None = None) -> None:
+        """Compensating deactivation for rollback after a failed read-back."""
+        self.calls.append("deactivate")
+        mm = self.methods.get(make_method_id)
+        if mm is not None:
+            mm["active"] = False
+            for r in mm.get("ops", []):
+                r["inspection_document_id"] = None
+        if inspection_plan_id is not None and inspection_plan_id in self.plans:
+            self.plans[inspection_plan_id]["active"] = False
 
     # ---- assemblies ----
 

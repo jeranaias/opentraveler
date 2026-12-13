@@ -10,8 +10,12 @@ and clash deltas where assemblies exist in the compared scopes.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from typing import Any
 
+from fastapi import HTTPException
+
+from mfgr.api.auth import REVIEWER, Identity
 from mfgr.api.service import Invalid, Service, drawing_checker_counts, sanitize_payload
 from mfgr.model import Draft, DraftStatus, ShopConfig
 
@@ -42,18 +46,34 @@ def _draft_mass_kg(d: Draft, shop: ShopConfig | None) -> float | None:
     return None
 
 
-def _draft_cost(d: Draft, shop: ShopConfig | None) -> float | None:
+def _draft_cost(
+    d: Draft,
+    shop: ShopConfig | None,
+    *,
+    quote_cache: dict[str, float | None] | None = None,
+) -> float | None:
+    if quote_cache is not None and d.id in quote_cache:
+        return quote_cache[d.id]
     uc = getattr(d.part, "unit_cost", None)
     if uc is not None:
-        return round(float(uc), 4)
+        val_uc = round(float(uc), 4)
+        if quote_cache is not None:
+            quote_cache[d.id] = val_uc
+        return val_uc
     for e in reversed(d.edits or []):
         if e.get("kind") == "part_field" and e.get("field") == "part.unit_cost" and e.get("new") is not None:
             try:
-                return round(float(e["new"]), 4)
+                val_edit = round(float(e["new"]), 4)
+                if quote_cache is not None:
+                    quote_cache[d.id] = val_edit
+                return val_edit
             except (TypeError, ValueError):
                 break
     if shop is None:
+        if quote_cache is not None:
+            quote_cache[d.id] = None
         return None
+    out: float | None = None
     try:
         from mfgr.exports.quote import quote_rows
 
@@ -62,14 +82,25 @@ def _draft_cost(d: Draft, shop: ShopConfig | None) -> float | None:
         if rows:
             val = rows[-1].get(f"per_part_{qty}")
             if val is not None:
-                return round(float(val), 4)
+                out = round(float(val), 4)
     except Exception as exc:  # noqa: BLE001 - comparison still succeeds if quote cannot price a part
         log.warning("compare: quote estimate failed for %s: %s", d.id, exc)
-    return None
+    if quote_cache is not None:
+        quote_cache[d.id] = out
+    return out
 
 
-def _drawing_status(svc: Service, d: Draft) -> tuple[str, int, int, int]:
-    gate = svc.drawing_gate(d, wait=None)
+def _drawing_status(
+    svc: Service,
+    d: Draft,
+    *,
+    gate_cache: dict[str, dict[str, Any]] | None = None,
+) -> tuple[str, int, int, int]:
+    gate = gate_cache.get(d.id) if gate_cache is not None else None
+    if gate is None:
+        gate = svc.drawing_gate(d, wait=None)
+        if gate_cache is not None:
+            gate_cache[d.id] = gate
     crit, maj, failed = drawing_checker_counts(gate)
     if gate.get("not_required"):
         return ("not_required", 0, 0, 0)
@@ -82,9 +113,19 @@ def _drawing_status(svc: Service, d: Draft) -> tuple[str, int, int, int]:
     return ("passed", 0, 0, 0)
 
 
-def _part_summary(svc: Service, d: Draft, shop: ShopConfig | None) -> dict[str, Any]:
-    dwg_status, crit, maj, failed = _drawing_status(svc, d)
-    return {
+def _part_summary(
+    svc: Service,
+    d: Draft,
+    shop: ShopConfig | None,
+    *,
+    summary_cache: dict[str, dict[str, Any]] | None = None,
+    gate_cache: dict[str, dict[str, Any]] | None = None,
+    quote_cache: dict[str, float | None] | None = None,
+) -> dict[str, Any]:
+    if summary_cache is not None and d.id in summary_cache:
+        return summary_cache[d.id]
+    dwg_status, crit, maj, failed = _drawing_status(svc, d, gate_cache=gate_cache)
+    res = {
         "part_number": d.part.part_number,
         "draft_id": d.id,
         "revision": d.part.revision,
@@ -95,50 +136,119 @@ def _part_summary(svc: Service, d: Draft, shop: ShopConfig | None) -> dict[str, 
         "material": d.part.material,
         "quantity": d.part.quantity,
         "mass_kg": _draft_mass_kg(d, shop),
-        "cost": _draft_cost(d, shop),
+        "cost": _draft_cost(d, shop, quote_cache=quote_cache),
         "status": d.status.value,
         "drawing_status": dwg_status,
         "drawing_checks_critical": crit,
         "drawing_checks_major": maj,
         "drawing_checks_failed": failed,
     }
+    if summary_cache is not None:
+        summary_cache[d.id] = res
+    return res
 
 
-def _latest_drafts_by_part(svc: Service, *, project: str | None = None,
-                           revision: str | None = None) -> dict[str, Draft]:
-    """Latest non-withdrawn draft per part_number matching optional project/revision filters."""
+def _batch_fetch_rows(store, table: str, ids: list[str]) -> dict[str, str]:
+    """Fetch ``data`` JSON blobs for ``ids`` in bounded SQL IN batches."""
+    out: dict[str, str] = {}
+    if not ids:
+        return out
+    chunk_size = 400
+    for i in range(0, len(ids), chunk_size):
+        chunk = ids[i : i + chunk_size]
+        marks = ",".join("?" * len(chunk))
+        for r in store._q(f"SELECT id, data FROM {table} WHERE id IN ({marks})", tuple(chunk)):
+            out[r["id"]] = r["data"]
+    return out
+
+
+def _latest_drafts_by_part(
+    svc: Service,
+    *,
+    project: str | None = None,
+    revision: str | None = None,
+    allowed_projects: Collection[str] | None = None,
+) -> dict[str, Draft]:
+    """Latest non-withdrawn draft per part_number matching SQL-pushed project/revision filters."""
+    where = ["status != ?"]
+    args: list[Any] = [DraftStatus.withdrawn.value]
+    if project is not None:
+        where.append("COALESCE(CAST(json_extract(data, '$.part.project') AS TEXT), '') = ?")
+        args.append(project)
+    if allowed_projects is not None:
+        allowed = sorted(set(allowed_projects))
+        if not allowed:
+            return {}
+        marks = ",".join("?" * len(allowed))
+        where.append(f"COALESCE(CAST(json_extract(data, '$.part.project') AS TEXT), '') IN ({marks})")
+        args.extend(allowed)
+    if revision is not None:
+        where.append("COALESCE(CAST(json_extract(data, '$.part.revision') AS TEXT), '') = ?")
+        args.append(revision)
     rows = svc.store._q(
-        "SELECT id, root_id, revision, status, updated_at FROM drafts"
-        " WHERE status != ? ORDER BY updated_at ASC, id ASC",
-        (DraftStatus.withdrawn.value,),
+        f"SELECT id, part_number FROM drafts WHERE {' AND '.join(where)} ORDER BY updated_at ASC, id ASC",
+        tuple(args),
     )
-    by_part: dict[str, Draft] = {}
+    latest_ids: dict[str, str] = {}
     for r in rows:
-        d = svc.store.get_draft(r["id"])
-        if project is not None and (d.part.project or "") != project:
-            continue
-        if revision is not None and (d.part.revision or "") != revision:
-            continue
-        by_part[d.part.part_number] = d
-    return dict(sorted(by_part.items()))
+        latest_ids[r["part_number"]] = r["id"]
+    if not latest_ids:
+        return {}
+    blobs = _batch_fetch_rows(svc.store, "drafts", list(latest_ids.values()))
+    by_part: dict[str, Draft] = {}
+    for pn, did in sorted(latest_ids.items()):
+        raw = blobs.get(did)
+        if raw is not None:
+            by_part[pn] = Draft.model_validate_json(raw)
+    return by_part
 
 
-def _assemblies_by_root(asm_svc, *, project: str | None = None,
-                        revision: str | None = None) -> dict[str, Any]:
+def _assemblies_by_root(
+    asm_svc,
+    *,
+    project: str | None = None,
+    revision: str | None = None,
+    allowed_projects: Collection[str] | None = None,
+) -> dict[str, Any]:
     if asm_svc is None:
         return {}
     rows = asm_svc.store._q("SELECT name FROM sqlite_master WHERE type='table' AND name='assemblies'")
     if not rows:
         return {}
+    where: list[str] = []
+    args: list[Any] = []
+    if project is not None:
+        where.append("COALESCE(CAST(json_extract(data, '$.project') AS TEXT), '') = ?")
+        args.append(project)
+    if allowed_projects is not None:
+        allowed = sorted(set(allowed_projects))
+        if not allowed:
+            return {}
+        marks = ",".join("?" * len(allowed))
+        where.append(f"COALESCE(CAST(json_extract(data, '$.project') AS TEXT), '') IN ({marks})")
+        args.extend(allowed)
+    if revision is not None:
+        where.append("COALESCE(CAST(json_extract(data, '$.revision') AS TEXT), '') = ?")
+        args.append(revision)
+    clause = f" WHERE {' AND '.join(where)}" if where else ""
+    id_rows = asm_svc.store._q(
+        f"SELECT id, root FROM assemblies{clause} ORDER BY created_at ASC, id ASC",
+        tuple(args),
+    )
+    latest_ids: dict[str, str] = {}
+    for r in id_rows:
+        latest_ids[r["root"]] = r["id"]
+    if not latest_ids:
+        return {}
+    from mfgr.assembly.model import AssemblyDraft
+
+    blobs = _batch_fetch_rows(asm_svc.store, "assemblies", list(latest_ids.values()))
     out: dict[str, Any] = {}
-    for r in asm_svc.store._q("SELECT id FROM assemblies ORDER BY created_at ASC, id ASC"):
-        d = asm_svc.get(r["id"])
-        if project is not None and (d.project or "") != project:
-            continue
-        if revision is not None and (d.revision or "") != revision:
-            continue
-        out[d.root] = d
-    return dict(sorted(out.items()))
+    for root, aid in sorted(latest_ids.items()):
+        raw = blobs.get(aid)
+        if raw is not None:
+            out[root] = AssemblyDraft.model_validate_json(raw)
+    return out
 
 
 def _asm_clash_count(d) -> int:
@@ -230,8 +340,30 @@ def compare_scopes(
     project: str | None = None,
     base: str | None = None,
     target: str | None = None,
+    identity: Identity | None = None,
+    allowed_projects: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Build a deterministic comparison payload between two projects, revisions, or drafts."""
+    if identity is not None and not identity.has(REVIEWER):
+        raise HTTPException(
+            403,
+            f"compare needs the {REVIEWER} role; {identity.user or 'this request'} has "
+            f"{', '.join(sorted(identity.roles)) or 'no role'}",
+        )
+    effective_allowed: set[str] | None = None
+    if allowed_projects is not None:
+        effective_allowed = {str(p) for p in allowed_projects}
+    elif identity is not None:
+        id_projs = getattr(identity, "allowed_projects", None)
+        if id_projs is None:
+            id_projs = getattr(identity, "projects", None)
+        if id_projs is not None:
+            effective_allowed = {str(p) for p in id_projs}
+
+    def _require_project_allowed(proj_name: str | None) -> None:
+        if effective_allowed is not None and (proj_name or "") not in effective_allowed:
+            raise HTTPException(403, f"access denied for project {proj_name!r}")
+
     # Resolve convenience base/target aliases
     if (base is not None or target is not None) and not any(
         x is not None for x in (base_project, target_project, base_rev, target_rev, base_draft, target_draft)
@@ -261,6 +393,12 @@ def compare_scopes(
             raise Invalid("provide both base_draft and target_draft")
         bd = svc.store.get_draft(base_draft)
         td = svc.store.get_draft(target_draft)
+        _require_project_allowed(bd.part.project)
+        _require_project_allowed(td.part.project)
+        if project is not None:
+            _require_project_allowed(project)
+            if (bd.part.project or "") != project or (td.part.project or "") != project:
+                raise Invalid("base_draft and target_draft must belong to the requested project")
         mode = "draft"
         base_label, target_label = base_draft, target_draft
         base_parts = {bd.part.part_number: bd}
@@ -268,21 +406,37 @@ def compare_scopes(
     elif base_project is not None or target_project is not None:
         if not base_project or not target_project:
             raise Invalid("provide both base_project and target_project")
+        _require_project_allowed(base_project)
+        _require_project_allowed(target_project)
+        if project is not None:
+            _require_project_allowed(project)
+            if base_project != project or target_project != project:
+                raise Invalid("base_project and target_project must match the requested project")
         mode = "project"
         base_label, target_label = base_project, target_project
-        base_parts = _latest_drafts_by_part(svc, project=base_project)
-        target_parts = _latest_drafts_by_part(svc, project=target_project)
-        base_asms = _assemblies_by_root(asm_svc, project=base_project)
-        target_asms = _assemblies_by_root(asm_svc, project=target_project)
+        base_parts = _latest_drafts_by_part(svc, project=base_project, allowed_projects=effective_allowed)
+        target_parts = _latest_drafts_by_part(svc, project=target_project, allowed_projects=effective_allowed)
+        base_asms = _assemblies_by_root(asm_svc, project=base_project, allowed_projects=effective_allowed)
+        target_asms = _assemblies_by_root(asm_svc, project=target_project, allowed_projects=effective_allowed)
     elif base_rev is not None or target_rev is not None:
         if not base_rev or not target_rev:
             raise Invalid("provide both base_rev and target_rev")
+        if project is not None:
+            _require_project_allowed(project)
         mode = "revision"
         base_label, target_label = base_rev, target_rev
-        base_parts = _latest_drafts_by_part(svc, project=project, revision=base_rev)
-        target_parts = _latest_drafts_by_part(svc, project=project, revision=target_rev)
-        base_asms = _assemblies_by_root(asm_svc, project=project, revision=base_rev)
-        target_asms = _assemblies_by_root(asm_svc, project=project, revision=target_rev)
+        base_parts = _latest_drafts_by_part(
+            svc, project=project, revision=base_rev, allowed_projects=effective_allowed
+        )
+        target_parts = _latest_drafts_by_part(
+            svc, project=project, revision=target_rev, allowed_projects=effective_allowed
+        )
+        base_asms = _assemblies_by_root(
+            asm_svc, project=project, revision=base_rev, allowed_projects=effective_allowed
+        )
+        target_asms = _assemblies_by_root(
+            asm_svc, project=project, revision=target_rev, allowed_projects=effective_allowed
+        )
     else:
         raise Invalid(
             "specify one comparison pair: (base_project, target_project), "
@@ -292,9 +446,22 @@ def compare_scopes(
     shop = svc._shop_or_none()
     base_keys = set(base_parts)
     target_keys = set(target_parts)
+    summary_cache: dict[str, dict[str, Any]] = {}
+    gate_cache: dict[str, dict[str, Any]] = {}
+    quote_cache: dict[str, float | None] = {}
 
-    added = [_part_summary(svc, target_parts[pn], shop) for pn in sorted(target_keys - base_keys)]
-    removed = [_part_summary(svc, base_parts[pn], shop) for pn in sorted(base_keys - target_keys)]
+    def _summarize(draft: Draft) -> dict[str, Any]:
+        return _part_summary(
+            svc,
+            draft,
+            shop,
+            summary_cache=summary_cache,
+            gate_cache=gate_cache,
+            quote_cache=quote_cache,
+        )
+
+    added = [_summarize(target_parts[pn]) for pn in sorted(target_keys - base_keys)]
+    removed = [_summarize(base_parts[pn]) for pn in sorted(base_keys - target_keys)]
     changed: list[dict[str, Any]] = []
     unchanged: list[str] = []
 
@@ -319,8 +486,8 @@ def compare_scopes(
             cost_delta_known = True
 
     for pn in sorted(base_keys & target_keys):
-        bs = _part_summary(svc, base_parts[pn], shop)
-        ts = _part_summary(svc, target_parts[pn], shop)
+        bs = _summarize(base_parts[pn])
+        ts = _summarize(target_parts[pn])
         fields_changed: list[str] = []
         if bs["revision"] != ts["revision"]:
             fields_changed.append("revision")
