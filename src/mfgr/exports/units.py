@@ -96,19 +96,18 @@ def requirement(c: Characteristic, units: Units = "mm") -> Requirement:
         d = DECIMALS["deg"]
         return Requirement("deg", round(c.nominal, d), round(c.nominal + c.plus, d), round(c.nominal - c.minus, d),
                            round(c.plus, d), round(c.minus, d), d)
-    if units == "mm":
-        d = DECIMALS["mm"]
-        up, lo = c.nominal + c.plus, c.nominal - c.minus
-        return Requirement("mm", round(c.nominal, d), _floor(up, d), _ceil(lo, d),
-                           round(c.plus, d), round(c.minus, d), d)
-    d = DECIMALS["in"]
-    up_in, lo_in = (c.nominal + c.plus) / MM_PER_IN, (c.nominal - c.minus) / MM_PER_IN
-    upper, lower = _floor(up_in, d), _ceil(lo_in, d)
+    if units not in ("mm", "in"):
+        raise UnitsError(f"{c.id}: unsupported display units {units!r}")
+    k = 1.0 if units == "mm" else 1.0 / MM_PER_IN
+    d = DECIMALS[units]
+    up_u, lo_u = (c.nominal + c.plus) * k, (c.nominal - c.minus) * k
+    upper, lower = _floor(up_u, d), _ceil(lo_u, d)
     if upper < lower:
-        raise UnitsError(f"{c.id}: zone {c.plus + c.minus:g} mm closes when rounded to {d} decimals in inches")
-    nominal = round(c.nominal / MM_PER_IN, d)
+        unit_label = "millimetres" if units == "mm" else "inches"
+        raise UnitsError(f"{c.id}: zone {c.plus + c.minus:g} mm closes when rounded to {d} decimals in {unit_label}")
+    nominal = round(c.nominal * k, d)
     nominal = min(max(nominal, lower), upper)
-    return Requirement("in", nominal, upper, lower, round(upper - nominal, d), round(nominal - lower, d), d)
+    return Requirement(units, nominal, upper, lower, round(upper - nominal, d), round(nominal - lower, d), d)
 
 
 def length(mm: float, units: Units = "mm", decimals: int | None = None) -> str:

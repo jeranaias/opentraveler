@@ -20,6 +20,7 @@ and rounded inward, never loosened).
 from __future__ import annotations
 
 import csv
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,7 +34,7 @@ FORM3_COLUMNS = (
     "5. Char. No.", "6. Reference Location", "7. Characteristic Designator", "8. Requirement",
     "9. Results", "10. Designed / Qualified Tooling", "11. Nonconformance Number", "Notes",
     # supplementary columns (not part of the standard form; useful for the inspector and for import)
-    "Lower Limit", "Upper Limit", "Unit", "Gauge", "Sampling", "Op Seq", "Char Id", "Status",
+    "Lower Limit", "Upper Limit", "Unit", "Gauge", "Sampling", "Op Seq", "Char Id", "Status", "Confidence",
 )
 FORM2_COLUMNS = (
     "5. Material or Process Name", "6. Specification Number", "7. Code", "8. Special Process Supplier Code",
@@ -87,13 +88,21 @@ def _sampling(s) -> str:
 
 
 def _judge(req: U.Requirement, value) -> str:
-    if value is None or value == "":
+    if value is None or (isinstance(value, str) and not value.strip()):
         return ""
     if req.attribute:
         v = str(value).strip().lower()
         return "accept" if v in ("ok", "pass", "accept", "go", "yes", "true") else "REJECT"
-    v = float(value)
-    eps = 10 ** -(req.decimals + 2)
+    if isinstance(value, bool):
+        return "INVALID"
+    try:
+        v = float(str(value).strip())
+    except (ValueError, TypeError):
+        return "INVALID"
+    if not math.isfinite(v):
+        return "INVALID"
+    dec = 3 if req.decimals is None else max(0, min(int(req.decimals), 12))
+    eps = 10 ** -(dec + 2)
     return "accept" if req.lower - eps <= v <= req.upper + eps else "REJECT"
 
 
@@ -173,13 +182,19 @@ def build_forms(d: Draft, shop: ShopConfig | None = None, units: U.Units = "mm",
         if not loc:
             warnings.append(f"{c.id} is not dimensioned on the drawing (no reference location)")
         value = results.get(c.id, "")
+        raw_val = "" if value is None or (isinstance(value, str) and not value.strip()) else str(value)
         status = "ready" if c.confidence.ready else "flagged: " + "; ".join(c.confidence.reasons)
+        judged = _judge(req, value)
+        if judged == "INVALID":
+            warnings.append(f"{c.id}: invalid measured result {value!r}")
+        elif judged and not c.confidence.ready:
+            warnings.append(f"{c.id}: measured result judged while characteristic is {status}")
         form3.append([
             nums[c.id], ref, "Key" if c.critical else "", req.text(),
-            "" if value == "" else str(value), "", "", c.description,
+            raw_val, "", "", c.description,
             "" if req.attribute else req.fmt(req.lower), "" if req.attribute else req.fmt(req.upper), req.unit,
             c.gauge, _sampling(c.sampling), "" if c.operation_seq is None else str(c.operation_seq), c.id,
-            _judge(req, value) or status,
+            judged or status, status,
         ])
     return FaiForms(form1, form2, form2_tests, form3, warnings, approved, stamp)
 
@@ -271,10 +286,12 @@ def write_xlsx(forms: FaiForms, path: str | Path) -> Path:
     first = ws.max_row + 1
     for row in forms.form3:
         ws.append(row)
-        if row[-1] == "REJECT" or row[-1].startswith("flagged"):
+        if row[15] in ("REJECT", "INVALID") or row[15].startswith("flagged"):
+            ws.cell(row=ws.max_row, column=16).fill = warn_fill
+        if row[-1].startswith("flagged"):
             ws.cell(row=ws.max_row, column=len(FORM3_COLUMNS)).fill = warn_fill
     ws.freeze_panes = ws.cell(row=first, column=2)
-    widths = (8, 24, 10, 28, 12, 14, 14, 40, 11, 11, 6, 16, 13, 7, 8, 40)
+    widths = (8, 24, 10, 28, 12, 14, 14, 40, 11, 11, 6, 16, 13, 7, 8, 40, 40)
     for i, wd in enumerate(widths, start=1):
         ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = wd
 

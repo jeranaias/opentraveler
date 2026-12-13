@@ -39,6 +39,7 @@ class Precheck:
     kind: str
     #: the faceted path and a longer time budget apply
     heavy: bool
+    truncated: bool = False
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -57,21 +58,56 @@ def precheck(step_path: str, max_scan_bytes: int = 512 * 1024 * 1024) -> Prechec
         return Precheck(size_bytes=size, faces=0, planes=0, edges_per_face=0.0, solids=1, surface_shells=0,
                         tessellated=1, kind="mesh", heavy=size > 10 * 1024 * 1024)
     counts = dict.fromkeys(_COUNT, 0)
+    max_scan = max(0, int(max_scan_bytes))
+    chunk_size = 1 << 20
+    max_line_bytes = 1 << 20
     read = 0
-    with open(step_path, "rb") as fh:
-        for line in fh:
-            read += len(line)
-            if read > max_scan_bytes:
-                break
-            for m in _ENTITY.finditer(line):
-                name = m.group(1)
-                if name in counts:
+    oversized_line = False
+
+    def _scan_record(rec: bytes) -> None:
+        for m in _ENTITY.finditer(rec):
+            name = m.group(1)
+            if name in counts:
+                counts[name] += 1
+        # complex entities: "#12 = ( ... MANIFOLD_SOLID_BREP ( ..." have no "= NAME(" prefix
+        if rec.lstrip().startswith(b"(") or b"=(" in rec or b"= (" in rec:
+            for name in (b"MANIFOLD_SOLID_BREP", b"BREP_WITH_VOIDS", b"FACETED_BREP"):
+                if name + b"(" in rec or name + b" (" in rec:
                     counts[name] += 1
-            # complex entities: "#12 = ( ... MANIFOLD_SOLID_BREP ( ..." have no "= NAME(" prefix
-            if line.lstrip().startswith(b"(") or b"=(" in line or b"= (" in line:
-                for name in (b"MANIFOLD_SOLID_BREP", b"BREP_WITH_VOIDS", b"FACETED_BREP"):
-                    if name + b"(" in line or name + b" (" in line:
-                        counts[name] += 1
+
+    buf = b""
+    with open(step_path, "rb") as fh:
+        while read < max_scan:
+            to_read = min(chunk_size, max_scan - read)
+            chunk = fh.read(to_read)
+            if not chunk:
+                break
+            read += len(chunk)
+            buf += chunk
+            while True:
+                nl = buf.find(b"\n")
+                if nl != -1:
+                    _scan_record(buf[:nl + 1])
+                    buf = buf[nl + 1:]
+                    continue
+                if len(buf) > max_line_bytes:
+                    oversized_line = True
+                    semi = buf.rfind(b";")
+                    if semi != -1 and len(buf) - semi <= 2048:
+                        _scan_record(buf[:semi + 1])
+                        buf = buf[semi + 1:]
+                    else:
+                        cut = buf.rfind(b"=", max(0, len(buf) - 256))
+                        if cut == -1 or cut == 0:
+                            cut = max(1, len(buf) - 256)
+                        _scan_record(buf[:cut])
+                        buf = buf[cut:]
+                break
+        if buf:
+            if b"\n" not in buf and len(buf) > max_line_bytes:
+                oversized_line = True
+            _scan_record(buf)
+    truncated = size > max_scan and read >= max_scan
     faces = counts[b"ADVANCED_FACE"] + counts[b"FACE_SURFACE"]
     loops = counts[b"EDGE_LOOP"] or 1
     epf = counts[b"ORIENTED_EDGE"] / loops if counts[b"EDGE_LOOP"] else 0.0
@@ -94,7 +130,8 @@ def precheck(step_path: str, max_scan_bytes: int = 512 * 1024 * 1024) -> Prechec
         kind = "unknown"
     return Precheck(size_bytes=size, faces=faces, planes=counts[b"PLANE"], edges_per_face=round(epf, 2),
                     solids=solids, surface_shells=shells, tessellated=tess, kind=kind,
-                    heavy=kind in ("faceted", "mesh") or faces > 5000)
+                    heavy=kind in ("faceted", "mesh") or faces > 5000 or truncated or oversized_line,
+                    truncated=truncated)
 
 
 #: the job's wall-clock budget: a base, plus time per face over the free allowance (a 15,000

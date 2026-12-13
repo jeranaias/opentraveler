@@ -15,6 +15,7 @@ CLI:  python -m mfgr.exports <draft.json> --out DIR [--units mm|in] [--shop shop
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from mfgr.model import Draft, ShopConfig
@@ -28,6 +29,18 @@ KINDS = ("fai_xlsx", "fai_csv", "traveler", "qif", "quote")
 EXTRA_KINDS = ("print",)
 
 
+def _safe_name_part(raw: str | None, fallback: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip())
+    s = re.sub(r"\.{2,}", "_", s).strip("._")
+    return s or fallback
+
+
+def _contained(out_resolved: Path, target: Path) -> Path:
+    if not target.resolve().is_relative_to(out_resolved):
+        raise ValueError(f"export path escapes output directory: {target}")
+    return target
+
+
 def export_all(d: Draft, out_dir: str | Path, shop: ShopConfig | None = None, units: str = "mm",
                content_sha256: str | None = None, kinds=KINDS,
                printed: PrintInfo | None = None) -> dict[str, list[Path]]:
@@ -35,28 +48,38 @@ def export_all(d: Draft, out_dir: str | Path, shop: ShopConfig | None = None, un
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    base = f"{d.part.part_number}_rev{d.part.revision}"
+    out_resolved = out.resolve()
+    pn = _safe_name_part(d.part.part_number, "part")
+    rev_raw = (d.part.revision or "").strip()
+    rev = _safe_name_part(rev_raw, "" if not rev_raw else "_")
+    base = f"{pn}_rev{rev}"
     res: dict[str, list[Path]] = {}
     forms = as9102.build_forms(d, shop, units, content_sha256=content_sha256,  # type: ignore[arg-type]
                                printed=printed)
     if "fai_xlsx" in kinds:
-        res["fai_xlsx"] = [as9102.write_xlsx(forms, out / f"{base}_AS9102.xlsx")]
+        res["fai_xlsx"] = [as9102.write_xlsx(forms, _contained(out_resolved, out / f"{base}_AS9102.xlsx"))]
     if "fai_csv" in kinds:
-        res["fai_csv"] = as9102.write_csv(forms, out / f"{base}_AS9102")
+        res["fai_csv"] = as9102.write_csv(forms, _contained(out_resolved, out / f"{base}_AS9102"))
     if "traveler" in kinds:
-        res["traveler"] = [traveler.write_traveler(d, out / f"{base}_traveler.pdf", shop, units,  # type: ignore[arg-type]
+        res["traveler"] = [traveler.write_traveler(d, _contained(out_resolved, out / f"{base}_traveler.pdf"),
+                                                   shop, units,  # type: ignore[arg-type]
                                                    content_sha256=content_sha256, printed=printed)]
     if "qif" in kinds:
-        res["qif"] = [qif.write_qif(d, out / f"{base}.qif")]
+        qif_path = _contained(out_resolved, out / f"{base}.qif")
+        res["qif"] = [qif.write_qif(d, qif_path, shop=shop, units=units, out_root=out_resolved)]  # type: ignore[arg-type]
     if "quote" in kinds and shop is not None:
-        res["quote"] = [quote.write_quote_csv(d, shop, out / f"{base}_quote.csv")]
+        res["quote"] = [quote.write_quote_csv(d, shop, _contained(out_resolved, out / f"{base}_quote.csv"))]
     if "print" in kinds and d.routing.print_spec is not None:
         import zipfile
 
         from .printfiles import write_print_files
 
-        files = write_print_files([d], out / f"{base}_print", shop)
-        zp = out / f"{base}_print.zip"
+        d_print = d
+        if pn != d.part.part_number or rev != d.part.revision:
+            d_print = d.model_copy(update={"part": d.part.model_copy(update={"part_number": pn, "revision": rev})})
+        print_dir = _contained(out_resolved, out / f"{base}_print")
+        files = write_print_files([d_print], print_dir, shop)
+        zp = _contained(out_resolved, out / f"{base}_print.zip")
         with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
             for paths in files.values():
                 for f in paths:

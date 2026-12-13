@@ -3,9 +3,22 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
+from datetime import datetime
 
-from mfgr.model import Characteristic, Draft, DraftStatus, Material, Operation, PartInput, ShopConfig, WorkCenter
+from mfgr.model import (
+    Characteristic,
+    Draft,
+    DraftStatus,
+    Material,
+    Operation,
+    PartInput,
+    ShopConfig,
+    WorkCenter,
+    approval_hash,
+    approver_problem,
+)
 
 APPROVED_STATES = {DraftStatus.approved, DraftStatus.releasing, DraftStatus.released}
 
@@ -126,19 +139,13 @@ def is_batch_cure(op: object, wc: object | None = None, qty: int | None = None) 
     means the entire lot shares one batch cycle.
 
     Guards against double-dividing operations whose ``machine_min_per_part`` has already
-    been amortized across batch cycles (signalled via ``estimates['batch_amortized']``).
+    been amortized across batch cycles (only when explicitly marked via
+    ``estimates['batch_amortized']`` or ``op.batch_amortized`` and consistent with any
+    batch/cycle metadata).
     """
     est = getattr(getattr(op, "confidence", None), "estimates", None)
     est = est if isinstance(est, dict) else {}
-    if est.get("batch_amortized"):
-        return False, None
-    # Detect already-amortized batch step (e.g. machine_min_per_part == batches * cycle_min / qty)
-    if qty and qty > 0 and "batches" in est and "cycle_min" in est:
-        mach = float(getattr(op, "machine_min_per_part", 0.0) or 0.0)
-        b_cnt = float(est["batches"] or 0.0)
-        c_min = float(est["cycle_min"] or 0.0)
-        if b_cnt > 0 and c_min > 0 and abs(mach * qty - b_cnt * c_min) <= max(1.0, 0.02 * b_cnt * c_min):
-            return False, None
+    amortized_flag = bool(getattr(op, "batch_amortized", False) or est.get("batch_amortized"))
 
     eff_batch = bool(getattr(op, "batch_mode", False) or est.get("batch_mode"))
     cap = _pos_int(getattr(op, "cure_batch_capacity", None))
@@ -162,6 +169,25 @@ def is_batch_cure(op: object, wc: object | None = None, qty: int | None = None) 
         if wc_kind == "cure" and run_m <= 1e-9 and mach_m > 0.0:
             eff_batch = True
 
+    if amortized_flag:
+        has_batch_meta = "batches" in est and ("cycle_min" in est or "lot_cure_min" in est)
+        if not has_batch_meta:
+            return False, None
+        if qty and qty > 0:
+            b_cnt = float(est["batches"] or 0.0)
+            c_min = float(est.get("cycle_min") or 0.0)
+            lot_min = float(est.get("lot_cure_min") or (b_cnt * c_min))
+            mach = float(getattr(op, "machine_min_per_part", 0.0) or 0.0)
+            load_unload = float(est.get("load_unload_min", 0.0) or 0.0)
+            expected_batches = float(batch_count(qty, cap)) if cap else b_cnt
+            if (
+                b_cnt > 0
+                and lot_min > 0
+                and abs(b_cnt - expected_batches) <= 1e-6
+                and abs(mach * qty - (lot_min + load_unload * qty)) <= max(1.0, 0.02 * lot_min)
+            ):
+                return False, None
+
     return eff_batch, cap
 
 
@@ -174,14 +200,59 @@ def batch_count(qty: int, capacity: int | None) -> int:
     return max(1, math.ceil(qty / capacity))
 
 
+_EXTRA_MACHINE_PREFIXES = (
+    "svc:", "svc_", "service:", "service_", "ci:", "ci_", "auto:", "auto_",
+    "system:", "system_", "system-", "openapi:", "agent-", "agent/", "agent_",
+    "bot_", "bot-",
+)
+_EXTRA_MACHINE_EXACT = frozenset({"anonymous", "unknown", "robot"})
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def _invalid_approver(name: str | None) -> str | None:
+    bad = approver_problem(name)
+    if bad:
+        return bad
+    who = (name or "").strip()
+    low = who.lower()
+    if low in _EXTRA_MACHINE_EXACT or low.startswith(_EXTRA_MACHINE_PREFIXES):
+        return f"approver {who!r} is a machine or service actor, not a person"
+    return None
+
+
+def _valid_approved_at(ts: str | None) -> str | None:
+    raw = (ts or "").strip()
+    if not raw:
+        return None
+    try:
+        datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return raw
+
+
 def approval_stamp(d: Draft, sha: str | None = None) -> tuple[bool, str]:
     """(approved, text). Exports of an unapproved draft carry a NOT APPROVED stamp."""
-    if d.status in APPROVED_STATES and d.approved_by:
-        s = f"Approved by {d.approved_by} {d.approved_at or ''}".strip()
-        if sha:
-            s += f"  sha256 {sha[:12]}"
-        return True, s
-    return False, f"NOT APPROVED - DRAFT ({d.status.value}) - DO NOT RELEASE TO THE FLOOR"
+    if d.status not in APPROVED_STATES:
+        return False, f"NOT APPROVED - DRAFT ({d.status.value}) - DO NOT RELEASE TO THE FLOOR"
+    bad_actor = _invalid_approver(d.approved_by)
+    if bad_actor:
+        return False, f"NOT APPROVED - INVALID APPROVER ({bad_actor}) - DO NOT RELEASE TO THE FLOOR"
+    ts = _valid_approved_at(d.approved_at)
+    if ts is None:
+        return False, "NOT APPROVED - MISSING APPROVAL TIMESTAMP - DO NOT RELEASE TO THE FLOOR"
+    sha_norm: str | None = None
+    if sha is not None and sha != "":
+        if not _SHA256_HEX_RE.fullmatch(sha):
+            return False, "NOT APPROVED - INVALID CONTENT HASH - DO NOT RELEASE TO THE FLOOR"
+        sha_norm = sha.lower()
+    if d.approval_sha256:
+        if not _SHA256_HEX_RE.fullmatch(d.approval_sha256) or d.approval_sha256.lower() != approval_hash(d):
+            return False, "NOT APPROVED - CONTENT CHANGED AFTER APPROVAL - DO NOT RELEASE TO THE FLOOR"
+        if sha_norm is not None and sha_norm != d.approval_sha256.lower():
+            return False, "NOT APPROVED - CONTENT HASH MISMATCH - DO NOT RELEASE TO THE FLOOR"
+    bound_sha = sha_norm or (d.approval_sha256.lower() if d.approval_sha256 else approval_hash(d))
+    return True, f"Approved by {d.approved_by.strip()} {ts}  sha256 {bound_sha}"
 
 
 @dataclass(frozen=True)
