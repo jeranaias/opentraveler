@@ -725,9 +725,9 @@ def test_evidence_envelope_rejects_local_path_leaks_and_invalid_metrics(tmp_path
     step_dig = H.artifact_digest(art_dir / "part.step", role="step")
 
     for bad_path in (
-        r"C:\Users\jesse\secret.step",
-        "/home/jesse/secret.step",
-        "/Users/jesse/secret.step",
+        r"C:\Users\demo\secret.step",
+        "/home/demo/secret.step",
+        "/Users/demo/secret.step",
         "/tmp/secret.step",
         "/var/log/secret.log",
         "/etc/passwd",
@@ -838,7 +838,7 @@ def test_handoff_cli_round_trip(tmp_path):
 
 def test_ast_firewall_zero_proprietary_or_external_imports_in_src_mfgr():
     src_root = Path(__file__).resolve().parents[1] / "src" / "mfgr"
-    forbidden_roots = ("thornveil", "quotepro", "alembic", "datum", "lanchester")
+    forbidden_roots = ("thornveil", "quotepro", "alembic", "datum", "lanchester", "linetwin", "physics_vv", "qa_cell")
     forbidden_strings = ("thornveil", "quotepro", "lanchester")
     violations: list[str] = []
 
