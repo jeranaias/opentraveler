@@ -1,49 +1,62 @@
 {
+  "schema": "opentraveler.part_meta/1",
   "part_number": "OT-1004",
   "revision": "A",
+  "units": "mm",
   "description": "CNC spindle shaft, angular contact front pair, drive end with key",
   "material": "42CrMo4 (AISI 4140), Q&T 28-32 HRC, journals induction hardened 52-56 HRC",
+  "material_code": "AS4140-QT",
   "stock": "round bar Ø50 x 317",
   "quantity": 6,
+  "quantity_unit": "pieces",
   "finish": "Journals ground Ra 0.4; elsewhere Ra 1.6",
   "tolerances": [
     {
+      "measure_id": "M01",
       "feature": "Front bearing journal dia",
       "nominal": 30.0,
       "plus": 0.005,
       "minus": 0.004,
       "unit": "mm",
       "critical": true,
+      "fit_class": "j5",
       "note": "j5"
     },
     {
+      "measure_id": "M02",
       "feature": "Rear bearing journal dia",
       "nominal": 30.0,
       "plus": 0.005,
       "minus": 0.004,
       "unit": "mm",
       "critical": true,
+      "fit_class": "j5",
       "note": "j5"
     },
     {
+      "measure_id": "M03",
       "feature": "Drive end dia",
       "nominal": 25.0,
       "plus": 0.0,
       "minus": 0.013,
       "unit": "mm",
       "critical": true,
+      "fit_class": "h6",
       "note": "h6"
     },
     {
+      "measure_id": "M04",
       "feature": "Keyway width",
       "nominal": 8.0,
       "plus": 0.018,
       "minus": 0.018,
       "unit": "mm",
       "critical": true,
+      "fit_class": "JS9",
       "note": "JS9"
     },
     {
+      "measure_id": "M05",
       "feature": "Keyway depth (t1)",
       "nominal": 4.0,
       "plus": 0.2,
@@ -52,22 +65,54 @@
       "critical": true
     },
     {
+      "measure_id": "M06",
       "feature": "Journal runout to common axis",
       "nominal": 0.0,
       "plus": 0.003,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "gdt": {
+        "characteristic": "total_runout",
+        "zone_mm": 0.003,
+        "datum_refs": [
+          "A-B"
+        ]
+      },
       "note": "total runout 0.003 A-B"
     },
     {
+      "measure_id": "M07",
       "feature": "Thread M30x1.5-6g",
       "nominal": 30.0,
       "plus": 0.0,
       "minus": 0.0,
       "unit": "mm",
       "critical": false,
+      "inspection_mode": "attribute_go_nogo",
+      "thread": {
+        "designation": "M30x1.5-6g"
+      },
       "note": "thread gauge"
+    }
+  ],
+  "datums": [
+    {
+      "letter": "A",
+      "kind": "axis",
+      "feature_ref": "Front bearing journal dia",
+      "measure_id": "M01"
+    },
+    {
+      "letter": "B",
+      "kind": "axis",
+      "feature_ref": "Rear bearing journal dia",
+      "measure_id": "M02"
+    },
+    {
+      "letter": "C",
+      "kind": "plane",
+      "feature_ref": "Front end face"
     }
   ],
   "notes": [
@@ -75,6 +120,10 @@
     "Datum C = front end face",
     "Thread undercut per DIN 76; grinding reliefs per DIN 509 form F"
   ],
+  "asset_root": "examples/hero",
+  "step_generated_by": "examples/hero/make_all.py",
   "step": "out/spindle_shaft.step",
-  "image": "img/spindle_shaft.png"
+  "image": "img/spindle_shaft.png",
+  "image_sha256": "5b0fbae8f6bea2f98ab179ebe9dff6d58796e27edf1bc97f3e8797c3d07313ec",
+  "image_dark_sha256": "bcb3ac6ab370f73f8927479dbf80645c6455546efae27cad489329d974c96af"
 }

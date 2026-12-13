@@ -1,55 +1,110 @@
 {
+  "schema": "opentraveler.part_meta/1",
   "part_number": "OT-1008",
   "revision": "A",
+  "units": "mm",
   "description": "Welded clevis bracket, base, two lugs and two gussets",
   "material": "S355JR / ASTM A572 Gr 50 plate",
+  "material_code": "S355",
+  "material_spec": {
+    "shop_code": "S355",
+    "primary_standard": "EN 10025-2 S355JR",
+    "alternate_standard": "ASTM A572 Gr 50",
+    "note": "Dual-spec structural plate; verify mill cert yield >= 345 MPa and carbon equivalent <= 0.43 for WPS."
+  },
   "stock": "plate 10 mm and 8 mm, laser cut",
   "quantity": 12,
+  "quantity_unit": "pieces",
   "finish": "Shot blast, zinc-rich primer",
   "tolerances": [
     {
+      "measure_id": "M01",
       "feature": "Pin bore dia (after welding)",
       "nominal": 20.0,
       "plus": 0.033,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "fit_class": "H8",
       "note": "H8"
     },
     {
+      "measure_id": "M02",
       "feature": "Pin bore height above base",
       "nominal": 90.0,
       "plus": 0.2,
       "minus": 0.2,
       "unit": "mm",
-      "critical": true
+      "critical": true,
+      "datum_ref": "A"
     },
     {
+      "measure_id": "M03",
       "feature": "Pin bore axis parallelism to base",
       "nominal": 0.0,
       "plus": 0.2,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "gdt": {
+        "characteristic": "parallelism",
+        "zone_mm": 0.2,
+        "datum_refs": [
+          "A"
+        ]
+      },
       "note": "parallelism 0.2 to datum A"
     },
     {
+      "measure_id": "M04",
       "feature": "Fillet weld leg, lugs to base",
       "nominal": 6.0,
       "plus": 1.0,
       "minus": 0.0,
       "unit": "mm",
-      "critical": false,
+      "critical": true,
+      "weld_spec": {
+        "symbol": "fillet",
+        "leg_mm": 6.0,
+        "throat_mm": 4.2,
+        "iso5817_quality_level": "C"
+      },
       "note": "z6 (a4.2)"
     },
     {
+      "measure_id": "M05",
       "feature": "Fillet weld leg, gussets",
       "nominal": 5.0,
       "plus": 1.0,
       "minus": 0.0,
       "unit": "mm",
-      "critical": false,
+      "critical": true,
+      "weld_spec": {
+        "symbol": "fillet",
+        "leg_mm": 5.0,
+        "throat_mm": 3.5,
+        "iso5817_quality_level": "C"
+      },
       "note": "z5 (a3.5)"
+    }
+  ],
+  "datums": [
+    {
+      "letter": "A",
+      "kind": "plane",
+      "feature_ref": "Base bottom face"
+    }
+  ],
+  "post_weld_operations": [
+    {
+      "op": "stress_relief",
+      "after": "weld",
+      "before": "line_bore"
+    },
+    {
+      "op": "line_bore",
+      "measure_id": "M01",
+      "after": "stress_relief"
     }
   ],
   "notes": [
@@ -57,6 +112,10 @@
     "Weld per ISO 5817 class C",
     "Line-bore the pin bore through both lugs after welding and stress relief"
   ],
+  "asset_root": "examples/hero",
+  "step_generated_by": "examples/hero/make_all.py",
   "step": "out/welded_bracket.step",
-  "image": "img/welded_bracket.png"
+  "image": "img/welded_bracket.png",
+  "image_sha256": "4ddde8cfe3dedab9e35096833010ef57e5d56757698dd46810f2489c28393c76",
+  "image_dark_sha256": "a5aba8b97a90b065559b30023a8f5d5287c0f94eac43c2047caff0d99ead0b72"
 }

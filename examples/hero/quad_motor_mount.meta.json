@@ -1,47 +1,68 @@
 {
+  "schema": "opentraveler.part_meta/1",
   "part_number": "OT-1003",
   "revision": "A",
+  "units": "mm",
   "description": "Quadcopter arm-end motor mount, 16 mm tube clamp",
   "material": "7075-T6 aluminium",
+  "material_code": "AL7075-T6",
   "stock": "bar 63 x 35 x 34",
   "quantity": 100,
+  "quantity_unit": "pieces",
   "finish": "Black anodize, Type II",
   "tolerances": [
     {
+      "measure_id": "M01",
       "feature": "Arm tube bore dia",
       "nominal": 16.0,
       "plus": 0.027,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "fit_class": "H8",
       "note": "H8"
     },
     {
+      "measure_id": "M02",
+      "id": "hole-pattern-16",
       "feature": "Motor hole pattern 16 mm",
       "nominal": 16.0,
       "plus": 0.05,
       "minus": 0.05,
       "unit": "mm",
-      "critical": true
+      "critical": true,
+      "hole_count": 2,
+      "pcd_mm": 16.0
     },
     {
+      "measure_id": "M03",
+      "id": "hole-pattern-19",
       "feature": "Motor hole pattern 19 mm",
       "nominal": 19.0,
       "plus": 0.05,
       "minus": 0.05,
       "unit": "mm",
-      "critical": true
+      "critical": true,
+      "hole_count": 2,
+      "pcd_mm": 19.0
     },
     {
+      "measure_id": "M04",
       "feature": "Motor seat flatness",
       "nominal": 0.0,
       "plus": 0.05,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "gdt": {
+        "characteristic": "flatness",
+        "zone_mm": 0.05,
+        "datum_refs": []
+      },
       "note": "flatness 0.05"
     },
     {
+      "measure_id": "M05",
       "feature": "Clamp slit width",
       "nominal": 1.5,
       "plus": 0.1,
@@ -50,13 +71,47 @@
       "critical": false
     },
     {
+      "measure_id": "M06",
       "feature": "Thread M3x0.5-6H, 2X clamp screws",
       "nominal": 3.0,
       "plus": 0.0,
       "minus": 0.0,
       "unit": "mm",
       "critical": false,
+      "thread": {
+        "designation": "M3x0.5-6H",
+        "count": 2,
+        "tap_drill_mm": 2.5
+      },
       "note": "thread gauge; through the -Y ear; tap drill 2.5"
+    }
+  ],
+  "datums": [
+    {
+      "letter": "A",
+      "kind": "axis",
+      "feature_ref": "Arm tube bore dia",
+      "measure_id": "M01"
+    },
+    {
+      "letter": "B",
+      "kind": "plane",
+      "feature_ref": "Motor seat face",
+      "measure_id": "M04"
+    }
+  ],
+  "gdt_requirements": [
+    {
+      "characteristic": "parallelism",
+      "feature_ref": "Motor seat face",
+      "zone_mm": 0.1,
+      "datum_refs": [
+        "A"
+      ]
+    },
+    {
+      "characteristic": "edge_break",
+      "max_mm": 0.2
     }
   ],
   "notes": [
@@ -65,6 +120,10 @@
     "Motor seat parallel to tube axis within 0.1",
     "Break all other sharp edges 0.2 max"
   ],
+  "asset_root": "examples/hero",
+  "step_generated_by": "examples/hero/make_all.py",
   "step": "out/quad_motor_mount.step",
-  "image": "img/quad_motor_mount.png"
+  "image": "img/quad_motor_mount.png",
+  "image_sha256": "c0ec810a8320d6bd0eb9bbf96b6035eab65cb332ce93424347254a2a2f98676f",
+  "image_dark_sha256": "d5b3d348a87f0a9bc798f7aacaeb0bc24ece52e1d272a98aa0b2becf617b59ce"
 }

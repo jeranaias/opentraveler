@@ -1,13 +1,37 @@
 {
+  "schema": "opentraveler.part_meta/1",
   "part_number": "OT-1005",
   "revision": "A",
+  "units": "mm",
   "description": "Bent sheet-metal electronics chassis, 4 bends",
   "material": "5052-H32 aluminium sheet 1.5 mm",
+  "material_code": "AL5052-H32",
   "stock": "sheet 1.5 mm, flat blank about 200 x 243",
   "quantity": 50,
+  "quantity_unit": "pieces",
   "finish": "Clear chromate conversion (MIL-DTL-5541 Type II), then install PEM hardware",
+  "finish_spec": {
+    "process": "chem_film",
+    "governing_spec": "MIL-DTL-5541 Type II",
+    "variant": "clear"
+  },
+  "post_finish_operations": [
+    {
+      "op": "install_hardware",
+      "hardware_family": "PEM",
+      "sequence": "after_finish"
+    }
+  ],
+  "sheet_metal": {
+    "thickness_mm": 1.5,
+    "inside_bend_radius_mm": 1.5,
+    "k_factor": 0.42,
+    "min_bend_clearance_mm": 4.5,
+    "clearance_rule": "2T + R"
+  },
   "tolerances": [
     {
+      "measure_id": "M01",
       "feature": "Inside width between walls",
       "nominal": 117.0,
       "plus": 0.3,
@@ -16,6 +40,7 @@
       "critical": true
     },
     {
+      "measure_id": "M02",
       "feature": "Wall height",
       "nominal": 50.0,
       "plus": 0.3,
@@ -24,32 +49,47 @@
       "critical": true
     },
     {
+      "measure_id": "M03",
       "feature": "Bend angle",
       "nominal": 90.0,
       "plus": 1.0,
       "minus": 1.0,
       "unit": "deg",
+      "canonical_unit": "deg",
       "critical": true
     },
     {
+      "measure_id": "M04",
       "feature": "PEM CLS-M3 hole dia",
       "nominal": 4.22,
       "plus": 0.08,
       "minus": 0.0,
       "unit": "mm",
+      "tolerance_type": "unilateral_plus",
+      "bounds_mm": {
+        "min": 4.22,
+        "max": 4.3
+      },
       "critical": true,
       "note": "per PEM bulletin"
     },
     {
+      "measure_id": "M05",
       "feature": "PEM SO-M3 hole dia",
       "nominal": 5.4,
       "plus": 0.08,
       "minus": 0.0,
       "unit": "mm",
+      "tolerance_type": "unilateral_plus",
+      "bounds_mm": {
+        "min": 5.4,
+        "max": 5.48
+      },
       "critical": true,
       "note": "per PEM bulletin"
     },
     {
+      "measure_id": "M06",
       "feature": "Standoff pattern",
       "nominal": 92.0,
       "plus": 0.1,
@@ -63,6 +103,10 @@
     "K-factor 0.42 for flat pattern",
     "Holes and cutouts at least 4.5 (2T + R) from bend lines"
   ],
+  "asset_root": "examples/hero",
+  "step_generated_by": "examples/hero/make_all.py",
   "step": "out/sheet_enclosure.step",
-  "image": "img/sheet_enclosure.png"
+  "image": "img/sheet_enclosure.png",
+  "image_sha256": "89443bb67db791f222dcdc488eca90315c0b8cc7c9527ab10b0e4092afeb6755",
+  "image_dark_sha256": "3df48a76340afca3cf8afe078dc443f78af388dddb5b3efee83dfad2ee38985b"
 }

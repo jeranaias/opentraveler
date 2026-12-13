@@ -1,22 +1,48 @@
 {
+  "schema": "opentraveler.part_meta/1",
   "part_number": "OT-1001",
   "revision": "A",
+  "units": "mm",
   "description": "Robot arm elbow link bracket, 6204 bearing seat, reducer pilot",
   "material": "6061-T6 aluminium",
+  "material_code": "AL6061-T6",
+  "material_spec": {
+    "standard": "ASTM B209 / AMS 4027",
+    "alloy": "6061",
+    "temper": "T6",
+    "density_g_cm3": 2.7
+  },
   "stock": "bar 224 x 75 x 30",
   "quantity": 25,
+  "quantity_unit": "pieces",
   "finish": "Clear anodize, MIL-A-8625 Type II Class 1",
+  "finish_spec": {
+    "process": "anodize",
+    "governing_spec": "MIL-PRF-8625 Type II Class 1 (supersedes MIL-A-8625)",
+    "masked_measure_ids": [
+      "M01",
+      "M03"
+    ],
+    "masked_features": [
+      "47 H7 bearing seat bore",
+      "30 H7 reducer pilot bore"
+    ],
+    "coating_allowance_um": 10.0
+  },
   "tolerances": [
     {
+      "measure_id": "M01",
       "feature": "Bearing seat dia (6204)",
       "nominal": 47.0,
       "plus": 0.025,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "fit_class": "H7",
       "note": "H7"
     },
     {
+      "measure_id": "M02",
       "feature": "Bearing seat depth",
       "nominal": 15.0,
       "plus": 0.05,
@@ -25,31 +51,45 @@
       "critical": true
     },
     {
+      "measure_id": "M03",
       "feature": "Reducer pilot bore dia",
       "nominal": 30.0,
       "plus": 0.021,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "fit_class": "H7",
       "note": "H7"
     },
     {
+      "measure_id": "M04",
       "feature": "Bore-to-pilot centre distance",
       "nominal": 150.0,
       "plus": 0.02,
       "minus": 0.02,
       "unit": "mm",
-      "critical": true
+      "critical": true,
+      "datum_refs": [
+        "B",
+        "D"
+      ]
     },
     {
+      "measure_id": "M05",
       "feature": "M5 counterbore bolt circle PCD",
       "nominal": 44.0,
       "plus": 0.1,
       "minus": 0.1,
       "unit": "mm",
-      "critical": false
+      "critical": false,
+      "datum_ref": "B",
+      "hole_count": 6,
+      "through_dia_mm": 5.5,
+      "counterbore_dia_mm": 9.5,
+      "counterbore_depth_mm": 5.5
     },
     {
+      "measure_id": "M06",
       "feature": "Pocket floor thickness",
       "nominal": 6.0,
       "plus": 0.1,
@@ -58,15 +98,48 @@
       "critical": false
     },
     {
+      "measure_id": "M07",
       "feature": "Thread M4x0.7-6H, 4X bearing cover holes",
       "nominal": 4.0,
       "plus": 0.0,
       "minus": 0.0,
       "unit": "mm",
       "critical": false,
+      "datum_refs": [
+        "A",
+        "D",
+        "B"
+      ],
+      "thread": {
+        "designation": "M4x0.7-6H",
+        "count": 4,
+        "full_depth_mm": 8.0,
+        "tap_drill_mm": 3.3,
+        "tap_drill_depth_mm": 10.0
+      },
       "note": "thread gauge; full thread 8 deep; tap drill 3.3 x 10"
     }
   ],
+  "datums": [
+    {
+      "letter": "A",
+      "kind": "plane",
+      "feature_ref": "Bottom face"
+    },
+    {
+      "letter": "B",
+      "kind": "axis",
+      "feature_ref": "Reducer pilot bore dia",
+      "measure_id": "M03"
+    },
+    {
+      "letter": "D",
+      "kind": "axis",
+      "feature_ref": "Bearing seat dia (6204)",
+      "measure_id": "M01"
+    }
+  ],
+  "datum_scheme_note": "Datums A, B, D per ASME Y14.5 / checked drawing golden (letter C intentionally omitted).",
   "notes": [
     "Datum A = bottom face (mounts to the arm link)",
     "Datum B = 30 H7 reducer pilot bore",
@@ -75,6 +148,10 @@
     "Pocket corner radius R6, 10 mm end mill",
     "Pocket outlines per CAD model; basic dimensions from datums A and D"
   ],
+  "asset_root": "examples/hero",
+  "step_generated_by": "examples/hero/make_all.py",
   "step": "out/robot_elbow_bracket.step",
-  "image": "img/robot_elbow_bracket.png"
+  "image": "img/robot_elbow_bracket.png",
+  "image_sha256": "578a1bfa9b1d6314e189836f2697d1d8250b4954162e28984710b2743f1db4ec",
+  "image_dark_sha256": "be5152c02d435cb22ea5bd5ed3d01cc9848e641594e58af783bb564514de36d6"
 }
