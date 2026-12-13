@@ -18,12 +18,14 @@ from pydantic import BaseModel, Field
 AWG_TO_MM2: dict[int, float] = {
     10: 5.26, 12: 3.31, 14: 2.08, 16: 1.31, 18: 0.82,
     20: 0.52, 22: 0.33, 24: 0.20, 26: 0.13, 28: 0.08,
+    29: 0.0647, 30: 0.0509,
 }
 
 #: Approximate insulated aircraft/industrial hook-up wire linear mass (g/m) by AWG.
 AWG_GRAMS_PER_M: dict[int, float] = {
     10: 54.0, 12: 35.0, 14: 22.5, 16: 14.5, 18: 9.8,
     20: 6.4, 22: 4.3, 24: 2.9, 26: 2.0, 28: 1.4,
+    29: 1.0, 30: 0.7,
 }
 
 #: Approximate nominal conductor circular-mil area (CMA) by AWG (SAE AS22759/16 & /32 19-strand).
@@ -146,7 +148,7 @@ class Connector(BaseModel):
     contacts_included: bool = False
     mating_mpn: str = ""
     in_bom: bool = True
-    mass_g: float = 0.0
+    mass_g: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     pins: list[Pin] = Field(default_factory=list)
 
     def pin_map(self) -> dict[str, Pin]:
@@ -175,7 +177,7 @@ class Splice(BaseModel):
     bundle_id: str | None = None
     formboard_xy: tuple[float, float] | None = None
     station_mm: float | None = None
-    mass_g: float = 1.5
+    mass_g: float = Field(default=1.5, ge=0, allow_inf_nan=False)
 
 
 class Wire(BaseModel):
@@ -192,7 +194,7 @@ class Wire(BaseModel):
     gauge_mm2: float | None = None
     color: str = "WH"  # IEC 60757 code ("RD", "BK", "WH/BU")
     spec: str = "M22759/32"
-    length_mm: float
+    length_mm: float = Field(gt=0, allow_inf_nan=False)
     shielded: bool = False
     shield_group: str | None = None
     twisted_group: str | None = None
@@ -221,12 +223,16 @@ class Wire(BaseModel):
         if self.gauge_mm2 is not None:
             return self.gauge_mm2
         if self.gauge_awg is not None:
-            return AWG_TO_MM2.get(self.gauge_awg, 0.5)
+            if self.gauge_awg not in AWG_TO_MM2:
+                raise ValueError(f"Unknown AWG gauge {self.gauge_awg}: not in AWG_TO_MM2 lookup table")
+            return AWG_TO_MM2[self.gauge_awg]
         return 0.5
 
     @property
     def mass_g(self) -> float:
-        if self.gauge_awg is not None and self.gauge_awg in AWG_GRAMS_PER_M:
+        if self.gauge_awg is not None:
+            if self.gauge_awg not in AWG_GRAMS_PER_M:
+                raise ValueError(f"Unknown AWG gauge {self.gauge_awg}: not in AWG_GRAMS_PER_M lookup table")
             g_per_m = AWG_GRAMS_PER_M[self.gauge_awg]
         else:
             # Copper ~8.9 g/cm3 + ~40% insulation allowance
@@ -247,7 +253,7 @@ class ClampPoint(BaseModel):
     at_xy: tuple[float, float]  # formboard coordinates (mm)
     station_mm: float | None = None  # distance along trunk from primary datum (mm)
     bundle_id: str = ""
-    mass_g: float = 2.0
+    mass_g: float = Field(default=2.0, ge=0, allow_inf_nan=False)
 
 
 class BundleBranch(BaseModel):
@@ -258,7 +264,7 @@ class BundleBranch(BaseModel):
     to_node: str
     points_xy: list[tuple[float, float]] = Field(default_factory=list)
     length_mm: float | None = None  # if omitted, computed from polyline length
-    diameter_mm: float = 6.0
+    diameter_mm: float = Field(default=6.0, gt=0, allow_inf_nan=False)
     protection: str = "PET BRAID SLEEVE"
     protection_pn: str | None = None
     wire_ids: list[str] = Field(default_factory=list)
@@ -280,11 +286,11 @@ class Bundle(BaseModel):
     domain: str = ""
     protection: str = "PET BRAID SLEEVE"
     protection_pn: str | None = None
-    diameter_mm: float = 8.0
+    diameter_mm: float = Field(default=8.0, gt=0, allow_inf_nan=False)
     branches: list[BundleBranch] = Field(default_factory=list)
     clamps: list[ClampPoint] = Field(default_factory=list)
     polyline_3d_mm: list[tuple[float, float, float]] = Field(default_factory=list)
-    min_separation_mm: float = 0.0
+    min_separation_mm: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     max_clamp_pitch_mm: float | None = None
     clearance_tags: list[str] = Field(default_factory=list)
 
@@ -321,7 +327,7 @@ class HarnessComponent(BaseModel):
     category: Literal["fuse", "relay", "breaker", "diode", "switch", "sensor", "component"] = "component"
     bay: str = ""
     formboard_xy: tuple[float, float] | None = None
-    mass_g: float = 5.0
+    mass_g: float = Field(default=5.0, ge=0, allow_inf_nan=False)
 
 
 class HarnessAccessory(BaseModel):
@@ -331,12 +337,12 @@ class HarnessAccessory(BaseModel):
     part_number: str
     description: str
     spec_or_mpn: str = ""
-    qty: float = 1.0
+    qty: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     unit: str = "ea"
     category: str = "accessory"  # fuse | fuse_holder | relay | gland | tubing | ferrite | marker | accessory
     bay: str = ""
     station_mm: float | None = None
-    mass_g: float = 0.0
+    mass_g: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     ref_des: str = ""
 
 
@@ -374,7 +380,7 @@ class HarnessSpec(BaseModel):
     length_tol_mm: float = 5.0
     length_tol_plus_mm: float | None = None
     length_tol_minus_mm: float | None = None
-    wire_waste_pct: float = 10.0
+    wire_waste_pct: float = Field(default=10.0, ge=0, allow_inf_nan=False)
     domains: list[Domain] = Field(default_factory=list)
     connectors: list[Connector] = Field(default_factory=list)
     splices: list[Splice] = Field(default_factory=list)
