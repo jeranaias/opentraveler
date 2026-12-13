@@ -9,6 +9,10 @@ Routes (mounted by :func:`mfgr.api.app.create_app`, behind the same identity che
 ``POST /settings/connection/mapping``  shop work centers and materials against the mapping
 ``GET /settings/people``     auth mode, who may approve, names seen in the audit trail
 
+The four settings routes are admin routes: they need the ``approver`` role and answer
+403 to anyone else (a reviewer, or a request with no identity at all). Nothing is read,
+no Carbon call is made and no mapping or roster is disclosed before that check.
+
 Every release row is built from stored records only: the release job (who asked, when,
 the Carbon result), the append-only audit trail (who approved, when, the signed content
 hash) and refusals recorded when a release request was turned down. Nothing is sampled
@@ -24,7 +28,7 @@ import os
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
 from mfgr.api import auth
@@ -527,6 +531,20 @@ def people(svc) -> dict:
 
 # ---------------------------------------------------------------- router
 
+def require_approver(ident: Identity = Depends(auth.current_identity)) -> Identity:
+    """Gate for the admin/settings routes: only an approver may read the Carbon connection,
+    probe Carbon, read the shop-to-Carbon mapping or the approver roster.
+
+    Anyone without the ``approver`` role - a plain reviewer, or a request that carries no
+    identity at all - gets 403 before any of that is read or any Carbon call is made.
+    """
+    if not ident.has(APPROVER):
+        raise HTTPException(403, f"settings need the {APPROVER} role; "
+                                 f"{ident.user or 'this request'} has "
+                                 f"{', '.join(sorted(ident.roles)) or 'no role'}")
+    return ident
+
+
 def ops_router(svc) -> APIRouter:
     r = APIRouter(dependencies=[Depends(auth.current_identity)])
     state: dict[str, Any] = {"last_test": None}
@@ -547,20 +565,22 @@ def ops_router(svc) -> APIRouter:
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @r.get("/settings/connection")
-    def get_connection():
+    def get_connection(ident: Identity = Depends(require_approver)):
         return connection_status(svc, state["last_test"])
 
     @r.post("/settings/connection/test")
-    def post_test():
+    def post_test(ident: Identity = Depends(require_approver)):
+        # the approver is recorded before Carbon is contacted
+        log.info("Carbon connection test requested by %s (%s)", ident.user, ident.mode)
         state["last_test"] = run_connection_test(svc)
         return state["last_test"]
 
     @r.post("/settings/connection/mapping")
-    def post_mapping():
+    def post_mapping(ident: Identity = Depends(require_approver)):
         return check_mapping(svc)
 
     @r.get("/settings/people")
-    def get_people():
+    def get_people(ident: Identity = Depends(require_approver)):
         return people(svc)
 
     return r
