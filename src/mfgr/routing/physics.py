@@ -183,9 +183,27 @@ def face_mill_rate_mm2_min(cd: CuttingData) -> float:
 def _p(f: Feature, *names: str, default: float | None = None) -> float | None:
     for n in names:
         v = f.params.get(n)
-        if v is not None and v > 0:
-            return float(v)
+        if v is not None:
+            try:
+                fv = float(v)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(fv) and fv > 0:
+                return fv
     return default
+
+
+def _nonpositive(f: Feature, *names: str) -> tuple[str, float] | None:
+    for n in names:
+        v = f.params.get(n)
+        if v is not None:
+            try:
+                fv = float(v)
+            except (TypeError, ValueError):
+                return n, math.nan
+            if not (math.isfinite(fv) and fv > 0):
+                return n, fv
+    return None
 
 
 def axis_extent(geo: PartGeometry, f: Feature) -> float:
@@ -294,7 +312,11 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             n_holes += 1
             d = _p(f, "diameter")
             if d is None:
-                notes.append(f"{f.id}: hole diameter missing; assumed 6 mm")
+                bad = _nonpositive(f, "diameter")
+                if bad is not None:
+                    notes.append(f"{f.id}: degenerate hole diameter ({bad[1]:g} mm); assumed 6 mm")
+                else:
+                    notes.append(f"{f.id}: hole diameter missing; assumed 6 mm")
                 d = 6.0
             depth = hole_depth(geo, f)
             if f.kind == K.blind_hole and _missing(f, ["depth"]):
@@ -309,6 +331,8 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
                 drill_d = d
                 if f.kind == K.threaded_hole:
                     p = _p(f, "pitch", "thread_pitch")
+                    if p is None and (bad := _nonpositive(f, "pitch", "thread_pitch")) is not None:
+                        notes.append(f"{f.id}: non-positive thread {bad[0]} ({bad[1]:g} mm); assumed coarse pitch")
                     drill_d = d - (p or metric_pitch(d))
                 add("drill", drill_min(cd, drill_d, depth))
                 if f.kind == K.threaded_hole:
@@ -320,6 +344,10 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
                     cdep = _p(f, "cbore_depth", "counterbore_depth", default=d * 0.6) or d * 0.6
                     if _missing(f, ["cbore_diameter", "counterbore_diameter"]):
                         notes.append(f"{f.id}: counterbore size missing; assumed 1.6D x 0.6D")
+                    if _p(f, "cbore_depth", "counterbore_depth") is None and (
+                        bad := _nonpositive(f, "cbore_depth", "counterbore_depth")
+                    ) is not None:
+                        notes.append(f"{f.id}: non-positive {bad[0]} ({bad[1]:g} mm); assumed 0.6 x D")
                     add("counterbore", drill_min(cd, cdia, cdep) * 0.8)
         elif f.kind in (K.pocket, K.slot):
             n_pockets += 1
@@ -327,6 +355,8 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             if None in (L, W, D):
                 notes.append(f"{f.id} {f.kind.value}: the model gives no full length/width/depth, so its cut "
                              f"time is understated: check the cycle time for {f.id}")
+            if (bad := _nonpositive(f, "radius")) is not None:
+                notes.append(f"{f.id}: non-positive corner radius ({bad[1]:g} mm); check model")
             L, W, D = L or 0.0, W or 0.0, D or 0.0
             through = (f.params.get("through") or 0) > 0
             area = _p(f, "area", default=L * W) or 0.0
@@ -400,8 +430,12 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
         elif f.kind == K.turned_diameter:
             d = _p(f, "diameter")
             if d is None:
-                notes.append(f"{f.id}: turned diameter missing")
                 d = max(part_dims(geo))
+                bad = _nonpositive(f, "diameter")
+                if bad is not None:
+                    notes.append(f"{f.id}: degenerate turned diameter ({bad[1]:g} mm); assumed {d:g} mm")
+                else:
+                    notes.append(f"{f.id}: turned diameter missing")
             L = _p(f, "length") or axis_extent(geo, f)
             n = rpm(cd.vc_turn, d, MAX_RPM_LATHE)
             add("turn_finish", L / (n * cd.f_turn_finish) + L / (n * cd.f_turn_rough))  # semi + finish
@@ -410,8 +444,12 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             if L is None:
                 d = _p(f, "diameter")
                 L = math.pi * d if d else 40.0
+                if d is None and (bad := _nonpositive(f, "length", "diameter")) is not None:
+                    notes.append(f"{f.id}: non-positive chamfer {bad[0]} ({bad[1]:g} mm); assumed {L:g} mm")
             add("chamfer", L / (1200.0 * max(cd.vc_mill / 400.0, 0.25)) + 0.05)
         elif f.kind == K.fillet:
+            if (bad := _nonpositive(f, "radius", "length")) is not None:
+                notes.append(f"{f.id}: non-positive fillet {bad[0]} ({bad[1]:g} mm)")
             r = _p(f, "radius", default=2.0) or 2.0
             L = _p(f, "length", default=40.0) or 40.0
             add("fillet", (math.pi / 2 * r * L) / (cd.finish_rate_mm2_min * 0.3) + 0.05)
@@ -482,7 +520,7 @@ def laser_speed_mm_min(cd: CuttingData, t: float) -> float:
     return min(k / max(t, 0.5) ** 1.3, 30000.0)
 
 
-def _laser(op: PlannedOp, geo: PartGeometry, mat: Material) -> OpTimes:
+def _laser(op: PlannedOp, geo: PartGeometry, mat: Material, notes: list[str] | None = None) -> OpTimes:
     cd = cutting_data(mat)
     wcd = wc_data(op.wc)
     t = float(op.ctx.get("thickness") or min(stock_dims(geo)))
@@ -494,15 +532,31 @@ def _laser(op: PlannedOp, geo: PartGeometry, mat: Material) -> OpTimes:
         if f.kind == K.outer_profile:
             has_outer = True
             s = stock_dims(geo)
-            cut += _p(f, "length", "perimeter", default=2 * (s[0] + s[1])) or 0.0
+            per = _p(f, "length", "perimeter")
+            if per is None and notes is not None and (bad := _nonpositive(f, "length", "perimeter")) is not None:
+                notes.append(f"{f.id}: non-positive outer profile {bad[0]} ({bad[1]:g} mm); using stock perimeter")
+            cut += per if per is not None else 2 * (s[0] + s[1])
             pierces += 1
         elif f.kind == K.through_hole:
-            d = _p(f, "diameter", default=6.0) or 6.0
+            d = _p(f, "diameter")
+            if d is None:
+                if notes is not None:
+                    bad = _nonpositive(f, "diameter")
+                    if bad is not None:
+                        notes.append(f"{f.id}: degenerate laser hole diameter ({bad[1]:g} mm); assumed 6 mm")
+                    else:
+                        notes.append(f"{f.id}: laser hole diameter missing; assumed 6 mm")
+                d = 6.0
             cut += math.pi * d
             pierces += 1
         elif f.kind in (K.slot, K.pocket):
-            L = _p(f, "length", default=10.0) or 10.0
-            W = _p(f, "width", default=5.0) or 5.0
+            L = _p(f, "length")
+            W = _p(f, "width")
+            if L is None or W is None:
+                if notes is not None:
+                    notes.append(f"{f.id} {f.kind.value}: missing/non-positive length or width for laser cut; check model")
+                L = L or 10.0
+                W = W or 5.0
             cut += 2 * (L + W)
             pierces += 1
     if not has_outer:
@@ -652,7 +706,7 @@ def op_times(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material) -
     elif op.tag == "stock_saw":
         t = _saw(op, geo, mat)
     elif op.tag == "laser":
-        t = _laser(op, geo, mat)
+        t = _laser(op, geo, mat, notes)
     elif op.tag == "brake":
         t = _brake(op, geo, mat)
     elif op.tag == "weld":

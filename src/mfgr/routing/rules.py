@@ -769,7 +769,7 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
             cut_ops.append(op)
     elif fused:
         cut_ops += _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, need, pdims, on,
-                                   questions)
+                                   questions, gblock)
     elif on("stock_prep") and geo.stock.value in ("bar_round", "bar_rect", "plate", "tube"):
         wc, why = pick_wc(shop, "saw", sdims)
         stock_label = "tube" if is_tube_stock(part, geo) else geo.stock.value.replace("_", " ")
@@ -1135,7 +1135,7 @@ def _post_weld(part: PartInput, feats: list[Feature]) -> set[str]:
     return out
 
 
-def _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, need, pdims, on, questions):
+def _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, need, pdims, on, questions, gblock):
     """Cut the plates (laser, else saw), fit up and weld them, stress relieve when the
     print says so. Holes and slots not machined after welding are cut with the plates."""
     out: list[PlannedOp] = []
@@ -1145,23 +1145,45 @@ def _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, n
     t = max([f.params.get("thickness", 0.0) for f in gus] + [geo.sheet_thickness_mm or 0.0])
     cd = cutting_data(material) if material is not None else None
     cut = [f for f in feats if f.kind in HOLE_KINDS | {K.slot} and f.id not in post]
-    wc = next((w for w in shop.work_centers if w.kind == "laser"), None)
-    maxt = wc_data(wc).max_sheet_mm.get(cd.group, 0.0) if wc is not None and cd is not None else 0.0
-    plate_t = max(t, min(stock_dims(geo)) if not gus else t)
-    if wc is not None and cd is not None and cd.laser_k is not None and plate_t <= maxt + 1e-9:
+    sdims = stock_dims(geo)
+    sdims_desc = sorted(sdims, reverse=True)
+    plate_t = max(t, min(sdims) if not gus else t)
+    plate_dims = (sdims_desc[0], sdims_desc[1], plate_t)
+    wc: WorkCenter | None = None
+    if cd is not None and cd.laser_k is not None:
+        lasers = [
+            w for w in shop.work_centers
+            if w.kind == "laser" and fits(w, plate_dims)
+            and plate_t <= wc_data(w).max_sheet_mm.get(cd.group, 0.0) + 1e-9
+        ]
+        if lasers:
+            lasers.sort(key=lambda w: (w.machine_rate_per_hr, math.prod(w.max_envelope_mm), w.id))
+            wc = lasers[0]
+    if wc is not None:
         op = PlannedOp("laser", wc, f"Laser cut {n} plate member(s) with their holes and slots"
                        + (f" ({len(gus)} gusset(s))" if gus else ""), [f.id for f in cut])
         op.ctx["thickness"] = plate_t
         out.append(op)
         used |= {f.id for f in cut}
     else:
-        wc, why = pick_wc(shop, "saw", stock_dims(geo))
+        _, laser_why = pick_wc(shop, "laser", plate_dims)
+        wc, saw_why = pick_wc(shop, "saw", sdims)
         if wc is not None:
             out.append(PlannedOp("stock_saw", wc, f"Saw cut {n} plate member(s)"))
+        else:
+            if laser_why is None and cd is not None and cd.laser_k is not None:
+                laser_why = f"plate thickness {plate_t:g} mm exceeds laser capacity for {cd.group}"
+            elif laser_why is None:
+                laser_why = f"{material.code if material else 'material'} is not laser-cut"
+            questions.append(
+                f"No work center for cutting the weldment plates (laser: {laser_why}; saw: {saw_why})."
+            )
+            gblock.append(f"routing incomplete: no work center for cutting the weldment plates ({saw_why})")
     wc = need("weld", pdims, "welding the plates")
     if wc is not None:
         length = sum(f.params.get("length", 0.0) for f in beads) or sum(
-            2 * max(v for k, v in f.params.items() if k.startswith("leg_") and not k.endswith("_end"))
+            2 * max((v for k, v in f.params.items() if k.startswith("leg_") and not k.endswith("_end") and v is not None),
+                    default=0.0)
             for f in gus)
         op = PlannedOp("weld", wc, f"Fit up, tack and weld {n} plates ({len(beads) or 'all'} fillet weld(s))",
                        [f.id for f in beads + gus])
@@ -1173,10 +1195,19 @@ def _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, n
         used |= {f.id for f in beads + gus}
     st = _stress_text(part)
     if st and on("outside_finish"):
-        ht = next((w for w in shop.work_centers if w.id == "OSP-HT" and fits(w, pdims)), None)
+        ht = next((w for w in shop.work_centers if w.id == "OSP-HT" and fits(w, pdims)), None) or next(
+            (w for w in shop.work_centers if w.kind == "outside" and "heat" in w.name.lower() and fits(w, pdims)),
+            None,
+        )
         if ht is not None:
             out.append(PlannedOp("outside", ht, "Outside processing: stress relieve after welding, before "
                                  f"machining ({st})"))
+        else:
+            questions.append(
+                f"Stress relief ('{st}') required after welding, but no fitting heat-treat work center is "
+                "available: add the supplier process or a larger furnace."
+            )
+            gblock.append("routing incomplete: no fitting work center for post-weld stress relief")
     return out
 
 

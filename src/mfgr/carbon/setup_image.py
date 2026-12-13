@@ -51,22 +51,50 @@ def read_glb_faces(path: str | Path) -> list[tuple[int, np.ndarray, np.ndarray]]
     if js is None:
         raise ValueError(f"{path}: no JSON chunk")
     acc, views = js.get("accessors", []), js.get("bufferViews", [])
+    _index_dtypes = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32}
+    _pos_dtypes = {5126: np.float32}
 
     def arr(i: int, dtype, width: int) -> np.ndarray:
         a = acc[i]
         v = views[a["bufferView"]]
         start = v.get("byteOffset", 0) + a.get("byteOffset", 0)
-        count = a["count"] * width
-        return np.frombuffer(blob, dtype=dtype, count=count, offset=start).reshape(-1, width) if width > 1 \
-            else np.frombuffer(blob, dtype=dtype, count=count, offset=start)
+        dt = np.dtype(dtype).newbyteorder("<")
+        n = int(a["count"])
+        if n == 0:
+            return np.empty((0, width), dtype=dt) if width > 1 else np.empty((0,), dtype=dt)
+        elem_bytes = width * dt.itemsize
+        stride = v.get("byteStride")
+        if stride not in (None, 0, elem_bytes):
+            if stride < elem_bytes:
+                raise ValueError(f"{path}: invalid GLB byteStride {stride} < {elem_bytes}")
+            end = start + (n - 1) * stride + elem_bytes
+            if start < 0 or end > len(blob):
+                raise ValueError(f"{path}: GLB buffer truncated")
+            raw = np.frombuffer(blob, dtype=np.uint8, count=(n - 1) * stride + elem_bytes, offset=start)
+            strided = np.lib.stride_tricks.as_strided(raw, shape=(n, elem_bytes), strides=(stride, 1))
+            out_arr = np.ascontiguousarray(strided).view(dt)
+            return out_arr.reshape(n, width) if width > 1 else out_arr.reshape(n)
+        if start < 0 or start + n * elem_bytes > len(blob):
+            raise ValueError(f"{path}: GLB buffer truncated")
+        count = n * width
+        return np.frombuffer(blob, dtype=dt, count=count, offset=start).reshape(-1, width) if width > 1 \
+            else np.frombuffer(blob, dtype=dt, count=count, offset=start)
 
     out = []
     for node in js.get("nodes", []):
         if "mesh" not in node or "face_id" not in (node.get("extras") or {}):
             continue
         for prim in js["meshes"][node["mesh"]]["primitives"]:
-            pts = arr(prim["attributes"]["POSITION"], np.float32, 3).astype(np.float64)
-            idx = arr(prim["indices"], np.uint32, 1).astype(np.int64).reshape(-1, 3)
+            pos_idx = prim["attributes"]["POSITION"]
+            pos_ct = acc[pos_idx].get("componentType")
+            if pos_ct not in _pos_dtypes:
+                raise ValueError(f"{path}: unsupported POSITION componentType {pos_ct!r}")
+            idx_idx = prim["indices"]
+            idx_ct = acc[idx_idx].get("componentType")
+            if idx_ct not in _index_dtypes:
+                raise ValueError(f"{path}: unsupported indices componentType {idx_ct!r}")
+            pts = arr(pos_idx, _pos_dtypes[pos_ct], 3).astype(np.float64)
+            idx = arr(idx_idx, _index_dtypes[idx_ct], 1).astype(np.int64).reshape(-1, 3)
             out.append((int(node["extras"]["face_id"]), pts, idx))
     return out
 
@@ -74,15 +102,29 @@ def read_glb_faces(path: str | Path) -> list[tuple[int, np.ndarray, np.ndarray]]
 def _basis(axis: Vec3) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(eye direction, screen right, screen up) for a view down ``axis`` with a tilt."""
     a = np.array([axis.x, axis.y, axis.z], dtype=np.float64)
-    a /= np.linalg.norm(a) or 1.0
+    if not np.all(np.isfinite(a)):
+        raise ValueError("non-finite axis")
+    n = float(np.linalg.norm(a))
+    if n < 1e-12:
+        raise ValueError("degenerate axis")
+    a /= n
     ref = np.array([0.0, 0.0, 1.0]) if abs(a[2]) < 0.9 else np.array([0.0, 1.0, 0.0])
     side = np.cross(ref, a)
-    side /= np.linalg.norm(side)
+    sn = float(np.linalg.norm(side))
+    if sn < 1e-12:
+        raise ValueError("axis parallel to ref")
+    side /= sn
     up0 = np.cross(a, side)
     eye = a * 1.0 + side * 0.38 - up0 * 0.55  # from the access side, off-axis so walls show
-    eye /= np.linalg.norm(eye)
+    en = float(np.linalg.norm(eye))
+    if en < 1e-12:
+        raise ValueError("degenerate eye direction")
+    eye /= en
     right = np.cross(up0, eye)
-    right /= np.linalg.norm(right)
+    rn = float(np.linalg.norm(right))
+    if rn < 1e-12:
+        raise ValueError("degenerate camera right vector")
+    right /= rn
     up = np.cross(eye, right)
     return eye, right, up
 

@@ -170,13 +170,19 @@ def sampling_text(c: Characteristic) -> str:
     return f"AQL {s.aql:g}" if s.aql else "AQL"
 
 
+SUPPORTED_UNITS = ("mm", "deg", "kg", "ea")
+
+
 def check_text(c: Characteristic, label: str) -> str:
-    unit = c.unit if c.unit in ("deg", "kg", "ea") else "mm"
+    if c.unit not in SUPPORTED_UNITS:
+        raise ValueError(f"unsupported characteristic unit {c.unit!r} on {c.id}")
+    gauge = (c.gauge or "").strip()
+    gauge_part = f", {gauge}" if gauge else ""
     if is_attribute(c):
-        req = f"pass/fail, {c.gauge}"
+        req = f"pass/fail{gauge_part}"
     else:
         lo, hi = limits(c)
-        req = f"{_num(lo)} to {_num(hi)} {unit}, {c.gauge}"
+        req = f"{_num(lo)} to {_num(hi)} {c.unit}{gauge_part}"
     crit = ", CRITICAL" if c.critical else ""
     return f"Balloon {label}: {feature_description(c)} ({req}, {sampling_text(c)}{crit})"
 
@@ -447,8 +453,15 @@ def checks_at(d: Draft, op: Operation) -> list[Characteristic]:
     return sorted(out, key=lambda c: (not c.critical, d.inspection.characteristics.index(c)))
 
 
+def _safe_stem(s: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9._-]+", "-", s)
+    s = re.sub(r"\.{2,}", "-", s)
+    s = s.strip(".-")
+    return s or "part"
+
+
 def file_base(d: Draft) -> str:
-    return f"{d.part.part_number}_rev{d.part.revision}".replace("/", "-")
+    return f"{_safe_stem(str(d.part.part_number or ''))}_rev{_safe_stem(str(d.part.revision or ''))}"
 
 
 def setup_image_name(d: Draft, seq: int) -> str:
@@ -639,12 +652,17 @@ def floor_files(d: Draft, shop: ShopConfig | None, mapping: Any = None,
         return {}
     root = Path(out_dir) if out_dir else Path(tempfile.gettempdir()) / "mfgr-floor" / _key(d, shop, mapping)[:20]
     root.mkdir(parents=True, exist_ok=True)
+    root_resolved = root.resolve()
     out: dict[str, str] = {}
     from mfgr.exports._common import PrintInfo
 
     printed = PrintInfo(printed_by="Carbon release", printed_at=d.approved_at)
     for name, kind in view.files.items():
-        p = root / name
+        if not name or Path(name).name != name or "/" in name or "\\" in name or ".." in name or ":" in name:
+            raise ValueError(f"unsafe floor file name {name!r}")
+        p = (root_resolved / name).resolve()
+        if not p.is_relative_to(root_resolved):
+            raise ValueError(f"floor file path escapes output directory: {name!r}")
         if not p.is_file():
             part = p.with_name(p.name + ".part")
             if kind == "setup":
