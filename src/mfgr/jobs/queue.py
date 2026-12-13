@@ -33,7 +33,6 @@ CREATE TABLE IF NOT EXISTS work_queue (
 );
 CREATE INDEX IF NOT EXISTS work_queue_next ON work_queue (state, priority DESC, created_at, id);
 CREATE INDEX IF NOT EXISTS work_queue_ref ON work_queue (ref, kind);
-CREATE INDEX IF NOT EXISTS submissions_state ON submissions (state, created_at);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 INSERT OR IGNORE INTO kv (key, value) VALUES ('version', 0);
 """
@@ -80,18 +79,19 @@ class WorkQueue:
     def claim(self, kinds: tuple[str, ...] | None = None) -> dict | None:
         """The next queued job, now marked running (attempts + 1); None when the queue is empty."""
         with self.store._lock:
-            q = "SELECT * FROM work_queue WHERE state='queued'"
-            args: tuple = ()
+            q = "SELECT * FROM work_queue WHERE state='queued' AND attempts < ?"
+            args: tuple = (self.max_attempts,)
             if kinds:
                 q += f" AND kind IN ({','.join('?' * len(kinds))})"
-                args = kinds
+                args = args + kinds
             row = self.store._db.execute(q + " ORDER BY priority DESC, created_at, id LIMIT 1", args).fetchone()
             if row is None:
                 return None
             t = now()
             cur = self.store._db.execute(
                 "UPDATE work_queue SET state='running', attempts=attempts+1, started_at=?, updated_at=?, stage=?"
-                " WHERE id=? AND state='queued'", (t, t, "starting", row["id"]))
+                " WHERE id=? AND state='queued' AND attempts < ?",
+                (t, t, "starting", row["id"], self.max_attempts))
             if cur.rowcount != 1:
                 return None
             out = self._row(row)
@@ -112,15 +112,29 @@ class WorkQueue:
         """Mark a job done or failed. Call inside the transaction that stores its result."""
         t = now()
         with self.store._lock:
-            self.store._db.execute(
-                "UPDATE work_queue SET state=?, error=?, finished_at=?, updated_at=? WHERE id=?",
+            cur = self.store._db.execute(
+                "UPDATE work_queue SET state=?, error=?, finished_at=?, updated_at=?"
+                " WHERE id=? AND state='running'",
                 ("done" if ok else "failed", error, t, t, job_id))
+            if cur.rowcount != 1:
+                raise RuntimeError(f"finish({job_id}): no running job matched (already terminal or never claimed)")
             self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
 
     def requeue(self, job_id: str, error: str | None = None) -> None:
         with self.store._lock:
-            self.store._db.execute("UPDATE work_queue SET state='queued', error=?, updated_at=? WHERE id=?",
-                                   (error, now(), job_id))
+            row = self.store._db.execute(
+                "SELECT attempts FROM work_queue WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                return
+            if row["attempts"] >= self.max_attempts:
+                self.store._db.execute(
+                    "UPDATE work_queue SET state='failed', error=?, finished_at=?, updated_at=?"
+                    " WHERE id=? AND state='queued'",
+                    (error or 'max attempts reached', now(), now(), job_id))
+            else:
+                self.store._db.execute(
+                    "UPDATE work_queue SET state='queued', error=?, updated_at=? WHERE id=?",
+                    (error, now(), job_id))
         self.bump()
 
     def resume(self) -> dict:
