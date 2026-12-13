@@ -134,6 +134,7 @@ class Store:
         # for a writer), so a long write never stalls a list or a detail view
         self._local = threading.local()
         self._readers: list[sqlite3.Connection] = []
+        self._closed = False
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
@@ -152,6 +153,9 @@ class Store:
             self._db.execute("ALTER TABLE submissions ADD COLUMN part TEXT")
 
     def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
         for c in self._readers:
             try:
                 c.close()
@@ -160,6 +164,9 @@ class Store:
 
                 logging.getLogger(__name__).debug("reader connection not closed: %s", exc)
         self._readers.clear()
+        with contextlib.suppress(Exception):
+            getattr(self._local, "db", None)
+            self._local.db = None
         self._db.close()
 
     # ---------- transactions ----------
@@ -221,6 +228,8 @@ class Store:
         return _Tx()
 
     def _reader(self) -> sqlite3.Connection:
+        if self._closed:
+            raise RuntimeError("Store is closed")
         c = getattr(self._local, "db", None)
         if c is None:
             c = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
@@ -268,8 +277,8 @@ class Store:
                 raise NotFound(draft.id)
             if row["status"] == DraftStatus.released.value and not allow_frozen:
                 raise FrozenDraft(f"draft {draft.id} is released and frozen")
-            self._db.execute("UPDATE drafts SET status=?, data=?, updated_at=? WHERE id=?",
-                             (draft.status.value, draft.model_dump_json(), now(), draft.id))
+            self._db.execute("UPDATE drafts SET status=?, data=?, part_number=?, updated_at=? WHERE id=?",
+                             (draft.status.value, draft.model_dump_json(), draft.part.part_number, now(), draft.id))
             self._notify(draft)
 
     def get_draft(self, draft_id: str) -> Draft:
@@ -296,12 +305,13 @@ class Store:
         out = []
         for r in rows:
             d = json.loads(r["data"])
+            _p = d.get("part", {})
             out.append({"id": r["id"], "root_id": r["root_id"], "revision": r["revision"],
                         "status": r["status"], "part_number": r["part_number"],
-                        "part_revision": d["part"]["revision"],
-                        "description": d["part"].get("description", ""),
-                        "project": d["part"].get("project"), "customer": d["part"].get("customer"),
-                        "make_buy": d["part"].get("make_buy", "make"),
+                        "part_revision": _p.get("revision", ""),
+                        "description": _p.get("description", ""),
+                        "project": _p.get("project"), "customer": _p.get("customer"),
+                        "make_buy": _p.get("make_buy", "make"),
                         "family": (d.get("routing") or {}).get("family"),
                         "created_at": r["created_at"], "updated_at": r["updated_at"]})
             if counts is not None:
@@ -603,6 +613,8 @@ class Store:
 
     def audit_rows(self, actions: tuple[str, ...]) -> list[dict]:
         """Audit rows with one of ``actions``, across all drafts, oldest first."""
+        if not actions:
+            return []
         marks = ",".join("?" * len(actions))
         rows = self._q(f"SELECT * FROM audit WHERE action IN ({marks}) ORDER BY seq", actions)
         out = []
@@ -615,8 +627,14 @@ class Store:
 
     def actors(self) -> list[dict]:
         """Every name in the audit trail: when it last acted and how it was identified then."""
-        rows = self._q("SELECT actor, MAX(at) AS last_at, auth, COUNT(*) AS n FROM audit"
-                       " WHERE actor != 'system' GROUP BY actor ORDER BY last_at DESC")
+        rows = self._q(
+            "SELECT a.actor, a.at AS last_at, a.auth, cnt.n"
+            " FROM audit a"
+            " JOIN (SELECT actor, MAX(at) AS max_at, COUNT(*) AS n FROM audit"
+            "       WHERE actor != 'system' GROUP BY actor) cnt"
+            "   ON a.actor = cnt.actor AND a.at = cnt.max_at"
+            " ORDER BY cnt.n DESC, a.at DESC"
+        )
         return [{"user": r["actor"], "last_at": r["last_at"], "actions": r["n"],
                  "auth": None if r["auth"] is None else json.loads(r["auth"])} for r in rows]
 
