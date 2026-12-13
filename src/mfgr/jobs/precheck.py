@@ -9,6 +9,7 @@ expensive steps start. Nothing here imports OCCT, so a hostile file cannot crash
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import asdict, dataclass
@@ -40,6 +41,7 @@ class Precheck:
     #: the faceted path and a longer time budget apply
     heavy: bool
     truncated: bool = False
+    scanned_bytes: int = 0
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -48,15 +50,17 @@ class Precheck:
 def precheck(step_path: str, max_scan_bytes: int = 512 * 1024 * 1024) -> Precheck:
     if not step_path or not os.path.isfile(step_path):
         return Precheck(size_bytes=0, faces=0, planes=0, edges_per_face=0.0, solids=0, surface_shells=0,
-                        tessellated=0, kind="none", heavy=False)
+                        tessellated=0, kind="unknown", heavy=False)
     size = os.path.getsize(step_path)
     ext = os.path.splitext(step_path)[1].lower()
     if ext in (".dxf", ".svg"):
         return Precheck(size_bytes=size, faces=0, planes=0, edges_per_face=0.0, solids=0, surface_shells=0,
-                        tessellated=0, kind="profile", heavy=False)
+                        tessellated=0, kind="unknown", heavy=False)
     if ext in (".stl", ".obj", ".glb", ".3mf"):
-        return Precheck(size_bytes=size, faces=0, planes=0, edges_per_face=0.0, solids=1, surface_shells=0,
-                        tessellated=1, kind="mesh", heavy=size > 10 * 1024 * 1024)
+        mesh_heavy = size > 10 * 1024 * 1024
+        mesh_faces = max(1, size // 50) if mesh_heavy else 0
+        return Precheck(size_bytes=size, faces=mesh_faces, planes=0, edges_per_face=0.0, solids=1, surface_shells=0,
+                        tessellated=1, kind="mesh", heavy=mesh_heavy)
     counts = dict.fromkeys(_COUNT, 0)
     max_scan = max(0, int(max_scan_bytes))
     chunk_size = 1 << 20
@@ -70,9 +74,12 @@ def precheck(step_path: str, max_scan_bytes: int = 512 * 1024 * 1024) -> Prechec
             if name in counts:
                 counts[name] += 1
         # complex entities: "#12 = ( ... MANIFOLD_SOLID_BREP ( ..." have no "= NAME(" prefix
-        if rec.lstrip().startswith(b"(") or b"=(" in rec or b"= (" in rec:
+        if b"BREP" in rec and (rec.lstrip()[:1] == b"(" or b"=(" in rec or b"= (" in rec):
+            # Strip STEP comments (* ... *) and quoted strings to avoid false matches
+            clean = re.sub(rb"\([^)]*\)", b"", rec)
+            clean = re.sub(rb"'[^']*'", b"", clean)
             for name in (b"MANIFOLD_SOLID_BREP", b"BREP_WITH_VOIDS", b"FACETED_BREP"):
-                if name + b"(" in rec or name + b" (" in rec:
+                if name + b"(" in clean or name + b" (" in clean:
                     counts[name] += 1
 
     buf = b""
@@ -131,7 +138,7 @@ def precheck(step_path: str, max_scan_bytes: int = 512 * 1024 * 1024) -> Prechec
     return Precheck(size_bytes=size, faces=faces, planes=counts[b"PLANE"], edges_per_face=round(epf, 2),
                     solids=solids, surface_shells=shells, tessellated=tess, kind=kind,
                     heavy=kind in ("faceted", "mesh") or faces > 5000 or truncated or oversized_line,
-                    truncated=truncated)
+                    truncated=truncated, scanned_bytes=read)
 
 
 #: the job's wall-clock budget: a base, plus time per face over the free allowance (a 15,000
@@ -142,6 +149,9 @@ MAX_TIMEOUT_S = 1800.0
 
 
 def job_timeout(pc: Precheck | None, base_s: float) -> float:
+    if not (isinstance(base_s, (int, float)) and math.isfinite(base_s) and base_s > 0):
+        base_s = 60.0
+    base_s = min(base_s, MAX_TIMEOUT_S)
     faces = pc.faces if pc else 0
     extra = max(0, faces - TIMEOUT_FREE_FACES) * TIMEOUT_S_PER_FACE
     return min(base_s + extra, max(base_s, MAX_TIMEOUT_S))
