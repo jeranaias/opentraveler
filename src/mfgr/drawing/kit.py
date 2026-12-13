@@ -83,12 +83,12 @@ FCF_FONT_MM = 3.50
 
 
 def _scale_str(s: float) -> str:
-    f = Fraction(s).limit_denominator(1000)
+    if s <= 0:
+        raise ValueError(f"Drawing scale must be positive, got {s}")
+    f = Fraction(float(s)).limit_denominator(1000)
     if f >= 1:
         return f"{f.numerator}:{f.denominator}" if f.denominator != 1 else f"{f.numerator}:1"
-    inv = 1.0 / s
-    t = f"{inv:.2f}".rstrip("0").rstrip(".")
-    return f"1:{t}"
+    return f"{f.numerator}:{f.denominator}"
 
 
 def _fmt_num(v: float, dec: int = 2) -> str:
@@ -119,26 +119,32 @@ def is_disconnected_kit(geo: PartGeometry | None) -> bool:
 
         if stacked_bodies(geo):
             return False
-    except Exception as exc:
-        logging.getLogger(__name__).debug("stacked_bodies probe skipped: %s", exc)
+    except ImportError as exc:
+        logging.getLogger(__name__).warning("stacked_bodies check unavailable; failing closed: %s", exc)
+        return False
+    unit_s = str(getattr(geo, "unit", "mm") or "mm").strip().lower()
+    unit_to_mm = 25.4 if unit_s in ("in", "inch", "inches") else 1.0
     ms = geo.members
     for i in range(len(ms)):
         a = ms[i].bbox
         for j in range(i + 1, len(ms)):
             b = ms[j].bbox
             touching = all(
-                getattr(a.min, k) <= getattr(b.max, k) + 1.0
-                and getattr(b.min, k) <= getattr(a.max, k) + 1.0
+                getattr(a.min, k) * unit_to_mm <= getattr(b.max, k) * unit_to_mm + 1.0
+                and getattr(b.min, k) * unit_to_mm <= getattr(a.max, k) * unit_to_mm + 1.0
                 for k in "xyz"
             )
             if touching:
                 return False
-    ov = geo.bbox.size
+    ov = [float(v) * unit_to_mm for v in geo.bbox.size]
     ov_vol = max(1e-6, ov[0] * ov[1] * ov[2])
-    mem_vol = sum(max(1e-6, m.bbox.size[0] * m.bbox.size[1] * m.bbox.size[2]) for m in ms)
+    mem_vol = sum(
+        max(1e-6, (m.bbox.size[0] * unit_to_mm) * (m.bbox.size[1] * unit_to_mm) * (m.bbox.size[2] * unit_to_mm))
+        for m in ms
+    )
     spread_ax = max(range(3), key=lambda k: ov[k])
     ak = "xyz"[spread_ax]
-    intervals = sorted((getattr(m.bbox.min, ak), getattr(m.bbox.max, ak)) for m in ms)
+    intervals = sorted((getattr(m.bbox.min, ak) * unit_to_mm, getattr(m.bbox.max, ak) * unit_to_mm) for m in ms)
     max_gap = max((b[0] - a[1] for a, b in zip(intervals, intervals[1:])), default=0.0)
     max_span = max((hi - lo for lo, hi in intervals), default=1.0)
     return (mem_vol / ov_vol) < 0.35 or max_gap >= max(20.0, 0.5 * max_span)
@@ -175,6 +181,9 @@ class KitPiece:
     v_plan: View | None = None
     v_end: View | None = None
     v_elev: View | None = None
+    plan_length_mm: float = 0.0
+    stack_span_mm: float = 0.0
+    section_degraded: bool = False
 
     @property
     def max_dim_mm(self) -> float:
@@ -234,7 +243,13 @@ def _end_section_metrics(vpts: list[tuple[float, float, float]], spread_axis: in
     """Measure exact chord, base height, and wedge apex angles at an end section."""
     ep = [p for p in vpts if abs(p[spread_axis] - sta_val) < 0.08]
     if len(ep) < 3:
-        ep = vpts
+        return {
+            "c_min": None, "c_max": None,
+            "t_min": None, "t_max": None,
+            "chord": None, "height": None,
+            "wedge_ang": None, "u_slope": None, "l_slope": None,
+            "degraded": True,
+        }
     cs = [p[chord_ax] for p in ep]
     ts = [p[thick_ax] for p in ep]
     c_min, c_max = min(cs), max(cs)
@@ -246,6 +261,7 @@ def _end_section_metrics(vpts: list[tuple[float, float, float]], spread_axis: in
         "t_min": t_min, "t_max": t_max,
         "chord": chord, "height": height,
         "wedge_ang": None, "u_slope": None, "l_slope": None,
+        "degraded": False,
     }
     if chord < 1.0 or height < 0.5:
         return out
@@ -312,11 +328,6 @@ def analyze_kit_solids(step_path: str, geo: PartGeometry, declared_mass_kg: floa
             handed_side = "LH (-Y)"
         elif all_pos:
             handed_side = "RH (+Y)"
-    else:
-        if all(s.bounding_box().min.Y > 10.0 for s in sols):
-            handed_side = "RH (+Y)"
-        elif all(s.bounding_box().max.Y < -10.0 for s in sols):
-            handed_side = "LH (-Y)"
 
     # Detect Z-stacked flat constant-thickness plates (e.g. upper/lower servo shelves separated along Z)
     is_z_stacked_plate = (
@@ -354,7 +365,10 @@ def analyze_kit_solids(step_path: str, geo: PartGeometry, declared_mass_kg: floa
         chord_ax, thick_ax = 0, 1
         end_view_side = "right"
 
-    tot_vol = sum(float(s.volume) for s in sols) or 1.0
+    vols = [float(s.volume) for s in sols]
+    tot_vol = sum(vols)
+    if tot_vol <= 0.0 or any(v <= 0.0 for v in vols):
+        raise ValueError(f"Degenerate zero/negative solid volume in {step_path}: {vols}")
     if declared_mass_kg and declared_mass_kg > 0:
         tot_mass_g = float(declared_mass_kg) * 1000.0
     else:
@@ -381,20 +395,33 @@ def analyze_kit_solids(step_path: str, geo: PartGeometry, declared_mass_kg: floa
             sta_inb, sta_out = s1, s0  # e.g. -451.0 -> -471.5
         else:
             sta_inb, sta_out = s0, s1  # e.g. +451.0 -> +471.5 or Z +49.95 -> +53.30
+        stack_span = abs(s1 - s0)
         if is_z_stacked_plate:
-            span = bmax[0] - bmin[0]  # plan length along X
+            plan_length = bmax[0] - bmin[0]
+            span = plan_length  # families/plans.py binds Item span/length & C001/C004 on plan length
             vpts = [(float(v.X), float(v.Y), float(v.Z)) for v in sol.vertices()]
             e_inb = _end_section_metrics(vpts, 0, bmin[0], chord_ax, thick_ax)
             e_out = _end_section_metrics(vpts, 0, bmax[0], chord_ax, thick_ax)
             # Ensure exact broad-face thickness (avoid minor facet rounding discrepancy)
             thk_exact = round(bmax[2] - bmin[2], 3)
-            e_inb["height"] = thk_exact
-            e_out["height"] = thk_exact
+            if not e_inb.get("degraded"):
+                e_inb["height"] = thk_exact
+            if not e_out.get("degraded"):
+                e_out["height"] = thk_exact
         else:
-            span = abs(s1 - s0)
+            span = stack_span
+            plan_length = span
             vpts = [(float(v.X), float(v.Y), float(v.Z)) for v in sol.vertices()]
             e_inb = _end_section_metrics(vpts, spread_axis, sta_inb, chord_ax, thick_ax)
             e_out = _end_section_metrics(vpts, spread_axis, sta_out, chord_ax, thick_ax)
+
+        sec_degraded = bool(e_inb.get("degraded") or e_out.get("degraded"))
+        fallback_chord = bmax[chord_ax] - bmin[chord_ax]
+        fallback_thick = round(bmax[2] - bmin[2], 3) if is_z_stacked_plate else (bmax[thick_ax] - bmin[thick_ax])
+        chord_inb_v = float(e_inb["chord"]) if e_inb.get("chord") is not None else fallback_chord
+        chord_out_v = float(e_out["chord"]) if e_out.get("chord") is not None else fallback_chord
+        height_inb_v = float(e_inb["height"]) if e_inb.get("height") is not None else fallback_thick
+        height_out_v = float(e_out["height"]) if e_out.get("height") is not None else fallback_thick
 
         # Face planarity inspection for Datums A (fwd plane) and B (parallel end planes)
         end_normals: list[np.ndarray] = []
@@ -412,7 +439,7 @@ def analyze_kit_solids(step_path: str, geo: PartGeometry, declared_mass_kg: floa
                     for i in range(len(end_normals)) for j in range(i + 1, len(end_normals)))
         )
 
-        if is_z_stacked_plate:
+        if is_z_stacked_plate or sec_degraded:
             aft_sweep = None
             fwd_sweep = None
         else:
@@ -445,13 +472,13 @@ def analyze_kit_solids(step_path: str, geo: PartGeometry, declared_mass_kg: floa
             sta_inb=sta_inb,
             sta_out=sta_out,
             span_mm=span,
-            chord_inb=e_inb["chord"],
-            chord_out=e_out["chord"],
-            height_inb=e_inb["height"],
-            height_out=e_out["height"],
-            wedge_angle_deg=None if is_z_stacked_plate else e_inb["wedge_ang"],
-            upper_slope_deg=None if is_z_stacked_plate else e_inb["u_slope"],
-            lower_slope_deg=None if is_z_stacked_plate else e_inb["l_slope"],
+            chord_inb=chord_inb_v,
+            chord_out=chord_out_v,
+            height_inb=height_inb_v,
+            height_out=height_out_v,
+            wedge_angle_deg=None if (is_z_stacked_plate or sec_degraded) else e_inb["wedge_ang"],
+            upper_slope_deg=None if (is_z_stacked_plate or sec_degraded) else e_inb["u_slope"],
+            lower_slope_deg=None if (is_z_stacked_plate or sec_degraded) else e_inb["l_slope"],
             aft_sweep_deg=aft_sweep,
             fwd_sweep_deg=fwd_sweep,
             has_parallel_ends=has_par_ends,
@@ -459,6 +486,9 @@ def analyze_kit_solids(step_path: str, geo: PartGeometry, declared_mass_kg: floa
             v_plan=v_plan,
             v_end=v_end,
             v_elev=v_elev,
+            plan_length_mm=plan_length,
+            stack_span_mm=stack_span,
+            section_degraded=sec_degraded,
         ))
 
     # Gaps along spread axis (in ascending coordinate order)
@@ -614,11 +644,17 @@ def _dim_angle(
     radius: float, label: str, r_start1: float = 2.0, r_start2: float = 2.0,
     text_out_deg: float | None = None, fs: float = SHEET_FONT_MM, owner: str = "dim",
 ) -> Rect:
-    """ASME Y14.5 angular dimension with true circular arc, extension rays, and exact arrowheads."""
-    if ang2_deg < ang1_deg:
-        ang1_deg, ang2_deg = ang2_deg, ang1_deg
+    """ASME Y14.5 angular dimension with true circular arc, extension rays, and minor sweep <= 180 deg."""
+    a1 = math.radians(ang1_deg) % (2.0 * math.pi)
+    a2 = math.radians(ang2_deg) % (2.0 * math.pi)
+    delta = (a2 - a1) % (2.0 * math.pi)
+    if delta > math.pi:
+        a1, a2 = a2, a1
         r_start1, r_start2 = r_start2, r_start1
-    a1, a2 = math.radians(ang1_deg), math.radians(ang2_deg)
+        delta = (a2 - a1) % (2.0 * math.pi)
+    a2 = a1 + delta
+    if delta <= 1e-4 or delta > math.pi + 1e-6:
+        raise ValueError(f"Invalid angular sweep {math.degrees(delta):.3f} deg for {label}")
     # Extension rays from beyond geometry to radius + 2.0
     for a, rs in ((a1, r_start1), (a2, r_start2)):
         if radius + 2.0 > rs:
@@ -749,16 +785,17 @@ def _sample_profile_curve(
     bx0, by0 = v_end.bbox[0], v_end.bbox[1]
     best_pts: list[tuple[float, float]] | None = None
     best_err = 1e9
+    match_tol = max(0.35, 1.2 * max(sc, 0.5))
     for pl in v_end.visible:
         if len(pl) < 2:
             continue
         pts = [(r_end[0] + (q[0] - bx0) * sc, r_end[1] + (q[1] - by0) * sc) for q in pl]
         e_fwd = math.hypot(pts[0][0] - apex[0], pts[0][1] - apex[1]) + math.hypot(pts[-1][0] - top_pt[0], pts[-1][1] - top_pt[1])
         e_rev = math.hypot(pts[-1][0] - apex[0], pts[-1][1] - apex[1]) + math.hypot(pts[0][0] - top_pt[0], pts[0][1] - top_pt[1])
-        if e_fwd < best_err and e_fwd < 1.2:
+        if e_fwd < best_err and e_fwd < match_tol:
             best_err = e_fwd
             best_pts = pts
-        if e_rev < best_err and e_rev < 1.2:
+        if e_rev < best_err and e_rev < match_tol:
             best_err = e_rev
             best_pts = list(reversed(pts))
     if not best_pts:
@@ -778,7 +815,12 @@ def _sample_profile_curve(
             tx, ty = b[0] - a[0], b[1] - a[1]
             break
         acc += sl
-    tlen = math.hypot(tx, ty) or 1.0
+    tlen = math.hypot(tx, ty)
+    if tlen <= 1e-9:
+        tx, ty = top_pt[0] - apex[0], top_pt[1] - apex[1]
+        tlen = math.hypot(tx, ty)
+        if tlen <= 1e-9:
+            raise ValueError("Degenerate zero-length profile curve tangent between identical endpoints")
     tx, ty = tx / tlen, ty / tlen
     # Pick outward normal strictly pointing away from solid interior
     n1 = (ty, -tx)
@@ -787,6 +829,8 @@ def _sample_profile_curve(
         nx, ny = n1 if n1[0] >= n2[0] else n2
     else:
         nx, ny = n1 if n1[0] <= n2[0] else n2
+    if math.hypot(nx, ny) <= 1e-9:
+        raise ValueError("Degenerate zero-length profile curve normal")
     return (px, py), (tx, ty), (nx, ny)
 
 
@@ -956,19 +1000,9 @@ def _choose_detail_scale(kit: KitGeometry, grid_w: float, grid_h: float, use_asy
 
 
 def _piece_plan_corners(p: KitPiece, rect: Rect, sc: float) -> dict[str, tuple[float, float]]:
-    """Map actual 3D solid corner vertices onto sheet coords in Plan view."""
+    """Derive exact extreme Plan view corner sheet coordinates directly from visible polylines."""
     v = p.v_plan
     bx0, by0 = v.bbox[0], v.bbox[1]
-
-    def to_sh(pt_3d: tuple[float, float, float]) -> tuple[float, float]:
-        u, w = v.project(pt_3d)
-        return (rect[0] + (u - bx0) * sc, rect[1] + (w - by0) * sc)
-
-    # Extract 3D vertices from visible polylines directly (exact!)
-    pts = [to_sh((x, y, z)) for x in (p.bbox_min[0], p.bbox_max[0])
-           for y in (p.bbox_min[1], p.bbox_max[1])
-           for z in (p.bbox_min[2], p.bbox_max[2])]
-    # Actual projected visible vertices in sheet coordinates
     vsh = [(rect[0] + (q[0] - bx0) * sc, rect[1] + (q[1] - by0) * sc)
            for pl in v.visible for q in pl]
     xs = [q[0] for q in vsh] or [rect[0], rect[2]]
@@ -994,23 +1028,19 @@ def _end_view_key_pts(p: KitPiece, rect: Rect, sc: float) -> dict[str, tuple[flo
                 "bot_apex": (0.5 * (rect[0] + rect[2]), rect[1]),
                 "inb_top_l": (rect[0], rect[3]), "inb_top_r": (rect[2], rect[3]),
                 "inb_bot": (0.5 * (rect[0] + rect[2]), rect[1])}
-    # Inboard vertices have the widest Z-span (thickest section at inboard end)
-    # In Profile End View: x = ±Z, y = -X (so fwd face is TOP, TE apex is BOTTOM!)
-    ymin = min(q[1] for q in vsh)
     ymax = max(q[1] for q in vsh)
-    # Inboard face points: match exact height_inb * sc span in X
-    h_inb_sh = p.height_inb * sc
-    # Group points by y near top (fwd face) and bottom (TE)
-    inb_y_top = max(q[1] for q in vsh if abs(q[0] - rect[0]) < 0.35 or abs(q[0] - rect[2]) < 0.35)
-    # Find points on the inboard end face directly by projecting 3D vertices at sta_inb!
+    pts_inb = [q for q in vsh if abs(q[0] - rect[0]) < 0.35 or abs(q[0] - rect[2]) < 0.35]
+    inb_y_top = max((q[1] for q in pts_inb), default=ymax)
     return {
-        "top_l": (rect[0], ymax),
-        "top_r": (rect[2], ymax),
+        "top_l": (rect[0], inb_y_top),
+        "top_r": (rect[2], inb_y_top),
         "bot_apex": min(vsh, key=lambda q: q[1]),
     }
 
 
-def _project_inb_profile_pts(p: KitPiece, v: View, rect: Rect, sc: float, spread_axis: int) -> dict[str, tuple[float, float]]:
+def _project_inb_profile_pts(
+    p: KitPiece, v: View, rect: Rect, sc: float, spread_axis: int, *, unit: str = "mm",
+) -> dict[str, tuple[float, float]]:
     """Exact sheet coords of the inboard end face triangle/rectangle vertices in view `v`."""
     from OCP.TopAbs import TopAbs_VERTEX
     from OCP.TopExp import TopExp_Explorer
@@ -1020,6 +1050,9 @@ def _project_inb_profile_pts(p: KitPiece, v: View, rect: Rect, sc: float, spread
     bx0, by0 = v.bbox[0], v.bbox[1]
     pts_inb: list[tuple[float, float]] = []
     pts_out: list[tuple[float, float]] = []
+    seen_inb: set[tuple[int, int]] = set()
+    seen_out: set[tuple[int, int]] = set()
+    sta_tol = 0.15 / (25.4 if str(unit).lower() in ("in", "inch", "inches") else 1.0)
     exp = TopExp_Explorer(p.solid_raw, TopAbs_VERTEX)
     to_v = getattr(TopoDS, "Vertex_s", TopoDS.Vertex)
     while exp.More():
@@ -1028,11 +1061,14 @@ def _project_inb_profile_pts(p: KitPiece, v: View, rect: Rect, sc: float, spread
         xyz = (float(gp.X()), float(gp.Y()), float(gp.Z()))
         u, w = v.project(xyz)
         sp = (rect[0] + (u - bx0) * sc, rect[1] + (w - by0) * sc)
-        if abs(xyz[spread_axis] - p.sta_inb) < 0.15:
-            if not any(math.hypot(sp[0] - q[0], sp[1] - q[1]) < 0.05 for q in pts_inb):
+        key = (round(sp[0] * 20), round(sp[1] * 20))
+        if abs(xyz[spread_axis] - p.sta_inb) < sta_tol:
+            if key not in seen_inb:
+                seen_inb.add(key)
                 pts_inb.append(sp)
-        elif abs(xyz[spread_axis] - p.sta_out) < 0.15:
-            if not any(math.hypot(sp[0] - q[0], sp[1] - q[1]) < 0.05 for q in pts_out):
+        elif abs(xyz[spread_axis] - p.sta_out) < sta_tol:
+            if key not in seen_out:
+                seen_out.add(key)
                 pts_out.append(sp)
         exp.Next()
 
@@ -1078,9 +1114,7 @@ def _draw_piece_block(
     """
     dim_records: list[tuple[str, str, int | None, str | None]] = []
     bx0, by0, bx1, by1 = box
-    pw, ph = p.v_plan.size[0] * sc, p.v_plan.size[1] * sc
-    ew, eh = p.v_end.size[0] * sc, p.v_end.size[1] * sc
-    elw, elh = p.v_elev.size[0] * sc, p.v_elev.size[1] * sc
+    box_w, box_h = max(10.0, bx1 - bx0), max(10.0, by1 - by0)
     end_right = (kit.end_view_side == "right")
 
     is_wedge_gdt = bool(show_datums and show_fcf and p.wedge_angle_deg is not None and add_detail_circle is None)
@@ -1089,24 +1123,47 @@ def _draw_piece_block(
         else (26.0 if show_datums else (22.0 if add_detail_circle is not None else 20.0))
     )
     gap_y = 25.0 if (show_datums and kit.is_z_stacked_plate) else (20.0 if show_datums else 16.0)
-    det_r = (max(ew, eh) * 0.55 + 3.0) if add_detail_circle is not None else 0.0
-    if is_wedge_gdt:
-        ch_off = 35.0  # clean open bay between lower airfoil face (Datum C + [⌓|0.25]) and chord dim
-    elif add_detail_circle is not None:
-        ch_off = max(12.0, det_r - ew * 0.5 + 8.0)
-    else:
-        ch_off = 12.0
+    top_pad = 27.0
 
-    # Place Plan, aligned End View (left or right), and aligned Elevation (directly below Plan)
-    tot_vw = pw + gap_x + ew
-    # Leave generous margin on the chord/FCF side while staying strictly inside `box`
-    need_left = (ch_off + 20.0) if not end_right else 28.0
-    need_right = (ch_off + 20.0) if end_right else 28.0
-    avail_pad = max(0.0, (bx1 - bx0) - tot_vw)
+    # Ensure views + dimension/callouts stay strictly inside `box` (shrink `sc` if needed)
+    def _layout_fit(scale_cand: float):
+        pw_c, ph_c = p.v_plan.size[0] * scale_cand, p.v_plan.size[1] * scale_cand
+        ew_c, eh_c = p.v_end.size[0] * scale_cand, p.v_end.size[1] * scale_cand
+        elw_c, elh_c = p.v_elev.size[0] * scale_cand, p.v_elev.size[1] * scale_cand
+        det_r_c = (max(ew_c, eh_c) * 0.55 + 3.0) if add_detail_circle is not None else 0.0
+        ch_off_c = 35.0 if is_wedge_gdt else (max(12.0, det_r_c - ew_c * 0.5 + 8.0) if add_detail_circle is not None else 12.0)
+        tot_vw_c = pw_c + gap_x + ew_c
+        n_left_c = (ch_off_c + 20.0) if not end_right else 28.0
+        n_right_c = (ch_off_c + 20.0) if end_right else 28.0
+        fits_w = (n_left_c + tot_vw_c + n_right_c) <= box_w + 1.0
+        fits_h = (top_pad + ph_c + gap_y + elh_c + 14.0) <= box_h + 1.0
+        return fits_w and fits_h, pw_c, ph_c, ew_c, eh_c, elw_c, elh_c, ch_off_c, tot_vw_c, n_left_c, n_right_c
+
+    eff_sc = sc
+    ok_fit, pw, ph, ew, eh, elw, elh, ch_off, tot_vw, need_left, need_right = _layout_fit(eff_sc)
+    if not ok_fit:
+        for cand_sc in sorted({*ISO_SCALES, 0.25, 0.02, 0.01}, reverse=True):
+            if cand_sc < sc:
+                tup = _layout_fit(cand_sc)
+                eff_sc = cand_sc
+                _, pw, ph, ew, eh, elw, elh, ch_off, tot_vw, need_left, need_right = tup
+                if tup[0]:
+                    break
+        if eff_sc == sc:
+            raw_w = max(1e-6, p.v_plan.size[0] + p.v_end.size[0])
+            raw_h = max(1e-6, p.v_plan.size[1] + p.v_elev.size[1])
+            ratio = min((box_w - gap_x - 48.0) / raw_w, (box_h - top_pad - gap_y - 14.0) / raw_h)
+            if ratio > 0.01 and ratio < eff_sc:
+                eff_sc = ratio
+                _, pw, ph, ew, eh, elw, elh, ch_off, tot_vw, need_left, need_right = _layout_fit(eff_sc)
+    sc = eff_sc
+
+    avail_pad = max(0.0, box_w - tot_vw)
     left_pad = max(need_left, avail_pad * (0.24 if end_right else 0.68))
-    if left_pad + tot_vw + need_right > (bx1 - bx0):
-        left_pad = max(18.0, (bx1 - bx0) - tot_vw - need_right)
-    top_pad = 27.0  # consistent top datum baseline across pieces in the same row (clear of header underline)
+    if left_pad + tot_vw + need_right > box_w:
+        left_pad = max(8.0, min(left_pad, box_w - tot_vw - need_right))
+    if left_pad + tot_vw > box_w - 4.0:
+        left_pad = max(2.0, 0.5 * (box_w - tot_vw))
 
     if end_right:
         plan_ox = bx0 + left_pad
@@ -1118,7 +1175,7 @@ def _draw_piece_block(
     plan_oy = by1 - top_pad - ph
     end_oy = plan_oy  # EXACT 3rd-angle horizontal alignment with Plan!
     elev_ox = plan_ox  # EXACT 3rd-angle vertical alignment with Plan!
-    elev_oy = plan_oy - gap_y - elh
+    elev_oy = max(by0 + 12.0, plan_oy - gap_y - elh)
 
     # Subtle item section title at top-left of block
     if kit.is_z_stacked_plate:
@@ -1149,15 +1206,27 @@ def _draw_piece_block(
     bmap = balloons or {}
 
     def _maybe_balloon(key: str, bx: float, by: float, dim_txt: str, vname: str) -> None:
-        if key in bmap:
-            bno, cid = bmap[key]
+        idx_suffix = f"_{p.index}"
+        base_key = key[:-len(idx_suffix)] if key.endswith(idx_suffix) else key
+        resolved_key = key
+        if resolved_key not in bmap:
+            if f"{base_key}_{p.index}" in bmap:
+                resolved_key = f"{base_key}_{p.index}"
+            elif base_key in bmap and p.index == 1:
+                resolved_key = base_key
+            else:
+                dim_records.append((None, dim_txt, None, vname))
+                return
+        if resolved_key in bmap:
+            bno, cid = bmap[resolved_key]
             _draw_balloon(sh, bx, by, bno, cid)
             dim_records.append((cid, dim_txt, bno, vname))
         else:
             dim_records.append((None, dim_txt, None, vname))
 
-    # 1. SPAN dimension above Plan View (balloon sits cleanly ABOVE text, clear of dim & ext lines!)
-    span_lbl = _fmt_dim(p.span_mm)
+    # 1. SPAN / PLAN LENGTH dimension above Plan View (balloon sits cleanly ABOVE text, clear of dim & ext lines!)
+    plan_span_val = (p.plan_length_mm or p.span_mm) if kit.is_z_stacked_plate else p.span_mm
+    span_lbl = _fmt_dim(plan_span_val)
     y_span_dim = r_plan[3] + 8.5
     rb_span = _dim_h(sh, r_plan[0], r_plan[2], corners["l_top"][1], corners["r_top"][1], y_span_dim,
                      span_lbl, text_side="left" if end_right else "right")
@@ -1257,9 +1326,10 @@ def _draw_piece_block(
         ang_l = math.degrees(math.atan2(inb_pts["top_l"][1] - ay_p, inb_pts["top_l"][0] - ax_p))
         ang_r = math.degrees(math.atan2(inb_pts["top_r"][1] - ay_p, inb_pts["top_r"][0] - ax_p))
         a_lo, a_hi = min(ang_l, ang_r), max(ang_l, ang_r)
+        out_deg = (a_hi - 180.0) + 18.0 if end_right else (a_lo - 180.0) - 18.0
         _dim_angle(sh, ax_p, ay_p, a_lo - 180.0, a_hi - 180.0, radius=14.0,
                    label=f"({p.wedge_angle_deg:.1f}°)", r_start1=1.5, r_start2=1.5,
-                   text_out_deg=(a_hi - 180.0) + 18.0)
+                   text_out_deg=out_deg)
 
     # 8. ATTACHED ASME Y14.5 DATUMS & ATTACHED FEATURE CONTROL FRAMES (ZERO floating FCFs!)
     if show_datums and kit.is_z_stacked_plate:
@@ -1281,7 +1351,7 @@ def _draw_piece_block(
                 sh, fl_ax, fl_ay, kx_fl, ky_fl, ["⏥", "0.25"],
                 sub_label="BROAD PLANAR FACE", h=6.0, side="right",
             )
-            _maybe_balloon("flatness", r_fl[2] + 5.6, ky_fl, "⏥ 0.25", f"item_{p.code}_elev")
+            _maybe_balloon(f"flatness_{p.index}", r_fl[2] + 5.6, ky_fl, "⏥ 0.25", f"item_{p.code}_elev")
 
         # Secondary Datum B on planar forward end edge (left vertical edge of Plan View)
         bx_db = r_plan[0]
@@ -1317,7 +1387,7 @@ def _draw_piece_block(
                 ["⌓", "0.40", "A", "B"],
                 sub_label="ROUTED PERIMETER", h=6.0, side="right",
             )
-            _maybe_balloon("profile", r_pf[2] + 5.6, ky_pf, "⌓ 0.40 A B", f"item_{p.code}_plan")
+            _maybe_balloon(f"profile_{p.index}", r_pf[2] + 5.6, ky_pf, "⌓ 0.40 A B", f"item_{p.code}_plan")
     elif show_datums:
         # Datum A + [⏥ | 0.25] on Plan View true edge view of forward planar bonding face F2!
         # Extend a thin collinear ASME extension line along F2 into the Plan-End gap (zero piercing
@@ -1349,9 +1419,9 @@ def _draw_piece_block(
                 h=6.0, side="right" if end_right else "left",
             )
             if end_right:
-                _maybe_balloon("flatness", r_fl[2] + 5.6, ky_f, "⏥ 0.25", f"item_{p.code}_plan")
+                _maybe_balloon(f"flatness_{p.index}", r_fl[2] + 5.6, ky_f, "⏥ 0.25", f"item_{p.code}_plan")
             else:
-                _maybe_balloon("flatness", r_fl[0] - 5.6, ky_f, "⏥ 0.25", f"item_{p.code}_plan")
+                _maybe_balloon(f"flatness_{p.index}", r_fl[0] - 5.6, ky_f, "⏥ 0.25", f"item_{p.code}_plan")
 
         # Datum B on extension line dropping cleanly from inboard planar end face F3 into Plan-Elevation gap!
         if end_right:
@@ -1393,9 +1463,9 @@ def _draw_piece_block(
                 )
                 # Place balloon snugly beside the [⌓ | 0.25] box (clear above LOWER AIRFOIL sub-label!)
                 if low_side == "right":
-                    _maybe_balloon("lower_profile", kx_l + 4.0 + fw_l + 5.2, ky_l + 0.8, "⌓ 0.25", f"item_{p.code}_end")
+                    _maybe_balloon(f"lower_profile_{p.index}", kx_l + 4.0 + fw_l + 5.2, ky_l + 0.8, "⌓ 0.25", f"item_{p.code}_end")
                 else:
-                    _maybe_balloon("lower_profile", kx_l - 4.0 - fw_l - 5.2, ky_l + 0.8, "⌓ 0.25", f"item_{p.code}_end")
+                    _maybe_balloon(f"lower_profile_{p.index}", kx_l - 4.0 - fw_l - 5.2, ky_l + 0.8, "⌓ 0.25", f"item_{p.code}_end")
 
                 # Surface profile [⌓ | 0.40 | A | B | C] on UPPER airfoil face F0 ONLY (zero self-ref!)
                 uf_pt, _, _ = _sample_profile_curve(p.v_end, r_end, sc, inb_pts["apex"], up_top, up_side, 0.24)
@@ -1406,7 +1476,7 @@ def _draw_piece_block(
                         sh, uf_pt[0], uf_pt[1], kx_p, ky_p, ["⌓", "0.40", "A", "B", "C"],
                         sub_label="UPPER AIRFOIL", side="right",
                     )
-                    _maybe_balloon("profile", r_pf[2] + 5.6, ky_p, "⌓ 0.40 A B C", f"item_{p.code}_end")
+                    _maybe_balloon(f"profile_{p.index}", r_pf[2] + 5.6, ky_p, "⌓ 0.40 A B C", f"item_{p.code}_end")
                 else:
                     kx_p = max(uf_pt[0] + 2.0, inb_pts["apex"][0] + 3.5)
                     ky_p = r_end[1] - 10.5
@@ -1414,7 +1484,7 @@ def _draw_piece_block(
                         sh, uf_pt[0], uf_pt[1], kx_p, ky_p, ["⌓", "0.40", "A", "B", "C"],
                         sub_label="UPPER AIRFOIL", side="left",
                     )
-                    _maybe_balloon("profile", r_pf[0] - 5.6, ky_p, "⌓ 0.40 A B C", f"item_{p.code}_end")
+                    _maybe_balloon(f"profile_{p.index}", r_pf[0] - 5.6, ky_p, "⌓ 0.40 A B C", f"item_{p.code}_end")
         else:
             # Prismatic flat-bottom kit: bottom of Elevation View is a planar seating face -> Datum C valid here
             cx_dc = 0.5 * (r_elev[0] + r_elev[2])
@@ -1429,7 +1499,7 @@ def _draw_piece_block(
                     ky_p = r_end[1] - 10.5
                     r_pf = _draw_fcf_leader(sh, mid_x, mid_y, kx_p, ky_p, ["⌓", "0.40", "A", "B", "C"],
                                             sub_label="TOP SURFACE", side="right")
-                    _maybe_balloon("profile", r_pf[2] + 5.6, ky_p, "⌓ 0.40 A B C", f"item_{p.code}_end")
+                    _maybe_balloon(f"profile_{p.index}", r_pf[2] + 5.6, ky_p, "⌓ 0.40 A B C", f"item_{p.code}_end")
                 else:
                     mid_x = (1.0 - t_pf) * inb_pts["apex"][0] + t_pf * inb_pts["top_r"][0]
                     mid_y = (1.0 - t_pf) * inb_pts["apex"][1] + t_pf * inb_pts["top_r"][1]
@@ -1437,7 +1507,7 @@ def _draw_piece_block(
                     ky_p = r_end[1] - 10.5
                     r_pf = _draw_fcf_leader(sh, mid_x, mid_y, kx_p, ky_p, ["⌓", "0.40", "A", "B", "C"],
                                             sub_label="TOP SURFACE", side="left")
-                    _maybe_balloon("profile", r_pf[0] - 5.6, ky_p, "⌓ 0.40 A B C", f"item_{p.code}_end")
+                    _maybe_balloon(f"profile_{p.index}", r_pf[0] - 5.6, ky_p, "⌓ 0.40 A B C", f"item_{p.code}_end")
 
     # 9. Detail Callout Circle E (cleanly around thin piece's Profile End View, clear of all dims!)
     if add_detail_circle is not None:
@@ -1501,21 +1571,35 @@ def _draw_enlarged_end_detail(
         )
 
 
-def _draw_kit_schedule_table(sh: Sheet, kit: KitGeometry, x0: float, y_top: float, width: float) -> Rect:
+def _draw_kit_schedule_table(
+    sh: Sheet, kit: KitGeometry, x0: float, y_top: float, width: float, max_height: float | None = None,
+) -> Rect:
     """ASME Y14.34-style Kit Piece Schedule table (>= 3.50 mm font, zero truncation)."""
     own = "kittable"
     dim_hdr = "CHORD (X) x WIDTH (Y) x THK (Z)" if kit.is_z_stacked_plate else "SPAN x CHORD x H"
-    cols = [
+    base_cols = [
         ("ITEM", 18.0, "middle"),
         (f"{kit.spread_axis_name} STA (mm)", 52.0, "middle"),
         (dim_hdr, 64.0, "middle"),
         ("VOL", 22.0, "middle"),
         ("MASS EST", 24.0, "middle"),
-        ("QTY", width - 180.0, "middle"),
+        ("QTY", max(14.0, width - 180.0), "middle"),
     ]
-    x1 = x0 + width
+    if width >= 194.0:
+        cols = base_cols
+    else:
+        col_scale = max(60.0, width) / 194.0
+        cols = [(nm, cw * col_scale, anc) for nm, cw, anc in base_cols]
+    x1 = x0 + sum(c[1] for c in cols)
     hdr_h, col_h, row_h, foot_h = 7.0, 6.8, 7.0, 7.2
-    tot_h = hdr_h + col_h + len(kit.pieces) * row_h + foot_h
+    shown_pieces = list(kit.pieces)
+    if max_height is not None and max_height > hdr_h + col_h + foot_h + 6.0:
+        avail_rows_h = max_height - hdr_h - col_h - foot_h
+        if len(shown_pieces) * row_h > avail_rows_h:
+            row_h = max(4.8, avail_rows_h / max(1, len(shown_pieces)))
+            max_rows = max(1, int(avail_rows_h // row_h))
+            shown_pieces = shown_pieces[:max_rows]
+    tot_h = hdr_h + col_h + len(shown_pieces) * row_h + foot_h
     y0 = y_top - tot_h
 
     sh.add(Poly([(x0, y0), (x1, y0), (x1, y_top), (x0, y_top)],
@@ -1542,13 +1626,13 @@ def _draw_kit_schedule_table(sh: Sheet, kit: KitGeometry, x0: float, y_top: floa
         len(kit.pieces) >= 2
         and max(abs(p.volume_mm3 - kit.pieces[0].volume_mm3) for p in kit.pieces) < 1.0
     )
-    for p in kit.pieces:
+    for p in shown_pieces:
         y_next = y - row_h
         if kit.is_z_stacked_plate:
             s_lo = f"{p.sta_inb:+.2f}"
             s_hi = f"{p.sta_out:+.2f}"
             sta_txt = f"{s_lo}..{s_hi}"
-            env_txt = f"{p.span_mm:.1f} x {p.chord_inb:.1f} x {_fmt_dim(p.height_inb)}"
+            env_txt = f"{(p.plan_length_mm or p.span_mm):.1f} x {p.chord_inb:.1f} x {_fmt_dim(p.height_inb)}"
         else:
             s_lo = f"{p.sta_inb:+.1f}" if kit.handed_side else f"{p.sta_inb:.1f}"
             s_hi = f"{p.sta_out:+.1f}" if kit.handed_side else f"{p.sta_out:.1f}"
@@ -1584,15 +1668,27 @@ def _draw_kit_schedule_table(sh: Sheet, kit: KitGeometry, x0: float, y_top: floa
     return (x0, y0, x1, y_top)
 
 
-def _choose_arr_scale(kit: KitGeometry, w_box: float, h_box: float) -> float:
+def _choose_arr_scale(kit: KitGeometry, w_box: float, h_box: float) -> float | None:
     aw, ah = kit.v_arr.size
-    for sc in (0.5, 0.25, 0.2, 0.1, 0.05):
+    for sc in (0.5, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01):
         if aw * sc <= w_box - 26.0 and ah * sc <= h_box - 44.0:
             return sc
-    return 0.1
+    return None
 
 
-def _draw_installed_arrangement(sh: Sheet, kit: KitGeometry, box: Rect) -> float:
+def _axis_vector_label(vec: np.ndarray, *, role: str) -> str:
+    """Format unit view-axis vector cleanly into coordinate triad label."""
+    k = int(np.argmax(np.abs(vec)))
+    ax_c = "XYZ"[k]
+    sgn = "+" if float(vec[k]) >= 0.0 else "-"
+    if role == "h":
+        return f"{sgn}{ax_c}"
+    if ax_c == "X" and sgn == "-":
+        return "FWD (-X)"
+    return f"{sgn}{ax_c}"
+
+
+def _draw_installed_arrangement(sh: Sheet, kit: KitGeometry, box: Rect) -> float | None:
     """Reference view showing the relative installed positions of all discrete pieces,
     gap cut-back zones, item leaders (strictly inside box!), and (REF) overall span."""
     bx0, by0, bx1, by1 = box
@@ -1603,6 +1699,11 @@ def _draw_installed_arrangement(sh: Sheet, kit: KitGeometry, box: Rect) -> float
 
     sh.add(Poly([(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1)],
                 layer=BORDER, style="thin", closed=True, owner="arrange"))
+    if arr_sc is None:
+        sh.add(Text(0.5 * (bx0 + bx1), 0.5 * (by0 + by1),
+                    "INSTALLED ARRANGEMENT OMITTED (DOES NOT FIT BAY)",
+                    LABEL_FONT_MM, bold=True, anchor="middle", layer=TEXT, owner="arrange", kind="label"))
+        return None
     side_str = f" — {kit.handed_side}" if kit.handed_side else ""
     view_tag = "X-Z ELEV" if kit.is_z_stacked_plate else "REF"
     hdr = (
@@ -1656,15 +1757,15 @@ def _draw_installed_arrangement(sh: Sheet, kit: KitGeometry, box: Rect) -> float
             _draw_leader_text(sh, px, py, kx, ky, [f"ITEM {p.code} ({p.label.split()[0]})"],
                               fs=SHEET_FONT_MM, owner="arrange")
 
-        # True aircraft coordinate triad (+X horizontal, +Z UP)
+        # Coordinate triad driven dynamically from arrangement view axes
         ax_x0, ax_y0 = bx0 + 8.0, by0 + 6.0
         sh.add(Line(ax_x0, ax_y0, ax_x0 + 14.0, ax_y0, layer=DIMS, style="thin", owner="arrange"))
         sh.add(arrowhead((ax_x0 + 14.0, ax_y0), (1.0, 0.0), "arrange", length=2.2, width=0.8))
-        sh.add(Text(ax_x0 + 16.0, ax_y0, "+X (AFT)", SHEET_FONT_MM, anchor="start",
+        sh.add(Text(ax_x0 + 16.0, ax_y0, f"{_axis_vector_label(v.xdir, role='h')} (SPAN)", SHEET_FONT_MM, anchor="start",
                     layer=TEXT, owner="arrange", kind="label"))
         sh.add(Line(ax_x0, ax_y0, ax_x0, ax_y0 + 10.0, layer=DIMS, style="thin", owner="arrange"))
         sh.add(arrowhead((ax_x0, ax_y0 + 10.0), (0.0, 1.0), "arrange", length=2.2, width=0.8))
-        sh.add(Text(ax_x0 + 2.5, ax_y0 + 10.5, "+Z (UP)", SHEET_FONT_MM, anchor="start",
+        sh.add(Text(ax_x0 + 2.5, ax_y0 + 10.5, f"{_axis_vector_label(v.ydir, role='v')} (UP)", SHEET_FONT_MM, anchor="start",
                     layer=TEXT, owner="arrange", kind="label"))
         return arr_sc
 
@@ -1700,19 +1801,21 @@ def _draw_installed_arrangement(sh: Sheet, kit: KitGeometry, box: Rect) -> float
                 oy + (b[1] - vby0) * arr_sc,
             ))
     for p in kit.pieces:
-        u_mid = 0.5 * (p.bbox_min[kit.spread_axis] + p.bbox_max[kit.spread_axis])
         if kit.spread_axis == 1:
-            px = ox + (u_mid - vbx0) * arr_sc
-            py = oy + (v.project((p.bbox_max[0], u_mid, 0.0))[1] - vby0) * arr_sc
+            c3d = (
+                p.bbox_max[0],
+                0.5 * (p.bbox_min[1] + p.bbox_max[1]),
+                0.5 * (p.bbox_min[2] + p.bbox_max[2]),
+            )
         else:
             c3d = (
                 0.5 * (p.bbox_min[0] + p.bbox_max[0]),
                 0.5 * (p.bbox_min[1] + p.bbox_max[1]),
                 0.5 * (p.bbox_min[2] + p.bbox_max[2]),
             )
-            up, wp = v.project(c3d)
-            px = max(r_arr[0], min(r_arr[2], ox + (up - vbx0) * arr_sc))
-            py = max(r_arr[1], min(r_arr[3], oy + (wp - vby0) * arr_sc))
+        up, wp = v.project(c3d)
+        px = max(r_arr[0], min(r_arr[2], ox + (up - vbx0) * arr_sc))
+        py = max(r_arr[1], min(r_arr[3], oy + (wp - vby0) * arr_sc))
         # Snap leader tip directly onto the nearest projected visible edge of this piece
         best_d2 = float("inf")
         snap_pt = (px, py)
@@ -1733,7 +1836,7 @@ def _draw_installed_arrangement(sh: Sheet, kit: KitGeometry, box: Rect) -> float
         ky = oy - 10.5
         _draw_leader_text(sh, px, py, kx, ky, [f"ITEM {p.code}"], fs=SHEET_FONT_MM, owner="arrange")
 
-    # Aircraft coordinate direction indicator at bottom-left of reference box
+    # Coordinate direction triad driven dynamically from view axes
     ax_x0, ax_y0 = bx0 + 8.0, by0 + 6.0
     sh.add(Line(ax_x0, ax_y0, ax_x0 + 14.0, ax_y0, layer=DIMS, style="thin", owner="arrange"))
     sh.add(arrowhead((ax_x0 + 14.0, ax_y0), (1.0, 0.0), "arrange", length=2.2, width=0.8))
@@ -1741,7 +1844,7 @@ def _draw_installed_arrangement(sh: Sheet, kit: KitGeometry, box: Rect) -> float
                 layer=TEXT, owner="arrange", kind="label"))
     sh.add(Line(ax_x0, ax_y0, ax_x0, ax_y0 + 10.0, layer=DIMS, style="thin", owner="arrange"))
     sh.add(arrowhead((ax_x0, ax_y0 + 10.0), (0.0, 1.0), "arrange", length=2.2, width=0.8))
-    v_lbl = "FWD (-X)" if kit.spread_axis == 1 else ("+Y" if kit.spread_axis == 0 else "+X")
+    v_lbl = _axis_vector_label(kit.V, role="v")
     sh.add(Text(ax_x0 + 2.5, ax_y0 + 10.5, v_lbl,
                 SHEET_FONT_MM, anchor="start", layer=TEXT, owner="arrange", kind="label"))
     return arr_sc
@@ -1777,13 +1880,32 @@ def _draw_composite_warp_block(
     return (x0, y0, x1, y1)
 
 
+def _resolve_bed_dims_mm(part: PartInput, opts: dict) -> tuple[float, float, float] | None:
+    """Resolve printer bed max (X, Y, Z) in mm from options or PrintSpec, or None if unconfigured."""
+    raw = opts.get("bed_max_mm") or opts.get("bed_mm")
+    if raw is None:
+        ps = opts.get("print_spec") or getattr(part, "print_spec", None)
+        raw = getattr(ps, "bed_max_mm", None) if ps is not None else None
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        v = float(raw)
+        return (v, v, v) if v > 0 else None
+    vals = [float(x) for x in raw]
+    if len(vals) >= 3 and all(v > 0 for v in vals[:3]):
+        return (vals[0], vals[1], vals[2])
+    if len(vals) == 2 and all(v > 0 for v in vals):
+        return (vals[0], vals[1], max(vals))
+    return None
+
+
 def _build_kit_notes(
     part: PartInput,
     kit: KitGeometry,
     step_name: str,
     family: str | None,
     extra_notes: Sequence[str] | None,
-    bed_mm: float = 256.0,
+    bed_mm: float | tuple[float, float, float] | None = None,
 ) -> list[str]:
     """Assemble clean ASME Y14.100 numbered notes (General first, Specific next; TOL-08 & TBN-03 clean!)."""
     is_print = (family == "printed") or ("fdm" in (part.material or "").lower()) or ("petg" in (part.material or "").lower())
@@ -1812,11 +1934,25 @@ def _build_kit_notes(
             "DATUM FEATURES AND FEATURE CONTROL FRAMES APPLY TO EACH DISCRETE PIECE INDIVIDUALLY."
         )
         max_pc = max(p.max_dim_mm for p in kit.pieces)
-        fit_str = (
-            f"MAX PIECE LENGTH {max_pc:.1f} mm — ALL {len(kit.pieces)} PIECES FIT A {bed_mm:.0f} x {bed_mm:.0f} mm BUILD PLATE."
-            if max_pc <= bed_mm else
-            f"MAX PIECE LENGTH {max_pc:.1f} mm EXCEEDS {bed_mm:.0f} mm BUILD PLATE — SEGMENTATION REQUIRED."
-        )
+        if bed_mm is not None:
+            bx, by, bz = (
+                (float(bed_mm), float(bed_mm), float(bed_mm))
+                if isinstance(bed_mm, (int, float))
+                else tuple(float(v) for v in bed_mm[:3])
+            )
+            def _fits_bed(pc: KitPiece) -> bool:
+                ex = sorted([pc.bbox_max[0] - pc.bbox_min[0], pc.bbox_max[1] - pc.bbox_min[1], pc.bbox_max[2] - pc.bbox_min[2]])
+                bd = sorted([bx, by, bz])
+                return all(a <= b + 1e-6 for a, b in zip(ex, bd))
+
+            all_fit = all(_fits_bed(pc) for pc in kit.pieces)
+            fit_str = (
+                f"MAX PIECE EXTENT {max_pc:.1f} mm — ALL {len(kit.pieces)} PIECES FIT {bx:.0f} x {by:.0f} x {bz:.0f} mm BUILD VOLUME."
+                if all_fit else
+                f"MAX PIECE EXTENT {max_pc:.1f} mm EXCEEDS {bx:.0f} x {by:.0f} x {bz:.0f} mm BUILD VOLUME — SEGMENTATION REQUIRED."
+            )
+        else:
+            fit_str = f"MAX PIECE EXTENT {max_pc:.1f} mm — VERIFY BUILD VOLUME CLEARANCE PRIOR TO PRINTING."
         side_str = f" HANDED: {kit.handed_side}." if kit.handed_side else ""
         notes.append(
             f"{len(kit.pieces)}-PIECE KIT CONFIGURATION: MODEL CONTAINS {len(kit.pieces)} DISCRETE PIECES "
@@ -1917,9 +2053,29 @@ def draft_kit_drawing(
 
     # Right column layout: x = 384 .. 576 (keep tables clear of fx1=580 in lower half so _find_title stays exact)
     right_x0 = fx1 - tb.ASME_TB_W
-    sched_rect = _draw_kit_schedule_table(sh, kit, x0=right_x0, y_top=rev_rect[1] - 4.0, width=tb.ASME_TB_W - 2.0)
+    sched_rect = _draw_kit_schedule_table(
+        sh, kit, x0=right_x0, y_top=rev_rect[1] - 4.0, width=tb.ASME_TB_W - 2.0,
+        max_height=max(40.0, rev_rect[1] - (fy0 + tb.ASME_TB_H + 64.0)),
+    )
 
-    # Map plan characteristics to per-piece & note balloons (100% INS-01..07 parity!)
+    # Left main field: prepare notes first so note-level FAI balloons are only allocated when matching lines exist!
+    main_x0 = fx0 + 4.0
+    main_x1 = right_x0 - 8.0
+    notes_w = (main_x1 - main_x0) - 14.0
+
+    step_name = Path(step_path).name
+    bed_dims = _resolve_bed_dims_mm(part, opts)
+    kit_notes = _build_kit_notes(part, kit, step_name, family, notes, bed_mm=bed_dims)
+    note_lines = _wrap_notes(kit_notes, notes_w, fs=NOTE_FONT_MM)
+    lh_n = NOTE_FONT_MM * 1.38
+    notes_h = 6.5 + len(note_lines) * lh_n + 2.0
+    notes_y0 = fy0 + 3.0
+    notes_y1 = notes_y0 + notes_h
+
+    has_layers_note = any("NO LAYER SEPARATION" in ln.upper() for ln in note_lines)
+    has_mass_note = any("DESIGN MASS" in ln.upper() or "MASS =" in ln.upper() for ln in note_lines)
+
+    # Map plan characteristics to per-piece & note balloons (100% INS-01..07 parity, zero orphan indices!)
     balloons: dict[str, tuple[int, str]] = {}
     b_idx = 1
     for c in plan.characteristics:
@@ -1936,6 +2092,15 @@ def draft_kit_drawing(
             elif "height" in cd or "thick" in cd:
                 balloons[f"height_{pi}"] = (b_idx, c.id)
                 b_idx += 1
+            elif "flatness" in cd:
+                balloons[f"flatness_{pi}"] = (b_idx, c.id)
+                b_idx += 1
+            elif "lower" in cd and "profile" in cd:
+                balloons[f"lower_profile_{pi}"] = (b_idx, c.id)
+                b_idx += 1
+            elif "profile" in cd:
+                balloons[f"profile_{pi}"] = (b_idx, c.id)
+                b_idx += 1
         elif "flatness" in cd and "flatness" not in balloons:
             balloons["flatness"] = (b_idx, c.id)
             b_idx += 1
@@ -1945,25 +2110,12 @@ def draft_kit_drawing(
         elif "profile" in cd and "profile" not in balloons:
             balloons["profile"] = (b_idx, c.id)
             b_idx += 1
-        elif "mass" in cd and "mass" not in balloons:
+        elif "mass" in cd and "mass" not in balloons and has_mass_note:
             balloons["mass"] = (b_idx, c.id)
             b_idx += 1
-        elif ("layer" in cd or "fused" in cd) and "layers" not in balloons:
+        elif ("layer" in cd or "fused" in cd) and "layers" not in balloons and has_layers_note:
             balloons["layers"] = (b_idx, c.id)
             b_idx += 1
-
-    # Left main field: leave 12 mm on right of notes block for Note FAI balloons (mass, layers)!
-    main_x0 = fx0 + 4.0
-    main_x1 = right_x0 - 8.0
-    notes_w = (main_x1 - main_x0) - 14.0
-
-    step_name = Path(step_path).name
-    kit_notes = _build_kit_notes(part, kit, step_name, family, notes)
-    note_lines = _wrap_notes(kit_notes, notes_w, fs=NOTE_FONT_MM)
-    lh_n = NOTE_FONT_MM * 1.38
-    notes_h = 6.5 + len(note_lines) * lh_n + 2.0
-    notes_y0 = fy0 + 3.0
-    notes_y1 = notes_y0 + notes_h
 
     # Draw numbered notes bottom-left + attach note-level FAI balloons inline when clear, else
     # in the right column with a crisp horizontal leader arrow pointing directly to the note line!
@@ -2011,8 +2163,13 @@ def draft_kit_drawing(
     if "mass" in balloons and mass_idx is not None:
         bno, cid = balloons["mass"]
         mass_y = line_geom[mass_idx][0]
-        by_m = mass_y if (layers_y_placed is None or abs(mass_y - layers_y_placed) >= 8.5) else mass_y - 4.5
-        _place_note_balloon(mass_idx, bno, cid, y_override=by_m)
+        r_bal = 3.8
+        min_sep = 2.0 * r_bal + 1.2
+        if layers_y_placed is not None and abs(mass_y - layers_y_placed) < min_sep:
+            by_m = layers_y_placed - min_sep
+        else:
+            by_m = mass_y
+        _place_note_balloon(mass_idx, bno, cid, r_bal=r_bal, y_override=by_m)
         all_dim_records.append(DrawingDimension(
             characteristic_id=cid, view="notes",
             text=f"MASS {kit.total_mass_g / 1000.0:.4f} kg ({kit.total_mass_g:.1f} g)",
@@ -2031,15 +2188,15 @@ def draft_kit_drawing(
     use_asym_3 = (n_pcs == 3)
     det_scale = _choose_detail_scale(kit, grid_w, grid_h, use_asymmetric_3=use_asym_3)
 
-    # Pick the THINNEST wedge piece (smallest end-view thickness!) for enlarged DETAIL E!
+    # Pick the THINNEST wedge piece (keyed by true 3D thickness height_inb/height_out!) for enlarged DETAIL E
     wedge_pcs = [p for p in kit.pieces if p.wedge_angle_deg is not None]
-    thin_piece = min(wedge_pcs, key=lambda p: p.v_end.size[0]) if wedge_pcs else None
-    if thin_piece is not None and thin_piece.v_end.size[0] * det_scale >= 12.0:
+    thin_piece = min(wedge_pcs, key=lambda p: min(p.height_inb, p.height_out)) if wedge_pcs else None
+    if thin_piece is not None and min(thin_piece.height_inb, thin_piece.height_out) * det_scale >= 12.0:
         thin_piece = None
     detail_letter = "E"  # never collides with Datums A, B, C!
-    use_detail_cell = (thin_piece is not None) and (n_pcs < n_cols * n_rows)
+    use_detail_cell = (thin_piece is not None) and (n_pcs < n_cols * n_rows) and (grid_w >= 224.0)
 
-    # Compute exact grid boxes
+    # Compute exact grid boxes with guaranteed positive cell widths
     piece_boxes: list[Rect] = []
     if n_pcs == 3 and use_detail_cell:
         row_h_top = grid_h * 0.54
@@ -2050,7 +2207,10 @@ def draft_kit_drawing(
         split_top = main_x0 + grid_w * frac0
         piece_boxes.append((main_x0, grid_y1 - row_h_top, split_top - 3.0, grid_y1))
         piece_boxes.append((split_top + 3.0, grid_y1 - row_h_top, main_x1, grid_y1))
-        split_bot = min(main_x1 - 104.0, max(main_x0 + 235.0, main_x0 + grid_w * 0.68))
+        min_piece_bot = min(235.0, max(120.0, grid_w * 0.58))
+        split_bot = min(main_x1 - 96.0, max(main_x0 + min_piece_bot, main_x0 + grid_w * 0.68))
+        if (split_bot - 3.0 - main_x0) < 80.0 or (main_x1 - (split_bot + 3.0)) < 70.0:
+            split_bot = main_x0 + 0.60 * grid_w
         piece_boxes.append((main_x0, grid_y0, split_bot - 3.0, grid_y0 + row_h_bot))
         detail_box = (split_bot + 3.0, grid_y0, main_x1, grid_y0 + row_h_bot)
     else:
@@ -2063,12 +2223,29 @@ def draft_kit_drawing(
             piece_boxes.append((x_a, y_b, x_a + cell_w, y_b + cell_h))
         detail_box = (main_x0 + (n_cols - 1) * (cell_w + 6.0), grid_y0, main_x1, grid_y0 + cell_h)
 
+    all_same_wedge = (
+        use_detail_cell
+        and thin_piece is not None
+        and thin_piece.wedge_angle_deg is not None
+        and all(
+            q.wedge_angle_deg is not None and abs(q.wedge_angle_deg - thin_piece.wedge_angle_deg) < 0.5
+            for q in kit.pieces
+        )
+    )
     for i, (p, pbox) in enumerate(zip(kit.pieces, piece_boxes)):
+        has_piece_fcfs = any(
+            k in balloons for k in (f"flatness_{p.index}", f"profile_{p.index}", f"lower_profile_{p.index}")
+        )
+        piece_datums = (i == 0) or has_piece_fcfs
+        piece_fcf = (i == 0) or has_piece_fcfs
+        piece_wedge = (not use_detail_cell) or (
+            p is not thin_piece and not all_same_wedge and p.wedge_angle_deg is not None
+        )
         recs = _draw_piece_block(
             sh, p, kit, pbox, det_scale,
-            show_datums=(i == 0),
-            show_fcf=(i == 0),
-            show_wedge_angle=(not use_detail_cell),
+            show_datums=piece_datums,
+            show_fcf=piece_fcf,
+            show_wedge_angle=piece_wedge,
             add_detail_circle=(detail_letter if (use_detail_cell and p is thin_piece) else None),
             balloons=balloons,
         )
@@ -2076,7 +2253,20 @@ def draft_kit_drawing(
             all_dim_records.append(DrawingDimension(characteristic_id=cid, view=vn, text=txt, balloon=bno))
 
     if use_detail_cell and thin_piece is not None:
-        det_enlarge = max([s for s in ISO_SCALES if s >= 2.0 * det_scale and thin_piece.v_end.size[1] * s <= (detail_box[3] - detail_box[1]) - 42.0] or [5.0])
+        det_avail_w = max(24.0, (detail_box[2] - detail_box[0]) - 64.0)
+        det_avail_h = max(24.0, (detail_box[3] - detail_box[1]) - 42.0)
+        fitting_det = [
+            s for s in ISO_SCALES
+            if s >= 2.0 * det_scale
+            and thin_piece.v_end.size[0] * s <= det_avail_w
+            and thin_piece.v_end.size[1] * s <= det_avail_h
+        ]
+        if not fitting_det:
+            fitting_det = [
+                s for s in ISO_SCALES
+                if thin_piece.v_end.size[0] * s <= det_avail_w and thin_piece.v_end.size[1] * s <= det_avail_h
+            ]
+        det_enlarge = max(fitting_det) if fitting_det else min(det_scale * 2.0, det_avail_h / max(1e-6, thin_piece.v_end.size[1]))
         _draw_enlarged_end_detail(sh, thin_piece, kit, detail_box, detail_letter, det_enlarge)
 
     # Compute arrangement scale dynamically before title block so SCALE cell is always exact
@@ -2119,11 +2309,15 @@ def draft_kit_drawing(
             iso_sc = sc_c
             break
 
+    chk_by = str(opts.get("checked_by") or "").strip()
+    app_by = str(opts.get("approved_by") or "").strip()
+    gated_status = tb._resolve_release_status(chk_by, app_by, str(opts.get("status") or "CHECK PRINT"))
     mass_tb = f"{kit.total_mass_g / 1000.0:.4f} kg ({kit.total_mass_g:.1f} g EST)"
+    arr_scale_txt = _scale_str(arr_sc) if arr_sc is not None else "OMITTED"
     scale_tb = (
-        f"{_scale_str(det_scale)} (REF {_scale_str(arr_sc)})"
+        f"{_scale_str(det_scale)} (REF {arr_scale_txt})"
         if is_print
-        else f"{_scale_str(det_scale)} (REF {_scale_str(arr_sc)}, ISO {_scale_str(iso_sc)})"
+        else f"{_scale_str(det_scale)} (REF {arr_scale_txt}, ISO {_scale_str(iso_sc)})"
     )
     tb_rect = tb.draw_asme_title_block(
         sh,
@@ -2140,14 +2334,14 @@ def draft_kit_drawing(
         variant=var_tb,
         mass=mass_tb,
         drawing_type="DETAIL PART (KIT)",
-        drawn_by=f"{owner} {date_str}".strip(),
-        checked_by="",
-        approved_by="",
-        status=opts.get("status") or "CHECK PRINT",
+        drawn_by=str(opts.get("drawn_by") or ""),
+        checked_by=chk_by,
+        approved_by=app_by,
+        status=gated_status,
     )
 
     # Installed Arrangement Reference View + Isometric Reference View + Triad/Warp in right column
-    _draw_installed_arrangement(sh, kit, arr_box)
+    drawn_arr_sc = _draw_installed_arrangement(sh, kit, arr_box)
 
     iso_ox = right_x0 + 0.5 * (tb.ASME_TB_W - 2.0 - iw * iso_sc)
     iso_oy = iso_y_top - 8.0 - ih * iso_sc
@@ -2172,14 +2366,23 @@ def draft_kit_drawing(
             ]
         _draw_composite_warp_block(
             sh, right_x0, iso_y_bot + 2.0, tb.ASME_TB_W - 2.0,
-            warp_label=str(opts.get("warp_label") or "0° WARP (SHELF +X, ±3°)"),
+            warp_label=str(opts.get("warp_label") or f"0° WARP (SHELF +{'X' if kit.is_z_stacked_plate else kit.spread_axis_name}, ±3°)"),
             ply_lines=ply_lns,
             fs=LABEL_FONT_MM,
         )
 
-    # Write SVG, PDF, DXF from the single shared Sheet
-    base = os.path.join(out_dir, f"{part.part_number}_{part.revision}")
-    svg_path, pdf_path, dxf_path = base + ".svg", base + ".pdf", base + ".dxf"
+    # Write SVG, PDF, DXF from the single shared Sheet inside out_dir
+    out_resolved = Path(out_dir).resolve()
+    safe_pn = re.sub(r"[^A-Za-z0-9._-]+", "_", str(part.part_number or "").strip()).replace("..", "_").strip("._-") or "PART"
+    safe_rev = re.sub(r"[^A-Za-z0-9._-]+", "_", str(part.revision or "").strip()).replace("..", "_").strip("._-") or "A"
+    stem = f"{safe_pn}_{safe_rev}"
+    svg_p = (out_resolved / f"{stem}.svg").resolve()
+    pdf_p = (out_resolved / f"{stem}.pdf").resolve()
+    dxf_p = (out_resolved / f"{stem}.dxf").resolve()
+    for path_obj in (svg_p, pdf_p, dxf_p):
+        if not path_obj.is_relative_to(out_resolved):
+            raise ValueError(f"Output path escapes output directory {out_resolved}: {path_obj}")
+    svg_path, pdf_path, dxf_path = str(svg_p), str(pdf_p), str(dxf_p)
     title_str = f"{part.part_number} rev {part.revision} — {part.description or part.part_number}"
     pdf_metadata = {
         "creator": meta.get("creator") or owner or "OpenTraveler",
@@ -2191,31 +2394,77 @@ def draft_kit_drawing(
     write_pdf(sh, pdf_path, title=title_str, metadata=pdf_metadata, watermark=watermark)
     write_dxf(sh, dxf_path, metadata=pdf_metadata)
 
-    # Verify PDF is valid single-page & DXF readable
+    # Real output, coverage, geometry, and drawing_lint checks (no hardcoded True / 1.0!)
     out_ok = True
     reasons: list[str] = []
     try:
+        svg_txt = Path(svg_path).read_text(encoding="utf-8")
+        if "<svg" not in svg_txt:
+            out_ok = False
+            reasons.append("SVG invalid")
         raw_pdf = Path(pdf_path).read_bytes()
         if not raw_pdf.startswith(b"%PDF") or len(re.findall(rb"/Type\s*/Page\b", raw_pdf)) != 1:
             out_ok = False
             reasons.append("PDF is not a single-page document")
-        _ = read_dxf_texts(dxf_path)
+        if len(read_dxf_texts(dxf_path)) == 0:
+            out_ok = False
+            reasons.append("DXF contains no readable text entities")
     except Exception as e:
         out_ok = False
         reasons.append(f"output re-read failed: {e}")
 
-    rec_views = [f"item_{p.code}_plan" for p in kit.pieces] + ["arrangement_ref", "iso"]
+    rec_views = [f"item_{p.code}_plan" for p in kit.pieces] + (["arrangement_ref"] if drawn_arr_sc is not None else []) + ["iso"]
     if use_detail_cell:
         rec_views.append(f"detail_{detail_letter}")
 
+    dim_cids = {d.characteristic_id for d in all_dim_records if d.characteristic_id}
+    chars_all = list(getattr(plan, "characteristics", []) or [])
+    all_texts = [t.s for t in sh.texts()]
+    missing_cids = [
+        c.id for c in chars_all
+        if c.id not in dim_cids and (getattr(c, "nominal", None) is None or not any(f"{float(c.nominal):g}" in txt for txt in all_texts))
+    ]
+    if missing_cids:
+        reasons.append("characteristics missing on drawing: " + ", ".join(missing_cids))
+
+    no_overlaps = True
+    fits_sheet = True
+    lint_serious_count = 0
+    try:
+        from mfgr.drawing_lint import Severity, lint
+
+        lint_hits = lint(svg_path, plan=plan, meta=part, geometry=geo)
+        serious = [v for v in lint_hits if v.severity in (Severity.critical, Severity.major)]
+        lint_serious_count = len(serious)
+        no_overlaps = not any(v.rule in ("LAY-02", "LAY-03", "LAY-04", "LAY-06") for v in serious)
+        fits_sheet = not any(v.rule in ("LAY-01", "LAY-07", "LAY-09") for v in serious)
+        if not no_overlaps:
+            reasons.append("overlap or crossing detected by drawing linter")
+        if not fits_sheet:
+            reasons.append("sheet bounds or layout violation detected by drawing linter")
+    except Exception as exc:
+        logging.getLogger(__name__).warning("kit drawing_lint execution failed: %s", exc)
+        reasons.append(f"drawing_lint error: {exc}")
+        fits_sheet = False
+
+    views_present = bool(kit.pieces) and all(f"item_{p.code}_plan" in rec_views for p in kit.pieces)
+    geom_ok = bool(kit.pieces) and all(
+        p.volume_mm3 > 0 and not p.section_degraded and p.span_mm >= 0 for p in kit.pieces
+    )
+    if not geom_ok:
+        reasons.append("kit piece geometry degraded or invalid")
+
     checks = {
-        "all_characteristics_dimensioned": True,
-        "no_overlaps": True,
-        "fits_sheet": True,
-        "views_present": True,
+        "all_characteristics_dimensioned": not missing_cids,
+        "no_overlaps": no_overlaps,
+        "fits_sheet": fits_sheet,
+        "views_present": views_present,
         "outputs_valid": out_ok,
-        "geometry_matches_features": True,
+        "geometry_matches_features": geom_ok,
     }
+    fail_n = sum(1 for ok in checks.values() if not ok)
+    ready = all(checks.values()) and not reasons
+    score = 1.0 if ready else round(max(0.1, 1.0 - 0.15 * max(fail_n, 1) - 0.02 * lint_serious_count), 2)
     return Drawing(
         part_number=part.part_number,
         revision=part.revision,
@@ -2228,8 +2477,8 @@ def draft_kit_drawing(
         checks=checks,
         waivers=[],
         confidence=Confidence(
-            score=1.0 if out_ok else 0.7,
-            ready=out_ok,
+            score=score,
+            ready=ready,
             reasons=reasons,
             estimates={"scale": det_scale, "iso_scale": iso_sc, "kit_pieces": float(len(kit.pieces))},
         ),

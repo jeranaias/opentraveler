@@ -21,6 +21,7 @@ Architecture:
 
 from __future__ import annotations
 
+import datetime as _dt
 import logging
 import math
 import os
@@ -36,6 +37,7 @@ from .cylindrical import (
     MIN_SHEET_FONT_MM,
     LaminateRow,
     RevisionRow,
+    SectionExtractionError,
     SectionSlice,
     _cast,
     _draw_cutting_plane,
@@ -54,7 +56,7 @@ from .cylindrical import (
     extract_section_edges,
 )
 from .export import write_dxf, write_pdf, write_svg
-from .scale import ISO_SHEETS, scale_label
+from .scale import ISO_SHEETS, STANDARD_SCALES, scale_label
 from .sheet import (
     BORDER,
     CENTER,
@@ -164,7 +166,7 @@ class CylindricalHatchSpec:
     mass_kg: float | None = None
     density_g_cm3: float = 1.90
     mass_is_estimate: bool = True
-    date: str = "2026-12-03"
+    date: str | None = None
     drawn_by: str = ""
     checked_by: str = ""
     approved_by: str = ""
@@ -433,7 +435,11 @@ def analyze_cylindrical_segment(shape) -> CylindricalSegmentGeometry:
 
     r_out = max(c[0] for c in cyl_faces)
     inner_r = [c[0] for c in cyl_faces if c[0] < r_out - 0.05]
-    r_in = max(inner_r) if inner_r else r_out
+    if not inner_r:
+        raise ValueError(f"Degenerate cylindrical segment: missing coaxial inner face (r_out={r_out:.3f} mm)")
+    r_in = max(inner_r)
+    if r_in <= 0.0 or (r_out - r_in) <= 0.05:
+        raise ValueError(f"Degenerate cylindrical segment wall: r_in={r_in:.3f}, r_out={r_out:.3f}")
     outer_cyls = [c for c in cyl_faces if abs(c[0] - r_out) <= 0.05]
     axis_dir = outer_cyls[0][3]
     p_ref = outer_cyls[0][2]
@@ -495,8 +501,15 @@ def analyze_cylindrical_segment(shape) -> CylindricalSegmentGeometry:
     e1, e2 = _axis_ortho_basis(axis_dir)
     sweep_deg = _merge_deg_intervals([_cyl_world_interval_deg(*c[1], e1, e2) for c in outer_cyls])
     if sweep_deg <= 0.1 or sweep_deg >= 360.0:
-        angs = np.arctan2(ys_out, zs_out)
-        sweep_deg = min(360.0, float(math.degrees(angs.max() - angs.min())))
+        angs = np.mod(np.arctan2(ys_out, zs_out), 2.0 * math.pi)
+        angs.sort()
+        if len(angs) >= 2:
+            gaps = np.empty_like(angs)
+            gaps[:-1] = np.diff(angs)
+            gaps[-1] = (angs[0] + 2.0 * math.pi) - angs[-1]
+            sweep_deg = min(360.0, float(math.degrees(max(0.0, 2.0 * math.pi - float(gaps.max())))))
+        else:
+            sweep_deg = 0.0
     sweep_rad = math.radians(sweep_deg)
     oml_arc_len = sweep_rad * r_out
     iml_arc_len = sweep_rad * r_in
@@ -566,9 +579,19 @@ def _extract_segment_section_local(shape, geo: CylindricalSegmentGeometry, x_loc
     pln = gp_Pln(gp_Pnt(*map(float, p_cut)), gp_Dir(*map(float, ax)))
     sec = BRepAlgoAPI_Section(raw, pln)
     sec.Build()
+    if not sec.IsDone():
+        raise SectionExtractionError(f"OCCT section cut failed at station x_local={x_local:.2f}")
     res = sec.Shape()
+    if res is None or (hasattr(res, "IsNull") and res.IsNull()):
+        raise SectionExtractionError(f"OCCT section cut returned null shape at x_local={x_local:.2f}")
 
     polys: list[tuple[list[tuple[float, float]], str]] = []
+    outer_pts_all: list[tuple[float, float]] = []
+    cap_count = 0
+    outer_closed = True
+    inner_closed = True
+    has_outer = False
+    has_inner = False
     exp = TopExp_Explorer(res, TopAbs_EDGE)
     while exp.More():
         e = _cast(exp.Current(), "Edge")
@@ -587,15 +610,26 @@ def _extract_segment_section_local(shape, geo: CylindricalSegmentGeometry, x_loc
         rmax, rmin = max(rs), min(rs)
         if abs(rmax - geo.r_out) < 0.08 and abs(rmin - geo.r_out) < 0.08:
             kind = "outer"
+            has_outer = True
+            outer_pts_all.extend(pts)
+            if len(pts) < 3 or math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) > 0.08:
+                outer_closed = False
         elif abs(rmax - geo.r_in) < 0.08 and abs(rmin - geo.r_in) < 0.08:
             kind = "inner"
+            has_inner = True
+            if len(pts) < 3 or math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) > 0.08:
+                inner_closed = False
         else:
             kind = "cap"
+            cap_count += 1
         polys.append((pts, kind))
+    if not polys:
+        raise SectionExtractionError(f"OCCT section cut at x_local={x_local:.2f} yielded zero edges")
+    is_closed = bool(has_outer and has_inner and cap_count == 0 and outer_closed and inner_closed)
     return SectionSlice(
         x_station=float(x_local),
         polylines=polys,
-        is_closed_ring=False,
+        is_closed_ring=is_closed,
         r_out=geo.r_out,
         r_in=geo.r_in,
     )
@@ -610,6 +644,8 @@ def _draw_a3_title_block(
     scale_str: str,
     release_status: str,
     mass_kg: float,
+    *,
+    date_str: str | None = None,
 ) -> Rect:
     """Compact ASME Y14.100 Title Block for ISO A3/A2 (158 x 62 mm on A3).
     All static field captions >= 2.00 mm; all values >= 2.30 mm; ZERO ellipsis truncation."""
@@ -682,10 +718,17 @@ def _draw_a3_title_block(
     for h in row_hs:
         r.append(r[-1] + h)
 
-    # Row 7 (top): Release Status banner
-    is_unsigned = not (spec.checked_by.strip() and spec.approved_by.strip())
+    # Row 7 (top): Release Status banner strictly gated behind checked_by & approved_by
+    chk = str(spec.checked_by or "").strip()
+    app = str(spec.approved_by or "").strip()
+    is_unsigned = not (chk and app)
+    eff_status = release_status
+    if is_unsigned:
+        up_rel = str(release_status or "").strip().upper()
+        if not up_rel or not any(tok in up_rel for tok in ("PRE-RELEASE", "CHECK PRINT", "DRAFT", "HOLD", "PENDING", "UNSIGNED")):
+            eff_status = "PRE-RELEASE / CHECK PRINT — PENDING SIGN-OFF"
     status_bg = (0.99, 0.94, 0.93) if is_unsigned else (0.93, 0.97, 0.94)
-    field(x0, r[7], x1, r[8], "RELEASE STATUS", release_status, vsize=2.70, bold=True, fill_rgb=status_bg)
+    field(x0, r[7], x1, r[8], "RELEASE STATUS", eff_status, vsize=2.70, bold=True, fill_rgb=status_bg)
 
     # Row 6: Owner / Project / Variant / Mass
     c_ow = tb_w * 0.28
@@ -735,53 +778,70 @@ def _draw_a3_title_block(
     third_angle_symbol(sheet, x1 - c_proj + 4.5, r[2] + 1.4 * sc_y, h=5.2 * sc_y)
 
     # Row 1: Scale / Size / Sheet / Date
+    resolved_date = (date_str if date_str is not None else (spec.date or "")).strip()
     c_sc = tb_w * 0.22
     c_sz = tb_w * 0.16
     c_sh = tb_w * 0.27
     field(x0, r[1], x0 + c_sc, r[2], "SCALE", scale_str, vsize=2.65, bold=True)
     field(x0 + c_sc, r[1], x0 + c_sc + c_sz, r[2], "SIZE", sheet.size_name, vsize=2.65, bold=True)
     field(x0 + c_sc + c_sz, r[1], x0 + c_sc + c_sz + c_sh, r[2], "SHEET", "1 OF 1", vsize=2.65, bold=True)
-    field(x0 + c_sc + c_sz + c_sh, r[1], x1, r[2], "DATE", spec.date, vsize=2.55)
+    field(x0 + c_sc + c_sz + c_sh, r[1], x1, r[2], "DATE", resolved_date, vsize=2.55)
 
-    # Row 0: Drawn / Checked / Approved (never forge sign-offs)
+    # Row 0: Drawn / Checked / Approved (never forge sign-offs or fabricate DRAWN from owner+date)
     c_dr = tb_w * 0.44
     c_ck = tb_w * 0.28
-    drawn_val = spec.drawn_by or f"{spec.owner} {spec.date}"
+    drawn_val = str(spec.drawn_by or "").strip() or "AUTO"
     field(x0, r[0], x0 + c_dr, r[1], "DRAWN", drawn_val, vsize=2.30)
-    field(x0 + c_dr, r[0], x0 + c_dr + c_ck, r[1], "CHECKED", spec.checked_by or "PENDING", vsize=2.35)
-    field(x0 + c_dr + c_ck, r[0], x1, r[1], "APPROVED", spec.approved_by or "PENDING", vsize=2.35)
+    field(x0 + c_dr, r[0], x0 + c_dr + c_ck, r[1], "CHECKED", chk or "PENDING", vsize=2.35)
+    field(x0 + c_dr + c_ck, r[0], x1, r[1], "APPROVED", app or "PENDING", vsize=2.35)
 
     sheet.add(Poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
                    layer=BORDER, style="border", closed=True, owner=own))
     return (x0, y0, x1, y1)
 
 
-def _draw_a3_revision_block(sheet: Sheet, rows: Sequence[RevisionRow], width: float = 152.0) -> Rect:
+def _draw_a3_revision_block(
+    sheet: Sheet,
+    rows: Sequence[RevisionRow],
+    width: float = 152.0,
+    max_height: float | None = None,
+) -> Rect:
     """Compact ASME Y14.35 Revision Block anchored top-right inside inner frame (zero ellipsis)."""
-    _, _, fx1, fy1 = _inner_frame(sheet)
+    if width < 90.0:
+        raise ValueError(f"Revision block width must be >= 90.0 mm (got {width:.1f})")
+    fx0, fy0, fx1, fy1 = _inner_frame(sheet)
+    eff_w = min(float(width), max(90.0, fx1 - fx0))
     own = "revblock"
     fs = A3_TABLE_FONT_MM
+    desc_w = max(20.0, eff_w - 70.0)
     cols = [
         ("REV", 14.0, "middle"),
         ("ZONE", 14.0, "middle"),
-        ("DESCRIPTION", width - 70.0, "start"),
+        ("DESCRIPTION", desc_w, "start"),
         ("DATE", 26.0, "middle"),
         ("APPR", 16.0, "middle"),
     ]
-    x0, x1 = fx1 - width, fx1
+    x0, x1 = fx1 - eff_w, fx1
     hdr1_h = 5.4
     hdr2_h = 4.8
     line_h = 3.8
+    avail_h = max_height if max_height is not None else max(24.0, fy1 - fy0 - 66.0)
 
     wrapped_rows: list[tuple[RevisionRow, list[str], float]] = []
     for rv in rows:
-        dlines = _wrap_lines(rv.description, cols[2][1] - 2.6, fs)
+        dlines = _wrap_lines(rv.description, max(12.0, cols[2][1] - 2.6), fs)
         rh = max(5.4, len(dlines) * line_h + 1.8)
         wrapped_rows.append((rv, dlines, rh))
 
+    # Clamp height to inner frame / above title block by keeping most recent rows
+    kept_rows = list(wrapped_rows)
+    while len(kept_rows) > 1 and (hdr1_h + hdr2_h + sum(rh for _, _, rh in kept_rows)) > avail_h:
+        kept_rows.pop(0)
+    wrapped_rows = kept_rows
+
     tot_h = hdr1_h + hdr2_h + sum(rh for _, _, rh in wrapped_rows)
     y1 = fy1
-    y0 = fy1 - tot_h
+    y0 = max(fy0, fy1 - tot_h)
 
     sheet.add(Poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
                    layer=VISIBLE, style="thin", fill_rgb=(1.0, 1.0, 1.0), stroke=False, owner=own))
@@ -1019,8 +1079,13 @@ def _draw_hatch_section_e(
         owner="datum:C",
     )
 
-    # Radial OML curvature callout pointing radially inward onto the outer arc (at +20 deg right of TDC)
-    ang_r = math.radians(min(22.0, 0.45 * geo.included_angle_deg))
+    # Radial OML curvature callout pointing radially inward onto the outer arc (bounded away from 0° TDC)
+    if geo.included_angle_deg <= 0.5:
+        raise ValueError(f"Cylindrical segment included_angle_deg={geo.included_angle_deg} too narrow to draft")
+    ang_deg = min(22.0, max(min(5.0, 0.45 * geo.included_angle_deg), 0.45 * geo.included_angle_deg))
+    if geo.included_angle_deg >= 12.0:
+        ang_deg = max(5.0, ang_deg)
+    ang_r = math.radians(ang_deg)
     ax_r = sx(geo.r_out * math.sin(ang_r))
     ay_r = sz(geo.r_out * math.cos(ang_r))
     kx_r = min(ax_r + 10.0 * math.sin(ang_r) + 5.0, sheet.width - INNER_MARGIN - 44.0)
@@ -1074,8 +1139,9 @@ def _draw_hatch_section_e(
         text_side="top",
     )
 
-    # Horizontal chord width dimension cleanly BELOW arc & Datum B box (zero crossings!)
-    y_dim_chord = y_arc_bot - 17.5
+    # Horizontal chord width dimension cleanly BELOW arc & Datum B box, clamped clear of bottom frame
+    _, fy0_sh, _, _ = _inner_frame(sheet)
+    y_dim_chord = max(fy0_sh + 16.0, y_arc_bot - 17.5)
     chord_lbl = f"{geo.oml_chord_width_mm:.1f} ±{spec.chord_tol_mm:g} CHORD"
     _draw_dim_h(
         sheet,
@@ -1166,12 +1232,17 @@ def _draw_detail_hatch_wall(
     step_h = 3.2
     xh = x_l + 2.2
     while xh < x_edge - 1.2:
-        # Interpolate local arc Y at xh (bottom) and xh + t_sh (top)
+        # Interpolate local arc Y at xh (bottom) and xh + t_sh (top); skip invalid points outside circle
         dx_bot = xh - x_edge
-        y_bot = cy_center + math.sqrt(max(1.0, r_in_sh * r_in_sh - dx_bot * dx_bot))
         x_top = min(x_edge, xh + t_sh)
         dx_top = x_top - x_edge
-        y_top = cy_center + math.sqrt(max(1.0, r_out_sh * r_out_sh - dx_top * dx_top))
+        inner_arg = r_in_sh * r_in_sh - dx_bot * dx_bot
+        outer_arg = r_out_sh * r_out_sh - dx_top * dx_top
+        if inner_arg <= 1e-6 or outer_arg <= 1e-6:
+            xh += step_h
+            continue
+        y_bot = cy_center + math.sqrt(inner_arg)
+        y_top = cy_center + math.sqrt(outer_arg)
         if x_top > xh + 0.5:
             sheet.add(Line(xh, y_bot, x_top, y_top, layer=DIMS, style="hatch", owner=own))
         xh += step_h
@@ -1264,6 +1335,18 @@ def draft_cylindrical_hatch_sheet(spec: CylindricalHatchSpec) -> CylindricalHatc
     bare_mass_kg = geo.volume_mm3 * (spec.density_g_cm3 / 1e6)
     mass_kg = spec.mass_kg if spec.mass_kg is not None else bare_mass_kg
 
+    # Resolve date deterministically: spec.date -> latest RevisionRow.date -> UTC today
+    date_provenance = "spec.date"
+    eff_date = (spec.date or "").strip()
+    if not eff_date:
+        rev_dates = [r.date.strip() for r in spec.revisions if getattr(r, "date", "") and r.date.strip()]
+        if rev_dates:
+            eff_date = rev_dates[-1]
+            date_provenance = "revisions"
+        else:
+            eff_date = _dt.datetime.now(_dt.timezone.utc).date().isoformat()
+            date_provenance = "utc_today"
+
     # Sheet size & ISO 5455 standard scales
     sz = spec.sheet_size
     W, H = ISO_SHEETS[sz]
@@ -1281,8 +1364,8 @@ def draft_cylindrical_hatch_sheet(spec: CylindricalHatchSpec) -> CylindricalHatc
         watermark = "PRE-RELEASE — CHECK PRINT"
 
     # Choose principal plan scale (ISO 5455) so Top Plan View fits cleanly left of right tables and above notes
-    plan_w_raw = v_top.bbox[2] - v_top.bbox[0]
-    plan_h_raw = v_top.bbox[3] - v_top.bbox[1]
+    plan_w_raw = max(1e-6, v_top.bbox[2] - v_top.bbox[0])
+    plan_h_raw = max(1e-6, v_top.bbox[3] - v_top.bbox[1])
     right_tbl_w = 152.0 if W < 500.0 else 196.0
     max_plan_w = (fx1 - right_tbl_w) - fx0 - 16.0  # ~224 mm on A3
     # Notes block sits bottom-left: compute its exact height BEFORE placing views!
@@ -1290,42 +1373,56 @@ def draft_cylindrical_hatch_sheet(spec: CylindricalHatchSpec) -> CylindricalHatc
     notes_max_w = (fx1 - tb_w) - fx0 - 5.0  # 229 mm on A3
     notes_rect = _draw_a3_notes_block(sh, x0=fx0 + 2.5, y_bot=fy0 + 2.0, max_w=notes_max_w,
                                       notes=spec.notes, fs=MIN_SHEET_FONT_MM)
-    max_plan_h = (fy1 - 22.0) - (notes_rect[3] + 12.0)
+    max_plan_h = max(24.0, (fy1 - 22.0) - (notes_rect[3] + 12.0))
 
-    pref_scales = [2.0, 1.0, 0.5, 0.2, 0.1]
-    sc = 0.5
-    for cand in pref_scales:
+    plan_scales = [c for c in STANDARD_SCALES if c <= 2.0]
+    sc = plan_scales[-1]
+    plan_scale_fits = False
+    for cand in plan_scales:
         if plan_w_raw * cand <= max_plan_w + 1.0 and plan_h_raw * cand <= max_plan_h:
             sc = cand
+            plan_scale_fits = True
             break
+    if not plan_scale_fits:
+        _LOG.warning("No ISO 5455 scale <= 2:1 fits plan view %gx%g into %gx%g; using %s",
+                     plan_w_raw, plan_h_raw, max_plan_w, max_plan_h, scale_label(sc))
     sc_str = scale_label(sc)
 
-    # Section E-E scale: prefer 1:1 when arc fits cleanly in right column, else 1:2
-    sec_avail_w = (fx1 - (fx0 + 8.0 + plan_w_raw * sc + 30.0)) - 18.0
+    # Section E-E scale: prefer 1:1 when arc fits cleanly in right column, else shrink from STANDARD_SCALES
+    sec_avail_w = max(40.0, (fx1 - (fx0 + 8.0 + plan_w_raw * sc + 30.0)) - 18.0)
+    sec_scales = [c for c in STANDARD_SCALES if c <= 1.0]
     if geo.oml_chord_width_mm * 1.0 <= sec_avail_w and geo.oml_chord_width_mm <= 165.0 and sc >= 1.0:
         sec_sc = 1.0
     else:
-        sec_sc = 0.5 if geo.oml_chord_width_mm * 0.5 <= 115.0 else 0.2
+        sec_sc = next(
+            (c for c in sec_scales if c <= 0.5 and geo.oml_chord_width_mm * c <= min(115.0, sec_avail_w)),
+            sec_scales[-1],
+        )
     sec_sc_str = scale_label(sec_sc)
 
     det_sc = 5.0
     det_sc_str = scale_label(det_sc)
 
-    iso_w_raw = v_iso.bbox[2] - v_iso.bbox[0]
-    iso_h_raw = v_iso.bbox[3] - v_iso.bbox[1]
-    iso_sc = 0.2
-    for cand_iso in (0.5, 0.2, 0.1):
+    iso_w_raw = max(1e-6, v_iso.bbox[2] - v_iso.bbox[0])
+    iso_h_raw = max(1e-6, v_iso.bbox[3] - v_iso.bbox[1])
+    iso_scales = [c for c in STANDARD_SCALES if c <= 0.5]
+    iso_sc = iso_scales[-1]
+    iso_scale_fits = False
+    for cand_iso in iso_scales:
         if iso_w_raw * cand_iso <= 95.0 and iso_h_raw * cand_iso <= 54.0:
             iso_sc = cand_iso
+            iso_scale_fits = True
             break
     iso_sc_str = scale_label(iso_sc)
 
     # Fixed blocks: Title Block (bottom-right), Revisions + Winding Schedule (top-right)
-    tb_rect = _draw_a3_title_block(sh, spec, sc_str, release_status, mass_kg)
+    tb_rect = _draw_a3_title_block(sh, spec, sc_str, release_status, mass_kg, date_str=eff_date)
     revs = list(spec.revisions) or [
-        RevisionRow(spec.revision, "ALL", "Initial Rev check print (pending sign-off)", spec.date, "")
+        RevisionRow(spec.revision, "ALL", "Initial Rev check print (pending sign-off)", eff_date, "")
     ]
-    rev_rect = _draw_a3_revision_block(sh, revs, width=right_tbl_w)
+    rev_rect = _draw_a3_revision_block(
+        sh, revs, width=right_tbl_w, max_height=max(24.0, fy1 - tb_rect[3] - 40.0)
+    )
     ply_rect = rev_rect
     if spec.winding_rows:
         ply_rect = _draw_a3_winding_table(
@@ -1449,49 +1546,87 @@ def draft_cylindrical_hatch_sheet(spec: CylindricalHatchSpec) -> CylindricalHatc
             owner="fcf:profile",
         )
 
-    # ===================================================================== SECTION E-E (MIDDLE-RIGHT)
-    sec_w_sh = geo.oml_chord_width_mm * sec_sc
-    sec_h_sh = geo.sagitta_mm * sec_sc
-    if tall_plan and sec_sc >= 1.0:
-        sec_cx = fx1 - 14.0 - sec_w_sh / 2.0
-    else:
-        sec_cx = fx1 - right_tbl_w / 2.0 - 2.0
-    y_sec_arc_bot = min(ply_rect[1] - sec_h_sh - 25.0, 174.0)
-    _draw_hatch_section_e(sh, sec, geo, spec, sec_cx, y_sec_arc_bot, sec_sc, sec_letter="E", detail_letter="D")
-
     # ===================================================================== DETAIL D (LOWER-RIGHT ABOVE TITLE BLOCK)
     det_cx = tb_rect[0] + 64.0 if tall_plan else tb_rect[0] + 58.0
     det_cy = tb_rect[3] + 24.0
     det_rect = _draw_detail_hatch_wall(sh, geo, spec, det_cx, det_cy, scale=det_sc, detail_letter="D")
 
-    # ===================================================================== ISOMETRIC VIEW (REF)
+    # ===================================================================== SECTION E-E (MIDDLE-RIGHT, clamped inside frame & clear of Detail D / tables)
+    sec_w_sh = geo.oml_chord_width_mm * sec_sc
+    sec_h_sh = geo.sagitta_mm * sec_sc
+    min_sec_cx = max(top_rect[2] + 18.0, fx0 + 24.0) + sec_w_sh / 2.0
+    max_sec_cx = fx1 - 14.0 - sec_w_sh / 2.0
+    if tall_plan and sec_sc >= 1.0:
+        raw_sec_cx = fx1 - 14.0 - sec_w_sh / 2.0
+    else:
+        raw_sec_cx = fx1 - right_tbl_w / 2.0 - 2.0
+    sec_cx = max(min_sec_cx, min(max_sec_cx, raw_sec_cx)) if max_sec_cx >= min_sec_cx else 0.5 * (min_sec_cx + max_sec_cx)
+    sec_bot_floor = max(fy0 + 34.0, det_rect[3] + 34.0)
+    sec_bot_ceil = ply_rect[1] - sec_h_sh - 25.0
+    y_sec_arc_bot = min(sec_bot_ceil, 174.0)
+    y_sec_arc_bot = max(min(sec_bot_floor, sec_bot_ceil), y_sec_arc_bot)
+    _draw_hatch_section_e(sh, sec, geo, spec, sec_cx, y_sec_arc_bot, sec_sc, sec_letter="E", detail_letter="D")
+
+    # ===================================================================== ISOMETRIC VIEW (REF, clamped non-overlapping within frame)
     iso_w = iso_w_raw * iso_sc
     iso_h = iso_h_raw * iso_sc
+
+    def _rects_overlap(a: Rect, b: Rect, pad: float = 2.0) -> bool:
+        return not (a[2] + pad <= b[0] or b[2] + pad <= a[0] or a[3] + pad <= b[1] or b[3] + pad <= a[1])
+
+    iso_omitted = False
     if tall_plan:
-        # Place cleanly clear of Top Plan View right edge AND strictly above Detail D's OML callout!
-        iso_x0 = top_rect[2] + 15.0
+        iso_x0 = max(fx0 + 6.0, top_rect[2] + 15.0)
         iso_y0 = max(tb_rect[3] + 37.0, notes_rect[3] + 24.0, det_rect[3] + 16.0)
-        iso_rect = _draw_projected_view(sh, v_iso, iso_x0, iso_y0, iso_sc, owner="view:iso")
-        iso_cx = 0.5 * (iso_rect[0] + iso_rect[2])
-        sh.add(Text(iso_cx, iso_rect[1] - 5.2, "ISOMETRIC VIEW (REF)",
-                    3.5, bold=True, layer=TEXT, owner="view:iso", kind="label"))
-        sh.add(Text(iso_cx, iso_rect[1] - 9.8, f"SCALE {iso_sc_str}",
-                    3.5, bold=True, layer=TEXT, owner="view:iso", kind="label"))
+        iso_x0 = min(iso_x0, fx1 - iso_w - 6.0)
+        iso_y0 = min(iso_y0, fy1 - iso_h - 6.0)
     else:
-        # Place cleanly in open middle-left zone with >= 6 mm gap above Notes header & >= 9 mm below Top Plan View!
         iso_x0 = fx0 + 10.0
         iso_y0 = notes_rect[3] + 13.0
         if iso_y0 + iso_h > top_rect[1] - 7.5:
             iso_y0 = max(notes_rect[3] + 11.5, top_rect[1] - 7.5 - iso_h)
+        iso_x0 = min(iso_x0, fx1 - tb_w - iso_w - 4.0)
+    iso_cand: Rect = (iso_x0, iso_y0 - 11.0, iso_x0 + iso_w, iso_y0 + iso_h)
+    blockers = (top_rect, notes_rect, tb_rect, det_rect)
+    if iso_cand[0] < fx0 or iso_cand[2] > fx1 or iso_cand[1] < fy0 or iso_cand[3] > fy1 or any(
+        _rects_overlap(iso_cand, blk, pad=1.0) for blk in blockers
+    ):
+        for cand_s in [c for c in STANDARD_SCALES if c < iso_sc and c >= 0.05]:
+            iw_c, ih_c = iso_w_raw * cand_s, iso_h_raw * cand_s
+            cx_c = max(fx0 + 6.0, min(fx1 - iw_c - 6.0, iso_x0))
+            cy_c = max(fy0 + 14.0, min(fy1 - ih_c - 6.0, iso_y0))
+            cand_r = (cx_c, cy_c - 11.0, cx_c + iw_c, cy_c + ih_c)
+            if not any(_rects_overlap(cand_r, blk, pad=1.0) for blk in blockers):
+                iso_sc, iso_w, iso_h, iso_x0, iso_y0 = cand_s, iw_c, ih_c, cx_c, cy_c
+                iso_sc_str = scale_label(iso_sc)
+                break
+        else:
+            if not (fx0 <= iso_x0 and iso_x0 + iso_w <= fx1 and fy0 + 11.0 <= iso_y0 and iso_y0 + iso_h <= fy1):
+                iso_omitted = True
+                iso_sc_str = "-"
+
+    if not iso_omitted:
         iso_rect = _draw_projected_view(sh, v_iso, iso_x0, iso_y0, iso_sc, owner="view:iso")
-        sh.add(Text(0.5 * (iso_rect[0] + iso_rect[2]), iso_rect[1] - 5.0,
-                    f"ISOMETRIC VIEW (REF) — SCALE {iso_sc_str}",
-                    3.5, bold=True, layer=TEXT, owner="view:iso", kind="label"))
+        iso_cx = 0.5 * (iso_rect[0] + iso_rect[2])
+        if tall_plan:
+            sh.add(Text(iso_cx, iso_rect[1] - 5.2, "ISOMETRIC VIEW (REF)",
+                        3.5, bold=True, layer=TEXT, owner="view:iso", kind="label"))
+            sh.add(Text(iso_cx, iso_rect[1] - 9.8, f"SCALE {iso_sc_str}",
+                        3.5, bold=True, layer=TEXT, owner="view:iso", kind="label"))
+        else:
+            sh.add(Text(iso_cx, iso_rect[1] - 5.0,
+                        f"ISOMETRIC VIEW (REF) — SCALE {iso_sc_str}",
+                        3.5, bold=True, layer=TEXT, owner="view:iso", kind="label"))
 
     width_share = vw_sh / W
     summary = {
         "part_number": spec.part_number,
         "revision": spec.revision,
+        "date": eff_date,
+        "date_provenance": date_provenance,
+        "plan_scale_fits": plan_scale_fits,
+        "iso_scale_fits": iso_scale_fits,
+        "iso_omitted": iso_omitted,
         "description": sanitize_drawing_title(spec.description),
         "sheet": sz,
         "scale": sc_str,
@@ -1582,13 +1717,15 @@ def write_cylindrical_hatch_drawing(
         try:
             import fitz
 
-            doc = fitz.open(str(pdf_p))
-            pix = doc[0].get_pixmap(dpi=png_dpi)
-            pix.save(str(png_p))
-            doc.close()
-            rendered = True
+            with fitz.open(str(pdf_p)) as doc:
+                if doc.page_count:
+                    pix = doc[0].get_pixmap(dpi=png_dpi)
+                    pix.save(str(png_p))
+                    rendered = True
         except ImportError:
             _LOG.debug("PyMuPDF (fitz) unavailable; falling back to pdftoppm")
+        except Exception as exc:
+            _LOG.warning("PyMuPDF PNG render failed (%s); falling back to pdftoppm", exc)
         if not rendered:
             import shutil
             import subprocess
@@ -1599,18 +1736,87 @@ def write_cylindrical_hatch_drawing(
                 tmp_png = (out / f"{stem}_render.png").resolve()
                 if not tmp_stem.is_relative_to(out) or not tmp_png.is_relative_to(out):
                     raise ValueError(f"refusing temporary render outside output directory {out}")
-                subprocess.run(
-                    [pdftoppm, "-png", "-r", str(int(png_dpi)), "-singlefile", str(pdf_p), str(tmp_stem)],
-                    check=True,
-                )
                 if tmp_png.exists():
-                    if png_p.exists():
-                        png_p.unlink()
-                    tmp_png.rename(png_p)
-                    rendered = True
+                    tmp_png.unlink()
+                try:
+                    subprocess.run(
+                        [pdftoppm, "-png", "-r", str(int(png_dpi)), "-singlefile", str(pdf_p), str(tmp_stem)],
+                        check=True,
+                        timeout=30,
+                        capture_output=True,
+                    )
+                    if tmp_png.exists():
+                        if png_p.exists():
+                            png_p.unlink()
+                        tmp_png.rename(png_p)
+                        rendered = True
+                except (subprocess.SubprocessError, OSError) as exc:
+                    _LOG.warning("pdftoppm PNG render failed (%s); preserving SVG/PDF/DXF outputs", exc)
+                finally:
+                    if tmp_png.exists():
+                        tmp_png.unlink()
         if rendered:
             files["png"] = png_p
     return res, files
+
+
+_DENSITY_TABLE_G_CM3: tuple[tuple[tuple[str, ...], float], ...] = (
+    (("titanium", "ti-6al", "ti6al"), 4.43),
+    (("stainless", "steel", "4130", "304", "316", "17-4"), 7.85),
+    (("aluminum", "aluminium", "6061", "7075", "2024"), 2.70),
+    (("carbon", "cfrp", "graphite", "prepreg"), 1.55),
+    (("aramid", "kevlar"), 1.38),
+    (("e-glass", "glass", "fiberglass", "gfrp", "roving"), 1.90),
+    (("petg", "pla", "abs", "nylon", "pa12", "asa", "peek"), 1.25),
+)
+
+
+def _resolve_material_density_g_cm3(material: str, opts: dict) -> float:
+    """Resolve nominal laminate/material density (g/cm^3) from options, Vf, or material description."""
+    explicit = opts.get("density_g_cm3")
+    if explicit is not None and float(explicit) > 0.0:
+        return float(explicit)
+    low = (material or "").lower()
+    base = 1.90
+    for tokens, rho in _DENSITY_TABLE_G_CM3:
+        if any(tok in low for tok in tokens):
+            base = rho
+            break
+    vf = opts.get("vf")
+    if vf is not None:
+        vf_f = float(vf)
+        if vf_f > 1.0:
+            vf_f /= 100.0
+        vf_f = max(0.25, min(0.80, vf_f))
+        if any(t in low for t in ("carbon", "cfrp", "graphite")):
+            return round(vf_f * 1.78 + (1.0 - vf_f) * 1.18, 4)
+        if any(t in low for t in ("e-glass", "glass", "fiberglass", "gfrp")):
+            return round(vf_f * 2.55 + (1.0 - vf_f) * 1.18, 4)
+    return base
+
+
+def _extract_bom_wall_mm(mat_raw: str) -> float | None:
+    """Extract unit-aware wall thickness (mm) from material BOM text without latching onto OD/ID/radius."""
+    s = str(mat_raw or "")
+    unit_scale = {"mm": 1.0, "in": 25.4, "inch": 25.4, "inches": 25.4}
+    # 1. Prefer explicitly labeled wall/thickness tokens
+    for pat in (
+        r"(?:wall|thk|thickness)\s*(?:[:=]|of|is)?\s*(\d+(?:\.\d+)?)\s*(mm|inches|inch|in)\b",
+        r"\b(\d+(?:\.\d+)?)\s*(mm|inches|inch|in)\s*(?:wall|thk|thickness)\b",
+    ):
+        m = re.search(pat, s, re.IGNORECASE)
+        if m:
+            return float(m.group(1)) * unit_scale[m.group(2).lower()]
+    # 2. Fallback to standalone dimension tokens only if not preceded/followed by OD/ID/DIA/radius/length
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(mm|inches|inch|in)\b", s, re.IGNORECASE):
+        ctx_pre = s[max(0, m.start() - 12):m.start()].upper()
+        ctx_post = s[m.end():min(len(s), m.end() + 12)].upper()
+        if re.search(r"(?:OD|ID|DIA|RADIUS|RAD|LEN|LENGTH|Ø|R)\s*[:=]?\s*$", ctx_pre):
+            continue
+        if re.match(r"\s*(?:OD|ID|DIA|RADIUS|RAD|LEN|LENGTH)\b", ctx_post):
+            continue
+        return float(m.group(1)) * unit_scale[m.group(2).lower()]
+    return None
 
 
 # ===================================================================== Pipeline Adapter
@@ -1637,7 +1843,9 @@ def draft_cylindrical_hatch_from_part(
     clean_desc = sanitize_drawing_title(part.description or part.part_number, suffix="Filament-Wound")
     raw = _load_ocp_shape(step_path)
     seg = analyze_cylindrical_segment(raw)
-    bare_kg = seg.volume_mm3 * (1.90 / 1e6)
+    mat_input = (part.material or "Filament-wound E-glass / epoxy laminate").strip()
+    density_g_cm3 = _resolve_material_density_g_cm3(mat_input, opts)
+    bare_kg = seg.volume_mm3 * (density_g_cm3 / 1e6)
     bare_g = bare_kg * 1000.0
     step_name = Path(step_path).name
 
@@ -1684,17 +1892,15 @@ def draft_cylindrical_hatch_from_part(
         if not finish_raw or finish_raw.lower() == "none"
         else finish_raw
     )
-    mat_raw = (part.material or "Filament-wound E-glass / epoxy laminate").strip()
-    m_wall = re.search(r"(\d+(?:\.\d+)?)\s*mm\b", mat_raw, re.IGNORECASE)
-    if m_wall:
-        bom_wall = float(m_wall.group(1))
-        if bom_wall > 0.1 and abs(seg.wall_mm - bom_wall) / max(bom_wall, 1e-6) > 0.15:
-            mat_raw = f"FILAMENT-WOUND E-GLASS / EPOXY (CAD WALL: {seg.wall_mm:.2f} mm)"
-            sheet_notes.insert(
-                2,
-                f"LAMINATE WALL CONTRADICTION: CAD STEP WALL IS {seg.wall_mm:.2f} ±10% "
-                f"(R{seg.r_out:.2f} OML / R{seg.r_in:.2f} IML) VS BOM TEXT {bom_wall:.2f} mm — RECONCILE PRIOR TO RELEASE.",
-            )
+    mat_raw = mat_input
+    bom_wall = _extract_bom_wall_mm(mat_raw)
+    if bom_wall is not None and bom_wall > 0.1 and abs(seg.wall_mm - bom_wall) / max(bom_wall, 1e-6) > 0.15:
+        mat_raw = f"FILAMENT-WOUND E-GLASS / EPOXY (CAD WALL: {seg.wall_mm:.2f} mm)"
+        sheet_notes.insert(
+            2,
+            f"LAMINATE WALL CONTRADICTION: CAD STEP WALL IS {seg.wall_mm:.2f} ±10% "
+            f"(R{seg.r_out:.2f} OML / R{seg.r_in:.2f} IML) VS BOM TEXT {bom_wall:.2f} mm — RECONCILE PRIOR TO RELEASE.",
+        )
 
     winding_rows = [
         LaminateRow(
@@ -1705,6 +1911,8 @@ def draft_cylindrical_hatch_from_part(
         ),
     ]
 
+    opt_date = str(opts.get("date") or "").strip()
+    eff_date_opt = opt_date or _dt.datetime.now(_dt.timezone.utc).date().isoformat()
     spec = CylindricalHatchSpec(
         step_path=step_path,
         part_number=part.part_number,
@@ -1716,9 +1924,10 @@ def draft_cylindrical_hatch_from_part(
         project=part.project or "",
         variant=part.variant or "Filament-Wound",
         mass_kg=bare_kg,
+        density_g_cm3=density_g_cm3,
         mass_is_estimate=True,
-        date=str(opts.get("date") or "2026-12-03"),
-        drawn_by=f"{owner} {opts.get('date') or '2026-12-03'}",
+        date=opt_date or None,
+        drawn_by=str(opts.get("drawn_by") or ""),
         checked_by=str(opts.get("checked_by") or ""),
         approved_by=str(opts.get("approved_by") or ""),
         winding_title="WINDING SCHEDULE — FILAMENT-WOUND TUBE",
@@ -1729,7 +1938,7 @@ def draft_cylindrical_hatch_from_part(
                 part.revision,
                 "ALL",
                 "Initial check print — pending human sign-off",
-                str(opts.get("date") or "2026-12-03"),
+                eff_date_opt,
                 "",
             )
         ],

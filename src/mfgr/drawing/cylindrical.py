@@ -22,8 +22,10 @@ Architecture:
 
 from __future__ import annotations
 
+import datetime as _dt
 import hashlib
 import json
+import logging
 import math
 import re
 from dataclasses import dataclass, field
@@ -33,7 +35,7 @@ from typing import Literal, Sequence
 import numpy as np
 
 from .export import write_dxf, write_pdf, write_svg
-from .scale import ISO_SHEETS, MIN_VIEW_WIDTH_SHARE, scale_label
+from .scale import ISO_SHEETS, MIN_VIEW_WIDTH_SHARE, STANDARD_SCALES, scale_label
 from .sheet import (
     BORDER,
     CENTER,
@@ -52,6 +54,12 @@ from .sheet import (
 )
 from .titleblock import third_angle_symbol
 from .views import View, project_view
+
+_log = logging.getLogger(__name__)
+
+
+class SectionExtractionError(RuntimeError):
+    """Raised when OCCT section slicing fails, is out of bounds, or yields zero edges."""
 
 # ASME Y14.2M / OpenTraveler LAY-01: >= 3.5 mm em gives >= 2.51 mm actual cap height in Helvetica.
 MIN_SHEET_FONT_MM: float = 3.50
@@ -197,7 +205,7 @@ class CylindricalShellSpec:
     drawing_type: str = "DETAIL PART"
     mass_kg: float | None = None
     mass_is_estimate: bool = True
-    date: str = "2026-12-03"
+    date: str | None = None
     drawn_by: str = ""
     checked_by: str = ""
     approved_by: str = ""
@@ -453,12 +461,30 @@ def analyze_cylindrical_shell(shape) -> CylindricalShellGeometry:
         nf = len(cut_face_pts)
         adj: list[list[int]] = [[] for _ in range(nf)]
         fbbs = [(q.min(axis=0), q.max(axis=0)) for q in cut_face_pts]
+        try:
+            from scipy.spatial import cKDTree  # type: ignore
+
+            trees = [cKDTree(q) for q in cut_face_pts]
+        except ImportError:
+            trees = None
         for i in range(nf):
             for j in range(i + 1, nf):
                 if np.any(fbbs[i][0] > fbbs[j][1] + 1.0) or np.any(fbbs[j][0] > fbbs[i][1] + 1.0):
                     continue
-                d2 = float(((cut_face_pts[i][:, None, :] - cut_face_pts[j][None, :, :]) ** 2).sum(axis=-1).min())
-                if d2 <= 1.0:
+                if trees is not None:
+                    dists, _ = trees[j].query(cut_face_pts[i], k=1, distance_upper_bound=1.0001)
+                    close = bool(np.any(dists <= 1.0))
+                else:
+                    pi = cut_face_pts[i]
+                    pj = cut_face_pts[j]
+                    close = False
+                    for s0 in range(0, len(pi), 64):
+                        chunk = pi[s0:s0 + 64]
+                        d2_min = float(((chunk[:, None, :] - pj[None, :, :]) ** 2).sum(axis=-1).min())
+                        if d2_min <= 1.0:
+                            close = True
+                            break
+                if close:
                     adj[i].append(j)
                     adj[j].append(i)
         seen_f = [False] * nf
@@ -476,7 +502,15 @@ def analyze_cylindrical_shell(shape) -> CylindricalShellGeometry:
                         st_f.append(v)
 
     # Merge occupied cutout X intervals -> complement inside [x_min, x_max] gives intact 360-deg rings!
-    intervals = sorted((c[0], c[1]) for c in cut_faces_info if c[1] > c[0] + 0.5)
+    # Keep every interior cut face (widening axially thin faces so circumferential grooves always split spans).
+    eps_x = 0.5
+    intervals = sorted(
+        (
+            max(x_min, c[0] - eps_x) if c[1] - c[0] <= 0.5 else c[0],
+            min(x_max, c[1] + eps_x) if c[1] - c[0] <= 0.5 else c[1],
+        )
+        for c in cut_faces_info
+    )
     merged: list[tuple[float, float]] = []
     for a, b in intervals:
         if not merged or a > merged[-1][1] + 0.2:
@@ -512,9 +546,17 @@ def analyze_cylindrical_shell(shape) -> CylindricalShellGeometry:
             cz0 = min(k[4] for k in cl)
             cz1 = max(k[5] for k in cl)
             if cx1 - cx0 >= 10.0 and cy1 - cy0 >= 10.0:
-                hw = max(abs(cy0), abs(cy1))
-                half_deg = math.degrees(math.asin(min(0.9999, hw / r_out)))
-                arc_oml = 2.0 * math.radians(half_deg) * r_out
+                is_sym = abs(abs(cy0) - abs(cy1)) <= 1.0
+                if is_sym:
+                    hw = max(abs(cy0), abs(cy1))
+                    half_deg = math.degrees(math.asin(min(0.9999, hw / r_out)))
+                    arc_oml = 2.0 * math.radians(half_deg) * r_out
+                else:
+                    a0 = math.asin(max(-0.9999, min(0.9999, cy0 / r_out)))
+                    a1 = math.asin(max(-0.9999, min(0.9999, cy1 / r_out)))
+                    span_rad = abs(a1 - a0)
+                    half_deg = 0.5 * math.degrees(span_rad)
+                    arc_oml = span_rad * r_out
                 top_cutouts.append(
                     ShellCutout(
                         kind="top",
@@ -526,7 +568,7 @@ def analyze_cylindrical_shell(shape) -> CylindricalShellGeometry:
                         z1=cz1,
                         half_angle_deg=half_deg,
                         arc_oml_mm=arc_oml,
-                        symmetric=abs(abs(cy0) - abs(cy1)) <= 1.0,
+                        symmetric=is_sym,
                     )
                 )
 
@@ -594,25 +636,25 @@ def analyze_cylindrical_shell(shape) -> CylindricalShellGeometry:
                     "p0": p0,
                     "p1": p1,
                     "y0": float(epts[:, 1].min()),
+                    "y1": float(epts[:, 1].max()),
                     "z0": float(epts[:, 2].min()),
                     "dx": dx_e,
                     "slope": dz_e / max(dx_e, 1e-6),
                 })
 
-    stbd_lo_edges = [ei for ei in outer_edges if ei["y0"] > 0.25 * r_out and ei["z0"] < -0.25 * r_out]
-    pocket_seeds = [i for i, ei in enumerate(stbd_lo_edges) if ei["z0"] < -0.60 * r_out]
-
     def _is_gentle_side_slot_edge(ei: dict) -> bool:
         return ei["dx"] >= 25.0 and ei["slope"] <= 0.22 and ei["z0"] > -0.58 * r_out
 
-    mg_x0 = x_max + 1.0
-    if pocket_seeds:
-        vis_e = set(pocket_seeds)
-        stk_e = list(pocket_seeds)
+    def _collect_lower_pocket(edges: list[dict]) -> np.ndarray | None:
+        seeds = [i for i, ei in enumerate(edges) if ei["z0"] < -0.60 * r_out]
+        if not seeds:
+            return None
+        vis_e = set(seeds)
+        stk_e = list(seeds)
         while stk_e:
             u = stk_e.pop()
-            eu = stbd_lo_edges[u]
-            for v, ev in enumerate(stbd_lo_edges):
+            eu = edges[u]
+            for v, ev in enumerate(edges):
                 if v in vis_e or _is_gentle_side_slot_edge(ev):
                     continue
                 if min(
@@ -623,48 +665,66 @@ def analyze_cylindrical_shell(shape) -> CylindricalShellGeometry:
                 ) <= 0.25:
                     vis_e.add(v)
                     stk_e.append(v)
-        mg_pts = np.vstack([stbd_lo_edges[i]["pts"] for i in vis_e])
-        if len(mg_pts) > 10:
-            idx_x0 = int(np.argmin(mg_pts[:, 0]))
-            idx_x1 = int(np.argmax(mg_pts[:, 0]))
-            idx_low = int(np.argmin(mg_pts[:, 2]))
-            mg_x0 = float(mg_pts[idx_x0, 0])
-            lower_side_pockets.append(
-                ShellCutout(
-                    kind="lower_side_pocket",
-                    x0=mg_x0,
-                    x1=float(mg_pts[idx_x1, 0]),
-                    y0=float(mg_pts[:, 1].min()),
-                    y1=float(mg_pts[:, 1].max()),
-                    z0=float(mg_pts[:, 2].min()),
-                    z1=float(mg_pts[:, 2].max()),
-                    peak_x=float(mg_pts[idx_low, 0]),
-                    peak_z=float(mg_pts[idx_low, 2]),
-                    fwd_y=float(mg_pts[idx_x0, 1]),
-                    aft_y=float(mg_pts[idx_x1, 1]),
-                    symmetric=True,
-                )
+        pts = np.vstack([edges[i]["pts"] for i in vis_e])
+        return pts if len(pts) > 10 else None
+
+    stbd_lo_edges = [ei for ei in outer_edges if ei["y0"] > 0.25 * r_out and ei["z0"] < -0.25 * r_out]
+    port_lo_edges = [ei for ei in outer_edges if ei["y1"] < -0.25 * r_out and ei["z0"] < -0.25 * r_out]
+    mg_pts_stbd = _collect_lower_pocket(stbd_lo_edges)
+    mg_pts_port = _collect_lower_pocket(port_lo_edges)
+    mg_pts = mg_pts_stbd if mg_pts_stbd is not None else mg_pts_port
+
+    mg_x0 = x_max + 1.0
+    if mg_pts is not None:
+        idx_x0 = int(np.argmin(mg_pts[:, 0]))
+        idx_x1 = int(np.argmax(mg_pts[:, 0]))
+        idx_low = int(np.argmin(mg_pts[:, 2]))
+        mg_x0 = float(mg_pts[idx_x0, 0])
+        pocket_sym = False
+        if mg_pts_stbd is not None and mg_pts_port is not None:
+            pocket_sym = (
+                abs(float(mg_pts_stbd[:, 0].min()) - float(mg_pts_port[:, 0].min())) <= 1.5
+                and abs(float(mg_pts_stbd[:, 0].max()) - float(mg_pts_port[:, 0].max())) <= 1.5
+                and abs(float(mg_pts_stbd[:, 2].min()) - float(mg_pts_port[:, 2].min())) <= 1.5
+                and abs(abs(float(mg_pts_stbd[:, 1].max())) - abs(float(mg_pts_port[:, 1].min()))) <= 1.5
             )
+        lower_side_pockets.append(
+            ShellCutout(
+                kind="lower_side_pocket",
+                x0=mg_x0,
+                x1=float(mg_pts[idx_x1, 0]),
+                y0=float(mg_pts[:, 1].min()),
+                y1=float(mg_pts[:, 1].max()),
+                z0=float(mg_pts[:, 2].min()),
+                z1=float(mg_pts[:, 2].max()),
+                peak_x=float(mg_pts[idx_low, 0]),
+                peak_z=float(mg_pts[idx_low, 2]),
+                fwd_y=float(mg_pts[idx_x0, 1]),
+                aft_y=float(mg_pts[idx_x1, 1]),
+                symmetric=pocket_sym,
+            )
+        )
 
     ws_stbd = inner_P[(inner_P[:, 1] > 0.65 * r_out) & (inner_P[:, 2] > -0.65 * r_out) & (inner_P[:, 2] < 0.72 * r_out)]
-    if len(ws_stbd) > 20:
-        wx0 = float(ws_stbd[:, 0].min())
-        wx1 = x_max if float(ws_stbd[:, 0].max()) > x_max - 15.0 else float(ws_stbd[:, 0].max())
-        # Measure airfoil wing-slot lower Z clear of any lower-side gear pocket cutout
-        ws_clean = ws_stbd[ws_stbd[:, 0] < mg_x0 - 5.0]
-        wz0 = float(ws_clean[:, 2].min()) if len(ws_clean) else float(ws_stbd[:, 2].min())
-        wz1 = float(ws_stbd[:, 2].max())
-        idx_pk = int(np.argmax(ws_stbd[:, 2]))
-        pk_x, pk_z = float(ws_stbd[idx_pk, 0]), float(ws_stbd[idx_pk, 2])
+    ws_port = inner_P[(inner_P[:, 1] < -0.65 * r_out) & (inner_P[:, 2] > -0.65 * r_out) & (inner_P[:, 2] < 0.72 * r_out)]
+    ws_primary = ws_stbd if len(ws_stbd) > 20 else (ws_port if len(ws_port) > 20 else None)
+    if ws_primary is not None:
+        is_port_only = len(ws_stbd) <= 20
+        wx0 = float(ws_primary[:, 0].min())
+        wx1 = x_max if float(ws_primary[:, 0].max()) > x_max - 15.0 else float(ws_primary[:, 0].max())
+        ws_clean = ws_primary[ws_primary[:, 0] < mg_x0 - 5.0]
+        wz0 = float(ws_clean[:, 2].min()) if len(ws_clean) else float(ws_primary[:, 2].min())
+        wz1 = float(ws_primary[:, 2].max())
+        idx_pk = int(np.argmax(ws_primary[:, 2]))
+        pk_x, pk_z = float(ws_primary[idx_pk, 0]), float(ws_primary[idx_pk, 2])
 
-        # Forward-edge vertical height at wx0
-        fwd_m = ws_stbd[ws_stbd[:, 0] <= wx0 + 2.5]
+        fwd_m = ws_primary[ws_primary[:, 0] <= wx0 + 2.5]
         fwd_zlo = float(fwd_m[:, 2].min()) if len(fwd_m) else wz0
         fwd_zhi = float(fwd_m[:, 2].max()) if len(fwd_m) else wz1
 
-        # Aft-end vertical gap at x_max (if slot runs to aft trimmed end)
         aft_zlo, aft_zhi = 0.0, 0.0
-        aft_pts = P[(np.abs(P[:, 0] - x_max) < 0.25) & (P[:, 1] > 0.35 * r_out)]
+        aft_y_filter = (P[:, 1] < -0.35 * r_out) if is_port_only else (P[:, 1] > 0.35 * r_out)
+        aft_pts = P[(np.abs(P[:, 0] - x_max) < 0.25) & aft_y_filter]
         if len(aft_pts) >= 4:
             zs = np.sort(aft_pts[:, 2])
             diffs = np.diff(zs)
@@ -672,13 +732,22 @@ def analyze_cylindrical_shell(shape) -> CylindricalShellGeometry:
             if diffs[gi] > 15.0:
                 aft_zlo, aft_zhi = float(zs[gi]), float(zs[gi + 1])
 
+        slot_sym = False
+        if len(ws_stbd) > 20 and len(ws_port) > 20:
+            slot_sym = (
+                abs(float(ws_stbd[:, 0].min()) - float(ws_port[:, 0].min())) <= 1.5
+                and abs(float(ws_stbd[:, 0].max()) - float(ws_port[:, 0].max())) <= 1.5
+                and abs(float(ws_stbd[:, 2].max()) - float(ws_port[:, 2].max())) <= 1.5
+                and abs(float(ws_stbd[:, 2].min()) - float(ws_port[:, 2].min())) <= 1.5
+            )
+
         side_slots.append(
             ShellCutout(
                 kind="side_slot",
                 x0=wx0,
                 x1=wx1,
-                y0=float(ws_stbd[:, 1].min()),
-                y1=float(ws_stbd[:, 1].max()),
+                y0=float(ws_primary[:, 1].min()),
+                y1=float(ws_primary[:, 1].max()),
                 z0=wz0,
                 z1=wz1,
                 peak_x=pk_x,
@@ -687,7 +756,7 @@ def analyze_cylindrical_shell(shape) -> CylindricalShellGeometry:
                 fwd_z_hi=fwd_zhi,
                 aft_z_lo=aft_zlo,
                 aft_z_hi=aft_zhi,
-                symmetric=True,
+                symmetric=slot_sym,
             )
         )
 
@@ -750,7 +819,11 @@ def extract_section_edges(shape, x_station: float, r_out: float, r_in: float) ->
     pln = gp_Pln(gp_Pnt(float(x_station), 0.0, 0.0), gp_Dir(1.0, 0.0, 0.0))
     sec = BRepAlgoAPI_Section(shape, pln)
     sec.Build()
+    if not sec.IsDone():
+        raise SectionExtractionError(f"OCCT BRepAlgoAPI_Section failed at station X={x_station:.3f}")
     res = sec.Shape()
+    if res is None or (hasattr(res, "IsNull") and res.IsNull()):
+        raise SectionExtractionError(f"OCCT section returned null shape at station X={x_station:.3f}")
 
     from OCP.BRepGProp import BRepGProp
     from OCP.GProp import GProp_GProps
@@ -825,16 +898,23 @@ def extract_section_edges(shape, x_station: float, r_out: float, r_in: float) ->
             cap_count += 1
         polys.append((pts, kind))
 
+    if not polys:
+        raise SectionExtractionError(f"Section cut at station X={x_station:.3f} yielded zero edges")
+
     outer_len_cov = outer_arc_len / (2.0 * math.pi * r_out) if r_out > 0 else 0.0
-    inner_len_cov = inner_arc_len / (2.0 * math.pi * r_in) if r_in > 0 else 0.0
+    if r_in <= 0.0:
+        inner_cov = 1.0
+        inner_ok = True
+    else:
+        inner_len_cov = inner_arc_len / (2.0 * math.pi * r_in)
+        inner_cov = max(_cov_fraction(inner_intervals), inner_len_cov)
+        inner_ok = _cov_fraction(inner_intervals) >= 0.9999 and inner_cov >= 0.9999
     outer_cov = max(_cov_fraction(outer_intervals), outer_len_cov)
-    inner_cov = max(_cov_fraction(inner_intervals), inner_len_cov)
     is_closed = (
         _cov_fraction(outer_intervals) >= 0.9999
-        and _cov_fraction(inner_intervals) >= 0.9999
+        and inner_ok
         and cap_count == 0
         and outer_cov >= 0.9999
-        and inner_cov >= 0.9999
     )
     y_upper_edge = None
     z_upper_min = None
@@ -843,20 +923,20 @@ def extract_section_edges(shape, x_station: float, r_out: float, r_in: float) ->
     z_lower_edge = None
 
     if not is_closed and outer_pts_all:
-        up_pts = [(y, z) for y, z in outer_pts_all if z > 0.0]
-        lo_pts = [(y, z) for y, z in outer_pts_all if z < 0.0]
+        up_pts = [(y, z) for y, z in outer_pts_all if z >= 0.0]
+        lo_pts = [(y, z) for y, z in outer_pts_all if z <= 0.0]
         if up_pts:
-            stbd_up = [(y, z) for y, z in up_pts if y > 0.0]
+            stbd_up = [(y, z) for y, z in up_pts if y >= 0.0]
             if stbd_up:
-                bot_stbd = min(stbd_up, key=lambda p: p[1])
+                bot_stbd = min(stbd_up, key=lambda p: (p[1], -p[0]))
                 y_upper_edge, z_upper_min = bot_stbd[0], bot_stbd[1]
             else:
                 z_upper_min = min(z for _, z in up_pts)
         if lo_pts:
             z_lower_max = max(z for _, z in lo_pts)
-            stbd_lo = [(y, z) for y, z in lo_pts if y > 0.0]
+            stbd_lo = [(y, z) for y, z in lo_pts if y >= 0.0]
             if stbd_lo:
-                top_stbd = max(stbd_lo, key=lambda p: p[1])
+                top_stbd = max(stbd_lo, key=lambda p: (p[1], p[0]))
                 y_lower_edge, z_lower_edge = top_stbd[0], top_stbd[1]
 
     return SectionSlice(
@@ -954,7 +1034,7 @@ def _draw_zoned_border(sheet: Sheet) -> Rect:
 
 
 def _draw_full_title_block(sheet: Sheet, spec: CylindricalShellSpec, scale_str: str,
-                           release_status: str) -> Rect:
+                           release_status: str, *, date_str: str | None = None) -> Rect:
     """ASME Y14.100 full title block anchored bottom-right inside inner frame.
     Never truncates cells with ellipsis; gates RELEASE STATUS honestly when unsigned."""
     _, fy0, fx1, _ = _inner_frame(sheet)
@@ -1000,10 +1080,15 @@ def _draw_full_title_block(sheet: Sheet, spec: CylindricalShellSpec, scale_str: 
     # 8 rows bottom-to-top summing to 86 mm: [10, 10, 11, 11, 11, 12, 10, 11]
     r = [y0, y0 + 10.0, y0 + 20.0, y0 + 31.0, y0 + 42.0, y0 + 53.0, y0 + 65.0, y0 + 75.0, y1]
 
-    # Row 7 (top): Release Status banner
-    is_unsigned = not (spec.checked_by.strip() and spec.approved_by.strip())
+    # Row 7 (top): Release Status banner (strictly gated when unsigned)
+    is_unsigned = not _is_verified_cylindrical_release(spec)
+    eff_release_status = release_status
+    if is_unsigned:
+        up_rel = str(release_status or "").strip().upper()
+        if not up_rel or not any(tok in up_rel for tok in ("PRE-RELEASE", "CHECK PRINT", "DRAFT", "HOLD", "PENDING")):
+            eff_release_status = "PRE-RELEASE / CHECK PRINT — PENDING SIGN-OFF"
     status_bg = (0.99, 0.94, 0.93) if is_unsigned else (0.93, 0.97, 0.94)
-    field(x0, r[7], x1, r[8], "RELEASE STATUS", release_status, vsize=3.2, bold=True, fill_rgb=status_bg)
+    field(x0, r[7], x1, r[8], "RELEASE STATUS", eff_release_status, vsize=3.2, bold=True, fill_rgb=status_bg)
 
     # Row 6: Owner / Project / Variant / Mass
     c_ow = 58.0
@@ -1013,7 +1098,7 @@ def _draw_full_title_block(sheet: Sheet, spec: CylindricalShellSpec, scale_str: 
     if spec.mass_kg is not None:
         mass_str = f"{spec.mass_kg:.3f} kg (EST)" if spec.mass_is_estimate else f"{spec.mass_kg:.3f} kg"
     else:
-        mass_str = "SEE NOTES"
+        mass_str = "TBD — SEE NOTES"
     cx = x0
     for lbl, val, cw in (
         ("OWNER / IP", spec.owner, c_ow),
@@ -1049,13 +1134,14 @@ def _draw_full_title_block(sheet: Sheet, spec: CylindricalShellSpec, scale_str: 
     third_angle_symbol(sheet, x1 - 38.0 + 7.0, r[2] + 1.8, h=7.4)
 
     # Row 1: Scale / Size / Sheet / Date
+    resolved_date = (date_str if date_str is not None else (spec.date or "")).strip()
     field(x0, r[1], x0 + 52.0, r[2], "SCALE", scale_str, vsize=3.0, bold=True)
     field(x0 + 52.0, r[1], x0 + 88.0, r[2], "SIZE", sheet.size_name, vsize=3.0, bold=True)
     field(x0 + 88.0, r[1], x0 + 144.0, r[2], "SHEET", "1 OF 1", vsize=3.0, bold=True)
-    field(x0 + 144.0, r[1], x1, r[2], "DATE", spec.date, vsize=2.9)
+    field(x0 + 144.0, r[1], x1, r[2], "DATE", resolved_date, vsize=2.9)
 
     # Row 0: Drawn / Checked / Approved (never forge sign-offs!)
-    drawn_val = spec.drawn_by or f"{spec.owner} {spec.date}"
+    drawn_val = spec.drawn_by.strip() or (f"{spec.owner} {resolved_date}".strip() or "AUTO")
     field(x0, r[0], x0 + 82.0, r[1], "DRAWN", drawn_val, vsize=2.6)
     field(x0 + 82.0, r[0], x0 + 146.0, r[1], "CHECKED", spec.checked_by or "PENDING", vsize=2.6)
     field(x0 + 146.0, r[0], x1, r[1], "APPROVED", spec.approved_by or "PENDING", vsize=2.6)
@@ -1308,22 +1394,27 @@ def _draw_dim_v(sheet: Sheet, y1: float, y2: float, x_ref1: float, x_ref2: float
     return (x_dim - tw / 2.0, ty - fs * 0.6, x_dim + tw / 2.0, ty + fs * 0.6)
 
 
+def _fcf_cell_widths(cells: Sequence[str], h: float = 7.2, fs: float = MIN_SHEET_FONT_MM) -> list[float]:
+    return [max(h, text_width(c, fs, bold=False) + 3.4) for c in cells]
+
+
 def _measure_fcf(cells: Sequence[str], h: float = 7.2, fs: float = MIN_SHEET_FONT_MM) -> tuple[float, float]:
-    widths = [max(h, text_width(c, fs, bold=False) + 3.4) for c in cells]
+    widths = _fcf_cell_widths(cells, h=h, fs=fs)
     return (sum(widths), h)
 
 
 def _draw_fcf(sheet: Sheet, x: float, y: float, cells: Sequence[str],
-              h: float = 7.2, fs: float = MIN_SHEET_FONT_MM, owner: str = "fcf") -> Rect:
+              h: float = 7.2, fs: float = MIN_SHEET_FONT_MM, owner: str = "fcf",
+              widths: Sequence[float] | None = None) -> Rect:
     """Draw ASME Y14.5-2018 Feature Control Frame (bottom-left at x, y) using vector stroke glyphs."""
-    widths = [max(h, text_width(c, fs, bold=False) + 3.4) for c in cells]
-    tot_w = sum(widths)
+    cell_widths = list(widths) if widths is not None else _fcf_cell_widths(cells, h=h, fs=fs)
+    tot_w = sum(cell_widths)
     sheet.add(Poly([(x, y), (x + tot_w, y), (x + tot_w, y + h), (x, y + h)],
                    layer=VISIBLE, style="thin", fill_rgb=(1.0, 1.0, 1.0), stroke=False, owner=owner))
     sheet.add(Poly([(x, y), (x + tot_w, y), (x + tot_w, y + h), (x, y + h)],
                    layer=DIMS, style="thin", closed=True, owner=owner))
     cx = x
-    for idx, (c, cw) in enumerate(zip(cells, widths)):
+    for idx, (c, cw) in enumerate(zip(cells, cell_widths)):
         if idx > 0:
             sheet.add(Line(cx, y, cx, y + h, layer=DIMS, style="thin", owner=owner))
         sheet.add(Text(cx + cw / 2.0, y + h / 2.0, c, fs, layer=TEXT, anchor="middle", owner=owner, kind="dim"))
@@ -1406,8 +1497,11 @@ def _draw_leader_with_fcf(
     by0 = ky - max(0, len(lines) - 1) * lh - fs * 0.6
     by1 = ky + fs * 0.6
 
+    inner = _inner_frame(sheet)
+
     if fcf_cells:
-        fw, fh = _measure_fcf(fcf_cells, h=7.2, fs=fs)
+        fcf_widths = _fcf_cell_widths(fcf_cells, h=7.2, fs=fs)
+        fw, fh = sum(fcf_widths), 7.2
         if lines:
             fx = ex if go_right else ex - fw
             fy = by0 - fh - 1.5
@@ -1416,20 +1510,28 @@ def _draw_leader_with_fcf(
         else:
             fx = ex if go_right else ex - fw
             fy = ky - fh / 2.0
-        _draw_fcf(sheet, fx, fy, fcf_cells, h=fh, fs=fs, owner="fcf")
+        _draw_fcf(sheet, fx, fy, fcf_cells, h=fh, fs=fs, owner="fcf", widths=fcf_widths)
         bx0, by0, bx1, by1 = min(bx0, fx), min(by0, fy), max(bx1, fx + fw), max(by1, fy + fh)
         if datum_letter:
-            dr = _draw_datum_symbol(sheet, fx + fw / 2.0, fy, datum_letter, direction="down", stem=6.5, box_s=6.8)
+            stem_d, box_d = 6.5, 6.8
+            if fy - (stem_d + box_d) < inner[1] + 1.0:
+                dr = _draw_datum_symbol(sheet, fx + fw / 2.0, fy + fh, datum_letter, direction="up", stem=stem_d, box_s=box_d)
+            else:
+                dr = _draw_datum_symbol(sheet, fx + fw / 2.0, fy, datum_letter, direction="down", stem=stem_d, box_s=box_d)
             bx0, by0, bx1, by1 = min(bx0, dr[0]), min(by0, dr[1]), max(bx1, dr[2]), max(by1, dr[3])
     elif datum_letter:
-        if datum_dir == "up":
+        if datum_dir == "up" or (ky - 13.5 < inner[1] + 1.0):
             dx_att = 0.5 * (kx + ex)
             dr = _draw_datum_symbol(sheet, dx_att, ky, datum_letter, direction="up", stem=6.0, box_s=6.8)
         elif len(lines) > 1:
             # Drop vertical extension below stacked text lines so datum box never overlaps line 2+
             dy_att = by0 - 1.8
-            sheet.add(Line(ex, ky, ex, dy_att, layer=DIMS, style="thin", owner=owner))
-            dr = _draw_datum_symbol(sheet, ex, dy_att, datum_letter, direction="down", stem=5.5, box_s=6.8)
+            if dy_att - 12.5 < inner[1] + 1.0:
+                dx_att = 0.5 * (kx + ex)
+                dr = _draw_datum_symbol(sheet, dx_att, ky, datum_letter, direction="up", stem=6.0, box_s=6.8)
+            else:
+                sheet.add(Line(ex, ky, ex, dy_att, layer=DIMS, style="thin", owner=owner))
+                dr = _draw_datum_symbol(sheet, ex, dy_att, datum_letter, direction="down", stem=5.5, box_s=6.8)
         else:
             dr = _draw_datum_symbol(sheet, ex, ky, datum_letter, direction="down", stem=6.5, box_s=6.8)
         bx0, by0, bx1, by1 = min(bx0, dr[0]), min(by0, dr[1]), max(bx1, dr[2]), max(by1, dr[3])
@@ -1557,11 +1659,21 @@ def _draw_detail_wall_band(
     """Draw Detail D — Wall & Local 90-deg Hoop Reinforcement Band at TRUE ISOTROPIC SCALE
     (e.g. 5:1 -> 0.55 mm = 2.75 mm, 0.90 mm = 4.50 mm, 25.0 mm = 125.0 mm, ZERO axial break!)."""
     own = "detail"
+    if wall_mm <= 0.0 or scale <= 0.0:
+        raise ValueError(f"Detail D requires positive wall_mm ({wall_mm}) and scale ({scale})")
     t_bar = wall_mm * scale
     t_hoop_nom = 0.5 * (hoop_min_mm + hoop_max_mm) * scale
     w_band = band_width_mm * scale
     w_stub = 3.2 * scale  # barrel lead-in each side
     ramp = 1.5 * scale
+    if t_hoop_nom <= t_bar:
+        raise ValueError(
+            f"Detail D hoop nominal ({0.5 * (hoop_min_mm + hoop_max_mm):.3f} mm) must exceed barrel wall ({wall_mm:.3f} mm)"
+        )
+    if w_band <= 2.0 * ramp:
+        raise ValueError(
+            f"Detail D band width ({band_width_mm:.2f} mm) must exceed 2x scarf ramp ({3.0:.2f} mm)"
+        )
 
     x_b0 = cx - w_band / 2.0
     x_b1 = cx + w_band / 2.0
@@ -1590,11 +1702,13 @@ def _draw_detail_wall_band(
     while xh + t_bar < x_r - 1.0:
         sheet.add(Line(xh, y_in, xh + t_bar, y_in + t_bar, layer=DIMS, style="hatch", owner=own))
         xh += step_h
-    dh = t_hoop_nom - t_bar
-    xh = x_b0 + ramp + dh + 1.0
-    while xh < x_b1 - ramp - 1.0:
-        sheet.add(Line(xh, y_in + t_bar, xh - dh, y_in + t_hoop_nom, layer=DIMS, style="hatch", owner=own))
-        xh += step_h
+    dh = abs(t_hoop_nom - t_bar)
+    if dh > 1e-4 and w_band > 2.0 * ramp:
+        sgn_dh = 1.0 if t_hoop_nom >= t_bar else -1.0
+        xh = x_b0 + ramp + dh + 1.0
+        while xh < x_b1 - ramp - 1.0:
+            sheet.add(Line(xh, y_in + t_bar, xh - sgn_dh * dh, y_in + t_hoop_nom, layer=DIMS, style="hatch", owner=own))
+            xh += step_h
 
     # Clean partial-section end break lines at x_l and x_r (showing barrel continues beyond stub)
     for xb in (x_l, x_r):
@@ -1640,27 +1754,30 @@ def _draw_detail_wall_band(
 def _draw_notes_columns(sheet: Sheet, x0: float, y_bot: float, max_w: float, max_h: float,
                         notes: Sequence[str], fs: float = MIN_SHEET_FONT_MM, n_cols: int = 2) -> Rect:
     """ASME Y14.100 numbered notes block balanced cleanly across 1 or 2 columns with ZERO truncation."""
+    if max_w <= 12.0 or max_h <= 10.0 or not notes:
+        return (x0, y_bot, x0, y_bot)
     own = "notes"
     lh = fs * 1.48
     gap = 12.0
-    col_w = (max_w - gap * (n_cols - 1)) / n_cols
+    eff_cols = 1 if (max_w < 90.0 or n_cols <= 1) else n_cols
+    col_w = max(24.0, (max_w - gap * (eff_cols - 1)) / eff_cols)
 
     entries: list[list[str]] = []
     for idx, n in enumerate(notes, start=1):
         prefix = f"{idx}. "
         pw = text_width(prefix, fs)
-        lines = _wrap_lines(n, col_w - pw - 2.0, fs)
+        lines = _wrap_lines(n, max(12.0, col_w - pw - 2.0), fs)
         if not lines:
             continue
         entries.append([prefix + lines[0]] + [f"    {ln}" for ln in lines[1:]])
 
     total_lines = sum(len(e) for e in entries)
-    target_per_col = max(4, (total_lines + n_cols - 1) // n_cols)
+    target_per_col = max(4, (total_lines + eff_cols - 1) // eff_cols)
     max_per_col = min(max(4, int((max_h - 8.0) // lh)), target_per_col + 2)
-    cols_lines: list[list[str]] = [[] for _ in range(n_cols)]
+    cols_lines: list[list[str]] = [[] for _ in range(eff_cols)]
     ci = 0
     for ent in entries:
-        if ci < n_cols - 1 and cols_lines[ci] and len(cols_lines[ci]) + len(ent) > max_per_col:
+        if ci < eff_cols - 1 and cols_lines[ci] and len(cols_lines[ci]) + len(ent) > max_per_col:
             ci += 1
         cols_lines[ci].extend(ent)
 
@@ -1729,6 +1846,8 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
         sec_a_x = round(0.5 * (best_span[0] + best_span[1]), 1)
     else:
         sec_a_x = round(geo.x_min + 0.1 * geo.length_mm, 1)
+    if not (geo.x_min <= sec_a_x <= geo.x_max):
+        raise ValueError(f"section_a_x={sec_a_x:.2f} outside solid X range [{geo.x_min:.2f}, {geo.x_max:.2f}]")
     sec_a_in_band = any(hb.x0 <= sec_a_x <= hb.x1 for hb in spec.hoop_bands)
     sec_a = extract_section_edges(raw, sec_a_x, geo.r_out, geo.r_in)
 
@@ -1741,29 +1860,59 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
         elif geo.side_slots:
             sec_b_x = round(geo.side_slots[0].peak_x, 1)
     if sec_b_x is not None:
+        sec_b_x = float(sec_b_x)
+        if not (geo.x_min <= sec_b_x <= geo.x_max):
+            raise ValueError(f"section_b_x={sec_b_x:.2f} outside solid X range [{geo.x_min:.2f}, {geo.x_max:.2f}]")
         sec_b = extract_section_edges(raw, sec_b_x, geo.r_out, geo.r_in)
 
-    # Sheet size & ISO 5455 standard scales
+    # Resolve date deterministically: spec.date -> latest RevisionRow.date -> UTC today
+    date_provenance = "spec.date"
+    eff_date = (spec.date or "").strip()
+    if not eff_date:
+        rev_dates = [r.date.strip() for r in spec.revisions if getattr(r, "date", "") and r.date.strip()]
+        if rev_dates:
+            eff_date = rev_dates[-1]
+            date_provenance = "revisions"
+        else:
+            eff_date = _dt.datetime.now(_dt.timezone.utc).date().isoformat()
+            date_provenance = "utc_today"
+
+    # Sheet size & ISO 5455 standard scales using shared STANDARD_SCALES / MIN_VIEW_WIDTH_SHARE
     sz = spec.sheet_size
     W, H = ISO_SHEETS[sz]
-    # Pick ISO 5455 preferred scale giving >= 40% view width share without illegal non-uniform break
-    pref_scales = [1.0, 0.5, 0.2, 0.1, 0.05]
-    sc = 0.2
-    for cand in pref_scales:
+    usable_w = (W - 2.0 * INNER_MARGIN) - (242.0 if W >= 700.0 else 196.0) - 48.0
+    max_vw_budget = min(0.58 * W, max(40.0, usable_w))
+    down_scales = [c for c in STANDARD_SCALES if c <= 1.0]
+    conformance_warnings: list[str] = []
+
+    sc = None
+    for cand in down_scales:
         vw = geo.length_mm * cand
         vh = geo.od_mm * cand
-        if 0.40 * W <= vw <= 0.58 * W and vh <= 0.16 * H:
+        if MIN_VIEW_WIDTH_SHARE * W <= vw <= max_vw_budget and vh <= 0.16 * H:
             sc = cand
             break
+    if sc is None:
+        fitting = [c for c in down_scales if geo.length_mm * c <= max_vw_budget and geo.od_mm * c <= 0.16 * H]
+        if fitting:
+            sc = fitting[0]
+        else:
+            # Largest scale that fits inside sheet inner frame if height/width limits are tight
+            frame_fit = [c for c in down_scales if geo.length_mm * c <= usable_w and 3.0 * geo.od_mm * c <= H - 2.0 * INNER_MARGIN - 120.0]
+            sc = frame_fit[0] if frame_fit else down_scales[-1]
+            conformance_warnings.append(f"principal_scale_tight:{scale_label(sc)}")
     sc_str = scale_label(sc)
 
-    sec_sc = 0.5 if geo.od_mm * 0.5 <= 160.0 and W >= 700.0 else 0.2
+    sec_scales = [c for c in STANDARD_SCALES if c <= 1.0]
+    sec_sc = next((c for c in sec_scales if geo.od_mm * c <= (160.0 if W >= 700.0 else 100.0)), sec_scales[-1])
     sec_sc_str = scale_label(sec_sc)
 
     det_sc = 5.0
     det_sc_str = scale_label(det_sc)
 
-    iso_sc = 0.1 if (v_iso.bbox[2] - v_iso.bbox[0]) * 0.1 <= 170.0 else 0.05
+    iso_w_raw = max(1e-6, v_iso.bbox[2] - v_iso.bbox[0])
+    iso_scales = [c for c in STANDARD_SCALES if c <= 0.5]
+    iso_sc = next((c for c in iso_scales if iso_w_raw * c <= 170.0), iso_scales[-1])
     iso_sc_str = scale_label(iso_sc)
 
     is_unsigned = not _is_verified_cylindrical_release(spec)
@@ -1779,10 +1928,10 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
     sh = Sheet(width=W, height=H, size_name=sz)
     fx0, fy0, fx1, fy1 = _draw_zoned_border(sh)
     right_col_w = 242.0 if W >= 700.0 else 196.0
-    tb_rect = _draw_full_title_block(sh, spec, sc_str, release_status)
+    tb_rect = _draw_full_title_block(sh, spec, sc_str, release_status, date_str=eff_date)
 
     revs = list(spec.revisions) or [
-        RevisionRow(spec.revision, "ALL", "Pre-release check print — pending sign-off", spec.date, "")
+        RevisionRow(spec.revision, "ALL", "Pre-release check print — pending sign-off", eff_date, "")
     ]
     rev_rect = _draw_revision_block(sh, revs, width=right_col_w)
 
@@ -1916,9 +2065,10 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
         tier_idx = (n_top - 1 - idx)
         ky_e = top_rect[1] - (8.5 + tier_idx * 9.5)
         kx_e = ax_e + 8.0
+        sym_suffix = " SYM BL 0" if tc.symmetric else ""
         _draw_leader_with_fcf(
             sh, ax_e, ay_e, kx_e, ky_e,
-            [f"{tname}: {tc.chord_width:.1f} ±{ctol:g} CHORD ({2.0 * tc.half_angle_deg:.1f}° / ARC {tc.arc_oml_mm:.1f}) SYM BL 0"],
+            [f"{tname}: {tc.chord_width:.1f} ±{ctol:g} CHORD ({2.0 * tc.half_angle_deg:.1f}° / ARC {tc.arc_oml_mm:.1f}){sym_suffix}"],
             fs=MIN_SHEET_FONT_MM,
             owner=f"dim:top_w_{idx}",
         )
@@ -1931,9 +2081,7 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
         ax_fcf, ay_fcf = _snap_to_view_edge(
             v_top, ox_top, oy_top, sc, mx(target_tc.x1), my_top(0.50 * target_tc.y1)
         )
-        n_open = geo.discrete_opening_count or (
-            len(geo.top_cutouts) + len(geo.bottom_cutouts) + 2 * len(geo.side_slots)
-        )
+        n_open = geo.discrete_opening_count
         parts_desc: list[str] = []
         if geo.top_cutouts:
             parts_desc.append(f"{len(geo.top_cutouts)} HATCH{'ES' if len(geo.top_cutouts) != 1 else ''}")
@@ -1941,10 +2089,13 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
             b_lbl = "NOSE GEAR" if len(geo.bottom_cutouts) == 1 and spec.bottom_cutout_names and "NOSE" in spec.bottom_cutout_names[0].upper() else "BOTTOM"
             parts_desc.append(f"{len(geo.bottom_cutouts)} {b_lbl}")
         if geo.side_slots:
-            s_lbl = "WING-SLOT/MAIN-GEAR" if geo.lower_side_pockets else "SIDE SLOTS"
-            parts_desc.append(f"{2 * len(geo.side_slots)} {s_lbl}")
-        elif geo.lower_side_pockets:
-            parts_desc.append(f"{2 * len(geo.lower_side_pockets)} LOWER POCKETS")
+            n_slots = sum(2 if s.symmetric else 1 for s in geo.side_slots)
+            s_lbl = "WING-SLOT" if geo.lower_side_pockets else "SIDE SLOTS"
+            parts_desc.append(f"{n_slots} {s_lbl}")
+        if geo.lower_side_pockets:
+            n_pockets = sum(2 if p.symmetric else 1 for p in geo.lower_side_pockets)
+            p_lbl = "MAIN-GEAR POCKETS" if geo.side_slots else "LOWER POCKETS"
+            parts_desc.append(f"{n_pockets} {p_lbl}")
         open_word = "OPENING" if n_open == 1 else "OPENINGS"
         fcf_lines = [f"ALL ROUTED CUTOUT CONTOURS ({n_open} {open_word} — NOTE 5)"]
         if parts_desc:
@@ -2058,9 +2209,7 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
 
     # Dashed Detail D callout circle on the axial Side Elevation (same X-R plane as Detail D per ASME Y14.3 §4.6!)
     # Prefer an interior hoop band clear of both tube ends and cutting planes E-E / F-F so both barrel stubs match Detail D.
-    det_circle_x = mx(geo.x_min + 0.5 * geo.length_mm)
-    det_circle_y = side_rect[3]
-    det_lbl_dy = 7.0
+    best_hb: HoopBandSpec | None = None
     if spec.hoop_bands:
         sec_xs_sh = [mx(sec_a_x)] + ([mx(sec_b_x)] if (sec_b is not None and sec_b_x is not None) else [])
         interior_bands = [
@@ -2073,6 +2222,8 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
             key=lambda hb: min(abs(mx(0.5 * (hb.x0 + hb.x1)) - sx) for sx in sec_xs_sh),
         )
         det_circle_x = mx(0.5 * (best_hb.x0 + best_hb.x1))
+        det_circle_y = side_rect[3]
+        det_lbl_dy = 7.0
         # Prefer whichever wall (top TDC or bottom BDC) has uninterrupted barrel on BOTH sides of the band
         # (matching Detail D's symmetric barrel stubs) and stays clear of Datum A!
         top_cut_near = any(
@@ -2084,10 +2235,10 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
         if (best_hb.x0 <= geo.x_min + 10.0) or (top_cut_near and not bot_cut_near):
             det_circle_y = side_rect[1]
             det_lbl_dy = -6.5
-    det_r_sh = 6.5
-    sh.add(Circle(det_circle_x, det_circle_y, det_r_sh, layer=DIMS, style="hidden", owner="detail:circle"))
-    sh.add(Text(det_circle_x + det_r_sh + 3.5, det_circle_y + det_lbl_dy, detail_letter, 4.2, bold=True,
-                layer=TEXT, owner="detail:circle", kind="label"))
+        det_r_sh = 6.5
+        sh.add(Circle(det_circle_x, det_circle_y, det_r_sh, layer=DIMS, style="hidden", owner="detail:circle"))
+        sh.add(Text(det_circle_x + det_r_sh + 3.5, det_circle_y + det_lbl_dy, detail_letter, 4.2, bold=True,
+                    layer=TEXT, owner="detail:circle", kind="label"))
 
     # ===================================================================== BOTTOM VIEW DIMENSIONS (NOSE & MAIN GEAR OPENINGS)
     for bi, bc in enumerate(geo.bottom_cutouts):
@@ -2134,11 +2285,21 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
             owner="dim:mg_inb",
         )
 
-    # Section E-E positioned cleanly clear of right tables (`fx1 - right_col_w = 585`)
+    # Section E-E positioned cleanly clear of right tables (`fx1 - right_col_w`) and bottom frame
+    sec_avail_left = ox_main + vw_sh + 12.0
+    sec_avail_right = fx1 - right_col_w - 8.0
+    label_pad_r = 46.0
+    max_sec_span = max(30.0, sec_avail_right - sec_avail_left - label_pad_r - 20.0)
+    if geo.od_mm * sec_sc > max_sec_span:
+        shorter_scales = [c for c in STANDARD_SCALES if c < sec_sc and geo.od_mm * c <= max_sec_span]
+        if shorter_scales:
+            sec_sc = shorter_scales[0]
+            sec_sc_str = scale_label(sec_sc)
     r_sec_sh = geo.r_out * sec_sc
     r_in_sh = geo.r_in * sec_sc
-    sec_a_cx = ox_main + vw_sh + 110.0
-    sec_a_cy = fy1 - r_sec_sh - 76.0
+    sec_a_cx = min(sec_avail_right - r_sec_sh - label_pad_r, ox_main + vw_sh + 110.0)
+    sec_a_cx = max(sec_avail_left + r_sec_sh + 18.0, sec_a_cx)
+    sec_a_cy = max(fy0 + r_sec_sh + 26.0, min(fy1 - r_sec_sh - 34.0, fy1 - r_sec_sh - 76.0))
     _draw_section_slice(sh, sec_a, sec_a_cx, sec_a_cy, sec_sc, owner="section:A")
 
     # Centerline orientation labels on Section E-E
@@ -2218,12 +2379,12 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
                 f"SECTION {sec_a_letter}-{sec_a_letter} (STA {sec_a_x:.1f} — {ring_kind}, TRUE SCALE {sec_sc_str})",
                 3.6, bold=True, layer=TEXT, owner="section:E", kind="label"))
     sec_e_sub = (
-        f"WALL {geo.wall_mm:.2f} mm DRAWN AT TRUE 1.00X SCALE — UNREINFORCED BARREL"
+        f"WALL {geo.wall_mm:.2f} mm DRAWN AT TRUE {sec_sc_str} SCALE — UNREINFORCED BARREL"
         if (not sec_a_in_band and sec_a.is_closed_ring)
         else (
-            "WALL DRAWN AT TRUE 1.00X CAD SCALE (REINFORCED ZONE)"
+            f"WALL DRAWN AT TRUE {sec_sc_str} CAD SCALE (REINFORCED ZONE)"
             if sec_a_in_band
-            else f"WALL {geo.wall_mm:.2f} mm DRAWN AT TRUE 1.00X SCALE — NON-CLOSED SECTION"
+            else f"WALL {geo.wall_mm:.2f} mm DRAWN AT TRUE {sec_sc_str} SCALE — NON-CLOSED SECTION"
         )
     )
     sh.add(Text(sec_a_cx, sec_a_cy - r_sec_sh - 17.5, sec_e_sub,
@@ -2244,7 +2405,8 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
         # Dimension real B-rep upper crown & lower belly cutout edges on Section F-F!
         if sec_b.z_upper_min is not None:
             zu_sh = sec_b_cy + sec_b.z_upper_min * sec_sc
-            x_u_ref = sec_b_cx + (sec_b.y_upper_edge or geo.r_out) * sec_sc
+            y_u_ref = sec_b.y_upper_edge if sec_b.y_upper_edge is not None else geo.r_out
+            x_u_ref = sec_b_cx + y_u_ref * sec_sc
             _draw_dim_v(sh, sec_b_cy, zu_sh, sec_b_cx + 12.0, x_u_ref, sec_b_cx + r_sec_sh + 16.0,
                         f"{sec_b.z_upper_min:.1f} ±{ctol:g}", fs=MIN_SHEET_FONT_MM, owner="dim:secF_zu")
         if sec_b.y_lower_edge is not None and sec_b.z_lower_edge is not None:
@@ -2257,26 +2419,37 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
                     f"SECTION {sec_b_letter}-{sec_b_letter} (STA {sec_b_x:.1f} — SLOT & BAY, TRUE SCALE {sec_sc_str})",
                     3.6, bold=True, layer=TEXT, owner="section:F", kind="label"))
 
-    # Detail D (TRUE ISOTROPIC 5:1 wall & 90-deg hoop reinforcement band) cleanly above Title Block
+    # Detail D (TRUE ISOTROPIC wall & 90-deg hoop reinforcement band) cleanly above Title Block
     det_cx = fx1 - 102.0
     det_cy = tb_rect[3] + 34.0
-    bw_nom = (spec.hoop_bands[0].x1 - spec.hoop_bands[0].x0) if spec.hoop_bands else 25.0
-    hmin = spec.hoop_bands[0].thickness_min_mm if spec.hoop_bands else 0.80
-    hmax = spec.hoop_bands[0].thickness_max_mm if spec.hoop_bands else 1.00
-    iml_lbl = f"IML (CAD Ø{geo.id_mm:.2f} / MANDREL SPEC SEE NOTE 3)"
-    _draw_detail_wall_band(
-        sh,
-        cx=det_cx,
-        cy=det_cy,
-        wall_mm=geo.wall_mm,
-        hoop_min_mm=hmin,
-        hoop_max_mm=hmax,
-        band_width_mm=bw_nom,
-        scale=det_sc,
-        iml_label=iml_lbl,
-        band_width_label=spec.hoop_band_width_note,
-        wall_tol_pct=spec.wall_tol_pct,
-    )
+    if best_hb is not None:
+        bw_nom = best_hb.x1 - best_hb.x0
+        hmin = best_hb.thickness_min_mm
+        hmax = best_hb.thickness_max_mm
+        eff_det_sc = det_sc
+        half_band_span = bw_nom * 0.5 + 3.2
+        if half_band_span * eff_det_sc + 14.0 > 100.0:
+            avail_det_w = max(90.0, (fx1 - tb_rect[0]) - 20.0)
+            cands_det = [c for c in sorted(STANDARD_SCALES, reverse=True) if c <= det_sc and half_band_span * 2.0 * c + 28.0 <= avail_det_w]
+            if cands_det:
+                eff_det_sc = cands_det[0]
+            else:
+                eff_det_sc = max(0.5, min(det_sc, (avail_det_w - 28.0) / max(1.0, half_band_span * 2.0)))
+            det_cx = fx1 - 14.0 - half_band_span * eff_det_sc
+        iml_lbl = f"IML (CAD Ø{geo.id_mm:.2f} / MANDREL SPEC SEE NOTE 3)"
+        _draw_detail_wall_band(
+            sh,
+            cx=det_cx,
+            cy=det_cy,
+            wall_mm=geo.wall_mm,
+            hoop_min_mm=hmin,
+            hoop_max_mm=hmax,
+            band_width_mm=bw_nom,
+            scale=eff_det_sc,
+            iml_label=iml_lbl,
+            band_width_label=spec.hoop_band_width_note,
+            wall_tol_pct=spec.wall_tol_pct,
+        )
 
     # Isometric reference view cleanly placed between main views & Detail D, below Section A-A
     iso_w = (v_iso.bbox[2] - v_iso.bbox[0]) * iso_sc
@@ -2288,15 +2461,29 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
                 3.6, bold=True, layer=TEXT, owner="view:iso", kind="label"))
 
     # ===================================================================== NOTES BLOCK (BOTTOM-LEFT)
-    notes_max_w = tb_rect[0] - fx0 - 16.0
-    notes_max_h = bot_rect[1] - 48.0 - fy0
+    notes_list = list(spec.notes)
+    if spec.mass_kg is None and not any("MASS" in str(n).upper() for n in notes_list):
+        notes_list.append(f"MASS: TBD — ESTIMATE PENDING FOR REV {spec.revision}.")
+    raw_notes_w = tb_rect[0] - fx0 - 16.0
+    raw_notes_h = bot_rect[1] - 48.0 - fy0
+    if raw_notes_w <= 12.0 or raw_notes_h <= 10.0:
+        conformance_warnings.append(f"notes_area_cramped:{raw_notes_w:.1f}x{raw_notes_h:.1f}")
+    notes_max_w = max(40.0, raw_notes_w)
+    notes_max_h = max(24.0, raw_notes_h)
     _draw_notes_columns(sh, x0=fx0 + 6.0, y_bot=fy0 + 4.0, max_w=notes_max_w, max_h=notes_max_h,
-                        notes=spec.notes, fs=MIN_SHEET_FONT_MM, n_cols=2)
+                        notes=notes_list, fs=MIN_SHEET_FONT_MM, n_cols=2)
 
     width_share = vw_sh / W
+    meets_width = width_share >= MIN_VIEW_WIDTH_SHARE - 1e-9
+    if not meets_width:
+        conformance_warnings.append(
+            f"view_width_share_{width_share:.3f}_below_{MIN_VIEW_WIDTH_SHARE:.2f}"
+        )
     summary = {
         "part_number": spec.part_number,
         "revision": spec.revision,
+        "date": eff_date,
+        "date_provenance": date_provenance,
         "sheet": sz,
         "scale": sc_str,
         "section_scale": sec_sc_str,
@@ -2304,7 +2491,9 @@ def draft_cylindrical_shell_sheet(spec: CylindricalShellSpec) -> CylindricalShel
         "iso_scale": iso_sc_str,
         "largest_view_width_mm": round(vw_sh, 2),
         "width_share": round(width_share, 4),
-        "meets_width_rule": width_share >= MIN_VIEW_WIDTH_SHARE - 1e-9,
+        "meets_width_rule": meets_width,
+        "conformance_warnings": conformance_warnings,
+        "detail_d_omitted": best_hb is None,
         "broken": False,
         "cad_length_mm": round(geo.length_mm, 3),
         "cad_od_mm": round(geo.od_mm, 3),
@@ -2397,15 +2586,15 @@ def write_cylindrical_shell_drawing(
         try:
             import fitz
 
-            doc = fitz.open(str(pdf_p))
-            pix = doc[0].get_pixmap(dpi=png_dpi)
-            pix.save(str(png_p))
-            doc.close()
-            rendered = True
+            with fitz.open(str(pdf_p)) as doc:
+                if doc.page_count:
+                    pix = doc[0].get_pixmap(dpi=png_dpi)
+                    pix.save(str(png_p))
+                    rendered = True
         except ImportError:
-            import logging
-
-            logging.getLogger(__name__).debug("PyMuPDF (fitz) unavailable; falling back to pdftoppm")
+            _log.debug("PyMuPDF (fitz) unavailable; falling back to pdftoppm")
+        except Exception as exc:
+            _log.warning("PyMuPDF PNG render failed (%s); falling back to pdftoppm", exc)
         if not rendered:
             import shutil
             import subprocess
@@ -2416,15 +2605,25 @@ def write_cylindrical_shell_drawing(
                 tmp_png = (out / f"{stem}_render.png").resolve()
                 if not tmp_stem.is_relative_to(out) or not tmp_png.is_relative_to(out):
                     raise ValueError(f"refusing temporary render outside output directory {out}")
-                subprocess.run(
-                    [pdftoppm, "-png", "-r", str(int(png_dpi)), "-singlefile", str(pdf_p), str(tmp_stem)],
-                    check=True,
-                )
                 if tmp_png.exists():
-                    if png_p.exists():
-                        png_p.unlink()
-                    tmp_png.rename(png_p)
-                    rendered = True
+                    tmp_png.unlink()
+                try:
+                    subprocess.run(
+                        [pdftoppm, "-png", "-r", str(int(png_dpi)), "-singlefile", str(pdf_p), str(tmp_stem)],
+                        check=True,
+                        timeout=30,
+                        capture_output=True,
+                    )
+                    if tmp_png.exists():
+                        if png_p.exists():
+                            png_p.unlink()
+                        tmp_png.rename(png_p)
+                        rendered = True
+                except (subprocess.SubprocessError, OSError) as exc:
+                    _log.warning("pdftoppm PNG render failed (%s); preserving SVG/PDF/DXF outputs", exc)
+                finally:
+                    if tmp_png.exists():
+                        tmp_png.unlink()
         if rendered:
             files["png"] = png_p
     return res, files
