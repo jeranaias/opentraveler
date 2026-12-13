@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .bom_io import BomError
 from .model import AssemblyDraft, Bom, BomLine, mat4_identity, mat4_mul
 
 
@@ -22,6 +23,13 @@ class Instance:
 
 
 def instances(bom: Bom, include_kinds: tuple[str, ...] = ("part", "buy")) -> list[Instance]:
+    """Flatten ``bom`` into placed ``Instance`` records.
+
+    Defaults to ``("part", "buy")`` so roll-ups and rigid-body collision callers treat
+    consumables explicitly via ``include_kinds=("consumable",)`` without double-counting.
+    Visual scene/bounding-box helpers pass ``include_kinds`` including ``"consumable"`` and
+    leaf ``"assembly"`` items. Raises ``BomError`` on any cyclic sub-assembly reference.
+    """
     out: list[Instance] = []
 
     def walk(pn: str, m: list[float], ids: tuple[str, ...], path: tuple[str, ...]) -> None:
@@ -31,8 +39,14 @@ def instances(bom: Bom, include_kinds: tuple[str, ...] = ("part", "buy")) -> lis
                 continue
             mm = mat4_mul(m, ln.placement) if ln.placement else m
             if it.kind == "assembly":
-                if ln.child not in path:
+                if ln.child in path:
+                    raise BomError(f"BOM cycle detected at line {ln.id}: {' -> '.join(path)} -> {ln.child}")
+                children = bom.children(ln.child)
+                if children:
                     walk(ln.child, mm, ids + (ln.id,), path + (ln.child,))
+                elif "assembly" in include_kinds:
+                    out.append(Instance(id="/".join(ids + (ln.id,)), line=ln, item=ln.child, matrix=mm,
+                                        path=list(path)))
             elif it.kind in include_kinds:
                 out.append(Instance(id="/".join(ids + (ln.id,)), line=ln, item=ln.child, matrix=mm,
                                     path=list(path)))
@@ -55,10 +69,12 @@ def world_box(inst: Instance, bounds: Bounds) -> tuple[np.ndarray, np.ndarray] |
     return w.min(axis=0), w.max(axis=0)
 
 
-def line_boxes(bom: Bom, bounds: Bounds) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+def line_boxes(bom: Bom, bounds: Bounds,
+               include_kinds: tuple[str, ...] = ("part", "buy", "consumable", "assembly"),
+               ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """World box of every line (a sub-assembly line: the union of its instances)."""
     out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-    for inst in instances(bom):
+    for inst in instances(bom, include_kinds=include_kinds):
         wb = world_box(inst, bounds)
         if wb is None:
             continue
@@ -71,8 +87,10 @@ def line_boxes(bom: Bom, bounds: Bounds) -> dict[str, tuple[np.ndarray, np.ndarr
     return out
 
 
-def product_box(bom: Bom, bounds: Bounds) -> tuple[np.ndarray, np.ndarray] | None:
-    boxes = [b for inst in instances(bom) if (b := world_box(inst, bounds)) is not None]
+def product_box(bom: Bom, bounds: Bounds,
+                include_kinds: tuple[str, ...] = ("part", "buy", "consumable", "assembly"),
+                ) -> tuple[np.ndarray, np.ndarray] | None:
+    boxes = [b for inst in instances(bom, include_kinds=include_kinds) if (b := world_box(inst, bounds)) is not None]
     if not boxes:
         return None
     return np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0)
@@ -95,7 +113,8 @@ def instance_step(d: AssemblyDraft, inst: Instance) -> int | None:
 def scene(d: AssemblyDraft, bounds: Bounds) -> dict:
     """What the step player draws: instances with transforms, the op each appears at and its
     explode offset (mm, product frame), and the fixtures each op uses."""
-    pb = product_box(d.mbom, bounds)
+    kinds = ("part", "buy", "consumable", "assembly")
+    pb = product_box(d.mbom, bounds, include_kinds=kinds)
     size = float(np.max(pb[1] - pb[0])) if pb is not None else 1000.0
     at = op_of_line(d)
     approach: dict[str, list[float]] = {}
@@ -103,7 +122,7 @@ def scene(d: AssemblyDraft, bounds: Bounds) -> dict:
         for lid, v in op.approach.items():
             approach.setdefault(lid, v)
     insts = []
-    for inst in instances(d.mbom):
+    for inst in instances(d.mbom, include_kinds=kinds):
         # the op it appears at, and its explode offset: its own line, else the nearest
         # line above it that an op consumes (a part fitted inside a built sub-assembly)
         a = approach.get(inst.line.id)

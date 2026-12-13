@@ -771,8 +771,6 @@ def _thin_wall_bisect_hit(
     while stack:
         a_off, b_off, fa, fb, depth = stack.pop()
         seg_len = float(np.linalg.norm(b_off - a_off))
-        if seg_len <= sub_step or depth >= max_depth:
-            continue
         seg_lo = np.minimum(a_off, b_off)
         seg_hi = np.maximum(a_off, b_off)
         if not _pair_swept_may_overlap(bk, bo, seg_lo, seg_hi, tol):
@@ -780,6 +778,10 @@ def _thin_wall_bisect_hit(
         mid_off = 0.5 * (a_off + b_off)
         mid_frac = 0.5 * (fa + fb)
         dep, at = overlap(bk, bo, tol, shift=mid_off, early_exit=True)
+        if seg_len <= sub_step or depth >= max_depth:
+            if dep > 0.0:
+                return dep, at, mid_frac
+            continue
         if dep > 0.0:
             # Check if an even earlier hit exists in the left half before returning midpoint
             l_dep, l_at, l_frac = _thin_wall_bisect_hit(
@@ -1502,7 +1504,7 @@ def analyse(
         for b in bodies.values():
             if len(b.f) > 0:
                 _ = b.tri_bvh
-            b.build_envelope()
+            _ = b.env_bvh
             b.convex_planes()
             for p in b.pieces:
                 if len(p.f) > 0:
@@ -1724,8 +1726,20 @@ def scene_steps(d: AssemblyDraft, bounds: scene_mod.Bounds | None = None) -> dic
 
     Always populates canonical insertion paths (using ``resolve_op_paths`` when ``d.collisions``
     has not been computed yet) so the player never diverges from the ASM-10 checked path."""
+    from .support import contacts_key as compute_contacts_key
+
     out: dict[str, dict] = {}
-    used = d.collisions.paths if d.collisions else {}
+    collisions_stale = False
+    if d.collisions is not None:
+        ck_now = compute_contacts_key(d)
+        valid_keys = {collisions_key(d, ck_now)}
+        if d.contacts is None:
+            valid_keys.add(collisions_key(d, ""))
+        elif d.contacts.key == ck_now:
+            valid_keys.add(collisions_key(d, d.contacts.key))
+        collisions_stale = d.collisions.key not in valid_keys
+    active_col = None if collisions_stale else d.collisions
+    used = active_col.paths if active_col else {}
     fallback = resolve_op_paths(d, bounds=bounds) if bounds is not None else {}
     for op in d.ordered_ops():
         s = str(op.seq)
@@ -1741,18 +1755,21 @@ def scene_steps(d: AssemblyDraft, bounds: scene_mod.Bounds | None = None) -> dic
             side = op.camera.get("side")
             cam = SIDES.get(str(side).lower()) if side else op.camera.get("from")
         clashes = []
-        for c in (d.collisions.clashes if d.collisions else []):
+        for c in (active_col.clashes if active_col else []):
             if c.op != op.seq:
                 continue
             text = path_question(d, c) if c.kind == "path" else interference_text(d, c)
             clashes.append({"kind": c.kind, "a": c.a, "b": c.b, "depth_mm": c.depth_mm, "fraction": c.fraction,
                             "at": c.at, "allowed": c.allowed, "text": text})
-        out[s] = {"paths": paths, "given": sorted(op.paths), "suggested_paths": sug_paths,
-                  "suggested_locates": sug_locs,
-                  "locate": {k: {"method": v.method, "text": v.sentence(), "by": v.by, "at_mm": v.at_mm}
-                             for k, v in op.locate.items()},
-                  "method": [list(r) for r in (op.method.rows() if op.method else [])],
-                  "camera": cam, "clashes": clashes}
+        step_entry = {"paths": paths, "given": sorted(op.paths), "suggested_paths": sug_paths,
+                      "suggested_locates": sug_locs,
+                      "locate": {k: {"method": v.method, "text": v.sentence(), "by": v.by, "at_mm": v.at_mm}
+                                 for k, v in op.locate.items()},
+                      "method": [list(r) for r in (op.method.rows() if op.method else [])],
+                      "camera": cam, "clashes": clashes}
+        if collisions_stale:
+            step_entry["collisions_stale"] = True
+        out[s] = step_entry
     return out
 
 
@@ -1773,6 +1790,8 @@ def check_player_frames(
     Empty list means the web player renders zero interpenetrations across the full sequence.
     """
     tol = float(d.tolerances.get("interference_mm", INTERFERENCE_MM)) if tol_mm is None else float(tol_mm)
+    clear = 0.0 if tol_mm is not None else float(d.tolerances.get("path_clearance_mm", 0.0))
+    path_tol = max(0.0, tol - clear)
     bodies, _unchecked = _bodies(d, meshes)
     if not bodies:
         return []
@@ -1841,7 +1860,7 @@ def check_player_frames(
                 cand_obs = [
                     (obs_key, _allowed(d, k_body, obs_key))
                     for obs_key in obstacles
-                    if not (np.any(sw_lo > bodies[obs_key].hi - tol) or np.any(bodies[obs_key].lo > sw_hi - tol))
+                    if not (np.any(sw_lo > bodies[obs_key].hi - path_tol) or np.any(bodies[obs_key].lo > sw_hi - path_tol))
                 ]
                 cand_obs = [(ok, al) for ok, al in cand_obs if include_allowed or not al]
                 if not cand_obs:
@@ -1852,10 +1871,10 @@ def check_player_frames(
                     k_hi = bk.hi + off
                     for obs_key, allowed in cand_obs:
                         bo = bodies[obs_key]
-                        if np.any(k_lo > bo.hi - tol) or np.any(bo.lo > k_hi - tol):
+                        if np.any(k_lo > bo.hi - path_tol) or np.any(bo.lo > k_hi - path_tol):
                             continue
-                        dep, at = overlap(bk, bo, tol, shift=off, early_exit=False)
-                        if dep > tol:
+                        dep, at = overlap(bk, bo, path_tol, shift=off, early_exit=False, exact_winding=True)
+                        if dep > 0.0:
                             hits.append({
                                 "op": op.seq,
                                 "op_title": op.title,
@@ -1867,6 +1886,7 @@ def check_player_frames(
                                 "k": round(k_frac, 4),
                                 "e": round(e_frac, 4),
                                 "depth_mm": round(float(dep), 3),
+                                "tol_mm": round(float(path_tol), 4),
                                 "at": [round(float(x), 1) for x in at] if at is not None else None,
                                 "is_fixture": obs_key.startswith("fx:"),
                                 "allowed": allowed,
@@ -1891,8 +1911,8 @@ def check_player_frames(
                     bp = bodies[pk]
                     if np.any(bp.lo > bf.hi - tol) or np.any(bf.lo > bp.hi - tol):
                         continue
-                    dep, at = overlap(bp, bf, tol, early_exit=False)
-                    if dep > tol:
+                    dep, at = overlap(bp, bf, tol, early_exit=False, exact_winding=True)
+                    if dep > 0.0:
                         hits.append({
                             "op": op.seq,
                             "op_title": op.title,
@@ -1904,6 +1924,7 @@ def check_player_frames(
                             "k": 1.0,
                             "e": 1.0,
                             "depth_mm": round(float(dep), 3),
+                            "tol_mm": round(float(tol), 4),
                             "at": [round(float(x), 1) for x in at] if at is not None else None,
                             "is_fixture": True,
                             "allowed": allowed,

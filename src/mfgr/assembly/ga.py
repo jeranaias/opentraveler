@@ -861,7 +861,7 @@ def example_ga_platform():
     w.writerows(rows)
     ebom = bom_io.load_bom(buf.getvalue().encode(), "platform_bom.csv")
     shop = ex.shop()
-    bounds = {pn: m.bounds for pn, m in meshes.items()}
+    bounds: scene_mod.Bounds = {pn: m.bounds for pn, m in meshes.items() if len(m.v) > 0}
     d, seeds = D.draft_assembly("ga_platform", ebom, shop, bounds)
     D.refresh(d, shop, bounds, seeds)
     d.created_at = "2026-01-01T00:00:00+00:00"

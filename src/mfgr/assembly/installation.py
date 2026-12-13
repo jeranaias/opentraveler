@@ -18,6 +18,7 @@ Extends OpenTraveler's assembly drawing pipeline with:
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Sequence
@@ -139,6 +140,61 @@ class ViewDim:
     text_offset_mm: tuple[float, float] | None = None  # optional leader-elbow offset (dx, dy) for tight/bisected spans
 
 
+_SCALE_RATIO_RE = re.compile(r"(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)")
+
+
+def ratio_to_text(scale: float) -> str:
+    """Format a positive numeric drawing scale factor as canonical ``1:N`` or ``N:1`` text."""
+    s = float(scale)
+    if not math.isfinite(s) or s <= 0.0:
+        raise ValueError(f"drawing scale must be finite and positive, got {scale!r}")
+    if abs(s - 1.0) <= 1e-6:
+        return "1:1"
+    if s < 1.0:
+        den = 1.0 / s
+        den_s = str(int(round(den))) if abs(den - round(den)) < 1e-4 else f"{den:g}"
+        return f"1:{den_s}"
+    num_s = str(int(round(s))) if abs(s - round(s)) < 1e-4 else f"{s:g}"
+    return f"{num_s}:1"
+
+
+def _validate_scale_ratio_text(text: str, numeric_scale: float, field_name: str) -> None:
+    m = _SCALE_RATIO_RE.search(text)
+    if not m:
+        raise ValueError(f"{field_name} {text!r} must state scale {ratio_to_text(numeric_scale)!r}")
+    parsed = float(m.group(1)) / float(m.group(2))
+    if abs(parsed - float(numeric_scale)) > 1e-3 * max(1.0, float(numeric_scale)):
+        raise ValueError(
+            f"{field_name} {text!r} conflicts with numeric scale {numeric_scale:g} "
+            f"(expected {ratio_to_text(numeric_scale)!r})"
+        )
+
+
+def resolve_detail_scale_text(dv: DetailViewSpec) -> str:
+    """Derive or verify DetailViewSpec ``scale_text`` against ``fixed_scale``."""
+    raw = (dv.scale_text or "").strip()
+    if dv.fixed_scale is None:
+        return raw or "NTS (ISOMETRIC)"
+    base = ratio_to_text(dv.fixed_scale)
+    if not raw or raw == "NTS (ISOMETRIC)":
+        return f"{base} (ISOMETRIC)"
+    _validate_scale_ratio_text(raw, dv.fixed_scale, f"DetailViewSpec({dv.letter}).scale_text")
+    return raw
+
+
+def resolve_installation_scale_text(spec: InstallationSpec) -> str:
+    """Derive or verify InstallationSpec ``scale_text`` against ``ortho_scale``."""
+    raw = (spec.scale_text or "").strip()
+    is_kit_only = bool(getattr(spec, "is_kit_only", False)) or ((not spec.overall_bodies) and bool(spec.parts_list))
+    if is_kit_only and (not raw or raw.upper() == "N/A"):
+        return "N/A"
+    base = ratio_to_text(spec.ortho_scale)
+    if not raw:
+        return base
+    _validate_scale_ratio_text(raw, spec.ortho_scale, "InstallationSpec.scale_text")
+    return raw
+
+
 @dataclass
 class DetailViewSpec:
     """Enlarged detail view strictly linked to a parent view callout circle (zero orphans)."""
@@ -153,12 +209,15 @@ class DetailViewSpec:
     balloon_finds: list[int] | None = None
     camera: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
     fixed_scale: float | None = None  # optional exact scale factor (e.g. 0.5 for 1:2); None = auto-fit
-    scale_text: str = "NTS (ISOMETRIC)"
+    scale_text: str = ""
     callouts: list[ViewDim] = field(default_factory=list)
     max_faces_per_body: int | None = None
     preferred_quadrants: dict[int, float] = field(default_factory=dict)  # optional find -> preferred angle deg
     balloon_subtitles: dict[int, str] = field(default_factory=dict)  # optional find -> ASME qualifier text
     preferred_anchor_pts: dict[int, tuple[float, float, float]] = field(default_factory=dict)  # find -> 3D hint mm
+
+    def __post_init__(self) -> None:
+        self.scale_text = resolve_detail_scale_text(self)
 
 
 @dataclass
@@ -231,7 +290,7 @@ class InstallationSpec:
     revisions: list[dict] = field(default_factory=list)
     sheet_size: str = "A2"
     ortho_scale: float = 0.2  # 1:5
-    scale_text: str = "1:5 (DETAILS 1:2)"
+    scale_text: str = ""
     end_view_frame: Literal["right", "left"] = "right"  # "right" = Rear View (Looking Forward) in 3rd-angle
     side_view_title: str = ""
     top_view_title: str = ""
@@ -269,6 +328,9 @@ class InstallationSpec:
     parts_list_summary: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     min_font_mm: float = 2.50
+
+    def __post_init__(self) -> None:
+        self.scale_text = resolve_installation_scale_text(self)
 
 
 @dataclass
@@ -638,52 +700,89 @@ def place_balloons_smart(
         pick = next((si for si in cand_si if slot_clear(si)), cand_si[0])
         assigned[ti] = pick
 
-    def total_energy(assign: list[int]) -> float:
-        e = sum(float(cost_mat[ti, assign[ti]]) for ti in range(n_t))
-        segs = [(slots[assign[ti]], best_anch[ti][assign[ti]]) for ti in range(n_t)]
-        for i in range(n_t):
-            bi_pt, ai_pt = segs[i]
-            for j in range(i + 1, n_t):
-                bj_pt, aj_pt = segs[j]
-                if math.hypot(bi_pt[0] - bj_pt[0], bi_pt[1] - bj_pt[1]) < min_sep:
-                    e += 60000.0
-                if _segments_intersect(bi_pt, ai_pt, bj_pt, aj_pt):
-                    e += 90000.0
-                if _pt_seg_dist(bj_pt, bi_pt, ai_pt) < bal_r + 1.5:
-                    e += 18000.0
-                if _pt_seg_dist(bi_pt, bj_pt, aj_pt) < bal_r + 1.5:
-                    e += 18000.0
-        return e
+    def _pair_penalty(
+        bi_pt: tuple[float, float], ai_pt: tuple[float, float],
+        bj_pt: tuple[float, float], aj_pt: tuple[float, float],
+    ) -> float:
+        p = 0.0
+        if math.hypot(bi_pt[0] - bj_pt[0], bi_pt[1] - bj_pt[1]) < min_sep:
+            p += 60000.0
+        if _segments_intersect(bi_pt, ai_pt, bj_pt, aj_pt):
+            p += 90000.0
+        if _pt_seg_dist(bj_pt, bi_pt, ai_pt) < bal_r + 1.5:
+            p += 18000.0
+        if _pt_seg_dist(bi_pt, bj_pt, aj_pt) < bal_r + 1.5:
+            p += 18000.0
+        return p
 
-    # Iterative 2-opt swap + 1-opt relocation + paired-relocation to eliminate ALL crossings,
-    # overlaps & foreign-body slices.
-    cur_e = total_energy(assigned)
-    for _ in range(30):
+    cur_pts = [(slots[assigned[ti]], best_anch[ti][assigned[ti]]) for ti in range(n_t)]
+    cur_e = sum(float(cost_mat[ti, assigned[ti]]) for ti in range(n_t))
+    for i in range(n_t):
+        bi_pt, ai_pt = cur_pts[i]
+        for j in range(i + 1, n_t):
+            bj_pt, aj_pt = cur_pts[j]
+            cur_e += _pair_penalty(bi_pt, ai_pt, bj_pt, aj_pt)
+
+    # Incremental delta-evaluated 2-opt swap + 1-opt relocation to eliminate ALL crossings,
+    # overlaps & foreign-body slices without O(n_t^4) recomputation.
+    max_passes = min(30, max(6, n_t + 4))
+    for _ in range(max_passes):
         improved = False
         # 2-opt pairwise swaps
         for i in range(n_t):
             for j in range(i + 1, n_t):
-                assigned[i], assigned[j] = assigned[j], assigned[i]
-                ne = total_energy(assigned)
-                if ne + 1e-6 < cur_e:
-                    cur_e = ne
+                si0, sj0 = assigned[i], assigned[j]
+                if si0 == sj0:
+                    continue
+                obi, oai = cur_pts[i]
+                obj, oaj = cur_pts[j]
+                nbi, nai = slots[sj0], best_anch[i][sj0]
+                nbj, naj = slots[si0], best_anch[j][si0]
+                delta = (
+                    float(cost_mat[i, sj0] - cost_mat[i, si0])
+                    + float(cost_mat[j, si0] - cost_mat[j, sj0])
+                    + _pair_penalty(nbi, nai, nbj, naj)
+                    - _pair_penalty(obi, oai, obj, oaj)
+                )
+                for k in range(n_t):
+                    if k == i or k == j:
+                        continue
+                    bk_pt, ak_pt = cur_pts[k]
+                    delta += (
+                        _pair_penalty(nbi, nai, bk_pt, ak_pt) - _pair_penalty(obi, oai, bk_pt, ak_pt)
+                        + _pair_penalty(nbj, naj, bk_pt, ak_pt) - _pair_penalty(obj, oaj, bk_pt, ak_pt)
+                    )
+                if delta < -1e-6:
+                    assigned[i], assigned[j] = sj0, si0
+                    cur_pts[i], cur_pts[j] = (nbi, nai), (nbj, naj)
+                    cur_e += delta
                     improved = True
-                else:
-                    assigned[i], assigned[j] = assigned[j], assigned[i]
         # 1-opt slot moves across ALL perimeter slots
         for i in range(n_t):
             orig = assigned[i]
+            obi, oai = cur_pts[i]
             best_si = orig
+            best_delta = 0.0
+            best_pt = cur_pts[i]
             for si in range(n_s):
                 if si == orig or not slot_clear(si, ignore_ti=i):
                     continue
-                assigned[i] = si
-                ne = total_energy(assigned)
-                if ne + 1e-6 < cur_e:
-                    cur_e = ne
+                nbi, nai = slots[si], best_anch[i][si]
+                delta = float(cost_mat[i, si] - cost_mat[i, orig])
+                for j in range(n_t):
+                    if j == i:
+                        continue
+                    bj_pt, aj_pt = cur_pts[j]
+                    delta += _pair_penalty(nbi, nai, bj_pt, aj_pt) - _pair_penalty(obi, oai, bj_pt, aj_pt)
+                if delta < best_delta - 1e-6:
+                    best_delta = delta
                     best_si = si
-                    improved = True
-            assigned[i] = best_si
+                    best_pt = (nbi, nai)
+            if best_si != orig:
+                assigned[i] = best_si
+                cur_pts[i] = best_pt
+                cur_e += best_delta
+                improved = True
         if not improved:
             break
 
@@ -1631,7 +1730,8 @@ def _draw_ortho_datums_and_dims(
             # Register datum centreline band so subsequent callouts & detail labels never cross it
             placed.append((x_lo, ys - 1.6, x_hi, ys + 1.6))
 
-    # Precompute all vertical dimension line X coordinates in this view for multi-dim spacing awareness
+    # Precompute all vertical dimension line X coordinates keyed by dim identity
+    v_xdim_by_id: dict[int, float] = {}
     all_v_xdims: list[float] = []
     for dm in dims:
         if dm.kind == "v" and dm.p2_mm is not None:
@@ -1642,9 +1742,10 @@ def _draw_ortho_datums_and_dims(
                 xd = (max(sx1, sx2) + dm.offset_mm) if dm.offset_mm >= 0 else (min(sx1, sx2) + dm.offset_mm)
             else:
                 xd = (vx1 + dm.offset_mm) if dm.offset_mm >= 0 else (vx0 + dm.offset_mm)
-            all_v_xdims.append(min(max(xd, frame[0] + 6.0), frame[2] - 6.0))
+            x_clamped = min(max(xd, frame[0] + 6.0), frame[2] - 6.0)
+            v_xdim_by_id[id(dm)] = len(all_v_xdims)
+            all_v_xdims.append(x_clamped)
 
-    v_idx = 0
     for dm in dims:
         u1, v1 = proj.project_pt(dm.p1_mm)
         sx1, sy1 = ox + u1 * scale, oy + v1 * scale
@@ -1653,7 +1754,8 @@ def _draw_ortho_datums_and_dims(
                           frame=frame, placed=placed, owner=owner, min_font_mm=min_font_mm,
                           avoid_segs=view_segs)
             continue
-        assert dm.p2_mm is not None
+        if dm.p2_mm is None:
+            continue
         u2, v2 = proj.project_pt(dm.p2_mm)
         sx2, sy2 = ox + u2 * scale, oy + v2 * scale
         if dm.kind == "h":
@@ -1664,9 +1766,11 @@ def _draw_ortho_datums_and_dims(
             _draw_dim_h(sh, sx1, sx2, sy1, sy2, y_dim, dm.label, frame=frame, placed=placed,
                         owner=owner, min_font_mm=min_font_mm, out_segs=view_segs)
         elif dm.kind == "v":
+            v_idx = v_xdim_by_id.get(id(dm))
+            if v_idx is None:
+                continue
             x_dim = all_v_xdims[v_idx]
             other_x = [xv for k, xv in enumerate(all_v_xdims) if k != v_idx]
-            v_idx += 1
             _draw_dim_v(sh, sy1, sy2, sx1, sx2, x_dim, dm.label, frame=frame, placed=placed,
                         owner=owner, min_font_mm=min_font_mm, text_offset_mm=dm.text_offset_mm,
                         view_box=view_box, other_v_xdims=other_x,
@@ -1761,7 +1865,10 @@ def _render_shaded_view_with_balloons(
     con_projected: list[list[tuple[tuple[float, float], tuple[float, float]]]] = [
         R.project_hidden_edges(cb.mesh, cam) for cb in con_bodies
     ]
-    if not items and not any(con_projected):
+    hid_projected: list[list[tuple[tuple[float, float], tuple[float, float]]]] = [
+        R.project_hidden_edges(hb.mesh, cam) for hb in hid_bodies
+    ]
+    if not items and not any(con_projected) and not any(hid_projected):
         return BalloonAudit(view_name, 0, 0, 0, 0, 0, 0, []), (1.0, 0.0, 0.0, cam)
     if not zbuf:
         zbuf = {"idbuf": np.full((4, 4), -1, dtype=np.int64), "lo": np.zeros(2), "px": 1.0, "shape": (4, 4),
@@ -1780,12 +1887,16 @@ def _render_shaded_view_with_balloons(
         margin = max(bal_r * 3.4, 13.5)
     else:
         margin = 6.0
-    # Compute extent over items (+ conceptual overlays when present)
+    # Compute extent over items (+ conceptual overlays, + hidden overlays when otherwise empty)
     fit_items = list(items)
     if con_projected:
         for edge_list in con_projected:
             for p0, p1 in edge_list:
                 fit_items.append(R.Item2D("edge", [p0, p1], PHANTOM_RGB, 0.0))
+    if not fit_items and hid_projected:
+        for edge_list in hid_projected:
+            for p0, p1 in edge_list:
+                fit_items.append(R.Item2D("edge", [p0, p1], (0.18, 0.24, 0.36), 0.0))
     s_fit, dx_fit, dy_fit = R.fit(fit_items, view_inner, margin=margin)
     if fixed_scale is not None and fixed_scale <= s_fit:
         x0_i, y0_i, x1_i, y1_i = R.extent(fit_items)
@@ -1807,8 +1918,7 @@ def _render_shaded_view_with_balloons(
                         owner=view_name, stroke_rgb=it.rgb if it.rgb != INK else None))
 
     # Overlay dashed HIDDEN outlines for internal enclosed solids (e.g. internal coil spring)
-    for hb in hid_bodies:
-        h_edges = R.project_hidden_edges(hb.mesh, cam)
+    for h_edges in hid_projected:
         for p0, p1 in h_edges:
             sh.add(Line(
                 p0[0] * s + dx, p0[1] * s + dy,
@@ -2016,6 +2126,9 @@ def _draw_framed_inset_view(
 
 def render_installation_sheets(spec: InstallationSpec, shop: ShopConfig | None = None) -> InstallationResult:
     """Render the complete multi-sheet scaled installation drawing set from ``spec``."""
+    spec.scale_text = resolve_installation_scale_text(spec)
+    for dv in spec.detail_views:
+        dv.scale_text = resolve_detail_scale_text(dv)
     W, H = ISO_SHEETS.get(spec.sheet_size, ISO_SHEETS["A2"])
     owner_name = spec.owner or (shop.title_block.owner if shop and shop.title_block else "")
     min_fs = max(2.50, spec.min_font_mm)
@@ -2667,10 +2780,18 @@ def write_installation_drawings(
     write_dxf_files: bool = False,
 ) -> tuple[InstallationResult, dict[str, list[Path]]]:
     """Render and export multi-sheet PDF + per-sheet SVGs (and optional DXFs)."""
+    from .drawing import _contained_path, _safe
+
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    if stem is not None:
+        raw_stem = str(stem)
+        if not raw_stem.strip() or "/" in raw_stem or "\\" in raw_stem or "\0" in raw_stem or ".." in raw_stem:
+            raise ValueError(f"invalid output stem {stem!r}")
+        base = _safe(raw_stem)
+    else:
+        base = f"{_safe(spec.part_number)}_{_safe(spec.revision)}"
     res = render_installation_sheets(spec, shop=shop)
-    base = stem or f"{spec.part_number}_{spec.revision}"
 
     meta = dict(metadata or {})
     if shop and shop.title_block:
@@ -2686,15 +2807,15 @@ def write_installation_drawings(
     svgs: list[Path] = []
     dxfs: list[Path] = []
     for i, sh in enumerate(res.sheets, start=1):
-        p_svg = out / f"{base}_S{i}.svg"
+        p_svg = _contained_path(out, f"{base}_S{i}.svg")
         write_svg(sh, str(p_svg), watermark=watermark)
         svgs.append(p_svg)
         if write_dxf_files:
-            p_dxf = out / f"{base}_S{i}.dxf"
+            p_dxf = _contained_path(out, f"{base}_S{i}.dxf")
             write_dxf(sh, str(p_dxf))
             dxfs.append(p_dxf)
 
-    p_pdf = out / f"{base}.pdf"
+    p_pdf = _contained_path(out, f"{base}.pdf")
     write_pdf_pages(
         res.sheets,
         str(p_pdf),

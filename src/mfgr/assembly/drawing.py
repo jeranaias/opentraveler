@@ -721,6 +721,8 @@ def assembly_sheet(d: AssemblyDraft, asm: str, meshes: dict[str, Mesh], shop: Sh
                     sh.add(Text(bx, by, str(find), 3.2, layer=TEXT, owner="balloon", kind="balloon", tag=tag))
             else:
                 for bi, b in enumerate(bodies):
+                    if b.key not in finds:
+                        continue
                     if bi in vis_anchor:  # a visible point of the body; else its centre
                         c = vis_anchor[bi]
                     else:
@@ -728,7 +730,10 @@ def assembly_sheet(d: AssemblyDraft, asm: str, meshes: dict[str, Mesh], shop: Sh
                         c = tuple(R.project_pts(((lo + hi) / 2)[None, :])[0])
                     if b.key not in anchors or bi in vis_anchor:
                         anchors.setdefault(b.key, []).append((c[0] * s + dx, c[1] * s + dy))
-                pts_by = sorted(((finds[k], v[0][0], v[0][1], k) for k, v in anchors.items()), key=lambda t: t[0])
+                pts_by = sorted(
+                    ((finds[k], v[0][0], v[0][1], k) for k, v in anchors.items() if k in finds),
+                    key=lambda t: t[0],
+                )
                 placed_bals = place_balloons(
                     pts_by, (ex0, ey0, ex1, ey1), (vx0, vy0, vx1, vy1), bal_r,
                     min_sep=MIN_BALLOON_SEP_MM if strict_balloons else 0.0,
@@ -854,13 +859,13 @@ def write_drawings(d: AssemblyDraft, meshes: dict[str, Mesh], out_dir: str | Pat
         meta = {"creator": t.pdf_creator, "producer": t.pdf_producer, "author": t.pdf_author}
     for i, so in enumerate(sheets, start=1):
         stem = f"assembly_{i:02d}_{_safe(so.assembly)}"
-        p = out / f"{stem}.svg"
+        p = _contained_path(out, f"{stem}.svg")
         write_svg(so.sheet, str(p), watermark=eff_wm)
         svgs.append(p)
-        q = out / f"{stem}.dxf"
+        q = _contained_path(out, f"{stem}.dxf")
         write_dxf(so.sheet, str(q))
         dxfs.append(q)
-    book = out / "assembly_drawing.pdf"
+    book = _contained_path(out, "assembly_drawing.pdf")
     write_pdf_pages([so.sheet for so in sheets], str(book), title=f"{d.root} assembly drawings", metadata=meta,
                     watermark=eff_wm)
     return {"svg": svgs, "dxf": dxfs, "pdf": [book], "sheets": [so.assembly for so in sheets]}
@@ -918,7 +923,7 @@ def _render_standalone_consumable_sheet(
         y -= rh
     # Keep spec table clear above title block
     _ = tbr
-    stem = out_dir / f"{_safe(pn)}_{_safe(rev)}"
+    stem = _contained_path(out_dir, f"{_safe(pn)}_{_safe(rev)}")
     p_svg, p_pdf, p_dxf = str(stem) + ".svg", str(stem) + ".pdf", str(stem) + ".dxf"
     meta = None
     if tbo is not None:
@@ -983,7 +988,7 @@ def write_consumable_spec_sheets(d: AssemblyDraft, out_dir: str | Path, shop: Sh
             opts = drawing_opts_(p, None, shop_cfg)
             if watermark is not None:
                 opts["watermark"] = watermark
-            dr = draft_cons_dwg(p, None, plan, str(out / _safe(pn)), notes=notes, options=opts)
+            dr = draft_cons_dwg(p, None, plan, str(_contained_path(out, _safe(pn))), notes=notes, options=opts)
             generated.append({"part_number": pn, "svg": dr.svg_path, "pdf": dr.pdf_path, "dxf": dr.dxf_path,
                               "ready": dr.confidence.ready})
         else:
@@ -991,7 +996,7 @@ def write_consumable_spec_sheets(d: AssemblyDraft, out_dir: str | Path, shop: Sh
                 pn=it.part_number, rev=rev, description=it.description or it.part_number,
                 unit=unit_for.get(pn, "ea"), supplier=it.supplier, mpn=it.mpn,
                 cure_min=it.cure_min, used_ops=used_in.get(pn, []),
-                out_dir=out / _safe(pn), shop=shop, date=date, watermark=watermark,
+                out_dir=_contained_path(out, _safe(pn)), shop=shop, date=date, watermark=watermark,
             ))
     return generated
 
@@ -999,7 +1004,19 @@ def write_consumable_spec_sheets(d: AssemblyDraft, out_dir: str | Path, shop: Sh
 def _safe(s: str) -> str:
     import re
 
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", s)
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(s or "").strip())
+    while ".." in cleaned:
+        cleaned = cleaned.replace("..", "_")
+    cleaned = cleaned.strip(".").lstrip("-")
+    return cleaned or "item"
+
+
+def _contained_path(base_dir: Path, rel: str | Path) -> Path:
+    base_res = base_dir.resolve()
+    cand = (base_dir / rel).resolve()
+    if not cand.is_relative_to(base_res):
+        raise ValueError(f"path {rel!r} escapes output directory {base_dir}")
+    return cand
 
 
 from .ga import (  # noqa: E402

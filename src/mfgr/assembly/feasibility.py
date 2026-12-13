@@ -495,6 +495,16 @@ def _ensure_exact_env(b: collide.Body) -> None:
             p._env_bvh = p.tri_bvh
 
 
+MICRO_SEAT_MM = 0.5
+
+
+def _engagement_tol(tol: float, d_seat: float, in_engage: bool) -> float:
+    """Cap engagement-zone tolerance so mis-placed parts never disable swept collision detection."""
+    if not in_engage:
+        return tol
+    return max(tol, min(d_seat + MICRO_SEAT_MM, 2.0 * tol + MICRO_SEAT_MM))
+
+
 def _sweep_segment_hits(
     bk: collide.Body,
     obstacles: Iterable[str],
@@ -548,12 +558,12 @@ def _sweep_segment_hits(
             if skip_near_seat and o in skip_near_seat:
                 d_seat, engage = skip_near_seat[o]
             in_engage = engage > 0.0 and dist_seat <= engage
-            eff_tol = max(tol, d_seat + 0.5) if in_engage else tol
+            eff_tol = _engagement_tol(tol, d_seat, in_engage)
             if not (np.any(k_lo > bo.hi - eff_tol) or np.any(bo.lo > k_hi - eff_tol)):
                 dep, at = collide.overlap(bk, bo, eff_tol, shift=off, early_exit=True)
                 if dep > 0.0:
                     return o, dep, at, frac
-            if check_tunneling and prev_off is not None and prev_frac is not None and not in_engage:
+            if check_tunneling and prev_off is not None and prev_frac is not None:
                 step_d = float(np.linalg.norm(off - prev_off))
                 thresh = step_d + 2.0 * eff_tol
                 bo_ext_d = float(d_hat @ (bo.hi - bo.lo))
@@ -718,7 +728,7 @@ def _check_strict_swept_path(
                     bo = bodies[o]
                     d_seat, engage = allow_map.get((k, o), (0.0, 0.0))
                     in_engage = engage > 0.0 and dist_seat <= engage
-                    eff_tol = max(tol, d_seat + 0.5) if in_engage else tol
+                    eff_tol = _engagement_tol(tol, d_seat, in_engage)
                     if not (np.any(k_lo > bo.hi - eff_tol) or np.any(bo.lo > k_hi - eff_tol)):
                         dep, at = collide.overlap(bk, bo, eff_tol, shift=off, early_exit=True)
                         if dep > 0.0:
@@ -737,7 +747,7 @@ def _check_strict_swept_path(
                                     f"{collide._label(d, o)} at {pct} % of move ({dep:.2f} mm overlap){note}"
                                 ),
                             )
-                    if prev_off is not None and prev_frac is not None and not in_engage:
+                    if prev_off is not None and prev_frac is not None:
                         delta_s = off - prev_off
                         seg_len = float(np.linalg.norm(delta_s))
                         if seg_len > 1e-6:
@@ -1081,16 +1091,20 @@ def analyse(
             path = given or collide.default_path(blo, bhi, R)
             pts_prod = _path_product_points(path, R)
             total_len = _path_length(pts_prod)
-            is_fip = _line_is_fip(lead) or all(_line_is_fip(ln) for ln in lines)
+            is_fip = all(_line_is_fip(ln) for ln in dict.fromkeys([lead, *lines]))
+            rigid_keys = [
+                k for ln in lines if not _line_is_fip(ln)
+                for k in under.get(ln, []) if k not in have and k not in placed_now
+            ]
+            fip_key_set = set(keys) - set(rigid_keys)
 
             obs_tuple = tuple(fx_sweep + have + placed_now)
             if obs_tuple:
                 obs_tree = obs_cache.get(obs_tuple)
                 # Build seated allow_overlap engagement margins (never skip transit!)
                 allow_map: dict[tuple[str, str], tuple[float, float]] = {}
-                allow_obs_set: set[str] = set()
                 if d.allow_overlap:
-                    for k in keys:
+                    for k in rigid_keys:
                         for o in obs_tuple:
                             if collide._allowed(d, k, o):
                                 _ensure_exact_env(bodies[k])
@@ -1101,7 +1115,8 @@ def analyse(
                                     if o.startswith("fx:") and float(np.min(bodies[o].hi - bodies[o].lo)) <= 12.0:
                                         engage = min(12.0, float(np.max(bodies[o].hi - bodies[o].lo)))
                                     else:
-                                        engage = max(2.0, 2.0 * d_seat + 1.0)
+                                        capped_seat = min(d_seat, 2.0 * tol + MICRO_SEAT_MM)
+                                        engage = max(2.0, min(12.0, 2.0 * capped_seat + 1.0))
                                 elif o.startswith("fx:"):
                                     # Faceted thin-shell-on-curved-cradle seating zone (allow_overlap fixture only, <=1.5 mm from seat)
                                     d_seat = max(d_seat, 0.35)
@@ -1109,7 +1124,6 @@ def analyse(
                                 else:
                                     engage = 0.0
                                 allow_map[(k, o)] = (d_seat, engage)
-                                allow_obs_set.add(o)
 
                 # (a1) Degenerate / zero-length path check
                 if not is_fip and total_len < min_path_mm:
@@ -1127,10 +1141,10 @@ def analyse(
 
                 # (a2) Strict current-state swept path check (including target mates / allow_overlap)
                 path_clear = False
-                if not is_fip and total_len >= 1e-6:
+                if not is_fip and total_len >= 1e-6 and rigid_keys:
                     hit: FeasibilityFinding | None = None
                     if can_reuse_asm10:
-                        # 1) Any non-allow_overlap hit from matching ASM-10
+                        # 1) Reuse non-allow_overlap findings from matching ASM-10, never skip full strict sweep
                         cl10 = asm10_path_hits.get((op.seq, lead))
                         if cl10 is not None:
                             pct = round((cl10.fraction or 0.0) * 100.0)
@@ -1147,17 +1161,10 @@ def analyse(
                                     f"{collide._label(d, cl10.b)} at {pct} % of move ({cl10.depth_mm:g} mm overlap)"
                                 ),
                             )
-                        # 2) ALWAYS sweep allow_overlap / target-mate obstacles (which ASM-10 skipped!)
-                        if hit is None and allow_obs_set:
-                            allow_obs_tuple = tuple(o for o in obs_tuple if o in allow_obs_set)
-                            allow_tree = obs_cache.get(allow_obs_tuple)
-                            hit = _check_strict_swept_path(
-                                op.seq, lead, keys, allow_obs_tuple, bodies, allow_tree,
-                                path, R, path_tol, step, allow_map, d,
-                            )
-                    else:
+                    if hit is None:
                         hit = _check_strict_swept_path(
-                            op.seq, lead, keys, obs_tuple, bodies, obs_tree, path, R, path_tol, step, allow_map, d
+                            op.seq, lead, rigid_keys, obs_tuple, bodies, obs_tree,
+                            path, R, path_tol, step, allow_map, d,
                         )
                     if hit is not None:
                         findings.append(hit)
@@ -1169,7 +1176,7 @@ def analyse(
                     asm_hi = np.max([bodies[o].hi for o in obs_tuple], axis=0)
                     arr_dir, _ = _final_arrival_dir(pts_prod)
                     off_start = pts_prod[0]
-                    for k in keys:
+                    for k in rigid_keys:
                         blocker = _staging_is_trapped(
                             bodies[k], off_start, arr_dir, obs_tuple, bodies, obs_tree, asm_lo, asm_hi, path_tol
                         )
@@ -1190,6 +1197,7 @@ def analyse(
                 # (b) Topological enclosure / axial threading check
                 reported_pairs: set[tuple[str, str]] = set()
                 for k in keys:
+                    k_fip = k in fip_key_set
                     bk = bodies[k]
                     cand_idx = obs_tree.query_box(bk.lo, bk.hi, tol=0.1)
                     for ci in cand_idx:
@@ -1210,7 +1218,7 @@ def analyse(
                         mat_p = pi_p if role == "moving_encloses_placed" else po_p
                         f_thr = _check_axial_threading(
                             op.seq, lead, k, o, role, u, n_blk, gap_dir, sample_pt,
-                            pts_prod, bodies, obs_tuple, obs_tree, path_tol, step, is_fip, d,
+                            pts_prod, bodies, obs_tuple, obs_tree, path_tol, step, k_fip, d,
                             path_already_clear=path_clear,
                             moving_piece=mov_p,
                             mate_piece=mat_p,
