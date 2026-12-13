@@ -20,7 +20,9 @@ from . import render as R
 from . import scene as scene_mod
 from .draft import kits as kits_of
 from .mesh import Mesh
-from .model import AssemblyDraft, OpSignoff, SerialUnit, approval_hash
+from .model import AsmItem, AssemblyDraft, OpSignoff, SerialUnit, approval_hash
+
+CARRIED_FIXTURE_LIMIT = 12
 
 GREY = (0.80, 0.81, 0.83)
 NEW = [(0.20, 0.47, 0.85), (0.90, 0.49, 0.13), (0.18, 0.62, 0.40), (0.62, 0.32, 0.75), (0.85, 0.25, 0.35),
@@ -90,7 +92,44 @@ def _active_fixtures_at(d: AssemblyDraft, seq: int) -> list[str]:
     return []
 
 
-def step_bodies(d: AssemblyDraft, seq: int, meshes: dict[str, Mesh], fly: float = 0.55) -> tuple[list[R.Body], list]:
+def _root_item(d: AssemblyDraft) -> AsmItem:
+    return d.mbom.items.get(d.root) or AsmItem(part_number=d.root, kind="assembly", description=d.root)
+
+
+def _op_orientation_map(
+    d: AssemblyDraft,
+    owners: dict[int, str] | None = None,
+) -> dict[int, tuple[str, str, np.ndarray]]:
+    """Compute ``{seq: (orientation_name, label, 3x3 rotation matrix)}`` for all ops in one pass."""
+    from . import support as sup
+
+    own = owners if owners is not None else sup.op_owners(d)
+    orient_by_ctx: dict[str, str] = {}
+    mats: dict[str, np.ndarray] = {}
+    out: dict[int, tuple[str, str, np.ndarray]] = {}
+    for o in d.ordered_ops():
+        ctx = own.get(o.seq, d.root)
+        try:
+            cur = sup.normal_orientation(o.orientation) or orient_by_ctx.get(ctx, "upright")
+        except ValueError:
+            cur = orient_by_ctx.get(ctx, "upright")
+        orient_by_ctx[ctx] = cur
+        rot = mats.setdefault(cur, sup.orientation_matrix(cur))
+        out[o.seq] = (cur, sup.ORIENTATION_LABEL.get(cur, cur), rot)
+    return out
+
+
+def step_bodies(
+    d: AssemblyDraft,
+    seq: int,
+    meshes: dict[str, Mesh],
+    fly: float = 0.55,
+    *,
+    _sc: dict | None = None,
+    _at: dict | None = None,
+    _owners: dict[int, str] | None = None,
+    _orient_map: dict[int, tuple[str, str, np.ndarray]] | None = None,
+) -> tuple[list[R.Body], list]:
     """Bodies for the picture of op ``seq`` and the arrows (from, to, line_id) of the parts or
     sub-assemblies it adds.
 
@@ -103,12 +142,13 @@ def step_bodies(d: AssemblyDraft, seq: int, meshes: dict[str, Mesh], fly: float 
     """
     from . import support as sup
 
-    sc = scene_mod.scene(d, {pn: m.bounds for pn, m in meshes.items()})
-    at = scene_mod.op_of_line(d)
+    sc = _sc if _sc is not None else scene_mod.scene(d, {pn: m.bounds for pn, m in meshes.items()})
+    at = _at if _at is not None else scene_mod.op_of_line(d)
+    owners = _owners if _owners is not None else sup.op_owners(d)
     op = d.op(seq)
     works = set(op.works_on) if op else set()
-    prefix = _owner_prefix(d, seq, sc["instances"])
-    _, _, rot = _op_orientation(d, seq)
+    prefix = _owner_prefix(d, seq, sc["instances"], _owners=owners)
+    _, _, rot = _op_orientation(d, seq, _owners=owners, _orient_map=_orient_map)
     bodies: list[R.Body] = []
     arrows: list = []
     colour_of: dict[str, tuple[float, float, float]] = {}
@@ -181,12 +221,13 @@ def step_bodies(d: AssemblyDraft, seq: int, meshes: dict[str, Mesh], fly: float 
     return bodies, arrows
 
 
-def _owner_prefix(d: AssemblyDraft, seq: int | None, insts: list) -> str:
+def _owner_prefix(d: AssemblyDraft, seq: int | None, insts: list, *, _owners: dict[int, str] | None = None) -> str:
     """Instance-id prefix of the first occurrence of the sub-assembly op ``seq`` builds
     ("" for the top level)."""
     from .rollup import op_owner
 
-    owner = op_owner(d).get(seq) if seq is not None else None
+    owners = _owners if _owners is not None else op_owner(d)
+    owner = owners.get(seq) if seq is not None else None
     if not owner or owner == d.root:
         return ""
     lines = {ln.id for ln in d.mbom.lines if ln.child == owner}
@@ -198,10 +239,17 @@ def _owner_prefix(d: AssemblyDraft, seq: int | None, insts: list) -> str:
     return ""
 
 
-def finished_bodies(d: AssemblyDraft, meshes: dict[str, Mesh], seq: int | None = None) -> list[R.Body]:
+def finished_bodies(
+    d: AssemblyDraft,
+    meshes: dict[str, Mesh],
+    seq: int | None = None,
+    *,
+    _insts: list | None = None,
+    _owners: dict[int, str] | None = None,
+) -> list[R.Body]:
     out = []
-    insts = scene_mod.instances(d.mbom)
-    prefix = _owner_prefix(d, seq, insts)
+    insts = _insts if _insts is not None else scene_mod.instances(d.mbom)
+    prefix = _owner_prefix(d, seq, insts, _owners=_owners)
     for inst in insts:
         if prefix and not inst.id.startswith(prefix):
             continue
@@ -211,24 +259,18 @@ def finished_bodies(d: AssemblyDraft, meshes: dict[str, Mesh], seq: int | None =
     return out
 
 
-def _op_orientation(d: AssemblyDraft, seq: int) -> tuple[str, str, np.ndarray]:
+def _op_orientation(
+    d: AssemblyDraft,
+    seq: int,
+    *,
+    _owners: dict[int, str] | None = None,
+    _orient_map: dict[int, tuple[str, str, np.ndarray]] | None = None,
+) -> tuple[str, str, np.ndarray]:
     """Return ``(orientation_name, label, 3x3 rotation matrix)`` active at op ``seq``."""
     from . import support as sup
 
-    owners = sup.op_owners(d)
-    orient_by_ctx: dict[str, str] = {}
-    name = "upright"
-    for o in d.ordered_ops():
-        ctx = owners.get(o.seq, d.root)
-        try:
-            cur = sup.normal_orientation(o.orientation) or orient_by_ctx.get(ctx, "upright")
-        except ValueError:
-            cur = orient_by_ctx.get(ctx, "upright")
-        orient_by_ctx[ctx] = cur
-        if o.seq == seq:
-            name = cur
-            break
-    return name, sup.ORIENTATION_LABEL.get(name, name), sup.orientation_matrix(name)
+    omap = _orient_map if _orient_map is not None else _op_orientation_map(d, owners=_owners)
+    return omap.get(seq, ("upright", sup.ORIENTATION_LABEL.get("upright", "upright"), sup.orientation_matrix("upright")))
 
 
 def step_view_dir(d: AssemblyDraft, seq: int) -> np.ndarray:
@@ -306,10 +348,10 @@ def step_svg(d: AssemblyDraft, seq: int, meshes: dict[str, Mesh], width: int = 6
 
 # ---------------------------------------------------------------- shared rows
 
-def op_rows(d: AssemblyDraft, seq: int) -> list[dict]:
+def op_rows(d: AssemblyDraft, seq: int, *, _kits: list[dict] | None = None) -> list[dict]:
     op = d.op(seq)
     kit_by_line = {}
-    for k in kits_of(d):
+    for k in (_kits if _kits is not None else kits_of(d)):
         if k["seq"] == seq:
             kit_by_line = {r["line"]: r for r in k["rows"]}
             break
@@ -318,9 +360,19 @@ def op_rows(d: AssemblyDraft, seq: int) -> list[dict]:
         ln = d.mbom.line(c.line)
         if ln is None:
             continue
-        it = d.mbom.items[ln.child]
+        it = d.mbom.items.get(ln.child)
         loc = op.locate.get(ln.id)
         kr = kit_by_line.get(ln.id, {})
+        if it is None:
+            out.append({
+                "find": ln.find, "part_number": ln.child,
+                "description": f"[missing MBOM item {ln.child}]", "qty": c.qty,
+                "unit": ln.unit, "kind": "part", "line": ln.id,
+                "location": kr.get("location") or "stores",
+                "basis": kr.get("basis"),
+                "located": loc.sentence().removeprefix("Located by: ") if loc else "",
+            })
+            continue
         out.append({"find": ln.find, "part_number": it.part_number, "description": it.description, "qty": c.qty,
                     "unit": ln.unit, "kind": it.kind, "line": ln.id,
                     "location": kr.get("location") or it.location or "stores",
@@ -338,9 +390,9 @@ def is_approval_valid(d: AssemblyDraft) -> bool:
     """True only when status is approved/released AND approval_sha256 matches current draft content."""
     return bool(
         d.status in ("approved", "released")
-        and d.approved_by
-        and d.approved_at
-        and d.approval_sha256
+        and (d.approved_by or "").strip()
+        and (d.approved_at or "").strip()
+        and (d.approval_sha256 or "").strip()
         and d.approval_sha256 == approval_hash(d)
     )
 
@@ -348,7 +400,9 @@ def is_approval_valid(d: AssemblyDraft) -> bool:
 def _status(d: AssemblyDraft) -> str:
     if d.status in ("approved", "released"):
         if is_approval_valid(d):
-            return f"Approved by {d.approved_by} at {d.approved_at[:16].replace('T', ' ')} (content {d.approval_sha256[:12]})"
+            at_str = (d.approved_at or "unset")[:16].replace("T", " ")
+            sha_str = (d.approval_sha256 or "unhashed")[:12]
+            return f"Approved by {d.approved_by} at {at_str} (content {sha_str})"
         return "APPROVAL STALE: draft changed after approval — not for the floor"
     return "NOT APPROVED: review copy, not for the floor"
 
@@ -357,14 +411,23 @@ def _e(s) -> str:
     return html.escape(str(s if s is not None else ""))
 
 
-def _waiver_html(w) -> str:
+def _waiver_scope(w) -> str:
     eff_op = w.op_seq if w.op_seq is not None else w.op
-    scope = (f"op {eff_op}:{w.part_ref}" if eff_op is not None and w.part_ref
-             else (f"op {eff_op}" if eff_op is not None else (w.ref or w.part_ref or "assembly-wide")))
+    part_ref = (getattr(w, "part_ref", "") or "").strip()
+    if eff_op is not None and part_ref:
+        return f"op {eff_op}:{part_ref}"
+    if eff_op is not None:
+        return f"op {eff_op}"
+    return w.ref or part_ref or "assembly-wide"
+
+
+def _waiver_html(w) -> str:
+    scope = _waiver_scope(w)
     role_s = f" ({_e(w.role)})" if getattr(w, "role", "") else ""
+    at_s = (w.at or "")[:10]
     return (f'<div class="waiver"><span class="stamp">WAIVER {_e(w.id)} ({_e(w.gate)})</span> '
             f'[{_e(scope)}]: {_e(w.reason)} &mdash; waived by <b>{_e(w.by)}</b>{role_s} '
-            f'<span class="muted">({_e(w.at[:10])})</span></div>')
+            f'<span class="muted">({_e(at_s)})</span></div>')
 
 
 def _waivers_summary_html(d: AssemblyDraft) -> str:
@@ -372,14 +435,13 @@ def _waivers_summary_html(d: AssemblyDraft) -> str:
         return ""
     rows = []
     for w in d.waivers:
-        eff_op = w.op_seq if w.op_seq is not None else w.op
-        scope = (f"op {eff_op}:{w.part_ref}" if eff_op is not None and w.part_ref
-                 else (f"op {eff_op}" if eff_op is not None else (w.ref or w.part_ref or "assembly-wide")))
+        scope = _waiver_scope(w)
         by_txt = f"{w.by} ({w.role})" if getattr(w, "role", "") else w.by
+        at_s = (w.at or "")[:10]
         rows.append(
             f"<tr><td><b>{_e(w.id)}</b></td><td>{_e(w.gate)}</td>"
             f"<td>{_e(scope)}</td>"
-            f"<td>{_e(w.reason)}</td><td>{_e(by_txt)}</td><td>{_e(w.at[:10])}</td></tr>"
+            f"<td>{_e(w.reason)}</td><td>{_e(by_txt)}</td><td>{_e(at_s)}</td></tr>"
         )
     return ("<h3>Release gate waivers</h3><table><tr><th>ID</th><th>Gate</th><th>Scope</th>"
             f"<th>Reason</th><th>Waived by</th><th>Date</th></tr>{''.join(rows)}</table>")
@@ -387,26 +449,55 @@ def _waivers_summary_html(d: AssemblyDraft) -> str:
 
 def _op_time_label(o, bom) -> str:
     attended = o.setup_min + o.labour_min(bom)
+    run_tot = o.setup_min + o.run_min(bom)
     cure = float(o.unattended_cure_min or 0.0) + (float(o.fixed_min) if o.kind == "cure" else 0.0)
     if cure > 0 and attended > 0:
         return f"{attended:.0f} min attended + {cure:.0f} min cure"
     if cure > 0:
         return f"{cure:.0f} min cure (unattended)"
-    return f"{o.setup_min + o.run_min(bom):.0f} min"
+    if abs(run_tot - attended) >= 0.5:
+        return f"{attended:.0f} min attended ({run_tot:.0f} min run)"
+    return f"{attended:.0f} min attended"
 
 
 # ---------------------------------------------------------------- work instructions
 
+def _format_carried_fixtures(carried: list[dict], limit: int = CARRIED_FIXTURE_LIMIT, *, html_escape: bool = False) -> str:
+    if not carried:
+        return ""
+    shown_items = [(_e(f["part_number"]) if html_escape else str(f["part_number"])) for f in carried[:limit]]
+    extra = f" (+{len(carried) - limit} more)" if len(carried) > limit else ""
+    return ", ".join(shown_items) + extra
+
+
+def _active_kits(d: AssemblyDraft, partner: str | None = None, *, group_by: str = "op") -> list[tuple[str, list[dict]]]:
+    ks = [
+        k for k in kits_of(d)
+        if (partner is None or k["partner"] == partner)
+        and (k["rows"] or k.get("fixtures_stage") or k.get("fixtures_return"))
+    ]
+    if group_by == "partner":
+        by: dict[str, list[dict]] = {}
+        for k in ks:
+            by.setdefault(k["partner"] or "Unassigned", []).append(k)
+        return list(by.items())
+    return [(f"Op {k['seq']}: {k['title']}", [k]) for k in ks]
+
+
 def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | None = None,
                  assembly: str | None = None) -> str:
     """The work instructions; ``assembly``: only the ops that build that sub-assembly."""
+    from . import support as sup
     from .checks import waivers_for_op
     from .rollup import op_owner
 
     owner = op_owner(d)
+    sup_owners = sup.op_owners(d)
+    orient_map = _op_orientation_map(d, owners=sup_owners)
     ops = [o for o in d.ordered_ops() if assembly is None or owner[o.seq] == assembly]
-    kit_by_seq = {k["seq"]: k for k in kits_of(d)}
-    root = d.mbom.items[d.root]
+    all_kits = kits_of(d)
+    kit_by_seq = {k["seq"]: k for k in all_kits}
+    root = _root_item(d)
     approved = is_approval_valid(d)
     if approved:
         stamp = ""
@@ -425,9 +516,9 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
                        f"<td>{_e(_op_time_label(o, d.mbom))}</td></tr>" for o in ops)
              + "</table></div>"]
     for o in ops:
-        rows = op_rows(d, o.seq)
+        rows = op_rows(d, o.seq, _kits=all_kits)
         kinfo = kit_by_seq.get(o.seq, {})
-        _, orient_lbl, _ = _op_orientation(d, o.seq)
+        _, orient_lbl, _ = _op_orientation(d, o.seq, _orient_map=orient_map)
         stage_fx = kinfo.get("fixtures_stage") or []
         return_fx = kinfo.get("fixtures_return") or []
         carried_fx = kinfo.get("fixtures_carried") or []
@@ -453,9 +544,7 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
         if stage_fx:
             fx_parts.append("Stage: " + ", ".join(_e(f"{f['part_number']} {f['description']}".strip()) for f in stage_fx))
         if carried_fx:
-            fx_parts.append(f"Carried ({len(carried_fx)}): "
-                            + ", ".join(_e(f["part_number"]) for f in carried_fx[:8])
-                            + (f" +{len(carried_fx) - 8} more" if len(carried_fx) > 8 else ""))
+            fx_parts.append(f"Carried ({len(carried_fx)}): " + _format_carried_fixtures(carried_fx, html_escape=True))
         if return_fx:
             fx_parts.append("Return: " + ", ".join(_e(f"{f['part_number']} {f['description']}".strip()) for f in return_fx))
         fx = " &middot; ".join(fx_parts)
@@ -622,12 +711,10 @@ def _apply_pdf_meta(c, shop: ShopConfig | None) -> None:
 def _waiver_rows_pdf(d: AssemblyDraft, st: dict) -> list[list]:
     out = []
     for w in d.waivers:
-        eff_op = w.op_seq if w.op_seq is not None else w.op
-        scope = (f"op {eff_op}:{w.part_ref}" if eff_op is not None and w.part_ref
-                 else (f"op {eff_op}" if eff_op is not None else (w.ref or w.part_ref or "assembly")))
+        scope = _waiver_scope(w)
         by_txt = f"{w.by} ({w.role})" if getattr(w, "role", "") else w.by
         out.append([_p(w.id, st["td_bold"]), _p(w.gate, st["td"]), _p(scope, st["td"]),
-                    _p(w.reason, st["td"]), _p(by_txt, st["td"]), _p(w.at[:10], st["td"])])
+                    _p(w.reason, st["td"]), _p(by_txt, st["td"]), _p((w.at or "")[:10], st["td"])])
     return out
 
 
@@ -656,6 +743,7 @@ def booklet_pdf(d: AssemblyDraft, meshes: dict[str, Mesh], path: str | Path, sho
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.platypus import PageBreak, SimpleDocTemplate, Spacer, Table, TableStyle
 
+    from . import support as sup
     from .checks import waivers_for_op
 
     path = Path(path)
@@ -665,11 +753,17 @@ def booklet_pdf(d: AssemblyDraft, meshes: dict[str, Mesh], path: str | Path, sho
     usable_w = W - lm - rm
     st = _pdf_styles()
     approved = is_approval_valid(d)
-    root = d.mbom.items[d.root]
-    kit_by_seq = {k["seq"]: k for k in kits_of(d)}
-    # Pre-decimate meshes once for fast per-op vector thumbnails (avoids 120x redundant decimation)
+    root = _root_item(d)
+    all_kits = kits_of(d)
+    kit_by_seq = {k["seq"]: k for k in all_kits}
+    # Pre-compute shared scene, line-op map, owners, orientations and pre-decimated meshes once per booklet
     book_meshes = {k: R._decimate_for_render(m, 180) if len(m.f) > 180 else m for k, m in meshes.items()}
-    fin_all_bodies = finished_bodies(d, book_meshes)
+    sc_once = scene_mod.scene(d, {pn: m.bounds for pn, m in book_meshes.items()})
+    at_once = scene_mod.op_of_line(d)
+    owners_once = sup.op_owners(d)
+    orient_once = _op_orientation_map(d, owners=owners_once)
+    insts_once = scene_mod.instances(d.mbom)
+    fin_all_bodies = finished_bodies(d, book_meshes, _insts=insts_once, _owners=owners_once)
     fit_all = _fit_items_from_bodies(fin_all_bodies)
 
     def _on_page(c, doc):
@@ -715,7 +809,7 @@ def booklet_pdf(d: AssemblyDraft, meshes: dict[str, Mesh], path: str | Path, sho
     # ---- Per-op pages (dynamic flowing layout — NEVER collides or clips!)
     for o in d.ordered_ops():
         story.append(PageBreak())
-        _, orient_lbl, rot = _op_orientation(d, o.seq)
+        _, orient_lbl, rot = _op_orientation(d, o.seq, _orient_map=orient_once)
         vdir = step_view_dir(d, o.seq)
         kinfo = kit_by_seq.get(o.seq, {})
         stage_fx = kinfo.get("fixtures_stage") or []
@@ -732,10 +826,13 @@ def booklet_pdf(d: AssemblyDraft, meshes: dict[str, Mesh], path: str | Path, sho
         # Top 2-column block: left = step picture, right = text / callouts / waivers / wrapped fixtures
         pic_w = round(usable_w * 0.54, 1)
         info_w = usable_w - pic_w - 10.0
-        bodies, _ = step_bodies(d, o.seq, book_meshes)
+        bodies, _ = step_bodies(
+            d, o.seq, book_meshes,
+            _sc=sc_once, _at=at_once, _owners=owners_once, _orient_map=orient_once,
+        )
         if bodies:
             obodies = _orient_bodies(bodies, rot)
-            ofin = _orient_bodies(finished_bodies(d, book_meshes, o.seq), rot)
+            ofin = _orient_bodies(finished_bodies(d, book_meshes, o.seq, _insts=insts_once, _owners=owners_once), rot)
             fit_op = _fit_items_from_bodies(ofin + obodies, view_dir=vdir)
             rendered = R.render(obodies, max_faces_per_body=180, resolution=220, view_dir=vdir)
             pic_flow = _make_render_flowable(rendered, pic_w, 215.0, fit_items=fit_op or fit_all or None)
@@ -749,20 +846,14 @@ def booklet_pdf(d: AssemblyDraft, meshes: dict[str, Mesh], path: str | Path, sho
             right_flow.append(_p(f"> {cl}", st["callout"]))
         for w in waivers_for_op(d, o.seq):
             role_s = f" ({w.role})" if getattr(w, "role", "") else ""
-            right_flow.append(_p(f"WAIVER {w.id} ({w.gate}): {w.reason} — {w.by}{role_s} ({w.at[:10]})", st["waiver"]))
+            right_flow.append(_p(f"WAIVER {w.id} ({w.gate}): {w.reason} — {w.by}{role_s} ({(w.at or '')[:10]})", st["waiver"]))
         fx_bits = []
         if stage_fx:
-            shown = ", ".join(f["part_number"] for f in stage_fx[:12])
-            extra = f" (+{len(stage_fx) - 12} more)" if len(stage_fx) > 12 else ""
-            fx_bits.append(f"Stage ({len(stage_fx)}): {shown}{extra}")
+            fx_bits.append(f"Stage ({len(stage_fx)}): " + _format_carried_fixtures(stage_fx))
         if carried_fx:
-            shown = ", ".join(f["part_number"] for f in carried_fx[:10])
-            extra = f" (+{len(carried_fx) - 10} more)" if len(carried_fx) > 10 else ""
-            fx_bits.append(f"Carried ({len(carried_fx)}): {shown}{extra}")
+            fx_bits.append(f"Carried ({len(carried_fx)}): " + _format_carried_fixtures(carried_fx))
         if return_fx:
-            shown = ", ".join(f["part_number"] for f in return_fx[:10])
-            extra = f" (+{len(return_fx) - 10} more)" if len(return_fx) > 10 else ""
-            fx_bits.append(f"Return ({len(return_fx)}): {shown}{extra}")
+            fx_bits.append(f"Return ({len(return_fx)}): " + _format_carried_fixtures(return_fx))
         if fx_bits:
             right_flow.append(_p("Fixtures: " + " | ".join(fx_bits), st["body"]))
         elif o.freehand:
@@ -846,9 +937,7 @@ def booklet_pdf(d: AssemblyDraft, meshes: dict[str, Mesh], path: str | Path, sho
         ))
         if carried_fx:
             story.append(Spacer(1, 3))
-            carried_txt = ", ".join(f["part_number"] for f in carried_fx[:16])
-            if len(carried_fx) > 16:
-                carried_txt += f" (+{len(carried_fx) - 16} more)"
+            carried_txt = _format_carried_fixtures(carried_fx)
             story.append(_p(f"Carried fixtures already on bench ({len(carried_fx)}): {carried_txt}", st["td_muted"]))
 
     doc = SimpleDocTemplate(
@@ -880,17 +969,16 @@ def _wrap(text: str, n: int) -> list[str]:
 
 # ---------------------------------------------------------------- kitting sheets
 
-def kits_html(d: AssemblyDraft, shop: ShopConfig | None = None, partner: str | None = None) -> str:
-    ks = [
-        k for k in kits_of(d)
-        if (partner is None or k["partner"] == partner)
-        and (k["rows"] or k.get("fixtures_stage") or k.get("fixtures_return"))
-    ]
-    by: dict[str, list[dict]] = {}
-    for k in ks:
-        by.setdefault(k["partner"] or "Unassigned", []).append(k)
+def kits_html(
+    d: AssemblyDraft,
+    shop: ShopConfig | None = None,
+    partner: str | None = None,
+    *,
+    group_by: str = "partner",
+) -> str:
+    groups = _active_kits(d, partner=partner, group_by=group_by)
     pages = []
-    for who, group in by.items():
+    for who, group in groups:
         body = []
         for k in group:
             rows = "".join(
@@ -911,8 +999,7 @@ def kits_html(d: AssemblyDraft, shop: ShopConfig | None = None, partner: str | N
             carried = k.get("fixtures_carried") or []
             carried_note = (
                 f"<div class='muted'>Carried on bench ({len(carried)}): "
-                + ", ".join(_e(f["part_number"]) for f in carried[:12])
-                + (f" (+{len(carried) - 12} more)" if len(carried) > 12 else "")
+                + _format_carried_fixtures(carried, html_escape=True)
                 + "</div>"
             ) if carried else ""
             body.append(f"<h3>Op {_e(k['seq'])} &middot; {_e(k['title'])} <span class='muted'>"
@@ -928,8 +1015,14 @@ def kits_html(d: AssemblyDraft, shop: ShopConfig | None = None, partner: str | N
             f"</head><body>{''.join(pages) or '<div class=page>No kits</div>'}</body></html>")
 
 
-def kits_pdf(d: AssemblyDraft, path: str | Path, shop: ShopConfig | None = None,
-             partner: str | None = None) -> Path:
+def kits_pdf(
+    d: AssemblyDraft,
+    path: str | Path,
+    shop: ShopConfig | None = None,
+    partner: str | None = None,
+    *,
+    group_by: str = "op",
+) -> Path:
     """Landscape A4 PDF kitting pick sheets with multi-page table pagination (zero 30-row
     truncation, zero Picked-by footer overprint) and delta fixture picks only."""
     from reportlab.lib.pagesizes import A4, landscape
@@ -954,11 +1047,8 @@ def kits_pdf(d: AssemblyDraft, path: str | Path, shop: ShopConfig | None = None,
         if not approved:
             _watermark(c, W, H, "NOT APPROVED")
 
-    active_kits = [
-        k for k in kits_of(d)
-        if (partner is None or k["partner"] == partner)
-        and (k["rows"] or k.get("fixtures_stage") or k.get("fixtures_return"))
-    ]
+    groups = _active_kits(d, partner=partner, group_by=group_by)
+    active_kits = [k for _who, grp in groups for k in grp]
     story = []
     if not active_kits:
         story.append(_p(f"Kitting sheets: {d.root} rev {d.revision}", st["h1"]))
@@ -974,9 +1064,7 @@ def kits_pdf(d: AssemblyDraft, path: str | Path, shop: ShopConfig | None = None,
         ))
         carried = k.get("fixtures_carried") or []
         if carried:
-            c_txt = ", ".join(f["part_number"] for f in carried[:14])
-            if len(carried) > 14:
-                c_txt += f" (+{len(carried) - 14} more)"
+            c_txt = _format_carried_fixtures(carried)
             story.append(_p(f"Fixtures already staged on bench ({len(carried)}, not re-picked): {c_txt}", st["td_muted"]))
             story.append(Spacer(1, 3))
         rows = [
@@ -1023,10 +1111,17 @@ def kits_pdf(d: AssemblyDraft, path: str | Path, shop: ShopConfig | None = None,
 
 # ---------------------------------------------------------------- traveler packet
 
+def _fmt_signoff_at(at: str | None) -> str:
+    raw = (at or "").strip()
+    if not raw:
+        return ""
+    return raw[:16].replace("T", " ") if len(raw) >= 16 else raw[:10]
+
+
 def _preview_unit(d: AssemblyDraft, serial_label: str = "DRAFT-PREVIEW") -> SerialUnit:
     return SerialUnit(
         serial=serial_label,
-        mbom_sha256=d.approval_sha256 or approval_hash(d),
+        mbom_sha256=(d.approval_sha256 or ""),
         created_at=d.created_at,
         created_by="preview",
         ops={str(o.seq): OpSignoff() for o in d.ordered_ops()},
@@ -1056,6 +1151,31 @@ def _traceability_summary(so: OpSignoff | None) -> str:
     return "; ".join(bits)
 
 
+def _lot_tool_entries(d: AssemblyDraft, u: SerialUnit) -> list[tuple[str, str, str, str, str]]:
+    """Shared installed-part lot/serial & calibrated tool rows for HTML and PDF travelers."""
+    rows: list[tuple[str, str, str, str, str]] = []
+    if u.part_serial_lots or u.calibrated_tool_ids:
+        rows.append((
+            "UNIT",
+            f"Unit {u.serial} baseline",
+            ", ".join(f"{k}: {v}" for k, v in sorted(u.part_serial_lots.items())) or "-",
+            ", ".join(u.calibrated_tool_ids) or "-",
+            u.tech_signoff or "",
+        ))
+    for o in d.ordered_ops():
+        so = u.ops.get(str(o.seq))
+        if so and (so.part_serial_lots or so.calibrated_tool_ids):
+            tech_who = so.tech_signoff or so.by or ""
+            rows.append((
+                str(o.seq),
+                o.title,
+                ", ".join(f"{k}: {v}" for k, v in sorted(so.part_serial_lots.items())) or "-",
+                ", ".join(so.calibrated_tool_ids) or "-",
+                tech_who,
+            ))
+    return rows
+
+
 def traveler_html(
     d: AssemblyDraft,
     unit: SerialUnit | None,
@@ -1068,15 +1188,18 @@ def traveler_html(
 
     u = unit or _preview_unit(d)
     is_draft = draft_preview or not is_approval_valid(d)
-    root = d.mbom.items[d.root]
-    stale = (not draft_preview) and bool(u.mbom_sha256 and d.approval_sha256 and u.mbom_sha256 != d.approval_sha256)
+    root = _root_item(d)
+    stale = bool(u.mbom_sha256 and d.approval_sha256 and u.mbom_sha256 != d.approval_sha256)
+    ordered_ops = d.ordered_ops()
+    ordered_seqs = {str(o.seq) for o in ordered_ops}
+    orphan_ops = [k for k in sorted(u.ops) if k not in ordered_seqs]
     rows = []
     bond_rows = []
     tot_plan_att = 0.0
     tot_plan_cure = 0.0
     tot_act = 0.0
     any_act = False
-    for o in d.ordered_ops():
+    for o in ordered_ops:
         so = u.ops.get(str(o.seq))
         st = so.status if so else "open"
         att_plan = o.setup_min + o.labour_min(d.mbom)
@@ -1090,17 +1213,25 @@ def traveler_html(
             time_cell = f"<b>{so.actual_min:g}</b> <span class='muted'>/ {plan_lbl}</span>"
         else:
             time_cell = f"<span class='sig' style='min-width:44px'></span> <span class='muted'>/ {plan_lbl}</span>"
-        ips = "".join(f"<div>{_e(ip.id)} {_e(ip.characteristic)} "
-                      f"<span class='muted'>({ _e(ip.method or '') }) [{_e(ip.limit_label())}]</span> "
-                      f"= <b>{_e((so.values.get(ip.id) if so else '') or '')}</b>"
-                      f"{' <span class=stamp>OUT</span>' if so and ip.id in so.out_of_limit else ''}"
-                      + ("" if so and so.values.get(ip.id) else " <span class='sig'></span>") + "</div>"
-                      for ip in o.inspection)
+        ip_divs = []
+        for ip in o.inspection:
+            raw_val = so.values.get(ip.id) if so else None
+            has_val = raw_val is not None and str(raw_val) != ""
+            val_txt = _e(raw_val) if has_val else ""
+            sig_html = "" if has_val else " <span class='sig'></span>"
+            out_html = " <span class=stamp>OUT</span>" if (so and ip.id in so.out_of_limit) else ""
+            ip_divs.append(
+                f"<div>{_e(ip.id)} {_e(ip.characteristic)} "
+                f"<span class='muted'>({_e(ip.method or '')}) [{_e(ip.limit_label())}]</span> "
+                f"= <b>{val_txt}</b>{out_html}{sig_html}</div>"
+            )
+        ips = "".join(ip_divs)
         wops = "".join(_waiver_html(w) for w in waivers_for_op(d, o.seq))
         tr_txt = _traceability_summary(so)
         tr_div = f"<div class='muted'>{_e(tr_txt)}</div>" if tr_txt else ""
         tech_who = (so.tech_signoff or so.by) if so else None
-        tech_sig = f"{_e(tech_who)}<br><span class='muted'>{_e((so.at or '')[:16].replace('T', ' '))}</span>" \
+        tech_at = _fmt_signoff_at(so.at) if so else ""
+        tech_sig = f"{_e(tech_who)}<br><span class='muted'>{_e(tech_at)}</span>" \
             if tech_who else "<span class='sig'></span>"
         qa_sig = _e(so.qa_signoff) if (so and so.qa_signoff) else "<span class='sig'></span>"
         rows.append(f"<tr><td>{o.seq}</td><td><b>{_e(o.title)}</b><br><span class='muted'>"
@@ -1121,6 +1252,10 @@ def traveler_html(
     if stale:
         badges.append("<div class='stamp'>SUPERSEDED: built to an earlier approval</div>")
     warn = "".join(badges)
+    orphan_note = (
+        f"<div class='call'>Unaccounted sign-off sequence(s) excluded from routing total: "
+        f"{_e(', '.join(orphan_ops))}</div>"
+    ) if orphan_ops else ""
     act_summary = (f" &middot; actual {tot_act:g} / {tot_plan_att:.0f} min attended"
                    if any_act else f" &middot; planned {tot_plan_att:.0f} min attended")
     if tot_plan_cure > 0:
@@ -1131,14 +1266,42 @@ def traveler_html(
         "<th>Temp / %RH</th><th>Cure log</th><th>Witness coupon</th><th>Tech</th><th>QA</th></tr>"
         f"{''.join(bond_rows)}</table>"
     ) if bond_rows else ""
+    lt_entries = _lot_tool_entries(d, u)
+    if lt_entries:
+        lt_rows_html = "".join(
+            f"<tr><td><b>{_e(op_s)}</b></td><td>{_e(step_s)}</td><td>{_e(lots_s)}</td>"
+            f"<td>{_e(tools_s)}</td><td>{_e(ver_s) if ver_s else '<span class=sig></span>'}</td></tr>"
+            for op_s, step_s, lots_s, tools_s, ver_s in lt_entries
+        )
+    else:
+        lt_rows_html = "".join(
+            "<tr><td class='muted'>____</td><td><span class='sig'></span></td>"
+            "<td><span class='sig'></span></td><td><span class='sig'></span></td>"
+            "<td><span class='sig'></span></td></tr>"
+            for _ in range(3)
+        )
+    lot_tool_tbl = (
+        "<h3>Installed part serial / lot &amp; calibrated tool traceability</h3>"
+        "<table><tr><th>Op</th><th>Step / Item</th><th>Part serial / lot / batch</th>"
+        f"<th>Calibrated tool ID(s) / due</th><th>Verified by</th></tr>{lt_rows_html}</table>"
+    )
+    release_signoff_tbl = (
+        "<h3>Final traveler release sign-off (Dual Tech + QA / MIP)</h3>"
+        "<table><tr><th>Role</th><th>Name / Stamp</th><th>Signature</th><th>Date</th></tr>"
+        f"<tr><td><b>Lead Technician</b></td><td>{_e(u.tech_signoff) if u.tech_signoff else '<span class=sig></span>'}</td>"
+        "<td><span class='sig'></span></td><td><span class='sig'></span></td></tr>"
+        f"<tr><td><b>QA Inspector / MIP</b></td><td>{_e(u.qa_signoff) if u.qa_signoff else '<span class=sig></span>'}</td>"
+        "<td><span class='sig'></span></td><td><span class='sig'></span></td></tr></table>"
+    )
+    appr_lbl = (u.mbom_sha256[:12] if len(u.mbom_sha256) >= 12 else u.mbom_sha256) or "PREVIEW"
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>Traveler {_e(d.root)} SN {_e(u.serial)}"
             f"</title><style>{CSS}</style></head><body><div class='page'><div class='hdr'><div><h1>Traveler: "
             f"{_e(root.description or d.root)}</h1><div class='muted'>{_e(d.root)} rev {_e(d.revision)} &middot; "
-            f"serial <b>{_e(u.serial)}</b> &middot; built to approval {_e(u.mbom_sha256[:12])} &middot; "
-            f"{u.done()}/{len(d.operations)} ops signed{act_summary}</div></div><div>{warn}</div></div>"
-            f"{_waivers_summary_html(d)}<table><tr><th>Op</th><th>Step and "
+            f"serial <b>{_e(u.serial)}</b> &middot; built to approval {_e(appr_lbl)} &middot; "
+            f"{u.done()}/{len(ordered_ops)} ops signed{act_summary}</div></div><div>{warn}</div></div>"
+            f"{orphan_note}{_waivers_summary_html(d)}<table><tr><th>Op</th><th>Step and "
             f"checks</th><th>Actual / Plan</th><th>Status</th><th>Tech sign-off</th><th>QA / MIP</th><th>NCR</th></tr>"
-            f"{''.join(rows)}</table>{bond_tbl}</div></body></html>")
+            f"{''.join(rows)}</table>{bond_tbl}{lot_tool_tbl}{release_signoff_tbl}</div></body></html>")
 
 
 def traveler_pdf(
@@ -1160,19 +1323,29 @@ def traveler_pdf(
 
     u = unit or _preview_unit(d)
     is_draft = draft_preview or not is_approval_valid(d)
-    stale = (not draft_preview) and bool(u.mbom_sha256 and d.approval_sha256 and u.mbom_sha256 != d.approval_sha256)
+    stale = bool(u.mbom_sha256 and d.approval_sha256 and u.mbom_sha256 != d.approval_sha256)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     W, H = landscape(A4)
     lm, rm, tm, bm = 24.0, 24.0, 62.0, 32.0
     usable_w = W - lm - rm
     st = _pdf_styles()
-    root = d.mbom.items[d.root]
-    tot_att = sum(o.setup_min + o.labour_min(d.mbom) for o in d.ordered_ops())
+    root = _root_item(d)
+    ordered_ops = d.ordered_ops()
+    ordered_seqs = {str(o.seq) for o in ordered_ops}
+    orphan_ops = [k for k in sorted(u.ops) if k not in ordered_seqs]
+    tot_att = sum(o.setup_min + o.labour_min(d.mbom) for o in ordered_ops)
     tot_cure = sum(float(o.unattended_cure_min or 0.0) + (float(o.fixed_min) if o.kind == "cure" else 0.0)
-                   for o in d.ordered_ops())
-    tot_act = sum(so.actual_min for so in u.ops.values() if so.actual_min is not None)
-    has_act = any(so.actual_min is not None for so in u.ops.values())
+                   for o in ordered_ops)
+    tot_act = sum(
+        u.ops[str(o.seq)].actual_min
+        for o in ordered_ops
+        if str(o.seq) in u.ops and u.ops[str(o.seq)].actual_min is not None
+    )
+    has_act = any(
+        str(o.seq) in u.ops and u.ops[str(o.seq)].actual_min is not None
+        for o in ordered_ops
+    )
 
     def _on_page(c, doc):
         _apply_pdf_meta(c, shop)
@@ -1197,7 +1370,7 @@ def traveler_pdf(
         t_str = f"actual {tot_act:g} / {tot_att:.0f} min att." if has_act else f"planned {tot_att:.0f} min att."
         if tot_cure > 0:
             t_str += f" + {tot_cure:.0f} min cure"
-        appr_lbl = u.mbom_sha256[:12] if len(u.mbom_sha256) >= 32 else u.mbom_sha256
+        appr_lbl = (u.mbom_sha256[:12] if len(u.mbom_sha256) >= 12 else u.mbom_sha256) or "PREVIEW"
         c.drawString(
             lm, H - 43,
             f"PN: {d.root}   Rev: {d.revision}   SN: {u.serial}   Approval: {appr_lbl}   "
@@ -1225,6 +1398,9 @@ def traveler_pdf(
             _watermark(c, W, H, "SUPERSEDED")
 
     story = []
+    if orphan_ops:
+        story.append(_p(f"Note: Unaccounted sign-off sequence(s) excluded from routing total: {', '.join(orphan_ops)}", st["callout"]))
+        story.append(Spacer(1, 6))
     if d.waivers:
         story.append(_p("Release gate waivers", st["h3"]))
         story.append(_styled_table(
@@ -1272,10 +1448,11 @@ def traveler_pdf(
                     f"{html.escape(mth)}"
                     + (f" [{html.escape(lim)}]" if lim else "")
                 )
-                val = (so.values.get(ip.id) if so else "") or ""
-                if val:
+                raw_val = so.values.get(ip.id) if so else None
+                has_val = raw_val is not None and str(raw_val) != ""
+                if has_val:
                     out_flag = " <font color='#b42318'><b>OUT</b></font>" if (so and ip.id in so.out_of_limit) else ""
-                    meas_lines.append(f"<b>{html.escape(ip.id)}:</b> {html.escape(val)}{out_flag}")
+                    meas_lines.append(f"<b>{html.escape(ip.id)}:</b> {html.escape(str(raw_val))}{out_flag}")
                 else:
                     meas_lines.append(f"<b>{html.escape(ip.id)}:</b> ________")
             chk_cell = Paragraph("<br/>".join(chk_lines), st["td"])
@@ -1290,7 +1467,8 @@ def traveler_pdf(
         status_cell = Paragraph("<br/>".join(status_parts), st["td"])
 
         tech_who = (so.tech_signoff or so.by) if so else None
-        tech_txt = f"{tech_who}\n{(so.at or '')[:10]}" if tech_who else "__________\nDate: _____"
+        tech_at = _fmt_signoff_at(so.at) if so else ""
+        tech_txt = f"{tech_who}\n{tech_at}" if tech_who else "__________\nDate: _____"
         qa_txt = so.qa_signoff if (so and so.qa_signoff) else "__________\nDate: _____"
 
         op_rows_tbl.append([

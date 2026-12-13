@@ -9,12 +9,19 @@ hidden lines disappear without a separate visibility pass.
 from __future__ import annotations
 
 import html
+import logging
 import math
+import threading
+import weakref
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from .mesh import Mesh, decimate
+
+_LOG = logging.getLogger(__name__)
+_TOPO_LOCK = threading.RLock()
+_TOPO_CACHE: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 #: camera direction (from the object toward the eye), screen right and up: a classic isometric
 VIEW_DIR = np.array([1.0, -1.0, 1.0]) / math.sqrt(3)
@@ -134,46 +141,64 @@ def smooth_face_normals(m: Mesh, face_normals: np.ndarray, crease_deg: float = S
     a2 = np.maximum(0.0, math.pi - a0 - a1)
     angles = np.stack([a0, a1, a2], axis=1)
 
-    v2f: dict[int, list[tuple[int, float]]] = {}
-    f_list = m.f.tolist()
-    ang_list = angles.tolist()
-    for fi, (v0, v1, v2) in enumerate(f_list):
-        ang = ang_list[fi]
-        v2f.setdefault(v0, []).append((fi, ang[0]))
-        v2f.setdefault(v1, []).append((fi, ang[1]))
-        v2f.setdefault(v2, []).append((fi, ang[2]))
-
     cos_t = math.cos(math.radians(crease_deg))
-    out = np.empty_like(face_normals)
-    for fi, (v0, v1, v2) in enumerate(f_list):
-        fn_i = face_normals[fi]
-        acc_face = np.zeros(3, dtype=float)
-        for vi in (v0, v1, v2):
-            acc_v = np.zeros(3, dtype=float)
-            for fj, w_ang in v2f[vi]:
-                fn_j = face_normals[fj]
-                if float(fn_i @ fn_j) >= cos_t:
-                    acc_v += w_ang * fn_j
-            lv = float(np.linalg.norm(acc_v))
-            acc_face += (acc_v / lv) if lv > 1e-12 else fn_i
-        lf = float(np.linalg.norm(acc_face))
-        out[fi] = (acc_face / lf) if lf > 1e-12 else fn_i
-    return out
+    vf = m.f.ravel()
+    ff = np.repeat(np.arange(nf, dtype=np.int64), 3)
+    af = angles.ravel()
+    order = np.argsort(vf, kind="mergesort")
+    vs = vf[order]
+    fs = ff[order]
+    angs = af[order]
+    chg = np.flatnonzero(vs[1:] != vs[:-1]) + 1
+    starts = np.concatenate([[0], chg])
+    ends = np.concatenate([chg, [len(vs)]])
+    counts = ends - starts
+
+    acc_face = np.zeros((nf, 3), dtype=np.float64)
+    c1 = counts == 1
+    if c1.any():
+        f1 = fs[starts[c1]]
+        np.add.at(acc_face, f1, face_normals[f1])
+
+    max_batch_k = int(counts[counts <= 24].max()) if (counts <= 24).any() else 0
+    for k in range(2, max_batch_k + 1):
+        gk = counts == k
+        if not gk.any():
+            continue
+        s = starts[gk]
+        idx = s[:, None] + np.arange(k, dtype=np.int64)[None, :]
+        gf = fs[idx]
+        ga = angs[idx]
+        gn = face_normals[gf]
+        dots = np.einsum("mik,mjk->mij", gn, gn) >= cos_t
+        w = np.where(dots, ga[:, None, :], 0.0)
+        acc_v = np.einsum("mij,mjd->mid", w, gn)
+        lv = np.linalg.norm(acc_v, axis=2, keepdims=True)
+        unit_v = np.where(lv > 1e-12, acc_v / np.where(lv > 1e-12, lv, 1.0), gn)
+        np.add.at(acc_face, gf.ravel(), unit_v.reshape(-1, 3))
+
+    for s_idx, e_idx in zip(starts[counts > 24].tolist(), ends[counts > 24].tolist()):
+        gf = fs[s_idx:e_idx]
+        ga = angs[s_idx:e_idx]
+        gn = face_normals[gf]
+        dots = (gn @ gn.T) >= cos_t
+        w = np.where(dots, ga[None, :], 0.0)
+        acc_v = w @ gn
+        lv = np.linalg.norm(acc_v, axis=1, keepdims=True)
+        unit_v = np.where(lv > 1e-12, acc_v / np.where(lv > 1e-12, lv, 1.0), gn)
+        np.add.at(acc_face, gf, unit_v)
+
+    lf = np.linalg.norm(acc_face, axis=1, keepdims=True)
+    return np.where(lf > 1e-12, acc_face / np.where(lf > 1e-12, lf, 1.0), face_normals)
 
 
 def feature_edges(m: Mesh, feature_deg: float = FEATURE_DEG) -> list[tuple[int, int, int]]:
     """(face, v0, v1) for edges on the boundary or between faces meeting at a sharp angle."""
     if len(m.f) == 0:
         return []
-    fn = np.cross(m.v[m.f[:, 1]] - m.v[m.f[:, 0]], m.v[m.f[:, 2]] - m.v[m.f[:, 0]])
-    ln = np.linalg.norm(fn, axis=1, keepdims=True)
-    fn = fn / np.where(ln == 0, 1, ln)
-    edges: dict[tuple[int, int], list[int]] = {}
-    for fi, (a, b, c) in enumerate(m.f.tolist()):
-        for u, v in ((a, b), (b, c), (c, a)):
-            edges.setdefault((min(u, v), max(u, v)), []).append(fi)
+    fn, _, edges = _mesh_render_topo(m)
     cos_t = math.cos(math.radians(feature_deg))
-    out = []
+    out: list[tuple[int, int, int]] = []
     for (u, v), fs in edges.items():
         if len(fs) == 1:
             out.append((fs[0], u, v))
@@ -252,9 +277,13 @@ def _mesh_render_topo(m: Mesh) -> tuple[np.ndarray, np.ndarray, dict[tuple[int, 
     """Cached per-mesh face normals, smooth shading normals, and edge->faces map.
     Translation-invariant; recomputed automatically if vertex/face counts change."""
     sig = (len(m.v), len(m.f))
-    cached = getattr(m, "_render_topo", None)
-    if cached is not None and cached[0] == sig:
-        return cached[1], cached[2], cached[3]
+    with _TOPO_LOCK:
+        try:
+            cached = _TOPO_CACHE.get(m)
+        except TypeError:
+            cached = None
+        if cached is not None and cached[0] == sig:
+            return cached[1], cached[2], cached[3]
     tri = m.v[m.f]
     n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     ln = np.linalg.norm(n, axis=1, keepdims=True)
@@ -271,7 +300,11 @@ def _mesh_render_topo(m: Mesh) -> tuple[np.ndarray, np.ndarray, dict[tuple[int, 
                 edges[e] = [fi]
             else:
                 lst.append(fi)
-    m._render_topo = (sig, n, sn, edges)
+    with _TOPO_LOCK:
+        try:
+            _TOPO_CACHE[m] = (sig, n, sn, edges)
+        except TypeError:  # non-weakrefable custom mesh proxy
+            _LOG.debug("Skipping _TOPO_CACHE insert for non-weakrefable %s", type(m).__name__)
     return n, sn, edges
 
 
@@ -352,7 +385,8 @@ def _zbuffer(tris2: np.ndarray, depth3: np.ndarray, lo: np.ndarray, px: float, s
         win = z > sub
         if win.any():
             sub[win] = z[win]
-            ids[y0:y1 + 1, x0:x1 + 1][win] = oi
+            sub_ids = ids[y0:y1 + 1, x0:x1 + 1]
+            sub_ids[win] = oi
     return buf, ids
 
 
@@ -449,8 +483,12 @@ def render(bodies: list[Body], max_faces_per_body: int | None = 2500, resolution
     faces.sort(key=lambda it: it.depth)
     t2 = np.concatenate(all_t2) if all_t2 else np.zeros((0, 3, 2))
     d3 = np.concatenate(all_dz) if all_dz else np.zeros((0, 3))
-    pts = np.concatenate([t2.reshape(-1, 2)] + [_proj(np.asarray(s_)) for s_ in segs[:1]]) if len(t2) else \
-        np.zeros((1, 2))
+    bbox_parts = []
+    if len(t2):
+        bbox_parts.append(t2.reshape(-1, 2))
+    if segs:
+        bbox_parts.append(_proj(np.asarray(segs, dtype=float).reshape(-1, 3)))
+    pts = np.concatenate(bbox_parts) if bbox_parts else np.zeros((1, 2))
     lo, hi = pts.min(axis=0), pts.max(axis=0)
     span = float(max(hi - lo)) or 1.0
     px = span / resolution

@@ -19,9 +19,11 @@ Why ASM-13 exists alongside ASM-09 (static interference) and ASM-10 (basic inser
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import math
+from pathlib import Path
 from typing import Iterable
 
 import numpy as np
@@ -29,7 +31,7 @@ import numpy as np
 from . import bvh as bvh_mod
 from . import collide
 from .model import AssemblyDraft, FeasibilityFinding, FeasibilityReport
-from .support import fixture_key, normal_orientation, op_owners, orientation_matrix
+from .support import _mesh_content_digest, fixture_key, normal_orientation, op_owners, orientation_matrix
 
 #: minimum rigid-body insertion travel (mm) before flagging a degenerate/teleport path
 MIN_PATH_LEN_MM = 5.0
@@ -70,11 +72,22 @@ _RAY_COS = np.cos(_RAY_ANGLES)
 _RAY_SIN = np.sin(_RAY_ANGLES)
 
 
-def feasibility_key(d: AssemblyDraft, contacts_key: str = "") -> str:
-    body = {
+def feasibility_key(
+    d: AssemblyDraft,
+    contacts_key: str = "",
+    *,
+    meshes: dict | None = None,
+    meshes_dir: Path | str | None = None,
+) -> str:
+    body: dict[str, object] = {
         "c": contacts_key,
-        "t": d.tolerances,
-        "w": d.allow_overlap,
+        "t": collide._canon_key_value(d.tolerances),
+        "w": collide._canon_key_value(d.allow_overlap),
+        "items": [
+            (pn, it.mesh, it.placement, it.box_mm)
+            for pn, it in sorted(d.mbom.items.items())
+            if it.mesh or it.placement or it.box_mm
+        ],
         "fip_tags": sorted(
             pn for pn, it in d.mbom.items.items()
             if "formed_in_place" in (getattr(it, "tags", None) or ())
@@ -83,18 +96,20 @@ def feasibility_key(d: AssemblyDraft, contacts_key: str = "") -> str:
             (
                 o.seq,
                 [c.line for c in o.consumes],
-                o.fixtures,
+                list(o.fixtures),
                 list(getattr(o, "fixtures_after_insert", ()) or ()),
                 o.orientation,
-                o.paths,
-                o.move_with,
+                collide._canon_key_value(o.paths),
+                collide._canon_key_value(o.move_with),
                 list(getattr(o, "formed_in_place", ()) or ()),
             )
             for o in d.ordered_ops()
         ],
         "v": 1,
     }
-    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    if meshes is not None or meshes_dir is not None:
+        body["md"] = sorted(_mesh_content_digest(d, meshes=meshes, meshes_dir=meshes_dir).items())
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _orthonormal_basis(u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -255,16 +270,18 @@ def _point_in_2d_slice(pt: np.ndarray, seg_a: np.ndarray, seg_b: np.ndarray) -> 
     e = seg_b - seg_a
     ex, ey = e[:, 0], e[:, 1]
     qax, qay = qa[:, 0], qa[:, 1]
+    seg_len = np.hypot(ex, ey)
     odd_votes = 0
     for ang in angles:
         dx, dy = math.cos(ang), math.sin(ang)
         det = dx * ey - dy * ex
-        ok = np.abs(det) > 1e-12
+        ok = np.abs(det) > np.maximum(1e-9, 1e-9 * seg_len)
         if not ok.any():
             continue
         t = (qax[ok] * ey[ok] - qay[ok] * ex[ok]) / det[ok]
         w = (qax[ok] * dy - qay[ok] * dx) / det[ok]
-        cnt = int(np.sum((t > 1e-6) & (w >= 0.0) & (w < 1.0)))
+        max_t = max(1e6, 100.0 * float(seg_len[ok].max(initial=1.0)))
+        cnt = int(np.sum((t > 1e-6) & (t < max_t) & (w >= -1e-9) & (w < 1.0)))
         if cnt % 2 == 1:
             odd_votes += 1
     return odd_votes >= 3
@@ -529,7 +546,23 @@ def _sweep_segment_hits(
     d_hat = np.abs(delta) / seg_len
     sw_lo = np.minimum(off_start, off_end)
     sw_hi = np.maximum(off_start, off_end)
-    cand_idx = obs_tree.query_box(bk.lo + sw_lo, bk.hi + sw_hi, tol=tol)
+    bk_ext_d = float(d_hat @ (bk.hi - bk.lo))
+    # Partition long diagonal sweeps into conservative directional slabs using d_hat
+    n_off_axes = int(np.count_nonzero(d_hat > 0.1))
+    if n_off_axes >= 2 and seg_len > max(2.0 * max(bk_ext_d, 1.0), 50.0):
+        n_slabs = min(8, max(2, int(math.ceil(seg_len / max(float(np.max(bk.hi - bk.lo)), 50.0)))))
+        cand_set: set[int] = set()
+        for si in range(n_slabs):
+            sa = off_start + (si / float(n_slabs)) * delta
+            sb = off_start + ((si + 1) / float(n_slabs)) * delta
+            slab_lo = np.minimum(sa, sb)
+            slab_hi = np.maximum(sa, sb)
+            hits_idx = obs_tree.query_box(bk.lo + slab_lo, bk.hi + slab_hi, tol=tol)
+            if len(hits_idx):
+                cand_set.update(int(x) for x in hits_idx)
+        cand_idx = np.array(sorted(cand_set), dtype=np.int32)
+    else:
+        cand_idx = obs_tree.query_box(bk.lo + sw_lo, bk.hi + sw_hi, tol=tol)
     if len(cand_idx) == 0:
         return None
     cand_obs = [obs_tuple[int(i)] for i in cand_idx]
@@ -540,7 +573,6 @@ def _sweep_segment_hits(
     if not cand_obs:
         return None
 
-    bk_ext_d = float(d_hat @ (bk.hi - bk.lo))
     n_steps = max(2, int(math.ceil(seg_len / max(step_mm, 1.0))))
     end_idx = n_steps + 1 if include_end else n_steps
     prev_off: np.ndarray | None = None
@@ -636,7 +668,8 @@ def _staging_is_trapped(
 
     scored.sort(key=lambda item: (item[0], item[1]))
     first_blocker: str | None = None
-    step_esc = max(20.0, min(50.0, 0.5 * max(float(np.min(bk.hi - bk.lo)), 15.0)))
+    eff_min_dim = bk.min_dim_mm if bk.min_dim_mm > 0.0 else float(np.min(bk.hi - bk.lo))
+    step_esc = min(20.0, max(2.0, 0.5 * max(eff_min_dim, 2.0)))
     for _ncand, _lesc, off_out, _d_esc in scored:
         hit = _sweep_segment_hits(
             bk,
@@ -649,7 +682,7 @@ def _staging_is_trapped(
             tol,
             step_esc,
             include_end=True,
-            check_tunneling=False,
+            check_tunneling=bool(bk.is_thin),
         )
         if hit is None:
             return None  # Found a clean straight escape ray from staging to outside the assembly!
@@ -891,8 +924,15 @@ def _check_axial_threading(
     # access hatch, then slide forward onto an internal mounting face). Never applies to moving_encloses_placed rings.
     if role == "placed_encloses_moving" and path_already_clear and len(pts_prod) >= 3:
         s0 = pts_prod[0]
-        if np.any(bk.lo + s0 >= bo.hi - 0.1) or np.any(bk.hi + s0 <= bo.lo + 0.1):
-            return None
+        # Require staging outside mate AABB (not merely grazing) AND verified clear entry outside engagement
+        strictly_outside = bool(np.any(bk.lo + s0 >= bo.hi + tol) or np.any(bk.hi + s0 <= bo.lo - tol))
+        if strictly_outside:
+            hatch_hit = _sweep_segment_hits(
+                bk, (o,), bodies, bvh_mod.AABBTree.build(bo.lo[None], bo.hi[None]), (o,),
+                s0, pts_prod[1], tol, step_mm, skip_near_seat=None, include_end=True,
+            )
+            if hatch_hit is None:
+                return None
 
     # Helper: check whether pure axial threading from an unobstructed end succeeds
     def _axial_check() -> str | None:
@@ -923,26 +963,25 @@ def _check_axial_threading(
                     f"staging/final-approach start is still overlapping {collide._label(d, o)} along -axis "
                     f"(offset {got:.1f} mm < required {need:.1f} mm to clear unobstructed end)"
                 )
-        # Verify the axial slide from seg_start to seated [0, 0, 0] is completely unobstructed
-        if not path_already_clear:
-            hit = _sweep_segment_hits(
-                bk,
-                obs_tuple,
-                bodies,
-                obs_tree,
-                obs_tuple,
-                seg_start,
-                np.zeros(3, dtype=np.float64),
-                tol,
-                step_mm,
-                include_end=False,
+        # Always verify the pure axial corridor seg_start -> [0, 0, 0] regardless of declared multi-segment paths
+        hit = _sweep_segment_hits(
+            bk,
+            obs_tuple,
+            bodies,
+            obs_tree,
+            obs_tuple,
+            seg_start,
+            np.zeros(3, dtype=np.float64),
+            tol,
+            step_mm,
+            include_end=False,
+        )
+        if hit is not None:
+            hit_obs, dep, _at, frac = hit
+            return (
+                f"axial end is obstructed by {collide._label(d, hit_obs)} at {round(frac * 100)} % "
+                f"({dep:.2f} mm overlap)"
             )
-            if hit is not None:
-                hit_obs, dep, _at, frac = hit
-                return (
-                    f"axial end is obstructed by {collide._label(d, hit_obs)} at {round(frac * 100)} % "
-                    f"({dep:.2f} mm overlap)"
-                )
         return None
 
     # Closed loop (360 deg): MUST thread axially from an unobstructed end
@@ -1003,6 +1042,7 @@ def analyse(
     contacts_key: str = "",
     *,
     reuse_collisions: bool = True,
+    workers: int | None = None,
 ) -> FeasibilityReport:
     """Run ASM-13 assembly feasibility checks across all ops on the real placed meshes.
 
@@ -1023,6 +1063,8 @@ def analyse(
     if not bodies:
         return out
 
+    n_workers = collide.resolve_workers(workers, d.tolerances)
+
     # Reuse matching ASM-10 path clashes for non-allow_overlap obstacles when available
     asm10_path_hits: dict[tuple[int, str], object] = {}
     can_reuse_asm10 = False
@@ -1036,9 +1078,11 @@ def analyse(
     for i, k in enumerate(sorted(bodies)):
         b = bodies[k]
         b.sample(None, seed=i + 1)
+        if n_workers > 1:
+            _ensure_exact_env(b)
 
     under: dict[str, list[str]] = {}
-    for k in bodies:
+    for k in sorted(bodies):
         if not k.startswith("fx:"):
             for lid in k.split("/"):
                 under.setdefault(lid, []).append(k)
@@ -1196,36 +1240,47 @@ def analyse(
 
                 # (b) Topological enclosure / axial threading check
                 reported_pairs: set[tuple[str, str]] = set()
-                for k in keys:
+                enc_jobs: list[tuple[str, str, bool]] = []
+                for k in sorted(keys):
                     k_fip = k in fip_key_set
                     bk = bodies[k]
-                    cand_idx = obs_tree.query_box(bk.lo, bk.hi, tol=0.1)
+                    cand_idx = sorted(int(ci) for ci in obs_tree.query_box(bk.lo, bk.hi, tol=0.1))
                     for ci in cand_idx:
-                        o = obs_tuple[int(ci)]
-                        if (k, o) in reported_pairs:
-                            continue
-                        bo = bodies[o]
-                        # Check k encloses o, then o encloses k
-                        enc = _detect_enclosure(bk, bo)
-                        role = "moving_encloses_placed"
-                        if enc is None:
-                            enc = _detect_enclosure(bo, bk)
-                            role = "placed_encloses_moving"
-                        if enc is None:
-                            continue
-                        u, n_blk, gap_dir, sample_pt, po_p, pi_p = enc
-                        mov_p = po_p if role == "moving_encloses_placed" else pi_p
-                        mat_p = pi_p if role == "moving_encloses_placed" else po_p
-                        f_thr = _check_axial_threading(
-                            op.seq, lead, k, o, role, u, n_blk, gap_dir, sample_pt,
-                            pts_prod, bodies, obs_tuple, obs_tree, path_tol, step, k_fip, d,
-                            path_already_clear=path_clear,
-                            moving_piece=mov_p,
-                            mate_piece=mat_p,
-                        )
-                        if f_thr is not None:
-                            findings.append(f_thr)
+                        o = obs_tuple[ci]
+                        if (k, o) not in reported_pairs:
                             reported_pairs.add((k, o))
+                            enc_jobs.append((k, o, k_fip))
+
+                def _check_one_enc(job: tuple[str, str, bool]) -> FeasibilityFinding | None:
+                    k_j, o_j, k_fip_j = job
+                    bk_j = bodies[k_j]
+                    bo_j = bodies[o_j]
+                    enc = _detect_enclosure(bk_j, bo_j)
+                    role = "moving_encloses_placed"
+                    if enc is None:
+                        enc = _detect_enclosure(bo_j, bk_j)
+                        role = "placed_encloses_moving"
+                    if enc is None:
+                        return None
+                    u, n_blk, gap_dir, sample_pt, po_p, pi_p = enc
+                    mov_p = po_p if role == "moving_encloses_placed" else pi_p
+                    mat_p = pi_p if role == "moving_encloses_placed" else po_p
+                    return _check_axial_threading(
+                        op.seq, lead, k_j, o_j, role, u, n_blk, gap_dir, sample_pt,
+                        pts_prod, bodies, obs_tuple, obs_tree, path_tol, step, k_fip_j, d,
+                        path_already_clear=path_clear,
+                        moving_piece=mov_p,
+                        mate_piece=mat_p,
+                    )
+
+                if n_workers > 1 and len(enc_jobs) >= 4:
+                    with ThreadPoolExecutor(max_workers=min(n_workers, len(enc_jobs))) as pool:
+                        enc_results = list(pool.map(_check_one_enc, enc_jobs))
+                else:
+                    enc_results = [_check_one_enc(job) for job in enc_jobs]
+                for f_thr in enc_results:
+                    if f_thr is not None:
+                        findings.append(f_thr)
 
             placed_now += keys
 
@@ -1242,5 +1297,8 @@ def analyse(
                 if sub_ctx != ctx and any(c.line in k.split("/") for k in sub_keys):
                     have += [k for k in sub_keys if k not in have]
 
+    findings.sort(
+        key=lambda f: (f.kind, f.op, f.a, f.b, -1.0 if f.fraction is None else float(f.fraction), f.detail)
+    )
     out.findings = findings
     return out

@@ -17,8 +17,13 @@ Extends OpenTraveler's assembly drawing pipeline with:
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import math
+import os
 import re
+import shutil
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Sequence
@@ -57,6 +62,17 @@ INK = (0.07, 0.07, 0.07)
 PHANTOM_RGB = (0.34, 0.42, 0.54)
 REF_EDGE_RGB = (0.48, 0.50, 0.54)
 DETAIL_RING_RGB = (0.10, 0.24, 0.46)
+BAL_LEADER_CLEAR_MM = 1.5
+_LOG = logging.getLogger(__name__)
+_MASS_UNIT_RE = re.compile(r"\b(kg|lbs?|g)\b", re.IGNORECASE)
+
+
+def _norm_mass_unit(text: str) -> str | None:
+    m = _MASS_UNIT_RE.search(text or "")
+    if not m:
+        return None
+    u = m.group(1).lower()
+    return "lb" if u == "lbs" else u
 
 
 # ---------------------------------------------------------------- Data model
@@ -265,6 +281,10 @@ class BalloonAudit:
     balloon_leader_hits: int
     foreign_body_crossings: int
     finds_placed: list[int] = field(default_factory=list)
+    scale_deviation: bool = False
+    requested_scale: float | None = None
+    effective_scale: float | None = None
+    unverified_balloons: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -328,8 +348,23 @@ class InstallationSpec:
     parts_list_summary: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     min_font_mm: float = 2.50
+    unit_system: Literal["metric", "imperial"] | None = None
 
     def __post_init__(self) -> None:
+        if self.sheet_size not in ISO_SHEETS:
+            raise ValueError(f"Unknown sheet_size {self.sheet_size!r}; expected one of {tuple(ISO_SHEETS)}")
+        if self.unit_system == "imperial" and self.parts_list_mass_header == "MASS (kg)":
+            self.parts_list_mass_header = "MASS (lb)"
+        tb_unit = _norm_mass_unit(self.mass_tb)
+        hdr_unit = _norm_mass_unit(self.parts_list_mass_header)
+        if tb_unit and hdr_unit and tb_unit != hdr_unit:
+            raise ValueError(
+                f"mass_tb unit {tb_unit!r} conflicts with parts_list_mass_header {self.parts_list_mass_header!r}"
+            )
+        if self.unit_system == "imperial" and tb_unit == "kg":
+            raise ValueError(f"mass_tb {self.mass_tb!r} conflicts with imperial unit_system")
+        if self.unit_system == "metric" and tb_unit == "lb":
+            raise ValueError(f"mass_tb {self.mass_tb!r} conflicts with metric unit_system")
         self.scale_text = resolve_installation_scale_text(self)
 
 
@@ -350,6 +385,8 @@ class InstallationResult:
     ortho_face_retention_ratio: float = 1.0
     alt_face_retention_ratio: float = 1.0
     view_labels: dict[str, str] = field(default_factory=dict)
+    largest_view_height_share: float = 0.0
+    artifact_sha256: dict[str, str] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- Geometry & collision helpers
@@ -373,10 +410,14 @@ def _segments_intersect(
             max(p1[1], p2[1]) < min(q1[1], q2[1]) - eps or
             max(q1[1], q2[1]) < min(p1[1], p2[1]) - eps):
         return False
-    d1 = _ccw(p1, p2, q1)
-    d2 = _ccw(p1, p2, q2)
-    d3 = _ccw(q1, q2, p1)
-    d4 = _ccw(q1, q2, p2)
+    l1 = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+    l2 = math.hypot(q2[0] - q1[0], q2[1] - q1[1])
+    if l1 <= 1e-12 or l2 <= 1e-12:
+        return False
+    d1 = _ccw(p1, p2, q1) / l1
+    d2 = _ccw(p1, p2, q2) / l1
+    d3 = _ccw(q1, q2, p1) / l2
+    d4 = _ccw(q1, q2, p2) / l2
     return (d1 * d2 < -eps) and (d3 * d4 < -eps)
 
 
@@ -426,7 +467,13 @@ def _place_text_clear(
         cx += shift_x
         bx0 += shift_x
         bx1 += shift_x
-        cy = min(max(cy, fy0 + h / 2.0 + 2.0), fy1 - h / 2.0 - 2.0)
+        if fy1 - fy0 < h + 4.0:
+            _LOG.warning("Frame height %.2f mm < text height %.2f mm + margin; centering vertically", fy1 - fy0, h)
+            cy = (fy0 + fy1) / 2.0
+        else:
+            lo_y = min(fy0 + h / 2.0 + 2.0, fy1 - h / 2.0 - 2.0)
+            hi_y = max(lo_y, fy1 - h / 2.0 - 2.0)
+            cy = min(max(cy, lo_y), hi_y)
         cand = (bx0 - 0.6, cy - h / 2.0 - 0.5, bx1 + 0.6, cy + h / 2.0 + 0.5)
         hits = sum(1 for r in placed if rects_overlap(cand, r))
         if avoid_segs:
@@ -465,6 +512,8 @@ def _sample_foreign_hits(
     bal_r: float,
 ) -> tuple[int, int]:
     """Count samples along leader segment (balloon rim -> anchor) hitting foreign vs reference bodies."""
+    if not zbuf or zbuf.get("idbuf") is None:
+        return (0, 0)
     idbuf = zbuf["idbuf"]
     lo = zbuf["lo"]
     px = zbuf["px"]
@@ -576,16 +625,18 @@ def place_balloons_smart(
     if not targets:
         return [], BalloonAudit(view_name, 0, 0, 0, 0, 0, 0, [])
 
-    samples_map = zbuf.get("body_samples") or {}
-    idbuf = zbuf["idbuf"]
-    lo = zbuf["lo"]
-    px = zbuf["px"]
-    H, W = zbuf["shape"]
+    samples_map = (zbuf or {}).get("body_samples") or {}
+    idbuf = (zbuf or {}).get("idbuf")
+    lo = (zbuf or {}).get("lo")
+    px = (zbuf or {}).get("px")
+    shape = (zbuf or {}).get("shape")
+    H, W = shape if shape is not None else (0, 0)
 
     # Build sheet-mm candidate interior anchors for each target strictly from visible z-buffer pixels
     # (or explicit hidden-solid interior samples when ``is_hidden=True``).
     clean_targets: list[dict] = []
     empty_air = 0
+    unverified_finds: list[int] = []
     for tgt in targets:
         bids = list(tgt.get("body_ids") or ())
         is_hidden = bool(tgt.get("is_hidden", False))
@@ -604,7 +655,11 @@ def place_balloons_smart(
         pts_sheet = [(u * s + dx, v * s + dy) for u, v in pts_view]
         if not pts_sheet:
             empty_air += 1
+            if bool(tgt.get("unverified", False)) or (idbuf is None and not is_hidden):
+                unverified_finds.append(int(tgt["find"]))
             continue
+        if bool(tgt.get("unverified", False)) or (idbuf is None and not is_hidden):
+            unverified_finds.append(int(tgt["find"]))
         clean_targets.append({
             "find": int(tgt["find"]),
             "key": str(tgt["key"]),
@@ -616,7 +671,10 @@ def place_balloons_smart(
         })
 
     if not clean_targets:
-        return [], BalloonAudit(view_name, 0, empty_air, 0, 0, 0, 0, [])
+        return [], BalloonAudit(
+            view_name, len(targets), empty_air, 0, 0, 0, 0, [],
+            unverified_balloons=sorted(set(unverified_finds)),
+        )
 
     n_req_slots = max(144, len(clean_targets) * 8) if len(clean_targets) > 16 else 144
     use_extra_ring = len(clean_targets) > 16
@@ -695,10 +753,15 @@ def place_balloons_smart(
                 return False
         return True
 
+    used_slots: set[int] = set()
     for ti in order:
         cand_si = sorted(range(n_s), key=lambda si: cost_mat[ti, si])
-        pick = next((si for si in cand_si if slot_clear(si)), cand_si[0])
+        pick = next(
+            (si for si in cand_si if si not in used_slots and slot_clear(si)),
+            next((si for si in cand_si if si not in used_slots), cand_si[0]),
+        )
         assigned[ti] = pick
+        used_slots.add(pick)
 
     def _pair_penalty(
         bi_pt: tuple[float, float], ai_pt: tuple[float, float],
@@ -709,9 +772,9 @@ def place_balloons_smart(
             p += 60000.0
         if _segments_intersect(bi_pt, ai_pt, bj_pt, aj_pt):
             p += 90000.0
-        if _pt_seg_dist(bj_pt, bi_pt, ai_pt) < bal_r + 1.5:
+        if _pt_seg_dist(bj_pt, bi_pt, ai_pt) < bal_r + BAL_LEADER_CLEAR_MM:
             p += 18000.0
-        if _pt_seg_dist(bi_pt, bj_pt, aj_pt) < bal_r + 1.5:
+        if _pt_seg_dist(bi_pt, bj_pt, aj_pt) < bal_r + BAL_LEADER_CLEAR_MM:
             p += 18000.0
         return p
 
@@ -765,7 +828,7 @@ def place_balloons_smart(
             best_delta = 0.0
             best_pt = cur_pts[i]
             for si in range(n_s):
-                if si == orig or not slot_clear(si, ignore_ti=i):
+                if si == orig or si in assigned or not slot_clear(si, ignore_ti=i):
                     continue
                 nbi, nai = slots[si], best_anch[i][si]
                 delta = float(cost_mat[i, si] - cost_mat[i, orig])
@@ -794,7 +857,7 @@ def place_balloons_smart(
         bx, by = slots[si]
         ax, ay = best_anch[ti][si]
         # Double-check visible targets really lie on an own body pixel in idbuf
-        if not tgt["is_hidden"]:
+        if not tgt["is_hidden"] and idbuf is not None and lo is not None and px is not None:
             ux = (ax - dx) / s
             uy = (ay - dy) / s
             ix = int(np.clip(math.floor((ux - lo[0]) / px), 0, W - 1))
@@ -815,24 +878,25 @@ def place_balloons_smart(
         _, _, ai_pt, bi_pt = out[i]
         for j in range(i + 1, len(out)):
             _, _, aj_pt, bj_pt = out[j]
-            if math.hypot(bi_pt[0] - bj_pt[0], bi_pt[1] - bj_pt[1]) < 2.0 * bal_r + 0.5:
+            if math.hypot(bi_pt[0] - bj_pt[0], bi_pt[1] - bj_pt[1]) < min_sep - 1e-4:
                 overlaps += 1
             if _segments_intersect(bi_pt, ai_pt, bj_pt, aj_pt):
                 crossings += 1
-            if _pt_seg_dist(bj_pt, bi_pt, ai_pt) < bal_r + 0.6:
+            if _pt_seg_dist(bj_pt, bi_pt, ai_pt) < bal_r + BAL_LEADER_CLEAR_MM:
                 bal_hits += 1
-            if _pt_seg_dist(bi_pt, bj_pt, aj_pt) < bal_r + 0.6:
+            if _pt_seg_dist(bi_pt, bj_pt, aj_pt) < bal_r + BAL_LEADER_CLEAR_MM:
                 bal_hits += 1
 
     audit = BalloonAudit(
         view_name=view_name,
-        total=len(out),
+        total=len(targets),
         empty_air_anchors=empty_air,
         overlaps=overlaps,
         leader_crossings=crossings,
         balloon_leader_hits=bal_hits,
         foreign_body_crossings=foreign_total,
         finds_placed=[r[0] for r in out],
+        unverified_balloons=sorted(set(unverified_finds)),
     )
     return out, audit
 
@@ -1596,26 +1660,6 @@ def _draw_angle_dims_group(
         sh.add(Text(tx, ty, lbl, fs, layer=DIMS, anchor=anch, owner=owner, kind="dim"))
 
 
-def _draw_angle_dim(
-    sh: Sheet,
-    proj: ga_mod.OrthoProjection,
-    ox: float,
-    oy: float,
-    scale: float,
-    adim: ViewAngleDim,
-    *,
-    frame: Rect,
-    placed: list[Rect],
-    owner: str,
-    min_font_mm: float = 2.50,
-) -> None:
-    """Draw a true angular dimension arc with tangent ray, arrowheads & collision-checked label."""
-    _draw_angle_dims_group(
-        sh, proj, ox, oy, scale, [adim],
-        frame=frame, placed=placed, owner=owner, min_font_mm=min_font_mm,
-    )
-
-
 def _draw_marker(
     sh: Sheet,
     proj: ga_mod.OrthoProjection,
@@ -1870,9 +1914,9 @@ def _render_shaded_view_with_balloons(
     ]
     if not items and not any(con_projected) and not any(hid_projected):
         return BalloonAudit(view_name, 0, 0, 0, 0, 0, 0, []), (1.0, 0.0, 0.0, cam)
-    if not zbuf:
-        zbuf = {"idbuf": np.full((4, 4), -1, dtype=np.int64), "lo": np.zeros(2), "px": 1.0, "shape": (4, 4),
-                "camera": cam, "body_samples": {}, "body_pixel_counts": {}}
+    has_zbuf = bool(zbuf and zbuf.get("idbuf") is not None)
+    if not has_zbuf and find_to_bis:
+        _LOG.warning("View %s missing zbuffer idbuf; routing %d visible balloons unverified", view_name, len(find_to_bis))
 
     # Reserve bottom strip inside box for wrapped view title (when draw_title=True)
     title_fs = max(2.9, min_font_mm)
@@ -1898,6 +1942,7 @@ def _render_shaded_view_with_balloons(
             for p0, p1 in edge_list:
                 fit_items.append(R.Item2D("edge", [p0, p1], (0.18, 0.24, 0.36), 0.0))
     s_fit, dx_fit, dy_fit = R.fit(fit_items, view_inner, margin=margin)
+    scale_dev = False
     if fixed_scale is not None and fixed_scale <= s_fit:
         x0_i, y0_i, x1_i, y1_i = R.extent(fit_items)
         s = fixed_scale
@@ -1906,6 +1951,9 @@ def _render_shaded_view_with_balloons(
         dx = view_inner[0] + margin + (bw - (x1_i - x0_i) * s) / 2.0 - x0_i * s
         dy = view_inner[1] + margin + (bh - (y1_i - y0_i) * s) / 2.0 - y0_i * s
     else:
+        if fixed_scale is not None and fixed_scale > s_fit:
+            scale_dev = True
+            _LOG.warning("View %s requested fixed_scale=%g exceeds fit scale=%g; clamping", view_name, fixed_scale, s_fit)
         s, dx, dy = s_fit, dx_fit, dy_fit
     for it in items:
         pts = [(x * s + dx, y * s + dy) for x, y in it.pts]
@@ -1980,14 +2028,21 @@ def _render_shaded_view_with_balloons(
         if f in panchs:
             p2 = R.project_pts(np.asarray([panchs[f]], dtype=float), cam)[0]
             pa_sh = (float(p2[0]) * s + dx, float(p2[1]) * s + dy)
-        targets.append({
+        tgt_entry: dict = {
             "find": f,
             "key": find_to_key[f],
             "body_ids": bis,
             "pref_deg": pquads.get(f),
             "is_hidden": False,
             "pref_anchor_sheet": pa_sh,
-        })
+        }
+        if not has_zbuf:
+            fb_pts: list[tuple[float, float]] = []
+            for bi in bis:
+                fb_pts.extend(R.hidden_interior_samples(vis_bodies[bi].mesh, cam))
+            tgt_entry["explicit_anchors_view"] = fb_pts
+            tgt_entry["unverified"] = True
+        targets.append(tgt_entry)
     for f, hbs in sorted(hidden_find_bodies.items()):
         if f in find_to_bis:
             continue  # visible instance already ballooned
@@ -2034,6 +2089,10 @@ def _render_shaded_view_with_balloons(
         targets, zbuf, s, dx, dy, ext_s, view_inner, bal_r,
         view_name=view_name, ref_body_ids=ref_bis, keepouts=callout_keepouts,
     )
+    if scale_dev:
+        audit.scale_deviation = True
+        audit.requested_scale = fixed_scale
+        audit.effective_scale = s
     _draw_balloons(
         sh, bal_placed, bal_r,
         owner=f"balloon_{view_name}",
@@ -2063,15 +2122,25 @@ def _draw_framed_inset_view(
     from scaled CAD detail views (preventing stray non-CAD solids from mingling with scaled views)."""
     x0, y0, x1, y1 = box
     w = x1 - x0
+    h_box = y1 - y0
     own = view_name
     t_fs = max(2.65, min_font_mm)
     s_fs = max(2.50, min_font_mm)
-    t_lines = wrap_text(inset.title, t_fs, w - 6.0, bold=True)
-    s_lines = wrap_text(inset.subtitle, s_fs, w - 6.0, bold=False) if inset.subtitle else []
+    t_lines = wrap_text(inset.title, t_fs, max(12.0, w - 6.0), bold=True)
+    s_lines = wrap_text(inset.subtitle, s_fs, max(12.0, w - 6.0), bold=False) if inset.subtitle else []
     t_pitch = t_fs + 1.0
     s_pitch = s_fs + 0.9
     hdr_h = len(t_lines) * t_pitch + 4.0
     sub_h = (len(s_lines) * s_pitch + 3.2) if s_lines else 0.0
+    max_strip_h = max(0.0, 0.5 * h_box)
+    if hdr_h + sub_h > max_strip_h:
+        max_sub_lines = max(0, int((max_strip_h - hdr_h - 3.2) // s_pitch)) if hdr_h < max_strip_h else 0
+        s_lines = s_lines[:max_sub_lines] if max_sub_lines > 0 else []
+        sub_h = (len(s_lines) * s_pitch + 3.2) if s_lines else 0.0
+        if hdr_h > max_strip_h:
+            max_t_lines = max(1, int((max_strip_h - 4.0) // t_pitch))
+            t_lines = t_lines[:max_t_lines]
+            hdr_h = min(max_strip_h, len(t_lines) * t_pitch + 4.0)
     y_hdr_bot = y1 - hdr_h
     y_sub_bot = y_hdr_bot - sub_h
 
@@ -2102,6 +2171,8 @@ def _draw_framed_inset_view(
 
     placed.append((x0, y_sub_bot - 1.0, x1, y1))
     inner_box = (x0 + 3.0, y0 + 3.0, x1 - 3.0, y_sub_bot - 2.0)
+    if inner_box[2] <= inner_box[0] or inner_box[3] <= inner_box[1]:
+        raise ValueError(f"Inset {view_name!r} inner_box inverted: {inner_box} from box {box}")
     ifinds = set(inset.balloon_finds) if inset.balloon_finds is not None else None
     audit, _ = _render_shaded_view_with_balloons(
         sh, inset.bodies, inner_box,
@@ -2126,44 +2197,60 @@ def _draw_framed_inset_view(
 
 def render_installation_sheets(spec: InstallationSpec, shop: ShopConfig | None = None) -> InstallationResult:
     """Render the complete multi-sheet scaled installation drawing set from ``spec``."""
+    if spec.sheet_size not in ISO_SHEETS:
+        raise ValueError(f"Unknown sheet_size {spec.sheet_size!r}; expected one of {tuple(ISO_SHEETS)}")
+    is_kit_only = (not spec.overall_bodies) and bool(spec.parts_list)
+    if not is_kit_only and (not math.isfinite(spec.ortho_scale) or spec.ortho_scale <= 0.0):
+        raise ValueError(f"InstallationSpec.ortho_scale must be finite and > 0, got {spec.ortho_scale!r}")
     spec.scale_text = resolve_installation_scale_text(spec)
     for dv in spec.detail_views:
         dv.scale_text = resolve_detail_scale_text(dv)
-    W, H = ISO_SHEETS.get(spec.sheet_size, ISO_SHEETS["A2"])
+    W, H = ISO_SHEETS[spec.sheet_size]
     owner_name = spec.owner or (shop.title_block.owner if shop and shop.title_block else "")
     min_fs = max(2.50, spec.min_font_mm)
     mass_tb_eff = spec.mass_tb
     if spec.mass_is_estimate and mass_tb_eff and "EST" not in mass_tb_eff.upper():
         mass_tb_eff = f"{mass_tb_eff} EST"
 
-    # Pre-plan Parts List pagination so we know exact total sheet count N before stamping "1 OF N"
-    probe_frame = (14.0, 14.0, W - 14.0, H - 14.0)
+    # Pre-plan Parts List pagination using the real zoned border & continuation TB geometry
+    probe_sh = Sheet(width=W, height=H, size_name=spec.sheet_size)
+    probe_frame = tb.zoned_frame_rect(probe_sh)
+    probe_rev = (
+        tb.draw_revision_block(probe_sh, spec.revisions, frame=probe_frame, min_font_mm=min_fs)
+        if spec.revisions
+        else (probe_frame[2], probe_frame[3], probe_frame[2], probe_frame[3])
+    )
+    probe_tb_cont = tb.draw_continuation_title_block(
+        probe_sh, frame=probe_frame, part_number=spec.part_number, revision=spec.revision,
+        description=f"{spec.description} — PARTS LIST (CONT.)",
+        owner=owner_name, project=spec.project, scale=spec.scale_text or "N/A",
+        sheet_no="2 OF 2", date=spec.date, size=spec.sheet_size, min_font_mm=min_fs,
+    )
     pl_w = (probe_frame[2] - probe_frame[0]) - 8.0
     pl_cols = _parts_list_columns(pl_w, mass_header=spec.parts_list_mass_header)
     measured_rows = [(r, *_measure_pl_row(r, pl_cols, min_fs)) for r in spec.parts_list]
 
-    # Notes height on the last Parts List sheet (left of 196 mm continuation TB, width = pl_w - 204 mm)
-    notes_w = (probe_frame[2] - 196.0 - 8.0) - (probe_frame[0] + 4.0)
+    # Notes height on the last Parts List sheet (left of real continuation TB)
+    notes_w = (probe_tb_cont[0] - 8.0) - (probe_frame[0] + 4.0)
     notes_lines_est = 1
     for n in spec.notes:
         notes_lines_est += len(wrap_text(n, min_fs, notes_w - 8.0))
     notes_h_est = notes_lines_est * (min_fs + 1.2) + 4.0
     bottom_reserve_last = max(48.0, notes_h_est + 10.0)
-    rev_reserve = 42.0 if spec.revisions else 6.0
+    rev_top_y = probe_rev[1] - 5.0 if spec.revisions else (probe_frame[3] - 6.0)
     sum_h_est = (len(spec.parts_list_summary) * (min_fs + 1.0) + 6.0) if spec.parts_list_summary else 0.0
     pl_hdr_h = 15.0
 
     # Paginate parts list cleanly across 1 or more sheets
-    is_kit_only = (not spec.overall_bodies) and bool(spec.parts_list)
     pl_pages: list[list[tuple[PartsListRow, list[list[str]], float]]] = []
     cur_page: list[tuple[PartsListRow, list[list[str]], float]] = []
     cur_h = pl_hdr_h
     kit_tb_reserve = 86.0
-    max_h_mid = (probe_frame[3] - rev_reserve) - (probe_frame[1] + 48.0) - 6.0
-    max_h_last = (probe_frame[3] - rev_reserve) - (probe_frame[1] + max(bottom_reserve_last, kit_tb_reserve if is_kit_only else 48.0)) - 6.0
+    max_h_mid = rev_top_y - (probe_frame[1] + 48.0) - 6.0
+    max_h_last = rev_top_y - (probe_frame[1] + max(bottom_reserve_last, kit_tb_reserve if is_kit_only else 48.0)) - 6.0
     for item in measured_rows:
         rh = item[2]
-        page_limit = ((probe_frame[3] - rev_reserve) - (probe_frame[1] + kit_tb_reserve) - 6.0) if (is_kit_only and not pl_pages) else max_h_mid
+        page_limit = (rev_top_y - (probe_frame[1] + kit_tb_reserve) - 6.0) if (is_kit_only and not pl_pages) else max_h_mid
         if cur_page and cur_h + rh > page_limit:
             pl_pages.append(cur_page)
             cur_page = [item]
@@ -2173,7 +2260,7 @@ def render_installation_sheets(spec: InstallationSpec, shop: ShopConfig | None =
             cur_h += rh
     if cur_page:
         # Check whether the last page also fits the summary + notes; if not, spill tail rows
-        last_lim = max_h_last if (not is_kit_only or len(pl_pages) == 0) else ((probe_frame[3] - rev_reserve) - (probe_frame[1] + bottom_reserve_last) - 6.0)
+        last_lim = max_h_last if (not is_kit_only or len(pl_pages) == 0) else (rev_top_y - (probe_frame[1] + bottom_reserve_last) - 6.0)
         if cur_h + sum_h_est > last_lim and len(cur_page) > 1:
             spill: list[tuple[PartsListRow, list[list[str]], float]] = []
             while len(cur_page) > 1 and cur_h + sum_h_est > last_lim:
@@ -2352,13 +2439,31 @@ def render_installation_sheets(spec: InstallationSpec, shop: ShopConfig | None =
     sh_s = (bb_s[3] - bb_s[1]) * sc
     sh_t = (bb_t[3] - bb_t[1]) * sc
     sw_f = (bb_f[2] - bb_f[0]) * sc
-    largest_share = max(sw_s, sw_f) / W
 
     # Precompute downward dimension clearances so End/Side view titles NEVER collide with dims or TB
     front_dn = max((abs(d.offset_mm) for d in spec.front_dims if d.kind == "h" and d.offset_mm < 0 and not d.relative_to_feature), default=0.0)
     side_dn = max((abs(d.offset_mm) for d in spec.side_dims if d.kind == "h" and d.offset_mm < 0 and not d.relative_to_feature), default=0.0)
     end_title_off = max(14.0, front_dn + 6.5) if front_dn > 8.5 else 14.0
     side_title_off = max(18.0, side_dn + 6.5) if side_dn > 13.5 else 18.0
+
+    # Clamp ortho views inside Sheet 1 frame bounds if oversized
+    avail_h_ortho = max(20.0, (fy1 - 8.0) - (tb1[3] + 18.0) - 11.0)
+    avail_w_ortho = max(40.0, (fx1 - fx0) - 48.0 - 20.0)
+    fit_ratio = 1.0
+    if sh_s + sh_t > avail_h_ortho and (sh_s + sh_t) > 0:
+        fit_ratio = min(fit_ratio, avail_h_ortho / (sh_s + sh_t))
+    if sw_s + sw_f > avail_w_ortho and (sw_s + sw_f) > 0:
+        fit_ratio = min(fit_ratio, avail_w_ortho / (sw_s + sw_f))
+    if fit_ratio < 1.0:
+        sc = sc * fit_ratio
+        _LOG.warning("Rescaled Sheet 1 ortho views by %.3f to fit inside frame", fit_ratio)
+        sw_s = (bb_s[2] - bb_s[0]) * sc
+        sh_s = (bb_s[3] - bb_s[1]) * sc
+        sh_t = (bb_t[3] - bb_t[1]) * sc
+        sw_f = (bb_f[2] - bb_f[0]) * sc
+
+    largest_share = max(sw_s, sw_f) / W
+    largest_h_share = max(sh_s, sh_t) / H
 
     # Third-angle aligned origins: Side & Top share X; Side & End share Z!
     side_x0 = fx0 + 26.0
@@ -2373,8 +2478,14 @@ def render_installation_sheets(spec: InstallationSpec, shop: ShopConfig | None =
         rem_gap = (fy1 - 5.0) - (side_y0 + sh_s + sh_t)
         gap_v = min(max(11.0, rem_gap), max(14.0, gap_v - 2.0))
         top_y0 = side_y0 + sh_s + gap_v
+    # Final clamp ensuring Side+Top stay within frame
+    if top_y0 + sh_t > fy1 - 2.0:
+        excess = (top_y0 + sh_t) - (fy1 - 2.0)
+        side_y0 = max(fy0 + 2.0, side_y0 - excess)
+        top_y0 = min(fy1 - 2.0 - sh_t, top_y0 - excess)
 
     front_x0 = min(fx1 - sw_f - 22.0, max(side_x0 + sw_s + 54.0, tb1[0] - 10.0))
+    front_x0 = max(fx0 + 2.0, min(front_x0, fx1 - sw_f - 2.0))
 
     ox_s = side_x0 - bb_s[0] * sc
     oy_s = side_y0 - bb_s[1] * sc
@@ -2440,7 +2551,7 @@ def render_installation_sheets(spec: InstallationSpec, shop: ShopConfig | None =
 
     # View titles mathematically coupled to projection frame (ASME Y14.3 third-angle compliance)
     vtitle_fs = max(2.8, min_fs)
-    ortho_sc_lbl = f"1:{round(1.0 / sc):d}" if sc < 1.0 else f"{sc:g}:1"
+    ortho_sc_lbl = ratio_to_text(sc)
     default_end_base = "REAR VIEW (LOOKING FORWARD)" if end_frame == "right" else "FRONT VIEW (LOOKING AFT)"
     side_lbl = spec.side_view_title or f"SIDE ELEVATION — SCALE {ortho_sc_lbl}"
     top_lbl = spec.top_view_title or f"TOP PLAN VIEW — SCALE {ortho_sc_lbl}"
@@ -2485,24 +2596,29 @@ def render_installation_sheets(spec: InstallationSpec, shop: ShopConfig | None =
         iso_title = "ISOMETRIC VIEW — INSTALLED DOWN (NTS)"
     else:
         iso_title = "ISOMETRIC VIEW (NTS)"
-    iso_audit, iso_xf = _render_shaded_view_with_balloons(
-        sh1, spec.overall_bodies, iso_box,
-        view_name="overall_iso",
-        title=iso_title,
-        balloon_finds=iso_finds,
-        camera=spec.overall_iso_camera,
-        bal_r=spec.overall_iso_bal_r,
-        max_faces_per_body=spec.overall_iso_max_faces_per_body,
-        callouts=spec.overall_iso_callouts,
-        frame=f1,
-        placed=placed1,
-        min_font_mm=min_fs,
-        preferred_quadrants=spec.overall_iso_preferred_quadrants,
-        balloon_subtitles=spec.overall_iso_balloon_subtitles,
-        preferred_anchor_pts=spec.overall_iso_preferred_anchor_pts,
-    )
-    audits.append(iso_audit)
-    finds_ballooned.update(iso_audit.finds_placed)
+    iso_xf = None
+    if iso_box[2] > iso_box[0] + 10.0 and iso_box[3] > iso_box[1] + 10.0:
+        iso_audit, iso_xf = _render_shaded_view_with_balloons(
+            sh1, spec.overall_bodies, iso_box,
+            view_name="overall_iso",
+            title=iso_title,
+            balloon_finds=iso_finds,
+            camera=spec.overall_iso_camera,
+            bal_r=spec.overall_iso_bal_r,
+            max_faces_per_body=spec.overall_iso_max_faces_per_body,
+            callouts=spec.overall_iso_callouts,
+            frame=f1,
+            placed=placed1,
+            min_font_mm=min_fs,
+            preferred_quadrants=spec.overall_iso_preferred_quadrants,
+            balloon_subtitles=spec.overall_iso_balloon_subtitles,
+            preferred_anchor_pts=spec.overall_iso_preferred_anchor_pts,
+        )
+        audits.append(iso_audit)
+        finds_ballooned.update(iso_audit.finds_placed)
+    else:
+        _LOG.warning("Skipping overall_iso view: degenerate box %s", iso_box)
+        audits.append(BalloonAudit("overall_iso", 0, 0, 0, 0, 0, 0, []))
 
     # Draw ASME Y14.3 Detail Callout Circles on their declared parent views (ZERO ORPHAN DETAILS!)
     parent_ortho_map = {
@@ -2516,11 +2632,14 @@ def render_installation_sheets(spec: InstallationSpec, shop: ShopConfig | None =
             u, v = pr.project_pt(dv.parent_center_mm)
             cx_d, cy_d = ox_p + u * sc, oy_p + v * sc
             r_d = dv.parent_radius_mm * sc
-        else:
+        elif iso_xf is not None and iso_xf[3] is not None:
             s_i, dx_i, dy_i, cam_i = iso_xf
             p2 = R.project_pts(np.asarray([dv.parent_center_mm], dtype=float), cam_i)[0]
             cx_d, cy_d = float(p2[0]) * s_i + dx_i, float(p2[1]) * s_i + dy_i
             r_d = dv.parent_radius_mm * s_i
+        else:
+            _LOG.warning("Cannot project detail %s onto unavailable %s view", dv.letter, dv.parent_view)
+            continue
         draw_detail_callout(
             sh1, cx_d, cy_d, r_d, dv.letter,
             angle_deg=dv.callout_angle_deg,
@@ -2609,6 +2728,9 @@ def render_installation_sheets(spec: InstallationSpec, shop: ShopConfig | None =
                 cur_x = bx1 + col_gap
                 by0 = (tb2[3] + 6.0) if bx1 > tb2[0] - 2.0 else (d_fy0 + 4.0)
                 by1 = (rev2[1] - 5.0) if bx1 > rev2[0] - 2.0 else (d_fy1 - 4.0)
+                if bx1 <= bx0 + 10.0 or by1 <= by0 + 10.0:
+                    _LOG.warning("Skipping detail_%s: degenerate box (%s, %s, %s, %s)", dv.letter, bx0, by0, bx1, by1)
+                    continue
                 dfinds = set(dv.balloon_finds) if dv.balloon_finds is not None else None
                 d_audit, _ = _render_shaded_view_with_balloons(
                     sh2, dv.bodies, (bx0, by0, bx1, by1),
@@ -2638,18 +2760,23 @@ def render_installation_sheets(spec: InstallationSpec, shop: ShopConfig | None =
             n_ins = len(spec.inset_views)
             ins_gap = 6.0
             ins_h = ((ins_y1 - ins_y0) - ins_gap * max(n_ins - 1, 0)) / max(n_ins, 1)
-            for ii, ins in enumerate(spec.inset_views):
-                iy1 = ins_y1 - ii * (ins_h + ins_gap)
-                iy0 = iy1 - ins_h
-                ins_audit = _draw_framed_inset_view(
-                    sh2, ins, (ins_x0, iy0, ins_x1, iy1),
-                    view_name=f"inset_{ii + 1}",
-                    bal_r=ins.bal_r,
-                    placed=placed2,
-                    min_font_mm=min_fs,
-                )
-                audits.append(ins_audit)
-                finds_ballooned.update(ins_audit.finds_placed)
+            if ins_x1 <= ins_x0 + 10.0 or ins_h <= 10.0:
+                _LOG.warning("Skipping inset column: degenerate dimensions ins_x0=%s ins_x1=%s ins_h=%s", ins_x0, ins_x1, ins_h)
+            else:
+                for ii, ins in enumerate(spec.inset_views):
+                    iy1 = ins_y1 - ii * (ins_h + ins_gap)
+                    iy0 = iy1 - ins_h
+                    if iy1 <= iy0 + 10.0:
+                        continue
+                    ins_audit = _draw_framed_inset_view(
+                        sh2, ins, (ins_x0, iy0, ins_x1, iy1),
+                        view_name=f"inset_{ii + 1}",
+                        bal_r=ins.bal_r,
+                        placed=placed2,
+                        min_font_mm=min_fs,
+                    )
+                    audits.append(ins_audit)
+                    finds_ballooned.update(ins_audit.finds_placed)
 
         sheets.append(sh2)
         sheet_titles.append(f"{spec.part_number} — Detail Views (Sheet {detail_sheet_no} of {total_sheets})")
@@ -2766,6 +2893,7 @@ def render_installation_sheets(spec: InstallationSpec, shop: ShopConfig | None =
         ortho_face_retention_ratio=round(ortho_ret, 4),
         alt_face_retention_ratio=round(alt_ret, 4),
         view_labels=view_labels,
+        largest_view_height_share=round(largest_h_share, 4),
     )
 
 
@@ -2777,9 +2905,10 @@ def write_installation_drawings(
     shop: ShopConfig | None = None,
     metadata: dict[str, str] | None = None,
     watermark: str | None = None,
+    write_svg_files: bool = True,
     write_dxf_files: bool = False,
 ) -> tuple[InstallationResult, dict[str, list[Path]]]:
-    """Render and export multi-sheet PDF + per-sheet SVGs (and optional DXFs)."""
+    """Render and export multi-sheet PDF + optional per-sheet SVGs and DXFs atomically."""
     from .drawing import _contained_path, _safe
 
     out = Path(out_dir)
@@ -2796,31 +2925,70 @@ def write_installation_drawings(
     meta = dict(metadata or {})
     if shop and shop.title_block:
         t = shop.title_block
-        meta.setdefault("creator", t.pdf_creator)
-        meta.setdefault("producer", t.pdf_producer)
-        meta.setdefault("author", t.pdf_author)
-    meta.setdefault("creator", spec.owner)
-    meta.setdefault("producer", spec.owner)
-    meta.setdefault("author", spec.owner)
+        if t.pdf_creator:
+            meta.setdefault("creator", t.pdf_creator)
+        if t.pdf_producer:
+            meta.setdefault("producer", t.pdf_producer)
+        if t.pdf_author:
+            meta.setdefault("author", t.pdf_author)
+    if spec.owner:
+        meta.setdefault("creator", spec.owner)
+        meta.setdefault("producer", spec.owner)
+        meta.setdefault("author", spec.owner)
     meta.setdefault("subject", f"{spec.part_number} rev {spec.revision} — {spec.description}")
 
+    staging = Path(tempfile.mkdtemp(prefix=f".{base}_", dir=str(out)))
+    staged_pairs: list[tuple[Path, Path, str]] = []
+    moved_dsts: list[Path] = []
     svgs: list[Path] = []
     dxfs: list[Path] = []
-    for i, sh in enumerate(res.sheets, start=1):
-        p_svg = _contained_path(out, f"{base}_S{i}.svg")
-        write_svg(sh, str(p_svg), watermark=watermark)
-        svgs.append(p_svg)
-        if write_dxf_files:
-            p_dxf = _contained_path(out, f"{base}_S{i}.dxf")
-            write_dxf(sh, str(p_dxf))
-            dxfs.append(p_dxf)
-
     p_pdf = _contained_path(out, f"{base}.pdf")
-    write_pdf_pages(
-        res.sheets,
-        str(p_pdf),
-        title=f"{spec.part_number} rev {spec.revision} — {spec.description}",
-        metadata=meta,
-        watermark=watermark,
-    )
-    return res, {"pdf": [p_pdf], "svg": svgs, "dxf": dxfs}
+    try:
+        if write_svg_files:
+            for i, sh in enumerate(res.sheets, start=1):
+                dst_svg = _contained_path(out, f"{base}_S{i}.svg")
+                tmp_svg = staging / dst_svg.name
+                write_svg(sh, str(tmp_svg), watermark=watermark)
+                staged_pairs.append((tmp_svg, dst_svg, "svg"))
+                svgs.append(dst_svg)
+        if write_dxf_files:
+            for i, sh in enumerate(res.sheets, start=1):
+                dst_dxf = _contained_path(out, f"{base}_S{i}.dxf")
+                tmp_dxf = staging / dst_dxf.name
+                write_dxf(sh, str(tmp_dxf))
+                staged_pairs.append((tmp_dxf, dst_dxf, "dxf"))
+                dxfs.append(dst_dxf)
+
+        tmp_pdf = staging / p_pdf.name
+        write_pdf_pages(
+            res.sheets,
+            str(tmp_pdf),
+            title=f"{spec.part_number} rev {spec.revision} — {spec.description}",
+            metadata=meta,
+            watermark=watermark,
+        )
+        pdf_bytes = tmp_pdf.read_bytes()
+        if not pdf_bytes.startswith(b"%PDF"):
+            raise OSError(f"Generated PDF {p_pdf.name} is invalid")
+        staged_pairs.append((tmp_pdf, p_pdf, "pdf"))
+
+        sha_map: dict[str, str] = {}
+        for tmp_p, dst_p, _kind in staged_pairs:
+            digest = hashlib.sha256(tmp_p.read_bytes()).hexdigest()
+            os.replace(tmp_p, dst_p)
+            moved_dsts.append(dst_p)
+            sha_map[str(dst_p)] = digest
+        res.artifact_sha256 = sha_map
+    except Exception:
+        for dst_p in moved_dsts:
+            dst_p.unlink(missing_ok=True)
+        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+    manifest: dict[str, list[Path]] = {"pdf": [p_pdf]}
+    if write_svg_files:
+        manifest["svg"] = svgs
+    if write_dxf_files:
+        manifest["dxf"] = dxfs
+    return res, manifest

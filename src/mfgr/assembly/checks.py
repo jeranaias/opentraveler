@@ -28,6 +28,8 @@ built-in proposer or by an AI agent.
 
 from __future__ import annotations
 
+import math
+import re
 from typing import Literal
 
 from mfgr.model import ASSEMBLY_GATES, AssemblyGatePolicy, ShopConfig
@@ -163,6 +165,9 @@ def check_mass_cg(d: AssemblyDraft) -> CheckResult:
     if d.declared_mass_kg is None:
         sev = "info"
         f.append(f"no declared mass: roll-up {kg:.3f} kg" if kg else "no declared mass and no part masses")
+    elif not math.isfinite(d.declared_mass_kg) or d.declared_mass_kg <= 0.0:
+        ok = False
+        f.append(f"declared mass {d.declared_mass_kg!r} kg must be > 0")
     elif not kg:
         ok = False
         f.append("no part masses to roll up")
@@ -174,14 +179,24 @@ def check_mass_cg(d: AssemblyDraft) -> CheckResult:
                      f"±{d.mass_tol_pct:g} %)")
         else:
             f.append(f"roll-up {kg:.3f} kg vs declared {d.declared_mass_kg:.3f} kg ({dev:+.1f} %)")
-    if d.declared_cg_mm is not None and cg:
-        off = [cg[i] - d.declared_cg_mm[i] for i in range(3)]
-        dist = sum(x * x for x in off) ** 0.5
-        if dist > d.cg_tol_mm:
+    if d.declared_cg_mm is not None and cg is not None:
+        if (
+            not isinstance(cg, (list, tuple))
+            or len(cg) != 3
+            or not isinstance(d.declared_cg_mm, (list, tuple))
+            or len(d.declared_cg_mm) != 3
+            or not all(math.isfinite(float(x)) for x in (*cg, *d.declared_cg_mm))
+        ):
             ok = False
-            f.append(f"CG off the declared point by {dist:.1f} mm (limit {d.cg_tol_mm:g} mm)")
+            f.append("CG vector malformed (must have 3 finite coordinates in mm)")
         else:
-            f.append(f"CG within {dist:.1f} mm of the declared point")
+            off = [float(cg[i]) - float(d.declared_cg_mm[i]) for i in range(3)]
+            dist = sum(x * x for x in off) ** 0.5
+            if dist > d.cg_tol_mm:
+                ok = False
+                f.append(f"CG off the declared point by {dist:.1f} mm (limit {d.cg_tol_mm:g} mm)")
+            else:
+                f.append(f"CG within {dist:.1f} mm of the declared point")
     missing = m.get("missing") or []
     if missing:
         f.append(f"{len(missing)} item(s) carry no mass: {', '.join(missing[:6])}" + (" ..." if len(missing) > 6 else ""))
@@ -248,7 +263,10 @@ def _what(d: AssemblyDraft, lid: str) -> str:
     return (it.description or it.part_number) if it else lid
 
 
-_TRIVIAL_FASTENER_WORDS = ("screw", "bolt", "nut", "washer", "rivet", "pin", "clip", "tie", "insert")
+_TRIVIAL_FASTENER_WORDS = frozenset({
+    "screw", "screws", "bolt", "bolts", "nut", "nuts", "washer", "washers",
+    "rivet", "rivets", "pin", "pins", "clip", "clips", "tie", "ties", "insert", "inserts",
+})
 
 
 def _is_trivial_fastener(it) -> bool:
@@ -257,8 +275,8 @@ def _is_trivial_fastener(it) -> bool:
     tags = {t.lower() for t in it.tags}
     if tags & {"fastener", "hardware"} or it.torque_nm is not None:
         return True
-    txt = f"{it.description} {it.part_number}".lower()
-    return any(w in txt for w in _TRIVIAL_FASTENER_WORDS)
+    tokens = set(re.split(r"[^a-z0-9]+", f"{it.description} {it.part_number}".lower()))
+    return bool(tokens & _TRIVIAL_FASTENER_WORDS)
 
 
 def check_interference(d: AssemblyDraft) -> CheckResult:
@@ -287,10 +305,12 @@ def check_paths(d: AssemblyDraft) -> CheckResult:
     if c is None:
         return CheckResult(id="ASM-10", name=name, ok=False, severity="major",
                            findings=["no meshes or collision run: insertion paths not checked"])
-    hits = [x for x in c.clashes if x.kind == "path"]
+    hits = [x for x in c.clashes if x.kind == "path" and not x.allowed]
+    ok_ = [x for x in c.clashes if x.kind == "path" and x.allowed]
     f = [path_question(d, x) for x in hits]
+    allowed_info = [path_question(d, x) for x in ok_]
     refs = [f"op:{x.op}:{x.a}" for x in hits]
-    hit_keys = {(x.op, x.a) for x in hits}
+    hit_keys = {(x.op, x.a) for x in hits} | {(x.op, x.a) for x in ok_}
     v3 = is_v3(d)
     no_path: list[str] = []
     no_path_refs: list[str] = []
@@ -310,7 +330,7 @@ def check_paths(d: AssemblyDraft) -> CheckResult:
     all_refs = refs + no_path_refs
     failing = bool(hits or no_path)
     return CheckResult(id="ASM-10", name=name, ok=not failing, severity="major" if failing else "info",
-                       findings=all_f, refs=all_refs)
+                       findings=all_f, refs=all_refs, allowed=allowed_info)
 
 
 def check_feasibility(d: AssemblyDraft) -> CheckResult:
@@ -351,6 +371,27 @@ def check_locating(d: AssemblyDraft) -> CheckResult:
     return CheckResult(id="ASM-11", name=name, ok=not f, severity="major", findings=f, refs=refs)
 
 
+SELF_HOLD_LOCATE_METHODS = frozenset({"pin", "hole", "slot", "notch"})
+
+
+def is_positive_hold_locate(loc) -> bool:
+    """True when a Locate feature physically captures/holds a part without external clamping."""
+    return loc is not None and getattr(loc, "method", None) in SELF_HOLD_LOCATE_METHODS
+
+
+def is_op_self_held(op, added: list[str] | set[str], cure_min: float) -> bool:
+    """Shared self-held predicate across ASM-12 (checks.py) and DFA hold checks (dfa.py)."""
+    held_allowed = cure_min < 15.0
+    held_set = set(op.held)
+    mounts_set = set(op.mounts)
+    return all(
+        is_positive_hold_locate(op.locate.get(x))
+        or (held_allowed and x in held_set)
+        or x in mounts_set
+        for x in added
+    )
+
+
 def check_method(d: AssemblyDraft) -> CheckResult:
     from .support import op_cure_min
 
@@ -361,14 +402,12 @@ def check_method(d: AssemblyDraft) -> CheckResult:
         m = o.method
         added = _added(d, o)
         cm = op_cure_min(o)
-        held_allowed = cm < 15.0
         if cm >= 15.0 and o.held:
             f.append(f"Op {o.seq} ({o.title}): op.held is forbidden on a {cm:g} min cure op (>= 15 min); "
                      "hold parts with a fixture or clamp instead of hand-holding")
             refs.append(f"op:{o.seq}")
         if added:
-            self_held = all((o.locate.get(x) and o.locate[x].method in ("pin", "hole"))
-                            or (held_allowed and x in o.held) or x in o.mounts for x in added)
+            self_held = is_op_self_held(o, added, cm)
             if not (m and m.hold) and not self_held:
                 f.append(f"Op {o.seq} ({o.title}): say how the parts are held until fixed (clamps, pins, tape, a "
                          "person holds them)")
@@ -542,9 +581,12 @@ def blocking(d: AssemblyDraft) -> list[CheckResult]:
             and c.severity in ("critical", "major")]
 
 
-def release_summary(d: AssemblyDraft, shop: ShopConfig | None = None) -> dict:
+def release_summary(d: AssemblyDraft, shop: ShopConfig | None = None, *, recompute: bool = False) -> dict:
     """Release gate summary: gates passed, gates warned, active waivers and who waived them."""
-    checks = d.checks or run_checks(d, shop)
+    if recompute or not d.checks:
+        checks = run_checks(d, shop)
+    else:
+        checks = _apply_policy_and_waivers([c.model_copy(deep=True) for c in d.checks], d, shop)
     waiver_by_id = {w.id: w for w in d.waivers}
     gates = []
     for c in checks:

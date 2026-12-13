@@ -7,9 +7,74 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+
+def _validate_mat4(v: list[float] | None, label: str = "placement") -> list[float] | None:
+    if v is None:
+        return None
+    if len(v) != 16:
+        raise ValueError(f"{label} must have 16 floats (4x4 row-major), got {len(v)}")
+    out: list[float] = []
+    for x in v:
+        fx = float(x)
+        if not math.isfinite(fx):
+            raise ValueError(f"{label} contains non-finite value: {x!r}")
+        out.append(fx)
+    return out
+
+
+def _validate_vec3(v: tuple[float, float, float] | None, label: str, *, positive: bool = False) -> tuple[float, float, float] | None:
+    if v is None:
+        return None
+    if len(v) != 3:
+        raise ValueError(f"{label} must have 3 floats, got {len(v)}")
+    out: list[float] = []
+    for x in v:
+        fx = float(x)
+        if not math.isfinite(fx):
+            raise ValueError(f"{label} contains non-finite value: {x!r}")
+        if positive and fx <= 0.0:
+            raise ValueError(f"{label} entries must be > 0, got {fx}")
+        out.append(fx)
+    return (out[0], out[1], out[2])
+
+
+_COUNT_UNIT_FACTORS: dict[str, float] = {
+    "ea": 1.0,
+    "each": 1.0,
+    "pc": 1.0,
+    "pcs": 1.0,
+    "piece": 1.0,
+    "pieces": 1.0,
+    "unit": 1.0,
+    "units": 1.0,
+    "kit": 1.0,
+    "set": 1.0,
+    "pair": 2.0,
+    "pairs": 2.0,
+    "pr": 2.0,
+    "dozen": 12.0,
+    "doz": 12.0,
+}
+
+_TOLERANCE_KEYS_POSITIVE = frozenset({
+    "path_step_mm",
+    "min_path_mm",
+    "collide_workers",
+    "max_workers",
+    "tool_diameter_mm",
+    "tool_reach_mm",
+    "hand_clearance_mm",
+})
+_TOLERANCE_KEYS_NONNEG = frozenset({
+    "interference_mm",
+    "path_clearance_mm",
+    "decimate_error_mm",
+})
 
 #: what an item is in an assembly
 ItemKind = Literal["assembly", "part", "buy", "consumable", "fixture"]
@@ -62,6 +127,21 @@ class AsmItem(BaseModel):
     notes: str | None = None
     origin: Literal["ebom", "mbom"] = "ebom"  # mbom: added for the build (a build sub-assembly, a fixture)
 
+    @field_validator("placement")
+    @classmethod
+    def _validate_item_placement(cls, v: list[float] | None) -> list[float] | None:
+        return _validate_mat4(v, "item placement")
+
+    @field_validator("box_mm")
+    @classmethod
+    def _validate_box_mm(cls, v: tuple[float, float, float] | None) -> tuple[float, float, float] | None:
+        return _validate_vec3(v, "box_mm", positive=True)
+
+    @field_validator("cg_mm")
+    @classmethod
+    def _validate_cg_mm(cls, v: tuple[float, float, float] | None) -> tuple[float, float, float] | None:
+        return _validate_vec3(v, "cg_mm", positive=False)
+
 
 class BomLine(BaseModel):
     """One parent -> child line of the indented BOM."""
@@ -78,11 +158,22 @@ class BomLine(BaseModel):
     phantom: bool = False  # MBOM: the child is not built on its own; its children go into the parent
     origin: Literal["ebom", "mbom"] = "ebom"
 
+    @field_validator("placement")
+    @classmethod
+    def _validate_line_placement(cls, v: list[float] | None) -> list[float] | None:
+        return _validate_mat4(v, "line placement")
+
 
 class Bom(BaseModel):
     root: str
     items: dict[str, AsmItem]
     lines: list[BomLine] = Field(default_factory=list)
+    next_line_seq: int = 0
+
+    def model_post_init(self, __context: object) -> None:
+        live_max = max((int(ln.id[1:]) for ln in self.lines if ln.id[1:].isdigit()), default=0)
+        if self.next_line_seq < live_max:
+            self.next_line_seq = live_max
 
     # ---- navigation ----
     def children(self, parent: str) -> list[BomLine]:
@@ -143,29 +234,57 @@ class Bom(BaseModel):
     def owner(self, line: BomLine) -> str:
         """The built assembly a line is consumed into (its parent, or the nearest non-phantom
         ancestor when the parent is phantom)."""
+        from .bom_io import BomError
+
         pn = line.parent
-        seen = set()
-        while pn != self.root and pn not in seen:
+        seen: set[str] = set()
+        while pn != self.root:
+            if pn in seen:
+                raise BomError(f"BOM ownership cycle detected at {pn!r}")
             seen.add(pn)
             up = self.parents_of(pn)
-            if not up or not any(u.phantom for u in up):
+            if not up:
                 return pn
-            pn = up[0].parent
+            ph = [u for u in up if u.phantom]
+            if not ph:
+                if len(up) > 1:
+                    parents = sorted({u.parent for u in up})
+                    if len(parents) > 1:
+                        return pn
+                return pn
+            parents = sorted({u.parent for u in ph})
+            if len(parents) > 1:
+                raise BomError(f"phantom sub-assembly {pn!r} has multiple phantom parents: {parents}")
+            pn = ph[0].parent
         return pn
 
     def units(self, pn: str, _seen: tuple[str, ...] = ()) -> float:
         """How many of ``pn`` one product holds (line quantities multiplied down the tree)."""
-        if pn == self.root:
-            return 1.0
+        from .bom_io import BomError
+
+        memo: dict[str, float] = {self.root: 1.0}
+
+        def _calc(node: str, path: tuple[str, ...]) -> float:
+            if node in path:
+                raise BomError(f"BOM cycle detected while expanding units at {node!r}")
+            if node in memo:
+                return memo[node]
+            next_path = path + (node,)
+            total = sum(ln.qty * _calc(ln.parent, next_path) for ln in self.parents_of(node))
+            memo[node] = total
+            return total
+
         if pn in _seen:
-            return 0.0
-        return sum(ln.qty * self.units(ln.parent, _seen + (pn,)) for ln in self.parents_of(pn))
+            raise BomError(f"BOM cycle detected while expanding units at {pn!r}")
+        return _calc(pn, _seen)
 
     def next_find(self, parent: str) -> int:
         return max((ln.find for ln in self.children(parent)), default=0) + 1
 
     def next_line_id(self) -> str:
-        n = max((int(ln.id[1:]) for ln in self.lines if ln.id[1:].isdigit()), default=0) + 1
+        live_max = max((int(ln.id[1:]) for ln in self.lines if ln.id[1:].isdigit()), default=0)
+        n = max(live_max, self.next_line_seq) + 1
+        self.next_line_seq = n
         return f"L{n:03d}"
 
 
@@ -341,14 +460,42 @@ class AsmOp(BaseModel):
     source: Literal["sequence", "proposed", "engineer"] = "proposed"
     reasons: list[str] = Field(default_factory=list)  # why the drafter chose what it did
 
+    @field_validator("paths")
+    @classmethod
+    def _validate_paths(cls, v: dict[str, list[list[float]]]) -> dict[str, list[list[float]]]:
+        for lid, wps in v.items():
+            if not wps:
+                raise ValueError(f"path for {lid!r} must contain at least one waypoint ending at [0, 0, 0]")
+            for idx, wp in enumerate(wps):
+                if len(wp) != 3 or not all(math.isfinite(float(x)) for x in wp):
+                    raise ValueError(f"path {lid!r} waypoint {idx} must be 3 finite floats")
+            if max(abs(float(x)) for x in wps[-1]) > 1e-6:
+                raise ValueError(f"path for {lid!r} must terminate at [0, 0, 0], got {wps[-1]}")
+        return v
+
     def parts_count(self, bom: Bom) -> float:
         """Pieces fitted (consumables do not count toward fit time)."""
+        from .bom_io import BomError
+
         n = 0.0
         for c in self.consumes:
             ln = bom.line(c.line)
             it = bom.items.get(ln.child) if ln else None
-            if it is not None and it.kind != "consumable":
-                n += c.qty if (ln and ln.unit == "ea") else 1
+            if it is None or it.kind == "consumable":
+                continue
+            item_u = (it.unit or "").strip().lower()
+            line_u = (ln.unit or "").strip().lower() if ln else ""
+            if item_u and item_u not in _COUNT_UNIT_FACTORS:
+                raise BomError(f"line {c.line} ({it.part_number}): unsupported piece unit {it.unit!r}")
+            if line_u and line_u not in _COUNT_UNIT_FACTORS:
+                raise BomError(f"line {c.line} ({it.part_number}): unsupported line unit {ln.unit!r}")
+            eff_u = item_u if (item_u and item_u != "ea") else (line_u or item_u or "ea")
+            if item_u and line_u and item_u != "ea" and line_u != "ea":
+                if _COUNT_UNIT_FACTORS[item_u] != _COUNT_UNIT_FACTORS[line_u]:
+                    raise BomError(
+                        f"line {c.line} ({it.part_number}): incompatible item unit {it.unit!r} and line unit {ln.unit!r}"
+                    )
+            n += c.qty * _COUNT_UNIT_FACTORS[eff_u]
         return n
 
     def run_min(self, bom: Bom) -> float:
@@ -642,6 +789,29 @@ class AssemblyDraft(BaseModel):
     #: hand & tool access envelope checks for bond and fastener areas
     access_checks: list[AccessResult] = Field(default_factory=list)
 
+    @field_validator("declared_cg_mm")
+    @classmethod
+    def _validate_declared_cg_mm(cls, v: tuple[float, float, float] | None) -> tuple[float, float, float] | None:
+        return _validate_vec3(v, "declared_cg_mm", positive=False)
+
+    @field_validator("tolerances")
+    @classmethod
+    def _validate_tolerances(cls, v: dict[str, float]) -> dict[str, float]:
+        allowed = _TOLERANCE_KEYS_POSITIVE | _TOLERANCE_KEYS_NONNEG
+        out: dict[str, float] = {}
+        for k, raw in v.items():
+            if k not in allowed:
+                raise ValueError(f"unknown tolerance key {k!r}")
+            val = float(raw)
+            if not math.isfinite(val):
+                raise ValueError(f"tolerance {k!r} must be finite, got {raw!r}")
+            if k in _TOLERANCE_KEYS_POSITIVE and val <= 0.0:
+                raise ValueError(f"tolerance {k!r} must be > 0, got {val}")
+            if k in _TOLERANCE_KEYS_NONNEG and val < 0.0:
+                raise ValueError(f"tolerance {k!r} must be >= 0, got {val}")
+            out[k] = val
+        return out
+
     def op(self, seq: int) -> AsmOp | None:
         return next((o for o in self.operations if o.seq == seq), None)
 
@@ -675,9 +845,16 @@ _LATER_TOP = {"allow_overlap": [], "tolerances": {}, "waivers": [], "process_pac
 
 def approval_hash(d: AssemblyDraft) -> str:
     body = d.model_dump(mode="json", include=set(_SIGNED))
+    if isinstance(body.get("mbom"), dict):
+        body["mbom"].pop("next_line_seq", None)
     for k, v in _LATER_TOP.items():
         if body.get(k) == v:
             body.pop(k, None)
+    for s in body.get("suggestions", []):
+        if isinstance(s, dict):
+            s.pop("status", None)
+            s.pop("confirmed_by", None)
+            s.pop("confirmed_at", None)
     for op in body.get("operations", []):
         for k, v in _LATER_OP.items():
             if op.get(k) == v:
@@ -710,10 +887,16 @@ def mat4_identity() -> list[float]:
 
 
 def mat4_mul(a: list[float], b: list[float]) -> list[float]:
+    if len(a) != 16 or len(b) != 16:
+        raise ValueError(f"mat4_mul expects 16-element 4x4 matrices, got {len(a)} and {len(b)}")
     return [sum(a[r * 4 + k] * b[k * 4 + c] for k in range(4)) for r in range(4) for c in range(4)]
 
 
 def mat4_apply(m: list[float], p: tuple[float, float, float]) -> tuple[float, float, float]:
+    if len(m) != 16:
+        raise ValueError(f"mat4_apply expects a 16-element 4x4 matrix, got {len(m)}")
+    if len(p) != 3:
+        raise ValueError(f"mat4_apply expects a 3-element point, got {len(p)}")
     x, y, z = p
     return (m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7],
             m[8] * x + m[9] * y + m[10] * z + m[11])
