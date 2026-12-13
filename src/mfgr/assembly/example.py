@@ -59,10 +59,10 @@ ROWS: list[tuple[int, str, str, float, str, str, dict]] = [
     (2, "EX-LID-505", "Enclosure lid", 1, "ea", "part", {"mass_kg": 0.2, "unit_cost": 8.0, "lead_days": 6}),
     (2, "EX-TIE-904", "Cable tie", 6, "ea", "consumable", {"consumable_basis": "each", "unit_cost": 0.05}),
     (1, "EX-SCR-902", "Screw M5 x 12", 8, "ea", "buy", {}),
-    (1, "EX-JIG-800", "Chassis bonding jig", 1, "ea", "fixture", {"fixture_for": "EX-CHS-200"}),
-    (1, "EX-FLOOR-830", "Shop floor", 1, "ea", "fixture", {"fixture_for": "EX-AXL-300", "tags": "surface",
+    (1, "EX-JIG-800", "Chassis bonding jig", 1, "ea", "fixture", {"fixture_for": ["EX-CHS-200"]}),
+    (1, "EX-FLOOR-830", "Shop floor", 1, "ea", "fixture", {"fixture_for": ["EX-AXL-300"], "tags": "surface",
                                                           "box_mm": "1600 1000 20"}),
-    (1, "EX-MAT-820", "Kit-out bench mat", 1, "ea", "fixture", {"fixture_for": "EX-CTL-500", "tags": "surface",
+    (1, "EX-MAT-820", "Kit-out bench mat", 1, "ea", "fixture", {"fixture_for": ["EX-CTL-500"], "tags": "surface",
                                                                "box_mm": "400 300 10"}),
 ]
 
@@ -126,6 +126,7 @@ def bom_rows() -> list[dict]:
     out = []
     count: dict[tuple[str, str], int] = {}
     stack: list[tuple[int, str]] = []
+    _meshes = meshes()
     for lvl, pn, desc, qty, unit, kind, extra in ROWS:
         while stack and stack[-1][0] >= lvl:
             stack.pop()
@@ -139,7 +140,7 @@ def bom_rows() -> list[dict]:
             xyz = PLACE.get((parent, pn, occ))
             if xyz:
                 row["x"], row["y"], row["z"] = xyz
-        if kind in ("part", "buy", "fixture") and pn in meshes():
+        if kind in ("part", "buy", "fixture") and pn in _meshes:
             row["mesh"] = f"{pn}.glb"
         out.append(row)
         stack.append((lvl, pn))
@@ -342,11 +343,12 @@ def table_bom_csv() -> str:
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore", lineterminator="\n")
     w.writeheader()
+    _tm = table_meshes()
     for lvl, pn, desc, qty, unit, kind, extra in TABLE_ROWS:
         row = {"level": lvl, "part_number": pn, "description": desc, "qty": qty, "unit": unit, "kind": kind, **extra}
         if lvl:
             row["x"], row["y"], row["z"] = TABLE_PLACE[pn]
-        if pn in table_meshes():
+        if pn in _tm:
             row["mesh"] = f"{pn}.glb"
         w.writerow(row)
     return buf.getvalue()
@@ -392,4 +394,6 @@ def write_table(out: str | Path) -> dict[str, Path]:
     (out / "sequence.json").write_text(json.dumps(table_sequence(), indent=1), encoding="utf-8")
     for pn, m in table_meshes().items():
         M.write_glb(m, out / "meshes" / f"{pn}.glb")
-    return {"bom": out / "bom.csv", "sequence": out / "sequence.json", "meshes": out / "meshes"}
+    (out / "shop.json").write_text(shop().model_dump_json(indent=1), encoding="utf-8")
+    return {"bom": out / "bom.csv", "sequence": out / "sequence.json", "meshes": out / "meshes",
+            "shop": out / "shop.json"}
