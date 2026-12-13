@@ -334,9 +334,22 @@ def _wc_name(shop: ShopConfig | None, wc: str) -> str:
     return f"{wc} {w.name}" if w else (wc or "no work centre")
 
 
+def is_approval_valid(d: AssemblyDraft) -> bool:
+    """True only when status is approved/released AND approval_sha256 matches current draft content."""
+    return bool(
+        d.status in ("approved", "released")
+        and d.approved_by
+        and d.approved_at
+        and d.approval_sha256
+        and d.approval_sha256 == approval_hash(d)
+    )
+
+
 def _status(d: AssemblyDraft) -> str:
     if d.status in ("approved", "released"):
-        return f"Approved by {d.approved_by} at {d.approved_at[:16].replace('T', ' ')} (content {d.approval_sha256[:12]})"
+        if is_approval_valid(d):
+            return f"Approved by {d.approved_by} at {d.approved_at[:16].replace('T', ' ')} (content {d.approval_sha256[:12]})"
+        return "APPROVAL STALE: draft changed after approval — not for the floor"
     return "NOT APPROVED: review copy, not for the floor"
 
 
@@ -394,7 +407,13 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
     ops = [o for o in d.ordered_ops() if assembly is None or owner[o.seq] == assembly]
     kit_by_seq = {k["seq"]: k for k in kits_of(d)}
     root = d.mbom.items[d.root]
-    stamp = "" if d.status in ("approved", "released") else '<div class="stamp">NOT APPROVED</div>'
+    approved = is_approval_valid(d)
+    if approved:
+        stamp = ""
+    elif d.status in ("approved", "released"):
+        stamp = '<div class="stamp">APPROVAL STALE — NOT APPROVED</div>'
+    else:
+        stamp = '<div class="stamp">NOT APPROVED</div>'
     pages = [f'<div class="page"><div class="hdr"><div><h1>Work instructions: {_e(root.description or d.root)}</h1>'
              f'<div class="muted">{_e(d.root)} rev {_e(d.revision)} &middot; {len(ops)} ops &middot; '
              f'{_e(_status(d))}</div></div>{stamp}</div>'
@@ -422,7 +441,7 @@ def booklet_html(d: AssemblyDraft, meshes: dict[str, Mesh], shop: ShopConfig | N
             for f in return_fx
         )
         parts = "".join(
-            f"<tr><td>{r['find']}</td><td>{_e(r['part_number'])}</td><td>{_e(r['description'])}</td>"
+            f"<tr><td>{_e(r['find'])}</td><td>{_e(r['part_number'])}</td><td>{_e(r['description'])}</td>"
             f"<td>{r['qty']:g} {_e(r['unit'])}"
             + (f" <span class='muted'>by {_e(r['basis'])}</span>" if r.get("basis") and r["basis"] != "each" else "")
             + f"</td><td>{_e(r['location'])}</td><td>{_e(r['located'])}</td></tr>"
@@ -645,7 +664,7 @@ def booklet_pdf(d: AssemblyDraft, meshes: dict[str, Mesh], path: str | Path, sho
     lm, rm, tm, bm = 28.0, 28.0, 32.0, 34.0
     usable_w = W - lm - rm
     st = _pdf_styles()
-    approved = d.status in ("approved", "released")
+    approved = is_approval_valid(d)
     root = d.mbom.items[d.root]
     kit_by_seq = {k["seq"]: k for k in kits_of(d)}
     # Pre-decimate meshes once for fast per-op vector thumbnails (avoids 120x redundant decimation)
@@ -875,9 +894,9 @@ def kits_html(d: AssemblyDraft, shop: ShopConfig | None = None, partner: str | N
         body = []
         for k in group:
             rows = "".join(
-                f"<tr><td><span class='box'></span></td><td>{r['find']}</td><td>{_e(r['part_number'])}</td>"
+                f"<tr><td><span class='box'></span></td><td>{_e(r['find'])}</td><td>{_e(r['part_number'])}</td>"
                 f"<td>{_e(r['description'])}</td><td>{r['qty']:g} {_e(r['unit'])}"
-                + (f" <span class='muted'>by {r['basis']}</span>" if r.get('basis') and r['basis'] != 'each' else "")
+                + (f" <span class='muted'>by {_e(r['basis'])}</span>" if r.get('basis') and r['basis'] != 'each' else "")
                 + f"</td><td>{_e(r['location'])}</td></tr>" for r in k["rows"])
             fx_stage = "".join(
                 f"<tr><td><span class='box'></span></td><td>FX+</td><td>{_e(f['part_number'])}</td>"
@@ -896,7 +915,7 @@ def kits_html(d: AssemblyDraft, shop: ShopConfig | None = None, partner: str | N
                 + (f" (+{len(carried) - 12} more)" if len(carried) > 12 else "")
                 + "</div>"
             ) if carried else ""
-            body.append(f"<h3>Op {k['seq']} &middot; {_e(k['title'])} <span class='muted'>"
+            body.append(f"<h3>Op {_e(k['seq'])} &middot; {_e(k['title'])} <span class='muted'>"
                         f"{_e(_wc_name(shop, k['work_center_id']))}</span></h3>{carried_note}"
                         f"<table><tr><th></th><th>Find</th>"
                         f"<th>Part number</th><th>Description</th><th>Qty</th><th>Location</th></tr>"
@@ -922,7 +941,7 @@ def kits_pdf(d: AssemblyDraft, path: str | Path, shop: ShopConfig | None = None,
     lm, rm, tm, bm = 28.0, 28.0, 32.0, 34.0
     usable_w = W - lm - rm
     st = _pdf_styles()
-    approved = d.status in ("approved", "released")
+    approved = is_approval_valid(d)
 
     def _on_page(c, doc):
         _apply_pdf_meta(c, shop)
@@ -1048,7 +1067,7 @@ def traveler_html(
     from .support import op_cure_min
 
     u = unit or _preview_unit(d)
-    is_draft = draft_preview or d.status not in ("approved", "released")
+    is_draft = draft_preview or not is_approval_valid(d)
     root = d.mbom.items[d.root]
     stale = (not draft_preview) and bool(u.mbom_sha256 and d.approval_sha256 and u.mbom_sha256 != d.approval_sha256)
     rows = []
@@ -1140,7 +1159,7 @@ def traveler_pdf(
     from .support import op_cure_min
 
     u = unit or _preview_unit(d)
-    is_draft = draft_preview or d.status not in ("approved", "released")
+    is_draft = draft_preview or not is_approval_valid(d)
     stale = (not draft_preview) and bool(u.mbom_sha256 and d.approval_sha256 and u.mbom_sha256 != d.approval_sha256)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
