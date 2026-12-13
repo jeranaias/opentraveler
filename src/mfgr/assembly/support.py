@@ -86,6 +86,18 @@ def fixture_key(pn: str) -> str:
     return f"fx:{pn}"
 
 
+def _fixture_pn(name: object) -> str:
+    """Bare part number of a fixture reference: ``"fx:JIG"`` and ``"JIG"`` name the same fixture.
+
+    ``op.fixtures`` and ``op.fixtures_after_insert`` may carry either spelling. Normalising once
+    here keeps the before/after set diffing from double-counting a fixture under two string
+    representations, and keeps ``fixture_key()`` from building a doubly-prefixed ``"fx:fx:JIG"``
+    body key that would never match a placed fixture.
+    """
+    s = str(name).strip()
+    return s[3:] if s.startswith("fx:") else s
+
+
 def contacts_key(d: AssemblyDraft) -> str:
     """Changes when a placement, a mesh or a fixture placement changes."""
     bom = d.mbom
@@ -611,10 +623,9 @@ def analyse(d: AssemblyDraft) -> SupportReport:
         orient[ctx] = name
         R = orientation_matrix(name)
         if op.fixtures:
-            active[ctx] = list(op.fixtures)
+            active[ctx] = [_fixture_pn(f) for f in op.fixtures]
         act_before = list(active.get(ctx, []))
-        after_pns = [str(f)[3:] if str(f).startswith("fx:") else str(f)
-                     for f in (getattr(op, "fixtures_after_insert", None) or ())]
+        after_pns = [_fixture_pn(f) for f in (getattr(op, "fixtures_after_insert", None) or ())]
         after_set = set(after_pns)
         act_during = [f for f in act_before if f not in after_set]
         act_after_only = [f for f in dict.fromkeys(after_pns) if f not in act_during]
@@ -700,11 +711,18 @@ def analyse(d: AssemblyDraft) -> SupportReport:
         if not res.resting:
             if ungrounded_from.get(ctx) is None:
                 ungrounded_from[ctx] = op.seq
-                desc = bom.items[ctx].description or ctx
-                msg = (f"After op {op.seq} the {desc} rests on nothing ({ORIENTATION_LABEL.get(name, name).lower()}):"
-                       " name the cradle, board or stand it sits on")
-                findings.append(msg)
-                refs.append(f"op:{op.seq}")
+                ctx_item = bom.items.get(ctx)
+                if ctx_item is None:
+                    msg = (f"Op {op.seq} names unknown assembly {ctx}: it is not in the MBOM, so the "
+                           "resting check cannot name what the work sits on")
+                    findings.append(msg)
+                    refs.append(f"op:{op.seq}")
+                else:
+                    desc = ctx_item.description or ctx
+                    msg = (f"After op {op.seq} the {desc} rests on nothing ({ORIENTATION_LABEL.get(name, name).lower()}):"
+                           " name the cradle, board or stand it sits on")
+                    findings.append(msg)
+                    refs.append(f"op:{op.seq}")
         else:
             ungrounded_from[ctx] = None
     return SupportReport(ops=ops, findings=findings, refs=refs, checked=g is not None)
