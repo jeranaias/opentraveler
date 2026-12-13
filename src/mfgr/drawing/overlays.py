@@ -86,7 +86,7 @@ def draw_ply_schedule_table(
     for idx, (hdr, key, _, min_w) in enumerate(cols_def):
         w = max(min_w, text_width(hdr, fs, True) + 5.0)
         for r in rows:
-            val = str(r.get(key, "") or "")
+            val = str(r.get(key, "") or "-")
             w = max(w, min(max_col_w[idx], text_width(val, fs) + 5.0))
         col_w.append(round(w, 1))
     tot_w = sum(col_w)
@@ -177,7 +177,7 @@ def _parse_world_axis(label: str) -> np.ndarray:
                      ("-Z", (0.0, 0.0, -1.0)), ("+Z", (0.0, 0.0, 1.0))):
         if tok in u:
             return np.array(vec, dtype=float)
-    return np.array([1.0, 0.0, 0.0], dtype=float)
+    return None
 
 
 def draw_warp_arrow(
@@ -195,6 +195,8 @@ def draw_warp_arrow(
         return None
     own = "warp_dir"
     wvec = _parse_world_axis(warp_label)
+    if wvec is None:
+        return None
     # Pick the principal view where wvec lies in-plane (largest projected length)
     best_v = None
     best_proj = (1.0, 0.0)
@@ -335,6 +337,9 @@ def draw_build_orientation_triads(
 
     # 2. Build-plate orientation triad (BED X / BED Y / UP AXIS + caption)
     orient_raw = (getattr(print_spec, "orientation", None) or "+z").strip().upper()
+    _VALID_AXES = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"}
+    if orient_raw not in _VALID_AXES:
+        orient_raw = "+Z"
     orient_note = (getattr(print_spec, "orientation_note", None) or "").strip()
     orient_u = orient_note.upper()
     if "LOWER AIRFOIL" in orient_u or "FLAT ON LOWER" in orient_u:
@@ -357,7 +362,15 @@ def draw_build_orientation_triads(
     cap_h = len(cap_lines) * cap_pitch + 2.0
     tri_h = L + 6.5 + cap_h
 
-    iso_r = views["iso"].sheet_rect() if "iso" in views else (frame[2] - 80.0, frame[3] - 80.0, frame[2] - 10.0, frame[3] - 10.0)
+    if "iso" in views:
+        iso_r = views["iso"].sheet_rect()
+    else:
+        _iw = min(80.0, frame[2] - frame[0] - 12.0)
+        _ih = min(80.0, frame[3] - frame[1] - 12.0)
+        iso_r = (max(frame[0] + 6.0, frame[2] - _iw),
+                 max(frame[1] + 6.0, frame[3] - _ih),
+                 min(frame[2] - 6.0, frame[2] - 6.0),
+                 min(frame[3] - 6.0, frame[3] - 6.0))
     pref_tri = [
         (iso_r[0], iso_r[1] - tri_h - 10.0),
         (tb[0], tb[3] + 4.0),
