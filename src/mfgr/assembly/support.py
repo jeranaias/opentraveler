@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from pathlib import Path
 import re
 from dataclasses import dataclass, field
 
@@ -98,14 +99,54 @@ def _fixture_pn(name: object) -> str:
     return s[3:] if s.startswith("fx:") else s
 
 
-def contacts_key(d: AssemblyDraft) -> str:
-    """Changes when a placement, a mesh or a fixture placement changes."""
+def _mesh_content_digest(
+    d: AssemblyDraft,
+    meshes: dict | None = None,
+    meshes_dir: Path | str | None = None,
+) -> dict[str, str]:
+    digests: dict[str, str] = {}
     bom = d.mbom
-    body = {"i": [(i.id, i.item, [round(x, 4) for x in i.matrix], bom.items[i.item].mesh)
-                  for i in scene_mod.instances(bom)],
-            "f": [(pn, it.placement, it.box_mm, it.mesh) for pn, it in sorted(bom.items.items())
-                  if it.kind == "fixture"],
-            "t": TOL_MM, "v": 2}
+    if meshes is not None:
+        for pn, m in sorted(meshes.items()):
+            if m is None or not hasattr(m, "v") or not hasattr(m, "f"):
+                continue
+            h = hashlib.sha256()
+            v_arr = np.ascontiguousarray(m.v, dtype=np.float64)
+            f_arr = np.ascontiguousarray(m.f, dtype=np.int64)
+            h.update(f"{len(v_arr)}:{len(f_arr)}:".encode("ascii"))
+            h.update(v_arr.tobytes())
+            h.update(f_arr.tobytes())
+            digests[pn] = h.hexdigest()[:16]
+    elif meshes_dir is not None:
+        mdir = Path(meshes_dir)
+        for pn, it in sorted(bom.items.items()):
+            if not it.mesh:
+                continue
+            mp = mdir / Path(it.mesh).name
+            if mp.is_file():
+                h = hashlib.sha256()
+                h.update(mp.read_bytes())
+                digests[pn] = f"{mp.stat().st_size}:{h.hexdigest()[:16]}"
+    return digests
+
+
+def contacts_key(
+    d: AssemblyDraft,
+    meshes: dict | None = None,
+    meshes_dir: Path | str | None = None,
+) -> str:
+    """Changes when a placement, a mesh (filename or content when provided) or a fixture placement changes."""
+    bom = d.mbom
+    body: dict[str, object] = {
+        "i": [(i.id, i.item, [round(x, 4) for x in i.matrix], bom.items[i.item].mesh)
+              for i in scene_mod.instances(bom)],
+        "f": [(pn, it.placement, it.box_mm, it.mesh) for pn, it in sorted(bom.items.items())
+              if it.kind == "fixture"],
+        "t": TOL_MM,
+        "v": 2,
+    }
+    if meshes is not None or meshes_dir is not None:
+        body["md"] = sorted(_mesh_content_digest(d, meshes=meshes, meshes_dir=meshes_dir).items())
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -225,30 +266,29 @@ def _face_normals(v: np.ndarray, f: np.ndarray) -> np.ndarray:
 
 def _cluster_normals(normals: np.ndarray, max_out: int = 8) -> list[tuple[float, float, float]]:
     """Distinct unit face normals clustered within ~18 deg, strongest (most hits) first."""
-    if len(normals) == 0:
+    arr = np.asarray(normals, dtype=np.float64)
+    if len(arr) == 0:
         return []
-    clusters: list[list] = []  # [sum_vec, count]
-    for n in normals:
-        ln = float(np.linalg.norm(n))
-        if ln < 1e-6:
-            continue
-        u = n / ln
-        placed = False
-        for c in clusters:
-            cu = c[0] / float(np.linalg.norm(c[0]))
-            if float(cu @ u) >= 0.95:
-                c[0] = c[0] + u
-                c[1] += 1
-                placed = True
-                break
-        if not placed:
-            clusters.append([u.copy(), 1])
+    norms = np.linalg.norm(arr, axis=1)
+    valid = norms >= 1e-6
+    if not valid.any():
+        return []
+    rem = arr[valid] / norms[valid, None]
+    clusters: list[tuple[np.ndarray, int]] = []
+    while len(rem) > 0:
+        seed = rem[0]
+        mask = (rem @ seed) >= 0.95
+        grp = rem[mask]
+        vec = grp.sum(axis=0)
+        ln = float(np.linalg.norm(vec))
+        if ln > 1e-12:
+            clusters.append((vec / ln, int(len(grp))))
+        rem = rem[~mask]
     clusters.sort(key=lambda c: -c[1])
-    out: list[tuple[float, float, float]] = []
-    for vec, _ in clusters[:max_out]:
-        u = vec / float(np.linalg.norm(vec))
-        out.append((round(float(u[0]), 3), round(float(u[1]), 3), round(float(u[2]), 3)))
-    return out
+    return [
+        (round(float(u[0]), 3), round(float(u[1]), 3), round(float(u[2]), 3))
+        for u, _ in clusters[:max_out]
+    ]
 
 
 def compute_contacts(d: AssemblyDraft, meshes: dict, tol_mm: float = TOL_MM) -> Contacts:
@@ -516,9 +556,22 @@ class _Graph:
         return na, nb
 
 
+def _contacts_is_stale(d: AssemblyDraft) -> str | None:
+    c = d.contacts
+    if c is None:
+        return None
+    expected = contacts_key(d)
+    if c.key == expected:
+        return None
+    has_geom = any(it.mesh or (it.kind == "fixture" and it.box_mm) for it in d.mbom.items.values())
+    if c.key.startswith("test-") and not has_geom:
+        return None
+    return f"stale contacts cache ({c.key} != {expected}): recompute contacts after MBOM or placement edits"
+
+
 def _graph(d: AssemblyDraft) -> _Graph | None:
     c = d.contacts
-    if c is None or not c.boxes:
+    if c is None or not c.boxes or _contacts_is_stale(d) is not None:
         return None
     inst_of: dict[str, list[str]] = {}
     for iid in c.boxes:
@@ -588,6 +641,7 @@ class OpSupport:
     unsupported: dict[str, str] = field(default_factory=dict)  # line -> plain message
     resting: bool = True  # the work rests on an active fixture after the op
     rests_on: list[str] = field(default_factory=list)
+    resting_rule: str = ""
 
 
 @dataclass
@@ -596,15 +650,17 @@ class SupportReport:
     findings: list[str]
     refs: list[str]
     checked: bool
+    stale: bool = False
 
 
 def analyse(d: AssemblyDraft) -> SupportReport:
     bom = d.mbom
-    g = _graph(d)
+    stale_msg = _contacts_is_stale(d)
+    g = None if stale_msg is not None else _graph(d)
     owners = op_owners(d)
     tol = d.contacts.tol_mm if d.contacts else TOL_MM
     ops: dict[int, OpSupport] = {}
-    findings: list[str] = []
+    findings: list[str] = [stale_msg] if stale_msg is not None else []
     refs: list[str] = []
     installed: dict[str, list[str]] = {}
     active: dict[str, list[str]] = {}
@@ -687,8 +743,14 @@ def analyse(d: AssemblyDraft) -> SupportReport:
                 msg = (f"Op {op.seq} adds {what} on {_label(bom, mount)}, which is not in yet: fit "
                        f"{_label(bom, mount)} first")
             elif mount:
-                msg = (f"Op {op.seq} declares {what} mounted on {_label(bom, mount)}, but they are "
-                       f"{_gap(bb, g.body_box(mount)):.0f} mm apart (at most {MOUNT_GAP_MM:g})")
+                mb = g.body_box(mount)
+                if bb is None or mb is None:
+                    missing = _label(bom, lid) if bb is None else _label(bom, mount)
+                    msg = (f"Op {op.seq} declares {what} mounted on {_label(bom, mount)}, "
+                           f"but {missing} has no modelled geometry")
+                else:
+                    msg = (f"Op {op.seq} declares {what} mounted on {_label(bom, mount)}, but they are "
+                           f"{_gap(bb, mb):.0f} mm apart (at most {MOUNT_GAP_MM:g})")
             elif above:
                 msg = (f"Op {op.seq} adds {what} but it only touches {_label(bom, above[0])} from above "
                        f"({ORIENTATION_LABEL.get(name, name).lower()}): it would fall. Build it in another "
@@ -704,10 +766,22 @@ def analyse(d: AssemblyDraft) -> SupportReport:
             refs.append(f"op:{op.seq}:{lid}")
         have += new
         # the work rests on something
-        if have and not holds_all:
+        if have:
             on = rests_on(g, have, placed_fx_after, R, tol)
             res.rests_on = [_label(bom, fixture_key(f)) for f in on]
-            res.resting = bool(on) or (held_allowed and bool(set(op.held) & set(new)))  # a held part: someone holds the work
+            if on:
+                res.resting = True
+                res.resting_rule = "placed_fixture"
+            elif held_allowed and bool(set(op.held) & set(new)):
+                res.resting = True
+                res.resting_rule = "held_in_place"
+            elif holds_all:
+                res.resting = True
+                res.resting_rule = "unplaced_fixture"
+                res.rests_on = [_label(bom, f) for f in holds_all]
+            else:
+                res.resting = False
+                res.resting_rule = ""
         if not res.resting:
             if ungrounded_from.get(ctx) is None:
                 ungrounded_from[ctx] = op.seq
@@ -725,7 +799,7 @@ def analyse(d: AssemblyDraft) -> SupportReport:
                     refs.append(f"op:{op.seq}")
         else:
             ungrounded_from[ctx] = None
-    return SupportReport(ops=ops, findings=findings, refs=refs, checked=g is not None)
+    return SupportReport(ops=ops, findings=findings, refs=refs, checked=g is not None, stale=stale_msg is not None)
 
 
 def _in(g: _Graph, line: str, installed: list[str]) -> bool:
@@ -768,6 +842,8 @@ def rests_on(g: _Graph, have: list[str], fixtures: list[str], R: np.ndarray, tol
 def check_support(d: AssemblyDraft, report: SupportReport | None = None) -> CheckResult:
     r = report or analyse(d)
     name = "Every part is supported when it goes in"
+    if r.stale:
+        return CheckResult(id="ASM-08", name=name, ok=False, severity="major", findings=r.findings, refs=r.refs)
     if not r.checked:
         return CheckResult(id="ASM-08", name=name, ok=True, severity="info",
                            findings=["no meshes or placements: support not checked"])
@@ -789,15 +865,16 @@ def order_by_support(bodies: list[str], rank: dict[str, tuple], g: _Graph, base:
         ok = []
         for b in left:
             bb = g.body_box(b)
-            if bb is None or any(rests_on_pair(g, b, x, R, tol) for x in support):
+            if bb is not None and any(rests_on_pair(g, b, x, R, tol) for x in support):
                 ok.append(b)
         if ok:
-            pick = min(ok, key=lambda b: rank[b])
+            pick = min(ok, key=lambda b: rank.get(b, (math.inf,)))
         else:
-            pick = min(left, key=lambda b: rank[b])
+            pick = min(left, key=lambda b: rank.get(b, (math.inf,)))
             lost.add(pick)
         order.append(pick)
-        support.append(pick)
+        if g.body_box(pick) is not None:
+            support.append(pick)
         left.remove(pick)
     return order, lost
 

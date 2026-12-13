@@ -13,17 +13,22 @@ answer, only a person answers.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
+import math
 import re
+import shutil
 import threading
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
 
+from mfgr.api.store import ACTING_AUTH
 from mfgr.model import ShopConfig, approver_problem
 
 from . import bom_io, checks as checks_mod, draft as draft_mod, mbom as mbom_mod
@@ -50,7 +55,9 @@ INSERT OR IGNORE INTO kv (key, value) VALUES ('version', 0);
 
 #: work in a worker process is given this long before the request fails
 POOL_TIMEOUT_S = 900.0
-
+CACHE_SCHEMA_VERSION = 2
+MAX_SERIALS_PER_CALL = 1000
+_SERIAL_RE = re.compile(r"[A-Za-z0-9._-]{1,40}")
 
 
 #: minimum substantive rationale length for gate waivers
@@ -64,6 +71,11 @@ _WAIVER_PLACEHOLDERS = frozenset({
 _DRAFT_STATUS_RANK = {"released": 0, "approved": 1, "in_review": 2, "drafted": 3}
 
 
+def _reason_digest(reason: str) -> str:
+    norm = " ".join(re.findall(r"[a-z0-9]+", (reason or "").lower()))
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
+
+
 def _validate_waiver_reason(reason: str) -> str:
     why = (reason or "").strip()
     if len(why) < WAIVER_MIN_CHARS:
@@ -71,10 +83,15 @@ def _validate_waiver_reason(reason: str) -> str:
             f"a gate waiver requires a substantive rationale of at least {WAIVER_MIN_CHARS} characters"
         )
     words = re.findall(r"[a-z]{2,}", why.lower())
-    substantive = {w for w in words if w not in _WAIVER_PLACEHOLDERS}
-    if len(substantive) < 3:
+    substantive = [w for w in words if w not in _WAIVER_PLACEHOLDERS]
+    distinct = {w for w in substantive if len(w) >= 3}
+    if len(distinct) < 3:
         raise AsmInvalid(
             "waiver rationale must state the engineering/quality justification (placeholder text is not accepted)"
+        )
+    if len(substantive) >= 4 and Counter(substantive).most_common(1)[0][1] > len(substantive) // 2:
+        raise AsmInvalid(
+            "waiver rationale must not consist primarily of repeated words"
         )
     return why
 
@@ -146,6 +163,40 @@ def _person_problem(who: str | None) -> str | None:
     if not bad and (low in _NON_PERSON_ACTORS or low.startswith(("agent:", "bot:", "system:"))):
         bad = f"{who!r} is not a named person"
     return bad
+
+
+def _require_named_person(who: str | None, *, verb: str) -> str:
+    bad = _person_problem(who)
+    if bad:
+        raise AsmConflict(f"{verb} refused: {bad}")
+    return (who or "").strip()
+
+
+def _resolved_actor_role(client_role: str | None) -> str:
+    auth = ACTING_AUTH.get()
+    auth_role = str((auth or {}).get("role") or "").strip() if isinstance(auth, dict) else ""
+    req_role = (client_role or "").strip()
+    if auth_role:
+        if req_role and req_role.lower() != auth_role.lower():
+            raise AsmConflict(f"waiver refused: requested role {req_role!r} does not match authenticated role {auth_role!r}")
+        return auth_role[:80]
+    return re.sub(r"[\r\n\t]+", " ", req_role)[:80]
+
+
+def _validate_serial_label(label: str) -> str:
+    clean = str(label or "").strip()
+    if not _SERIAL_RE.fullmatch(clean):
+        raise AsmInvalid(f"serial_label {label!r} must match [A-Za-z0-9._-]{{1,40}}")
+    return clean
+
+
+def _csv_cell(val: object) -> str:
+    if val is None:
+        return ""
+    s = str(val).replace("\r", " ").replace("\n", " ")
+    if s and s[0] in ("=", "+", "-", "@", "\t"):
+        return "'" + s
+    return s
 
 
 def _next_updated_at(prev_ts: str | None) -> str:
@@ -289,24 +340,54 @@ class AssemblyService:
 
     def __post_init__(self):
         self.data_dir = Path(self.data_dir)
-        with self.store._lock:
-            self.store._db.executescript(SCHEMA)
+        asm_root = self.data_dir / "assemblies"
+        if asm_root.is_dir():
+            for stale_in in asm_root.glob("*/meshes/_in"):
+                if stale_in.is_dir():
+                    shutil.rmtree(stale_in, ignore_errors=True)
         # a release cut off by a restart did not finish: back to approved/in_review, and fail orphaned running jobs
+        # inside one locked transaction so concurrent startups never double-recover or double-audit.
         from .model import approval_problems
 
-        for r in self.store._q("SELECT id FROM assemblies WHERE status='releasing'"):
-            aid = r["id"]
-            with self._asm_lock(aid):
-                d, loaded_at = self._get_versioned(aid)
-                d.status = "approved" if not approval_problems(d) else "in_review"
-                self._save(d, expected_updated_at=loaded_at)
-                with self.store._lock:
-                    self.store._db.execute(
-                        "UPDATE jobs SET state='failed', error=?, updated_at=? WHERE draft_id=? AND state='running'",
-                        ("the server restarted during the release", now(), aid),
+        recovered: list[tuple[str, str]] = []
+        with self.store._lock:
+            db = self.store._db
+            db.executescript(SCHEMA)
+            own_tx = not db.in_transaction
+            if own_tx:
+                db.execute("BEGIN IMMEDIATE")
+            try:
+                rows = db.execute("SELECT id, data, updated_at FROM assemblies WHERE status='releasing'").fetchall()
+                for r in rows:
+                    aid = r["id"]
+                    loaded_at = r["updated_at"]
+                    d = AssemblyDraft.model_validate_json(r["data"])
+                    if d.status != "releasing":
+                        continue
+                    new_status = "approved" if not approval_problems(d) else "in_review"
+                    d.status = new_status
+                    ts = _next_updated_at(loaded_at)
+                    cur = db.execute(
+                        "UPDATE assemblies SET status=?, data=?, updated_at=? WHERE id=? AND status='releasing' AND updated_at=?",
+                        (new_status, d.model_dump_json(), ts, aid, loaded_at),
                     )
-                self.audit(d.id, "system", "release_failed", "status", "releasing", d.status,
-                           "the server restarted during the release; release it again")
+                    if cur.rowcount != 1:
+                        continue
+                    db.execute(
+                        "UPDATE jobs SET state='failed', error=?, updated_at=? WHERE draft_id=? AND state='running'",
+                        ("the server restarted during the release", ts, aid),
+                    )
+                    db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
+                    recovered.append((aid, new_status))
+                if own_tx:
+                    db.execute("COMMIT")
+            except BaseException:
+                if own_tx and db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        for aid, new_status in recovered:
+            self.audit(aid, "system", "release_failed", "status", "releasing", new_status,
+                       "the server restarted during the release; release it again")
 
     # ------------------------------------------------------------ worker processes
 
@@ -460,67 +541,84 @@ class AssemblyService:
         proj_filter = (project or "").strip()
         status_filter = (status or "").strip().lower()
         words = (q or "").strip().lower().split()
+        clauses: list[str] = []
+        params: list[object] = []
+        if status_filter and status_filter != "all":
+            if status_filter == "review":
+                clauses.append("status IN ('drafted', 'in_review')")
+            elif status_filter == "approved":
+                clauses.append("status IN ('approved', 'releasing')")
+            else:
+                clauses.append("status = ?")
+                params.append(status_filter)
+        if proj_filter:
+            clauses.append("trim(COALESCE(json_extract(data, '$.project'), '')) = ?")
+            params.append(proj_filter)
+        where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        sql = f"SELECT id, root, status, data, updated_at FROM assemblies{where_sql} ORDER BY created_at DESC"
         out = []
-        for r in self.store._q("SELECT id, data, updated_at FROM assemblies ORDER BY created_at DESC"):
-            d = AssemblyDraft.model_validate_json(r["data"])
-            if proj_filter and (d.project or "").strip() != proj_filter:
-                continue
-            if status_filter and status_filter != "all":
-                if status_filter == "review":
-                    if d.status not in ("drafted", "in_review"):
-                        continue
-                elif status_filter == "approved":
-                    if d.status not in ("approved", "releasing"):
-                        continue
-                elif d.status != status_filter:
-                    continue
-            root_item = d.mbom.items.get(d.root)
-            desc = root_item.description if root_item else ""
+        for r in self.store._q(sql, tuple(params)):
+            payload = json.loads(r["data"])
+            mbom_d = payload.get("mbom") or {}
+            items_d = mbom_d.get("items") or {}
+            lines_l = mbom_d.get("lines") or []
+            root_pn = str(payload.get("root") or r["root"] or "")
+            root_item = items_d.get(root_pn) or {}
+            desc = str(root_item.get("description") or "")
             if words:
                 haystack = " ".join(
                     [
-                        d.id,
-                        d.root,
-                        d.revision or "",
+                        str(r["id"]),
+                        root_pn,
+                        str(payload.get("revision") or ""),
                         desc,
-                        d.project or "",
-                        *(f"{pn} {it.description}" for pn, it in d.mbom.items.items()),
+                        str(payload.get("project") or ""),
+                        *(f"{pn} {it.get('description') or ''}" for pn, it in items_d.items()),
                     ]
                 ).lower()
                 if not all(w in haystack for w in words):
                     continue
-            chk_total = len(d.checks)
-            chk_passed = sum(1 for c in d.checks if c.ok)
-            chk_waived = sum(1 for c in d.checks if not c.ok and getattr(c, "waived", False))
-            blocking = len(checks_mod.blocking(d))
+            raw_checks = payload.get("checks") or []
+            chk_total = len(raw_checks)
+            chk_passed = sum(1 for c in raw_checks if c.get("ok"))
+            chk_waived = sum(1 for c in raw_checks if not c.get("ok") and c.get("waived"))
+            blocking = sum(
+                1
+                for c in raw_checks
+                if not c.get("ok")
+                and c.get("mode", "block") != "warn"
+                and not c.get("waived")
+                and c.get("severity") in ("critical", "major")
+            )
+            open_q = sum(1 for qq in (payload.get("questions") or []) if qq.get("status") != "answered")
             out.append({
-                "id": d.id,
-                "root": d.root,
-                "revision": d.revision,
+                "id": r["id"],
+                "root": root_pn,
+                "revision": payload.get("revision"),
                 "description": desc,
-                "project": d.project,
-                "status": d.status,
-                "open_questions": len(d.open_questions()),
+                "project": payload.get("project"),
+                "status": r["status"],
+                "open_questions": open_q,
                 "checks_failed": blocking,
                 "checks_total": chk_total,
                 "checks_passed": chk_passed,
                 "checks_waived": chk_waived,
                 "checks": [
                     {
-                        "id": c.id,
-                        "name": c.name,
-                        "ok": bool(c.ok),
-                        "waived": bool(getattr(c, "waived", False)),
-                        "severity": c.severity,
-                        "findings": len(c.findings or ()),
+                        "id": c.get("id"),
+                        "name": c.get("name"),
+                        "ok": bool(c.get("ok")),
+                        "waived": bool(c.get("waived")),
+                        "severity": c.get("severity"),
+                        "findings": len(c.get("findings") or ()),
                     }
-                    for c in d.checks
+                    for c in raw_checks
                 ],
-                "ops": len(d.operations),
-                "parts": len(d.mbom.lines),
-                "serials": len(d.serials),
+                "ops": len(payload.get("operations") or []),
+                "parts": len(lines_l),
+                "serials": len(payload.get("serials") or []),
                 "updated_at": r["updated_at"],
-                "sequence_source": d.sequence_source,
+                "sequence_source": payload.get("sequence_source"),
             })
         if sort == "project":
             out.sort(key=lambda x: ((x.get("project") or "").lower(), (x.get("root") or "").lower(), x["id"]))
@@ -560,29 +658,69 @@ class AssemblyService:
         self._bounds[key] = (names, out)
         return out
 
+    def _cache_input_sha(self, d: AssemblyDraft, kind: str, key: str) -> str:
+        h = hashlib.sha256()
+        h.update(f"v{CACHE_SCHEMA_VERSION}:{kind}:{key}:".encode("utf-8"))
+        meshes_dir = self.dir(d.id) / "meshes"
+        for pn, it in sorted(d.mbom.items.items()):
+            if it.mesh:
+                mp = meshes_dir / Path(it.mesh).name
+                if mp.is_file():
+                    h.update(f"{pn}:{mp.name}:".encode("utf-8"))
+                    h.update(mp.read_bytes())
+                else:
+                    h.update(f"{pn}:{mp.name}:MISSING".encode("utf-8"))
+        return h.hexdigest()
+
+    @staticmethod
+    def _write_cache_json(path: Path, model_obj: object, cache_sha: str) -> None:
+        payload = {
+            "_cache_version": CACHE_SCHEMA_VERSION,
+            "_cache_sha256": cache_sha,
+            **model_obj.model_dump(mode="json"),
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+    @staticmethod
+    def _read_cache_json(path: Path, model_cls, cache_sha: str):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return None
+            if raw.get("_cache_version") != CACHE_SCHEMA_VERSION or raw.get("_cache_sha256") != cache_sha:
+                return None
+            return model_cls.model_validate(raw)
+        except (OSError, ValueError, TypeError) as e:
+            log.info("cache %s invalid (%s); recomputing", path.name, e)
+            return None
+
     def contacts(self, d: AssemblyDraft):
         """What touches what (mfgr.assembly.support), from the meshes and placements: kept on
         the draft, cached on disk by its key, computed in a worker process when they change."""
+        from .model import Contacts
+
         _normalize_bom_floats(d.mbom)
         key = support_mod.contacts_key(d)
+        sha = self._cache_input_sha(d, "contacts", key)
         p = self.dir(d.id) / f"contacts_{key}.json"
         if d.contacts is not None and d.contacts.key == key:
             if not p.is_file() and any(it.mesh or (it.kind == "fixture" and it.box_mm) for it in d.mbom.items.values()):
-                p.write_text(d.contacts.model_dump_json(), encoding="utf-8")
+                self._write_cache_json(p, d.contacts, sha)
             return d.contacts
-        from .model import Contacts
-
         if p.is_file():
-            try:
-                return Contacts.model_validate_json(p.read_text(encoding="utf-8"))
-            except ValueError as e:  # a cache file from an older format: recompute it below
-                log.info("contacts cache %s unreadable (%s); recomputing", p.name, e)
+            hit = self._read_cache_json(p, Contacts, sha)
+            if hit is not None:
+                return hit
+            log.info("contacts cache %s stale/unversioned; recomputing", p.name)
         if not any(it.mesh or (it.kind == "fixture" and it.box_mm) for it in d.mbom.items.values()):
             return None
         res = self.work("contacts", {"draft": d.model_dump_json(exclude={"contacts"}),
                                      "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p)},
                         f"finding what touches what in {d.root}")
-        return Contacts.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
+        c = Contacts.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
+        self._write_cache_json(p, c, sha)
+        return c
 
     def collisions(self, d: AssemblyDraft):
         """Interference and insertion paths (mfgr.assembly.collide), from the meshes, the order
@@ -595,12 +733,13 @@ class AssemblyService:
         key = collide.collisions_key(d, ck)
         if d.collisions is not None and d.collisions.key == key:
             return d.collisions
+        sha = self._cache_input_sha(d, "collisions", key)
         p = self.dir(d.id) / f"collisions_{key}.json"
         if p.is_file():
-            try:
-                return Collisions.model_validate_json(p.read_text(encoding="utf-8"))
-            except ValueError as e:  # a cache file from an older format: recompute it below
-                log.info("collisions cache %s unreadable (%s); recomputing", p.name, e)
+            hit = self._read_cache_json(p, Collisions, sha)
+            if hit is not None:
+                return hit
+            log.info("collisions cache %s stale/unversioned; recomputing", p.name)
         if not any(it.mesh for it in d.mbom.items.values()):
             return None
         if not (self.dir(d.id) / f"contacts_{ck}.json").is_file():
@@ -609,7 +748,9 @@ class AssemblyService:
                                        "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p),
                                        "contacts_key": ck},
                         f"checking interference and insertion paths in {d.root}")
-        return Collisions.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
+        c = Collisions.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
+        self._write_cache_json(p, c, sha)
+        return c
 
     def feasibility(self, d: AssemblyDraft):
         """Assembly feasibility and topological threading (mfgr.assembly.feasibility), cached on disk."""
@@ -621,12 +762,13 @@ class AssemblyService:
         key = feas_mod.feasibility_key(d, ck)
         if d.feasibility is not None and d.feasibility.key == key:
             return d.feasibility
+        sha = self._cache_input_sha(d, "feasibility", key)
         p = self.dir(d.id) / f"feasibility_{key}.json"
         if p.is_file():
-            try:
-                return FeasibilityReport.model_validate_json(p.read_text(encoding="utf-8"))
-            except ValueError as e:
-                log.info("feasibility cache %s unreadable (%s); recomputing", p.name, e)
+            hit = self._read_cache_json(p, FeasibilityReport, sha)
+            if hit is not None:
+                return hit
+            log.info("feasibility cache %s stale/unversioned; recomputing", p.name)
         if not any(it.mesh for it in d.mbom.items.values()):
             return None
         if not (self.dir(d.id) / f"contacts_{ck}.json").is_file():
@@ -635,7 +777,9 @@ class AssemblyService:
                                         "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p),
                                         "contacts_key": ck},
                         f"checking assembly feasibility and threading in {d.root}")
-        return FeasibilityReport.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
+        rep = FeasibilityReport.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
+        self._write_cache_json(p, rep, sha)
+        return rep
 
     def _load_meshes(self, d: AssemblyDraft) -> dict:
         from . import tasks
@@ -730,41 +874,44 @@ class AssemblyService:
         by_name = {Path(n).name.lower(): b for n, b in files.items()}
         by_stem = {Path(n).stem.lower(): (n, b) for n, b in files.items()}
         tmp = base / "_in"
-        tmp.mkdir(exist_ok=True)
+        tmp.mkdir(parents=True, exist_ok=True)
         matched = 0
         jobs: list[dict] = []
-        for pn, it in bom.items.items():
-            if it.kind == "assembly":
-                continue
-            src = None
-            if it.mesh and Path(it.mesh).name.lower() in by_name:
-                src = (Path(it.mesh).name, by_name[Path(it.mesh).name.lower()])
-            else:
-                for k in (pn.lower(), _slug(it.description)):
-                    if k and k in by_stem:
-                        src = by_stem[k]
-                        break
-            if src is None:
-                if it.mesh:
-                    notes.append(f"{pn}: mesh {it.mesh} was not uploaded")
-                bom.items[pn] = it.model_copy(update={"mesh": None})
-                continue
-            fname, data = src
-            p = tmp / f"{len(jobs):04d}_{Path(fname).name}"
-            p.write_bytes(data)
-            jobs.append({"pn": pn, "src": str(p), "dest": str(base / f"{_safe(pn)}.glb")})
-        if jobs:
-            res = self.work("meshes", {"jobs": jobs}, f"reading {len(jobs)} item meshes")
-            for pn, msg in res["errors"].items():
-                src_name = next(Path(j["src"]).name.split("_", 1)[1] for j in jobs if j["pn"] == pn)
-                notes.append(f"{pn}: {src_name} is not a readable mesh ({msg})")
-                bom.items[pn] = bom.items[pn].model_copy(update={"mesh": None})
-            for pn, name in res["meshes"].items():
-                bom.items[pn] = bom.items[pn].model_copy(update={"mesh": name})
-            matched = len(res["meshes"])
-        for p in tmp.iterdir():
-            p.unlink()
-        tmp.rmdir()
+        try:
+            for pn, it in bom.items.items():
+                if it.kind == "assembly":
+                    continue
+                src = None
+                if it.mesh and Path(it.mesh).name.lower() in by_name:
+                    src = (Path(it.mesh).name, by_name[Path(it.mesh).name.lower()])
+                else:
+                    for k in (pn.lower(), _slug(it.description)):
+                        if k and k in by_stem:
+                            src = by_stem[k]
+                            break
+                if src is None:
+                    if it.mesh:
+                        notes.append(f"{pn}: mesh {it.mesh} was not uploaded")
+                    bom.items[pn] = it.model_copy(update={"mesh": None})
+                    continue
+                fname, data = src
+                p = tmp / f"{len(jobs):04d}_{Path(fname).name}"
+                p.write_bytes(data)
+                jobs.append({"pn": pn, "src": str(p), "dest": str(base / f"{_safe(pn)}.glb")})
+            if jobs:
+                res = self.work("meshes", {"jobs": jobs}, f"reading {len(jobs)} item meshes")
+                for pn, msg in (res.get("errors") or {}).items():
+                    job_src = next((Path(j["src"]).name for j in jobs if j["pn"] == pn), None)
+                    src_name = job_src.split("_", 1)[1] if (job_src and "_" in job_src) else (job_src or str(pn))
+                    notes.append(f"{pn}: {src_name} is not a readable mesh ({msg})")
+                    if pn in bom.items:
+                        bom.items[pn] = bom.items[pn].model_copy(update={"mesh": None})
+                for pn, name in (res.get("meshes") or {}).items():
+                    if pn in bom.items:
+                        bom.items[pn] = bom.items[pn].model_copy(update={"mesh": name})
+                matched = len(res.get("meshes") or {})
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
         if files:
             notes.append(f"{matched} item mesh(es) stored")
         return notes
@@ -1476,6 +1623,40 @@ class AssemblyService:
 
     # ------------------------------------------------------------ waivers
 
+    def _next_waiver_num(self, asm_id: str, d: AssemblyDraft) -> int:
+        max_live = max((int(w.id[1:]) for w in d.waivers if w.id.startswith("W") and w.id[1:].isdigit()), default=0)
+        max_audit = 0
+        for row in self.store._q("SELECT new FROM audit WHERE draft_id=? AND action='waive_gate'", (asm_id,)):
+            raw = row["new"]
+            try:
+                obj = json.loads(raw) if isinstance(raw, str) else raw
+            except (ValueError, TypeError):
+                obj = None
+            wid = obj.get("id", "") if isinstance(obj, dict) else ""
+            if isinstance(wid, str) and wid.startswith("W") and wid[1:].isdigit():
+                max_audit = max(max_audit, int(wid[1:]))
+        kv_key = f"waiver_seq:{asm_id}"
+        with self.store._lock:
+            db = self.store._db
+            own_tx = not db.in_transaction
+            if own_tx:
+                db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("SELECT value FROM kv WHERE key=?", (kv_key,)).fetchone()
+                cur_kv = int(row["value"]) if row is not None else 0
+                nxt = max(max_live, max_audit, cur_kv) + 1
+                db.execute(
+                    "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (kv_key, nxt),
+                )
+                if own_tx:
+                    db.execute("COMMIT")
+            except BaseException:
+                if own_tx and db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+            return nxt
+
     def waive_gate(
         self,
         asm_id: str,
@@ -1492,17 +1673,19 @@ class AssemblyService:
         """Record a named, substantive reasoned waiver on a release gate (ASM-08..ASM-13).
         Supports gate-level and per-op / per-ref targeted waivers (``op_seq``, ``part_ref``),
         enforces >= 20-char non-placeholder rationale, records ``by`` + ``role`` + timestamp."""
-        bad = approver_problem(who)
-        if not bad and (who or "").strip().lower() in ("system", "auto", "bot", "agent", "anonymous"):
-            bad = f"{who!r} is not a named person"
-        if bad:
-            raise AsmConflict(f"waiver refused: {bad}")
+        actor = _require_named_person(who, verb="waiver")
+        eff_role = _resolved_actor_role(role)
         why = _validate_waiver_reason(reason)
+        why_digest = _reason_digest(why)
         gate_id = (gate or "").strip().upper()
         if gate_id not in checks_mod.WAIVABLE_GATES:
             raise AsmInvalid(f"only release gates {', '.join(checks_mod.WAIVABLE_GATES)} can be waived (not {gate_id!r})")
         with self._asm_lock(asm_id):
-            d = self._editable(asm_id, who)
+            d = self._editable(asm_id, actor)
+            if any(w.gate == gate_id and _reason_digest(w.reason) == why_digest for w in d.waivers):
+                raise AsmInvalid(
+                    f"duplicate waiver rationale for {gate_id}: each waiver must state its own specific justification"
+                )
             clean_ref = (ref or "").strip() or None
             clean_part = (part_ref or "").strip()
             eff_op = op_seq if op_seq is not None else op
@@ -1521,7 +1704,7 @@ class AssemblyService:
                     clean_ref = f"op:{eff_op}"
                 elif clean_part:
                     clean_ref = clean_part
-            n = max((int(w.id[1:]) for w in d.waivers if w.id.startswith("W") and w.id[1:].isdigit()), default=0) + 1
+            n = self._next_waiver_num(asm_id, d)
             waiver = GateWaiver(
                 id=f"W{n:03d}",
                 gate=gate_id,
@@ -1530,28 +1713,26 @@ class AssemblyService:
                 op_seq=eff_op,
                 part_ref=clean_part,
                 reason=why,
-                by=who,
-                role=(role or "").strip(),
+                by=actor,
+                role=eff_role,
                 at=now(),
             )
             d.waivers.append(waiver)
-            return self._finish(d, who, "waive_gate", None, waiver.model_dump(mode="json"), why)
+            return self._finish(d, actor, "waive_gate", None, waiver.model_dump(mode="json"), why)
 
     def revoke_waiver(self, asm_id: str, waiver_id: str, reason: str, who: str) -> AssemblyDraft:
         """Remove an existing gate waiver (audited, voids prior approval)."""
-        bad = approver_problem(who)
-        if bad:
-            raise AsmConflict(f"revoking a waiver refused: {bad}")
+        actor = _require_named_person(who, verb="revoking a waiver")
         why = (reason or "").strip()
         if len(why) < 3:
             raise AsmInvalid("revoking a waiver needs a reason")
         with self._asm_lock(asm_id):
-            d = self._editable(asm_id, who)
+            d = self._editable(asm_id, actor)
             old = next((w for w in d.waivers if w.id == waiver_id), None)
             if old is None:
                 raise AsmInvalid(f"no waiver {waiver_id}")
             d.waivers = [w for w in d.waivers if w.id != waiver_id]
-            return self._finish(d, who, "revoke_waiver", old.model_dump(mode="json"), None, why)
+            return self._finish(d, actor, "revoke_waiver", old.model_dump(mode="json"), None, why)
 
     # ------------------------------------------------------------ approval / release
 
@@ -1560,9 +1741,7 @@ class AssemblyService:
             d, _ = self._get_versioned(asm_id)
             if d.status in ("releasing", "released"):
                 raise AsmConflict(f"{asm_id} is already {d.status}")
-            bad = approver_problem(who)
-            if bad:
-                raise AsmConflict(f"approval refused: {bad}")
+            actor = _require_named_person(who, verb="approval")
             self._refresh(d, self.seeds(asm_id))
             openq = d.open_questions()
             if openq:
@@ -1586,10 +1765,10 @@ class AssemblyService:
                         f"approval refused: {len(unapp)} linked child make part draft(s) not approved: {pns}",
                         {"unapproved_children": unapp},
                     )
-            d.status, d.approved_by, d.approved_at = "approved", who, now()
+            d.status, d.approved_by, d.approved_at = "approved", actor, now()
             d.approval_sha256 = approval_hash(d)
             self._save(d)
-            self.audit(asm_id, who, "approve", "status", "in_review", "approved", reason)
+            self.audit(asm_id, actor, "approve", "status", "in_review", "approved", reason)
             return d
 
     def start_release(self, asm_id: str, who: str, backend_name: str = "mock", target: dict | None = None) -> str:
@@ -1722,28 +1901,63 @@ class AssemblyService:
     # ------------------------------------------------------------ serials and travelers
 
     def add_serials(self, asm_id: str, who: str, serials: list[str] | None = None, count: int | None = None) -> AssemblyDraft:
+        if serials is not None:
+            if len(serials) == 0:
+                raise AsmInvalid("serials list must not be empty")
+            if len(serials) > MAX_SERIALS_PER_CALL:
+                raise AsmInvalid(f"cannot create more than {MAX_SERIALS_PER_CALL} serials per call")
+        elif count is not None:
+            try:
+                cnt = int(count)
+            except (TypeError, ValueError):
+                raise AsmInvalid("count must be a positive integer") from None
+            if cnt <= 0 or cnt > MAX_SERIALS_PER_CALL:
+                raise AsmInvalid(f"count must be between 1 and {MAX_SERIALS_PER_CALL}")
         with self._asm_lock(asm_id):
             d, _ = self._get_versioned(asm_id)
             if d.status not in ("approved", "released"):
                 raise AsmConflict("serials are made from an approved MBOM")
             if not (d.approval_sha256 or "").strip() or d.approval_sha256 != approval_hash(d):
                 raise AsmConflict("serials require a valid, non-empty approval hash (re-approve the assembly)")
-            have = {s.serial for s in d.serials}
-            if not serials:
-                n = max(1, int(count or 1))
-                start = max([int(s) for s in have if s.isdigit()] or [0]) + 1
-                serials = [f"{i:03d}" for i in range(start, start + n)]
-            new = []
-            for sn in serials:
-                sn = str(sn).strip()
-                if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", sn) or sn in have:
-                    raise AsmInvalid(f"serial {sn!r} is not valid or already exists")
-                d.serials.append(SerialUnit(serial=sn, mbom_sha256=d.approval_sha256, created_at=now(),
-                                            created_by=who,
-                                            ops={str(o.seq): OpSignoff() for o in d.ordered_ops()}))
-                new.append(sn)
+            have_str = {s.serial for s in d.serials}
+            have_int = {int(s.serial) for s in d.serials if s.serial.isdigit()}
+            if serials is None:
+                n = int(count) if count is not None else 1
+                start = max(have_int or {0}) + 1
+                raw_serials = [f"{i:03d}" for i in range(start, start + n)]
+            else:
+                raw_serials = list(serials)
+            validated: list[str] = []
+            seen_str: set[str] = set()
+            seen_int: set[int] = set()
+            for sn in raw_serials:
+                clean = str(sn).strip()
+                if not _SERIAL_RE.fullmatch(clean):
+                    raise AsmInvalid(f"serial {clean!r} is not valid")
+                if clean in have_str or clean in seen_str:
+                    raise AsmInvalid(f"serial {clean!r} already exists or is duplicated")
+                if clean.isdigit():
+                    num = int(clean)
+                    if num in have_int or num in seen_int:
+                        raise AsmInvalid(f"serial {clean!r} collides numerically with an existing serial")
+                    seen_int.add(num)
+                seen_str.add(clean)
+                validated.append(clean)
+            ts = now()
+            op_seqs = [str(o.seq) for o in d.ordered_ops()]
+            units = [
+                SerialUnit(
+                    serial=sn,
+                    mbom_sha256=d.approval_sha256,
+                    created_at=ts,
+                    created_by=who,
+                    ops={s: OpSignoff() for s in op_seqs},
+                )
+                for sn in validated
+            ]
+            d.serials.extend(units)
             self._save(d)
-            self.audit(asm_id, who, "serials", None, None, {"serials": new})
+            self.audit(asm_id, who, "serials", None, None, {"serials": validated})
             return d
 
     def signoff(
@@ -1771,11 +1985,12 @@ class AssemblyService:
     ) -> AssemblyDraft:
         if actual_min is not None:
             try:
-                actual_min = round(float(actual_min), 2)
+                act_val = float(actual_min)
             except (TypeError, ValueError):
-                raise AsmInvalid("actual_min must be a non-negative number") from None
-            if actual_min < 0:
-                raise AsmInvalid("actual_min must be non-negative")
+                raise AsmInvalid("actual_min must be a finite non-negative number") from None
+            if not math.isfinite(act_val) or act_val < 0:
+                raise AsmInvalid("actual_min must be a finite non-negative number")
+            actual_min = round(act_val, 2)
         with self._asm_lock(asm_id):
             d, _ = self._get_versioned(asm_id)
             unit = next((s for s in d.serials if s.serial == serial), None)
@@ -1799,16 +2014,28 @@ class AssemblyService:
             if unknown:
                 raise AsmInvalid(f"op {seq} has no inspection point {', '.join(sorted(unknown))}")
             out = [k for k, v in values.items() if ips[k].within(v) is False]
-            if status == "done":
-                missing = [k for k, ip in ips.items() if ip.nominal is not None and not values.get(k)]
+            unverified = [
+                k for k, v in values.items()
+                if ips[k].within(v) is None and (
+                    ips[k].nominal is not None or v.strip().lower() in ("fail", "failed", "ng", "no", "reject")
+                )
+            ]
+            out_all = list(dict.fromkeys([*out, *unverified]))
+            ncr_clean = (ncr or "").strip() or None
+            if status in ("done", "ncr"):
+                missing = [k for k, ip in ips.items() if ip.nominal is not None and not values.get(k, "").strip()]
                 if missing:
                     raise AsmInvalid(f"op {seq}: record {', '.join(missing)} before signing off")
-                if out and not ncr:
-                    raise AsmInvalid(f"op {seq}: {', '.join(out)} out of limit; raise an NCR and give its number")
                 prior = [o.seq for o in d.ordered_ops() if o.seq < seq
                          and unit.ops.get(str(o.seq), OpSignoff()).status == "open"]
                 if prior:
                     raise AsmInvalid(f"op {seq}: ops {', '.join(map(str, prior))} are not signed off yet")
+            if status == "done" and out_all and not ncr_clean:
+                raise AsmInvalid(
+                    f"op {seq}: {', '.join(out_all)} out of limit or unverified; raise an NCR and give its number"
+                )
+            if status == "ncr" and not ncr_clean:
+                raise AsmInvalid(f"op {seq}: status 'ncr' requires a non-empty NCR reference")
             prev = unit.ops.get(str(seq), OpSignoff())
             before = prev.model_dump()
             t_now = now()
@@ -1818,8 +2045,8 @@ class AssemblyService:
                 at=t_now if status != "open" else None,
                 actual_min=actual_min if status != "open" else None,
                 values=values,
-                out_of_limit=out,
-                ncr=ncr,
+                out_of_limit=out_all,
+                ncr=ncr_clean,
                 note=note,
                 part_serial_lots={str(k): str(v) for k, v in (part_serial_lots or prev.part_serial_lots).items()},
                 adhesive_batch=adhesive_batch if adhesive_batch is not None else prev.adhesive_batch,
@@ -1840,9 +2067,10 @@ class AssemblyService:
 
     def preview_traveler_unit(self, d: AssemblyDraft, serial_label: str = "DRAFT-PREVIEW") -> SerialUnit:
         """Build a non-persistent preview SerialUnit for pre-approval DRAFT traveler rendering."""
+        clean_label = _validate_serial_label(serial_label)
         return SerialUnit(
-            serial=serial_label,
-            mbom_sha256=d.approval_sha256 or approval_hash(d),
+            serial=clean_label,
+            mbom_sha256=(d.approval_sha256 or ""),
             created_at=d.created_at or now(),
             created_by="preview",
             ops={str(o.seq): OpSignoff() for o in d.ordered_ops()},
@@ -1852,16 +2080,18 @@ class AssemblyService:
         """Render a DRAFT-watermarked HTML preview traveler regardless of approval status."""
         from . import docs as docs_mod
 
+        clean_label = _validate_serial_label(serial_label)
         d = self.get(asm_id)
-        unit = self.preview_traveler_unit(d, serial_label=serial_label)
+        unit = self.preview_traveler_unit(d, serial_label=clean_label)
         return docs_mod.traveler_html(d, unit, self.shop(), draft_preview=True)
 
     def preview_traveler_pdf(self, asm_id: str, dest: str | Path, *, serial_label: str = "DRAFT-PREVIEW") -> Path:
         """Render a DRAFT-watermarked PDF preview traveler regardless of approval status."""
         from . import docs as docs_mod
 
+        clean_label = _validate_serial_label(serial_label)
         d = self.get(asm_id)
-        unit = self.preview_traveler_unit(d, serial_label=serial_label)
+        unit = self.preview_traveler_unit(d, serial_label=clean_label)
         return docs_mod.traveler_pdf(d, unit, dest, self.shop(), draft_preview=True)
 
     def kits_pick_list(self, asm_id: str, *, partner: str | None = None) -> list[dict]:
@@ -1884,21 +2114,50 @@ class AssemblyService:
                 "revision", "description", "qty", "unit", "location", "lot_or_serial"]
         w = csv.DictWriter(buf, fieldnames=cols, lineterminator="\n")
         w.writeheader()
-        for k in sorted(ks, key=lambda x: ((x.get("partner") or "Unassigned"), x["seq"])):
-            base = {"partner": k.get("partner") or "Unassigned", "seq": k["seq"], "op_title": k["title"],
-                    "work_center_id": k.get("work_center_id") or "", "lot_or_serial": ""}
-            for r in k["rows"]:
-                w.writerow({**base, "action": "pick", "find": r["find"], "part_number": r["part_number"],
-                            "revision": r.get("revision") or "", "description": r["description"],
-                            "qty": r["qty"], "unit": r["unit"], "location": r["location"]})
-            for fx in k.get("fixtures_stage") or []:
-                w.writerow({**base, "action": "stage_fixture", "find": "FX+", "part_number": fx["part_number"],
-                            "revision": "", "description": fx["description"], "qty": 1, "unit": "ea",
-                            "location": "tooling (stage)"})
-            for fx in k.get("fixtures_return") or []:
-                w.writerow({**base, "action": "return_fixture", "find": "FX-", "part_number": fx["part_number"],
-                            "revision": "", "description": fx["description"], "qty": 1, "unit": "ea",
-                            "location": "tooling (return)"})
+        for k in sorted(ks, key=lambda x: ((x.get("partner") or "Unassigned"), int(x.get("seq") or 0))):
+            base = {
+                "partner": _csv_cell(k.get("partner") or "Unassigned"),
+                "seq": k.get("seq", ""),
+                "op_title": _csv_cell(k.get("title") or ""),
+                "work_center_id": _csv_cell(k.get("work_center_id") or ""),
+                "lot_or_serial": "",
+            }
+            for r in (k.get("rows") or []):
+                w.writerow({
+                    **base,
+                    "action": "pick",
+                    "find": _csv_cell(r.get("find", "")),
+                    "part_number": _csv_cell(r.get("part_number", "")),
+                    "revision": _csv_cell(r.get("revision") or ""),
+                    "description": _csv_cell(r.get("description") or ""),
+                    "qty": r.get("qty", ""),
+                    "unit": _csv_cell(r.get("unit") or ""),
+                    "location": _csv_cell(r.get("location") or ""),
+                })
+            for fx in (k.get("fixtures_stage") or []):
+                w.writerow({
+                    **base,
+                    "action": "stage_fixture",
+                    "find": "FX+",
+                    "part_number": _csv_cell(fx.get("part_number", "")),
+                    "revision": "",
+                    "description": _csv_cell(fx.get("description") or ""),
+                    "qty": 1,
+                    "unit": "ea",
+                    "location": "tooling (stage)",
+                })
+            for fx in (k.get("fixtures_return") or []):
+                w.writerow({
+                    **base,
+                    "action": "return_fixture",
+                    "find": "FX-",
+                    "part_number": _csv_cell(fx.get("part_number", "")),
+                    "revision": "",
+                    "description": _csv_cell(fx.get("description") or ""),
+                    "qty": 1,
+                    "unit": "ea",
+                    "location": "tooling (return)",
+                })
         return buf.getvalue()
 
 
