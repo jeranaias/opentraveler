@@ -8,7 +8,8 @@ A product goes from a parts list to a buildable, kittable, signable plan:
   placements read from an assembly STEP;
 * :mod:`.mbom`: MBOM edits (regroup, phantom, add a consumable or fixture, quantity), each
   logged with a reason, and the EBOM <-> MBOM diff;
-* :mod:`.sequence`: a proposed build order when no sequence is imported;
+* :mod:`.propose`: a geometry-only, deterministic build-order proposer used when no
+  build sequence has been imported;
 * :mod:`.draft`: the assembly routing, kits and the open questions;
 * :mod:`.checks`: consumption, quantities, sub-assembly order, fixtures, mass / CG and
   inspection-point checks;
@@ -18,5 +19,9 @@ A product goes from a parts list to a buildable, kittable, signable plan:
 * :mod:`.release`: the MBOM as make methods with sub-components, read back and compared;
 * :mod:`.service`: storage, edits, approval, release and serials for the API.
 
-People approve everything; agents may draft and propose.
+People approve everything; agents may draft and propose. Approval, gate waiver,
+and release are human-only operations enforced at the API boundary: the caller is
+resolved through ``mfgr.api.auth.acting`` and ``mfgr.api.assembly._who``, so an
+``agent:*`` actor is rejected before any approve / waive / release call reaches
+:mod:`.service`.
 """
