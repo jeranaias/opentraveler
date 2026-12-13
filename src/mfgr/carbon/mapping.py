@@ -101,12 +101,19 @@ def with_shop(mapping: CarbonMapping, shop: ShopConfig | None) -> CarbonMapping:
     m.tools.update({t.id: t.carbon_item for t in shop.tools if t.carbon_item})
     for f in shop.finishes:
         terms = {"supplier_process_id": f.carbon_supplier_process_id, "lead_days": f.lead_days,
-                 "minimum_cost": f.minimum_cost,
-                 "unit_cost": f.unit_cost if f.cost_basis == "per_part" else None}
+                 "minimum_cost": f.minimum_cost}
         terms = {k: v for k, v in terms.items() if v is not None}
+        base = m.outside.get(f.work_center_id)
+        if f.cost_basis == "per_part":
+            if f.unit_cost is not None:
+                terms["unit_cost"] = f.unit_cost
+        elif terms or (base is not None and base.unit_cost is not None):
+            # REM-OT-0558: a finish priced per lot / kg / m2 has no per-part cost, so the
+            # explicit None clears a stale per-part unit_cost the mapping file carries for
+            # the same work center instead of leaving it on the released outside process.
+            terms["unit_cost"] = None
         if terms:
-            base = m.outside.get(f.work_center_id) or OutsideProcess()
-            m.outside[f.work_center_id] = base.model_copy(update=terms)
+            m.outside[f.work_center_id] = (base or OutsideProcess()).model_copy(update=terms)
     return m
 
 
@@ -240,11 +247,16 @@ def overhead_warning(wc, carbon_rate, burdened: bool = False) -> str | None:
 
 # ---------------------------------------------------------------- approval record
 
+#: PartInput fields that name a file on the machine a draft was made on. They never enter the
+#: content hash, so the same logical draft hashes the same on every machine (REM-OT-0557).
+PART_PATH_FIELDS = {"step_path", "drawing_pdf", "cut_dxf_path", "dxf_file"}
+
+
 def content_hash(draft: Draft) -> str:
     """sha256 over what a release puts into Carbon: part identity, operations, characteristics,
     stock. Machine-local paths are left out so the same draft hashes the same everywhere."""
     body = {
-        "part": draft.part.model_dump(mode="json", exclude={"step_path"}),
+        "part": draft.part.model_dump(mode="json", exclude=PART_PATH_FIELDS),
         "stock": {"kind": draft.geometry.stock.value, "size_mm": list(draft.geometry.stock_size_mm)},
         "operations": [o.model_dump(mode="json", exclude={"confidence"})
                        for o in sorted(draft.routing.operations, key=lambda o: o.seq)],
