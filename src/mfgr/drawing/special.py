@@ -110,6 +110,28 @@ def _truncate_text(s: str, max_w: float, size: float = TEXT_SIZE, bold: bool = F
     return s.rstrip() + "..."
 
 
+def _safe_filename_part(raw: str | None, fallback: str) -> str:
+    """Sanitize a filename part and strip path traversal tokens."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip())
+    cleaned = cleaned.replace("..", "_").strip("._-")
+    return cleaned or fallback
+
+
+def _fmt_char_tol(c) -> str:
+    """Format a characteristic tolerance string without None crashes or /-0)."""
+    plus = float(c.plus) if getattr(c, "plus", None) is not None else 0.0
+    minus = float(c.minus) if getattr(c, "minus", None) is not None else 0.0
+    if plus == 0.0 and minus == 0.0:
+        return ""
+    unit = (getattr(c, "unit", None) or "").strip().upper()
+    u_sfx = f" {unit}" if unit else ""
+    if abs(plus - minus) < 1e-9:
+        return f" (±{plus:g}{u_sfx})"
+    p_str = f"+{plus:g}" if plus != 0.0 else "0"
+    m_str = f"-{minus:g}" if minus != 0.0 else "0"
+    return f" ({p_str}/{m_str}{u_sfx})"
+
+
 def _sanitize_decimals(text: str) -> str:
     """Keep dimensional numbers in notes/tables to at most 2 decimals (except mass in kg)
     so CMP-04 never flags a raw CAD coordinate."""
@@ -350,12 +372,14 @@ def _load_buy_views(part: PartInput, step_path: str, geo: PartGeometry | None, o
         return {}, [], False
 
     # Keep front + top + right unless right view is a degenerate thin strip
-    names = ["front", "top", "right"]
-    fw, fh = views["front"].size
-    tw, th = views["top"].size
-    rw, rh = views["right"].size
-    if rw < 0.08 * max(fw, th, 1.0) and fh < 0.12 * max(fw, th, 1.0):
-        names = ["front", "top"]
+    names = [n for n in ("front", "top", "right") if n in views and views[n] is not None]
+    if not names:
+        return {}, [], False
+    fw, fh = views["front"].size if "front" in views else (0.0, 0.0)
+    tw, th = views["top"].size if "top" in views else (0.0, 0.0)
+    rw, rh = views["right"].size if "right" in views else (0.0, 0.0)
+    if "right" in names and rw < 0.08 * max(fw, th, 1.0) and fh < 0.12 * max(fw, th, 1.0):
+        names = [n for n in names if n != "right"]
     if not any(views[n].visible for n in names):
         return {}, [], False
     return views, names, True
@@ -748,18 +772,26 @@ def _draw_notes_block(sheet: Sheet, heading: str, note_items: list[tuple[str, st
 
 def _write_and_verify(sheet: Sheet, part: PartInput, plan: InspectionPlan, dims: list[DrawingDimension],
                       record_views: list[str], out_dir: str, sheet_size: str, scale: float,
-                      metadata: dict | None, watermark: str | None, waivers: list[str] | None = None) -> Drawing:
-    os.makedirs(out_dir, exist_ok=True)
-    base = os.path.join(out_dir, f"{part.part_number}_{part.revision}")
+                      metadata: dict | None, watermark: str | None, waivers: list[str] | None = None,
+                      geo: PartGeometry | None = None) -> Drawing:
+    out_root = Path(out_dir).resolve()
+    out_root.mkdir(parents=True, exist_ok=True)
+    safe_pn = _safe_filename_part(part.part_number, "part")
+    safe_rev = _safe_filename_part(part.revision, "0")
+    base = str(out_root / f"{safe_pn}_{safe_rev}")
     svg, pdf, dxf = base + ".svg", base + ".pdf", base + ".dxf"
+    draft_svg, draft_pdf = _stamped_path(svg), _stamped_path(pdf)
+    for target in (svg, pdf, dxf, draft_svg, draft_pdf):
+        if not Path(target).resolve().is_relative_to(out_root):
+            raise ValueError(f"refusing to write outside output directory {out_root}: {target}")
     write_svg(sheet, svg)
     write_pdf(sheet, pdf, title=f"{part.part_number} rev {part.revision}", metadata=metadata)
-    for p_ in (_stamped_path(svg), _stamped_path(pdf)):
+    for p_ in (draft_svg, draft_pdf):
         if os.path.isfile(p_):
             os.remove(p_)
     if watermark:
-        write_svg(sheet, _stamped_path(svg), watermark=watermark)
-        write_pdf(sheet, _stamped_path(pdf), title=f"{part.part_number} rev {part.revision}",
+        write_svg(sheet, draft_svg, watermark=watermark)
+        write_pdf(sheet, draft_pdf, title=f"{part.part_number} rev {part.revision}",
                   metadata=metadata, watermark=watermark)
     write_dxf(sheet, dxf)
 
@@ -770,6 +802,11 @@ def _write_and_verify(sheet: Sheet, part: PartInput, plan: InspectionPlan, dims:
         reasons.append("characteristics not on the drawing: " + ", ".join(missing))
 
     out_ok = True
+    no_overlaps = True
+    fits_sheet = True
+    views_present = bool(record_views) and bool(sheet.prims)
+    geom_ok = True
+    dx: list = []
     try:
         dx = read_dxf_texts(dxf)
         balloons = set()
@@ -790,15 +827,60 @@ def _write_and_verify(sheet: Sheet, part: PartInput, plan: InspectionPlan, dims:
         out_ok = False
         reasons.append(f"output re-read failed: {e}")
 
+    try:
+        from mfgr.drawing_lint import read_svg
+        from mfgr.drawing_lint.rules import Config, Ctx, rule_lay02_overlaps
+
+        sm = read_svg(svg_text(sheet))
+        ov_hits = rule_lay02_overlaps(Ctx(sm, None, None, None, None, None, Config()))
+        if ov_hits:
+            no_overlaps = False
+            reasons.append(f"layout overlaps detected ({len(ov_hits)})")
+        tol_b = 1.5
+        for t in sm.texts:
+            x0, y0, x1, y1 = t.box
+            if x0 < -tol_b or y0 < -tol_b or x1 > sheet.width + tol_b or y1 > sheet.height + tol_b:
+                fits_sheet = False
+                reasons.append(f"text outside sheet bounds: {t.s!r}")
+                break
+        if fits_sheet:
+            for sg in sm.segs:
+                if min(sg.x1, sg.x2) < -tol_b or min(sg.y1, sg.y2) < -tol_b or max(sg.x1, sg.x2) > sheet.width + tol_b or max(sg.y1, sg.y2) > sheet.height + tol_b:
+                    fits_sheet = False
+                    reasons.append("line geometry extends outside sheet bounds")
+                    break
+    except Exception as exc:
+        log.warning("layout verification check failed for %s: %s", part.part_number, exc)
+        no_overlaps = False
+        fits_sheet = False
+        reasons.append(f"layout check failed: {exc}")
+
+    if not views_present:
+        reasons.append("no views present on drawing")
+    elif record_views != ["spec_sheet"]:
+        has_view_prim = any(
+            isinstance(getattr(el, "owner", None), str) and el.owner.startswith("view:")
+            for el in sheet.prims
+        )
+        if not has_view_prim:
+            views_present = False
+            reasons.append("missing view geometry primitives")
+
+    if geo is not None and max(geo.bbox.size) <= 1e-6 and record_views not in (["envelope"], ["spec_sheet"]):
+        geom_ok = False
+        reasons.append("geometry bounding box is degenerate")
+
     checks = {
         "all_characteristics_dimensioned": not missing,
-        "no_overlaps": True,
-        "fits_sheet": True,
-        "views_present": True,
+        "no_overlaps": no_overlaps,
+        "fits_sheet": fits_sheet,
+        "views_present": views_present,
         "outputs_valid": out_ok,
-        "geometry_matches_features": True,
+        "geometry_matches_features": geom_ok,
     }
     ready = all(checks.values()) and not reasons
+    fail_n = sum(1 for v in checks.values() if not v)
+    score = 1.0 if ready else round(max(0.2, 1.0 - 0.15 * max(fail_n, 1)), 2)
     return Drawing(
         part_number=part.part_number,
         revision=part.revision,
@@ -811,7 +893,7 @@ def _write_and_verify(sheet: Sheet, part: PartInput, plan: InspectionPlan, dims:
         checks=checks,
         waivers=list(waivers or []),
         required=True,
-        confidence=Confidence(score=1.0 if ready else 0.7, ready=ready, reasons=reasons,
+        confidence=Confidence(score=score, ready=ready, reasons=reasons,
                               estimates={"scale": scale}),
     )
 
@@ -870,13 +952,13 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
                 or "RECEIVING INSPECTION PER PLAN").upper()
 
     spec_rows = [
-        ("SUPPLIER", _sanitize_decimals(sup_str)),
-        ("MFR PART NO.", _sanitize_decimals(mpn_str.upper())),
+        ("SUPPLIER", sup_str),
+        ("MFR PART NO.", mpn_str.upper()),
         ("MAX ENVELOPE", _sanitize_decimals(env_str)),
         ("DECLARED MASS", mass_str),
         ("PACKAGE / KIT", _sanitize_decimals(qty_str)),
         ("INTERFACES", _sanitize_decimals(iface_str)),
-        ("GOVERNING SPEC", _sanitize_decimals(spec_str)),
+        ("GOVERNING SPEC", spec_str),
     ]
 
     title_text, overflow_desc = _resolve_short_title(part.description or "", part.part_number, opts)
@@ -907,12 +989,7 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
     note_items: list[tuple[str, str | None, int | None]] = [(g, None, None) for g in gen_notes]
     dims: list[DrawingDimension] = []
     for idx, c in enumerate(plan.characteristics, start=1):
-        txt = _sanitize_decimals(c.description.upper().rstrip("."))
-        if c.plus or c.minus:
-            if abs(c.plus - c.minus) < 1e-9:
-                txt += f" (±{c.plus:g} {c.unit.upper()})"
-            else:
-                txt += f" (+{c.plus:g}/-{c.minus:g} {c.unit.upper()})"
+        txt = _sanitize_decimals(c.description.upper().rstrip(".")) + _fmt_char_tol(c)
         note_items.append((txt, c.id, idx))
         dims.append(DrawingDimension(characteristic_id=c.id, view="notes", text=txt, balloon=idx))
 
@@ -1257,7 +1334,7 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
         log.debug("source-control fill/share waiver probe failed for %s: %s", part.part_number, exc)
 
     return _write_and_verify(sh, part, plan, dims, record_views, out_dir, chosen_sheet, chosen_scale,
-                             opts.get("metadata"), opts.get("watermark"), waivers=waivers)
+                             opts.get("metadata"), opts.get("watermark"), waivers=waivers, geo=geo)
 
 
 def draft_consumable_drawing(part: PartInput, geo: PartGeometry | None, plan: InspectionPlan,
@@ -1321,11 +1398,11 @@ def draft_consumable_drawing(part: PartInput, geo: PartGeometry | None, plan: In
         mass_suffix = f" ({part.mass_kg:.3f} KG EST)" if is_est else f" ({part.mass_kg:.3f} KG)"
 
     spec_rows = [
-        ("ITEM / MATERIAL", _sanitize_decimals((part.material or part.description or part.part_number).upper())),
-        ("SUPPLIER", _sanitize_decimals((part.supplier or "APPROVED SUPPLIER PER PO").upper())),
-        ("MFR PART NO.", _sanitize_decimals(_extract_mpn_fallback(part).upper())),
+        ("ITEM / MATERIAL", (part.material or part.description or part.part_number).upper()),
+        ("SUPPLIER", (part.supplier or "APPROVED SUPPLIER PER PO").upper()),
+        ("MFR PART NO.", _extract_mpn_fallback(part).upper()),
         ("UNIT / MASS", f"{(part.unit or 'EA').upper()}{mass_suffix}"),
-        ("GOVERNING SPEC", _sanitize_decimals((part.spec or "PER MANUFACTURER TDS & SDS").upper())),
+        ("GOVERNING SPEC", (part.spec or "PER MANUFACTURER TDS & SDS").upper()),
         ("CURE / PROCESS", f"{part.cure_min:g} MIN CURE PER TDS" if part.cure_min else "PER MANUFACTURER TDS"),
         ("STORAGE / SHELF", (
             f"{part.storage_temp.upper()}" if part.storage_temp else "DRY, COOL STORAGE PER SDS"
@@ -1359,12 +1436,7 @@ def draft_consumable_drawing(part: PartInput, geo: PartGeometry | None, plan: In
     dims: list[DrawingDimension] = []
     note_items: list[tuple[str, str | None, int | None]] = [(g, None, None) for g in gen_notes]
     for idx, c in enumerate(plan.characteristics, start=1):
-        txt = _sanitize_decimals(c.description.upper().rstrip("."))
-        if c.plus or c.minus:
-            if abs(c.plus - c.minus) < 1e-9:
-                txt += f" (±{c.plus:g} {c.unit.upper()})"
-            else:
-                txt += f" (+{c.plus:g}/-{c.minus:g} {c.unit.upper()})"
+        txt = _sanitize_decimals(c.description.upper().rstrip(".")) + _fmt_char_tol(c)
         note_items.append((txt, c.id, idx))
         dims.append(DrawingDimension(characteristic_id=c.id, view="notes", text=txt, balloon=idx))
 
@@ -1386,4 +1458,4 @@ def draft_consumable_drawing(part: PartInput, geo: PartGeometry | None, plan: In
         log.debug("source-control fill/share waiver probe failed for %s: %s", part.part_number, exc)
 
     return _write_and_verify(sh, part, plan, dims, ["spec_sheet"], out_dir, chosen_sheet, 1.0,
-                             opts.get("metadata"), opts.get("watermark"), waivers=waivers)
+                             opts.get("metadata"), opts.get("watermark"), waivers=waivers, geo=geo)

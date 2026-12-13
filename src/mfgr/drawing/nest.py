@@ -9,6 +9,9 @@ DXF) obeying the >= 40% sheet-width view-scale rule.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
 import math
 import re
 from dataclasses import dataclass
@@ -41,6 +44,8 @@ from mfgr.drawing.sheet import (
     wrap_text,
 )
 from mfgr.model import ShopConfig
+
+_log = logging.getLogger(__name__)
 
 Pt = tuple[float, float]
 
@@ -144,6 +149,54 @@ class NestInput(BaseModel):
     status: str | None = None
     checked_by: str = ""
     approved_by: str = ""
+    content_hash: str = ""
+    signer_record: dict | None = None
+
+
+def compute_nest_content_hash(nest: NestInput) -> str:
+    """Compute a deterministic SHA-256 content hash over the nest specification and part geometry."""
+    payload = {
+        "nest_id": nest.nest_id,
+        "revision": nest.revision,
+        "description": nest.description,
+        "material_code": nest.material_code,
+        "stock": (nest.stock_length_mm, nest.stock_width_mm, nest.stock_thickness_mm),
+        "margin_mm": nest.margin_mm,
+        "kerf_mm": nest.kerf_mm,
+        "process": nest.process,
+        "part_map": {
+            k: v.model_dump(mode="json")
+            for k, v in sorted(nest.part_map.items())
+        },
+        "parts": [
+            p.model_dump(mode="json")
+            for p in nest.parts
+        ],
+        "notes": list(nest.notes),
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _is_verified_nest_release(nest: NestInput) -> bool:
+    """Verify independent checker/approver identities, revision match, and SHA-256 integrity."""
+    chk = nest.checked_by.strip()
+    app = nest.approved_by.strip()
+    if not chk or not app or chk.lower() == app.lower():
+        return False
+    rec = nest.signer_record
+    if not isinstance(rec, dict):
+        return False
+    if str(rec.get("rev") or nest.revision).strip() != nest.revision.strip():
+        return False
+    if str(rec.get("checked_by") or "").strip() != chk or str(rec.get("approved_by") or "").strip() != app:
+        return False
+    expected = compute_nest_content_hash(nest)
+    if str(rec.get("content_hash") or "").strip() != expected:
+        return False
+    if nest.content_hash.strip() and nest.content_hash.strip() != expected:
+        return False
+    return True
 
 
 class NestDocument(BaseModel):
@@ -200,6 +253,8 @@ def _poly_perimeter(pts: list[Pt], closed: bool = True) -> float:
 
 
 def _poly_bbox(pts: list[Pt]) -> Rect:
+    if not pts:
+        raise ValueError("cannot compute bounding box of an empty polygon")
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
     return (min(xs), min(ys), max(xs), max(ys))
@@ -747,26 +802,32 @@ def parse_nest_dxf(
 
 def _rotate_part_dict(p: dict, deg: float) -> dict:
     """Rotate all geometry of a parsed nest part dict by ``deg`` CCW and normalize bbox to (0, 0)."""
+    outer_in = p.get("outer")
+    if not outer_in or len(outer_in) < 3:
+        raise ValueError(f"nest part {p.get('nest_id', '<unknown>')!r} has missing or degenerate outer contour")
     rad = math.radians(deg)
     ca, sa = math.cos(rad), math.sin(rad)
 
     def _rot(pt: Pt) -> Pt:
         return (pt[0] * ca - pt[1] * sa, pt[0] * sa + pt[1] * ca)
 
-    outer = [_rot(pt) for pt in p["outer"]]
-    holes = [[_rot(pt) for pt in hl] for hl in p.get("holes", [])]
-    drills = [(*_rot((x, y)), d) for x, y, d in p.get("drills", [])]
-    scribes = [[_rot(pt) for pt in sc] for sc in p.get("scribes", [])]
+    outer = [_rot(pt) for pt in outer_in]
+    holes = [[_rot(pt) for pt in hl] for hl in (p.get("holes") or [])]
+    drills = [(*_rot((x, y)), d) for x, y, d in (p.get("drills") or [])]
+    scribes = [[_rot(pt) for pt in sc] for sc in (p.get("scribes") or [])]
     x0, y0, x1, y1 = _poly_bbox(outer)
+    pw, ph = x1 - x0, y1 - y0
+    prior_deg = float(p.get("rotated_deg", 0.0) or 0.0)
     return {
         **p,
         "outer": [(x - x0, y - y0) for x, y in outer],
         "holes": [[(x - x0, y - y0) for x, y in hl] for hl in holes],
         "drills": [(x - x0, y - y0, d) for x, y, d in drills],
         "scribes": [[(x - x0, y - y0) for x, y in sc] for sc in scribes],
-        "w": x1 - x0,
-        "h": y1 - y0,
-        "rotated_deg": round(deg, 2),
+        "w": pw,
+        "h": ph,
+        "bbox": (0.0, 0.0, pw, ph),
+        "rotated_deg": round((prior_deg + deg) % 360.0, 2),
     }
 
 
@@ -783,7 +844,9 @@ def repack_nest_to_bed(
     """Repack parsed nest parts onto standard-size router bed sheets with optional spar-scribe
     ``0° WARP`` alignment and L/R twin orientation consistency."""
     norm: list[dict] = []
-    for p in raw_parts:
+    for idx_p, p in enumerate(raw_parts):
+        if not isinstance(p, dict) or not p.get("outer") or len(p["outer"]) < 3:
+            raise ValueError(f"raw_parts[{idx_p}] missing valid outer polygon (>= 3 points)")
         bb = p.get("bbox") or _poly_bbox(p["outer"])
         w, h = bb[2] - bb[0], bb[3] - bb[1]
         deg = 0.0
@@ -808,15 +871,20 @@ def repack_nest_to_bed(
         norm.append(_rotate_part_dict(p, deg))
 
     if align_symmetric_twins:
-        # Align L/R twin panels whose W/H are swapped by 90° (e.g. G35 328.5x330 vs G33/G34/G36 330x328.5)
-        for i, a in enumerate(norm):
+        # Align L/R twin panels using an immutable pre-pass snapshot so rotation is order-independent
+        snapshot = list(norm)
+        aligned: list[dict] = []
+        for i, a in enumerate(snapshot):
             if a["w"] > 100.0 and a["h"] > 100.0 and a["h"] > a["w"]:
                 twins = [
-                    b for b in norm
-                    if abs(b["w"] - a["h"]) < 1.5 and abs(b["h"] - a["w"]) < 1.5 and b["w"] > b["h"]
+                    b for j, b in enumerate(snapshot)
+                    if j != i and abs(b["w"] - a["h"]) < 1.5 and abs(b["h"] - a["w"]) < 1.5 and b["w"] > b["h"]
                 ]
                 if twins:
-                    norm[i] = _rotate_part_dict(a, 90.0)
+                    aligned.append(_rotate_part_dict(a, 90.0))
+                    continue
+            aligned.append(a)
+        norm = aligned
 
     # Shelf-pack tallest-first onto stock_length_mm x stock_width_mm beds
     norm.sort(key=lambda d: (-d["h"], -d["w"], d.get("nest_id", "")))
@@ -844,12 +912,14 @@ def repack_nest_to_bed(
                     shelves.append([y_new, ph, margin_mm + pw + gap_mm])
                     ok = True
             if ok:
+                shifted_outer = [(x + ox, y + oy) for x, y in p["outer"]]
                 placed.append({
                     **p,
-                    "outer": [(x + ox, y + oy) for x, y in p["outer"]],
-                    "holes": [[(x + ox, y + oy) for x, y in hl] for hl in p["holes"]],
-                    "drills": [(x + ox, y + oy, d) for x, y, d in p["drills"]],
-                    "scribes": [[(x + ox, y + oy) for x, y in sc] for sc in p["scribes"]],
+                    "outer": shifted_outer,
+                    "holes": [[(x + ox, y + oy) for x, y in hl] for hl in (p.get("holes") or [])],
+                    "drills": [(x + ox, y + oy, d) for x, y, d in (p.get("drills") or [])],
+                    "scribes": [[(x + ox, y + oy) for x, y in sc] for sc in (p.get("scribes") or [])],
+                    "bbox": _poly_bbox(shifted_outer),
                 })
             else:
                 next_rem.append(p)
@@ -1140,6 +1210,9 @@ def check_nest(
     # NST-01: All nested contours lie inside stock margin
     f01: list[str] = []
     for p in parts:
+        if len(p.outer) < 3:
+            f01.append(f"{p.nest_id}: missing or degenerate outer contour (< 3 vertices)")
+            continue
         x0, y0, x1, y1 = _poly_bbox(p.outer)
         if x0 < m - 1e-3 or y0 < m - 1e-3 or x1 > L - m + 1e-3 or y1 > W - m + 1e-3:
             f01.append(f"{p.nest_id} ({x0:.1f},{y0:.1f})-({x1:.1f},{y1:.1f}) violates {m:g} mm stock margin "
@@ -1150,7 +1223,11 @@ def check_nest(
     # NST-02: Minimum part-to-part gap exceeds tool/kerf diameter
     f02: list[str] = []
     for i, a in enumerate(parts):
+        if len(a.outer) < 3:
+            continue
         for b in parts[i + 1:]:
+            if len(b.outer) < 3:
+                continue
             d = _poly_poly_dist(a.outer, b.outer, cutoff=nest.kerf_mm)
             if d < nest.kerf_mm - 1e-3:
                 f02.append(f"{a.nest_id} and {b.nest_id} clearance {d:.2f} mm < kerf/bit {nest.kerf_mm:g} mm")
@@ -1512,7 +1589,7 @@ def nest_sheet(
             drawn_by=f"{owner_name} {date}".strip(),
             checked_by=nest.checked_by,
             approved_by=nest.approved_by,
-            status=nest.status or ("RELEASED" if (nest.checked_by and nest.approved_by) else "CHECK PRINT"),
+            status=_resolve_nest_status(nest),
         )
     else:
         extra: list[tuple[str, str]] = [("DOC TYPE", "NEST LAYOUT")]
@@ -2154,6 +2231,28 @@ def nest_sheet(
     return NestSheetOut(document=doc, sheet=sh, choice=choice, summary=summary)
 
 
+def _resolve_nest_status(nest: NestInput) -> str:
+    """Gate RELEASED title-block stamp behind verified independent signers + SHA-256 content integrity."""
+    verified = _is_verified_nest_release(nest)
+    raw_status = (nest.status or "").strip()
+    if verified:
+        return raw_status or "RELEASED"
+    if raw_status:
+        up = raw_status.upper()
+        if "RELEASE" in up and "PRE-RELEASE" not in up and "CHECK PRINT" not in up:
+            _log.warning("Unverified RELEASED status %r on nest %s downgraded to CHECK PRINT", raw_status, nest.nest_id)
+            return "CHECK PRINT"
+        return raw_status
+    return "CHECK PRINT"
+
+
+def _safe_nest_slug(raw: str, fallback: str) -> str:
+    """Sanitize a filename component and strip traversal segments."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip())
+    cleaned = cleaned.replace("..", "_").strip("._-")
+    return cleaned or fallback
+
+
 def write_nest_layout(
     nest: NestInput,
     out_dir: str | Path,
@@ -2165,26 +2264,32 @@ def write_nest_layout(
     write_master_dxf: bool = True,
 ) -> tuple[NestSheetOut, dict[str, Path]]:
     """Render and write SVG, PDF, drawing DXF, and optionally master cut DXF + JSON manifest."""
-    out = Path(out_dir)
+    out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     res = nest_sheet(nest, shop=shop, requested_sheet=requested_sheet, date=date)
-    safe_id = re.sub(r"[^A-Za-z0-9._-]+", "_", nest.nest_id)
-    stem = f"{safe_id}_{nest.revision}"
+    safe_id = _safe_nest_slug(nest.nest_id, "nest")
+    safe_rev = _safe_nest_slug(nest.revision, "0")
+    stem = f"{safe_id}_{safe_rev}"
     meta = None
     if shop and shop.title_block:
         t = shop.title_block
         meta = {"creator": t.pdf_creator, "producer": t.pdf_producer, "author": t.pdf_author}
-    p_svg = out / f"{stem}_nest.svg"
-    p_pdf = out / f"{stem}_nest.pdf"
-    p_dxf = out / f"{stem}_sheet.dxf"
-    p_json = out / f"{stem}_nest.json"
+    p_svg = (out / f"{stem}_nest.svg").resolve()
+    p_pdf = (out / f"{stem}_nest.pdf").resolve()
+    p_dxf = (out / f"{stem}_sheet.dxf").resolve()
+    p_json = (out / f"{stem}_nest.json").resolve()
+    for path_obj in (p_svg, p_pdf, p_dxf, p_json):
+        if not path_obj.is_relative_to(out):
+            raise ValueError(f"refusing to write outside output directory {out}: {path_obj}")
     write_svg(res.sheet, str(p_svg), watermark=watermark)
     write_pdf(res.sheet, str(p_pdf), title=f"{nest.nest_id} rev {nest.revision} nest layout",
               metadata=meta, watermark=watermark)
     write_dxf(res.sheet, str(p_dxf), metadata=meta)
     paths: dict[str, Path] = {"svg": p_svg, "pdf": p_pdf, "dxf": p_dxf, "json": p_json}
     if write_master_dxf:
-        p_master = out / f"{stem}_master.dxf"
+        p_master = (out / f"{stem}_master.dxf").resolve()
+        if not p_master.is_relative_to(out):
+            raise ValueError(f"refusing to write master DXF outside output directory {out}: {p_master}")
         saved_by = (
             (meta or {}).get("author")
             or (meta or {}).get("creator")

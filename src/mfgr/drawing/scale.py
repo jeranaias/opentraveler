@@ -8,6 +8,7 @@ every scaled sheet obeys one standard ISO 5455 scale table and one legibility ru
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -159,22 +160,38 @@ def choose_sheet_and_scale(
     vmap: dict[str, tuple[float, float]] = (
         {"main": views} if isinstance(views, tuple) else dict(views)
     )
+    norm_requested = requested_sheet if requested_sheet in ALL_SHEETS else "A3"
     if not vmap:
-        W, H = ALL_SHEETS.get(requested_sheet, ISO_SHEETS["A3"])
-        return ScaleChoice(requested_sheet, (W, H), 1.0, "1:1", 0.0, 0.0, False, note="no views supplied")
+        W, H = ALL_SHEETS[norm_requested]
+        note = "no views supplied"
+        if norm_requested != requested_sheet:
+            note = f"no views supplied; normalized unknown requested_sheet {requested_sheet!r} to {norm_requested}"
+        return ScaleChoice(norm_requested, (W, H), 1.0, "1:1", 0.0, 0.0, False, note=note)
+
+    tried: list[dict] = []
+    if (units or "").strip().lower() in ("in", "inch", "inches"):
+        default_sheets = ["A", "B", "C", "D"]
+    else:
+        default_sheets = ["A4", "A3", "A2", "A1", "A0"]
 
     if candidate_sheets is not None:
-        sheets = list(candidate_sheets)
-    elif (units or "").strip().lower() in ("in", "inch", "inches"):
-        sheets = ["A", "B", "C", "D"]
+        sheets = []
+        for sz in candidate_sheets:
+            if sz in ALL_SHEETS:
+                if sz not in sheets:
+                    sheets.append(sz)
+            else:
+                tried.append({"sheet": sz, "scale": None, "fits": False, "width_share": 0.0,
+                              "meets_width_rule": False, "broken": False, "error": "unknown sheet size"})
+        if not sheets:
+            sheets = list(default_sheets)
     else:
-        sheets = ["A4", "A3", "A2", "A1", "A0"]
-    if requested_sheet in ALL_SHEETS and requested_sheet not in sheets:
+        sheets = list(default_sheets)
+    if norm_requested in ALL_SHEETS and norm_requested not in sheets:
         if (units or "").strip().lower() not in ("mm", "in", "inch", "inches"):
-            sheets.insert(0, requested_sheet)
+            sheets.insert(0, norm_requested)
 
     ordered_scales = sorted(set(scales), reverse=True)
-    tried: list[dict] = []
     valid_unbroken: list[ScaleChoice] = []
     fit_unbroken: list[ScaleChoice] = []
 
@@ -194,7 +211,7 @@ def choose_sheet_and_scale(
                 return False
         return True
 
-    for size in sheets:
+    for size in [sz for sz in sheets if sz in ALL_SHEETS]:
         W, H = ALL_SHEETS[size]
         for s in ordered_scales:
             gw, gh, lw = _layout_extents(vmap, layout, s, view_gap)
@@ -291,7 +308,7 @@ def _choose_broken(
     cands: list[ScaleChoice] = []
     sheet_rank = {sz: i for i, sz in enumerate(sheets)}
 
-    for size in sheets:
+    for size in [sz for sz in sheets if sz in ALL_SHEETS]:
         W, H = ALL_SHEETS[size]
         # Target drawn width of the broken longitudinal view: 52% of sheet width (safely >= 40%)
         target_drawn_w = max(min_width_share + 0.12, 0.52) * W
@@ -956,15 +973,29 @@ def broken_part_sheet(
     return BrokenSheetResult(sheet=sh, choice=choice, broken_front=bv, summary=summary)
 
 
+def _safe_filename_component(raw: str, fallback: str) -> str:
+    """Sanitize a filename component and strip traversal tokens."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip())
+    cleaned = cleaned.replace("..", "_").strip("._-")
+    return cleaned or fallback
+
+
 def write_broken_part_sheet(
     spec: BrokenPartSpec, out_dir: str | Path, shop: ShopConfig | None = None,
     *, requested_sheet: str = "A3", date: str = "2026-01-01", watermark: str | None = None,
 ) -> tuple[BrokenSheetResult, dict[str, Path]]:
-    out = Path(out_dir)
+    out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     res = broken_part_sheet(spec, shop=shop, requested_sheet=requested_sheet, date=date)
-    stem = f"{spec.part_number}_{spec.revision}"
-    svg, pdf, dxf = out / f"{stem}.svg", out / f"{stem}.pdf", out / f"{stem}.dxf"
+    safe_pn = _safe_filename_component(spec.part_number, "part")
+    safe_rev = _safe_filename_component(spec.revision, "0")
+    stem = f"{safe_pn}_{safe_rev}"
+    svg = (out / f"{stem}.svg").resolve()
+    pdf = (out / f"{stem}.pdf").resolve()
+    dxf = (out / f"{stem}.dxf").resolve()
+    for path_obj in (svg, pdf, dxf):
+        if not path_obj.is_relative_to(out):
+            raise ValueError(f"refusing to write outside output directory {out}: {path_obj}")
     write_svg(res.sheet, str(svg), watermark=watermark)
     write_pdf(res.sheet, str(pdf), title=f"{spec.part_number} rev {spec.revision}", watermark=watermark)
     write_dxf(res.sheet, str(dxf))

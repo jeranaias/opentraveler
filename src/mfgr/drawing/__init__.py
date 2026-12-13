@@ -38,7 +38,7 @@ from .cylindrical_hatch import (
     sanitize_drawing_title,
     write_cylindrical_hatch_drawing,
 )
-from .draft import draft_drawing
+from .draft import _draft_drawing as draft_drawing_full, draft_drawing as _draft_drawing_compat
 from .special import draft_buy_drawing, draft_consumable_drawing
 from .kit import KitGeometry, KitPiece, analyze_kit_solids, draft_kit_drawing, is_disconnected_kit
 from .nest import (
@@ -140,6 +140,7 @@ __all__ = [
     "draft_cylindrical_hatch_sheet",
     "draft_cylindrical_shell_sheet",
     "draft_drawing",
+    "draft_drawing_full",
     "draft_kit_drawing",
     "draw_break_symbols",
     "extract_section_edges",
@@ -158,3 +159,40 @@ __all__ = [
     "write_nest_dxf",
     "write_nest_layout",
 ]
+
+
+def draft_drawing(
+    part,
+    step_path: str,
+    geo,
+    plan,
+    out_dir: str,
+    sheet_size: str = "A3",
+    notes: list[str] | None = None,
+    options: dict | None = None,
+    *,
+    metadata: dict | None = None,
+    watermark: str | None = None,
+    family: str | None = None,
+    keep_end_view: bool | None = None,
+):
+    """Draft a drawing sheet, forwarding both options dicts and explicit keyword flags."""
+    merged = dict(options) if options is not None else {}
+    if metadata is not None:
+        merged["metadata"] = metadata
+    if watermark is not None:
+        merged["watermark"] = watermark
+    if family is not None:
+        merged["family"] = family
+    if keep_end_view is not None:
+        merged["keep_end_view"] = keep_end_view
+    return _draft_drawing_compat(
+        part,
+        step_path,
+        geo,
+        plan,
+        out_dir,
+        sheet_size=sheet_size,
+        notes=notes,
+        options=merged if (options is not None or merged) else None,
+    )

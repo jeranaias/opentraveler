@@ -30,34 +30,64 @@ def _size(c, f) -> float | None:
     m = re.search(r"\bz(\d+(?:\.\d+)?)", c.description)
     if m:
         return float(m.group(1))
-    legs = [v for k, v in f.params.items() if re.fullmatch(r"leg_[xyz]", k)]
+    legs = [float(v) for k, v in f.params.items() if re.fullmatch(r"leg_[xyz]", k) and v is not None]
     return min(legs) if legs else None
+
+
+def _tol_pair(c) -> tuple[float, float]:
+    """Coerce nullable plus/minus limits on a weld characteristic to floats."""
+    return (float(c.plus or 0.0), float(c.minus or 0.0))
+
+
+def _record_skip(b: Builder, c, reason: str) -> None:
+    """Record an unplaceable weld characteristic on the Builder instead of dropping it silently."""
+    skipped = getattr(b, "skipped_welds", None)
+    if skipped is None:
+        skipped = []
+        b.skipped_welds = skipped
+    skipped.append((c, reason))
+    reasons = getattr(b, "reasons", None)
+    if reasons is None:
+        reasons = []
+        b.reasons = reasons
+    msg = f"weld {c.id} ({c.feature_id}) skipped: {reason}"
+    if msg not in reasons:
+        reasons.append(msg)
 
 
 def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
     """Adds a weld symbol callout for each group of like beads; returns the rows placed."""
-    feats = {f.id: f for f in b.geo.features if f.kind == FeatureKind.weld and f.location is not None}
-    rows = [c for c in chars if c.kind == "weld" and c.feature_id in feats]
+    all_feats = {f.id: f for f in b.geo.features if f.kind == FeatureKind.weld}
+    feats = {fid: f for fid, f in all_feats.items() if f.location is not None}
+    rows = [c for c in chars if c.kind == "weld" and c.feature_id in all_feats]
     order = sorted(names, key=lambda n: n != getattr(b, "section_view", None))
     items = []
     for c in rows:
-        f = feats[c.feature_id]
+        f = all_feats[c.feature_id]
+        if f.location is None:
+            _record_skip(b, c, "missing weld location")
+            continue
         size = _size(c, f)
-        if size is None or f.axis is None:
+        if size is None:
+            _record_skip(b, c, "missing weld leg size")
+            continue
+        if f.axis is None:
+            _record_skip(b, c, "missing weld axis")
             continue
         v = next((b.views[n] for n in order if b.views[n].looks_along(_vec(f.axis))), None)
         if v is None:
+            _record_skip(b, c, "no view looking along weld axis")
             continue
         x, y = v.project(_vec(f.location))
         # a plan row per joint: both beads of a both-sides joint on one row, one symbol
-        joint = len([x for x in (c.feature_ids or []) if x in feats]) == 2
+        joint = len([fid for fid in (c.feature_ids or []) if fid in feats]) == 2
         items.append({"c": c, "v": v, "pt": (x, y), "size": size, "len": float(f.params.get("length") or 0.0),
                       "joint": joint})
     placed = []
     # AWS A2.4: the symbol carries the bare size; the limits most rows share go in one
     # note ("FILLET WELD SIZES +1/0 UNLESS OTHERWISE SPECIFIED."), any other row's stay
     # with its size as the exception the note allows
-    lims = Counter((float(it["c"].plus), float(it["c"].minus)) for it in items if it["c"].plus or it["c"].minus)
+    lims = Counter(_tol_pair(it["c"]) for it in items if _tol_pair(it["c"]) != (0.0, 0.0))
     general = min(lims, key=lambda l: (-lims[l], l)) if lims else None
     used: set[int] = set()
     for i, it in enumerate(items):
@@ -93,8 +123,11 @@ def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
         size, length = it["size"], it["len"]
         c0 = it["c"]
         sz = num(size)
-        if (c0.plus or c0.minus) and (float(c0.plus), float(c0.minus)) != general:
-            sz += f" +{num(c0.plus)}/" + (f"-{num(c0.minus)}" if c0.minus else "0")
+        plus, minus = _tol_pair(c0)
+        if (plus, minus) != (0.0, 0.0) and (plus, minus) != general:
+            p_str = f"+{num(plus)}" if plus else "+0"
+            m_str = f"-{num(minus)}" if minus else "0"
+            sz += f" {p_str}/{m_str}"
         # the text line is the symbol's width: size, the triangle's room, length
         a = Ann(b.nid("W"), "callout", it["v"].name, [[f"{sz}      {num(length)}"]], target=it["pt"],
                 target_r=0.0)
@@ -110,8 +143,9 @@ def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
         placed += a.extra_chars
     if general is not None:
         plus, minus = general
-        lim = f"+{num(plus)}/" + (f"-{num(minus)}" if minus else "0")
-        b.add(Ann(b.nid("N"), "note", None, [[f"FILLET WELD SIZES {lim} UNLESS OTHERWISE SPECIFIED."]]))
+        p_str = f"+{num(plus)}" if plus else "+0"
+        m_str = f"-{num(minus)}" if minus else "0"
+        b.add(Ann(b.nid("N"), "note", None, [[f"FILLET WELD SIZES {p_str}/{m_str} UNLESS OTHERWISE SPECIFIED."]]))
     return placed
 
 
