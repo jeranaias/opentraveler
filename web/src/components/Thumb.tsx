@@ -29,6 +29,8 @@ export const Thumb = memo(function Thumb(props: { draftId: string; thumb?: { lig
   const imgRef = useRef<HTMLImageElement>(null);
   useEffect(() => {
     setImgFailed(null);
+  }, [given]);
+  useEffect(() => {
     const el = imgRef.current;
     if (given && el?.complete && el.naturalWidth > 0 && loadedSrc !== given) setLoadedSrc(given);
   }, [given, loadedSrc]);

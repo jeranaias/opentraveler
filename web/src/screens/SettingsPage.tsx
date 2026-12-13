@@ -228,6 +228,7 @@ function PeoplePanel(props: { canSeeAdmin: boolean }) {
   const [p, setP] = useState<People | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
+    if (!props.canSeeAdmin) return;
     const ac = new AbortController();
     void (async () => {
       try {
@@ -240,7 +241,7 @@ function PeoplePanel(props: { canSeeAdmin: boolean }) {
       }
     })();
     return () => ac.abort();
-  }, []);
+  }, [props.canSeeAdmin]);
   if (!props.canSeeAdmin) {
     return (
       <section className="card ops-card">

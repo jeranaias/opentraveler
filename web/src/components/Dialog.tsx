@@ -100,7 +100,7 @@ export function Dialog(props: {
       <div className={`dialog${props.wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-label={props.title} ref={ref}>
         <header>
           <h2>{props.title}</h2>
-          <button type="button" className="btn icon ghost" aria-label="Close" title="Close (Esc)" onClick={onClose}>
+          <button type="button" className="btn icon ghost" aria-label="Close" title="Close (Esc)" onClick={attemptClose}>
             <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
               <path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>

@@ -10,7 +10,7 @@ import { findFreePort, parsePositiveInt } from "../scripts/pw-shared.mjs";
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const out = process.env.A11Y_DIST ? resolve(web, process.env.A11Y_DIST) : join(web, "dist-a11y");
-if (out !== web && !out.startsWith(web + sep)) {
+if (!out.startsWith(web + sep)) {
   throw new Error(`Refusing A11Y_DIST outside web root (${web}): ${out}`);
 }
 const requestedPort = parsePositiveInt(process.env.A11Y_PORT ?? "8894", "A11Y_PORT", 1024, 65535);

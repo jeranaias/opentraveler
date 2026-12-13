@@ -436,7 +436,7 @@ export function PartsList(props: {
       const typing = !!t && (t.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName));
       if (e.key === "/" && !typing) { e.preventDefault(); search.current?.focus(); return; }
       if (typing) return;
-      if (t?.closest("button, a:not([data-idx])")) return;
+      if (t?.closest("button:not([data-idx]), a:not([data-idx])")) return;
       if (e.key === "u") { e.preventDefault(); setUpload({ file: null }); return; }
       const atRaw = (document.activeElement as HTMLElement | null)?.dataset?.idx;
       const curIdx = atRaw == null ? -1 : Number(atRaw);
