@@ -19,10 +19,35 @@ def _l_bracket(x: float, y: float, w: float, h: float, leg: float) -> list[tuple
 
 
 def _gusset(x: float, y: float, w: float, h: float, flat: float = 20.0) -> list[tuple[float, float]]:
+    """Build a non-self-intersecting chamfered gusset polygon; requires 0 < flat < min(w, h)."""
+    if w <= 0 or h <= 0:
+        raise ValueError(f"gusset dimensions must be positive: w={w}, h={h}")
+    if flat <= 0 or flat >= min(w, h):
+        raise ValueError(f"gusset flat ({flat}) must satisfy 0 < flat < min(w, h) ({min(w, h)})")
     return [(x, y), (x + w, y), (x + w, y + flat), (x + flat, y + h), (x, y + h)]
 
 
+def verify_nest_schema_fields() -> None:
+    """Guard against silent kwarg drift between example_nest() and NestInput/NestPart/NestPartRef."""
+    expected_input = {
+        "nest_id", "revision", "description", "project", "material_code",
+        "stock_length_mm", "stock_width_mm", "stock_thickness_mm",
+        "margin_mm", "kerf_mm", "bridge_tab_mm", "process",
+        "part_map", "parts", "notes",
+    }
+    expected_part = {"nest_id", "outer", "holes", "drills", "scribes"}
+    expected_ref = {"part_number", "revision", "description"}
+    for cls, need in ((NestInput, expected_input), (NestPart, expected_part), (NestPartRef, expected_ref)):
+        fields = set(cls.model_fields) if hasattr(cls, "model_fields") else set(getattr(cls, "__dataclass_fields__", ()))
+        missing = need - fields
+        if missing:
+            raise TypeError(f"{cls.__name__} missing expected fields: {sorted(missing)}")
+
+
 def example_nest() -> NestInput:
+    verify_nest_schema_fields()
+    # Downstream nest tracking keys parts by unique nest_id (P01..P08); P05 and P06 intentionally
+    # share spec-equivalent part_number EX-GUS-105 across distinct chassis gusset profiles.
     part_map = {
         "P01": NestPartRef(part_number="EX-PLT-101", revision="A", description="Deck base plate"),
         "P02": NestPartRef(part_number="EX-PLT-102", revision="A", description="Bulkhead frame"),

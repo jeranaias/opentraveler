@@ -11,9 +11,11 @@ On by default (DEFAULT_V2); MFGR_DRAWING_V2 without "choose" keeps the v1 sheet.
 
 from __future__ import annotations
 
-import os
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
+
+from .flags import SHEET_DEFAULT_ON, parse_v2_flag
 
 TOP_N = 4  # candidates linted
 MAX_RENDERS = 18  # renders spent looking for them (three sheet sizes)
@@ -61,25 +63,19 @@ def sheet_candidates(requested: str, units: str | None = None) -> list[str]:
 
 
 # parts on by default (no hero sheet scores worse): "-bind" or "v1" turns bind-by-measure off
-DEFAULT_V2: frozenset[str] = frozenset({"datums", "choose", "order", "lift", "bind", "origin"})
+DEFAULT_V2: frozenset[str] = SHEET_DEFAULT_ON
 
 
 def v2(flag: str) -> bool:
-    """The sheet-lane switches, read the way flags.v2 reads MFGR_DRAWING_V2 (one variable,
-    one meaning): a listed part is on, "-name" turns one off, "v1" turns every default off,
-    "all" turns every part on; otherwise DEFAULT_V2 decides."""
-    toks = {p.strip().lower() for p in os.environ.get("MFGR_DRAWING_V2", "").split(",") if p.strip()}
-    flag = flag.lower()
-    if f"-{flag}" in toks:
-        return False
-    if flag in toks or "all" in toks:
-        return True
-    return flag in DEFAULT_V2 and "v1" not in toks
+    """The sheet-lane switches, delegating to ``flags.parse_v2_flag`` with ``DEFAULT_V2``."""
+    return parse_v2_flag(flag, defaults=DEFAULT_V2)
 
 
-def half_scale(s: float, scales: list[float]) -> float:
-    """The largest standard scale at or below half of s (5:1 -> 2:1, 1:1 -> 1:2)."""
-    return max([c for c in scales if c <= s / 2 + 1e-9], default=s / 2)
+def half_scale(s: float, scales: list[float]) -> float | None:
+    """The largest standard scale at or below half of s (5:1 -> 2:1, 1:1 -> 1:2),
+    or None when no scale in ``scales`` is at or below ``s / 2``."""
+    cands = [c for c in scales if c <= s / 2 + 1e-9]
+    return max(cands) if cands else None
 
 
 def recommend_sheet_and_scale(
@@ -109,42 +105,92 @@ def recommend_sheet_and_scale(
     )
 
 
+def _format_lint_entry(v: Any) -> str:
+    sev = getattr(v, "severity", None)
+    sev_s = getattr(sev, "value", sev)
+    if sev_s is None:
+        sev_s = "?"
+    rule = getattr(v, "rule", "?")
+    msg = getattr(v, "message", None)
+    if msg is None:
+        msg = str(v)
+    return f"{sev_s} {rule} {msg}"
+
+
 @dataclass
 class Cand:
     size: str
     scale: float
     iso_max: float
     iso_top: bool
-    attempt: Any = None
+    attempt: Any = field(default=None, compare=False)
     hard: list[str] = field(default_factory=list)
     found: list | None = None
     score: int | None = None
 
     def log(self) -> dict:
-        return {"sheet": self.size, "scale": self.scale, "iso": getattr(self.attempt, "iso_scale", None),
-                "iso_max": self.iso_max, "iso_top": self.iso_top, "hard": self.hard[:10],
-                "problems": list(getattr(self.attempt, "problems", []))[:10], "lint_score": self.score,
-                "lint": [f"{v.severity.value} {v.rule} {v.message}" for v in (self.found or [])][:20]}
+        problems = list(getattr(self.attempt, "problems", None) or ())[:10]
+        return {
+            "sheet": self.size,
+            "scale": self.scale,
+            "iso": getattr(self.attempt, "iso_scale", None),
+            "iso_max": self.iso_max,
+            "iso_top": self.iso_top,
+            "hard": self.hard[:10],
+            "problems": problems,
+            "lint_score": self.score,
+            "lint": [_format_lint_entry(v) for v in (self.found or [])][:20],
+        }
+
+
+def _evaluate_constraints(
+    at: Any, fits: list[str], s: float, scales: list[float],
+) -> list[tuple[str, bool, bool, str]]:
+    """Evaluate sheet constraints into structured ``(code, is_soft, is_undersized, msg)`` entries."""
+    entries: list[tuple[str, bool, bool, str]] = [("fit", False, False, msg) for msg in fits]
+    problems = [str(p) for p in (getattr(at, "problems", None) or ()) if p is not None]
+    for p in problems:
+        if "fit" in p or "no room" in p:
+            entries.append(("problem", False, False, p))
+    iso = getattr(at, "iso_scale", None)
+    if iso is not None:
+        hs = half_scale(s, scales)
+        if hs is None:
+            if scales and iso < min(scales) - 1e-9:
+                entries.append((
+                    "iso_scale",
+                    False,
+                    False,
+                    f"pictorial at {iso:g} is below minimum standard scale {min(scales):g}",
+                ))
+        elif iso < hs - 1e-9:
+            entries.append(("iso_scale", False, False, f"pictorial at {iso:g} is below half the sheet scale {s:g}"))
+    share = getattr(at, "view_share", None)
+    if share is not None and share < VIEW_SHARE_FLOOR - 1e-9:
+        entries.append((
+            "view_share",
+            True,
+            True,
+            f"views span {100 * share:.1f}% of the drawing area, under {100 * VIEW_SHARE_FLOOR:.0f}%",
+        ))
+    wshare = getattr(at, "view_width_share", None)
+    if wshare is not None and wshare < VIEW_WIDTH_SHARE_FLOOR - 1e-9:
+        entries.append((
+            "view_width_share",
+            True,
+            True,
+            f"largest view spans {100 * wshare:.1f}% of sheet width, under {100 * VIEW_WIDTH_SHARE_FLOOR:.0f}%",
+        ))
+    fill = getattr(at, "fill", None)
+    if fill is not None and fill < FILL_FLOOR - 1e-9:
+        entries.append(("fill_low", True, True, f"sheet use {100 * fill:.0f}% is under {100 * FILL_FLOOR:.0f}%"))
+    elif fill is not None and fill > FILL_CEIL + 1e-9:
+        entries.append(("fill_high", True, False, f"sheet use {100 * fill:.0f}% is over {100 * FILL_CEIL:.0f}%"))
+    return entries
 
 
 def hard_failures(at: Any, fits: list[str], s: float, scales: list[float]) -> list[str]:
-    out = list(fits)
-    out += [p for p in at.problems if "fit" in p or "no room" in p]
-    iso = getattr(at, "iso_scale", None)
-    if iso is not None and iso < half_scale(s, scales) - 1e-9:
-        out.append(f"pictorial at {iso:g} is below half the sheet scale {s:g}")
-    share = getattr(at, "view_share", None)
-    if share is not None and share < VIEW_SHARE_FLOOR:
-        out.append(f"views span {100 * share:.1f}% of the drawing area, under {100 * VIEW_SHARE_FLOOR:.0f}%")
-    wshare = getattr(at, "view_width_share", None)
-    if wshare is not None and wshare < VIEW_WIDTH_SHARE_FLOOR - 1e-9:
-        out.append(f"largest view spans {100 * wshare:.1f}% of sheet width, under {100 * VIEW_WIDTH_SHARE_FLOOR:.0f}%")
-    fill = getattr(at, "fill", None)
-    if fill is not None and fill < FILL_FLOOR:
-        out.append(f"sheet use {100 * fill:.0f}% is under {100 * FILL_FLOOR:.0f}%")
-    elif fill is not None and fill > FILL_CEIL:
-        out.append(f"sheet use {100 * fill:.0f}% is over {100 * FILL_CEIL:.0f}%")
-    return out
+    return [msg for _, _, _, msg in _evaluate_constraints(at, fits, s, scales)]
 
 
 def _soft(h: str) -> bool:
@@ -177,27 +223,32 @@ def choose(sizes: list[str], scales: list[float], prefits: Callable[[str, float]
                 continue
             # the default pictorial; at the top of its space when the notes are short of room;
             # full size when the sheet scale allows it (the linter judges an empty sheet)
-            variants = [(0.5, False)]
-            for iso_max, iso_top in variants:
+            pending: deque[tuple[float, bool]] = deque([(0.5, False)])
+            while pending:
+                iso_max, iso_top = pending.popleft()
                 if len(ok) >= top_n or renders >= max_renders:
                     break
                 c = Cand(size, s, iso_max, iso_top)
                 c.attempt = render(size, s, iso_max, iso_top)
                 renders += 1
-                c.hard = hard_failures(c.attempt, fits(c.attempt, size), s, scales)
+                entries = _evaluate_constraints(c.attempt, fits(c.attempt, size), s, scales)
+                c.hard = [msg for _, _, _, msg in entries]
                 tried.append(c)
-                if not c.hard:
+                is_soft_fallback = False
+                if not entries:
                     ok.append(c)
-                elif all(_soft(h) for h in c.hard):
+                elif all(is_soft for _, is_soft, _, _ in entries):
                     small.append(c)  # the fallback when no sheet makes the views legible
-                    if any(h.startswith("views span") or "under" in h for h in c.hard):
+                    is_soft_fallback = True
+                    if any(is_undersized for _, _, is_undersized, _ in entries):
                         too_small.add(size)  # a smaller scale on this sheet only gets emptier
                 if (iso_max, iso_top) == (0.5, False):
-                    if any("notes" in p or "isometric" in p for p in c.attempt.problems):
-                        variants.append((0.5, True))
+                    problems = [str(p) for p in (getattr(c.attempt, "problems", None) or ()) if p is not None]
+                    if any("notes" in p or "isometric" in p for p in problems):
+                        pending.append((0.5, True))
                     # below 1:1 the default already draws the pictorial at the sheet scale
-                    if s >= 1.0 and (not c.hard or c in small):
-                        variants.append((1.0, False))
+                    if s >= 1.0 and (not c.hard or is_soft_fallback):
+                        pending.append((1.0, False))
         if len(ok) >= top_n or renders >= max_renders:
             break
     if not ok:

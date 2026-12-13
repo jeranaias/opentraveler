@@ -1,14 +1,18 @@
 """Synthetic example wire harness: EX-HRN-504 for the synthetic Example Cart control box.
 
 Two electrical isolation domains (24 V drive power and 5 V logic / CAN sensor bus), four keyed
-connectors (J1 Main Controller, P2 Battery Pack, P3 Drive Motor, P4 Wheel Encoder), one inline
-ground splice (SP1), 10 wires including a shielded twisted CAN pair, and two segregated bundles
-with branch lengths and clamp points. Purely synthetic data.
+connectors (J1 Main Controller — mixed-domain controller with PWR_24V pins 1-5 and SIG_5V
+pins 6-10 segregated into separate bundles B1/B2, P2 Battery Pack, P3 Drive Actuator, P4 Wheel
+Encoder), one inline ground splice (SP1), 12 wires (W01-W12, including shielded twisted CAN pair
+W10-W11 plus drain conductor W12 bound to shield group SH1), and two segregated bundles (B1/B2)
+with breakout nodes (BK1/BK2), branch wire-routing lists, clamp points, and keep-out EZ1.
+Purely synthetic data.
 """
 
 from __future__ import annotations
 
 from .model import (
+    Bulkhead,
     Bundle,
     BundleBranch,
     ClampPoint,
@@ -23,6 +27,7 @@ from .model import (
 
 
 def example_harness() -> HarnessSpec:
+    """Build the clean synthetic reference harness EX-HRN-504 (12 wires, 2 segregated bundles)."""
     return HarnessSpec(
         part_number="EX-HRN-504",
         revision="A",
@@ -209,3 +214,19 @@ def example_harness() -> HarnessSpec:
             "100% CONTINUITY AND 500 VDC INSULATION RESISTANCE TEST (> 100 MOHM) REQUIRED.",
         ],
     )
+
+
+def example_harness_with_bulkhead() -> HarnessSpec:
+    """Variant of EX-HRN-504 with an explicit bulkhead feedthrough for HAR-08 gate testing."""
+    spec = example_harness().model_copy(deep=True)
+    spec.connectors[3].bay = "OUTBOARD AXLE"
+    spec.bulkheads.append(
+        Bulkhead(
+            id="BH1",
+            name="Control Box Firewall",
+            from_bay="CONTROL BOX",
+            to_bay="OUTBOARD AXLE",
+            pass_through_nodes=["BK2"],
+        )
+    )
+    return spec

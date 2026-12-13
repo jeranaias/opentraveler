@@ -27,10 +27,14 @@ SHARE_MM = 45.0  # like welds this close share one symbol (a second arrow)
 
 
 def _size(c, f) -> float | None:
-    m = re.search(r"\bz(\d+(?:\.\d+)?)", c.description)
+    desc = getattr(c, "description", None) or ""
+    m = re.search(r"(?<![A-Za-z0-9])z(\d+(?:\.\d+)?)\b", desc)
     if m:
-        return float(m.group(1))
-    legs = [float(v) for k, v in f.params.items() if re.fullmatch(r"leg_[xyz]", k) and v is not None]
+        val = float(m.group(1))
+        if val > 0:
+            return val
+    params = getattr(f, "params", None) or {}
+    legs = [float(v) for k, v in params.items() if re.fullmatch(r"leg_[xyz]", k) and v is not None and float(v) > 0]
     return min(legs) if legs else None
 
 
@@ -131,6 +135,9 @@ def weld_symbols(b: Builder, chars: list, names: list[str]) -> list:
         # the text line is the symbol's width: size, the triangle's room, length
         a = Ann(b.nid("W"), "callout", it["v"].name, [[f"{sz}      {num(length)}"]], target=it["pt"],
                 target_r=0.0)
+        # Contract: Ann.weld['tol'] remains "" here because exception limits sit directly in
+        # sz / ann.lines (read by drawing_lint & tests) while shared limits go into the general
+        # note; layout._weld_tail reads 'tol' only for tail-placed exceptions.
         a.weld = {"size": sz, "length": num(length), "both": partner is not None or it["joint"], "tol": ""}
         if v2("weldcount") and arrows:
             # one symbol for several like joints (a second arrow to each): the tail says how

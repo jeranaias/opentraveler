@@ -96,6 +96,15 @@ def general_tol(nominal: float, unit: str, kind: str = "linear") -> float | None
 
 
 def num(v: float) -> str:
+    if not math.isfinite(v):
+        raise ValueError(f"non-finite numeric value: {v!r}")
+    if abs(v) < 1e-12:
+        return "0"
+    if abs(v) < 0.0005:
+        s = f"{v:.6f}".rstrip("0").rstrip(".")
+        if s in ("-0", ""):
+            s = f"{v:.6g}"
+        return "0" if s in ("-0", "") else s
     s = f"{v:.3f}".rstrip("0").rstrip(".")
     return "0" if s in ("-0", "") else s
 
@@ -130,10 +139,16 @@ def _steps_text(steps, lo: float = 0.0) -> str:
 
 def general_block_lines() -> list[str]:
     """The general-tolerance note, in our own words."""
+    if len(LINEAR_STEPS) <= 4:
+        linear_lines = ["  LINEAR " + _steps_text(LINEAR_STEPS) + "."]
+    else:
+        linear_lines = [
+            "  LINEAR " + _steps_text(LINEAR_STEPS[:4]) + ",",
+            "    " + _steps_text(LINEAR_STEPS[4:], LINEAR_STEPS[3][0]) + ".",
+        ]
     return [
         "UNLESS OTHERWISE SPECIFIED, TOLERANCES:",
-        "  LINEAR " + _steps_text(LINEAR_STEPS[:4]) + ",",
-        "    " + _steps_text(LINEAR_STEPS[4:], LINEAR_STEPS[3][0]) + ".",
+        *linear_lines,
         "  RADII AND CHAMFERS " + _steps_text(EDGE_STEPS) + ".",
         # machined angles by the shorter leg (the plan's own table), formed angles flat
         "  ANGLES, SHORTER LEG " + _steps_text(ANGLE_STEPS).replace(", ", "°, ") + "°. FORMED ANGLES ±"
