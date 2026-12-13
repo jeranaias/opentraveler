@@ -35,6 +35,7 @@ from .model import BomItem, HarnessSpec, Wire
 MIN_FONT_MM = 2.50
 TINT_HDR = (0.92, 0.94, 0.97)
 TINT_SUBHDR = (0.96, 0.97, 0.98)
+DEFAULT_BODY_HEIGHT_MM = 200.0
 
 _COLOR_ALIASES: dict[str, str] = {
     "YL": "YE",
@@ -66,10 +67,15 @@ def normalize_color_code(color: str) -> str:
 
 def format_length_with_tol(spec: HarnessSpec, length_mm: float) -> str:
     """Format conductor cut length with asymmetric (+plus/-minus) or symmetric (+/-tol) tolerance."""
-    if spec.length_tol_plus_mm is not None or spec.length_tol_minus_mm is not None:
-        p = spec.length_tol_plus_mm if spec.length_tol_plus_mm is not None else spec.length_tol_mm
-        m = spec.length_tol_minus_mm if spec.length_tol_minus_mm is not None else 0.0
-        return f"{length_mm:.0f} +{p:g}/-{m:g}"
+    p = spec.length_tol_plus_mm
+    m = spec.length_tol_minus_mm
+    if p is not None or m is not None:
+        parts: list[str] = []
+        if p is not None:
+            parts.append(f"+{p:g}")
+        if m is not None:
+            parts.append(f"-{m:g}")
+        return f"{length_mm:.0f} {'/'.join(parts)}"
     return f"{length_mm:.0f} +/-{spec.length_tol_mm:g}"
 
 
@@ -101,8 +107,14 @@ def measure_wrapped_row(
     scrubber: Callable[[str], str] | None = None,
 ) -> tuple[list[list[str]], float]:
     """Compute wrapped cell lines and exact row height (mm) with zero truncation."""
+    n = len(cols)
+    vals = list(row)
+    if len(vals) < n:
+        vals = vals + ["-"] * (n - len(vals))
+    elif len(vals) > n:
+        vals = vals[:n]
     wrapped: list[list[str]] = []
-    for (_, cw, _), val in zip(cols, row):
+    for (_, cw, _), val in zip(cols, vals):
         txt = scrubber(str(val)) if scrubber else str(val)
         wrapped.append(wrap_text(txt, fs, max(4.0, cw - 2.2)))
     max_lines = max((len(wc) for wc in wrapped), default=1)
@@ -182,17 +194,18 @@ def paginate_rows(
     """
     if not rows:
         return []
+    heights = list(max_body_heights) if max_body_heights else [DEFAULT_BODY_HEIGHT_MM]
     pages: list[list[list[str]]] = []
     idx_h = 0
-    cur_h = max_body_heights[0]
+    cur_h = heights[0]
     cur_rows: list[list[str]] = []
     used = 0.0
     for r in rows:
         _, rh = measure_wrapped_row(cols, r, fs=max(MIN_FONT_MM, fs), min_row_h=min_row_h, line_h=line_h, scrubber=scrubber)
         if cur_rows and used + rh > cur_h:
             pages.append(cur_rows)
-            idx_h = min(idx_h + 1, len(max_body_heights) - 1)
-            cur_h = max_body_heights[idx_h]
+            idx_h = min(idx_h + 1, len(heights) - 1)
+            cur_h = heights[idx_h]
             cur_rows = []
             used = 0.0
         cur_rows.append([str(v) for v in r])
