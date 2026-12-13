@@ -36,8 +36,10 @@ from .model import AssemblyDraft, CheckResult, GateWaiver
 
 #: release gates enforced by default; a shop config may set any of these to "warn" per process pack
 RIGOR_GATES: tuple[str, ...] = ASSEMBLY_GATES
+#: BOM accounting gates that cannot be waived under any circumstances
+NON_WAIVABLE_GATES: tuple[str, ...] = ("ASM-01", "ASM-02", "ASM-03")
 #: gates a named approver may waive with a reason (BOM accounting checks ASM-01..03 cannot be waived)
-WAIVABLE_GATES: tuple[str, ...] = RIGOR_GATES
+WAIVABLE_GATES: tuple[str, ...] = tuple(g for g in RIGOR_GATES if g not in NON_WAIVABLE_GATES)
 #: question codes directly produced by a rigor gate (suppressed when that gate is waived or warn)
 GATE_QUESTION_CODES: dict[str, str] = {
     "unsupported": "ASM-08",
@@ -265,8 +267,8 @@ def check_interference(d: AssemblyDraft) -> CheckResult:
     name = "No two solids overlap (interference)"
     c = d.collisions
     if c is None:
-        return CheckResult(id="ASM-09", name=name, ok=True, severity="info",
-                           findings=["no meshes: interference not checked"])
+        return CheckResult(id="ASM-09", name=name, ok=False, severity="major",
+                           findings=["no meshes or collision run: interference not checked"])
     bad = [x for x in c.clashes if x.kind == "interference" and not x.allowed]
     ok_ = [x for x in c.clashes if x.kind == "interference" and x.allowed]
     f = [interference_text(d, x) for x in bad]
@@ -283,8 +285,8 @@ def check_paths(d: AssemblyDraft) -> CheckResult:
     name = "Every part can move in along its path"
     c = d.collisions
     if c is None:
-        return CheckResult(id="ASM-10", name=name, ok=True, severity="info",
-                           findings=["no meshes: insertion paths not checked"])
+        return CheckResult(id="ASM-10", name=name, ok=False, severity="major",
+                           findings=["no meshes or collision run: insertion paths not checked"])
     hits = [x for x in c.clashes if x.kind == "path"]
     f = [path_question(d, x) for x in hits]
     refs = [f"op:{x.op}:{x.a}" for x in hits]
@@ -315,8 +317,8 @@ def check_feasibility(d: AssemblyDraft) -> CheckResult:
     name = "Every part is physically buildable (swept paths and topological threading)"
     rep = d.feasibility
     if rep is None:
-        return CheckResult(id="ASM-13", name=name, ok=True, severity="info",
-                           findings=["no meshes: assembly feasibility not checked"])
+        return CheckResult(id="ASM-13", name=name, ok=False, severity="major",
+                           findings=["no meshes or feasibility run: assembly feasibility not checked"])
     f = [x.detail for x in rep.findings]
     refs = [f"op:{x.op}:{x.a}" for x in rep.findings]
     return CheckResult(id="ASM-13", name=name, ok=not f, severity="major" if f else "info",
@@ -412,6 +414,33 @@ def gate_mode(gate_id: str, d: AssemblyDraft, shop: ShopConfig | None) -> Litera
     return "block"
 
 
+_PLACEHOLDER_WAIVER_BY = frozenset({"system", "auto", "bot", "agent", "anonymous"})
+_PLACEHOLDER_WAIVER_REASONS = frozenset({"", "ok", "yes", "n/a", "na", "none", "waived", "skip", "-"})
+
+
+def _waiver_problem(w: GateWaiver) -> str | None:
+    """Return why a GateWaiver cannot waive a gate (None when valid, named, and reasoned)."""
+    from mfgr.model import approver_problem
+
+    gate_id = (w.gate or "").strip().upper()
+    if gate_id not in WAIVABLE_GATES:
+        return f"gate {gate_id or w.gate!r} cannot be waived"
+    who = (w.by or "").strip()
+    bad = approver_problem(who)
+    if bad:
+        return bad
+    if who.lower() in _PLACEHOLDER_WAIVER_BY:
+        return f"approver {w.by!r} is not a named person"
+    if (w.role or "").strip():
+        role_bad = approver_problem(w.role)
+        if role_bad:
+            return role_bad
+    reason_low = (w.reason or "").strip().lower()
+    if reason_low in _PLACEHOLDER_WAIVER_REASONS:
+        return "waiver has no substantive reason"
+    return None
+
+
 def _waiver_op(w: GateWaiver) -> int | None:
     return w.op_seq if w.op_seq is not None else w.op
 
@@ -439,7 +468,9 @@ def waiver_covers_question(d: AssemblyDraft, code: str, ref: str, shop: ShopConf
         return False
     if gate_mode(gate, d, shop) == "warn":
         return True
-    return any(w.gate == gate and waiver_matches_ref(w, ref) for w in d.waivers)
+    if gate not in WAIVABLE_GATES:
+        return False
+    return any(w.gate == gate and _waiver_problem(w) is None and waiver_matches_ref(w, ref) for w in d.waivers)
 
 
 def waivers_for_op(d: AssemblyDraft, seq: int) -> list[GateWaiver]:
@@ -450,6 +481,8 @@ def waivers_for_op(d: AssemblyDraft, seq: int) -> list[GateWaiver]:
     failed_gates = {c.id for c in d.checks if not c.ok and any(
         r == prefix or r.startswith(prefix + ":") for r in c.refs)}
     for w in d.waivers:
+        if _waiver_problem(w) is not None:
+            continue
         eff_op = _waiver_op(w)
         if eff_op == seq or (w.ref is not None and (w.ref == prefix or w.ref.startswith(prefix + ":"))):
             out.append(w)
@@ -471,14 +504,26 @@ def _apply_policy_and_waivers(results: list[CheckResult], d: AssemblyDraft,
         c.mode = mode
         if mode == "warn" and c.id in RIGOR_GATES and not c.ok:
             c.severity = "minor"
-        matching = [w for w in d.waivers if w.gate == c.id]
-        c.waivers = [w.id for w in matching]
-        if not c.ok and matching:
+        raw_matching = [w for w in d.waivers if w.gate == c.id]
+        if c.id not in WAIVABLE_GATES:
+            if not c.ok and raw_matching:
+                c.findings.append(f"waiver refused: {c.id} cannot be waived")
+            continue
+        valid_matching: list[GateWaiver] = []
+        for w in raw_matching:
+            err = _waiver_problem(w)
+            if err is not None:
+                if not c.ok:
+                    c.findings.append(f"waiver {w.id} refused: {err}")
+            else:
+                valid_matching.append(w)
+        c.waivers = [w.id for w in valid_matching]
+        if not c.ok and valid_matching:
             if c.refs:
-                c.waived = all(any(waiver_matches_ref(w, r) for w in matching) for r in c.refs)
+                c.waived = all(any(waiver_matches_ref(w, r) for w in valid_matching) for r in c.refs)
             else:
                 c.waived = any(w.ref is None and _waiver_op(w) is None and not (w.part_ref or "").strip()
-                               for w in matching)
+                               for w in valid_matching)
     return results
 
 

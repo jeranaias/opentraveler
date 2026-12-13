@@ -12,12 +12,14 @@ answer, only a person answers.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
 import threading
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -120,6 +122,116 @@ def release_order(bom, release_after: list[str] | None) -> list[str]:
     return out
 
 
+def _normalize_bom_floats(bom: Bom) -> None:
+    """Coerce numeric transform/dimension entries to ``float`` so hashes match JSON round-trips."""
+    for it in bom.items.values():
+        if it.placement is not None:
+            it.placement = [float(x) for x in it.placement]
+        if it.box_mm is not None:
+            it.box_mm = (float(it.box_mm[0]), float(it.box_mm[1]), float(it.box_mm[2]))
+    for ln in bom.lines:
+        if ln.placement is not None:
+            ln.placement = [float(x) for x in ln.placement]
+
+
+_NON_PERSON_ACTORS = frozenset({"system", "auto", "bot", "agent", "anonymous"})
+_ASM_LOCKS_GUARD = threading.Lock()
+_ASM_LOCKS: dict[tuple[object, str], threading.RLock] = {}
+
+
+def _person_problem(who: str | None) -> str | None:
+    raw = (who or "").strip()
+    bad = approver_problem(raw)
+    low = raw.lower()
+    if not bad and (low in _NON_PERSON_ACTORS or low.startswith(("agent:", "bot:", "system:"))):
+        bad = f"{who!r} is not a named person"
+    return bad
+
+
+def _next_updated_at(prev_ts: str | None) -> str:
+    cur = now()
+    if prev_ts and cur <= prev_ts:
+        try:
+            dt = datetime.fromisoformat(prev_ts) + timedelta(microseconds=1)
+            return dt.isoformat(timespec="microseconds")
+        except ValueError:
+            return prev_ts + "1"
+    return cur
+
+
+def _ref_split(ref: str, min_parts: int, maxsplit: int = -1) -> list[str]:
+    parts = (ref or "").split(":", maxsplit)
+    if len(parts) < min_parts or any(not p for p in parts[:min_parts]):
+        raise AsmInvalid(f"malformed question ref {ref!r}")
+    return parts
+
+
+def _ref_int(ref: str, idx: int) -> int:
+    parts = (ref or "").split(":")
+    if idx >= len(parts) or not parts[idx]:
+        raise AsmInvalid(f"malformed question ref {ref!r}")
+    try:
+        return int(parts[idx])
+    except ValueError:
+        raise AsmInvalid(f"malformed question ref {ref!r}") from None
+
+
+def _remap_op_ref(ref: str, seq_map: dict[int, int]) -> str:
+    parts = ref.split(":", 2)
+    if len(parts) >= 2 and parts[0] == "op" and parts[1].isdigit():
+        old = int(parts[1])
+        if old in seq_map:
+            parts[1] = str(seq_map[old])
+            return ":".join(parts)
+    return ref
+
+
+def _remap_qid(qid: str, seq_map: dict[int, int]) -> str:
+    code, sep, ref = qid.partition(":")
+    if not sep:
+        return qid
+    return f"{code}:{_remap_op_ref(ref, seq_map)}"
+
+
+def _remap_suggestion_id(sid: str, seq_map: dict[int, int]) -> str:
+    parts = sid.split(":", 3)
+    if len(parts) >= 3 and parts[0] == "sug" and parts[1] != "seq" and parts[2].isdigit():
+        old = int(parts[2])
+        if old in seq_map:
+            parts[2] = str(seq_map[old])
+            return ":".join(parts)
+    return sid
+
+
+def _remap_op_refs(d: AssemblyDraft, seq_map: dict[int, int]) -> None:
+    """Rewrite question ids/refs, decision keys, suggestions, waivers, and access checks via ``seq_map``."""
+    d.decisions = {_remap_qid(k, seq_map): v for k, v in d.decisions.items()}
+    d.proposals = {_remap_qid(k, seq_map): v for k, v in d.proposals.items()}
+    d.questions = [
+        q.model_copy(update={"id": _remap_qid(q.id, seq_map), "ref": _remap_op_ref(q.ref, seq_map)})
+        for q in d.questions
+    ]
+    for sug in d.suggestions:
+        if sug.op is not None and sug.op in seq_map:
+            sug.op = seq_map[sug.op]
+        sug.id = _remap_suggestion_id(sug.id, seq_map)
+        if isinstance(sug.value, dict):
+            if isinstance(sug.value.get("op"), int) and sug.value["op"] in seq_map:
+                sug.value["op"] = seq_map[sug.value["op"]]
+            if isinstance(sug.value.get("ops"), list):
+                sug.value["ops"] = [seq_map.get(x, x) if isinstance(x, int) else x for x in sug.value["ops"]]
+    for w in d.waivers:
+        if w.op is not None and w.op in seq_map:
+            w.op = seq_map[w.op]
+        if w.op_seq is not None and w.op_seq in seq_map:
+            w.op_seq = seq_map[w.op_seq]
+        if w.ref:
+            w.ref = _remap_op_ref(w.ref, seq_map)
+    for acc in d.access_checks:
+        if acc.op in seq_map:
+            acc.op = seq_map[acc.op]
+
+
 @dataclass
 class AssemblyService:
     store: object  # mfgr.api.store.Store
@@ -131,18 +243,70 @@ class AssemblyService:
     _lock: threading.RLock = field(default_factory=threading.RLock)
     _bounds: dict = field(default_factory=dict)
     _blobs: dict = field(default_factory=dict)
+    _tls: threading.local = field(default_factory=threading.local)
+
+    def _store_lock_key(self) -> object:
+        sp = getattr(self.store, "path", None)
+        if not sp or sp == ":memory:":
+            return (":memory:", id(self.store))
+        try:
+            return str(Path(sp).resolve())
+        except OSError:
+            return str(sp)
+
+    def _lock_for(self, asm_id: str) -> threading.RLock:
+        key = (self._store_lock_key(), asm_id)
+        with _ASM_LOCKS_GUARD:
+            lk = _ASM_LOCKS.get(key)
+            if lk is None:
+                lk = threading.RLock()
+                _ASM_LOCKS[key] = lk
+            return lk
+
+    @contextlib.contextmanager
+    def _asm_lock(self, asm_id: str):
+        lk = self._lock_for(asm_id)
+        depths = getattr(self._tls, "depths", None)
+        if depths is None:
+            depths = {}
+            self._tls.depths = depths
+        exp = getattr(self._tls, "expected_at", None)
+        if exp is None:
+            exp = {}
+            self._tls.expected_at = exp
+        lk.acquire()
+        depths[asm_id] = depths.get(asm_id, 0) + 1
+        try:
+            yield
+        finally:
+            rem = depths.get(asm_id, 1) - 1
+            if rem <= 0:
+                depths.pop(asm_id, None)
+                exp.pop(asm_id, None)
+            else:
+                depths[asm_id] = rem
+            lk.release()
 
     def __post_init__(self):
         self.data_dir = Path(self.data_dir)
         with self.store._lock:
             self.store._db.executescript(SCHEMA)
-        # a release cut off by a restart did not finish: back to approved, and said so
+        # a release cut off by a restart did not finish: back to approved/in_review, and fail orphaned running jobs
+        from .model import approval_problems
+
         for r in self.store._q("SELECT id FROM assemblies WHERE status='releasing'"):
-            d = self.get(r["id"])
-            d.status = "approved"
-            self._save(d)
-            self.audit(d.id, "system", "release_failed", "status", "releasing", "approved",
-                       "the server restarted during the release; release it again")
+            aid = r["id"]
+            with self._asm_lock(aid):
+                d, loaded_at = self._get_versioned(aid)
+                d.status = "approved" if not approval_problems(d) else "in_review"
+                self._save(d, expected_updated_at=loaded_at)
+                with self.store._lock:
+                    self.store._db.execute(
+                        "UPDATE jobs SET state='failed', error=?, updated_at=? WHERE draft_id=? AND state='running'",
+                        ("the server restarted during the release", now(), aid),
+                    )
+                self.audit(d.id, "system", "release_failed", "status", "releasing", d.status,
+                           "the server restarted during the release; release it again")
 
     # ------------------------------------------------------------ worker processes
 
@@ -208,7 +372,7 @@ class AssemblyService:
         return p
 
     def _row(self, asm_id: str):
-        rows = self.store._q("SELECT data, seeds FROM assemblies WHERE id=?", (asm_id,))
+        rows = self.store._q("SELECT data, seeds, updated_at FROM assemblies WHERE id=?", (asm_id,))
         if not rows:
             raise AsmNotFound(asm_id)
         return rows[0]
@@ -216,23 +380,74 @@ class AssemblyService:
     def get(self, asm_id: str) -> AssemblyDraft:
         return AssemblyDraft.model_validate_json(self._row(asm_id)["data"])
 
+    def _get_versioned(self, asm_id: str) -> tuple[AssemblyDraft, str]:
+        row = self._row(asm_id)
+        updated_at = row["updated_at"]
+        exp = getattr(self._tls, "expected_at", None)
+        depths = getattr(self._tls, "depths", None)
+        if exp is not None and depths and asm_id in depths:
+            exp[asm_id] = updated_at
+        return AssemblyDraft.model_validate_json(row["data"]), updated_at
+
     def seeds(self, asm_id: str) -> list[dict]:
         return json.loads(self._row(asm_id)["seeds"])
 
-    def _save(self, d: AssemblyDraft, seeds: list[dict] | None = None, insert: bool = False) -> None:
+    def _save(
+        self,
+        d: AssemblyDraft,
+        seeds: list[dict] | None = None,
+        insert: bool = False,
+        expected_updated_at: str | None = None,
+    ) -> None:
+        exp_map = getattr(self._tls, "expected_at", None)
+        depths = getattr(self._tls, "depths", None)
+        if expected_updated_at is None and not insert and exp_map is not None and d.id in exp_map:
+            expected_updated_at = exp_map[d.id]
         with self.store._lock:
-            if insert:
-                self.store._db.execute(
-                    "INSERT INTO assemblies (id, root, status, data, seeds, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
-                    (d.id, d.root, d.status, d.model_dump_json(), json.dumps(seeds or []), now(), now()))
-            elif seeds is None:
-                self.store._db.execute("UPDATE assemblies SET status=?, data=?, updated_at=? WHERE id=?",
-                                       (d.status, d.model_dump_json(), now(), d.id))
-            else:
-                self.store._db.execute("UPDATE assemblies SET status=?, data=?, seeds=?, updated_at=? WHERE id=?",
-                                       (d.status, d.model_dump_json(), json.dumps(seeds), now(), d.id))
-            # the store version /queue reports: open pages refetch when it moves
-            self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
+            db = self.store._db
+            own_tx = not db.in_transaction
+            if own_tx:
+                db.execute("BEGIN IMMEDIATE")
+            try:
+                if insert:
+                    ts = now()
+                    db.execute(
+                        "INSERT INTO assemblies (id, root, status, data, seeds, created_at, updated_at)"
+                        " VALUES (?,?,?,?,?,?,?)",
+                        (d.id, d.root, d.status, d.model_dump_json(), json.dumps(seeds or []), ts, ts),
+                    )
+                else:
+                    cur_row = db.execute("SELECT updated_at FROM assemblies WHERE id=?", (d.id,)).fetchone()
+                    if cur_row is None:
+                        raise AsmNotFound(d.id)
+                    cur_ts = cur_row["updated_at"]
+                    if expected_updated_at is not None and cur_ts != expected_updated_at:
+                        raise AsmConflict(
+                            f"{d.id} was modified concurrently (expected {expected_updated_at}, got {cur_ts}); retry"
+                        )
+                    ts = _next_updated_at(cur_ts)
+                    if seeds is None:
+                        cur = db.execute(
+                            "UPDATE assemblies SET status=?, data=?, updated_at=? WHERE id=? AND updated_at=?",
+                            (d.status, d.model_dump_json(), ts, d.id, cur_ts),
+                        )
+                    else:
+                        cur = db.execute(
+                            "UPDATE assemblies SET status=?, data=?, seeds=?, updated_at=? WHERE id=? AND updated_at=?",
+                            (d.status, d.model_dump_json(), json.dumps(seeds), ts, d.id, cur_ts),
+                        )
+                    if cur.rowcount != 1:
+                        raise AsmConflict(f"{d.id} was modified concurrently; retry")
+                # the store version /queue reports: open pages refetch when it moves
+                db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
+                if own_tx:
+                    db.execute("COMMIT")
+            except BaseException:
+                if own_tx and db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        if exp_map is not None and depths and d.id in depths:
+            exp_map[d.id] = ts
 
     def list(
         self,
@@ -348,12 +563,15 @@ class AssemblyService:
     def contacts(self, d: AssemblyDraft):
         """What touches what (mfgr.assembly.support), from the meshes and placements: kept on
         the draft, cached on disk by its key, computed in a worker process when they change."""
+        _normalize_bom_floats(d.mbom)
         key = support_mod.contacts_key(d)
+        p = self.dir(d.id) / f"contacts_{key}.json"
         if d.contacts is not None and d.contacts.key == key:
+            if not p.is_file() and any(it.mesh or (it.kind == "fixture" and it.box_mm) for it in d.mbom.items.values()):
+                p.write_text(d.contacts.model_dump_json(), encoding="utf-8")
             return d.contacts
         from .model import Contacts
 
-        p = self.dir(d.id) / f"contacts_{key}.json"
         if p.is_file():
             try:
                 return Contacts.model_validate_json(p.read_text(encoding="utf-8"))
@@ -372,7 +590,9 @@ class AssemblyService:
         from . import collide
         from .model import Collisions
 
-        key = collide.collisions_key(d, support_mod.contacts_key(d))
+        _normalize_bom_floats(d.mbom)
+        ck = support_mod.contacts_key(d)
+        key = collide.collisions_key(d, ck)
         if d.collisions is not None and d.collisions.key == key:
             return d.collisions
         p = self.dir(d.id) / f"collisions_{key}.json"
@@ -383,9 +603,11 @@ class AssemblyService:
                 log.info("collisions cache %s unreadable (%s); recomputing", p.name, e)
         if not any(it.mesh for it in d.mbom.items.values()):
             return None
+        if not (self.dir(d.id) / f"contacts_{ck}.json").is_file():
+            d.contacts = self.contacts(d)
         res = self.work("collisions", {"draft": d.model_dump_json(exclude={"contacts", "collisions", "feasibility"}),
                                        "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p),
-                                       "contacts_key": support_mod.contacts_key(d)},
+                                       "contacts_key": ck},
                         f"checking interference and insertion paths in {d.root}")
         return Collisions.model_validate_json(Path(res["path"]).read_text(encoding="utf-8"))
 
@@ -394,6 +616,7 @@ class AssemblyService:
         from . import feasibility as feas_mod
         from .model import FeasibilityReport
 
+        _normalize_bom_floats(d.mbom)
         ck = support_mod.contacts_key(d)
         key = feas_mod.feasibility_key(d, ck)
         if d.feasibility is not None and d.feasibility.key == key:
@@ -406,6 +629,8 @@ class AssemblyService:
                 log.info("feasibility cache %s unreadable (%s); recomputing", p.name, e)
         if not any(it.mesh for it in d.mbom.items.values()):
             return None
+        if not (self.dir(d.id) / f"contacts_{ck}.json").is_file():
+            d.contacts = self.contacts(d)
         res = self.work("feasibility", {"draft": d.model_dump_json(exclude={"contacts", "feasibility"}),
                                         "meshes_dir": str(self.dir(d.id) / "meshes"), "dest": str(p),
                                         "contacts_key": ck},
@@ -581,50 +806,52 @@ class AssemblyService:
             notes += [f"{n} placement(s) read from the assembly STEP"] + more
             placements = "step"
         shop = self.shop()
-        d, seeds = draft_mod.draft_assembly(asm_id, ebom, shop, {}, steps=steps, project=project,
-                                            declared_mass_kg=declared_mass_kg, declared_cg_mm=declared_cg_mm,
-                                            placements_source=placements)
-        self._save(d, seeds, insert=True)
-        # now the meshes are in place: draft again with geometry (contacts, sequence/paths/locators/access)
-        bounds = self.bounds(d)
-        contacts = self.contacts(d)
-        loaded = self._load_meshes(d) if any(it.mesh for it in ebom.items.values()) else {}
-        d2, seeds = draft_mod.draft_assembly(asm_id, ebom, shop, bounds, steps=steps, project=project,
-                                             declared_mass_kg=declared_mass_kg, declared_cg_mm=declared_cg_mm,
-                                             placements_source=placements, contacts=contacts)
-        d2.created_at = d.created_at
-        d2.notes = notes + d2.notes
-        d2.release_after = release_order(ebom, release_after)
-        d2.process_pack = (process_pack or meta.get("process_pack") or "").strip() or None
-        if meta:
-            d2.tolerances, d2.allow_overlap = meta.get("tolerances", {}), meta.get("allow_overlap", [])
-            d2.sequence_schema = meta.get("schema")
-        from . import propose as propose_mod
+        _normalize_bom_floats(ebom)
+        with self._asm_lock(asm_id):
+            d, seeds = draft_mod.draft_assembly(asm_id, ebom, shop, {}, steps=steps, project=project,
+                                                declared_mass_kg=declared_mass_kg, declared_cg_mm=declared_cg_mm,
+                                                placements_source=placements)
+            self._save(d, seeds, insert=True)
+            # now the meshes are in place: draft again with geometry (contacts, sequence/paths/locators/access)
+            bounds = self.bounds(d)
+            contacts = self.contacts(d)
+            loaded = self._load_meshes(d) if any(it.mesh for it in ebom.items.values()) else {}
+            d2, seeds = draft_mod.draft_assembly(asm_id, ebom, shop, bounds, steps=steps, project=project,
+                                                 declared_mass_kg=declared_mass_kg, declared_cg_mm=declared_cg_mm,
+                                                 placements_source=placements, contacts=contacts)
+            d2.created_at = d.created_at
+            d2.notes = notes + d2.notes
+            d2.release_after = release_order(ebom, release_after)
+            d2.process_pack = (process_pack or meta.get("process_pack") or "").strip() or None
+            if meta:
+                d2.tolerances, d2.allow_overlap = meta.get("tolerances", {}), meta.get("allow_overlap", [])
+                d2.sequence_schema = meta.get("schema")
+            from . import propose as propose_mod
 
-        if steps is None and loaded:
-            ops_p, sugs_p, acc_p, seeds = propose_mod.propose_assembly(d2, loaded, shop, contacts)
-            d2.operations = ops_p
-            d2.suggestions = sugs_p
-            d2.access_checks = acc_p
-            draft_mod.fill_approach(d2, bounds)
-            draft_mod.assign_partners(d2)
-            draft_mod.assign_work_centres(d2, shop, bounds)
-        elif loaded:
-            d2.access_checks = propose_mod.check_access(d2, loaded, shop)
-        d2.collisions = self.collisions(d2)
-        d2.feasibility = self.feasibility(d2)
-        draft_mod.refresh(d2, shop, bounds, seeds)
-        self._save(d2, seeds)
-        self.audit(asm_id, actor, "import", None, None,
-                   {"bom": bom_name, "items": len(ebom.items), "lines": len(ebom.lines), "sequence": bool(sequence),
-                    "step": bool(step), "meshes": len(meshes or {}), "ops": len(d2.operations)})
-        return d2
+            if steps is None and loaded:
+                ops_p, sugs_p, acc_p, seeds = propose_mod.propose_assembly(d2, loaded, shop, contacts)
+                d2.operations = ops_p
+                d2.suggestions = sugs_p
+                d2.access_checks = acc_p
+                draft_mod.fill_approach(d2, bounds)
+                draft_mod.assign_partners(d2)
+                draft_mod.assign_work_centres(d2, shop, bounds)
+            elif loaded:
+                d2.access_checks = propose_mod.check_access(d2, loaded, shop)
+            d2.collisions = self.collisions(d2)
+            d2.feasibility = self.feasibility(d2)
+            draft_mod.refresh(d2, shop, bounds, seeds)
+            self._save(d2, seeds)
+            self.audit(asm_id, actor, "import", None, None,
+                       {"bom": bom_name, "items": len(ebom.items), "lines": len(ebom.lines), "sequence": bool(sequence),
+                        "step": bool(step), "meshes": len(meshes or {}), "ops": len(d2.operations)})
+            return d2
 
     def redraft_sequence(self, asm_id: str, actor: str, sequence: bytes | None, reason: str) -> AssemblyDraft:
         """Replace the routing with one drafted from a new sequence (or a proposed order)."""
         if not (reason or "").strip():
             raise AsmInvalid("re-drafting the routing needs a reason")
-        with self._lock:
+        with self._asm_lock(asm_id):
             d = self._editable(asm_id)
             try:
                 steps = bom_io.load_sequence(sequence) if sequence else None
@@ -663,8 +890,8 @@ class AssemblyService:
 
     # ------------------------------------------------------------ edits
 
-    def _editable(self, asm_id: str) -> AssemblyDraft:
-        d = self.get(asm_id)
+    def _editable(self, asm_id: str, who: str | None = None) -> AssemblyDraft:
+        d, _ = self._get_versioned(asm_id)
         if d.status in ("releasing", "released"):
             raise AsmConflict(f"{asm_id} is {d.status}; it cannot change (import it again for a new revision)")
         return d
@@ -684,7 +911,7 @@ class AssemblyService:
         return d
 
     def mbom_edit(self, asm_id: str, action: str, body: dict, who: str, reason: str) -> AssemblyDraft:
-        with self._lock:
+        with self._asm_lock(asm_id):
             d = self._editable(asm_id)
             at = now()
             try:
@@ -729,10 +956,13 @@ class AssemblyService:
         reason: str | None = None,
     ) -> AssemblyDraft:
         """Update insertion path waypoints for ``line_id`` (or part number) on op ``seq``.
-        Clears matching ``path_blocked`` question / confirms matching path suggestion."""
+        A named person applies the path and clears matching ``path_blocked`` question / confirms
+        matching path suggestion; non-person actors only record a proposal without answering."""
+        from .model import Suggestion
+
         pts = _normalize_waypoints(waypoints)
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             op = d.op(seq)
             if op is None:
                 raise AsmInvalid(f"no op {seq}")
@@ -747,12 +977,52 @@ class AssemblyService:
                 if matched is None:
                     raise AsmInvalid(f"op {seq} does not consume line or part {line_id!r}")
                 target_lid = matched
-            before = op.paths.get(target_lid)
-            op.paths[target_lid] = pts
-            op.source = "engineer"
             t_now = now()
             qids = {f"path_blocked:op:{seq}:{target_lid}", f"feasibility_blocked:op:{seq}:{target_lid}"}
             dec = Decision(value={"path": pts}, by=who, at=t_now, reason=reason)
+            if _person_problem(who):
+                recorded = False
+                for q in d.questions:
+                    if q.id in qids and q.status != "answered":
+                        d.proposals[q.id] = dec
+                        q.status = "proposed"
+                        q.proposal = dec
+                        recorded = True
+                matched_sug = [
+                    s for s in d.suggestions
+                    if s.kind == "path" and s.op == seq and s.line == target_lid
+                ]
+                if matched_sug:
+                    for s in matched_sug:
+                        if s.status != "confirmed":
+                            s.status = "suggested"
+                        s.value = {"op": seq, "line": target_lid, "path": pts}
+                        s.reason = reason or s.reason
+                    recorded = True
+                if not recorded:
+                    d.suggestions.append(Suggestion(
+                        id=f"sug:path:{seq}:{target_lid}",
+                        kind="path",
+                        op=seq,
+                        line=target_lid,
+                        summary=f"Proposed insertion path for {target_lid} at op {seq}",
+                        value={"op": seq, "line": target_lid, "path": pts},
+                        reason=reason or "proposed by non-person actor",
+                        status="suggested",
+                    ))
+                self._refresh(d, self.seeds(asm_id))
+                self._save(d)
+                self.audit(
+                    asm_id, who, "propose_op_path",
+                    f"op:{seq}:{target_lid}",
+                    {"seq": seq, "line": target_lid, "path": op.paths.get(target_lid)},
+                    {"seq": seq, "line": target_lid, "path": pts},
+                    reason or "proposed insertion path waypoints",
+                )
+                return d
+            before = op.paths.get(target_lid)
+            op.paths[target_lid] = pts
+            op.source = "engineer"
             for qid in qids:
                 if any(q.id == qid for q in d.questions):
                     d.decisions[qid] = dec
@@ -770,8 +1040,8 @@ class AssemblyService:
             )
 
     def edit_op(self, asm_id: str, seq: int, changes: dict, who: str, reason: str | None) -> AssemblyDraft:
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             op = d.op(seq)
             if op is None:
                 raise AsmInvalid(f"no op {seq}")
@@ -811,11 +1081,12 @@ class AssemblyService:
         """Put the ops in ``order`` (every op seq once) and renumber 10, 20, 30 ..."""
         if not (reason or "").strip():
             raise AsmInvalid("reordering ops needs a reason")
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             have = sorted(o.seq for o in d.operations)
             if sorted(order) != have:
                 raise AsmInvalid("order must list every op seq exactly once")
+            seq_map = {s: i * 10 for i, s in enumerate(order, start=1)}
             by = {o.seq: o for o in d.operations}
             ops = []
             for i, s in enumerate(order, start=1):
@@ -823,13 +1094,14 @@ class AssemblyService:
                 o.seq = i * 10
                 ops.append(o)
             d.operations = ops
+            _remap_op_refs(d, seq_map)
             return self._finish(d, who, "reorder_ops", {"order": have}, {"order": order}, reason)
 
     def move_consume(self, asm_id: str, line: str, to_seq: int, who: str, reason: str | None,
                      qty: float | None = None) -> AssemblyDraft:
         """Consume a line (or ``qty`` of it) at op ``to_seq`` instead of where it is now."""
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             ln = d.mbom.line(line)
             target = d.op(to_seq)
             if ln is None or target is None:
@@ -854,23 +1126,29 @@ class AssemblyService:
                                                                                       "qty": taken}, reason)
 
     def add_op(self, asm_id: str, after: int | None, title: str, kind: str, who: str, reason: str | None) -> AssemblyDraft:
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             ops = d.ordered_ops()
             idx = len(ops) if after is None else next((i + 1 for i, o in enumerate(ops) if o.seq == after), len(ops))
             op = AsmOp(seq=0, title=title.strip() or "New op", kind=kind, source="engineer")
             draft_mod.apply_times(op, d.mbom, draft_mod.asm_kinds(self.shop()))
             ops.insert(idx, op)
+            seq_map: dict[int, int] = {}
             for i, o in enumerate(ops, start=1):
-                o.seq = i * 10
+                new_seq = i * 10
+                if o.seq > 0 and o.seq != new_seq:
+                    seq_map[o.seq] = new_seq
+                o.seq = new_seq
             d.operations = ops
+            if seq_map:
+                _remap_op_refs(d, seq_map)
             return self._finish(d, who, "add_op", None, {"seq": op.seq, "title": op.title, "kind": kind}, reason)
 
     def delete_op(self, asm_id: str, seq: int, who: str, reason: str) -> AssemblyDraft:
         if not (reason or "").strip():
             raise AsmInvalid("deleting an op needs a reason")
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             op = d.op(seq)
             if op is None:
                 raise AsmInvalid(f"no op {seq}")
@@ -881,8 +1159,8 @@ class AssemblyService:
 
     def set_declared(self, asm_id: str, who: str, reason: str, mass_kg: float | None = None,
                      cg_mm: list[float] | None = None) -> AssemblyDraft:
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             before = {"mass_kg": d.declared_mass_kg, "cg_mm": d.declared_cg_mm}
             d.declared_mass_kg = mass_kg
             d.declared_cg_mm = tuple(cg_mm) if cg_mm else None
@@ -902,8 +1180,8 @@ class AssemblyService:
 
     def propose(self, asm_id: str, qid: str, value: dict, who: str, reason: str | None) -> AssemblyDraft:
         """An agent (or a reviewer) proposes an answer; nothing changes until a person answers."""
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             q = self._question(d, qid)
             if q.status == "answered":
                 raise AsmConflict(f"{qid} is already answered")
@@ -917,8 +1195,8 @@ class AssemblyService:
                accept_proposal: bool = False) -> AssemblyDraft:
         """A person answers (or accepts the proposal as it stands). The answer is applied to
         the content where it changes it (a fixture, a cure time, an op for a part)."""
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             q = self._question(d, qid)
             if accept_proposal:
                 prop = d.proposals.get(qid)
@@ -940,7 +1218,7 @@ class AssemblyService:
         at = now()
         why = reason or f"answer to {q.id}"
         if code == "no_fixture":
-            op = d.op(int(ref.split(":")[1]))
+            op = d.op(_ref_int(ref, 1))
             if op is None:
                 raise AsmInvalid(f"{ref} no longer exists")
             if value.get("freehand"):
@@ -957,9 +1235,9 @@ class AssemblyService:
             if pn not in op.fixtures:
                 op.fixtures.append(pn)
         elif code in ("unsupported", "unrested"):
-            parts = ref.split(":")
-            op = d.op(int(parts[1]))
-            lid = parts[2] if len(parts) > 2 else None
+            parts = _ref_split(ref, 2)
+            op = d.op(_ref_int(ref, 1))
+            lid = parts[2] if len(parts) > 2 and parts[2] else None
             if op is None:
                 raise AsmInvalid(f"{ref} no longer exists")
             if lid and value.get("held"):
@@ -987,27 +1265,28 @@ class AssemblyService:
             if pn not in op.fixtures:
                 op.fixtures.append(pn)
         elif code == "cure_time":
+            kind, _ = _ref_split(ref, 2, 1)
             try:
                 mins = float(value["cure_min"])
             except (KeyError, TypeError, ValueError):
                 raise AsmInvalid("answer {\"cure_min\": minutes}") from None
             if mins <= 0:
                 raise AsmInvalid("a cure time is above zero")
-            kind, key = ref.split(":", 1)
             if kind == "item":
+                _, key = ref.split(":", 1)
                 mbom_mod.edit_item(d, key, {"cure_min": mins}, who, at, why)
                 for o in d.operations:
                     if o.kind == "cure" and o.fixed_min <= 0:
                         o.fixed_min = mins
                         o.callouts.append(f"Cure {mins:g} min")
             else:
-                op = d.op(int(key))
+                op = d.op(_ref_int(ref, 1))
                 if op is None:
                     raise AsmInvalid(f"{ref} no longer exists")
                 op.fixed_min = mins
                 op.callouts.append(f"Cure {mins:g} min")
         elif code in ("never_consumed", "unassigned_consumable"):
-            lid = ref.split(":", 1)[1]
+            _, lid = _ref_split(ref, 2, 1)
             if value.get("remove"):
                 mbom_mod.remove_line(d, lid, who, at, why)
                 return
@@ -1020,10 +1299,10 @@ class AssemblyService:
                 raise AsmInvalid(f"no op {seq}" if op is None else f"no line {lid}")
             op.consumes.append(Consume(line=lid, qty=ln.qty))
         elif code == "unknown_fixture":
+            parts = _ref_split(ref, 3, 2)
+            seq, bad_ref = _ref_int(ref, 1), parts[2]
             if value.get("ignore"):
                 return
-            parts = ref.split(":", 2)
-            seq, bad_ref = int(parts[1]), parts[2]
             op = d.op(seq)
             if op is None:
                 raise AsmInvalid(f"no op {seq}")
@@ -1044,16 +1323,16 @@ class AssemblyService:
                 elif bad_ref in loc.by:
                     loc.by = [f"fx:{pn}" if x == bad_ref else x for x in loc.by]
         elif code == "work_center":
+            _, kind = _ref_split(ref, 2, 1)
             wc = str(value.get("work_center_id") or "")
             shop = self.shop()
             if not shop or not any(w.id == wc for w in shop.work_centers):
                 raise AsmInvalid(f"{wc!r} is not a work centre of the shop")
-            kind = ref.split(":", 1)[1]
             for o in d.operations:
                 if o.kind == kind and not o.work_center_id:
                     o.work_center_id = wc
         elif code == "inspection_limit":
-            ipid = ref.split(":", 1)[1]
+            _, ipid = _ref_split(ref, 2, 1)
             ip = next((p for o in d.operations for p in o.inspection if p.id == ipid), None)
             if ip is None:
                 raise AsmInvalid(f"{ref} no longer exists")
@@ -1063,10 +1342,10 @@ class AssemblyService:
             if not ip.method or not ip.has_limit():
                 raise AsmInvalid("the point still has no method or no limit")
         elif code == "unknown_part":
+            seq = _ref_int(ref, 1)
             if value.get("ignore"):
                 return
             pn = str(value.get("part_number") or "")
-            seq = int(ref.split(":")[1])
             op = d.op(seq)
             lns = [ln for ln in d.mbom.consumable_lines() if ln.child == pn]
             if op is None or not lns:
@@ -1075,8 +1354,9 @@ class AssemblyService:
             ln = next((x for x in lns if x.id not in consumed), lns[0])
             op.consumes.append(Consume(line=ln.id, qty=ln.qty))
         elif code in ("path_blocked", "feasibility_blocked"):
-            _, seq, lid = ref.split(":", 2)
-            op = d.op(int(seq))
+            parts = _ref_split(ref, 3, 2)
+            seq_i, lid = _ref_int(ref, 1), parts[2]
+            op = d.op(seq_i)
             if op is None or not any(c.line == lid for c in op.consumes):
                 raise AsmInvalid(f"{ref} no longer exists")
             if value.get("remove"):
@@ -1119,8 +1399,8 @@ class AssemblyService:
         geometric locator detection, access check) and mark all guesses as suggestions."""
         from . import propose as propose_mod
 
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             shop, bounds = self.shop(), self.bounds(d)
             d.contacts = self.contacts(d)
             loaded = self._load_meshes(d)
@@ -1140,8 +1420,11 @@ class AssemblyService:
     def confirm_suggestion(self, asm_id: str, suggestion_id: str, who: str,
                            reason: str | None = None) -> AssemblyDraft:
         """A person confirms one proposer suggestion (audited)."""
-        with self._lock:
-            d = self._editable(asm_id)
+        bad = _person_problem(who)
+        if bad:
+            raise AsmInvalid(f"confirming a suggestion refused: {bad}")
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             sug = next((s for s in d.suggestions if s.id == suggestion_id), None)
             if sug is None:
                 raise AsmInvalid(f"no suggestion {suggestion_id}")
@@ -1153,8 +1436,11 @@ class AssemblyService:
 
     def confirm_all_suggestions(self, asm_id: str, who: str, reason: str | None = None) -> AssemblyDraft:
         """A person confirms every pending proposer suggestion on the assembly (audited)."""
-        with self._lock:
-            d = self._editable(asm_id)
+        bad = _person_problem(who)
+        if bad:
+            raise AsmInvalid(f"confirming suggestions refused: {bad}")
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             pending = [s for s in d.suggestions if s.status == "suggested"]
             if not pending:
                 return d
@@ -1171,8 +1457,8 @@ class AssemblyService:
         why = (reason or "").strip()
         if len(why) < 3:
             raise AsmInvalid("rejecting a suggestion needs a reason")
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             sug = next((s for s in d.suggestions if s.id == suggestion_id), None)
             if sug is None:
                 raise AsmInvalid(f"no suggestion {suggestion_id}")
@@ -1215,8 +1501,8 @@ class AssemblyService:
         gate_id = (gate or "").strip().upper()
         if gate_id not in checks_mod.WAIVABLE_GATES:
             raise AsmInvalid(f"only release gates {', '.join(checks_mod.WAIVABLE_GATES)} can be waived (not {gate_id!r})")
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             clean_ref = (ref or "").strip() or None
             clean_part = (part_ref or "").strip()
             eff_op = op_seq if op_seq is not None else op
@@ -1259,8 +1545,8 @@ class AssemblyService:
         why = (reason or "").strip()
         if len(why) < 3:
             raise AsmInvalid("revoking a waiver needs a reason")
-        with self._lock:
-            d = self._editable(asm_id)
+        with self._asm_lock(asm_id):
+            d = self._editable(asm_id, who)
             old = next((w for w in d.waivers if w.id == waiver_id), None)
             if old is None:
                 raise AsmInvalid(f"no waiver {waiver_id}")
@@ -1270,8 +1556,8 @@ class AssemblyService:
     # ------------------------------------------------------------ approval / release
 
     def approve(self, asm_id: str, who: str, reason: str | None) -> AssemblyDraft:
-        with self._lock:
-            d = self.get(asm_id)
+        with self._asm_lock(asm_id):
+            d, _ = self._get_versioned(asm_id)
             if d.status in ("releasing", "released"):
                 raise AsmConflict(f"{asm_id} is already {d.status}")
             bad = approver_problem(who)
@@ -1309,8 +1595,8 @@ class AssemblyService:
     def start_release(self, asm_id: str, who: str, backend_name: str = "mock", target: dict | None = None) -> str:
         from .model import approval_problems
 
-        with self._lock:
-            d = self.get(asm_id)
+        with self._asm_lock(asm_id):
+            d, _ = self._get_versioned(asm_id)
             if d.status != "approved":
                 raise AsmConflict(f"only an approved assembly is released; {asm_id} is {d.status}")
             probs = approval_problems(d)
@@ -1330,24 +1616,100 @@ class AssemblyService:
             self.audit(asm_id, who, "release_requested", "status", "approved", "releasing")
             return job
 
+    def _claim_release_job(self, job_id: str) -> dict:
+        job = self.store.get_job(job_id)
+        with self.store._lock:
+            db = self.store._db
+            own_tx = not db.in_transaction
+            if own_tx:
+                db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = db.execute(
+                    "UPDATE jobs SET state=?, updated_at=? WHERE id=? AND state IN ('queued', 'pending')",
+                    ("running", now(), job_id),
+                )
+                if cur.rowcount != 1:
+                    row = db.execute("SELECT state FROM jobs WHERE id=?", (job_id,)).fetchone()
+                    st = row["state"] if row is not None else "missing"
+                    raise AsmConflict(f"release job {job_id} cannot be claimed (state={st!r})")
+                if own_tx:
+                    db.execute("COMMIT")
+            except BaseException:
+                if own_tx and db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        return job
+
     def run_release(self, job_id: str, backend) -> dict:
+        from .model import approval_problems
         from .release import AssemblyRelease, release as do_release
 
-        job = self.store.get_job(job_id)
+        job = self._claim_release_job(job_id)
         asm_id = job["draft_id"]
-        self.store.set_job(job_id, "running")
-        d = self.get(asm_id)
+        pre_sha: str | None = None
+        pre_mbom_json: str | None = None
         try:
+            with self._asm_lock(asm_id):
+                d = self.get(asm_id)
+                if d.status != "releasing":
+                    raise AsmConflict(f"assembly {asm_id} is {d.status!r}, expected 'releasing'")
+                probs = approval_problems(d)
+                if probs:
+                    raise AsmConflict("release refused: " + "; ".join(probs))
+                blk = checks_mod.blocking(d)
+                if blk:
+                    raise AsmConflict(f"release refused: {', '.join(c.id for c in blk)} failing")
+                pre_sha = d.approval_sha256
+                pre_mbom_json = d.mbom.model_dump_json()
             res = do_release(d, backend, self.shop())
-        except Exception as e:  # noqa: BLE001 - reported on the job
+        except Exception as e:  # noqa: BLE001 - reported on the job and cleaned up
             res = AssemblyRelease(assembly_id=asm_id, ok=False, error=f"{type(e).__name__}: {e}")
-        with self._lock:
-            d = self.get(asm_id)
-            d.status = "released" if res.ok else "approved"
-            self._save(d)
+            with self._asm_lock(asm_id):
+                try:
+                    d_cur, loaded_at = self._get_versioned(asm_id)
+                except AsmNotFound:
+                    self.store.set_job(job_id, "failed", res.model_dump(mode="json"), res.error)
+                    self.audit(asm_id, "system", "release_failed", "status", "releasing", "releasing", res.error)
+                    return {"job_id": job_id, "result": res.model_dump(mode="json")}
+                prev_status = d_cur.status
+                if d_cur.status == "releasing":
+                    d_cur.status = "approved" if not approval_problems(d_cur) else "in_review"
+                    self._save(d_cur, expected_updated_at=loaded_at)
+                self.store.set_job(job_id, "failed", res.model_dump(mode="json"), res.error)
+                self.audit(asm_id, "system", "release_failed", "status", prev_status, d_cur.status, res.error)
+            return {"job_id": job_id, "result": res.model_dump(mode="json")}
+
+        with self._asm_lock(asm_id):
+            d_cur, loaded_at = self._get_versioned(asm_id)
+            stale_reason: str | None = None
+            if d_cur.status != "releasing":
+                stale_reason = f"stale approval state: status changed to {d_cur.status!r} during release"
+            elif not pre_sha or not d_cur.approval_sha256 or d_cur.approval_sha256 != pre_sha:
+                stale_reason = "stale approval: approval hash changed or was voided during release"
+            elif d_cur.approval_sha256 != approval_hash(d_cur) or d_cur.mbom.model_dump_json() != pre_mbom_json:
+                stale_reason = "stale approval: assembly content or MBOM changed during release"
+            elif approval_problems(d_cur) or checks_mod.blocking(d_cur):
+                stale_reason = "stale approval: approval checks no longer hold"
+
+            if stale_reason:
+                prev_status = d_cur.status
+                if d_cur.status == "releasing":
+                    d_cur.status = "in_review"
+                    d_cur.approved_by = None
+                    d_cur.approved_at = None
+                    d_cur.approval_sha256 = None
+                    self._save(d_cur, expected_updated_at=loaded_at)
+                res.ok = False
+                res.error = f"{res.error}; {stale_reason}" if res.error else stale_reason
+                self.store.set_job(job_id, "failed", res.model_dump(mode="json"), res.error)
+                self.audit(asm_id, "system", "release_failed", "status", prev_status, d_cur.status, res.error)
+                return {"job_id": job_id, "result": res.model_dump(mode="json")}
+
+            d_cur.status = "released" if res.ok else ("approved" if not approval_problems(d_cur) else "in_review")
+            self._save(d_cur, expected_updated_at=loaded_at)
             self.store.set_job(job_id, "done" if res.ok else "failed", res.model_dump(mode="json"), res.error)
             self.audit(asm_id, "system", "released" if res.ok else "release_failed", "status", "releasing",
-                       d.status, None if res.ok else res.error)
+                       d_cur.status, None if res.ok else res.error)
         return {"job_id": job_id, "result": res.model_dump(mode="json")}
 
     def release(self, asm_id: str, who: str, backend, backend_name: str = "mock") -> dict:
@@ -1360,10 +1722,12 @@ class AssemblyService:
     # ------------------------------------------------------------ serials and travelers
 
     def add_serials(self, asm_id: str, who: str, serials: list[str] | None = None, count: int | None = None) -> AssemblyDraft:
-        with self._lock:
-            d = self.get(asm_id)
+        with self._asm_lock(asm_id):
+            d, _ = self._get_versioned(asm_id)
             if d.status not in ("approved", "released"):
                 raise AsmConflict("serials are made from an approved MBOM")
+            if not (d.approval_sha256 or "").strip() or d.approval_sha256 != approval_hash(d):
+                raise AsmConflict("serials require a valid, non-empty approval hash (re-approve the assembly)")
             have = {s.serial for s in d.serials}
             if not serials:
                 n = max(1, int(count or 1))
@@ -1374,7 +1738,7 @@ class AssemblyService:
                 sn = str(sn).strip()
                 if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", sn) or sn in have:
                     raise AsmInvalid(f"serial {sn!r} is not valid or already exists")
-                d.serials.append(SerialUnit(serial=sn, mbom_sha256=d.approval_sha256 or "", created_at=now(),
+                d.serials.append(SerialUnit(serial=sn, mbom_sha256=d.approval_sha256, created_at=now(),
                                             created_by=who,
                                             ops={str(o.seq): OpSignoff() for o in d.ordered_ops()}))
                 new.append(sn)
@@ -1412,16 +1776,23 @@ class AssemblyService:
                 raise AsmInvalid("actual_min must be a non-negative number") from None
             if actual_min < 0:
                 raise AsmInvalid("actual_min must be non-negative")
-        with self._lock:
-            d = self.get(asm_id)
+        with self._asm_lock(asm_id):
+            d, _ = self._get_versioned(asm_id)
             unit = next((s for s in d.serials if s.serial == serial), None)
             op = d.op(seq)
             if unit is None or op is None:
                 raise AsmInvalid(f"no serial {serial}" if unit is None else f"no op {seq}")
             if status not in ("open", "done", "ncr"):
                 raise AsmInvalid("status is open, done or ncr")
-            if unit.mbom_sha256 and d.approval_sha256 and unit.mbom_sha256 != d.approval_sha256:
-                raise AsmConflict(f"serial {serial} was built to an earlier approval; its traveler is closed")
+            if (
+                not unit.mbom_sha256
+                or not d.approval_sha256
+                or unit.mbom_sha256 != d.approval_sha256
+                or d.approval_sha256 != approval_hash(d)
+            ):
+                raise AsmConflict(
+                    f"serial {serial} has a missing or stale approval hash; its traveler sign-off is closed"
+                )
             values = {str(k): str(v) for k, v in (values or {}).items()}
             ips = {ip.id: ip for ip in op.inspection}
             unknown = set(values) - set(ips)

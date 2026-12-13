@@ -308,6 +308,15 @@ def _segment_clear(keys: list[str], bodies: dict[str, collide.Body], obstacles: 
     ks_all = list(range(n, 0, -1)) if include_end else list(range(n - 1, 0, -1))
     stride = max(1, n // 8)
     ordered = ks_all[::stride] + [i for idx, i in enumerate(ks_all) if idx % stride != 0]
+    if not ordered:
+        mid_off = start_prod + 0.5 * delta
+        for k in keys:
+            for o in near_obs:
+                if collide._allowed(d, k, o):
+                    continue
+                dep, _ = collide.overlap(bodies[k], bodies[o], tol + clear, shift=mid_off)
+                if dep > 0:
+                    return False, o
     for i in ordered:
         off = start_prod + (i / n) * delta
         for k in keys:
@@ -348,8 +357,16 @@ def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstac
     fcache = features_cache if features_cache is not None else {}
     obs = [o for o in obstacles if o in bodies and o not in keys]
     if not keys or not all(k in bodies for k in keys):
-        return {"clear": True, "path": [[0.0, 0.0, 80.0], [0.0, 0.0, 0.0]], "kind": "straight",
-                "length_mm": 80.0, "reason": "no mesh; default straight-down approach", "blocked_by": None}
+        missing = [k for k in keys if k not in bodies] or ["(none)"]
+        return {
+            "clear": False,
+            "path": [[0.0, 0.0, 80.0], [0.0, 0.0, 0.0]],
+            "kind": "unverified",
+            "length_mm": 80.0,
+            "reason": f"no mesh for {', '.join(missing)}; unverified insertion path",
+            "blocked_by": "missing_mesh",
+            "unverified": True,
+        }
     if not obs:
         blo = np.min([bodies[k].lo for k in keys], axis=0)
         bhi = np.max([bodies[k].hi for k in keys], axis=0)
@@ -1012,6 +1029,7 @@ def _access_dir_blocker(
     h_w, h_d, _h_l = env.hand_mm
     t_hand = stand_off_mated + env.tool_reach_mm
     wrist_opts = [(h_w, h_d)] if abs(h_w - h_d) < 1e-6 else [(h_w, h_d), (h_d, h_w)]
+    hand_clear = True
     hand_fail_blk: str | None = None
     hand_fail_dist = math.inf
     for ww, dd in wrist_opts:
@@ -1031,11 +1049,13 @@ def _access_dir_blocker(
             if ht is not None and (ht < w_dist - 1e-6 or (abs(ht - w_dist) <= 1e-6 and (w_blk is None or o < w_blk))):
                 w_dist = ht
                 w_blk = o
-        if w_blk is None:
-            return None, math.inf
-        if w_dist < hand_fail_dist - 1e-6 or (abs(w_dist - hand_fail_dist) <= 1e-6 and (hand_fail_blk is None or w_blk < hand_fail_blk)):
-            hand_fail_dist = w_dist
-            hand_fail_blk = w_blk
+        if w_blk is not None:
+            hand_clear = False
+            if w_dist < hand_fail_dist - 1e-6 or (abs(w_dist - hand_fail_dist) <= 1e-6 and (hand_fail_blk is None or w_blk < hand_fail_blk)):
+                hand_fail_dist = w_dist
+                hand_fail_blk = w_blk
+    if hand_clear:
+        return None, math.inf
     return hand_fail_blk, hand_fail_dist
 
 
@@ -1360,6 +1380,8 @@ def _search_asm_sequence(asm: str, geo: list[str], rank: dict[str, tuple], bucke
                 pick = cand
                 break
         if pick is None:
+            if not pool_sorted:
+                break
             pick = pool_sorted[0]
             if not ready:
                 lost_all.add(pick)

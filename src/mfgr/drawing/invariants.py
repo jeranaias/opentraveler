@@ -6,7 +6,7 @@ I2 no printed requirement without a plan row (an uninspected value is reference 
 I3 one printed value for several features only with an nX count (locations excepted)
 I4 basics are boxed: a basic value carries no tolerance
 I5 frames cite datums the plan has, and inside a frame none is a draft
-I6 at most 2 decimals on any printed value
+I6 at most 2 decimals on metric printed values (3 on inch values)
 I7 no inspected row on a dimension that closes a chain (that link is reference), also a
    chain that closes through the stock (inside + 2 x thickness = overall)
 I8 a feature with a true position row has no +/- location rows
@@ -23,6 +23,36 @@ from .dimmap import designation_part, val_kind
 
 _COUNT = re.compile(r"^\s*\d+\s*[xX×]")
 _LOC = re.compile(r"\bposition\b|\bfrom\b|\bpitch\b|\bPCD\b", re.I)
+_MODIFIER_RE = re.compile(r"(?:\([MLS]\)|[ⓂⓁⓈ])+$")
+_DATUM_TOKEN_RE = re.compile(r"^[A-Z](?:-[A-Z])*$")
+
+
+def _datum_letters(raw: str) -> list[str]:
+    """Extract datum letters from delimited FCF datum strings, ignoring free prose."""
+    letters: list[str] = []
+    for tok in re.split(r"[│|,;\s]+", raw):
+        cell = _MODIFIER_RE.sub("", tok.strip())
+        if cell and _DATUM_TOKEN_RE.fullmatch(cell):
+            for part in cell.split("-"):
+                if part not in letters:
+                    letters.append(part)
+    return letters
+
+
+def _dir_key(raw_dir):
+    """Normalize Measure.direction to a hashable key for I9 deduplication."""
+    if raw_dir is None or isinstance(raw_dir, str):
+        return raw_dir
+    if hasattr(raw_dir, "x") and hasattr(raw_dir, "y") and hasattr(raw_dir, "z"):
+        return (round(float(raw_dir.x), 3), round(float(raw_dir.y), 3), round(float(raw_dir.z), 3))
+    try:
+        return tuple(round(float(x), 3) for x in raw_dir)
+    except (TypeError, ValueError):
+        try:
+            hash(raw_dir)
+            return raw_dir
+        except TypeError:
+            return repr(raw_dir)
 
 
 def _fids(c) -> set:
@@ -36,18 +66,34 @@ def _located(c) -> bool:
     return bool(_LOC.search(c.description or ""))
 
 
+_DECIMALS = {"mm": 2, "in": 3}
+_MAX_STOCK_FINDINGS = 20
+
+
+def _first_line(a: Ann) -> str:
+    lines = a.text_lines()
+    return lines[0] if lines else "<unnamed>"
+
+
 def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -> list[str]:
     """Findings (strings, 'I<n>: ...') on the final annotations and drawing dimensions
     (I10 reads the part's features from geo when given)."""
     out: list[str] = []
-    rows = {c.id: c for c in plan.characteristics}
+    rows: dict = {}
+    row_counts: dict[str, int] = {}
+    for c in plan.characteristics:
+        row_counts[c.id] = row_counts.get(c.id, 0) + 1
+        rows[c.id] = c
+    for cid, cnt in row_counts.items():
+        if cnt > 1:
+            out.append(f"I1: duplicate characteristic id {cid} ({cnt} rows); keeps only last row")
     shown = [a for a in anns if placed is None or a.id in placed]
 
     # I1: each row on exactly one annotation (the record lists one entry per printed place)
-    where: dict[str, set] = {}
-    for d in dims:
+    where: dict[str, set[int]] = {}
+    for idx, d in enumerate(dims):
         if d.characteristic_id:
-            where.setdefault(d.characteristic_id, set()).add((d.view, d.text))
+            where.setdefault(d.characteristic_id, set()).add(idx)
     for cid, c in rows.items():
         n = len(where.get(cid, ()))
         if n == 0:
@@ -65,7 +111,7 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -
         for ln in a.lines:
             for i, v in enumerate(ln):
                 if (not isinstance(v, Val) or isinstance(v, (Fcf, DatumBox)) or v.chars or v.no_tol or v.basic
-                        or v.shares):
+                        or v.ref or v.shares):
                     continue
                 t = a._part(v)
                 if t.startswith("(") or designation_part(*val_kind(a, ln, i, v)):
@@ -104,7 +150,7 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -
         for v in a.values():
             if not isinstance(v, Fcf) or not v.datums:
                 continue
-            for x in dict.fromkeys(re.findall(r"[A-Z]", v.datums)):
+            for x in _datum_letters(v.datums):
                 d = letters.get(x)
                 who = ", ".join(c.id for c in v.chars) or a.id
                 if d is None:
@@ -112,16 +158,17 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -
                 elif d.source == "draft":
                     out.append(f"I5: {who} frame cites datum {x}, a draft datum the engineer has not confirmed")
 
-    # I6: a printed design value has at most 2 decimals (tolerance limits may have more)
+    # I6: a printed design value has at most 2 decimals (3 for inch) (tolerance limits may have more)
     for a in shown:
         if a.kind not in ("linear", "ordinate", "callout"):
             continue
         for v in a.values():
-            if isinstance(v, (Fcf, DatumBox)) or v.unit != "mm" or not v.chars or v.remain is not None:
+            if isinstance(v, (Fcf, DatumBox)) or not v.chars or v.remain is not None:
                 continue
+            max_dp = _DECIMALS.get(v.unit, 2)
             shown_v = v.chars[0].nominal if abs(v.chars[0].nominal - v.nominal) < 0.006 else v.nominal
-            if abs(round(shown_v, 2) - shown_v) > 1e-6:
-                out.append(f"I6: {a.id} '{a._part(v)}' gives {shown_v:g}: more than 2 decimals")
+            if abs(round(shown_v, max_dp) - shown_v) > 1e-6:
+                out.append(f"I6: {a.id} '{a._part(v)}' gives {shown_v:g}: more than {max_dp} decimals")
 
     # I7: no inspected row on a dimension that closes a chain (a reference, or the last of a
     # chain whose every link and overall are requirements)
@@ -138,13 +185,16 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -
         if a.kind == "linear" and a.omittable:
             chains.setdefault((a.view, a.side), []).append(a)
     for (vname, side), links in chains.items():
+        val_links = [x for x in links if x.values()]
+        if not val_links:
+            continue
         tops = [o for o in shown if o.kind == "linear" and o.rank == 2 and o.view == vname and o.side == side
                 and not o.ref and o.char_ids]
-        total = sum(v.nominal for x in links for v in x.values()[:1])
+        total = sum(x.values()[0].nominal for x in val_links)
         tops = [o for o in tops if o.values() and abs(o.values()[0].nominal - total) < 0.01]
-        if tops and all(x.char_ids and not x.ref for x in links):
-            out.append(f"I7: the chain {' + '.join(x.text_lines()[0] for x in links)} closes on "
-                       f"{tops[0].text_lines()[0]} and every link is inspected: one link must be reference")
+        if tops and all(x.char_ids and not x.ref for x in val_links):
+            out.append(f"I7: the chain {' + '.join(_first_line(x) for x in val_links)} closes on "
+                       f"{_first_line(tops[0])} and every link is inspected: one link must be reference")
 
     # I7 through the stock: an inspected inside size + 2 x the inspected sheet thickness
     # is an inspected overall (one of the two widths is reference)
@@ -154,13 +204,31 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -
 
     stock = [c for c in rows.values() if _size(c) and c.measure.what == "thickness"]
     overalls = [c for c in rows.values() if _size(c) and c.measure.what == "overall"]
-    insides = [c for c in rows.values() if _size(c) and c not in stock and c not in overalls]
-    for t in stock:
-        for o in overalls:
-            for c in insides:
-                if abs(c.nominal + 2 * t.nominal - o.nominal) < 0.01:
-                    out.append(f"I7: {c.id} ({c.nominal:g}) + 2 x {t.id} ({t.nominal:g}) closes on {o.id} "
-                               f"({o.nominal:g}) and all are inspected: one width must be reference")
+    excluded_ids = {id(c) for c in stock} | {id(c) for c in overalls}
+    insides = [c for c in rows.values() if _size(c) and id(c) not in excluded_ids]
+    overall_buckets: dict[int, list] = {}
+    for o in overalls:
+        overall_buckets.setdefault(round(o.nominal * 100), []).append(o)
+    stock_hits = 0
+    for c in insides:
+        if stock_hits >= _MAX_STOCK_FINDINGS:
+            break
+        matched = False
+        for t in stock:
+            target = c.nominal + 2 * t.nominal
+            bucket = round(target * 100)
+            for bk in range(bucket - 2, bucket + 3):
+                for o in overall_buckets.get(bk, ()):
+                    if abs(target - o.nominal) < 0.01:
+                        out.append(f"I7: {c.id} ({c.nominal:g}) + 2 x {t.id} ({t.nominal:g}) closes on {o.id} "
+                                   f"({o.nominal:g}) and all are inspected: one width must be reference")
+                        stock_hits += 1
+                        matched = True
+                        break
+                if matched:
+                    break
+            if matched:
+                break
 
     # I8: a feature located by a true position has no +/- location row as well
     positioned: dict[str, str] = {}
@@ -186,7 +254,7 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -
         if m is None or m.quantity != "size" or not m.what:
             continue
         raw_dir = getattr(m, "direction", None)
-        dir_key = (tuple(round(float(x), 3) for x in raw_dir) if isinstance(raw_dir, (tuple, list)) else raw_dir)
+        dir_key = _dir_key(raw_dir)
         key = (frozenset(_fids(c)), m.what, dir_key, getattr(m, "from_ref", None),
                getattr(m, "from_face", None), round(c.nominal, 3))
         if key in seen:
@@ -210,6 +278,16 @@ def check_ir(anns: list[Ann], plan, dims, placed: set | None = None, geo=None) -
             kind = getattr(f.kind, "value", f.kind)
             if kind in ("plate", "gusset") and f.id not in sized:
                 out.append(f"I10: weldment member {f.id} ({kind}) has no size row")
-            elif kind == "bend" and f.params.get("flange") and f.id not in sized:
-                out.append(f"I10: the free flange on bend {f.id} ({f.params['flange']:g}) has no size row")
+            elif kind == "bend":
+                params = f.params or {}
+                flange = params.get("flange") if hasattr(params, "get") else None
+                if flange and f.id not in sized:
+                    if isinstance(flange, bool):
+                        flange_txt = str(flange)
+                    else:
+                        try:
+                            flange_txt = f"{float(flange):g}"
+                        except (TypeError, ValueError):
+                            flange_txt = str(flange)
+                    out.append(f"I10: the free flange on bend {f.id} ({flange_txt}) has no size row")
     return out

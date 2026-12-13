@@ -633,7 +633,7 @@ def analyse_dfa(d: AssemblyDraft, meshes: dict | None = None, shop: ShopConfig |
                     it = d.mbom.items.get(pn) if pn else None
                     thin_comp = _is_thin_or_composite_shell(d, it, lid, meshes)
                     seen_hold.add((op.seq, lid))
-                    gate = "ASM-04" if bond_no_fx and not needs_hold_stmt else "ASM-12"
+                    gate = "ASM-12"
                     why = ("bonded without a fixture" if bond_no_fx
                            else "no holding method or fixture specified until fixed")
                     raw.append(DfaFinding(
@@ -650,6 +650,22 @@ def analyse_dfa(d: AssemblyDraft, meshes: dict | None = None, shop: ShopConfig |
                         location_mm=_box_center(d, lid),
                         suggested_fixes=_fixes_for_no_fixture_hold(desc, unsupported=False, thin_or_composite=thin_comp),
                     ))
+
+    # Filter findings through release gate policy (warn) and named valid waivers so DFA report agrees with release state
+    filtered: list[DfaFinding] = []
+    for f in raw:
+        f_ref = f"op:{f.op}:{f.line}" if f.line else f"op:{f.op}"
+        if f.gate in checks_mod.RIGOR_GATES and checks_mod.gate_mode(f.gate, d, shop) == "warn":
+            continue
+        if f.gate in checks_mod.WAIVABLE_GATES and any(
+            w.gate == f.gate
+            and checks_mod._waiver_problem(w) is None
+            and checks_mod.waiver_matches_ref(w, f_ref)
+            for w in d.waivers
+        ):
+            continue
+        filtered.append(f)
+    raw = filtered
 
     # Deterministic sort and sequential ID assignment
     raw.sort(key=lambda f: (_SEV_ORDER.get(f.severity, 9), f.op, _CAT_ORDER.get(f.category, 9),
@@ -738,7 +754,7 @@ def dfa_html(d: AssemblyDraft, report: DfaReport, shop: ShopConfig | None = None
     from . import docs as docs_mod
 
     root = d.mbom.items[d.root]
-    stamp = "" if d.status in ("approved", "released") else '<div class="stamp">DRAFT</div>'
+    stamp = "" if docs_mod.is_approval_valid(d) else '<div class="stamp">DRAFT</div>'
     kpis = "".join(
         f"<div style='border:1px solid #d0d5dd;border-radius:8px;padding:8px 12px;background:#fafbfc'>"
         f"<div class='muted'>{_e(CATEGORY_LABEL[cat])}</div>"
@@ -788,7 +804,7 @@ def dfa_pdf(d: AssemblyDraft, report: DfaReport, path: str | Path, shop: ShopCon
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     c, (W, H) = docs_mod._pdf_canvas(path, f"DFA report {d.root}", shop)
-    approved = d.status in ("approved", "released")
+    approved = docs_mod.is_approval_valid(d)
     root = d.mbom.items[d.root]
 
     def head():
@@ -818,12 +834,24 @@ def dfa_pdf(d: AssemblyDraft, report: DfaReport, path: str | Path, shop: ShopCon
         c.save()
         return path
 
+    max_detail_lines = 50
+    max_fix_lines = 24
     for f in report.findings:
         fix_lines = [f"- {fx.label} ({fx.cost_impact} cost): {fx.action}" for fx in f.suggested_fixes[:3]]
         detail_lines = docs_mod._wrap(f.detail, 118)
+        if len(detail_lines) > max_detail_lines:
+            detail_lines = detail_lines[: max_detail_lines - 1] + ["... (truncated)"]
         wrapped_fixes = [ln for fl in fix_lines for ln in docs_mod._wrap(fl, 114)]
+        if len(wrapped_fixes) > max_fix_lines:
+            wrapped_fixes = wrapped_fixes[: max_fix_lines - 1] + ["... (truncated)"]
         need = 22 + 11 * (len(detail_lines) + len(wrapped_fixes)) + 10
-        if y - need < 36:
+        page_body_h = H - 78 - 36
+        if need <= page_body_h:
+            while y - need < 36:
+                c.showPage()
+                head()
+                y = H - 78
+        elif y - 48 < 36:
             c.showPage()
             head()
             y = H - 78
@@ -841,15 +869,28 @@ def dfa_pdf(d: AssemblyDraft, report: DfaReport, path: str | Path, shop: ShopCon
         y -= 13
         c.setFont("Helvetica", 8.5)
         for ln in detail_lines:
+            if y - 11 < 36:
+                c.showPage()
+                head()
+                y = H - 78
+                c.setFont("Helvetica", 8.5)
+                c.setFillColorRGB(0.1, 0.1, 0.12)
             c.drawString(36, y, ln)
             y -= 11
         c.setFillColorRGB(0.22, 0.28, 0.36)
         for ln in wrapped_fixes:
+            if y - 11 < 36:
+                c.showPage()
+                head()
+                y = H - 78
+                c.setFont("Helvetica", 8.5)
+                c.setFillColorRGB(0.22, 0.28, 0.36)
             c.drawString(42, y, ln)
             y -= 11
         c.setFillColorRGB(0.1, 0.1, 0.12)
         c.setStrokeColorRGB(0.85, 0.86, 0.88)
-        c.line(28, y - 2, W - 28, y - 2)
+        if y - 10 >= 36:
+            c.line(28, y - 2, W - 28, y - 2)
         y -= 10
 
     c.showPage()

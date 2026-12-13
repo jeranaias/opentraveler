@@ -30,34 +30,58 @@ def convert_meshes(jobs: list[dict], progress: Progress | None = None) -> dict:
     for i, j in enumerate(jobs, start=1):
         if progress is not None and (i == 1 or i % 25 == 0):
             progress(f"reading meshes ({i}/{len(jobs)})")
+        pn = str(j["pn"])
+        dest = Path(j["dest"])
+        tmp = dest.with_name(f".{dest.name}.tmp")
         try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
             m = mesh_mod.read_mesh(Path(j["src"]))
-        except (ValueError, OSError) as e:
-            bad[j["pn"]] = str(e)
+            m = mesh_mod.orient_outward(m)
+            if len(m.f) > VIEWER_MAX_FACES:
+                was_closed = bvh_mod.is_closed_mesh(m.f)
+                m_dec = mesh_mod.decimate(m, VIEWER_MAX_FACES)
+                # Preserve watertightness when voxel decimation opens a closed manifold:
+                # open meshes disable O(log F) BVH ray-casting in collide.py and fall back
+                # to O(N*M) generalized winding. Only force-decimate extreme (>4x) meshes.
+                if (not was_closed) or bvh_mod.is_closed_mesh(m_dec.f) or len(m.f) > VIEWER_MAX_FACES * 4:
+                    m = m_dec
+            m = mesh_mod.orient_outward(m)
+            mesh_mod.write_glb(m, tmp)
+            tmp.replace(dest)
+            ok[pn] = dest.name
+        except Exception as e:  # noqa: BLE001 - isolate bad mesh jobs without dropping valid outputs
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError as cleanup_err:
+                    bad[pn] = f"{type(e).__name__}: {e} (temp cleanup failed: {cleanup_err})"
+                    continue
+            bad[pn] = f"{type(e).__name__}: {e}"
             continue
-        m = mesh_mod.orient_outward(m)
-        if len(m.f) > VIEWER_MAX_FACES:
-            was_closed = bvh_mod.is_closed_mesh(m.f)
-            m_dec = mesh_mod.decimate(m, VIEWER_MAX_FACES)
-            # Preserve watertightness when voxel decimation opens a closed manifold:
-            # open meshes disable O(log F) BVH ray-casting in collide.py and fall back
-            # to O(N*M) generalized winding. Only force-decimate extreme (>4x) meshes.
-            if (not was_closed) or bvh_mod.is_closed_mesh(m_dec.f) or len(m.f) > VIEWER_MAX_FACES * 4:
-                m = m_dec
-        m = mesh_mod.orient_outward(m)
-        mesh_mod.write_glb(m, Path(j["dest"]))
-        ok[j["pn"]] = Path(j["dest"]).name
     return {"meshes": ok, "errors": bad}
 
 
-def load_meshes(d, meshes_dir: str | Path) -> dict:
+def load_meshes_checked(d, meshes_dir: str | Path) -> tuple[dict, list[str]]:
+    """Load viewer GLBs from ``meshes_dir`` and return ``(meshes, missing_pns)``."""
     from mfgr.assembly import mesh as mesh_mod
 
     base = Path(meshes_dir)
     out = {}
-    for pn, it in d.mbom.items.items():
-        if it.mesh and (base / Path(it.mesh).name).is_file():
-            out[pn] = mesh_mod.read_glb(base / Path(it.mesh).name)
+    missing: list[str] = []
+    for pn, it in sorted(d.mbom.items.items()):
+        if it.mesh:
+            p = base / Path(it.mesh).name
+            if p.is_file():
+                out[pn] = mesh_mod.read_glb(p)
+            else:
+                missing.append(pn)
+        elif it.kind in ("part", "buy"):
+            missing.append(pn)
+    return out, missing
+
+
+def load_meshes(d, meshes_dir: str | Path) -> dict:
+    out, _ = load_meshes_checked(d, meshes_dir)
     return out
 
 
@@ -125,22 +149,45 @@ def document(args: dict, progress: Progress) -> dict:
     return {"path": path}
 
 
+def _require_fresh_contacts(args: dict, d, dest: Path) -> str:
+    """Validate non-empty contacts_key matches draft hash and exists cleanly on disk."""
+    from mfgr.assembly import support
+    from mfgr.assembly.model import Contacts
+
+    ck = str(args.get("contacts_key") or "").strip()
+    if not ck:
+        raise ValueError("missing required non-empty contacts_key")
+    expected = support.contacts_key(d)
+    if ck != expected:
+        raise ValueError(f"stale or mismatched contacts_key {ck!r} (expected {expected!r})")
+    contacts_path = Path(args["contacts_path"]) if args.get("contacts_path") else (dest.parent / f"contacts_{ck}.json")
+    if not contacts_path.is_file():
+        raise FileNotFoundError(f"missing contacts file {contacts_path.name} for contacts_key {ck!r}")
+    loaded = Contacts.model_validate_json(contacts_path.read_text(encoding="utf-8"))
+    if loaded.key != ck:
+        raise ValueError(f"stale contacts file {contacts_path.name}: key {loaded.key!r} != {ck!r}")
+    return ck
+
+
 def collisions(args: dict, progress: Progress) -> dict:
     """Interference and insertion paths (mfgr.assembly.collide.analyse), written to ``dest``."""
     from mfgr.assembly import collide
     from mfgr.assembly.model import AssemblyDraft
 
     d = AssemblyDraft.model_validate_json(args["draft"])
-    progress("reading the meshes")
-    meshes = load_meshes(d, args["meshes_dir"])
-    progress(f"checking interference and insertion paths ({len(meshes)} meshes)")
-    c = collide.analyse(d, meshes, args.get("contacts_key", ""))
     dest = Path(args["dest"])
+    ck = _require_fresh_contacts(args, d, dest)
+    progress("reading the meshes")
+    meshes, missing = load_meshes_checked(d, args["meshes_dir"])
+    if missing:
+        raise ValueError(f"missing meshes for MBOM item(s): {', '.join(missing)}")
+    progress(f"checking interference and insertion paths ({len(meshes)} meshes)")
+    c = collide.analyse(d, meshes, ck)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".tmp")
     tmp.write_text(c.model_dump_json(), encoding="utf-8")
     tmp.replace(dest)
-    return {"path": str(dest), "clashes": len(c.clashes)}
+    return {"path": str(dest), "clashes": len(c.clashes), "missing_meshes": missing}
 
 
 def contacts(args: dict, progress: Progress) -> dict:
@@ -150,7 +197,10 @@ def contacts(args: dict, progress: Progress) -> dict:
 
     d = AssemblyDraft.model_validate_json(args["draft"])
     progress("reading the meshes")
-    meshes = load_meshes(d, args["meshes_dir"])
+    meshes, missing = load_meshes_checked(d, args["meshes_dir"])
+    missing_declared = [pn for pn in missing if d.mbom.items[pn].mesh]
+    if missing_declared or (missing and any(it.mesh for it in d.mbom.items.values())):
+        raise ValueError(f"missing meshes for MBOM item(s): {', '.join(missing)}")
     progress(f"finding what touches what ({len(meshes)} meshes)")
     c = support.compute_contacts(d, meshes)
     dest = Path(args["dest"])
@@ -158,7 +208,7 @@ def contacts(args: dict, progress: Progress) -> dict:
     tmp = dest.with_suffix(".tmp")
     tmp.write_text(c.model_dump_json(), encoding="utf-8")
     tmp.replace(dest)
-    return {"path": str(dest), "pairs": len(c.pairs)}
+    return {"path": str(dest), "pairs": len(c.pairs), "missing_meshes": missing}
 
 
 def feasibility(args: dict, progress: Progress) -> dict:
@@ -167,13 +217,16 @@ def feasibility(args: dict, progress: Progress) -> dict:
     from mfgr.assembly.model import AssemblyDraft
 
     d = AssemblyDraft.model_validate_json(args["draft"])
-    progress("reading the meshes")
-    meshes = load_meshes(d, args["meshes_dir"])
-    progress(f"checking assembly feasibility and threading ({len(meshes)} meshes)")
-    rep = feas_mod.analyse(d, meshes, args.get("contacts_key", ""))
     dest = Path(args["dest"])
+    ck = _require_fresh_contacts(args, d, dest)
+    progress("reading the meshes")
+    meshes, missing = load_meshes_checked(d, args["meshes_dir"])
+    if missing:
+        raise ValueError(f"missing meshes for MBOM item(s): {', '.join(missing)}")
+    progress(f"checking assembly feasibility and threading ({len(meshes)} meshes)")
+    rep = feas_mod.analyse(d, meshes, ck)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".tmp")
     tmp.write_text(rep.model_dump_json(), encoding="utf-8")
     tmp.replace(dest)
-    return {"path": str(dest), "findings": len(rep.findings)}
+    return {"path": str(dest), "findings": len(rep.findings), "missing_meshes": missing}

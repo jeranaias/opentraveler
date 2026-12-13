@@ -7,6 +7,8 @@ compare. Phantom sub-assemblies are flattened into their parent, as the MBOM bui
 
 from __future__ import annotations
 
+from typing import Protocol
+
 from pydantic import BaseModel, Field
 
 from mfgr.model import Characteristic, Confidence, Operation, SamplingRule, ShopConfig
@@ -15,6 +17,22 @@ from .model import AssemblyDraft, approval_problems
 from .rollup import op_owner
 
 TIME_DP = 2  # Carbon keeps operation times to 2 decimals
+
+
+class AssemblyReleaseBackend(Protocol):
+    def ensure_shop(self, shop: ShopConfig) -> dict[str, str]: ...
+
+
+def _validate_wc_map(wc_map: object) -> dict[str, str]:
+    """Verify ``ensure_shop`` returned a flat ``dict[str, str]`` with non-empty ids."""
+    if not isinstance(wc_map, dict):
+        raise ValueError(f"ensure_shop must return dict[str, str], got {type(wc_map).__name__}")
+    out: dict[str, str] = {}
+    for k, v in wc_map.items():
+        if not isinstance(k, str) or not k.strip() or not isinstance(v, str) or not v.strip():
+            raise ValueError(f"invalid work-centre map entry {k!r}: {v!r}")
+        out[k] = v
+    return out
 
 
 class AssemblyRelease(BaseModel):
@@ -85,7 +103,7 @@ def plan(d: AssemblyDraft, shop: ShopConfig | None) -> dict:
     return {"items": sorted(items), "methods": out, "order": built}
 
 
-def release(d: AssemblyDraft, backend, shop: ShopConfig | None) -> AssemblyRelease:
+def release(d: AssemblyDraft, backend: AssemblyReleaseBackend, shop: ShopConfig | None) -> AssemblyRelease:
     from . import checks as checks_mod
 
     problems = approval_problems(d)
@@ -105,7 +123,8 @@ def release(d: AssemblyDraft, backend, shop: ShopConfig | None) -> AssemblyRelea
     res = AssemblyRelease(assembly_id=d.id, ok=False, release_summary=summary)
     try:
         p = plan(d, shop)
-        wc_map = backend.ensure_shop(shop); res.calls += 1
+        raw_wc_map = backend.ensure_shop(shop); res.calls += 1
+        wc_map = _validate_wc_map(raw_wc_map)
         for pn in p["items"]:
             res.items[pn] = backend.upsert_item(item_spec(d, pn)); res.calls += 1
         for a in p["order"]:
@@ -135,6 +154,7 @@ def release(d: AssemblyDraft, backend, shop: ShopConfig | None) -> AssemblyRelea
 
 
 def read_back_diff(d: AssemblyDraft, backend, p: dict, res: AssemblyRelease, wc_map: dict[str, str]) -> list[str]:
+    wc_map = _validate_wc_map(wc_map)
     out: list[str] = []
     for a in p["order"]:
         m = p["methods"][a]

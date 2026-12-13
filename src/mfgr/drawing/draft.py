@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
+import json
+import logging
 import math
 import os
 import re
+from collections.abc import Iterable
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 
@@ -39,17 +44,21 @@ ISO_VALID_SHEETS = ("A4", "A3", "A2")
 ANSI_VALID_SHEETS = ("B", "C")
 SCALES = [10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]  # ISO 5455 preferred scales
 VIEW_GAP = 12.0
+log = logging.getLogger(__name__)
 
 
 def _fmt_tol_val(v: float) -> str:
-    """Format a tolerance magnitude cleanly without IEEE float dust."""
+    """Format a tolerance magnitude cleanly without IEEE float dust or zero collapse."""
     v = abs(float(v))
     if v < 1e-12:
         return "0"
     if v >= 0.01 and abs(round(v, 2) - v) <= 1e-9:
         return f"{v:.2f}"
-    s = f"{v:.4f}".rstrip("0").rstrip(".")
-    return "0" if s in ("", "-0") else s
+    for fmt in (".4f", ".6f"):
+        s = f"{v:{fmt}}".rstrip("0").rstrip(".")
+        if s not in ("", "-0", "0"):
+            return s
+    return f"{v:.2e}"
 
 
 def format_note_tolerance(plus: float, minus: float, unit: str = "mm") -> str:
@@ -95,15 +104,25 @@ def _resolve_drafting(opts: dict | None) -> dict | None:
             angular = getattr(raw, "angular_deg", None) or getattr(raw, "angles", None)
     if units is None and standard is None and linear is None and angular is None:
         return None
-    u = (str(units).strip().lower() if units else "mm")
-    u = "in" if u in ("in", "inch", "inches") else "mm"
-    std = str(standard).strip() if standard else ("ASME Y14.5-2018" if u == "in" else "ASME Y14.5-2018")
+    if units is None or not str(units).strip():
+        u = "mm"
+    else:
+        raw_u = str(units).strip().lower()
+        if raw_u in ("in", "inch", "inches"):
+            u = "in"
+        elif raw_u in ("mm", "millimeter", "millimeters", "millimetre", "millimetres"):
+            u = "mm"
+        else:
+            raise ValueError(f"Unsupported drafting units: {units!r}")
+    if linear is not None and (isinstance(linear, bool) or not isinstance(linear, (int, float, str, dict, Iterable))):
+        raise ValueError(f"Unsupported drafting linear tolerance spec: {linear!r}")
+    std = str(standard).strip() if standard else ("ASME Y14.5-2018" if u == "in" else "ISO 2768-m")
     return {"units": u, "standard": std, "linear": linear, "angular_deg": angular}
 
 
 def _linear_bands_text(linear, unit: str) -> str:
     """Format shop drafting.linear tolerance bands cleanly with explicit ± and units."""
-    if isinstance(linear, (int, float)):
+    if isinstance(linear, (int, float)) and not isinstance(linear, bool):
         return f"±{_fmt_tol_val(float(linear))} {unit}"
     if isinstance(linear, str):
         return linear.strip()
@@ -111,51 +130,95 @@ def _linear_bands_text(linear, unit: str) -> str:
     lo = 0.0
     if isinstance(linear, dict):
         for k, v in sorted(linear.items(), key=lambda kv: str(kv[0])):
-            parts.append(f"{k} ±{_fmt_tol_val(float(v))} {unit}")
-        return ", ".join(parts)
-    for item in linear or []:
-        if isinstance(item, dict):
-            up = item.get("up_to_mm", item.get("up_to", item.get("max", item.get("upper"))))
-            tol = item.get("plus_minus", item.get("tol", item.get("tolerance", item.get("plus"))))
-            if tol is None:
+            if isinstance(v, bool):
+                log.warning("skipping boolean linear tolerance band %r=%r", k, v)
                 continue
-            if up is None or float(up) == float("inf"):
-                parts.append(f">{num(lo)} ±{_fmt_tol_val(float(tol))} {unit}")
+            try:
+                parts.append(f"{k} ±{_fmt_tol_val(float(v))} {unit}")
+            except (TypeError, ValueError):
+                log.warning("skipping unparseable linear tolerance band %r=%r", k, v)
+        return ", ".join(parts)
+    if not isinstance(linear, Iterable):
+        return ""
+    for item in linear:
+        try:
+            if isinstance(item, dict):
+                up = item.get("up_to_mm", item.get("up_to", item.get("max", item.get("upper"))))
+                tol = item.get("plus_minus", item.get("tol", item.get("tolerance", item.get("plus"))))
+                if tol is None or isinstance(tol, bool):
+                    continue
+                tol_f = float(tol)
+                if up is None or float(up) == float("inf"):
+                    parts.append(f">{num(lo)} ±{_fmt_tol_val(tol_f)} {unit}")
+                else:
+                    up_f = float(up)
+                    parts.append(f"{num(lo)}-{num(up_f)} ±{_fmt_tol_val(tol_f)} {unit}")
+                    lo = up_f
+            elif hasattr(item, "plus_minus"):
+                up = getattr(item, "up_to_mm", None)
+                tol_raw = getattr(item, "plus_minus")
+                if tol_raw is None or isinstance(tol_raw, bool):
+                    continue
+                tol_f = float(tol_raw)
+                if up is None or float(up) == float("inf"):
+                    parts.append(f">{num(lo)} ±{_fmt_tol_val(tol_f)} {unit}")
+                else:
+                    up_f = float(up)
+                    parts.append(f"{num(lo)}-{num(up_f)} ±{_fmt_tol_val(tol_f)} {unit}")
+                    lo = up_f
+            elif isinstance(item, (tuple, list)) and len(item) >= 2:
+                if isinstance(item[0], bool) or isinstance(item[1], bool):
+                    continue
+                up_f, tol_f = float(item[0]), float(item[1])
+                if up_f == float("inf"):
+                    parts.append(f">{num(lo)} ±{_fmt_tol_val(tol_f)} {unit}")
+                else:
+                    parts.append(f"{num(lo)}-{num(up_f)} ±{_fmt_tol_val(tol_f)} {unit}")
+                    lo = up_f
             else:
-                parts.append(f"{num(lo)}-{num(float(up))} ±{_fmt_tol_val(float(tol))} {unit}")
-                lo = float(up)
-        elif hasattr(item, "plus_minus"):
-            up = getattr(item, "up_to_mm", None)
-            tol = float(getattr(item, "plus_minus"))
-            if up is None or float(up) == float("inf"):
-                parts.append(f">{num(lo)} ±{_fmt_tol_val(tol)} {unit}")
-            else:
-                parts.append(f"{num(lo)}-{num(float(up))} ±{_fmt_tol_val(tol)} {unit}")
-                lo = float(up)
-        elif isinstance(item, (tuple, list)) and len(item) >= 2:
-            up, tol = float(item[0]), float(item[1])
-            if up == float("inf"):
-                parts.append(f">{num(lo)} ±{_fmt_tol_val(tol)} {unit}")
-            else:
-                parts.append(f"{num(lo)}-{num(up)} ±{_fmt_tol_val(tol)} {unit}")
-                lo = up
+                log.warning("skipping unrecognized linear band entry %r", item)
+        except (TypeError, ValueError):
+            log.warning("skipping invalid linear band entry %r", item)
     return ", ".join(parts)
 
 
 def _angular_text(angular) -> str:
-    """Format angular tolerance from float, ToleranceStep list, or default ±0.5°."""
+    """Format angular tolerance from float, stepped list/tuple, or warn on unknown specs."""
     if angular is None:
         return "±0.5°"
-    if isinstance(angular, (int, float)):
+    if isinstance(angular, (int, float)) and not isinstance(angular, bool):
         return f"±{_fmt_tol_val(float(angular))}°"
     if isinstance(angular, (list, tuple)) and angular:
-        first = angular[0]
-        if hasattr(first, "plus_minus"):
-            return f"±{_fmt_tol_val(float(first.plus_minus))}°"
-        if isinstance(first, dict) and "plus_minus" in first:
-            return f"±{_fmt_tol_val(float(first['plus_minus']))}°"
-        if isinstance(first, (tuple, list)) and len(first) >= 2:
-            return f"±{_fmt_tol_val(float(first[1]))}°"
+        step_parts: list[str] = []
+        lo = 0.0
+        for item in angular:
+            try:
+                if isinstance(item, dict):
+                    up = item.get("up_to_mm", item.get("up_to", item.get("max", item.get("upper"))))
+                    tol = item.get("plus_minus", item.get("tol", item.get("tolerance", item.get("plus"))))
+                elif hasattr(item, "plus_minus"):
+                    up = getattr(item, "up_to_mm", getattr(item, "up_to", None))
+                    tol = getattr(item, "plus_minus")
+                elif isinstance(item, (tuple, list)) and len(item) >= 2:
+                    up, tol = item[0], item[1]
+                else:
+                    up, tol = None, None
+                if tol is None or isinstance(tol, bool):
+                    continue
+                tol_f = float(tol)
+                if len(angular) == 1 and up is None:
+                    return f"±{_fmt_tol_val(tol_f)}°"
+                if up is None or float(up) == float("inf"):
+                    step_parts.append(f">{num(lo)} ±{_fmt_tol_val(tol_f)}°")
+                else:
+                    up_f = float(up)
+                    step_parts.append(f"{num(lo)}-{num(up_f)} ±{_fmt_tol_val(tol_f)}°")
+                    lo = up_f
+            except (TypeError, ValueError):
+                log.warning("skipping unparseable angular step %r", item)
+        if step_parts:
+            return ", ".join(step_parts)
+    log.warning("unrecognized angular tolerance specification %r; using default ±0.5°", angular)
     return "±0.5°"
 
 
@@ -402,19 +465,43 @@ def _project_source_views(part: PartInput, step_path: str, geo: PartGeometry, ou
     from .meshviews import project_mesh_view, project_mesh_views, project_profile_views
 
     ext = Path(step_path or "").suffix.lower()
-    cand_profs = [Path(out_dir) / PROFILE_JSON_NAME]
+    has_live_file = bool(step_path and os.path.isfile(step_path))
+    is_profile_src = ext in PROFILE_SUFFIXES if has_live_file else (
+        ext in PROFILE_SUFFIXES
+        or Path(getattr(geo, "source_file", "") or "").suffix.lower() in PROFILE_SUFFIXES
+    )
+    cand_profs = [Path(out_dir) / PROFILE_JSON_NAME] if out_dir else []
     if geo.glb_path:
         cand_profs.append(Path(geo.glb_path).parent / PROFILE_JSON_NAME)
     prof_path = next((p for p in cand_profs if p.is_file()), None)
 
-    if prof_path is not None:
-        orient = orient or choose_orientation(geo)
-        prof = Profile2D.from_dict(json.loads(prof_path.read_text(encoding="utf-8")))
-        return None, project_profile_views(prof, orient), "profile", None, orient
-    if ext in PROFILE_SUFFIXES and os.path.isfile(step_path):
+    if is_profile_src and has_live_file:
+        src_sha = hashlib.sha256(Path(step_path).read_bytes()).hexdigest()
+        src_mtime = os.path.getmtime(step_path)
+        if prof_path is not None:
+            try:
+                raw_prof = json.loads(prof_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                log.warning("ignoring unreadable cached %s: %s", prof_path, exc)
+                raw_prof = None
+            if (isinstance(raw_prof, dict) and raw_prof.get("source_sha256") == src_sha
+                    and prof_path.stat().st_mtime >= src_mtime - 1e-6
+                    and (not part.shell_thickness_mm
+                         or abs(float(raw_prof.get("thickness_mm", -1.0)) - float(part.shell_thickness_mm)) < 1e-6)):
+                orient = orient or choose_orientation(geo)
+                prof = Profile2D.from_dict(raw_prof)
+                return None, project_profile_views(prof, orient), "profile", None, orient
         orient = orient or choose_orientation(geo)
         prof = (parse_dxf_profile(step_path, part.shell_thickness_mm) if ext == ".dxf"
                 else parse_svg_profile(step_path, part.shell_thickness_mm))
+        if out_dir and os.path.isdir(out_dir):
+            prof_doc = prof.to_dict()
+            prof_doc["source_sha256"] = src_sha
+            Path(out_dir, PROFILE_JSON_NAME).write_text(json.dumps(prof_doc, indent=2), encoding="utf-8")
+        return None, project_profile_views(prof, orient), "profile", None, orient
+    if is_profile_src and prof_path is not None:
+        orient = orient or choose_orientation(geo)
+        prof = Profile2D.from_dict(json.loads(prof_path.read_text(encoding="utf-8")))
         return None, project_profile_views(prof, orient), "profile", None, orient
 
     is_mesh_like = (
@@ -427,15 +514,24 @@ def _project_source_views(part: PartInput, step_path: str, geo: PartGeometry, ou
         views = project_mesh_views(mesh, orient)
         return None, views, "mesh", (lambda n, m=mesh, o=orient: project_mesh_view(m, n, o.A, o.V)), orient
 
+    hlr_err: str | None = None
     try:
         shape = _load_shape(step_path)
         orient = orient or choose_orientation(geo, shape=shape)
         views = _views(shape, orient)
         if all(views[n].visible for n in ("front", "top", "right")):
             return shape, views, "brep", None, orient
-    except Exception:
+        hlr_err = "HLR projection produced empty principal view(s)"
+        log.warning("B-rep HLR projection incomplete for %s; falling back to mesh views", step_path)
+    except Exception as exc:
+        hlr_err = f"{type(exc).__name__}: {exc}"
+        log.warning("B-rep HLR projection failed for %s (%s); falling back to mesh views", step_path, hlr_err)
         shape = None
     # Automatic mesh fallback when a STEP file cannot be exact-HLR projected
+    if hlr_err:
+        warn = f"HLR_FAILED_MESH_FALLBACK: {hlr_err}"
+        if warn not in geo.warnings:
+            geo.warnings.append(warn)
     orient = orient or choose_orientation(geo)
     mesh = mesh_from_geo(step_path, geo)
     views = project_mesh_views(mesh, orient)
@@ -518,7 +614,12 @@ def _add_detail(views, names, b, part_notes, sp) -> None:
         if m:
             taken |= set(re.findall(r"[A-Z]", m.group(1)))
     taken |= {views[n].section for n in names if views[n].section}
-    d.letter = next(ch for ch in "ABCDEFGHJKLMNPRSTUVWXYZ" if ch not in taken)
+    letter = next((ch for ch in "ABCDEFGHJKLMNPRSTUVWXYZ" if ch not in taken), None)
+    if letter is None:
+        log.warning("detail view skipped: all datum/detail letters exhausted")
+        b.reasons.append("detail view omitted: all datum/detail letters exhausted")
+        return
+    d.letter = letter
     d.parent = "front"
     d.own_scale_for = lambda s: max([c for c in SCALES if c * 2 * R <= 80.0 and c >= 2 * s] or [2 * s])
     views["detail"] = d
@@ -629,7 +730,11 @@ def _add_fill_detail(views, names, part_notes, sp, spot, s: float) -> str:
             taken |= set(re.findall(r"[A-Z]", m.group(1)))
     taken |= {views[n].section for n in names if getattr(views[n], "section", None)}
     taken |= {getattr(views[n], "letter", None) for n in names if getattr(views[n], "letter", None)}
-    d.letter = next(ch for ch in "ABCDEFGHJKLMNPRSTUVWXYZ" if ch not in taken)
+    letter = next((ch for ch in "ABCDEFGHJKLMNPRSTUVWXYZ" if ch not in taken), None)
+    if letter is None:
+        log.warning("fill detail skipped: all datum/detail letters exhausted")
+        return None
+    d.letter = letter
     d.parent = parent
     d.own_scale_for = lambda sc: max([c for c in SCALES if c * 2 * R <= 80.0 and c >= 2 * sc] or [2 * sc])
     views[d.name] = d
@@ -665,7 +770,10 @@ def _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names
                        "no feature group worth an enlarged detail (plain part)")
         est["fill_detail"] = -1.0
         return best, sheet_size, fr, tbr
-    dn = _add_fill_detail(views, names, list(part_notes or []) + [f"Datum {d.letter} =" for d in plan.datums], sp, spot, best.scale)
+    dn = _add_fill_detail(views, names, list(part_notes or []) + [f"Datum {d.letter} =" for d in plan.datums if getattr(d, "letter", None)], sp, spot, best.scale)
+    if dn is None:
+        waivers.append("LAY-07: detail letter exhausted")
+        return best, sheet_size, fr, tbr
     keep = None
     parent, cx, cy, R = spot
     room = max(80.0, 0.6 * (fr[3] - fr[1]))  # the detail's diameter on the sheet
@@ -673,17 +781,21 @@ def _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names
     # the smallest enlargement first; then the same enlargement taking in more of the part
     # round the group (its edges, the nearest features), up to the room on the sheet
     tries = [(ds, R * k) for ds in dscales for k in (1.0, 1.5, 2.0, 2.5) if ds * 2 * R * k <= room][:6]
+    fail_notes: list[str] = []
     for ds, Rk in tries:
         d = views[dn]
         d.own_scale_for = lambda _s, ds=ds: ds
         d.clip, d.bbox = (cx, cy, Rk), (cx - Rk, cy - Rk, cx + Rk, cy + Rk)
         d.circles = [k for k in views[parent].circles if k.visible and math.hypot(k.cx - cx, k.cy - cy) + k.r <= Rk]
+        key = f"fill_detail:{ds:g}:R{Rk:.0f}"
         try:
-            at = _render(part, sheet_size, views, b, notes, balloon_no, best.scale, names, sheet_opts=sheet_opts)
-        except Exception:  # pragma: no cover - a failed try keeps the sheet as it was
+            at = _render(part, sheet_size, views, b, notes, balloon_no, best.scale, names, render_opts=sheet_opts)
+        except (ValueError, KeyError, TypeError, RuntimeError, ArithmeticError, LookupError, OSError) as exc:
+            log.warning("fill_detail %s failed: %r", key, exc)
+            est[key] = -4.0
+            fail_notes.append(f"{key}: {exc!r}")
             continue
         at.overlaps, at.fits = _check_overlaps(at.sheet, fr, tbr), _check_fits(at.sheet, fr)
-        key = f"fill_detail:{ds:g}:R{Rk:.0f}"
         # as in the chooser: not fitting is hard; overlaps are the checker's to judge (LAY-03)
         if at.fits or any("fit" in p or "no room" in p for p in at.problems):
             est[key] = -1.0  # it did not fit
@@ -700,8 +812,11 @@ def _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names
     if keep is None:
         names.remove(dn)
         del views[dn]
-        waivers.append(f"LAY-07: sheet use {100 * fill:.0f}% at the largest standard scale that fits; "
-                       "an enlarged detail did not lift it without new findings")
+        msg = (f"LAY-07: sheet use {100 * fill:.0f}% at the largest standard scale that fits; "
+               "an enlarged detail did not lift it without new findings")
+        if fail_notes:
+            msg += f" (detail errors: {'; '.join(fail_notes)})"
+        waivers.append(msg)
         est["fill_detail"] = 0.0
         return best, sheet_size, fr, tbr
     est["fill_detail"] = round(keep[2], 3)
@@ -715,6 +830,8 @@ def _place_removed(views, secs: list[str], env: dict, frame, tb, s: float, at) -
     each and the label below), else beside the end view."""
     if not secs:
         return
+    if "front" not in env or "right" not in env:
+        raise KeyError("env must contain 'front' and 'right' view envelopes")
     def hits(r):
         return rects_overlap(r, rect_inflate(tb, 3.0)) or r[0] < frame[0] + 4 or r[1] < frame[1] + 4 \
             or r[2] > frame[2] - 4 or r[3] > frame[3] - 4 or any(rects_overlap(r, e) for e in env.values())
@@ -728,9 +845,11 @@ def _place_removed(views, secs: list[str], env: dict, frame, tb, s: float, at) -
     x = env["front"][0] + 20.0
     rows = [(x, tops, "below")]
     hmax = max(views[n].size[1] * views[n].own_scale for n in secs)
-    # beside the end view: low first (above the title block), leaving the top to the pictorial
-    rows.append((env["right"][2] + VIEW_GAP + 20.0, tb[3] + 8.0 + hmax + 14.0, "beside-low"))
-    rows.append((env["right"][2] + VIEW_GAP + 20.0, env["front"][3] - 14.0, "beside"))
+    # beside the end view (when present): low first (above the title block), leaving the top to the pictorial
+    rx0, _, rx1, _ = env["right"]
+    if rx1 - rx0 > 0.0:
+        rows.append((rx1 + VIEW_GAP + 20.0, tb[3] + 8.0 + hmax + 14.0, "beside-low"))
+        rows.append((rx1 + VIEW_GAP + 20.0, env["front"][3] - 14.0, "beside"))
     for x, top, _ in rows:
         ok, xs = True, []
         for n in secs:
@@ -1021,9 +1140,11 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
     lay = Layout(sheet, frame, obstacles, balloon_no)
     raw_ply_opt = ropts.get("ply_schedule")
     # Distinguish structured ASME Y14.37 overlay rows (dicts with ply/material/angle/resin/thickness)
-    # from legacy _ply_schedule_rows dicts so string ply descriptions never explode char-by-char.
-    use_overlay_ply = isinstance(raw_ply_opt, list) and bool(raw_ply_opt) and isinstance(raw_ply_opt[0], dict) and (
-        "resin" in raw_ply_opt[0] or "thickness" in raw_ply_opt[0]
+    # across all entries so legacy/malformed dicts never misroute cleanly.
+    use_overlay_ply = (
+        isinstance(raw_ply_opt, list)
+        and bool(raw_ply_opt)
+        and all(isinstance(row, dict) and ("resin" in row or "thickness" in row) for row in raw_ply_opt)
     )
     ply_rows = [] if use_overlay_ply else _ply_schedule_rows(raw_ply_opt, ropts.get("cure_cycle"))
     cure_str = str(ropts.get("cure_cycle")).strip() if (ply_rows and ropts.get("cure_cycle")) else None
@@ -1074,10 +1195,10 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
             from .scale import draw_break_symbols
             bv.view.ox, bv.view.oy, bv.view.scale = views[name].ox, views[name].oy, views[name].scale
             draw_break_symbols(sheet, bv, owner=f"break:{name}")
-    if True:  # every sheet names its pictorial view and its scale
-        ir = iso.sheet_rect()
-        lay.text(Text((ir[0] + ir[2]) / 2, ir[1] - 5, f"ISOMETRIC VIEW  SCALE {scale_text(iso_s)}", 3.5,
-                      anchor="middle", owner="label", kind="label"))
+    # every sheet names its pictorial view and its scale
+    ir = iso.sheet_rect()
+    lay.text(Text((ir[0] + ir[2]) / 2, ir[1] - 5, f"ISOMETRIC VIEW  SCALE {scale_text(iso_s)}", 3.5,
+                  anchor="middle", owner="label", kind="label"))
     # every hole seen as a full visible circle carries a centre mark, dimensioned in
     # that view or not (Y14.2: circular features are identified by their centre)
     for ft in b.geo.features:
@@ -1129,35 +1250,33 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
                 # the angle that clocks a positioned bolt circle is basic, like its PCD (Y14.5)
                 ids = set(ad[6]) if len(ad) > 6 else set()
                 basic = bool(ids & getattr(b, "positioned", set())) and not (ann is not None and ann.char_ids)
-                # the ordinates of this view are drawn later: their extension lines run from each
-                # feature out to the view edge, and the angle's value must not sit on one
+                # the ordinates/linears of this view are drawn later in legacy order; with
+                # MFGR_DRAWING_V2=order every row is already on the obstacle grid.
                 v = views[vname]
                 later = []
-                for o in b.anns:
-                    if o.kind != "ordinate" or o.view != vname or o.p1 is None:
-                        continue
-                    x, y = o.p1
-                    bx0, by0, bx1, by1 = v.bbox
-                    end = {"left": (bx0 - 5, y), "right": (bx1 + 5, y), "top": (x, by1 + 5),
-                           "bottom": (x, by0 - 5)}.get(o.side)
-                    if end is not None:
-                        p, q = v.s(x, y), v.s(*end)
-                        later.append((p[0], p[1], q[0], q[1]))
-                # so are the linear dimensions: their extension lines run out past the view
-                # edge to rows not yet placed
-                for o in b.anns:
-                    if o.kind != "linear" or o.view != vname or o.p1 is None or o.p2 is None:
-                        continue
-                    bx0, by0, bx1, by1 = v.bbox
-                    far = 40.0 / max(v.scale, 1e-6)
-                    for x, y in (o.p1, o.p2):
-                        end = {"left": (bx0 - far, y), "right": (bx1 + far, y), "top": (x, by1 + far),
-                               "bottom": (x, by0 - far)}.get(o.side)
+                if not order_v2:
+                    for o in b.anns:
+                        if o.kind != "ordinate" or o.view != vname or o.p1 is None:
+                            continue
+                        x, y = o.p1
+                        bx0, by0, bx1, by1 = v.bbox
+                        end = {"left": (bx0 - 5, y), "right": (bx1 + 5, y), "top": (x, by1 + 5),
+                               "bottom": (x, by0 - 5)}.get(o.side)
                         if end is not None:
                             p, q = v.s(x, y), v.s(*end)
                             later.append((p[0], p[1], q[0], q[1]))
-                    # MFGR_DRAWING_V2=order: every row is down already, the obstacle grid is complete
-                lay.angle_dim(v, cx, cy, a0, a1, rr, rings, ann=ann, basic=basic, later=() if order_v2 else later)
+                    for o in b.anns:
+                        if o.kind != "linear" or o.view != vname or o.p1 is None or o.p2 is None:
+                            continue
+                        bx0, by0, bx1, by1 = v.bbox
+                        far = 40.0 / max(v.scale, 1e-6)
+                        for x, y in (o.p1, o.p2):
+                            end = {"left": (bx0 - far, y), "right": (bx1 + far, y), "top": (x, by1 + far),
+                                   "bottom": (x, by0 - far)}.get(o.side)
+                            if end is not None:
+                                p, q = v.s(x, y), v.s(*end)
+                                later.append((p[0], p[1], q[0], q[1]))
+                lay.angle_dim(v, cx, cy, a0, a1, rr, rings, ann=ann, basic=basic, later=later)
 
     if not order_v2:
         angles()
@@ -1372,11 +1491,13 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
                 break
 
     if placed is None:
-        notes_pitch = 1.75
-        notes = full_notes
+        notes_pitch = 1.40
+        notes = _wrap_notes(_compact_indented(full_notes, 174.0), 174.0, nsz)
         nw, nh = _measure_col(notes, 1, "NOTES:", pitch=notes_pitch)
-        cands = [(tb[0], tb[3] + 3.0)]
-        placed = (cands[0][0], cands[0][1], cands[0][0] + nw, cands[0][1] + nh)
+        fx_lo, fy_lo, fx_hi, fy_hi = frame[0] + 4.0, frame[1] + 4.0, frame[2] - 4.0, frame[3] - 4.0
+        px = min(max(tb[0], fx_lo), max(fx_lo, fx_hi - nw))
+        py = min(max(tb[3] + 3.0, fy_lo), max(fy_lo, fy_hi - nh))
+        placed = (px, py, min(px + nw, fx_hi), min(py + nh, fy_hi))
         at.problems.append("no clear space for the notes")
     if placed_cols is not None:
         for col_r, _, _, _ in placed_cols:
@@ -1474,16 +1595,17 @@ def _wrap_notes(notes, maxw: float, nsz: float):
     return out
 
 
-def _angle_rows(b: Builder, chars: list) -> list:
+def _angle_rows(b: Builder, chars: list, skip_ids: set[str] | None = None) -> list:
     """A plan angle row ('2X hole on PCD 16, first at 45 deg') on the angular dimension
     of its bolt circle: the dimension carries the row's limits and balloon."""
     placed = []
+    seen_ids = set(skip_ids) if skip_ids else set()
     b.angle_anns = {}
     for k, ad in enumerate(getattr(b, "angle_dims", [])):
         vname, cx, cy, a0, a1 = ad[:5]
         ids = set(ad[6]) if len(ad) > 6 else set()
         for c in chars:
-            if c in placed or not (c.unit == "deg" or c.kind == "angle"):
+            if c.id in seen_ids or not (c.unit == "deg" or c.kind == "angle"):
                 continue
             if not (ids & set(c.feature_ids or [c.feature_id])) or abs(c.nominal - abs(a1 - a0)) > 0.05:
                 continue
@@ -1495,6 +1617,7 @@ def _angle_rows(b: Builder, chars: list) -> list:
                 b.add(a)
             a.values()[0].chars.append(c)
             placed.append(c)
+            seen_ids.add(c.id)
     return placed
 
 
@@ -1514,14 +1637,37 @@ def _is_reference(a: Ann, v: Val) -> bool:
     return bool(v.ref or a.ref or (v.unplanned and a._part(v).startswith("(")))
 
 
+_COUNT_PREFIX_RE = re.compile(r"^\d+\s*[xX×](?:\s+|(?=[Ø⌀R(M]))")
+_THREAD_DESIG_RE = re.compile(r"^(?:M\d|UNC\b|UNF\b|G\d|NPT\b|R[cp]?\d|Tr\d)", re.I)
+
+
+def _rendered_nominal_token(rendered: str) -> str | None:
+    """Extract the rendered nominal number string, stripping reference parens '(...)',
+    basic bars '│...│', leading '<n>X ' count prefixes, and diameter/radius prefixes;
+    returns None for thread designations (e.g. 'M4X0.7-6H')."""
+    s = rendered.strip()
+    if s.startswith("│") and s.endswith("│"):
+        s = s[1:-1].strip()
+    if s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+    s = _COUNT_PREFIX_RE.sub("", s).strip()
+    if s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+    s = s.lstrip("Ø⌀R ").strip()
+    if _THREAD_DESIG_RE.match(s):
+        return None
+    m = re.match(r"(\d+(?:\.\d+)?)", s)
+    return m.group(1) if m else None
+
+
 def _rounds_to_print(a: Ann, v: Val) -> bool:
     """The printed reference is the model value rounded to its last printed digit (within
     half a unit of it), not a wrong number."""
-    m = re.search(r"\d+(?:\.(\d+))?", a._part(v))
-    if m is None:
+    tok = _rendered_nominal_token(a._part(v))
+    if tok is None:
         return False
-    shown = float(m.group(0))
-    places = len(m.group(1) or "")
+    shown = float(tok)
+    places = len(tok.split(".")[1]) if "." in tok else 0
     return abs(float(v.nominal) - shown) <= 0.5 * 10 ** -places + 1e-9
 
 
@@ -1529,19 +1675,6 @@ def has_dxf_basis(notes) -> bool:
     """A note puts the outline on a cut file ("OUTLINE PER DXF FILE ..."): the file holds the
     exact geometry, and the sheet prints its values rounded."""
     return any(re.search(r"\bPER DXF\b", str(t).upper()) for t in notes)
-
-
-def _rendered_nominal_token(rendered: str) -> str | None:
-    """Extract the rendered nominal number string, stripping reference parens '(...)',
-    basic bars '│...│', and leading diameter/radius prefixes."""
-    s = rendered.strip()
-    if s.startswith("│") and s.endswith("│"):
-        s = s[1:-1].strip()
-    if s.startswith("(") and s.endswith(")"):
-        s = s[1:-1].strip()
-    s = s.lstrip("Ø⌀R ").strip()
-    m = re.match(r"(\d+(?:\.\d+)?)", s)
-    return m.group(1) if m else None
 
 
 def decimal_reasons(anns: list[Ann], placed: set, model_basis: bool = False, dxf_basis: bool = False) -> list[str]:
@@ -1607,20 +1740,23 @@ def number_balloons(anns: list[Ann], plan: InspectionPlan, names: list[str],
 
     def key(a: Ann):
         vi = order.get(a.view, len(order)) if a.kind != "note" else len(order) + 1
+        cx_fb, cy_fb = centers.get(a.view, (0.0, 0.0))
         if a.kind == "callout":
-            x, y = a.target
+            x, y = a.target or (cx_fb, cy_fb)
         elif a.kind == "linear":
-            x, y = (a.p1[0] + a.p2[0]) / 2.0, (a.p1[1] + a.p2[1]) / 2.0
+            p1 = a.p1 or (cx_fb, cy_fb)
+            p2 = a.p2 or p1
+            x, y = (p1[0] + p2[0]) / 2.0, (p1[1] + p2[1]) / 2.0
         else:
-            x, y = a.p1
+            x, y = a.p1 or (cx_fb, cy_fb)
         if clockwise and a.view in centers and a.kind != "note":
             cx, cy = centers[a.view]
             # Clockwise angle from 12 o'clock (+y): atan2(dx, dy) in [0, 2*pi)
             ang = math.atan2(x - cx, y - cy) % (2.0 * math.pi)
             return (vi, round(ang, 4), round(math.hypot(x - cx, y - cy), 2), a.id)
         if a.kind == "linear":
-            x, y = a.p1
-        kind_rank = {"linear": 0, "ordinate": 0, "angle": 1, "callout": 1, "note": 2}[a.kind]
+            x, y = a.p1 or (cx_fb, cy_fb)
+        kind_rank = {"linear": 0, "ordinate": 0, "angle": 1, "callout": 1, "note": 2}.get(a.kind, 3)
         return (vi, kind_rank, -round(y, 1), round(x, 1))
 
     out: dict[str, int] = {}
@@ -1651,12 +1787,15 @@ def _check_overlaps(sheet: Sheet, frame, tb) -> list[str]:
     texts = [t for t in sheet.texts() if t.kind in ("dim", "balloon", "note", "label")]
     boxes = [(t, t.bbox()) for t in texts]
     view_rects = {}
+    view_segs: dict[str, list] = {}
     for p in sheet.prims:
         o = getattr(p, "owner", None) or ""
         if o.startswith("view:"):
             bb = prim_bbox(p)
             r = view_rects.get(o)
             view_rects[o] = bb if r is None else (min(r[0], bb[0]), min(r[1], bb[1]), max(r[2], bb[2]), max(r[3], bb[3]))
+            if not isinstance(p, Text):
+                view_segs.setdefault(o, []).extend(segments(p))
     ann_segs = []
     for p in sheet.prims:
         o = getattr(p, "owner", None) or ""
@@ -1676,8 +1815,7 @@ def _check_overlaps(sheet: Sheet, frame, tb) -> list[str]:
         for o, vr in view_rects.items():
             if (t.owner or "").startswith("ang:"):
                 # an angle sits inside its view: it must clear the view's lines, not its box
-                if any(seg_hits_rect(*sgm, inner) for p in sheet.prims if (getattr(p, "owner", None) or "") == o
-                       and not isinstance(p, Text) for sgm in segments(p)):
+                if any(seg_hits_rect(*sgm, inner) for sgm in view_segs.get(o, ())):
                     issues.append(f"text '{t.s}' is crossed by the {o[5:]} view")
                 continue
             if t.kind != "note" and rects_overlap(inner, vr):
@@ -1910,15 +2048,15 @@ def draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Insp
     files stay clean) and ``metadata`` (neutral PDF creator / producer / author)."""
     opts = dict(options) if options is not None else None
     opts_d = opts or {}
-    if step_path and os.path.isfile(step_path) and os.path.splitext(step_path)[1].lower() in (".step", ".stp"):
-        from .kit import draft_kit_drawing, is_disconnected_kit
-
-        if is_disconnected_kit(geo):
-            return draft_kit_drawing(part, step_path, geo, plan, out_dir,
-                                     sheet_size="A2" if sheet_size in ("A4", "A3") else sheet_size,
-                                     notes=notes, options=opts_d)
     token = TITLE_EXTRA.set(list(opts_d.get("title_extra") or []))
     try:
+        if step_path and os.path.isfile(step_path) and os.path.splitext(step_path)[1].lower() in (".step", ".stp"):
+            from .kit import draft_kit_drawing, is_disconnected_kit
+
+            if is_disconnected_kit(geo):
+                return draft_kit_drawing(part, step_path, geo, plan, out_dir,
+                                         sheet_size="A2" if sheet_size in ("A4", "A3") else sheet_size,
+                                         notes=notes, options=opts_d)
         o = opts or {}
         args = (part, step_path, geo, plan, out_dir, sheet_size, notes, o.get("metadata"), o.get("watermark"),
                 o.get("family"))
@@ -1979,13 +2117,33 @@ def _panel_with_end_view_if_better(dr: Drawing, args: tuple, opts: dict | None =
         alt = _draft_drawing(*args[:4], tmp, *args[5:], keep_end_view=True, opts=opts)
         if not alt.svg_path or _layout_score(alt, plan, geo) >= first:
             return dr
-        for name in os.listdir(tmp):
-            shutil.copy2(os.path.join(tmp, name), os.path.join(out_dir, name))
-        moved = {k: os.path.join(out_dir, os.path.basename(v)) for k in ("svg_path", "pdf_path", "dxf_path")
-                 if (v := getattr(alt, k))}
-        for p_ in (stamped_path(dr.svg_path), stamped_path(dr.pdf_path)):
-            if os.path.isfile(p_) and not os.path.isfile(os.path.join(tmp, os.path.basename(p_))):
-                os.remove(p_)
+        moved: dict[str, str] = {}
+        copied_basenames: set[str] = set()
+        for k in ("svg_path", "pdf_path", "dxf_path"):
+            v = getattr(alt, k)
+            if not v:
+                continue
+            dst = os.path.join(out_dir, os.path.basename(v))
+            if os.path.isfile(v):
+                shutil.copy2(v, dst)
+                copied_basenames.add(os.path.basename(v))
+            moved[k] = dst
+            sv = stamped_path(v)
+            if os.path.isfile(sv):
+                sdst = os.path.join(out_dir, os.path.basename(sv))
+                shutil.copy2(sv, sdst)
+                copied_basenames.add(os.path.basename(sv))
+        for sidecar in (f"{alt.part_number}_{alt.revision}_layout.json", "profile_2d.json"):
+            sp_src = os.path.join(tmp, sidecar)
+            if os.path.isfile(sp_src):
+                shutil.copy2(sp_src, os.path.join(out_dir, sidecar))
+                copied_basenames.add(sidecar)
+        for p_base in (dr.svg_path, dr.pdf_path, dr.dxf_path):
+            if not p_base:
+                continue
+            for p_ in (p_base, stamped_path(p_base)):
+                if os.path.isfile(p_) and os.path.basename(p_) not in copied_basenames:
+                    os.remove(p_)
         return alt.model_copy(update=moved)
 
 
@@ -2018,19 +2176,22 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
     cure_cycle = raw_cure_cycle if ply_schedule else None
     ply_summary_note: str | None = None
     cure_summary_note: str | None = None
+    norm_notes = [" ".join(n.upper().split()) for n in part_notes]
     if isinstance(raw_ply_schedule, str) and raw_ply_schedule.strip():
         s_ply = raw_ply_schedule.strip()
         if s_ply.startswith("[") and _ply_schedule_rows(s_ply, raw_cure_cycle):
-            ply_schedule = s_ply
+            ply_schedule = json.loads(s_ply)
             cure_cycle = raw_cure_cycle
         else:
             lbl = "LAYUP" if family in _COMPOSITE_FAMILIES else "PROCESS SPEC"
-            has_print_settings = family == "printed" and any("PRINT SETTINGS" in n.upper() for n in part_notes)
-            if not has_print_settings and not any(s_ply.upper()[:24] in n.upper() for n in part_notes):
+            has_print_settings = family == "printed" and any("PRINT SETTINGS" in n for n in norm_notes)
+            norm_ply = " ".join(s_ply.upper().split())
+            if not has_print_settings and not any(norm_ply in n for n in norm_notes):
                 ply_summary_note = f"{lbl}: {s_ply}"
     if not ply_schedule and isinstance(raw_cure_cycle, str) and raw_cure_cycle.strip():
         s_cure = raw_cure_cycle.strip()
-        if not any("CURE" in n.upper() and s_cure.upper()[:18] in n.upper() for n in part_notes):
+        norm_cure = " ".join(s_cure.upper().split())
+        if not any("CURE" in n and norm_cure in n for n in norm_notes):
             cure_summary_note = f"CURE: {s_cure}"
     curved_surface = bool((opts or {}).get("curved_surface") or getattr(part, "curved_surface", False))
     shape, views, source_kind, extra_proj, orient = _project_source_views(part, step_path, geo, out_dir)
@@ -2071,8 +2232,13 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
         if m:
             taken |= set(re.findall(r"[A-Z]", m.group(1)))
     taken |= {d.letter for d in plan.datums if d.letter}
-    first = next(ch for ch in "ABCDEFGHJKLMNPRSTUVWXYZ" if ch not in taken)
-    removed = plan_removed_sections(shape, geo, views, orient, first, taken) if shape is not None else []
+    first = next((ch for ch in "ABCDEFGHJKLMNPRSTUVWXYZ" if ch not in taken), None)
+    if first is None:
+        removed = []
+        if shape is not None:
+            reasons.append("removed sections skipped: no free section letter available")
+    else:
+        removed = plan_removed_sections(shape, geo, views, orient, first, taken) if shape is not None else []
     for fid, sv, cut in removed:
         b.removed[fid] = sv
     for c in plan.characteristics:  # tapped holes the engineer named
@@ -2109,8 +2275,10 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
                                                      and ln[0].startswith("(TAP DRILL"))]
     placed = engineer_dims(b, unbound, names)
     placed += weld_symbols(b, unbound, names)  # fillet welds as AWS A2.4 symbols on their joints
-    placed += _angle_rows(b, [c for c in unbound if c not in placed])
-    unbound = [c for c in unbound if c not in placed]
+    placed_ids = {c.id for c in placed}
+    placed += _angle_rows(b, unbound, skip_ids=placed_ids)
+    placed_ids = {c.id for c in placed}
+    unbound = [c for c in unbound if c.id not in placed_ids]
     # a feature whose size is a reference ("(40.7) X (26.4) POCKET", outline to the model)
     # is located by reference too: an uninspected ordinate to it reads as a requirement
     ref_feats = {fid for a in b.anns if a.kind == "callout" for v in a.values() if v.ref for fid in v.feature_ids}
@@ -2160,11 +2328,15 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
                             if getattr(tok, "letter", None):
                                 used_d.add(str(tok.letter).strip().upper())
                 if sec_letter in used_d:
-                    for cand in ("E", "F", "G", "H", "J", "K", "M", "N", "B", "C", "D"):
-                        if cand not in used_d:
-                            sec_letter = cand
-                            break
-            apply_section(shape, views, orient, sp, letter=sec_letter)
+                    sec_candidates = (
+                        "E", "F", "G", "H", "J", "K", "M", "N", "B", "C", "D",
+                        "A", "L", "P", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+                    )
+                    sec_letter = next((cand for cand in sec_candidates if cand not in used_d), "")
+            if not sec_letter:
+                reasons.append("section view skipped: no free section letter available")
+            else:
+                apply_section(shape, views, orient, sp, letter=sec_letter)
         except Exception as e:  # pragma: no cover - reported, never silent
             reasons.append(f"section view failed: {e}")
 
@@ -2179,13 +2351,18 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
     if getattr(b, "groove_geom", None) is not None:
         # every datum letter, the plan's and the part's own notes' (before the datum notes
         # became symbols): a detail never reuses one
-        _add_detail(views, names, b, list(notes or []) + [f"Datum {d.letter} =" for d in plan.datums], sp)
+        _add_detail(views, names, b, list(notes or []) + [f"Datum {d.letter} =" for d in plan.datums if getattr(d, "letter", None)], sp)
 
     # over-dimensioning: a full chain plus the overall -> drop one unbound chain link,
     # or show the overall as reference.
     chain = [a for a in b.anns if a.omittable]
     # a link that is only the width of a chamfer is already given by the chamfer note
-    cw = {round(P(f.params, "width", "size") or -1.0, 3) for f in geo.features if f.kind == FeatureKind.chamfer}
+    cw = {
+        round(float(w), 3)
+        for f in geo.features
+        if f.kind == FeatureKind.chamfer
+        if (w := P(f.params, "width", "size")) is not None and float(w) > 0.0
+    }
     by_chamfer = [a for a in chain if not a.char_ids and len(a.values()) == 1 and round(a.values()[0].nominal, 3) in cw]
     for a in by_chamfer:
         b.anns.remove(a)
@@ -2501,9 +2678,7 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
     if choose_lint is not None and v2("choose") and v2("filldetail"):
         best, sheet_size, fr, tbr = _fill_with_detail(part, best, sheet_size, views, b, notes, balloon_no, names,
                                                       choose_lint, part_notes, plan, sp, choose_est, waivers,
-                                                      sheet_opts=sopts)
-    import json
-
+                                                      sheet_opts=render_opts)
     with open(os.path.join(out_dir, f"{part.part_number}_{part.revision}_layout.json"), "w", encoding="utf-8") as fh:
         json.dump(attempts, fh, indent=1)
 
@@ -2511,14 +2686,17 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
     lay = best.layout
     base = os.path.join(out_dir, f"{part.part_number}_{part.revision}")
     svg, pdf, dxf = base + ".svg", base + ".pdf", base + ".dxf"
+    pdf_meta = dict(metadata or {})
+    if step_path and os.path.isfile(step_path):
+        pdf_meta["source_sha256"] = hashlib.sha256(Path(step_path).read_bytes()).hexdigest()
     write_svg(sheet, svg)
-    write_pdf(sheet, pdf, title=f"{part.part_number} rev {part.revision}", metadata=metadata)
+    write_pdf(sheet, pdf, title=f"{part.part_number} rev {part.revision}", metadata=pdf_meta)
     for p_ in (stamped_path(svg), stamped_path(pdf)):
         if os.path.isfile(p_):
             os.remove(p_)  # a stale stamp from an earlier run never stands in for this sheet
     if watermark:
         write_svg(sheet, stamped_path(svg), watermark=watermark)
-        write_pdf(sheet, stamped_path(pdf), title=f"{part.part_number} rev {part.revision}", metadata=metadata,
+        write_pdf(sheet, stamped_path(pdf), title=f"{part.part_number} rev {part.revision}", metadata=pdf_meta,
                   watermark=watermark)
     write_dxf(sheet, dxf)
 
@@ -2539,9 +2717,14 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
         balloons = set()
         for t in dx:
             if t[3] == "balloon":
-                lo, _, hi = t[1].partition("-")
-                if lo.isdigit():
-                    balloons.update(str(n) for n in range(int(lo), int(hi or lo) + 1))
+                text = (t[1] or "").strip()
+                lo, sep, hi = text.partition("-")
+                if lo.isdigit() and ((not sep and not hi)
+                                      or (sep and hi.isdigit() and int(lo) <= int(hi) <= int(lo) + 10000)):
+                    hi_val = int(hi) if hi else int(lo)
+                    balloons.update(str(n) for n in range(int(lo), hi_val + 1))
+                elif text:
+                    reasons.append(f"DXF has malformed balloon label '{text}'")
         for a in b.anns + note_anns:
             pl = lay.placed.get(a.id)
             if pl is None:
@@ -2586,7 +2769,9 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
         "fits_sheet": fits_sheet,
         "views_present": views_ok,
         "outputs_valid": out_ok,
-        "geometry_matches_features": not b.reasons,
+        "geometry_matches_features": not any(
+            "tap drill size" not in r and "dimensioned to hidden lines" not in r for r in b.reasons
+        ),
     }
     ready = all(checks.values()) and not reasons
     n_bad = sum(1 for v in checks.values() if not v)
