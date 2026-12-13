@@ -12,6 +12,7 @@ Eliminates systemic wire-harness drafting defects across complex multi-domain ha
 from __future__ import annotations
 
 import math
+import re
 from typing import Callable, Sequence
 
 from mfgr.drawing.sheet import (
@@ -33,6 +34,7 @@ from mfgr.drawing.sheet import (
 from .model import BomItem, HarnessSpec, Wire
 
 MIN_FONT_MM = 2.50
+MIN_WRAP_MM = MIN_FONT_MM * 2.0
 TINT_HDR = (0.92, 0.94, 0.97)
 TINT_SUBHDR = (0.96, 0.97, 0.98)
 DEFAULT_BODY_HEIGHT_MM = 200.0
@@ -40,16 +42,27 @@ DEFAULT_BODY_HEIGHT_MM = 200.0
 _COLOR_ALIASES: dict[str, str] = {
     "YL": "YE",
     "YEL": "YE",
+    "YELLOW": "YE",
     "BL": "BU",
     "BLU": "BU",
+    "BLUE": "BU",
     "BLK": "BK",
+    "BLACK": "BK",
     "RED": "RD",
     "GRN": "GN",
+    "GREEN": "GN",
     "ORG": "OG",
+    "ORANGE": "OG",
     "WHT": "WH",
+    "WHITE": "WH",
     "BRN": "BN",
+    "BROWN": "BN",
     "VIO": "VT",
+    "VIOLET": "VT",
     "GRY": "GY",
+    "GREY": "GY",
+    "GRAY": "GY",
+    "PINK": "PK",
 }
 
 
@@ -58,9 +71,7 @@ def normalize_color_code(color: str) -> str:
     raw = (color or "").strip().upper()
     if not raw:
         return ""
-    if " " in raw:
-        return raw
-    parts = [p.strip() for p in raw.replace("/", "-").split("-") if p.strip()]
+    parts = [p.strip() for p in re.split(r"[-/\s]+", raw) if p.strip()]
     norm = [_COLOR_ALIASES.get(p, p) for p in parts]
     return "-".join(norm)
 
@@ -97,6 +108,15 @@ def rect_box(
     sh.add(Poly(pts, layer=layer, style=style, closed=True, owner=owner))
 
 
+def _validate_col_width(cname: str, cw: float) -> float:
+    wrap_w = cw - 2.2
+    if wrap_w < MIN_WRAP_MM:
+        raise ValueError(
+            f"table column {cname!r} width {cw:g} mm leaves wrap width {wrap_w:g} mm < {MIN_WRAP_MM:g} mm"
+        )
+    return wrap_w
+
+
 def measure_wrapped_row(
     cols: Sequence[tuple[str, float, str]],
     row: Sequence[str],
@@ -114,9 +134,10 @@ def measure_wrapped_row(
     elif len(vals) > n:
         vals = vals[:n]
     wrapped: list[list[str]] = []
-    for (_, cw, _), val in zip(cols, vals):
+    for (cname, cw, _), val in zip(cols, vals):
+        wrap_w = _validate_col_width(cname, cw)
         txt = scrubber(str(val)) if scrubber else str(val)
-        wrapped.append(wrap_text(txt, fs, max(4.0, cw - 2.2)))
+        wrapped.append(wrap_text(txt, fs, wrap_w))
     max_lines = max((len(wc) for wc in wrapped), default=1)
     rh = max(min_row_h, max_lines * line_h + 1.6)
     return wrapped, rh
@@ -139,6 +160,8 @@ def draw_wrapped_table(
     scrubber: Callable[[str], str] | None = None,
 ) -> float:
     """Draw a zero-ellipsis wrapped ASME table strictly >= 2.50 mm font. Returns bottom y."""
+    for cname, cw, _ in cols:
+        _validate_col_width(cname, cw)
     fs_eff = max(MIN_FONT_MM, fs)
     w = sum(cw for _, cw, _ in cols)
     y = y_top
@@ -201,14 +224,15 @@ def paginate_rows(
     cur_rows: list[list[str]] = []
     used = 0.0
     for r in rows:
-        _, rh = measure_wrapped_row(cols, r, fs=max(MIN_FONT_MM, fs), min_row_h=min_row_h, line_h=line_h, scrubber=scrubber)
+        scrubbed_row = [scrubber(str(v)) if scrubber else str(v) for v in r]
+        _, rh = measure_wrapped_row(cols, scrubbed_row, fs=max(MIN_FONT_MM, fs), min_row_h=min_row_h, line_h=line_h)
         if cur_rows and used + rh > cur_h:
             pages.append(cur_rows)
             idx_h = min(idx_h + 1, len(heights) - 1)
             cur_h = heights[idx_h]
             cur_rows = []
             used = 0.0
-        cur_rows.append([str(v) for v in r])
+        cur_rows.append(scrubbed_row)
         used += rh
     if cur_rows:
         pages.append(cur_rows)
@@ -241,12 +265,21 @@ def individual_wire_list_rows(spec: HarnessSpec) -> list[list[str]]:
 
 
 def _compact_gauge(w: Wire) -> str:
-    if "RG-316" in w.spec.upper() or "MIL-DTL-17" in w.spec.upper():
+    sp_u = (w.spec or "").upper()
+    m_rg = re.search(r"\bRG-?(\d+(?:[A-Z]*(?:/U)?)?)\b", sp_u)
+    if m_rg:
+        rg = f"RG-{m_rg.group(1)}"
+        m_imp = re.search(r"\b(\d+)\s*(?:OHM|R)\b", sp_u)
+        imp = f"{m_imp.group(1)}R " if m_imp else ("50R " if rg.startswith("RG-316") else "")
+        return f"{imp}{rg}"
+    if "M17/113" in sp_u or "M17/172" in sp_u:
         return "50R RG-316"
     if w.gauge_awg is not None:
         return f"{w.gauge_awg} AWG"
     if w.gauge_mm2 is not None:
         return f"{w.gauge_mm2:g} mm2"
+    if "MIL-DTL-17" in sp_u:
+        return "COAX"
     return "-"
 
 
@@ -290,12 +323,24 @@ def full_connector_pinout_rows(
             else:
                 tag = "" if (c.id, p.pin) in used else " [NC]"
                 active_tokens.append(f"{p.pin}:{p.signal}{tag}")
+        cap = c.cavity_count or len(c.pins)
+        declared = {p.pin for p in c.pins}
+        unlisted_cavities: list[str] = []
+        if cap > len(c.pins):
+            missing_needed = cap - len(c.pins)
+            for idx in range(1, cap + 1):
+                if len(unlisted_cavities) >= missing_needed:
+                    break
+                tok = str(idx)
+                if tok not in declared:
+                    unlisted_cavities.append(tok)
         pin_txt = ", ".join(active_tokens) if active_tokens else "NONE"
         if sealed_spares:
             pin_txt += f" | PLUGGED SPARE PINS (SEALED): {', '.join(sealed_spares)}"
         if open_spares:
             pin_txt += f" | OPEN SPARE PINS: {', '.join(open_spares)}"
-        cap = c.cavity_count or len(c.pins)
+        if unlisted_cavities:
+            pin_txt += f" | UNLISTED CAVITY: {', '.join(unlisted_cavities)}"
         if include_mating:
             mate = c.mating_with or "-"
             if c.mating_mpn:

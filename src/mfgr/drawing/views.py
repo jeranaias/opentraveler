@@ -86,7 +86,7 @@ def frame_for(name: str, A, V) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     A, V = _n(A), _n(V)
     F = np.cross(A, V)  # toward the front viewer
     if float(np.linalg.norm(F)) < 1e-9:
-        raise ValueError("A and V are collinear; cross product is degenerate")
+        raise ValueError(f"{name}: A parallel to V (cross product is degenerate)")
     if name == "front":
         x, y = A, V
     elif name == "top":
@@ -100,8 +100,14 @@ def frame_for(name: str, A, V) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     elif name == "rear":  # right of the right view
         x, y = -A, V
     elif name == "iso":
-        z = _n(F + A + V)  # viewer front-right-top
-        x = _n(np.cross(V, z))
+        iso_dir = F + A + V
+        if float(np.linalg.norm(iso_dir)) < 1e-9:
+            raise ValueError(f"{name}: iso view direction F + A + V is zero")
+        z = _n(iso_dir)  # viewer front-right-top
+        vx = np.cross(V, z)
+        if float(np.linalg.norm(vx)) < 1e-9:
+            raise ValueError(f"{name}: iso horizontal axis cross(V, z) is degenerate")
+        x = _n(vx)
         y = np.cross(z, x)
         return x, y, z
     else:
@@ -117,6 +123,16 @@ def is_diameter_sweep(sweep_deg: float) -> bool:
 def arc_prefix(sweep_deg: float) -> str:
     """Return 'Ø' for circular/cylindrical sweeps >= 270 deg, else 'R' for open arcs."""
     return "Ø" if is_diameter_sweep(sweep_deg) else "R"
+
+
+def _ocp_catch_types() -> tuple[type[BaseException], ...]:
+    types: list[type[BaseException]] = [ImportError, AttributeError, ValueError, TypeError, RuntimeError]
+    try:
+        from OCP.Standard import Standard_Failure
+        types.append(Standard_Failure)
+    except ImportError:
+        return tuple(types)
+    return tuple(types)
 
 
 def obb_axes(shape) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[float, float, float]] | None:
@@ -147,8 +163,8 @@ def obb_axes(shape) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[float, fl
         e2 = _n(np.cross(e0, e1))
         e1 = _n(np.cross(e2, e0))
         return e0, e1, e2, (float(pairs[0][0]), float(pairs[1][0]), float(pairs[2][0]))
-    except Exception as exc:
-        log.debug("obb_axes unavailable (%s: %s); falling back to AABB axes", type(exc).__name__, exc)
+    except _ocp_catch_types() as exc:
+        log.warning("obb_axes degraded (%s: %s); falling back to AABB axes", type(exc).__name__, exc)
         return None
 
 
@@ -188,8 +204,8 @@ def planar_face_alignment(shape, frame_axes: tuple[np.ndarray, ...]) -> tuple[fl
         if planar_area <= 1e-6:
             return None, 0.0
         return aligned_area / planar_area, (planar_area / total_area if total_area > 1e-6 else 0.0)
-    except Exception as exc:
-        log.debug("planar_face_alignment unavailable (%s: %s)", type(exc).__name__, exc)
+    except _ocp_catch_types() as exc:
+        log.warning("planar_face_alignment degraded (%s: %s)", type(exc).__name__, exc)
         return None, 0.0
 
 
@@ -237,18 +253,8 @@ def _discretize(edge, view: View | None = None) -> tuple[list[tuple[float, float
     if typ == GeomAbs_Circle and abs((t1 - t0) - 2 * math.pi) < 1e-6:
         circ = c.Circle()
         loc = circ.Location()
-        if view is not None:
-            center_3d = np.array([loc.X(), loc.Y(), loc.Z()], dtype=float)
-            axis_dir = circ.Axis().Direction()
-            normal = np.array([axis_dir.X(), axis_dir.Y(), axis_dir.Z()], dtype=float)
-            foreshortening = abs(float(np.dot(normal, view.zdir)))
-            if foreshortening < 1e-6:
-                pass  # edge-on circle: skip storing as full circle
-            else:
-                pcx, pcy = view.project(center_3d)
-                circle = (pcx, pcy, circ.Radius() * foreshortening)
-        else:
-            circle = (loc.X(), loc.Y(), circ.Radius())
+        # HLRBRep_HLRToShape outputs 2D shapes already in projected view coordinates (z=0).
+        circle = (loc.X(), loc.Y(), circ.Radius())
     pts: list[tuple[float, float]] = []
     disc = GCPnts_QuasiUniformDeflection(c, 0.01)
     if disc.IsDone() and disc.NbPoints() >= 2:
@@ -287,13 +293,17 @@ def _edges(shape):
         ex.Next()
 
 
-def _smooth_facet_segments(shape, view: View, angle_deg: float = 15.0):
-    """Identify projected 2D segments of smooth planar-to-planar facet creases (dihedral angle
-    < ``angle_deg``) that are not view silhouettes, plus kept sharp/silhouette edges.
+MAX_SMOOTH_FACET_FACES = 20000
+MAX_SMOOTH_FACET_EDGES = 60000
+_FACET_TOPOLOGY_CACHE: dict[int, tuple[object, dict[int, list[tuple[bool, np.ndarray | None]]], dict[int, tuple[tuple[float, float, float], tuple[float, float, float]]]]] = {}
 
-    Returns ``(suppressed, kept_front, kept_all)``. Returns empty tuples immediately for true
-    analytic B-rep models that have no smooth planar facet edges (zero overhead/change).
-    """
+
+def _extract_facet_topology(shape, max_faces: int, max_edges: int):
+    """Extract and cache per-shape face-adjacency normals and straight 3D edge endpoints."""
+    cached = _FACET_TOPOLOGY_CACHE.get(id(shape))
+    if cached is not None and cached[0] is shape:
+        return cached[1], cached[2]
+
     from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
     from OCP.GeomAbs import GeomAbs_Line, GeomAbs_Plane
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
@@ -309,9 +319,14 @@ def _smooth_facet_segments(shape, view: View, angle_deg: float = 15.0):
     emap = TopTools_IndexedMapOfShape()
     edge_obj: dict[int, object] = {}
     edge_faces: dict[int, list[tuple[bool, np.ndarray | None]]] = {}
+    face_count = 0
 
     fex = TopExp_Explorer(shape, TopAbs_FACE)
     while fex.More():
+        face_count += 1
+        if face_count > max_faces:
+            log.warning("_smooth_facet_segments aborted: face count %d exceeds cap %d", face_count, max_faces)
+            return None, None
         face = to_face(fex.Current())
         surf = BRepAdaptor_Surface(face, True)
         is_plane = surf.GetType() == GeomAbs_Plane
@@ -329,10 +344,53 @@ def _smooth_facet_segments(shape, view: View, angle_deg: float = 15.0):
             eid = emap.Add(ed)
             if eid not in seen_e:
                 seen_e.add(eid)
-                edge_obj.setdefault(eid, ed)
+                if eid not in edge_obj:
+                    if len(edge_obj) >= max_edges:
+                        log.warning("_smooth_facet_segments aborted: edge count exceeds cap %d", max_edges)
+                        return None, None
+                    edge_obj[eid] = ed
                 edge_faces.setdefault(eid, []).append((is_plane, nrm))
             eex.Next()
         fex.Next()
+
+    line_pts: dict[int, tuple[tuple[float, float, float], tuple[float, float, float]]] = {}
+    ocp_errs = _ocp_catch_types()
+    for eid, ed in edge_obj.items():
+        if len(edge_faces.get(eid, ())) < 2:
+            continue  # curved-surface seam edges are never suppressed or kept-faceted lines
+        try:
+            c = BRepAdaptor_Curve(ed)
+            if c.GetType() != GeomAbs_Line:
+                continue
+            p0 = c.Value(c.FirstParameter())
+            p1 = c.Value(c.LastParameter())
+            line_pts[eid] = ((p0.X(), p0.Y(), p0.Z()), (p1.X(), p1.Y(), p1.Z()))
+        except ocp_errs:
+            continue
+
+    if len(_FACET_TOPOLOGY_CACHE) >= 16:
+        _FACET_TOPOLOGY_CACHE.clear()
+    _FACET_TOPOLOGY_CACHE[id(shape)] = (shape, edge_faces, line_pts)
+    return edge_faces, line_pts
+
+
+def _smooth_facet_segments(
+    shape,
+    view: View,
+    angle_deg: float = 15.0,
+    *,
+    max_faces: int = MAX_SMOOTH_FACET_FACES,
+    max_edges: int = MAX_SMOOTH_FACET_EDGES,
+):
+    """Identify projected 2D segments of smooth planar-to-planar facet creases (dihedral angle
+    < ``angle_deg``) that are not view silhouettes, plus kept sharp/silhouette edges.
+
+    Returns ``(suppressed, kept_front, kept_all)``. Returns empty tuples immediately when the
+    budget is exceeded or for true analytic B-rep models that have no smooth planar facet edges.
+    """
+    edge_faces, line_pts = _extract_facet_topology(shape, max_faces, max_edges)
+    if edge_faces is None or line_pts is None:
+        return (), (), ()
 
     cos_thr = math.cos(math.radians(angle_deg))
     z = view.zdir
@@ -357,20 +415,14 @@ def _smooth_facet_segments(shape, view: View, angle_deg: float = 15.0):
     kept_front: list[tuple[float, float, float, float]] = []
     kept_all: list[tuple[float, float, float, float]] = []
 
-    for eid, ed in edge_obj.items():
+    for eid, (p0_3d, p1_3d) in line_pts.items():
         flist = edge_faces.get(eid, ())
-        if len(flist) < 2 and eid not in suppressed_ids:
-            continue  # ignore curved-surface seam edges
-        try:
-            c = BRepAdaptor_Curve(ed)
-            if c.GetType() != GeomAbs_Line:
-                continue
-            p0 = c.Value(c.FirstParameter())
-            p1 = c.Value(c.LastParameter())
-        except Exception:
+        # Seam edges on curved surfaces (len(flist) < 2) are intentionally skipped;
+        # suppressed_ids only holds len(flist) == 2 edges.
+        if len(flist) < 2:
             continue
-        q0 = view.project((p0.X(), p0.Y(), p0.Z()))
-        q1 = view.project((p1.X(), p1.Y(), p1.Z()))
+        q0 = view.project(p0_3d)
+        q1 = view.project(p1_3d)
         if math.hypot(q1[0] - q0[0], q1[1] - q0[1]) < 1e-4:
             continue
         seg = (q0[0], q0[1], q1[0], q1[1])
@@ -381,6 +433,49 @@ def _smooth_facet_segments(shape, view: View, angle_deg: float = 15.0):
             if any((not is_p) or (n is not None and float(np.dot(n, z)) > -1e-4) for is_p, n in flist):
                 kept_front.append(seg)
     return suppressed, kept_front, kept_all
+
+
+class _SegGrid:
+    """2D AABB spatial hash grid for fast collinear segment-coverage queries."""
+
+    def __init__(self, segs=(), cell: float = 10.0) -> None:
+        self.cell = cell
+        self.cells: dict[tuple[int, int], list[tuple[float, float, float, float]]] = {}
+        self.overflow: list[tuple[float, float, float, float]] = []
+        for s in segs:
+            self.add(s)
+
+    def add(self, seg: tuple[float, float, float, float]) -> None:
+        x1, y1, x2, y2 = seg
+        ix0 = int(math.floor(min(x1, x2) / self.cell))
+        ix1 = int(math.floor(max(x1, x2) / self.cell))
+        iy0 = int(math.floor(min(y1, y2) / self.cell))
+        iy1 = int(math.floor(max(y1, y2) / self.cell))
+        if (ix1 - ix0 + 1) * (iy1 - iy0 + 1) > 16:
+            self.overflow.append(seg)
+            return
+        for ix in range(ix0, ix1 + 1):
+            for iy in range(iy0, iy1 + 1):
+                self.cells.setdefault((ix, iy), []).append(seg)
+
+    def query(self, lo_x: float, lo_y: float, hi_x: float, hi_y: float):
+        ix0 = int(math.floor(lo_x / self.cell))
+        ix1 = int(math.floor(hi_x / self.cell))
+        iy0 = int(math.floor(lo_y / self.cell))
+        iy1 = int(math.floor(hi_y / self.cell))
+        seen: set[int] = set()
+        for s in self.overflow:
+            sid = id(s)
+            if sid not in seen:
+                seen.add(sid)
+                yield s
+        for ix in range(ix0, ix1 + 1):
+            for iy in range(iy0, iy1 + 1):
+                for s in self.cells.get((ix, iy), ()):
+                    sid = id(s)
+                    if sid not in seen:
+                        seen.add(sid)
+                        yield s
 
 
 def _seg_covered_by(p0: tuple[float, float], p1: tuple[float, float],
@@ -395,8 +490,9 @@ def _seg_covered_by(p0: tuple[float, float], p1: tuple[float, float],
     ux, uy = dx / L, dy / L
     lo_x, hi_x = min(ax, bx) - tol, max(ax, bx) + tol
     lo_y, hi_y = min(ay, by) - tol, max(ay, by) + tol
+    cand_segs = segs.query(lo_x, lo_y, hi_x, hi_y) if isinstance(segs, _SegGrid) else segs
     intervals: list[tuple[float, float]] = []
-    for x1, y1, x2, y2 in segs:
+    for x1, y1, x2, y2 in cand_segs:
         if max(x1, x2) < lo_x or min(x1, x2) > hi_x:
             continue
         if max(y1, y2) < lo_y or min(y1, y2) > hi_y:
@@ -451,6 +547,10 @@ def project_view(shape, name: str, A, V, hidden: bool = True, smooth_angle_deg: 
     suppressed, kept_front, kept_all = (
         _smooth_facet_segments(shape, view, smooth_angle_deg) if smooth_angle_deg > 0.0 else ((), (), ())
     )
+    sup_grid = _SegGrid(suppressed) if suppressed else None
+    kept_front_grid = _SegGrid(kept_front) if kept_front else ()
+    kept_all_grid = _SegGrid(kept_all) if kept_all else ()
+    vis_line_grid = _SegGrid()
     for comp, vis, is_outline in ((out.VCompound(), True, False), (out.OutLineVCompound(), True, True),
                                   (out.HCompound(), False, False), (out.OutLineHCompound(), False, True)):
         if not vis and not hidden:
@@ -459,31 +559,29 @@ def project_view(shape, name: str, A, V, hidden: bool = True, smooth_angle_deg: 
             pts, circ, straight = _discretize(e, view)
             if len(pts) < 2:
                 continue
-            if not is_outline and straight and suppressed:
-                kept = kept_front if vis else kept_all
-                if _seg_covered_by(pts[0], pts[-1], suppressed) and not _seg_covered_by(pts[0], pts[-1], kept):
+            if not is_outline and straight and sup_grid is not None:
+                kept = kept_front_grid if vis else kept_all_grid
+                if _seg_covered_by(pts[0], pts[-1], sup_grid) and not _seg_covered_by(pts[0], pts[-1], kept):
                     continue
-                if not vis and view.lines_v and _seg_covered_by(pts[0], pts[-1], view.lines_v):
+                if not vis and view.lines_v and _seg_covered_by(pts[0], pts[-1], vis_line_grid):
                     continue
             (view.visible if vis else view.hidden).append(pts)
             if circ:
                 view.circles.append(ViewCircle(circ[0], circ[1], circ[2], vis))
             if vis and straight:
-                view.lines_v.append((pts[0][0], pts[0][1], pts[1][0], pts[1][1]))
+                seg = (pts[0][0], pts[0][1], pts[1][0], pts[1][1])
+                view.lines_v.append(seg)
+                vis_line_grid.add(seg)
     if name == "iso":
         view.visible = _filter_iso_clutter(view.visible)
-    allpts = [p for pl in view.visible + view.hidden for p in pl]
-    if allpts:
-        xs = [p[0] for p in allpts]
-        ys = [p[1] for p in allpts]
+    hull_pts = [p for pl in view.visible + view.hidden for p in pl]
+    for c in view.circles:
+        hull_pts.append((c.cx - c.r, c.cy - c.r))
+        hull_pts.append((c.cx + c.r, c.cy + c.r))
+    if hull_pts:
+        xs = [p[0] for p in hull_pts]
+        ys = [p[1] for p in hull_pts]
         view.bbox = (min(xs), min(ys), max(xs), max(ys))
-    if name != "iso":
-        # exact extents: discretized arcs fall short of the true silhouette
-        ex = exact_bbox(shape)
-        if ex is not None:
-            corners = [(a, b, c) for a in (ex[0], ex[3]) for b in (ex[1], ex[4]) for c in (ex[2], ex[5])]
-            pr = [view.project(q) for q in corners]
-            view.bbox = (min(p[0] for p in pr), min(p[1] for p in pr), max(p[0] for p in pr), max(p[1] for p in pr))
     return view
 
 
@@ -497,7 +595,8 @@ def exact_bbox(shape):
         f(shape, box, False, False)
         a, b = box.CornerMin(), box.CornerMax()
         return (a.X(), a.Y(), a.Z(), b.X(), b.Y(), b.Z())
-    except Exception:
+    except _ocp_catch_types() as exc:
+        log.warning("exact_bbox unavailable (%s: %s)", type(exc).__name__, exc)
         return None
 
 

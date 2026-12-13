@@ -223,7 +223,7 @@ def _chain_2d_edges(segs: list[tuple[float, float, float, float]], tol: float = 
                 chain.insert(0, a)
             else:
                 chain.insert(0, b)
-        closed = len(chain) >= 4 and math.hypot(chain[0][0] - chain[-1][0], chain[0][1] - chain[-1][1]) <= tol
+        closed = len(chain) >= 4 and key(*chain[0]) == key(*chain[-1])
         return _simplify_polyline(chain, closed=closed)
 
     # Start from non-degree-2 vertices first (corners / junctions), then remaining closed loops
@@ -342,13 +342,12 @@ def project_mesh_view(mesh: Mesh, name: str, A, V, hidden: bool = True, crease_d
     b_y = np.where(swap, q0y, q1y)
     z_mid = 0.5 * (z0 + z1)
 
-    dedup: dict[tuple[int, int, int, int], int] = {}
-    for idx_i in range(len(p0)):
-        k = (int(a_x[idx_i]), int(a_y[idx_i]), int(b_x[idx_i]), int(b_y[idx_i]))
-        prev_i = dedup.get(k)
-        if prev_i is None or z_mid[idx_i] > z_mid[prev_i]:
-            dedup[k] = idx_i
-    keep_idx = np.fromiter(dedup.values(), dtype=np.int64)
+    order_z = np.lexsort((-z_mid, b_y, b_x, a_y, a_x))
+    keys_s = np.column_stack([a_x[order_z], a_y[order_z], b_x[order_z], b_y[order_z]])
+    first = np.empty(len(order_z), dtype=bool)
+    first[0] = True
+    first[1:] = np.any(keys_s[1:] != keys_s[:-1], axis=1)
+    keep_idx = order_z[first]
     if len(keep_idx) > MAX_DRAW_EDGES:
         # Keep the longest projected feature edges when a mesh is extremely dense
         order_len = np.argsort(-seg_len2d[keep_idx])[:MAX_DRAW_EDGES]
@@ -364,43 +363,54 @@ def project_mesh_view(mesh: Mesh, name: str, A, V, hidden: bool = True, crease_d
     H = max(8, int(math.ceil((span_v + 2.0 * pad) / px)) + 2)
     zbuf = _rasterize_zbuf(v2, z, ed.f, nz, lo2, px, W, H)
 
-    # Test edge visibility at 3 sample points along each segment (subdivide long edges)
+    # Precompute 3x3 neighborhood finiteness & minimum z once per view for vectorized queries.
+    z_pad = np.pad(zbuf, 1, mode="edge")
+    fin_pad = np.isfinite(z_pad)
+    all_fin_3x3 = np.ones((H, W), dtype=bool)
+    min_z_3x3 = np.full((H, W), np.inf, dtype=np.float64)
+    for dy in range(3):
+        for dx in range(3):
+            sl_z = z_pad[dy:dy + H, dx:dx + W]
+            sl_f = fin_pad[dy:dy + H, dx:dx + W]
+            all_fin_3x3 &= sl_f
+            min_z_3x3 = np.minimum(min_z_3x3, np.where(sl_f, sl_z, np.inf))
+
+    # Test edge visibility at sample points along each segment (vectorized across sub-segments).
     eps = max(0.25, depth_span * 0.008, px * 0.8)
-    vis_segs: list[tuple[float, float, float, float]] = []
-    hid_segs: list[tuple[float, float, float, float]] = []
+    edge_len = np.hypot(p1[:, 0] - p0[:, 0], p1[:, 1] - p0[:, 1])
+    n_subs = np.clip(np.ceil(edge_len / max(span_max * 0.08, 1.0)).astype(np.int64), 1, 8)
+    total_subs = int(n_subs.sum())
+    e_idx = np.repeat(np.arange(len(p0), dtype=np.int64), n_subs)
+    # Offset within each edge: k / n_sub, (k + 1) / n_sub
+    group_starts = np.cumsum(n_subs) - n_subs
+    local_k = np.arange(total_subs, dtype=np.int64) - np.repeat(group_starts, n_subs)
+    denom = np.repeat(n_subs, n_subs).astype(np.float64)
+    t0_arr = local_k / denom
+    t1_arr = (local_k + 1) / denom
+    tm_arr = 0.5 * (t0_arr + t1_arr)
 
-    def is_visible_pt(ux: float, vy: float, zv: float) -> bool:
-        ix = int(round((ux - lo2[0]) / px - 0.5))
-        iy = int(round((vy - lo2[1]) / px - 0.5))
-        ix = min(max(ix, 0), W - 1)
-        iy = min(max(iy, 0), H - 1)
-        # Check minimum z in 3x3 neighborhood around the pixel to prevent self-occlusion on bevels/edges
-        x0, x1 = max(0, ix - 1), min(W, ix + 2)
-        y0, y1 = max(0, iy - 1), min(H, iy + 2)
-        patch = zbuf[y0:y1, x0:x1]
-        if not np.all(np.isfinite(patch)):
-            # Any edge point adjacent to empty background lies on the outer silhouette -> always visible
-            return True
-        return zv >= float(patch.min()) - eps
+    dx_e = p1[e_idx, 0] - p0[e_idx, 0]
+    dy_e = p1[e_idx, 1] - p0[e_idx, 1]
+    dz_e = z1[e_idx] - z0[e_idx]
+    mx = p0[e_idx, 0] + dx_e * tm_arr
+    my = p0[e_idx, 1] + dy_e * tm_arr
+    mz = z0[e_idx] + dz_e * tm_arr
 
-    for i in range(len(p0)):
-        ax, ay = float(p0[i, 0]), float(p0[i, 1])
-        bx, by = float(p1[i, 0]), float(p1[i, 1])
-        za, zb = float(z0[i]), float(z1[i])
-        L = math.hypot(bx - ax, by - ay)
-        n_sub = max(1, min(8, int(math.ceil(L / max(span_max * 0.08, 1.0)))))
-        for k in range(n_sub):
-            t0, t1 = k / n_sub, (k + 1) / n_sub
-            tm = 0.5 * (t0 + t1)
-            mx = ax + (bx - ax) * tm
-            my = ay + (by - ay) * tm
-            mz = za + (zb - za) * tm
-            sx0, sy0 = ax + (bx - ax) * t0, ay + (by - ay) * t0
-            sx1, sy1 = ax + (bx - ax) * t1, ay + (by - ay) * t1
-            if is_visible_pt(mx, my, mz):
-                vis_segs.append((sx0, sy0, sx1, sy1))
-            elif hidden and name != "iso":
-                hid_segs.append((sx0, sy0, sx1, sy1))
+    ix = np.clip(np.rint((mx - lo2[0]) / px - 0.5).astype(np.int64), 0, W - 1)
+    iy = np.clip(np.rint((my - lo2[1]) / px - 0.5).astype(np.int64), 0, H - 1)
+    is_vis = (~all_fin_3x3[iy, ix]) | (mz >= min_z_3x3[iy, ix] - eps)
+
+    sx0 = p0[e_idx, 0] + dx_e * t0_arr
+    sy0 = p0[e_idx, 1] + dy_e * t0_arr
+    sx1 = p0[e_idx, 0] + dx_e * t1_arr
+    sy1 = p0[e_idx, 1] + dy_e * t1_arr
+
+    vis_segs = list(zip(sx0[is_vis].tolist(), sy0[is_vis].tolist(), sx1[is_vis].tolist(), sy1[is_vis].tolist()))
+    if hidden and name != "iso":
+        hid_mask = ~is_vis
+        hid_segs = list(zip(sx0[hid_mask].tolist(), sy0[hid_mask].tolist(), sx1[hid_mask].tolist(), sy1[hid_mask].tolist()))
+    else:
+        hid_segs = []
 
     # Avoid black hidden-line clutter on super-complex organic meshes (>1200 hidden segments)
     if len(hid_segs) > 1200:
@@ -510,5 +520,7 @@ def project_profile_views(profile: Profile2D, orient) -> dict[str, View]:
             views[name] = _profile_plan_view(name, xdir, ydir, zdir)
         else:
             views[name] = _profile_edge_view(name, xdir, ydir, zdir)
-    views["iso"] = project_mesh_view(mesh, "iso", orient.A, orient.V, hidden=False)
+    work_mesh = decimate(mesh, max_faces=ZBUF_MAX_TRIS) if len(mesh.f) > ZBUF_MAX_TRIS * 2 else mesh
+    ed = prepare_mesh_edges(work_mesh)
+    views["iso"] = project_mesh_view(work_mesh, "iso", orient.A, orient.V, hidden=False, prepared=ed)
     return views
