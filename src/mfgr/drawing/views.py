@@ -20,7 +20,12 @@ V3 = tuple[float, float, float]
 
 def _n(v) -> np.ndarray:
     a = np.asarray(v, dtype=float)
-    return a / (np.linalg.norm(a) or 1.0)
+    if not np.all(np.isfinite(a)):
+        raise ValueError("input vector contains non-finite values")
+    norm = float(np.linalg.norm(a))
+    if norm < 1e-12:
+        raise ValueError(f"input vector norm too small ({norm:.3e})")
+    return a / norm
 
 
 @dataclass
@@ -80,6 +85,8 @@ def frame_for(name: str, A, V) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     (as seen in the front view)."""
     A, V = _n(A), _n(V)
     F = np.cross(A, V)  # toward the front viewer
+    if float(np.linalg.norm(F)) < 1e-9:
+        raise ValueError("A and V are collinear; cross product is degenerate")
     if name == "front":
         x, y = A, V
     elif name == "top":
@@ -215,7 +222,7 @@ def _filter_iso_clutter(polylines: list[list[tuple[float, float]]]) -> list[list
     return kept or polylines
 
 
-def _discretize(edge) -> tuple[list[tuple[float, float]], tuple[float, float, float] | None, bool]:
+def _discretize(edge, view: View | None = None) -> tuple[list[tuple[float, float]], tuple[float, float, float] | None, bool]:
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.GCPnts import GCPnts_QuasiUniformDeflection
     from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
@@ -230,7 +237,18 @@ def _discretize(edge) -> tuple[list[tuple[float, float]], tuple[float, float, fl
     if typ == GeomAbs_Circle and abs((t1 - t0) - 2 * math.pi) < 1e-6:
         circ = c.Circle()
         loc = circ.Location()
-        circle = (loc.X(), loc.Y(), circ.Radius())
+        if view is not None:
+            center_3d = np.array([loc.X(), loc.Y(), loc.Z()], dtype=float)
+            axis_dir = circ.Axis().Direction()
+            normal = np.array([axis_dir.X(), axis_dir.Y(), axis_dir.Z()], dtype=float)
+            foreshortening = abs(float(np.dot(normal, view.zdir)))
+            if foreshortening < 1e-6:
+                pass  # edge-on circle: skip storing as full circle
+            else:
+                pcx, pcy = view.project(center_3d)
+                circle = (pcx, pcy, circ.Radius() * foreshortening)
+        else:
+            circle = (loc.X(), loc.Y(), circ.Radius())
     pts: list[tuple[float, float]] = []
     disc = GCPnts_QuasiUniformDeflection(c, 0.01)
     if disc.IsDone() and disc.NbPoints() >= 2:
@@ -438,7 +456,7 @@ def project_view(shape, name: str, A, V, hidden: bool = True, smooth_angle_deg: 
         if not vis and not hidden:
             continue
         for e in _edges(comp):
-            pts, circ, straight = _discretize(e)
+            pts, circ, straight = _discretize(e, view)
             if len(pts) < 2:
                 continue
             if not is_outline and straight and suppressed:
