@@ -27,6 +27,9 @@ from pathlib import Path
 
 import numpy as np
 
+from mfgr.drawing_lint import read_svg
+from mfgr.drawing_lint.rules import sheet_fill, view_share
+from mfgr.exports.units import MM_PER_IN
 from mfgr.model import Confidence, Drawing, DrawingDimension, FeatureKind, InspectionPlan, PartGeometry, PartInput
 
 from .annotate import HOLE_KINDS, choose_orientation
@@ -43,6 +46,8 @@ SCALES = [10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]
 SHEETS = {"A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0), "C": (558.8, 431.8)}
 BALLOON_R = 3.2
 TEXT_SIZE = 3.5
+# Pseudo-view identifier sanctioned for note-bound receiving characteristics (see test_drawing_lint/parts).
+_NOTES_VIEW = "notes"
 
 
 def _scale_text(s: float) -> str:
@@ -105,9 +110,23 @@ def _truncate_text(s: str, max_w: float, size: float = TEXT_SIZE, bold: bool = F
     s = re.sub(r"\s+", " ", (s or "").strip())
     if text_width(s, size, bold) <= max_w:
         return s
-    while len(s) > 4 and text_width(s + "...", size, bold) > max_w:
-        s = s[:-1]
-    return s.rstrip() + "..."
+    ell = "..."
+    if text_width(ell, size, bold) > max_w:
+        prefix = ""
+        for ch in s:
+            if text_width(prefix + ch, size, bold) <= max_w:
+                prefix += ch
+            else:
+                break
+        return prefix or ell
+    best = ""
+    for ch in s:
+        cand = best + ch
+        if text_width(cand.rstrip() + ell, size, bold) <= max_w:
+            best = cand
+        else:
+            break
+    return best.rstrip() + ell
 
 
 def _safe_filename_part(raw: str | None, fallback: str) -> str:
@@ -115,6 +134,17 @@ def _safe_filename_part(raw: str | None, fallback: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip())
     cleaned = cleaned.replace("..", "_").strip("._-")
     return cleaned or fallback
+
+
+def _coerce_finite_float(raw: object) -> float | None:
+    """Coerce numeric inputs (rejecting booleans and non-finite floats) safely to float."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) else None
 
 
 def _fmt_char_tol(c) -> str:
@@ -133,16 +163,13 @@ def _fmt_char_tol(c) -> str:
 
 
 def _sanitize_decimals(text: str) -> str:
-    """Keep dimensional numbers in notes/tables to at most 2 decimals (except mass in kg)
+    """Keep dimensional numbers in notes/tables to at most 2 decimals (except mass in kg/g)
     so CMP-04 never flags a raw CAD coordinate."""
-    if re.search(r"\bKG\b", text, re.I):
-        return text
-
     def repl(m: re.Match) -> str:
         val = float(m.group(0))
         return f"{val:.2f}".rstrip("0").rstrip(".")
 
-    return re.sub(r"(?<![\w.])\d+\.\d{3,}(?![\d.])", repl, text)
+    return re.sub(r"(?<![\w.])\d+\.\d{3,}(?![\d.])(?!\s*(?:kg|g)\b)", repl, text, flags=re.I)
 
 
 def _draw_balloon(sheet: Sheet, cx: float, cy: float, number: int, char_id: str) -> None:
@@ -321,7 +348,7 @@ def _load_buy_views(part: PartInput, step_path: str, geo: PartGeometry | None, o
     """Project views for a buy part from its STEP, mesh, or 2D profile (or schematic fallback)."""
     from mfgr.geometry._sources import MESH_SUFFIXES, PROFILE_JSON_NAME, PROFILE_SUFFIXES, Profile2D, STEP_SUFFIXES, mesh_from_geo
 
-    if geo is None or max(geo.bbox.size) <= 1e-6:
+    if geo is None or geo.bbox is None or max(geo.bbox.size) <= 1e-6:
         return {}, [], False
 
     orient = choose_orientation(geo)
@@ -331,22 +358,41 @@ def _load_buy_views(part: PartInput, step_path: str, geo: PartGeometry | None, o
     V_vec = np.asarray(orient.V, dtype=float)
     F_vec = np.cross(A_vec, V_vec)
 
+    def _safe_mesh_views() -> dict[str, View] | None:
+        try:
+            mesh = mesh_from_geo(step_path, geo)
+            mviews = project_mesh_views(mesh, orient)
+            if "iso" in mviews and mviews["iso"].visible and _aspect_ratio(mviews["iso"].size) > 1.8:
+                alt_iso = project_mesh_view(mesh, "iso", -F_vec, V_vec, hidden=False)
+                if alt_iso.visible and _aspect_ratio(alt_iso.size) < _aspect_ratio(mviews["iso"].size) - 0.15:
+                    mviews["iso"] = alt_iso
+            return mviews
+        except Exception as exc:
+            log.warning("Mesh projection failed for %s (%s): %s", part.part_number, step_path, exc)
+            return None
+
+    views: dict[str, View] | None = None
     if prof_path.is_file():
-        prof = Profile2D.from_dict(json.loads(prof_path.read_text(encoding="utf-8")))
-        views = project_profile_views(prof, orient)
-    elif ext in PROFILE_SUFFIXES and os.path.isfile(step_path):
+        try:
+            prof = Profile2D.from_dict(json.loads(prof_path.read_text(encoding="utf-8")))
+            views = project_profile_views(prof, orient)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            log.warning("Profile JSON load failed for %s (%s): %s", part.part_number, prof_path, exc)
+            views = None
+
+    if views is None and ext in PROFILE_SUFFIXES and os.path.isfile(step_path):
         from mfgr.geometry._sources import parse_dxf_profile, parse_svg_profile
 
-        prof = parse_dxf_profile(step_path, part.shell_thickness_mm) if ext == ".dxf" else parse_svg_profile(step_path, part.shell_thickness_mm)
-        views = project_profile_views(prof, orient)
-    elif ext in MESH_SUFFIXES or _is_faceted_geo(geo):
-        mesh = mesh_from_geo(step_path, geo)
-        views = project_mesh_views(mesh, orient)
-        if "iso" in views and views["iso"].visible and _aspect_ratio(views["iso"].size) > 1.8:
-            alt_iso = project_mesh_view(mesh, "iso", -F_vec, V_vec, hidden=False)
-            if alt_iso.visible and _aspect_ratio(alt_iso.size) < _aspect_ratio(views["iso"].size) - 0.15:
-                views["iso"] = alt_iso
-    elif ext in STEP_SUFFIXES and os.path.isfile(step_path):
+        try:
+            prof = parse_dxf_profile(step_path, part.shell_thickness_mm) if ext == ".dxf" else parse_svg_profile(step_path, part.shell_thickness_mm)
+            views = project_profile_views(prof, orient)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            log.warning("2D profile parse failed for %s (%s): %s", part.part_number, step_path, exc)
+            views = None
+
+    if views is None and (ext in MESH_SUFFIXES or _is_faceted_geo(geo)):
+        views = _safe_mesh_views()
+    elif views is None and ext in STEP_SUFFIXES and os.path.isfile(step_path):
         try:
             from mfgr.geometry._step import load_shape
 
@@ -360,15 +406,14 @@ def _load_buy_views(part: PartInput, step_path: str, geo: PartGeometry | None, o
                     views["iso"] = alt_iso
             # Fall back to mesh projection if exact HLR returned an empty view
             if not all(views[n].visible for n in ("front", "top", "right")):
-                mesh = mesh_from_geo(step_path, geo)
-                views = project_mesh_views(mesh, orient)
-        except Exception:
-            mesh = mesh_from_geo(step_path, geo)
-            views = project_mesh_views(mesh, orient)
-    elif geo.glb_path and os.path.isfile(geo.glb_path):
-        mesh = mesh_from_geo(step_path, geo)
-        views = project_mesh_views(mesh, orient)
-    else:
+                views = _safe_mesh_views()
+        except Exception as exc:
+            log.warning("STEP HLR failed for %s (%s): %s", part.part_number, step_path, exc)
+            views = _safe_mesh_views()
+    elif views is None and geo.glb_path and os.path.isfile(geo.glb_path):
+        views = _safe_mesh_views()
+
+    if not views:
         return {}, [], False
 
     # Keep front + top + right unless right view is a degenerate thin strip
@@ -420,10 +465,13 @@ def _interface_summary(part: PartInput, geo: PartGeometry | None, views: dict[st
             v = views.get(vname)
             if v is None:
                 continue
+            view_counts: dict[float, int] = {}
             for c in v.circles:
                 if c.visible:
                     d = round(2.0 * c.r, 1)
-                    by_d[d] = max(by_d.get(d, 0), sum(1 for x in v.circles if x.visible and abs(2.0 * x.r - d) < 0.25))
+                    view_counts[d] = view_counts.get(d, 0) + 1
+            for d, cnt in view_counts.items():
+                by_d[d] = max(by_d.get(d, 0), cnt)
         for d, cnt in sorted(by_d.items())[:3]:
             items.append(f"{cnt}X DIA {num(d)} BORE/MOUNT")
     if not items:
@@ -501,40 +549,71 @@ def _draw_spec_table(sheet: Sheet, x0: float, y_top: float, width: float, title:
     return y_bot
 
 
-def _cutlist_footer(cutlist: dict) -> str:
-    lengths = [float(x) for x in (cutlist.get("lengths_mm") or [])]
+def _parse_cutlist_lengths(cutlist: dict) -> tuple[list[float], int]:
+    """Coerce cutlist lengths to positive finite floats; return (valid_mm, skipped_count)."""
+    out: list[float] = []
+    skipped = 0
+    for raw in (cutlist.get("lengths_mm") or []):
+        v = _coerce_finite_float(raw)
+        if v is None or v <= 0.0:
+            skipped += 1
+            continue
+        out.append(v)
+    if skipped:
+        log.warning("Cutlist ignored %d non-numeric or non-positive length entry(ies)", skipped)
+    return out, skipped
+
+
+def _cutlist_unit_info(units: str | None) -> tuple[str, float, str]:
+    u = (units or "mm").strip().lower()
+    if u in ("in", "inch", "inches"):
+        return "in", 1.0 / MM_PER_IN, "IN"
+    return "mm", 1.0, "MM"
+
+
+def _cutlist_footer(cutlist: dict, *, units: str = "mm") -> str:
+    lengths, _ = _parse_cutlist_lengths(cutlist)
+    u_key, k, u_lbl = _cutlist_unit_info(units)
     tot_mm = sum(lengths)
-    tot_m = tot_mm / 1000.0
-    stock = (cutlist.get("stock") or "").strip().upper()
-    s = f"TOTAL: {len(lengths)} PCS — {tot_mm:,.0f} MM ({tot_m:.2f} M)"
+    stock = (str(cutlist.get("stock") or "")).strip().upper()
+    if u_key == "in":
+        tot_in = tot_mm * k
+        tot_ft = tot_in / 12.0
+        s = f"TOTAL: {len(lengths)} PCS — {tot_in:,.2f} IN ({tot_ft:.2f} FT)"
+    else:
+        tot_m = tot_mm / 1000.0
+        s = f"TOTAL: {len(lengths)} PCS — {tot_mm:,.0f} {u_lbl} ({tot_m:.2f} M)"
     if stock:
         s += f" | STOCK: {stock}"
     return s
 
 
-def _estimate_cutlist_table_h(width: float, cutlist: dict) -> float:
-    lengths = [float(x) for x in (cutlist.get("lengths_mm") or [])]
+def _estimate_cutlist_table_h(width: float, cutlist: dict, *, units: str = "mm") -> float:
+    lengths, _ = _parse_cutlist_lengths(cutlist)
     if not lengths:
         return 0.0
     n_cols = 3 if len(lengths) >= 12 else (2 if len(lengths) >= 5 else 1)
     n_rows = math.ceil(len(lengths) / n_cols)
-    foot_lines = _wrap_text(_cutlist_footer(cutlist), width - 5.0, TEXT_SIZE)
+    foot_lines = _wrap_text(_cutlist_footer(cutlist, units=units), width - 5.0, TEXT_SIZE)
     foot_h = max(7.4, len(foot_lines) * 4.8 + 3.0)
     return 7.8 + 6.4 + n_rows * 6.2 + foot_h
 
 
 def _draw_cutlist_table(sheet: Sheet, x0: float, y_top: float, width: float, cutlist: dict,
-                        owner: str = "cutlist") -> float:
+                        owner: str = "cutlist", *, units: str = "mm") -> float:
     """Draw a multi-column cut-to-length schedule table (all text >= 3.5 mm) and return ``y_bottom``."""
-    lengths = [float(x) for x in (cutlist.get("lengths_mm") or [])]
+    lengths, _ = _parse_cutlist_lengths(cutlist)
     if not lengths:
         return y_top
-    tol_mm = float(cutlist.get("tol_mm") if cutlist.get("tol_mm") is not None else 1.0)
-    title = (cutlist.get("title") or f"CUT-LENGTH SCHEDULE (MM, ±{num(tol_mm)} MM)").upper()
+    u_key, k, u_lbl = _cutlist_unit_info(units)
+    raw_tol = _coerce_finite_float(cutlist.get("tol_mm"))
+    tol_mm = raw_tol if (raw_tol is not None and raw_tol >= 0.0) else 1.0
+    tol_disp = round(tol_mm * k, 4 if u_key == "in" else 3)
+    title = str(cutlist.get("title") or f"CUT-LENGTH SCHEDULE ({u_lbl}, ±{num(tol_disp)} {u_lbl})").upper()
     n_cols = 3 if len(lengths) >= 12 else (2 if len(lengths) >= 5 else 1)
     n_rows = math.ceil(len(lengths) / n_cols)
     hdr_h, col_h, row_h = 7.8, 6.4, 6.2
-    foot_lines = _wrap_text(_cutlist_footer(cutlist), width - 5.0, TEXT_SIZE)
+    foot_lines = _wrap_text(_cutlist_footer(cutlist, units=units), width - 5.0, TEXT_SIZE)
     foot_h = max(7.4, len(foot_lines) * 4.8 + 3.0)
     total_h = hdr_h + col_h + n_rows * row_h + foot_h
     y_bot = y_top - total_h
@@ -576,7 +655,9 @@ def _draw_cutlist_table(sheet: Sheet, x0: float, y_top: float, width: float, cut
             gx = x0 + ci * grp_w
             sheet.add(Text(gx + id_w / 2.0, y_row_mid, str(idx + 1), TEXT_SIZE, layer=TEXT,
                            anchor="middle", owner=owner, kind="note"))
-            sheet.add(Text(gx + id_w + val_w / 2.0, y_row_mid, num(lengths[idx]), TEXT_SIZE, layer=TEXT,
+            val_disp = round(lengths[idx] * k, 4) if u_key == "in" else lengths[idx]
+            val_s = f"{val_disp:.4f}".rstrip("0").rstrip(".") if u_key == "in" else num(val_disp)
+            sheet.add(Text(gx + id_w + val_w / 2.0, y_row_mid, val_s, TEXT_SIZE, layer=TEXT,
                            anchor="middle", owner=owner, kind="note"))
 
     top_foot_y = y_foot - 1.5 - 2.4
@@ -723,11 +804,20 @@ def _layout_notes_metrics(note_items: list[tuple[str, str | None, int | None]],
 
 def _draw_notes_block(sheet: Sheet, heading: str, note_items: list[tuple[str, str | None, int | None]],
                       notes_x0: float, notes_max_x: float, notes_top_y: float,
-                      use_two_cols: bool, split_idx: int, line_pitch: float = 5.4) -> None:
-    """Render numbered general notes + left-gutter adjacent ballooned inspection characteristics."""
+                      use_two_cols: bool, split_idx: int, line_pitch: float = 5.4,
+                      y_floor: float | None = None) -> tuple[float, int]:
+    """Render numbered general notes + left-gutter adjacent ballooned inspection characteristics.
+
+    Returns ``(min_y_drawn, dropped_items_count)`` clamped strictly above ``y_floor`` when supplied.
+    """
     bal_gutter = 2.0 * BALLOON_R + 3.2  # 9.6 mm (<= 12 mm so svgsheet keeps region='notes', >= 2.8 mm gap)
+    if y_floor is not None and notes_top_y - 6.5 < y_floor:
+        log.warning("Notes block omitted completely: top_y %.1f below floor %.1f", notes_top_y, y_floor)
+        return notes_top_y, len(note_items)
     sheet.add(Text(notes_x0, notes_top_y, heading, TEXT_SIZE, layer=TEXT,
                    anchor="start", bold=True, owner="notes", kind="note"))
+    min_y = notes_top_y
+    dropped = 0
     if not use_two_cols:
         text_x = notes_x0 + bal_gutter
         bal_x = notes_x0 + BALLOON_R + 0.4
@@ -736,14 +826,23 @@ def _draw_notes_block(sheet: Sheet, heading: str, note_items: list[tuple[str, st
         for n_no, (txt, cid, bal) in enumerate(note_items, start=1):
             lns = _wrap_text(f"{n_no}. {txt}", text_w, TEXT_SIZE)
             row_h = max(len(lns) * line_pitch, 8.2 if bal else line_pitch)
+            item_bot = cur_y - (len(lns) - 1) * line_pitch - 1.5
+            if y_floor is not None and item_bot < y_floor:
+                dropped += len(note_items) - n_no + 1
+                break
             first_y = cur_y
             for li, ln in enumerate(lns):
-                sheet.add(Text(text_x, cur_y - li * line_pitch, ln, TEXT_SIZE, layer=TEXT,
+                ly = cur_y - li * line_pitch
+                sheet.add(Text(text_x, ly, ln, TEXT_SIZE, layer=TEXT,
                                anchor="start", owner="notes", kind="note"))
+                min_y = min(min_y, ly)
             if bal is not None and cid is not None:
                 _draw_balloon(sheet, bal_x, first_y, bal, cid)
+                min_y = min(min_y, first_y - BALLOON_R)
             cur_y -= row_h
-        return
+        if dropped:
+            log.warning("Notes block truncated %d item(s) at frame floor %.1f mm", dropped, y_floor)
+        return min_y, dropped
 
     col_gap = 6.0
     col_w = (notes_max_x - notes_x0 - col_gap) / 2.0
@@ -758,22 +857,83 @@ def _draw_notes_block(sheet: Sheet, heading: str, note_items: list[tuple[str, st
         text_x = cx0 + bal_gutter
         bal_x = cx0 + BALLOON_R + 0.4
         cur_y = notes_top_y - 6.5
-        for n_no, txt, cid, bal in grp:
+        for gi, (n_no, txt, cid, bal) in enumerate(grp):
             lns = _wrap_text(f"{n_no}. {txt}", col_text_w, TEXT_SIZE)
             row_h = max(len(lns) * line_pitch, 8.2 if bal else line_pitch)
+            item_bot = cur_y - (len(lns) - 1) * line_pitch - 1.5
+            if y_floor is not None and item_bot < y_floor:
+                dropped += len(grp) - gi
+                break
             first_y = cur_y
             for li, ln in enumerate(lns):
-                sheet.add(Text(text_x, cur_y - li * line_pitch, ln, TEXT_SIZE, layer=TEXT,
+                ly = cur_y - li * line_pitch
+                sheet.add(Text(text_x, ly, ln, TEXT_SIZE, layer=TEXT,
                                anchor="start", owner="notes", kind="note"))
+                min_y = min(min_y, ly)
             if bal is not None and cid is not None:
                 _draw_balloon(sheet, bal_x, first_y, bal, cid)
+                min_y = min(min_y, first_y - BALLOON_R)
             cur_y -= row_h
+    if dropped:
+        log.warning("Two-column notes block truncated %d item(s) at frame floor %.1f mm", dropped, y_floor)
+    return min_y, dropped
+
+
+def _collect_layout_waivers(
+    sh: Sheet,
+    part: PartInput,
+    opts: dict,
+    *,
+    check_share: bool,
+    context_label: str,
+) -> tuple[list[str], list[str]]:
+    """Probe sheet_fill / view_share cleanly and record layout waivers with actor attribution."""
+    waivers: list[str] = []
+    reasons: list[str] = []
+    actor = str(
+        opts.get("waiver_actor")
+        or opts.get("approved_by")
+        or opts.get("checked_by")
+        or opts.get("drawn_by")
+        or ""
+    ).strip()
+    require_actor = bool(opts.get("require_waiver_actor", False))
+    allow_auto = opts.get("auto_waive_layout", True) is not False
+
+    try:
+        sm = read_svg(svg_text(sh))
+        fill = sheet_fill(sm)
+        if fill is not None and fill < 0.40:
+            if not allow_auto or (require_actor and not actor):
+                reasons.append(f"LAY-07: sheet use {100 * fill:.0f}% < 40% ({context_label}; no waiver actor)")
+            else:
+                actor_tag = actor or "auto-layout; pending engineer sign-off"
+                waivers.append(
+                    f"LAY-07: sheet use {100 * fill:.0f}% at the largest standard scale that fits "
+                    f"({context_label}; actor={actor_tag})"
+                )
+        if check_share:
+            share = view_share(sm)
+            if share and share < 0.10:
+                if not allow_auto or (require_actor and not actor):
+                    reasons.append(f"LAY-12: view spans {100 * share:.0f}% < 10% ({context_label}; no waiver actor)")
+                else:
+                    actor_tag = actor or "auto-layout; pending engineer sign-off"
+                    waivers.append(
+                        f"LAY-12: slender vendor item spans {100 * share:.0f}% at the largest standard scale "
+                        f"that fits ({context_label}; actor={actor_tag})"
+                    )
+    except Exception as exc:
+        log.warning("%s fill/share waiver probe failed for %s: %s", context_label, part.part_number, exc)
+        reasons.append(f"layout fill/share probe failed: {exc}")
+    return waivers, reasons
 
 
 def _write_and_verify(sheet: Sheet, part: PartInput, plan: InspectionPlan, dims: list[DrawingDimension],
                       record_views: list[str], out_dir: str, sheet_size: str, scale: float,
                       metadata: dict | None, watermark: str | None, waivers: list[str] | None = None,
-                      geo: PartGeometry | None = None) -> Drawing:
+                      geo: PartGeometry | None = None, extra_checks: dict[str, bool] | None = None,
+                      extra_reasons: list[str] | None = None) -> Drawing:
     out_root = Path(out_dir).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
     safe_pn = _safe_filename_part(part.part_number, "part")
@@ -795,7 +955,11 @@ def _write_and_verify(sheet: Sheet, part: PartInput, plan: InspectionPlan, dims:
                   metadata=metadata, watermark=watermark)
     write_dxf(sheet, dxf)
 
-    reasons: list[str] = []
+    reasons: list[str] = list(extra_reasons or [])
+    allowed_views = set(record_views) | {_NOTES_VIEW}
+    bad_dim_views = sorted({d.view for d in dims if d.view not in allowed_views})
+    if bad_dim_views:
+        reasons.append("dimensions reference unknown view(s): " + ", ".join(bad_dim_views))
     placed_ids = {d.characteristic_id for d in dims if d.characteristic_id}
     missing = [c.id for c in plan.characteristics if c.id not in placed_ids]
     if missing:
@@ -803,7 +967,7 @@ def _write_and_verify(sheet: Sheet, part: PartInput, plan: InspectionPlan, dims:
 
     out_ok = True
     no_overlaps = True
-    fits_sheet = True
+    fits_sheet = bool((extra_checks or {}).get("fits_sheet", True))
     views_present = bool(record_views) and bool(sheet.prims)
     geom_ok = True
     dx: list = []
@@ -903,21 +1067,40 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
                       options: dict | None = None) -> Drawing:
     """Draft a Source-Control / Envelope Drawing for a bought item."""
     opts = dict(options or {})
+    units = str(opts.get("units") or "mm").strip().lower()
+    if units not in ("mm", "in", "inch", "inches"):
+        units = "mm"
+    u_key, u_k, u_lbl = _cutlist_unit_info(units)
     extra = list(opts.get("title_extra") or [])
     if not any(k.upper() == "DOC TYPE" for k, _ in extra):
         extra = (extra[:3] + [("DOC TYPE", "SOURCE CONTROL")]) if len(extra) >= 4 else (extra + [("DOC TYPE", "SOURCE CONTROL")])
 
     views, names, has_model = _load_buy_views(part, step_path, geo, out_dir)
-    cutlist = opts.get("cutlist") if isinstance(opts.get("cutlist"), dict) else None
-    if cutlist and not cutlist.get("lengths_mm"):
-        cutlist = None
-    func_tbl = opts.get("functional_table") if isinstance(opts.get("functional_table"), dict) else None
-    if func_tbl and not func_tbl.get("rows"):
-        func_tbl = None
+    raw_cutlist = opts.get("cutlist") if isinstance(opts.get("cutlist"), dict) else None
+    cutlist: dict | None = None
+    cutlist_lengths_mm: list[float] = []
+    cutlist_skipped = 0
+    if raw_cutlist is not None:
+        cutlist_lengths_mm, cutlist_skipped = _parse_cutlist_lengths(raw_cutlist)
+        if cutlist_lengths_mm:
+            cutlist = raw_cutlist
+
+    raw_func = opts.get("functional_table") if isinstance(opts.get("functional_table"), dict) else None
+    func_rows_clean: list[tuple[str, str]] = []
+    if raw_func is not None:
+        for row in (raw_func.get("rows") or []):
+            if isinstance(row, (list, tuple)) and len(row) == 2:
+                k_s = re.sub(r"\s+", " ", str(row[0] if row[0] is not None else "")).strip()
+                v_s = re.sub(r"\s+", " ", str(row[1] if row[1] is not None else "")).strip()
+                if k_s or v_s:
+                    func_rows_clean.append((k_s, v_s))
+            else:
+                log.warning("Skipping malformed functional_table row %r on %s", row, part.part_number)
+    func_tbl = {**raw_func, "rows": func_rows_clean} if (raw_func is not None and func_rows_clean) else None
 
     if opts.get("envelope_text"):
         env_str = str(opts["envelope_text"]).strip().upper()
-    elif geo is not None and max(geo.bbox.size) > 1e-6:
+    elif geo is not None and geo.bbox is not None and max(geo.bbox.size) > 1e-6:
         sx, sy, sz = geo.bbox.size
         env_str = f"{num(sx)} X {num(sy)} X {num(sz)} MM"
     else:
@@ -926,10 +1109,11 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
     is_est = _is_mass_estimate(part, opts)
     mpn_str = _extract_mpn_fallback(part)
     sup_str = (part.supplier or "PER PURCHASE ORDER").upper()
+    mk = _coerce_finite_float(getattr(part, "mass_kg", None))
     if opts.get("declared_mass_text"):
         mass_str = str(opts["declared_mass_text"]).strip().upper()
-    elif part.mass_kg:
-        mass_str = f"{part.mass_kg:.3f} KG EST" if is_est else f"{part.mass_kg:.3f} KG"
+    elif mk is not None and mk > 0.0:
+        mass_str = f"{mk:.3f} KG EST" if is_est else f"{mk:.3f} KG"
     else:
         mass_str = "RECORD ON RECEIPT"
 
@@ -937,9 +1121,15 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
     if opts.get("package_str"):
         qty_str = str(opts["package_str"]).strip().upper()
     elif cutlist:
-        lens_c = [float(x) for x in cutlist["lengths_mm"]]
-        tol_c = float(cutlist.get("tol_mm") if cutlist.get("tol_mm") is not None else 1.0)
-        qty_str = f"{len(lens_c)} CUT STRIPS (TOTAL {sum(lens_c):,.0f} MM / {sum(lens_c) / 1000.0:.2f} M) ±{num(tol_c)} MM"
+        raw_tol = _coerce_finite_float(cutlist.get("tol_mm"))
+        tol_c = raw_tol if (raw_tol is not None and raw_tol >= 0.0) else 1.0
+        tot_mm = sum(cutlist_lengths_mm)
+        if u_key == "in":
+            tot_disp = tot_mm * u_k
+            tol_disp = round(tol_c * u_k, 4)
+            qty_str = f"{len(cutlist_lengths_mm)} CUT STRIPS (TOTAL {tot_disp:,.2f} IN / {tot_disp / 12.0:.2f} FT) ±{num(tol_disp)} {u_lbl}"
+        else:
+            qty_str = f"{len(cutlist_lengths_mm)} CUT STRIPS (TOTAL {tot_mm:,.0f} MM / {tot_mm / 1000.0:.2f} M) ±{num(tol_c)} MM"
     elif kit_note:
         qty_str = kit_note.upper()
     elif geo is not None and geo.bodies > 1:
@@ -948,7 +1138,7 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
         qty_str = "1 UNIT PER LINE"
 
     iface_str = _interface_summary(part, geo, views, override=opts.get("interfaces"))
-    spec_str = (part.spec or next((n for n in (part.notes or []) if "spec" in n.lower()), None)
+    spec_str = (part.spec or next((str(n) for n in (part.notes or []) if "spec" in str(n).lower()), None)
                 or "RECEIVING INSPECTION PER PLAN").upper()
 
     spec_rows = [
@@ -965,9 +1155,11 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
 
     # Build numbered notes: general notes + ALL caller notes (never silently truncated) + ballooned receiving checks
     if cutlist:
-        tol_c = float(cutlist.get("tol_mm") if cutlist.get("tol_mm") is not None else 1.0)
+        raw_tol = _coerce_finite_float(cutlist.get("tol_mm"))
+        tol_c = raw_tol if (raw_tol is not None and raw_tol >= 0.0) else 1.0
+        tol_disp = round(tol_c * u_k, 4 if u_key == "in" else 3)
         note2 = (
-            f"ALL ENVELOPE DIMENSIONS REFERENCE ONLY; CUT LENGTHS ±{num(tol_c)} MM PER CUT-LENGTH SCHEDULE; "
+            f"ALL ENVELOPE DIMENSIONS REFERENCE ONLY; CUT LENGTHS ±{num(tol_disp)} {u_lbl} PER CUT-LENGTH SCHEDULE; "
             "RAW STOCK SECTION & ACCEPTANCE CRITERIA PER RECEIVING PLAN."
         )
     else:
@@ -982,7 +1174,12 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
         if clean_od not in gen_notes:
             gen_notes.append(clean_od)
     for pn in (notes or []):
-        clean = _sanitize_decimals(pn.upper().rstrip(".")) + "."
+        if pn is None:
+            continue
+        pn_s = re.sub(r"\s+", " ", str(pn)).strip()
+        if not pn_s:
+            continue
+        clean = _sanitize_decimals(pn_s.upper().rstrip(".")) + "."
         if clean not in gen_notes:
             gen_notes.append(clean)
 
@@ -991,7 +1188,7 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
     for idx, c in enumerate(plan.characteristics, start=1):
         txt = _sanitize_decimals(c.description.upper().rstrip(".")) + _fmt_char_tol(c)
         note_items.append((txt, c.id, idx))
-        dims.append(DrawingDimension(characteristic_id=c.id, view="notes", text=txt, balloon=idx))
+        dims.append(DrawingDimension(characteristic_id=c.id, view=_NOTES_VIEW, text=txt, balloon=idx))
 
     date_str = str(opts.get("date") or _dt.date.today().isoformat())
     drawn_by = str(opts.get("drawn_by") or "")
@@ -1026,11 +1223,11 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
             "appr": "",
         }]
 
-    # Estimate right-column and left-column requirements to pick A3 vs A2 cleanly
+    # Estimate right-column and left-column requirements honoring requested sheet_size
     spec_w_est = 180.0 - (1.5 if revs else 0.0)
     est_rev_h = (15.0 + 11.5 * len(revs)) if revs else 0.0
     est_spec_h = _estimate_spec_table_h(spec_w_est, spec_rows)
-    est_cut_h = (_estimate_cutlist_table_h(spec_w_est, cutlist) + 6.0) if cutlist else 0.0
+    est_cut_h = (_estimate_cutlist_table_h(spec_w_est, cutlist, units=units) + 6.0) if cutlist else 0.0
     tb_h_est = 56.0 + (8.0 if extra else 0.0)
     right_min_h = est_rev_h + (4.0 if revs else 5.0) + est_spec_h + est_cut_h + (56.0 if has_model else 10.0) + tb_h_est + 6.0
 
@@ -1039,7 +1236,17 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
         fr_ = frame_rect(Sheet(W_, H_))
         return right_min_h <= (fr_[3] - fr_[1])
 
-    chosen_sheet = "A3"
+    req_sheet = sheet_size if sheet_size in SHEETS else "A3"
+    if sheet_size not in SHEETS:
+        log.warning("Unknown sheet_size %r for %s; defaulting to A3", sheet_size, part.part_number)
+    if req_sheet in ("A2", "C"):
+        cand_sheets: tuple[str, ...] = (req_sheet,)
+    elif req_sheet == "A4":
+        cand_sheets = ("A4", "A3", "A2")
+    else:
+        cand_sheets = ("A3", "A2")
+
+    chosen_sheet = req_sheet
     chosen_scale = 1.0
     banner_reserve = 18.0 if show_status_banner else 12.0
     if has_model:
@@ -1047,8 +1254,10 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
         ht = views["top"].size[1] if "top" in names else 0.0
         wr = views["right"].size[0] if "right" in names else 0.0
         best_cand = None
-        for sz_name in ("A3", "A2"):
-            if sz_name == "A3" and not _sheet_fits_right("A3"):
+        for sz_name in cand_sheets:
+            if sz_name != req_sheet and not _sheet_fits_right(sz_name) and len(cand_sheets) > 1:
+                continue
+            if sz_name in ("A4", "A3") and len(cand_sheets) > 1 and not _sheet_fits_right(sz_name):
                 continue
             W, H = SHEETS[sz_name]
             fr = frame_rect(Sheet(W, H))
@@ -1067,33 +1276,37 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
                     continue
                 usable = (fr[2] - fr[0]) * (fr[3] - fr[1]) - (fr[2] - tb_est[0]) * (tb_est[3] - fr[1])
                 share = (box_w * box_h) / max(usable, 1.0)
-                cand = (share < 0.14, sz_name != "A3", -share if share < 0.25 else abs(share - 0.35), -sc)
+                cand = (share < 0.14, sz_name != req_sheet, -share if share < 0.25 else abs(share - 0.35), -sc)
                 if best_cand is None or cand < best_cand[0]:
                     best_cand = (cand, sz_name, sc)
                 break
         if best_cand is not None:
             _, chosen_sheet, chosen_scale = best_cand
         else:
-            chosen_sheet, chosen_scale = "A2", SCALES[-1]
+            chosen_sheet, chosen_scale = cand_sheets[-1], SCALES[-1]
     else:
-        # Metadata-only / no-CAD sheet: stay on A3 if right column + notes + optional functional table fit cleanly
-        W3, H3 = SHEETS["A3"]
-        fr3 = frame_rect(Sheet(W3, H3))
-        tb3 = title_rect(Sheet(W3, H3))
-        left_w3 = (tb3[0] - 10.0) - (fr3[0] + 5.0)
-        est_func_h3 = (_estimate_spec_table_h(left_w3, func_tbl["rows"]) + 8.0) if func_tbl else 0.0
-        _, est_notes_h3, _ = _layout_notes_metrics(note_items, fr3[0] + 5.0, tb3[0] - 8.0, (fr3[3] - fr3[1]) * 0.56)
-        min_env_h = 40.0 if func_tbl else 68.0
-        left_need3 = banner_reserve + min_env_h + est_func_h3 + est_notes_h3 + 24.0
-        if not _sheet_fits_right("A3") or left_need3 > (fr3[3] - fr3[1]):
-            chosen_sheet = "A2"
+        chosen_sheet = cand_sheets[-1]
+        for sz_name in cand_sheets:
+            Ws, Hs = SHEETS[sz_name]
+            frs = frame_rect(Sheet(Ws, Hs))
+            tbs = title_rect(Sheet(Ws, Hs))
+            left_ws = (tbs[0] - 10.0) - (frs[0] + 5.0)
+            est_func_hs = (_estimate_spec_table_h(left_ws, func_tbl["rows"]) + 8.0) if func_tbl else 0.0
+            _, est_notes_hs, _ = _layout_notes_metrics(note_items, frs[0] + 5.0, tbs[0] - 8.0, (frs[3] - frs[1]) * 0.56)
+            min_env_h = 40.0 if func_tbl else 68.0
+            left_needs = banner_reserve + min_env_h + est_func_hs + est_notes_hs + 24.0
+            if _sheet_fits_right(sz_name) and left_needs <= (frs[3] - frs[1]):
+                chosen_sheet = sz_name
+                break
 
     # Source-control title block tolerance wording (no dangling 'GENERAL TOLERANCES SEE NOTE 2')
     tol_note = opts.get("general_tol_note") or getattr(part, "general_tol_note", None)
     if not tol_note:
         if cutlist:
-            tol_c = float(cutlist.get("tol_mm") if cutlist.get("tol_mm") is not None else 1.0)
-            tol_note = f"UNLESS NOTED: DIMS IN MM (REF); CUT LENGTHS ±{num(tol_c)} MM, SPECS PER NOTE 2"
+            raw_tol = _coerce_finite_float(cutlist.get("tol_mm"))
+            tol_c = raw_tol if (raw_tol is not None and raw_tol >= 0.0) else 1.0
+            tol_disp = round(tol_c * u_k, 4 if u_key == "in" else 3)
+            tol_note = f"UNLESS NOTED: DIMS IN {u_lbl} (REF); CUT LENGTHS ±{num(tol_disp)} {u_lbl}, SPECS PER NOTE 2"
         elif has_model:
             tol_note = "UNLESS NOTED: DIMENSIONS IN MM (REF); ENVELOPE & INTERFACES PER NOTE 2"
         else:
@@ -1150,7 +1363,8 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
                                   owner="spec_table")
     right_col_bot = spec_y_bot
     if cutlist:
-        right_col_bot = _draw_cutlist_table(sh, spec_x0, spec_y_bot - 5.0, spec_w, cutlist, owner="cutlist")
+        right_col_bot = _draw_cutlist_table(sh, spec_x0, spec_y_bot - 5.0, spec_w, cutlist,
+                                            owner="cutlist", units=units)
 
     # Place isometric view in the open space between the right-column tables and title block (if room)
     iso_drawn = False
@@ -1176,14 +1390,17 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
     notes_max_x = tb[0] - 8.0
     max_notes_h = (fy1 - fy0) * (0.48 if has_model else 0.54)
     use_2col, req_notes_h, split_idx = _layout_notes_metrics(note_items, notes_x0, notes_max_x, max_notes_h)
-    notes_top_y = min(content_top_y - 30.0, fy0 + 5.0 + req_notes_h)
-    # If 2-column height still exceeds notes_top_y budget, raise notes_top_y strictly enough to avoid bottom clipping
-    min_top_needed = fy0 + 5.0 + req_notes_h
+    notes_floor_y = fy0 + 5.0
+    notes_max_top = max(notes_floor_y, content_top_y - 18.0)
+    notes_top_y = max(notes_floor_y, min(content_top_y - 30.0, notes_floor_y + req_notes_h))
+    min_top_needed = notes_floor_y + req_notes_h
     if min_top_needed > notes_top_y:
-        notes_top_y = min(content_top_y - 18.0, min_top_needed)
+        notes_top_y = min(notes_max_top, min_top_needed)
 
-    _draw_notes_block(sh, "NOTES & RECEIVING INSPECTION:", note_items, notes_x0, notes_max_x,
-                      notes_top_y, use_2col, split_idx)
+    notes_min_y, notes_dropped = _draw_notes_block(
+        sh, "NOTES & RECEIVING INSPECTION:", note_items, notes_x0, notes_max_x,
+        notes_top_y, use_2col, split_idx, y_floor=fy0 + 3.5,
+    )
 
     # Place orthographic views in the upper-left area [fx0+16 .. tb[0]-14] x [notes_top_y+14 .. content_top_y]
     vx0, vy0 = fx0 + 16.0, notes_top_y + 14.0
@@ -1255,7 +1472,7 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
             dim_d_txt = _ref_fmt(ht)
             _draw_ref_dim_v(sh, tr[1], tr[3], tr[0], tr[0] - 10.5, dim_d_txt, "dim:env_d")
             dims.append(DrawingDimension(characteristic_id=None, view="top", text=dim_d_txt, balloon=None))
-            if not _is_faceted_geo(geo):
+            if geo is not None and not _is_faceted_geo(geo):
                 _draw_top_pattern_dims(sh, vt, tr, vx1, vy1, dims)
             if geo is not None and geo.is_rotational:
                 cx_t = 0.5 * (tr[0] + tr[2])
@@ -1316,25 +1533,19 @@ def draft_buy_drawing(part: PartInput, step_path: str, geo: PartGeometry | None,
                         TEXT_SIZE, layer=TEXT, anchor="middle", bold=True, owner="view:envelope", kind="label"))
         record_views = ["envelope"]
 
-    waivers: list[str] = []
-    try:
-        from mfgr.drawing_lint import read_svg
-        from mfgr.drawing_lint.rules import sheet_fill, view_share
-
-        sm = read_svg(svg_text(sh))
-        fill = sheet_fill(sm)
-        if fill is not None and fill < 0.40:
-            waivers.append(f"LAY-07: sheet use {100 * fill:.0f}% at the largest standard scale that fits "
-                           "(source-control envelope layout)")
-        share = view_share(sm)
-        if share and share < 0.10:
-            waivers.append(f"LAY-12: slender vendor item spans {100 * share:.0f}% at the largest standard scale "
-                           "that fits (source-control envelope layout)")
-    except Exception as exc:
-        log.debug("source-control fill/share waiver probe failed for %s: %s", part.part_number, exc)
+    waivers, extra_reasons = _collect_layout_waivers(
+        sh, part, opts, check_share=True, context_label="source-control envelope layout",
+    )
+    extra_checks: dict[str, bool] = {}
+    if cutlist_skipped > 0:
+        extra_reasons.append(f"cutlist skipped {cutlist_skipped} invalid length entry(ies)")
+    if notes_dropped > 0 or notes_min_y < fy0 + 2.0:
+        extra_checks["fits_sheet"] = False
+        extra_reasons.append(f"notes block clipped {notes_dropped} item(s) at frame floor")
 
     return _write_and_verify(sh, part, plan, dims, record_views, out_dir, chosen_sheet, chosen_scale,
-                             opts.get("metadata"), opts.get("watermark"), waivers=waivers, geo=geo)
+                             opts.get("metadata"), opts.get("watermark"), waivers=waivers, geo=geo,
+                             extra_checks=extra_checks, extra_reasons=extra_reasons)
 
 
 def draft_consumable_drawing(part: PartInput, geo: PartGeometry | None, plan: InspectionPlan,
@@ -1358,9 +1569,78 @@ def draft_consumable_drawing(part: PartInput, geo: PartGeometry | None, plan: In
         or "UNLESS NOTED: DIMENSIONS IN MM (NTS); MATERIAL & LOT SPECS PER NOTE 2"
     )
 
-    chosen_sheet = sheet_size if sheet_size in SHEETS else "A3"
-    if chosen_sheet == "A4":
-        chosen_sheet = "A3"
+    mk = _coerce_finite_float(getattr(part, "mass_kg", None))
+    mass_suffix = ""
+    if mk is not None and mk > 0.0:
+        mass_suffix = f" ({mk:.3f} KG EST)" if is_est else f" ({mk:.3f} KG)"
+
+    cure_val = _coerce_finite_float(getattr(part, "cure_min", None))
+    cure_str = f"{cure_val:g} MIN CURE PER TDS" if (cure_val is not None and cure_val >= 0.0) else "PER MANUFACTURER TDS"
+
+    raw_storage = getattr(part, "storage_temp", None)
+    storage_txt = re.sub(r"\s+", " ", str(raw_storage)).strip().upper() if raw_storage is not None else ""
+    base_storage = storage_txt or "DRY, COOL STORAGE PER SDS"
+
+    raw_shelf = getattr(part, "shelf_life_days", None)
+    shelf_days: int | None = None
+    if raw_shelf is not None and not isinstance(raw_shelf, bool):
+        try:
+            shelf_days = int(raw_shelf)
+        except (TypeError, ValueError):
+            log.warning("Invalid shelf_life_days %r on consumable %s", raw_shelf, part.part_number)
+    shelf_sfx = f" · SHELF LIFE {shelf_days} DAYS" if (shelf_days is not None and shelf_days >= 0) else ""
+
+    spec_rows = [
+        ("ITEM / MATERIAL", (part.material or part.description or part.part_number).upper()),
+        ("SUPPLIER", (part.supplier or "APPROVED SUPPLIER PER PO").upper()),
+        ("MFR PART NO.", _extract_mpn_fallback(part).upper()),
+        ("UNIT / MASS", f"{(part.unit or 'EA').upper()}{mass_suffix}"),
+        ("GOVERNING SPEC", (part.spec or "PER MANUFACTURER TDS & SDS").upper()),
+        ("CURE / PROCESS", cure_str),
+        ("STORAGE / SHELF", base_storage + shelf_sfx),
+    ]
+
+    gen_notes = [
+        "DIMENSIONS ARE IN MILLIMETERS. CONSUMABLE SPECIFICATION SHEET (NOT TO SCALE).",
+        "LOT TRACEABILITY: RECORD BATCH NUMBER AND EXPIRY DATE ON ASSEMBLY TRAVELER.",
+        "CIRCLED NUMBERS DENOTE RECEIVING-INSPECTION CHARACTERISTICS PER QUALITY PLAN.",
+    ]
+    if overflow_desc:
+        clean_od = _sanitize_decimals(overflow_desc.upper().rstrip(".")) + "."
+        if clean_od not in gen_notes:
+            gen_notes.append(clean_od)
+    for pn in (notes or []):
+        if pn is None:
+            continue
+        pn_s = re.sub(r"\s+", " ", str(pn)).strip()
+        if not pn_s:
+            continue
+        clean = _sanitize_decimals(pn_s.upper().rstrip(".")) + "."
+        if clean not in gen_notes:
+            gen_notes.append(clean)
+
+    dims: list[DrawingDimension] = []
+    note_items: list[tuple[str, str | None, int | None]] = [(g, None, None) for g in gen_notes]
+    for idx, c in enumerate(plan.characteristics, start=1):
+        txt = _sanitize_decimals(c.description.upper().rstrip(".")) + _fmt_char_tol(c)
+        note_items.append((txt, c.id, idx))
+        dims.append(DrawingDimension(characteristic_id=c.id, view=_NOTES_VIEW, text=txt, balloon=idx))
+
+    req_sheet = sheet_size if sheet_size in SHEETS else "A3"
+    if req_sheet == "A4":
+        req_sheet = "A3"
+    chosen_sheet = req_sheet
+    if chosen_sheet == "A3":
+        W3, H3 = SHEETS["A3"]
+        fr3 = frame_rect(Sheet(W3, H3))
+        tb3 = title_rect(Sheet(W3, H3))
+        spec_h3 = _estimate_spec_table_h((fr3[2] - fr3[0]) - 10.0, spec_rows)
+        notes_top3 = min((fr3[3] - 13.0 - spec_h3) - 8.0, fr3[3] - 95.0)
+        avail3 = notes_top3 - (fr3[1] + 5.0)
+        _, req_nh3, _ = _layout_notes_metrics(note_items, fr3[0] + 5.0, tb3[0] - 8.0, max(20.0, avail3))
+        if avail3 < req_nh3:
+            chosen_sheet = "A2"
+
     W, H = SHEETS[chosen_sheet]
     sh = Sheet(width=W, height=H, size_name=chosen_sheet)
     token = TITLE_EXTRA.set(extra)
@@ -1393,22 +1673,6 @@ def draft_consumable_drawing(part: PartInput, geo: PartGeometry | None, plan: In
     sh.add(Text(fx0 + 5.0, banner_y, "CONSUMABLE SPECIFICATION SHEET — PROCUREMENT & SHOP CONTROL",
                 4.2, layer=TEXT, anchor="start", bold=True, owner="banner", kind="label"))
 
-    mass_suffix = ""
-    if part.mass_kg:
-        mass_suffix = f" ({part.mass_kg:.3f} KG EST)" if is_est else f" ({part.mass_kg:.3f} KG)"
-
-    spec_rows = [
-        ("ITEM / MATERIAL", (part.material or part.description or part.part_number).upper()),
-        ("SUPPLIER", (part.supplier or "APPROVED SUPPLIER PER PO").upper()),
-        ("MFR PART NO.", _extract_mpn_fallback(part).upper()),
-        ("UNIT / MASS", f"{(part.unit or 'EA').upper()}{mass_suffix}"),
-        ("GOVERNING SPEC", (part.spec or "PER MANUFACTURER TDS & SDS").upper()),
-        ("CURE / PROCESS", f"{part.cure_min:g} MIN CURE PER TDS" if part.cure_min else "PER MANUFACTURER TDS"),
-        ("STORAGE / SHELF", (
-            f"{part.storage_temp.upper()}" if part.storage_temp else "DRY, COOL STORAGE PER SDS"
-        ) + (f" · SHELF LIFE {part.shelf_life_days} DAYS" if part.shelf_life_days else "")),
-    ]
-
     # Full-width top specification table inside frame
     table_x0 = fx0 + 5.0
     table_w = (fx1 - fx0) - 10.0
@@ -1418,44 +1682,23 @@ def draft_consumable_drawing(part: PartInput, geo: PartGeometry | None, plan: In
     # Left-bottom below spec table: General notes + left-gutter adjacent ballooned receiving / lot checks
     notes_x0 = fx0 + 5.0
     notes_max_x = tb[0] - 8.0
+    max_notes_top = min(y_after_spec - 8.0, fy1 - 95.0)
+    avail_h = max(0.0, max_notes_top - (fy0 + 5.0))
+    use_2col, req_notes_h, split_idx = _layout_notes_metrics(note_items, notes_x0, notes_max_x, max(12.0, avail_h))
+    notes_top_y = max(fy0 + 5.0, max_notes_top)
+    notes_min_y, notes_dropped = _draw_notes_block(
+        sh, "NOTES & RECEIVING / LOT CHECKS:", note_items, notes_x0, notes_max_x,
+        notes_top_y, use_2col, split_idx, y_floor=fy0 + 4.0,
+    )
 
-    gen_notes = [
-        "DIMENSIONS ARE IN MILLIMETERS. CONSUMABLE SPECIFICATION SHEET (NOT TO SCALE).",
-        "LOT TRACEABILITY: RECORD BATCH NUMBER AND EXPIRY DATE ON ASSEMBLY TRAVELER.",
-        "CIRCLED NUMBERS DENOTE RECEIVING-INSPECTION CHARACTERISTICS PER QUALITY PLAN.",
-    ]
-    if overflow_desc:
-        clean_od = _sanitize_decimals(overflow_desc.upper().rstrip(".")) + "."
-        if clean_od not in gen_notes:
-            gen_notes.append(clean_od)
-    for pn in (notes or []):
-        clean = _sanitize_decimals(pn.upper().rstrip(".")) + "."
-        if clean not in gen_notes:
-            gen_notes.append(clean)
-
-    dims: list[DrawingDimension] = []
-    note_items: list[tuple[str, str | None, int | None]] = [(g, None, None) for g in gen_notes]
-    for idx, c in enumerate(plan.characteristics, start=1):
-        txt = _sanitize_decimals(c.description.upper().rstrip(".")) + _fmt_char_tol(c)
-        note_items.append((txt, c.id, idx))
-        dims.append(DrawingDimension(characteristic_id=c.id, view="notes", text=txt, balloon=idx))
-
-    notes_top_y = min(y_after_spec - 8.0, fy1 - 95.0)
-    avail_h = max(40.0, notes_top_y - (fy0 + 5.0))
-    use_2col, _, split_idx = _layout_notes_metrics(note_items, notes_x0, notes_max_x, avail_h)
-    _draw_notes_block(sh, "NOTES & RECEIVING / LOT CHECKS:", note_items, notes_x0, notes_max_x,
-                      notes_top_y, use_2col, split_idx)
-
-    waivers: list[str] = []
-    try:
-        from mfgr.drawing_lint import read_svg
-        from mfgr.drawing_lint.rules import sheet_fill
-
-        fill = sheet_fill(read_svg(svg_text(sh)))
-        if fill is not None and fill < 0.40:
-            waivers.append(f"LAY-07: sheet use {100 * fill:.0f}% (consumable specification sheet)")
-    except Exception as exc:
-        log.debug("source-control fill/share waiver probe failed for %s: %s", part.part_number, exc)
+    waivers, extra_reasons = _collect_layout_waivers(
+        sh, part, opts, check_share=False, context_label="consumable specification sheet",
+    )
+    extra_checks: dict[str, bool] = {}
+    if notes_dropped > 0 or notes_min_y < fy0 + 2.0:
+        extra_checks["fits_sheet"] = False
+        extra_reasons.append(f"consumable notes block clipped {notes_dropped} item(s) at frame floor")
 
     return _write_and_verify(sh, part, plan, dims, ["spec_sheet"], out_dir, chosen_sheet, 1.0,
-                             opts.get("metadata"), opts.get("watermark"), waivers=waivers, geo=geo)
+                             opts.get("metadata"), opts.get("watermark"), waivers=waivers, geo=geo,
+                             extra_checks=extra_checks, extra_reasons=extra_reasons)
