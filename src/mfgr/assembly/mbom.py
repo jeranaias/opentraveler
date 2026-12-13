@@ -93,19 +93,26 @@ def add_line(d: AssemblyDraft, parent: str, item: AsmItem, qty: float, unit: str
         raise MbomError(f"{parent} is not an assembly in the MBOM")
     if item.kind == "fixture":
         raise MbomError("a fixture is not consumed: add it as an item (add_item) and name it on the ops")
-    if item.part_number not in bom.items:
-        bom.items[item.part_number] = item.model_copy(update={"origin": "mbom"})
     if qty <= 0:
         raise MbomError("quantity must be above zero")
-    ln = BomLine(id=bom.next_line_id(), parent=parent, child=item.part_number, find=bom.next_find(parent), qty=qty,
-                 unit=unit, notes=notes, origin="mbom")
     from .bom_io import BomError, finish
 
+    candidate = item.model_copy(update={"origin": "mbom"})
+    ln = BomLine(id=bom.next_line_id(), parent=parent, child=candidate.part_number, find=bom.next_find(parent),
+                 qty=qty, unit=unit, notes=notes, origin="mbom")
+    saved_items = dict(bom.items)
+    saved_lines = list(bom.lines)
+    if candidate.part_number not in bom.items:
+        bom.items[candidate.part_number] = candidate
     bom.lines.append(ln)
     try:
         finish(bom)
     except BomError as e:
-        bom.lines.remove(ln)
+        # a rejected line leaves no trace: restore the MBOM exactly and log nothing
+        bom.items.clear()
+        bom.items.update(saved_items)
+        bom.lines.clear()
+        bom.lines.extend(saved_lines)
         raise MbomError(str(e)) from None
     return _log(d, by, at, "add", ln.id, None, {"parent": parent, "child": item.part_number, "qty": qty, "unit": unit},
                 reason)
@@ -131,8 +138,9 @@ def edit_item(d: AssemblyDraft, pn: str, changes: dict, by: str, at: str, reason
     if bad:
         raise MbomError(f"item fields {', '.join(sorted(bad))} cannot be edited here")
     before = {k: getattr(it, k) for k in changes}
-    d.mbom.items[pn] = it.model_copy(update=changes)
-    AsmItem.model_validate(d.mbom.items[pn].model_dump())
+    candidate = it.model_copy(update=changes)
+    AsmItem.model_validate(candidate.model_dump())
+    d.mbom.items[pn] = candidate
     return _log(d, by, at, "item", pn, before, changes, reason)
 
 
