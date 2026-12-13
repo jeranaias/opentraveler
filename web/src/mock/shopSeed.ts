@@ -13,814 +13,260 @@ function deepFreeze<T>(v: T): T {
 }
 
 export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
- "name": "Demo Precision Machining (sample data)",
- "work_centers": [
-  {
-   "id": "SAW-01",
-   "name": "Horizontal bandsaw",
-   "process_id": "PRC-SAW",
-   "process_name": "Saw cut stock",
-   "kind": "saw",
-   "max_envelope_mm": [
-    330.0,
-    450.0,
-    6000.0
-   ],
-   "labor_rate_per_hr": 30.73,
-   "machine_rate_per_hr": 3.59,
-   "default_setup_min": 10.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.8,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
+ "assembly_gates": [],
+ "currency": "USD",
+ "drafting": {
+  "angles": [
+   {
+    "plus_minus": 1.0,
+    "up_to_mm": 10.0
    },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   {
+    "plus_minus": 0.5,
+    "up_to_mm": 50.0
+   },
+   {
+    "plus_minus": 0.3,
+    "up_to_mm": 120.0
+   },
+   {
+    "plus_minus": 0.2,
+    "up_to_mm": 400.0
+   },
+   {
+    "plus_minus": 0.1,
+    "up_to_mm": null
+   }
+  ],
+  "bend_deg": 1.0,
+  "edge_break": "0.1-0.3",
+  "edges": [
+   {
+    "plus_minus": 0.2,
+    "up_to_mm": 3.0
+   },
+   {
+    "plus_minus": 0.5,
+    "up_to_mm": 6.0
+   },
+   {
+    "plus_minus": 1.0,
+    "up_to_mm": null
+   }
+  ],
+  "linear": [
+   {
+    "plus_minus": 0.1,
+    "up_to_mm": 6.0
+   },
+   {
+    "plus_minus": 0.15,
+    "up_to_mm": 30.0
+   },
+   {
+    "plus_minus": 0.25,
+    "up_to_mm": 120.0
+   },
+   {
+    "plus_minus": 0.4,
+    "up_to_mm": 400.0
+   },
+   {
+    "plus_minus": 0.7,
+    "up_to_mm": 1000.0
+   },
+   {
+    "plus_minus": 1.1,
+    "up_to_mm": 2000.0
+   },
+   {
+    "plus_minus": 1.8,
+    "up_to_mm": null
+   }
+  ],
+  "notes": [
+   "DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018.",
+   "REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED."
+  ],
+  "projection": "third",
+  "standard": "ASME Y14.5-2018",
+  "units": "mm"
+ },
+ "erp_label": "ERP",
+ "finishes": [
+  {
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "bead_blast",
+   "keywords": [
+    "bead blast"
+   ],
+   "lead_days": null,
+   "minimum_cost": null,
+   "name": "Bead blast",
+   "supplier": null,
+   "unit_cost": null,
+   "work_center_id": "FINISH-01"
   },
   {
-   "id": "VMC-01",
-   "name": "3-axis VMC, 762 x 406 x 508",
-   "process_id": "PRC-MILL",
-   "process_name": "CNC milling",
-   "kind": "mill_3ax",
-   "max_envelope_mm": [
-    762.0,
-    406.0,
-    508.0
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "anodize",
+   "keywords": [
+    "anodize"
    ],
-   "labor_rate_per_hr": 38.97,
-   "machine_rate_per_hr": 18.02,
-   "default_setup_min": 30.0,
-   "physics": {
-    "spindle_kw": 15.0,
-    "rapid_mm_min": 25400.0,
-    "tool_change_min": 0.12,
-    "load_unload_min": 1.0,
-    "fixture_min": 15.0,
-    "tool_load_min": 1.5,
-    "prove_out_min": 10.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": 3,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   "lead_days": 5.0,
+   "minimum_cost": null,
+   "name": "Anodize",
+   "supplier": "Sample Anodizer",
+   "unit_cost": 6.5,
+   "work_center_id": "OSP-ANOD"
   },
   {
-   "id": "VMC-02",
-   "name": "3-axis VMC, 1270 x 508 x 635",
-   "process_id": "PRC-MILL",
-   "process_name": "CNC milling",
-   "kind": "mill_3ax",
-   "max_envelope_mm": [
-    1270.0,
-    508.0,
-    635.0
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "heat_treat",
+   "keywords": [
+    "heat treat"
    ],
-   "labor_rate_per_hr": 38.97,
-   "machine_rate_per_hr": 25.56,
-   "default_setup_min": 35.0,
-   "physics": {
-    "spindle_kw": 22.0,
-    "rapid_mm_min": 25400.0,
-    "tool_change_min": 0.12,
-    "load_unload_min": 1.5,
-    "fixture_min": 20.0,
-    "tool_load_min": 1.5,
-    "prove_out_min": 10.0,
-    "mrr_factor": 1.1,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": 3,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   "lead_days": 7.0,
+   "minimum_cost": null,
+   "name": "Heat treat",
+   "supplier": "Sample Heat Treater",
+   "unit_cost": 12.0,
+   "work_center_id": "OSP-HT"
   },
   {
-   "id": "5AX-01",
-   "name": "5-axis trunnion VMC",
-   "process_id": "PRC-MILL5",
-   "process_name": "5-axis CNC milling",
-   "kind": "mill_5ax",
-   "max_envelope_mm": [
-    500.0,
-    500.0,
-    400.0
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "induction_harden",
+   "keywords": [
+    "induction harden"
    ],
-   "labor_rate_per_hr": 38.97,
-   "machine_rate_per_hr": 47.09,
-   "default_setup_min": 45.0,
-   "physics": {
-    "spindle_kw": 22.0,
-    "rapid_mm_min": 30000.0,
-    "tool_change_min": 0.1,
-    "load_unload_min": 1.5,
-    "fixture_min": 25.0,
-    "tool_load_min": 1.5,
-    "prove_out_min": 10.0,
-    "mrr_factor": 0.9,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": 5,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   "lead_days": 7.0,
+   "minimum_cost": null,
+   "name": "Induction harden",
+   "supplier": "Sample Heat Treater",
+   "unit_cost": 18.0,
+   "work_center_id": "OSP-IH"
   },
   {
-   "id": "LATHE-01",
-   "name": "CNC turning center, 300 dia x 530",
-   "process_id": "PRC-TURN",
-   "process_name": "CNC turning",
-   "kind": "lathe",
-   "max_envelope_mm": [
-    300.0,
-    300.0,
-    530.0
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "cylindrical_grind",
+   "keywords": [
+    "cylindrical grind"
    ],
-   "labor_rate_per_hr": 38.97,
-   "machine_rate_per_hr": 17.97,
-   "default_setup_min": 30.0,
-   "physics": {
-    "spindle_kw": 15.0,
-    "rapid_mm_min": 24000.0,
-    "tool_change_min": 0.04,
-    "load_unload_min": 0.6,
-    "fixture_min": 10.0,
-    "tool_load_min": 1.5,
-    "prove_out_min": 10.0,
-    "mrr_factor": 1.4,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": 2,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   "lead_days": 10.0,
+   "minimum_cost": null,
+   "name": "Cylindrical grind",
+   "supplier": "Sample Grinding Shop",
+   "unit_cost": 35.0,
+   "work_center_id": "OSP-GRIND"
   },
   {
-   "id": "LASER-01",
-   "name": "Fiber laser 4 kW, 3048 x 1524",
-   "process_id": "PRC-LASER",
-   "process_name": "Laser cutting",
-   "kind": "laser",
-   "max_envelope_mm": [
-    3048.0,
-    1524.0,
-    25.0
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "chem_film_chromate_conversion",
+   "keywords": [
+    "chem film (chromate conversion)"
    ],
-   "labor_rate_per_hr": 30.73,
-   "machine_rate_per_hr": 53.65,
-   "default_setup_min": 10.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 100000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.5,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 2.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {
-     "steel": 20.0,
-     "stainless": 12.0,
-     "aluminum": 10.0,
-     "brass": 6.0,
-     "titanium": 10.0
-    },
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   "lead_days": 5.0,
+   "minimum_cost": null,
+   "name": "Chem film (chromate conversion)",
+   "supplier": "Sample Plater",
+   "unit_cost": 4.0,
+   "work_center_id": "OSP-CHEM"
   },
   {
-   "id": "BRAKE-01",
-   "name": "Press brake 135 t x 3100",
-   "process_id": "PRC-BEND",
-   "process_name": "Press brake forming",
-   "kind": "brake",
-   "max_envelope_mm": [
-    3100.0,
-    1000.0,
-    400.0
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "passivate",
+   "keywords": [
+    "passivate"
    ],
-   "labor_rate_per_hr": 30.73,
-   "machine_rate_per_hr": 15.21,
-   "default_setup_min": 10.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.3,
-    "fixture_min": 0.0,
-    "tool_load_min": 8.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   "lead_days": 4.0,
+   "minimum_cost": null,
+   "name": "Passivate",
+   "supplier": "Sample Plater",
+   "unit_cost": 3.5,
+   "work_center_id": "OSP-PASS"
   },
   {
-   "id": "WELD-01",
-   "name": "MIG weld cell",
-   "process_id": "PRC-WELD",
-   "process_name": "MIG welding",
-   "kind": "weld",
-   "max_envelope_mm": [
-    2000.0,
-    1000.0,
-    1000.0
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "zinc_plate",
+   "keywords": [
+    "zinc plate"
    ],
-   "labor_rate_per_hr": 35.66,
-   "machine_rate_per_hr": 5.48,
-   "default_setup_min": 15.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 1.0,
-    "fixture_min": 15.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 5.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   "lead_days": 5.0,
+   "minimum_cost": null,
+   "name": "Zinc plate",
+   "supplier": "Sample Plater",
+   "unit_cost": 2.5,
+   "work_center_id": "OSP-ZINC"
   },
   {
-   "id": "DEBURR-01",
-   "name": "Deburr bench",
-   "process_id": "PRC-DEBURR",
-   "process_name": "Deburr",
-   "kind": "deburr",
-   "max_envelope_mm": [
-    1200.0,
-    1000.0,
-    1000.0
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "black_oxide",
+   "keywords": [
+    "black oxide"
    ],
-   "labor_rate_per_hr": 30.73,
-   "machine_rate_per_hr": 1.68,
-   "default_setup_min": 3.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.3,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   "lead_days": 4.0,
+   "minimum_cost": null,
+   "name": "Black oxide",
+   "supplier": "Sample Plater",
+   "unit_cost": 2.0,
+   "work_center_id": "OSP-BOX"
   },
   {
-   "id": "FINISH-01",
-   "name": "Wash and bead blast",
-   "process_id": "PRC-WASH",
-   "process_name": "Wash / finish",
-   "kind": "finish",
-   "max_envelope_mm": [
-    1200.0,
-    800.0,
-    800.0
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "powder_coat",
+   "keywords": [
+    "powder coat"
    ],
-   "labor_rate_per_hr": 30.73,
-   "machine_rate_per_hr": 6.52,
-   "default_setup_min": 10.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.3,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   "lead_days": 7.0,
+   "minimum_cost": null,
+   "name": "Powder coat",
+   "supplier": "Sample Powder Coater",
+   "unit_cost": 9.0,
+   "work_center_id": "OSP-PCOAT"
   },
   {
-   "id": "INSP-01",
-   "name": "Inspection bench, granite 1200 x 900",
-   "process_id": "PRC-INSP",
-   "process_name": "Inspection",
-   "kind": "inspect",
-   "max_envelope_mm": [
-    1200.0,
-    900.0,
-    900.0
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "paint_primer",
+   "keywords": [
+    "paint / primer"
    ],
-   "labor_rate_per_hr": 32.22,
-   "machine_rate_per_hr": 3.76,
-   "default_setup_min": 10.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.2,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   "lead_days": 7.0,
+   "minimum_cost": null,
+   "name": "Paint / primer",
+   "supplier": "Sample Paint Shop",
+   "unit_cost": 11.0,
+   "work_center_id": "OSP-PAINT"
   },
   {
-   "id": "CMM-01",
-   "name": "Bridge CMM 700 x 1000 x 600",
-   "process_id": "PRC-CMM",
-   "process_name": "CMM inspection",
-   "kind": "cmm",
-   "max_envelope_mm": [
-    700.0,
-    1000.0,
-    600.0
+   "carbon_supplier_process_id": null,
+   "cost_basis": "per_part",
+   "id": "quench_temper",
+   "keywords": [
+    "quench and temper",
+    "quenched and tempered"
    ],
-   "labor_rate_per_hr": 32.22,
-   "machine_rate_per_hr": 15.61,
-   "default_setup_min": 30.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 1.0,
-    "fixture_min": 10.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "PACK-01",
-   "name": "Pack and ship",
-   "process_id": "PRC-PACK",
-   "process_name": "Pack",
-   "kind": "pack",
-   "max_envelope_mm": [
-    2400.0,
-    1500.0,
-    1500.0
-   ],
-   "labor_rate_per_hr": 30.73,
-   "machine_rate_per_hr": 0.75,
-   "default_setup_min": 5.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.0,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "OSP-ANOD",
-   "name": "Outside: anodize",
-   "process_id": "PRC-OSP-ANOD",
-   "process_name": "Anodize (outside)",
-   "kind": "outside",
-   "max_envelope_mm": [
-    2400.0,
-    1200.0,
-    1200.0
-   ],
-   "labor_rate_per_hr": 0.0,
-   "machine_rate_per_hr": 0.0,
-   "default_setup_min": 0.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.0,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "OSP-HT",
-   "name": "Outside: heat treat",
-   "process_id": "PRC-OSP-HT",
-   "process_name": "Heat treat (outside)",
-   "kind": "outside",
-   "max_envelope_mm": [
-    1500.0,
-    1000.0,
-    1000.0
-   ],
-   "labor_rate_per_hr": 0.0,
-   "machine_rate_per_hr": 0.0,
-   "default_setup_min": 0.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.0,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "OSP-IH",
-   "name": "Outside: induction harden",
-   "process_id": "PRC-OSP-IH",
-   "process_name": "Induction harden (outside)",
-   "kind": "outside",
-   "max_envelope_mm": [
-    1500.0,
-    400.0,
-    400.0
-   ],
-   "labor_rate_per_hr": 0.0,
-   "machine_rate_per_hr": 0.0,
-   "default_setup_min": 0.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.0,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "OSP-GRIND",
-   "name": "Outside: cylindrical grind",
-   "process_id": "PRC-OSP-GRIND",
-   "process_name": "Cylindrical grind (outside)",
-   "kind": "outside",
-   "max_envelope_mm": [
-    1000.0,
-    300.0,
-    300.0
-   ],
-   "labor_rate_per_hr": 0.0,
-   "machine_rate_per_hr": 0.0,
-   "default_setup_min": 0.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.0,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "OSP-CHEM",
-   "name": "Outside: chem film (chromate conversion)",
-   "process_id": "PRC-OSP-CHEM",
-   "process_name": "Chem film / chromate conversion (outside)",
-   "kind": "outside",
-   "max_envelope_mm": [
-    2400.0,
-    1200.0,
-    1200.0
-   ],
-   "labor_rate_per_hr": 0.0,
-   "machine_rate_per_hr": 0.0,
-   "default_setup_min": 0.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.0,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "OSP-PASS",
-   "name": "Outside: passivate",
-   "process_id": "PRC-OSP-PASS",
-   "process_name": "Passivate (outside)",
-   "kind": "outside",
-   "max_envelope_mm": [
-    2400.0,
-    1200.0,
-    1200.0
-   ],
-   "labor_rate_per_hr": 0.0,
-   "machine_rate_per_hr": 0.0,
-   "default_setup_min": 0.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.0,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "OSP-ZINC",
-   "name": "Outside: zinc plate",
-   "process_id": "PRC-OSP-ZINC",
-   "process_name": "Zinc plate (outside)",
-   "kind": "outside",
-   "max_envelope_mm": [
-    2400.0,
-    1200.0,
-    1200.0
-   ],
-   "labor_rate_per_hr": 0.0,
-   "machine_rate_per_hr": 0.0,
-   "default_setup_min": 0.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.0,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "OSP-BOX",
-   "name": "Outside: black oxide",
-   "process_id": "PRC-OSP-BOX",
-   "process_name": "Black oxide (outside)",
-   "kind": "outside",
-   "max_envelope_mm": [
-    2400.0,
-    1200.0,
-    1200.0
-   ],
-   "labor_rate_per_hr": 0.0,
-   "machine_rate_per_hr": 0.0,
-   "default_setup_min": 0.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.0,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "OSP-PCOAT",
-   "name": "Outside: powder coat",
-   "process_id": "PRC-OSP-PCOAT",
-   "process_name": "Powder coat (outside)",
-   "kind": "outside",
-   "max_envelope_mm": [
-    3000.0,
-    1500.0,
-    2000.0
-   ],
-   "labor_rate_per_hr": 0.0,
-   "machine_rate_per_hr": 0.0,
-   "default_setup_min": 0.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.0,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "OSP-PAINT",
-   "name": "Outside: paint / primer",
-   "process_id": "PRC-OSP-PAINT",
-   "process_name": "Paint / primer (outside)",
-   "kind": "outside",
-   "max_envelope_mm": [
-    3000.0,
-    1500.0,
-    2000.0
-   ],
-   "labor_rate_per_hr": 0.0,
-   "machine_rate_per_hr": 0.0,
-   "default_setup_min": 0.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.0,
-    "fixture_min": 0.0,
-    "tool_load_min": 0.0,
-    "prove_out_min": 0.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
-  },
-  {
-   "id": "PRESS-01",
-   "name": "Hardware insertion press (self-clinching fasteners)",
-   "process_id": "PRC-PRESS",
-   "process_name": "Install press-in hardware",
-   "kind": "press",
-   "max_envelope_mm": [
-    1200.0,
-    600.0,
-    460.0
-   ],
-   "labor_rate_per_hr": 30.73,
-   "machine_rate_per_hr": 3.17,
-   "default_setup_min": 10.0,
-   "physics": {
-    "spindle_kw": 0.0,
-    "rapid_mm_min": 25000.0,
-    "tool_change_min": 0.08,
-    "load_unload_min": 0.4,
-    "fixture_min": 0.0,
-    "tool_load_min": 3.0,
-    "prove_out_min": 2.0,
-    "mrr_factor": 1.0,
-    "max_sheet_mm": {},
-    "overhead_rate_per_hr": 25.0,
-    "sub_spindle": false
-   },
-   "rates_include_overhead": false,
-   "axes": null,
-   "carbon_id": null,
-   "facility": "",
-   "cure_batch_capacity": null
+   "lead_days": 7.0,
+   "minimum_cost": null,
+   "name": "Quench and temper",
+   "supplier": "Sample Heat Treater",
+   "unit_cost": 15.0,
+   "work_center_id": "OSP-HT"
   }
  ],
+ "insert_hole_max_mm": 40.0,
  "materials": [
   {
-   "code": "AL6061-T6",
-   "name": "Aluminum 6061-T6",
-   "density_g_cm3": 2.7,
-   "machinability": 1.0,
-   "mrr_cm3_per_min_baseline": 60.0,
    "aliases": [
     "6061",
     "6061-T6",
@@ -834,19 +280,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "3.3211",
     "AlMg1SiCu"
    ],
-   "cutting_class": "AL6061-T6",
-   "forms": [],
    "carbon_item": null,
+   "code": "AL6061-T6",
+   "cutting_class": "AL6061-T6",
+   "density_g_cm3": 2.7,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 1.0,
+   "mrr_cm3_per_min_baseline": 60.0,
+   "name": "Aluminum 6061-T6",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "AL7075-T6",
-   "name": "Aluminum 7075-T6",
-   "density_g_cm3": 2.81,
-   "machinability": 0.9,
-   "mrr_cm3_per_min_baseline": 55.0,
    "aliases": [
     "7075",
     "7075-T6",
@@ -860,19 +306,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "3.4365",
     "AlZn5.5MgCu"
    ],
-   "cutting_class": "AL7075-T6",
-   "forms": [],
    "carbon_item": null,
+   "code": "AL7075-T6",
+   "cutting_class": "AL7075-T6",
+   "density_g_cm3": 2.81,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.9,
+   "mrr_cm3_per_min_baseline": 55.0,
+   "name": "Aluminum 7075-T6",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "AL5052-H32",
-   "name": "Aluminum 5052-H32",
-   "density_g_cm3": 2.68,
-   "machinability": 0.8,
-   "mrr_cm3_per_min_baseline": 50.0,
    "aliases": [
     "5052",
     "5052-H32",
@@ -886,19 +332,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "3.3523",
     "AlMg2.5"
    ],
-   "cutting_class": "AL5052-H32",
-   "forms": [],
    "carbon_item": null,
+   "code": "AL5052-H32",
+   "cutting_class": "AL5052-H32",
+   "density_g_cm3": 2.68,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.8,
+   "mrr_cm3_per_min_baseline": 50.0,
+   "name": "Aluminum 5052-H32",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "AL2024-T3",
-   "name": "Aluminum 2024-T3",
-   "density_g_cm3": 2.78,
-   "machinability": 0.9,
-   "mrr_cm3_per_min_baseline": 55.0,
    "aliases": [
     "2024",
     "2024-T3",
@@ -912,19 +358,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "3.1355",
     "AlCu4Mg1"
    ],
-   "cutting_class": "AL2024-T3",
-   "forms": [],
    "carbon_item": null,
+   "code": "AL2024-T3",
+   "cutting_class": "AL2024-T3",
+   "density_g_cm3": 2.78,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.9,
+   "mrr_cm3_per_min_baseline": 55.0,
+   "name": "Aluminum 2024-T3",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "AL6063-T5",
-   "name": "Aluminum 6063-T5",
-   "density_g_cm3": 2.69,
-   "machinability": 0.85,
-   "mrr_cm3_per_min_baseline": 55.0,
    "aliases": [
     "6063",
     "6063-T5",
@@ -939,19 +385,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "3.3206",
     "AlMgSi0.5"
    ],
-   "cutting_class": "AL6063-T5",
-   "forms": [],
    "carbon_item": null,
+   "code": "AL6063-T5",
+   "cutting_class": "AL6063-T5",
+   "density_g_cm3": 2.69,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.85,
+   "mrr_cm3_per_min_baseline": 55.0,
+   "name": "Aluminum 6063-T5",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "MIC6",
-   "name": "MIC-6 cast aluminium tooling plate",
-   "density_g_cm3": 2.8,
-   "machinability": 0.95,
-   "mrr_cm3_per_min_baseline": 55.0,
    "aliases": [
     "MIC-6",
     "MIC6",
@@ -959,19 +405,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "CAST TOOLING PLATE",
     "CAST ALUMINUM TOOLING PLATE"
    ],
-   "cutting_class": "MIC6",
-   "forms": [],
    "carbon_item": null,
+   "code": "MIC6",
+   "cutting_class": "MIC6",
+   "density_g_cm3": 2.8,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.95,
+   "mrr_cm3_per_min_baseline": 55.0,
+   "name": "MIC-6 cast aluminium tooling plate",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "A356-T6",
-   "name": "Aluminium casting A356-T6",
-   "density_g_cm3": 2.68,
-   "machinability": 0.85,
-   "mrr_cm3_per_min_baseline": 50.0,
    "aliases": [
     "A356",
     "A356-T6",
@@ -982,19 +428,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "AC-42100",
     "A13560"
    ],
-   "cutting_class": "A356-T6",
-   "forms": [],
    "carbon_item": null,
+   "code": "A356-T6",
+   "cutting_class": "A356-T6",
+   "density_g_cm3": 2.68,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.85,
+   "mrr_cm3_per_min_baseline": 50.0,
+   "name": "Aluminium casting A356-T6",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "CS1018",
-   "name": "Carbon steel 1018 cold rolled",
-   "density_g_cm3": 7.87,
-   "machinability": 0.45,
-   "mrr_cm3_per_min_baseline": 20.0,
    "aliases": [
     "1018",
     "C1018",
@@ -1004,19 +450,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "G10180",
     "1018 CRS"
    ],
-   "cutting_class": "CS1018",
-   "forms": [],
    "carbon_item": null,
+   "code": "CS1018",
+   "cutting_class": "CS1018",
+   "density_g_cm3": 7.87,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.45,
+   "mrr_cm3_per_min_baseline": 20.0,
+   "name": "Carbon steel 1018 cold rolled",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "CS1045",
-   "name": "Carbon steel 1045",
-   "density_g_cm3": 7.85,
-   "machinability": 0.35,
-   "mrr_cm3_per_min_baseline": 16.0,
    "aliases": [
     "1045",
     "C1045",
@@ -1029,19 +475,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "1.1191",
     "G10450"
    ],
-   "cutting_class": "CS1045",
-   "forms": [],
    "carbon_item": null,
+   "code": "CS1045",
+   "cutting_class": "CS1045",
+   "density_g_cm3": 7.85,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.35,
+   "mrr_cm3_per_min_baseline": 16.0,
+   "name": "Carbon steel 1045",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "AS4140",
-   "name": "Alloy steel 4140 annealed",
-   "density_g_cm3": 7.85,
-   "machinability": 0.35,
-   "mrr_cm3_per_min_baseline": 15.0,
    "aliases": [
     "4140",
     "AISI 4140",
@@ -1053,19 +499,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "G41400",
     "SCM440"
    ],
-   "cutting_class": "AS4140",
-   "forms": [],
    "carbon_item": null,
+   "code": "AS4140",
+   "cutting_class": "AS4140",
+   "density_g_cm3": 7.85,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.35,
+   "mrr_cm3_per_min_baseline": 15.0,
+   "name": "Alloy steel 4140 annealed",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "AS4140-QT",
-   "name": "Alloy steel 4140 quenched and tempered (28-32 HRC)",
-   "density_g_cm3": 7.85,
-   "machinability": 0.25,
-   "mrr_cm3_per_min_baseline": 11.0,
    "aliases": [
     "4140 Q&T",
     "4140 QT",
@@ -1084,19 +530,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "1.7225 QT",
     "1.7225+QT"
    ],
-   "cutting_class": "AS4140-QT",
-   "forms": [],
    "carbon_item": null,
+   "code": "AS4140-QT",
+   "cutting_class": "AS4140-QT",
+   "density_g_cm3": 7.85,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.25,
+   "mrr_cm3_per_min_baseline": 11.0,
+   "name": "Alloy steel 4140 quenched and tempered (28-32 HRC)",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "A36",
-   "name": "Structural steel A36",
-   "density_g_cm3": 7.85,
-   "machinability": 0.4,
-   "mrr_cm3_per_min_baseline": 18.0,
    "aliases": [
     "ASTM A36",
     "A-36",
@@ -1107,19 +553,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "S235JR",
     "1.0038"
    ],
-   "cutting_class": "A36",
-   "forms": [],
    "carbon_item": null,
+   "code": "A36",
+   "cutting_class": "A36",
+   "density_g_cm3": 7.85,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.4,
+   "mrr_cm3_per_min_baseline": 18.0,
+   "name": "Structural steel A36",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "S355",
-   "name": "Structural steel S355 / A572 Gr 50",
-   "density_g_cm3": 7.85,
-   "machinability": 0.38,
-   "mrr_cm3_per_min_baseline": 17.0,
    "aliases": [
     "S355",
     "S355JR",
@@ -1134,19 +580,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "ASTM A572",
     "ASTM A572 GR 50"
    ],
-   "cutting_class": "S355",
-   "forms": [],
    "carbon_item": null,
+   "code": "S355",
+   "cutting_class": "S355",
+   "density_g_cm3": 7.85,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.38,
+   "mrr_cm3_per_min_baseline": 17.0,
+   "name": "Structural steel S355 / A572 Gr 50",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "SS303",
-   "name": "Stainless steel 303",
-   "density_g_cm3": 8.0,
-   "machinability": 0.45,
-   "mrr_cm3_per_min_baseline": 14.0,
    "aliases": [
     "303",
     "SS 303",
@@ -1157,19 +603,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "S30300",
     "X8CrNiS18-9"
    ],
-   "cutting_class": "SS303",
-   "forms": [],
    "carbon_item": null,
+   "code": "SS303",
+   "cutting_class": "SS303",
+   "density_g_cm3": 8.0,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.45,
+   "mrr_cm3_per_min_baseline": 14.0,
+   "name": "Stainless steel 303",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "SS304",
-   "name": "Stainless steel 304",
-   "density_g_cm3": 8.0,
-   "machinability": 0.3,
-   "mrr_cm3_per_min_baseline": 10.0,
    "aliases": [
     "304",
     "304L",
@@ -1186,19 +632,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "X5CrNi18-10",
     "X2CrNi18-9"
    ],
-   "cutting_class": "SS304",
-   "forms": [],
    "carbon_item": null,
+   "code": "SS304",
+   "cutting_class": "SS304",
+   "density_g_cm3": 8.0,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.3,
+   "mrr_cm3_per_min_baseline": 10.0,
+   "name": "Stainless steel 304",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "SS316",
-   "name": "Stainless steel 316 / 316L",
-   "density_g_cm3": 8.0,
-   "machinability": 0.28,
-   "mrr_cm3_per_min_baseline": 9.0,
    "aliases": [
     "316",
     "316L",
@@ -1216,19 +662,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "X5CrNiMo17-12-2",
     "X2CrNiMo17-12-2"
    ],
-   "cutting_class": "SS316",
-   "forms": [],
    "carbon_item": null,
+   "code": "SS316",
+   "cutting_class": "SS316",
+   "density_g_cm3": 8.0,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.28,
+   "mrr_cm3_per_min_baseline": 9.0,
+   "name": "Stainless steel 316 / 316L",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "SS17-4-H900",
-   "name": "Stainless steel 17-4 PH, H900",
-   "density_g_cm3": 7.78,
-   "machinability": 0.2,
-   "mrr_cm3_per_min_baseline": 8.0,
    "aliases": [
     "17-4PH H900",
     "17-4 PH H900",
@@ -1237,19 +683,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "1.4542 H900",
     "S17400 H900"
    ],
-   "cutting_class": "SS17-4-H900",
-   "forms": [],
    "carbon_item": null,
+   "code": "SS17-4-H900",
+   "cutting_class": "SS17-4-H900",
+   "density_g_cm3": 7.78,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.2,
+   "mrr_cm3_per_min_baseline": 8.0,
+   "name": "Stainless steel 17-4 PH, H900",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "SS17-4-H1150",
-   "name": "Stainless steel 17-4 PH, H1150",
-   "density_g_cm3": 7.8,
-   "machinability": 0.3,
-   "mrr_cm3_per_min_baseline": 10.0,
    "aliases": [
     "17-4PH H1150",
     "17-4 PH H1150",
@@ -1258,19 +704,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "1.4542 H1150",
     "S17400 H1150"
    ],
-   "cutting_class": "SS17-4-H1150",
-   "forms": [],
    "carbon_item": null,
+   "code": "SS17-4-H1150",
+   "cutting_class": "SS17-4-H1150",
+   "density_g_cm3": 7.8,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.3,
+   "mrr_cm3_per_min_baseline": 10.0,
+   "name": "Stainless steel 17-4 PH, H1150",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "C360",
-   "name": "Free-machining brass C360",
-   "density_g_cm3": 8.5,
-   "machinability": 1.3,
-   "mrr_cm3_per_min_baseline": 70.0,
    "aliases": [
     "C360",
     "C36000",
@@ -1283,19 +729,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "CuZn39Pb3",
     "2.0401"
    ],
-   "cutting_class": "C360",
-   "forms": [],
    "carbon_item": null,
+   "code": "C360",
+   "cutting_class": "C360",
+   "density_g_cm3": 8.5,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 1.3,
+   "mrr_cm3_per_min_baseline": 70.0,
+   "name": "Free-machining brass C360",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "TI6AL4V",
-   "name": "Titanium 6Al-4V (grade 5)",
-   "density_g_cm3": 4.43,
-   "machinability": 0.18,
-   "mrr_cm3_per_min_baseline": 5.0,
    "aliases": [
     "6Al-4V",
     "Ti-6Al-4V",
@@ -1309,19 +755,19 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "3.7164",
     "R56400"
    ],
-   "cutting_class": "TI6AL4V",
-   "forms": [],
    "carbon_item": null,
+   "code": "TI6AL4V",
+   "cutting_class": "TI6AL4V",
+   "density_g_cm3": 4.43,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 0.18,
+   "mrr_cm3_per_min_baseline": 5.0,
+   "name": "Titanium 6Al-4V (grade 5)",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "POM",
-   "name": "Acetal homopolymer (Delrin)",
-   "density_g_cm3": 1.41,
-   "machinability": 1.3,
-   "mrr_cm3_per_min_baseline": 80.0,
    "aliases": [
     "DELRIN",
     "ACETAL",
@@ -1331,38 +777,38 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "ACETAL HOMOPOLYMER",
     "ACETAL COPOLYMER"
    ],
-   "cutting_class": "POM",
-   "forms": [],
    "carbon_item": null,
+   "code": "POM",
+   "cutting_class": "POM",
+   "density_g_cm3": 1.41,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 1.3,
+   "mrr_cm3_per_min_baseline": 80.0,
+   "name": "Acetal homopolymer (Delrin)",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "PEEK",
-   "name": "PEEK (unfilled)",
-   "density_g_cm3": 1.32,
-   "machinability": 1.1,
-   "mrr_cm3_per_min_baseline": 60.0,
    "aliases": [
     "PEEK",
     "PEEK 450G",
     "POLYETHERETHERKETONE",
     "VICTREX 450G"
    ],
-   "cutting_class": "PEEK",
-   "forms": [],
    "carbon_item": null,
+   "code": "PEEK",
+   "cutting_class": "PEEK",
+   "density_g_cm3": 1.32,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 1.1,
+   "mrr_cm3_per_min_baseline": 60.0,
+   "name": "PEEK (unfilled)",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   },
   {
-   "code": "UHMW",
-   "name": "UHMW polyethylene",
-   "density_g_cm3": 0.94,
-   "machinability": 1.3,
-   "mrr_cm3_per_min_baseline": 80.0,
    "aliases": [
     "UHMW",
     "UHMW-PE",
@@ -1371,14 +817,143 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
     "PE 1000",
     "PE1000"
    ],
-   "cutting_class": "UHMW",
-   "forms": [],
    "carbon_item": null,
+   "code": "UHMW",
+   "cutting_class": "UHMW",
+   "density_g_cm3": 0.94,
+   "forms": [],
+   "is_cored": false,
+   "machinability": 1.3,
+   "mrr_cm3_per_min_baseline": 80.0,
+   "name": "UHMW polyethylene",
    "stock_price_per_kg": null,
-   "stock_price_per_m2": null,
-   "is_cored": false
+   "stock_price_per_m2": null
   }
  ],
+ "name": "Demo Precision Machining (sample data)",
+ "printing": null,
+ "process_families": [],
+ "processes": [
+  {
+   "carbon_id": null,
+   "id": "PRC-SAW",
+   "name": "Saw cut stock"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-MILL",
+   "name": "CNC milling"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-MILL5",
+   "name": "5-axis CNC milling"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-TURN",
+   "name": "CNC turning"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-LASER",
+   "name": "Laser cutting"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-BEND",
+   "name": "Press brake forming"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-WELD",
+   "name": "MIG welding"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-DEBURR",
+   "name": "Deburr"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-WASH",
+   "name": "Wash / finish"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-INSP",
+   "name": "Inspection"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-CMM",
+   "name": "CMM inspection"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-PACK",
+   "name": "Pack"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-OSP-ANOD",
+   "name": "Anodize (outside)"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-OSP-HT",
+   "name": "Heat treat (outside)"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-OSP-IH",
+   "name": "Induction harden (outside)"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-OSP-GRIND",
+   "name": "Cylindrical grind (outside)"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-OSP-CHEM",
+   "name": "Chem film / chromate conversion (outside)"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-OSP-PASS",
+   "name": "Passivate (outside)"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-OSP-ZINC",
+   "name": "Zinc plate (outside)"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-OSP-BOX",
+   "name": "Black oxide (outside)"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-OSP-PCOAT",
+   "name": "Powder coat (outside)"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-OSP-PAINT",
+   "name": "Paint / primer (outside)"
+  },
+  {
+   "carbon_id": null,
+   "id": "PRC-PRESS",
+   "name": "Install press-in hardware"
+  }
+ ],
+ "rates_include_overhead": false,
+ "receiving_checks": null,
+ "receiving_mass_tol_pct": 5.0,
+ "review_rules": [],
  "rules": [
   "stock_prep",
   "turn_rotational",
@@ -1396,609 +971,979 @@ export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
   "final_inspect",
   "pack"
  ],
- "rates_include_overhead": false,
- "processes": [
-  {
-   "id": "PRC-SAW",
-   "name": "Saw cut stock",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-MILL",
-   "name": "CNC milling",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-MILL5",
-   "name": "5-axis CNC milling",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-TURN",
-   "name": "CNC turning",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-LASER",
-   "name": "Laser cutting",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-BEND",
-   "name": "Press brake forming",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-WELD",
-   "name": "MIG welding",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-DEBURR",
-   "name": "Deburr",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-WASH",
-   "name": "Wash / finish",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-INSP",
-   "name": "Inspection",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-CMM",
-   "name": "CMM inspection",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-PACK",
-   "name": "Pack",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-OSP-ANOD",
-   "name": "Anodize (outside)",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-OSP-HT",
-   "name": "Heat treat (outside)",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-OSP-IH",
-   "name": "Induction harden (outside)",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-OSP-GRIND",
-   "name": "Cylindrical grind (outside)",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-OSP-CHEM",
-   "name": "Chem film / chromate conversion (outside)",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-OSP-PASS",
-   "name": "Passivate (outside)",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-OSP-ZINC",
-   "name": "Zinc plate (outside)",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-OSP-BOX",
-   "name": "Black oxide (outside)",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-OSP-PCOAT",
-   "name": "Powder coat (outside)",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-OSP-PAINT",
-   "name": "Paint / primer (outside)",
-   "carbon_id": null
-  },
-  {
-   "id": "PRC-PRESS",
-   "name": "Install press-in hardware",
-   "carbon_id": null
-  }
- ],
- "finishes": [
-  {
-   "id": "bead_blast",
-   "name": "Bead blast",
-   "keywords": [
-    "bead blast"
-   ],
-   "work_center_id": "FINISH-01",
-   "supplier": null,
-   "lead_days": null,
-   "cost_basis": "per_part",
-   "unit_cost": null,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  },
-  {
-   "id": "anodize",
-   "name": "Anodize",
-   "keywords": [
-    "anodize"
-   ],
-   "work_center_id": "OSP-ANOD",
-   "supplier": "Sample Anodizer",
-   "lead_days": 5.0,
-   "cost_basis": "per_part",
-   "unit_cost": 6.5,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  },
-  {
-   "id": "heat_treat",
-   "name": "Heat treat",
-   "keywords": [
-    "heat treat"
-   ],
-   "work_center_id": "OSP-HT",
-   "supplier": "Sample Heat Treater",
-   "lead_days": 7.0,
-   "cost_basis": "per_part",
-   "unit_cost": 12.0,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  },
-  {
-   "id": "induction_harden",
-   "name": "Induction harden",
-   "keywords": [
-    "induction harden"
-   ],
-   "work_center_id": "OSP-IH",
-   "supplier": "Sample Heat Treater",
-   "lead_days": 7.0,
-   "cost_basis": "per_part",
-   "unit_cost": 18.0,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  },
-  {
-   "id": "cylindrical_grind",
-   "name": "Cylindrical grind",
-   "keywords": [
-    "cylindrical grind"
-   ],
-   "work_center_id": "OSP-GRIND",
-   "supplier": "Sample Grinding Shop",
-   "lead_days": 10.0,
-   "cost_basis": "per_part",
-   "unit_cost": 35.0,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  },
-  {
-   "id": "chem_film_chromate_conversion",
-   "name": "Chem film (chromate conversion)",
-   "keywords": [
-    "chem film (chromate conversion)"
-   ],
-   "work_center_id": "OSP-CHEM",
-   "supplier": "Sample Plater",
-   "lead_days": 5.0,
-   "cost_basis": "per_part",
-   "unit_cost": 4.0,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  },
-  {
-   "id": "passivate",
-   "name": "Passivate",
-   "keywords": [
-    "passivate"
-   ],
-   "work_center_id": "OSP-PASS",
-   "supplier": "Sample Plater",
-   "lead_days": 4.0,
-   "cost_basis": "per_part",
-   "unit_cost": 3.5,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  },
-  {
-   "id": "zinc_plate",
-   "name": "Zinc plate",
-   "keywords": [
-    "zinc plate"
-   ],
-   "work_center_id": "OSP-ZINC",
-   "supplier": "Sample Plater",
-   "lead_days": 5.0,
-   "cost_basis": "per_part",
-   "unit_cost": 2.5,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  },
-  {
-   "id": "black_oxide",
-   "name": "Black oxide",
-   "keywords": [
-    "black oxide"
-   ],
-   "work_center_id": "OSP-BOX",
-   "supplier": "Sample Plater",
-   "lead_days": 4.0,
-   "cost_basis": "per_part",
-   "unit_cost": 2.0,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  },
-  {
-   "id": "powder_coat",
-   "name": "Powder coat",
-   "keywords": [
-    "powder coat"
-   ],
-   "work_center_id": "OSP-PCOAT",
-   "supplier": "Sample Powder Coater",
-   "lead_days": 7.0,
-   "cost_basis": "per_part",
-   "unit_cost": 9.0,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  },
-  {
-   "id": "paint_primer",
-   "name": "Paint / primer",
-   "keywords": [
-    "paint / primer"
-   ],
-   "work_center_id": "OSP-PAINT",
-   "supplier": "Sample Paint Shop",
-   "lead_days": 7.0,
-   "cost_basis": "per_part",
-   "unit_cost": 11.0,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  },
-  {
-   "id": "quench_temper",
-   "name": "Quench and temper",
-   "keywords": [
-    "quench and temper",
-    "quenched and tempered"
-   ],
-   "work_center_id": "OSP-HT",
-   "supplier": "Sample Heat Treater",
-   "lead_days": 7.0,
-   "cost_basis": "per_part",
-   "unit_cost": 15.0,
-   "minimum_cost": null,
-   "carbon_supplier_process_id": null
-  }
- ],
- "drafting": {
-  "standard": "ASME Y14.5-2018",
-  "units": "mm",
-  "projection": "third",
-  "linear": [
-   {
-    "up_to_mm": 6.0,
-    "plus_minus": 0.1
-   },
-   {
-    "up_to_mm": 30.0,
-    "plus_minus": 0.15
-   },
-   {
-    "up_to_mm": 120.0,
-    "plus_minus": 0.25
-   },
-   {
-    "up_to_mm": 400.0,
-    "plus_minus": 0.4
-   },
-   {
-    "up_to_mm": 1000.0,
-    "plus_minus": 0.7
-   },
-   {
-    "up_to_mm": 2000.0,
-    "plus_minus": 1.1
-   },
-   {
-    "up_to_mm": null,
-    "plus_minus": 1.8
-   }
-  ],
-  "edges": [
-   {
-    "up_to_mm": 3.0,
-    "plus_minus": 0.2
-   },
-   {
-    "up_to_mm": 6.0,
-    "plus_minus": 0.5
-   },
-   {
-    "up_to_mm": null,
-    "plus_minus": 1.0
-   }
-  ],
-  "angles": [
-   {
-    "up_to_mm": 10.0,
-    "plus_minus": 1.0
-   },
-   {
-    "up_to_mm": 50.0,
-    "plus_minus": 0.5
-   },
-   {
-    "up_to_mm": 120.0,
-    "plus_minus": 0.3
-   },
-   {
-    "up_to_mm": 400.0,
-    "plus_minus": 0.2
-   },
-   {
-    "up_to_mm": null,
-    "plus_minus": 0.1
-   }
-  ],
-  "bend_deg": 1.0,
-  "edge_break": "0.1-0.3",
-  "notes": [
-   "DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018.",
-   "REMOVE ALL BURRS. BREAK SHARP EDGES 0.1-0.3 UNLESS OTHERWISE SPECIFIED."
-  ]
- },
- "review_rules": [],
- "workholding": [
-  {
-   "setup": "flip",
-   "fixture": "soft jaws",
-   "work_center_id": null,
-   "max_part_mm": 300.0
-  },
-  {
-   "setup": "five_axis",
-   "fixture": "dovetail fixture plate",
-   "work_center_id": null,
-   "max_part_mm": 300.0
-  }
- ],
+ "title_block": null,
  "tools": [
   {
+   "carbon_item": null,
+   "diameter_mm": null,
    "id": "T-SPOT",
-   "name": "Spot drill 90 deg",
    "kind": "spot",
-   "diameter_mm": null,
-   "carbon_item": null
+   "name": "Spot drill 90 deg"
   },
   {
-   "id": "T-FACE50",
-   "name": "Face mill 50",
-   "kind": "face_mill",
+   "carbon_item": null,
    "diameter_mm": 50.0,
-   "carbon_item": null
+   "id": "T-FACE50",
+   "kind": "face_mill",
+   "name": "Face mill 50"
   },
   {
-   "id": "T-CHAM",
-   "name": "Chamfer mill 90 deg",
-   "kind": "chamfer_mill",
+   "carbon_item": null,
    "diameter_mm": null,
-   "carbon_item": null
+   "id": "T-CHAM",
+   "kind": "chamfer_mill",
+   "name": "Chamfer mill 90 deg"
   },
   {
+   "carbon_item": null,
+   "diameter_mm": 6.0,
    "id": "T-BALL6",
-   "name": "Ball end mill 6",
    "kind": "ball_em",
-   "diameter_mm": 6.0,
-   "carbon_item": null
+   "name": "Ball end mill 6"
   },
   {
+   "carbon_item": null,
+   "diameter_mm": 12.0,
    "id": "T-ROUGH12",
-   "name": "Roughing end mill 12",
    "kind": "rough_em",
-   "diameter_mm": 12.0,
-   "carbon_item": null
+   "name": "Roughing end mill 12"
   },
   {
+   "carbon_item": null,
+   "diameter_mm": 10.0,
    "id": "T-FIN10",
-   "name": "Finishing end mill 10",
    "kind": "finish_em",
-   "diameter_mm": 10.0,
-   "carbon_item": null
+   "name": "Finishing end mill 10"
   },
   {
-   "id": "T-DR3.3",
-   "name": "Drill 3.3",
-   "kind": "drill",
+   "carbon_item": null,
    "diameter_mm": 3.3,
-   "carbon_item": null
+   "id": "T-DR3.3",
+   "kind": "drill",
+   "name": "Drill 3.3"
   },
   {
-   "id": "T-DR4.2",
-   "name": "Drill 4.2",
-   "kind": "drill",
+   "carbon_item": null,
    "diameter_mm": 4.2,
-   "carbon_item": null
+   "id": "T-DR4.2",
+   "kind": "drill",
+   "name": "Drill 4.2"
   },
   {
+   "carbon_item": null,
+   "diameter_mm": 5.0,
    "id": "T-DR5",
-   "name": "Drill 5",
    "kind": "drill",
-   "diameter_mm": 5.0,
-   "carbon_item": null
+   "name": "Drill 5"
   },
   {
-   "id": "T-DR6.8",
-   "name": "Drill 6.8",
-   "kind": "drill",
+   "carbon_item": null,
    "diameter_mm": 6.8,
-   "carbon_item": null
+   "id": "T-DR6.8",
+   "kind": "drill",
+   "name": "Drill 6.8"
   },
   {
-   "id": "T-DR8.5",
-   "name": "Drill 8.5",
-   "kind": "drill",
+   "carbon_item": null,
    "diameter_mm": 8.5,
-   "carbon_item": null
-  },
-  {
-   "id": "T-DR10.2",
-   "name": "Drill 10.2",
+   "id": "T-DR8.5",
    "kind": "drill",
+   "name": "Drill 8.5"
+  },
+  {
+   "carbon_item": null,
    "diameter_mm": 10.2,
-   "carbon_item": null
+   "id": "T-DR10.2",
+   "kind": "drill",
+   "name": "Drill 10.2"
   },
   {
-   "id": "T-TAPM4",
-   "name": "Tap M4",
-   "kind": "tap",
+   "carbon_item": null,
    "diameter_mm": 4.0,
-   "carbon_item": null
+   "id": "T-TAPM4",
+   "kind": "tap",
+   "name": "Tap M4"
   },
   {
-   "id": "T-TAPM5",
-   "name": "Tap M5",
-   "kind": "tap",
+   "carbon_item": null,
    "diameter_mm": 5.0,
-   "carbon_item": null
+   "id": "T-TAPM5",
+   "kind": "tap",
+   "name": "Tap M5"
   },
   {
+   "carbon_item": null,
+   "diameter_mm": 6.0,
    "id": "T-TAPM6",
-   "name": "Tap M6",
    "kind": "tap",
-   "diameter_mm": 6.0,
-   "carbon_item": null
+   "name": "Tap M6"
   },
   {
-   "id": "T-TAPM8",
-   "name": "Tap M8",
-   "kind": "tap",
+   "carbon_item": null,
    "diameter_mm": 8.0,
-   "carbon_item": null
+   "id": "T-TAPM8",
+   "kind": "tap",
+   "name": "Tap M8"
   },
   {
+   "carbon_item": null,
+   "diameter_mm": 10.0,
    "id": "T-TAPM10",
-   "name": "Tap M10",
    "kind": "tap",
-   "diameter_mm": 10.0,
-   "carbon_item": null
+   "name": "Tap M10"
   },
   {
+   "carbon_item": null,
+   "diameter_mm": 12.0,
    "id": "T-TAPM12",
-   "name": "Tap M12",
    "kind": "tap",
-   "diameter_mm": 12.0,
-   "carbon_item": null
+   "name": "Tap M12"
   },
   {
-   "id": "T-EM6",
-   "name": "End mill 6",
-   "kind": "em",
+   "carbon_item": null,
    "diameter_mm": 6.0,
-   "carbon_item": null
+   "id": "T-EM6",
+   "kind": "em",
+   "name": "End mill 6"
   },
   {
-   "id": "T-EM10",
-   "name": "End mill 10",
-   "kind": "em",
+   "carbon_item": null,
    "diameter_mm": 10.0,
-   "carbon_item": null
+   "id": "T-EM10",
+   "kind": "em",
+   "name": "End mill 10"
   },
   {
-   "id": "T-EM12",
-   "name": "End mill 12",
-   "kind": "em",
+   "carbon_item": null,
    "diameter_mm": 12.0,
-   "carbon_item": null
+   "id": "T-EM12",
+   "kind": "em",
+   "name": "End mill 12"
   }
  ],
  "work_center_kinds": [],
- "process_families": [],
- "receiving_checks": null,
- "receiving_mass_tol_pct": 5.0,
- "title_block": null,
- "printing": null,
- "assembly_gates": [],
- "insert_hole_max_mm": 40.0,
- "currency": "USD",
- "erp_label": "ERP"
+ "work_centers": [
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 10.0,
+   "facility": "",
+   "id": "SAW-01",
+   "kind": "saw",
+   "labor_rate_per_hr": 30.73,
+   "machine_rate_per_hr": 3.59,
+   "max_envelope_mm": [
+    330.0,
+    450.0,
+    6000.0
+   ],
+   "name": "Horizontal bandsaw",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.8,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-SAW",
+   "process_name": "Saw cut stock",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": 3,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 30.0,
+   "facility": "",
+   "id": "VMC-01",
+   "kind": "mill_3ax",
+   "labor_rate_per_hr": 38.97,
+   "machine_rate_per_hr": 18.02,
+   "max_envelope_mm": [
+    762.0,
+    406.0,
+    508.0
+   ],
+   "name": "3-axis VMC, 762 x 406 x 508",
+   "physics": {
+    "fixture_min": 15.0,
+    "load_unload_min": 1.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 10.0,
+    "rapid_mm_min": 25400.0,
+    "spindle_kw": 15.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.12,
+    "tool_load_min": 1.5
+   },
+   "process_id": "PRC-MILL",
+   "process_name": "CNC milling",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": 3,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 35.0,
+   "facility": "",
+   "id": "VMC-02",
+   "kind": "mill_3ax",
+   "labor_rate_per_hr": 38.97,
+   "machine_rate_per_hr": 25.56,
+   "max_envelope_mm": [
+    1270.0,
+    508.0,
+    635.0
+   ],
+   "name": "3-axis VMC, 1270 x 508 x 635",
+   "physics": {
+    "fixture_min": 20.0,
+    "load_unload_min": 1.5,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.1,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 10.0,
+    "rapid_mm_min": 25400.0,
+    "spindle_kw": 22.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.12,
+    "tool_load_min": 1.5
+   },
+   "process_id": "PRC-MILL",
+   "process_name": "CNC milling",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": 5,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 45.0,
+   "facility": "",
+   "id": "5AX-01",
+   "kind": "mill_5ax",
+   "labor_rate_per_hr": 38.97,
+   "machine_rate_per_hr": 47.09,
+   "max_envelope_mm": [
+    500.0,
+    500.0,
+    400.0
+   ],
+   "name": "5-axis trunnion VMC",
+   "physics": {
+    "fixture_min": 25.0,
+    "load_unload_min": 1.5,
+    "max_sheet_mm": {},
+    "mrr_factor": 0.9,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 10.0,
+    "rapid_mm_min": 30000.0,
+    "spindle_kw": 22.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.1,
+    "tool_load_min": 1.5
+   },
+   "process_id": "PRC-MILL5",
+   "process_name": "5-axis CNC milling",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": 2,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 30.0,
+   "facility": "",
+   "id": "LATHE-01",
+   "kind": "lathe",
+   "labor_rate_per_hr": 38.97,
+   "machine_rate_per_hr": 17.97,
+   "max_envelope_mm": [
+    300.0,
+    300.0,
+    530.0
+   ],
+   "name": "CNC turning center, 300 dia x 530",
+   "physics": {
+    "fixture_min": 10.0,
+    "load_unload_min": 0.6,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.4,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 10.0,
+    "rapid_mm_min": 24000.0,
+    "spindle_kw": 15.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.04,
+    "tool_load_min": 1.5
+   },
+   "process_id": "PRC-TURN",
+   "process_name": "CNC turning",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 10.0,
+   "facility": "",
+   "id": "LASER-01",
+   "kind": "laser",
+   "labor_rate_per_hr": 30.73,
+   "machine_rate_per_hr": 53.65,
+   "max_envelope_mm": [
+    3048.0,
+    1524.0,
+    25.0
+   ],
+   "name": "Fiber laser 4 kW, 3048 x 1524",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.5,
+    "max_sheet_mm": {
+     "aluminum": 10.0,
+     "brass": 6.0,
+     "stainless": 12.0,
+     "steel": 20.0,
+     "titanium": 10.0
+    },
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 2.0,
+    "rapid_mm_min": 100000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-LASER",
+   "process_name": "Laser cutting",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 10.0,
+   "facility": "",
+   "id": "BRAKE-01",
+   "kind": "brake",
+   "labor_rate_per_hr": 30.73,
+   "machine_rate_per_hr": 15.21,
+   "max_envelope_mm": [
+    3100.0,
+    1000.0,
+    400.0
+   ],
+   "name": "Press brake 135 t x 3100",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.3,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 8.0
+   },
+   "process_id": "PRC-BEND",
+   "process_name": "Press brake forming",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 15.0,
+   "facility": "",
+   "id": "WELD-01",
+   "kind": "weld",
+   "labor_rate_per_hr": 35.66,
+   "machine_rate_per_hr": 5.48,
+   "max_envelope_mm": [
+    2000.0,
+    1000.0,
+    1000.0
+   ],
+   "name": "MIG weld cell",
+   "physics": {
+    "fixture_min": 15.0,
+    "load_unload_min": 1.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 5.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-WELD",
+   "process_name": "MIG welding",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 3.0,
+   "facility": "",
+   "id": "DEBURR-01",
+   "kind": "deburr",
+   "labor_rate_per_hr": 30.73,
+   "machine_rate_per_hr": 1.68,
+   "max_envelope_mm": [
+    1200.0,
+    1000.0,
+    1000.0
+   ],
+   "name": "Deburr bench",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.3,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-DEBURR",
+   "process_name": "Deburr",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 10.0,
+   "facility": "",
+   "id": "FINISH-01",
+   "kind": "finish",
+   "labor_rate_per_hr": 30.73,
+   "machine_rate_per_hr": 6.52,
+   "max_envelope_mm": [
+    1200.0,
+    800.0,
+    800.0
+   ],
+   "name": "Wash and bead blast",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.3,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-WASH",
+   "process_name": "Wash / finish",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 10.0,
+   "facility": "",
+   "id": "INSP-01",
+   "kind": "inspect",
+   "labor_rate_per_hr": 32.22,
+   "machine_rate_per_hr": 3.76,
+   "max_envelope_mm": [
+    1200.0,
+    900.0,
+    900.0
+   ],
+   "name": "Inspection bench, granite 1200 x 900",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.2,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-INSP",
+   "process_name": "Inspection",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 30.0,
+   "facility": "",
+   "id": "CMM-01",
+   "kind": "cmm",
+   "labor_rate_per_hr": 32.22,
+   "machine_rate_per_hr": 15.61,
+   "max_envelope_mm": [
+    700.0,
+    1000.0,
+    600.0
+   ],
+   "name": "Bridge CMM 700 x 1000 x 600",
+   "physics": {
+    "fixture_min": 10.0,
+    "load_unload_min": 1.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-CMM",
+   "process_name": "CMM inspection",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 5.0,
+   "facility": "",
+   "id": "PACK-01",
+   "kind": "pack",
+   "labor_rate_per_hr": 30.73,
+   "machine_rate_per_hr": 0.75,
+   "max_envelope_mm": [
+    2400.0,
+    1500.0,
+    1500.0
+   ],
+   "name": "Pack and ship",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-PACK",
+   "process_name": "Pack",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 0.0,
+   "facility": "",
+   "id": "OSP-ANOD",
+   "kind": "outside",
+   "labor_rate_per_hr": 0.0,
+   "machine_rate_per_hr": 0.0,
+   "max_envelope_mm": [
+    2400.0,
+    1200.0,
+    1200.0
+   ],
+   "name": "Outside: anodize",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-OSP-ANOD",
+   "process_name": "Anodize (outside)",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 0.0,
+   "facility": "",
+   "id": "OSP-HT",
+   "kind": "outside",
+   "labor_rate_per_hr": 0.0,
+   "machine_rate_per_hr": 0.0,
+   "max_envelope_mm": [
+    1500.0,
+    1000.0,
+    1000.0
+   ],
+   "name": "Outside: heat treat",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-OSP-HT",
+   "process_name": "Heat treat (outside)",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 0.0,
+   "facility": "",
+   "id": "OSP-IH",
+   "kind": "outside",
+   "labor_rate_per_hr": 0.0,
+   "machine_rate_per_hr": 0.0,
+   "max_envelope_mm": [
+    1500.0,
+    400.0,
+    400.0
+   ],
+   "name": "Outside: induction harden",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-OSP-IH",
+   "process_name": "Induction harden (outside)",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 0.0,
+   "facility": "",
+   "id": "OSP-GRIND",
+   "kind": "outside",
+   "labor_rate_per_hr": 0.0,
+   "machine_rate_per_hr": 0.0,
+   "max_envelope_mm": [
+    1000.0,
+    300.0,
+    300.0
+   ],
+   "name": "Outside: cylindrical grind",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-OSP-GRIND",
+   "process_name": "Cylindrical grind (outside)",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 0.0,
+   "facility": "",
+   "id": "OSP-CHEM",
+   "kind": "outside",
+   "labor_rate_per_hr": 0.0,
+   "machine_rate_per_hr": 0.0,
+   "max_envelope_mm": [
+    2400.0,
+    1200.0,
+    1200.0
+   ],
+   "name": "Outside: chem film (chromate conversion)",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-OSP-CHEM",
+   "process_name": "Chem film / chromate conversion (outside)",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 0.0,
+   "facility": "",
+   "id": "OSP-PASS",
+   "kind": "outside",
+   "labor_rate_per_hr": 0.0,
+   "machine_rate_per_hr": 0.0,
+   "max_envelope_mm": [
+    2400.0,
+    1200.0,
+    1200.0
+   ],
+   "name": "Outside: passivate",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-OSP-PASS",
+   "process_name": "Passivate (outside)",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 0.0,
+   "facility": "",
+   "id": "OSP-ZINC",
+   "kind": "outside",
+   "labor_rate_per_hr": 0.0,
+   "machine_rate_per_hr": 0.0,
+   "max_envelope_mm": [
+    2400.0,
+    1200.0,
+    1200.0
+   ],
+   "name": "Outside: zinc plate",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-OSP-ZINC",
+   "process_name": "Zinc plate (outside)",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 0.0,
+   "facility": "",
+   "id": "OSP-BOX",
+   "kind": "outside",
+   "labor_rate_per_hr": 0.0,
+   "machine_rate_per_hr": 0.0,
+   "max_envelope_mm": [
+    2400.0,
+    1200.0,
+    1200.0
+   ],
+   "name": "Outside: black oxide",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-OSP-BOX",
+   "process_name": "Black oxide (outside)",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 0.0,
+   "facility": "",
+   "id": "OSP-PCOAT",
+   "kind": "outside",
+   "labor_rate_per_hr": 0.0,
+   "machine_rate_per_hr": 0.0,
+   "max_envelope_mm": [
+    3000.0,
+    1500.0,
+    2000.0
+   ],
+   "name": "Outside: powder coat",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-OSP-PCOAT",
+   "process_name": "Powder coat (outside)",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 0.0,
+   "facility": "",
+   "id": "OSP-PAINT",
+   "kind": "outside",
+   "labor_rate_per_hr": 0.0,
+   "machine_rate_per_hr": 0.0,
+   "max_envelope_mm": [
+    3000.0,
+    1500.0,
+    2000.0
+   ],
+   "name": "Outside: paint / primer",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.0,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 0.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 0.0
+   },
+   "process_id": "PRC-OSP-PAINT",
+   "process_name": "Paint / primer (outside)",
+   "rates_include_overhead": false
+  },
+  {
+   "axes": null,
+   "carbon_id": null,
+   "cure_batch_capacity": null,
+   "default_setup_min": 10.0,
+   "facility": "",
+   "id": "PRESS-01",
+   "kind": "press",
+   "labor_rate_per_hr": 30.73,
+   "machine_rate_per_hr": 3.17,
+   "max_envelope_mm": [
+    1200.0,
+    600.0,
+    460.0
+   ],
+   "name": "Hardware insertion press (self-clinching fasteners)",
+   "physics": {
+    "fixture_min": 0.0,
+    "load_unload_min": 0.4,
+    "max_sheet_mm": {},
+    "mrr_factor": 1.0,
+    "overhead_rate_per_hr": 25.0,
+    "prove_out_min": 2.0,
+    "rapid_mm_min": 25000.0,
+    "spindle_kw": 0.0,
+    "sub_spindle": false,
+    "tool_change_min": 0.08,
+    "tool_load_min": 3.0
+   },
+   "process_id": "PRC-PRESS",
+   "process_name": "Install press-in hardware",
+   "rates_include_overhead": false
+  }
+ ],
+ "workholding": [
+  {
+   "fixture": "soft jaws",
+   "max_part_mm": 300.0,
+   "setup": "flip",
+   "work_center_id": null
+  },
+  {
+   "fixture": "dovetail fixture plate",
+   "max_part_mm": 300.0,
+   "setup": "five_axis",
+   "work_center_id": null
+  }
+ ]
 });
 
 export const SHOP_META: ShopMeta = deepFreeze<ShopMeta>({
- "kinds": [
-  "saw",
-  "mill_3ax",
-  "mill_5ax",
-  "lathe",
-  "laser",
-  "brake",
-  "weld",
-  "deburr",
-  "finish",
-  "inspect",
-  "cmm",
-  "pack",
-  "outside",
-  "press",
-  "router",
-  "edge_seal",
-  "pot",
-  "layup",
-  "cure",
-  "trim",
-  "print_fdm",
-  "wind",
-  "bench",
-  "anneal",
-  "insert",
-  "proof_test"
- ],
- "families": [
-  {
-   "id": "machined",
-   "name": "Machined / fabricated (milled, turned, sheet metal, weldment)"
-  },
-  {
-   "id": "routed_panel",
-   "name": "Routed panel (cut from a qualified sheet)"
-  },
-  {
-   "id": "cored_control_surface",
-   "name": "Cored control surface (foam-cored composite skin)"
-  },
-  {
-   "id": "printed",
-   "name": "3D printed (FDM, SLS, MJF)"
-  },
-  {
-   "id": "moulded_shell",
-   "name": "Moulded shell (laminated in a mould)"
-  },
-  {
-   "id": "wound_tube",
-   "name": "Filament-wound tube"
-  }
- ],
- "stock_forms": [
-  "plate",
-  "bar_round",
-  "bar_rect",
-  "sheet",
-  "tube"
+ "cost_bases": [
+  "per_part",
+  "per_lot",
+  "per_kg",
+  "per_m2"
  ],
  "cutting_classes": [
   {
@@ -2094,71 +2039,123 @@ export const SHOP_META: ShopMeta = deepFreeze<ShopMeta>({
    "group": "plastic"
   }
  ],
- "cost_bases": [
-  "per_part",
-  "per_lot",
-  "per_kg",
-  "per_m2"
+ "families": [
+  {
+   "id": "machined",
+   "name": "Machined / fabricated (milled, turned, sheet metal, weldment)"
+  },
+  {
+   "id": "routed_panel",
+   "name": "Routed panel (cut from a qualified sheet)"
+  },
+  {
+   "id": "cored_control_surface",
+   "name": "Cored control surface (foam-cored composite skin)"
+  },
+  {
+   "id": "printed",
+   "name": "3D printed (FDM, SLS, MJF)"
+  },
+  {
+   "id": "moulded_shell",
+   "name": "Moulded shell (laminated in a mould)"
+  },
+  {
+   "id": "wound_tube",
+   "name": "Filament-wound tube"
+  }
  ],
+ "kinds": [
+  "saw",
+  "mill_3ax",
+  "mill_5ax",
+  "lathe",
+  "laser",
+  "brake",
+  "weld",
+  "deburr",
+  "finish",
+  "inspect",
+  "cmm",
+  "pack",
+  "outside",
+  "press",
+  "router",
+  "edge_seal",
+  "pot",
+  "layup",
+  "cure",
+  "trim",
+  "print_fdm",
+  "wind",
+  "bench",
+  "anneal",
+  "insert",
+  "proof_test",
+  "bond",
+  "paint",
+  "kit_out",
+  "test"
+ ],
+ "min_rows_model": 40,
+ "min_rows_wc": 8,
  "physics": [
   {
-   "key": "spindle_kw",
    "default": 0.0,
+   "key": "spindle_kw",
    "type": "number"
   },
   {
-   "key": "rapid_mm_min",
    "default": 25000.0,
+   "key": "rapid_mm_min",
    "type": "number"
   },
   {
-   "key": "tool_change_min",
    "default": 0.08,
+   "key": "tool_change_min",
    "type": "number"
   },
   {
+   "default": 1.0,
    "key": "load_unload_min",
-   "default": 1.0,
    "type": "number"
   },
   {
-   "key": "fixture_min",
    "default": 15.0,
+   "key": "fixture_min",
    "type": "number"
   },
   {
-   "key": "tool_load_min",
    "default": 1.5,
+   "key": "tool_load_min",
    "type": "number"
   },
   {
-   "key": "prove_out_min",
    "default": 10.0,
+   "key": "prove_out_min",
    "type": "number"
   },
   {
-   "key": "mrr_factor",
    "default": 1.0,
+   "key": "mrr_factor",
    "type": "number"
   },
   {
-   "key": "max_sheet_mm",
    "default": null,
+   "key": "max_sheet_mm",
    "type": "map"
   },
   {
-   "key": "overhead_rate_per_hr",
    "default": 25.0,
+   "key": "overhead_rate_per_hr",
    "type": "number"
   },
   {
-   "key": "sub_spindle",
    "default": false,
+   "key": "sub_spindle",
    "type": "bool"
   }
  ],
- "min_rows_wc": 8,
- "min_rows_model": 40,
  "sections": [
   "work_centers",
   "materials",
@@ -2167,6 +2164,13 @@ export const SHOP_META: ShopMeta = deepFreeze<ShopMeta>({
   "tools",
   "drafting",
   "general"
+ ],
+ "stock_forms": [
+  "plate",
+  "bar_round",
+  "bar_rect",
+  "sheet",
+  "tube"
  ],
  "tool_kinds": [
   "spot",

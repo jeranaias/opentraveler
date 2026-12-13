@@ -68,7 +68,7 @@ def _assert_safe_payload(val: Any, path: str = "$") -> None:
             _assert_safe_payload(item, f"{path}[{i}]")
 
 
-def render() -> tuple[str, str]:
+def _render_with_source() -> tuple[str, str]:
     import mfgr
     from mfgr.api.shop import meta
     from mfgr.shopconf.store import seed_shop
@@ -88,13 +88,18 @@ def render() -> tuple[str, str]:
     return text, str(getattr(mfgr, "__file__", "mfgr"))
 
 
+def render() -> str:
+    text, _ = _render_with_source()
+    return text
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Generate or check web/src/mock/shopSeed.ts")
     parser.add_argument("--check", action="store_true", help="Exit 1 when the committed file is stale")
     args = parser.parse_args(argv)
 
     try:
-        text, mfgr_file = render()
+        text, mfgr_file = _render_with_source()
     except Exception as exc:  # noqa: BLE001
         print(f"error rendering shopSeed.ts: {exc}", file=sys.stderr)
         return 2
