@@ -333,7 +333,14 @@ def read_glb(path: str | Path) -> Mesh:
 
     out: list[Mesh] = []
 
-    def walk(ni: int, parent: np.ndarray) -> None:
+    def walk(ni: int, parent: np.ndarray, depth: int = 0, path: set[int] | None = None) -> None:
+        if path is None:
+            path = set()
+        if ni in path:
+            raise ValueError(f"GLB node graph contains a cycle at node {ni}")
+        if depth > 256:
+            raise ValueError(f"GLB node graph exceeds maximum depth of 256")
+        path.add(ni)
         nd = gltf["nodes"][ni]
         M = parent @ node_mat(nd)
         if "mesh" in nd:
@@ -345,7 +352,8 @@ def read_glb(path: str | Path) -> Mesh:
                     else np.arange(len(v)).reshape(-1, 3)
                 out.append(Mesh(v @ M[:3, :3].T + M[:3, 3], f))
         for c in nd.get("children", []):
-            walk(c, M)
+            walk(c, M, depth + 1, path)
+        path.remove(ni)
 
     scene = gltf.get("scenes", [{"nodes": list(range(len(gltf.get("nodes", []))))}])[gltf.get("scene", 0)]
     for ni in scene.get("nodes", []):
