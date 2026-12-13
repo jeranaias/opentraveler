@@ -8,7 +8,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 # ---------- geometry ----------
@@ -48,8 +48,8 @@ class FeatureKind(str, Enum):
 
 
 class Tolerance(BaseModel):
-    plus: float
-    minus: float  # positive number, applied as nominal - minus
+    plus: float = Field(ge=0, allow_inf_nan=False)
+    minus: float = Field(ge=0, allow_inf_nan=False)  # positive number, applied as nominal - minus
     # "general": the shop's general tolerance block (title block / ISO 2768 / default table)
     source: Literal["pmi", "drawing", "default", "engineer", "general"] = "default"
 
@@ -72,8 +72,8 @@ class PmiAnnotation(BaseModel):
     type: str = ""  # XCAF type without prefix: "Size_Diameter", "Location_LinearDistance", "Position", ...
     name: str = ""  # datum letter, or the PMI label name
     value: float | None = None  # nominal (dimension) or tolerance zone (geometric tolerance)
-    plus: float | None = None  # dimension upper deviation (positive)
-    minus: float | None = None  # dimension lower deviation (positive, applied as value - minus)
+    plus: float | None = Field(default=None, ge=0, allow_inf_nan=False)  # dimension upper deviation (positive)
+    minus: float | None = Field(default=None, ge=0, allow_inf_nan=False)  # dimension lower deviation (positive, applied as value - minus)
     unit: Literal["mm", "deg"] = "mm"
     zone: str | None = None  # "diameter" for a cylindrical tolerance zone
     datums: list[str] = Field(default_factory=list)  # datum letters a geometric tolerance refers to
@@ -136,9 +136,9 @@ class Requirement(BaseModel):
 
     feature: str  # what it constrains, as the print words it: "Bearing seat dia (6204)"
     nominal: float
-    plus: float  # upper deviation (positive)
-    minus: float  # lower deviation (positive, applied as nominal - minus)
-    unit: Literal["mm", "deg"] = "mm"
+    plus: float = Field(ge=0, allow_inf_nan=False)  # upper deviation (positive)
+    minus: float = Field(ge=0, allow_inf_nan=False)  # lower deviation (positive, applied as nominal - minus)
+    unit: Literal["mm", "deg", "kg", "ea"] = "mm"
     critical: bool = False
     note: str | None = None  # fit class or remark: "H7"
     source: Literal["engineer", "drawing", "pmi"] = "engineer"
@@ -203,7 +203,7 @@ class PrintShop(BaseModel):
     defaults: list[PrintDefault] = Field(default_factory=list)
     plate_spacing_mm: float = 5.0  # gap between parts nested on one plate
     proof_factor: float = 1.5  # proof load = factor x the declared design load
-    sample_every: int = 25  # structural parts: one proof test per this many parts of a lot (plus the first)
+    sample_every: int = Field(default=25, ge=1)  # structural parts: one proof test per this many parts of a lot (plus the first)
 
 
 class PartInput(BaseModel):
@@ -378,9 +378,9 @@ class StockForm(BaseModel):
 class Material(BaseModel):
     code: str
     name: str
-    density_g_cm3: float
-    machinability: float  # 1.0 = 6061-T6 baseline; lower = harder
-    mrr_cm3_per_min_baseline: float = 30.0
+    density_g_cm3: float = Field(gt=0, allow_inf_nan=False)
+    machinability: float = Field(gt=0, allow_inf_nan=False)  # 1.0 = 6061-T6 baseline; lower = harder
+    mrr_cm3_per_min_baseline: float = Field(default=30.0, gt=0, allow_inf_nan=False)
     # shop-file extras (mfgr.shopconf)
     aliases: list[str] = Field(default_factory=list)  # other names prints use for it
     cutting_class: str | None = None  # whose cutting data to use (a code in mfgr.routing.shop.CUTTING_DATA)
@@ -444,7 +444,7 @@ class ShopTool(BaseModel):
 
 class ToleranceStep(BaseModel):
     up_to_mm: float | None  # None: and above
-    plus_minus: float
+    plus_minus: float = Field(ge=0, allow_inf_nan=False)
 
 
 class DraftingProfile(BaseModel):
@@ -471,10 +471,19 @@ class ReviewRule(BaseModel):
     # no_history: time estimates with no similar past part / no history at the work center
     # estimate_gap: time estimates whose sources disagree by at most max_gap_pct
     cause: Literal["general_tolerance", "no_history", "estimate_gap"]
-    max_gap_pct: float | None = None
+    max_gap_pct: float | None = Field(default=None, gt=0, le=100, allow_inf_nan=False)
     created_by: str
     created_at: str
     reason: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_cause_gap(self) -> "ReviewRule":
+        if self.cause == "estimate_gap":
+            if self.max_gap_pct is None or not (0.0 < self.max_gap_pct <= 100.0):
+                raise ValueError("estimate_gap rule requires max_gap_pct in (0, 100]")
+        elif self.max_gap_pct is not None:
+            raise ValueError(f"{self.cause} rule must not define max_gap_pct")
+        return self
 
 
 #: assembly release gates (ASM-08..ASM-13) configurable per process pack (block by default)
@@ -576,8 +585,16 @@ class Routing(BaseModel):
 
 class SamplingRule(BaseModel):
     kind: Literal["all", "first_last", "every_n", "aql"]
-    n: int | None = None
-    aql: float | None = None
+    n: int | None = Field(default=None, ge=1)
+    aql: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate_rule_params(self) -> "SamplingRule":
+        if self.kind == "every_n" and self.n is None:
+            raise ValueError("every_n sampling rule requires n >= 1")
+        if self.kind == "aql" and self.aql is None:
+            raise ValueError("aql sampling rule requires aql > 0")
+        return self
 
 
 class BasicLocation(BaseModel):
@@ -612,8 +629,8 @@ class Characteristic(BaseModel):
     feature_id: str | None = None
     description: str  # "Hole dia 10.00"
     nominal: float
-    plus: float
-    minus: float
+    plus: float = Field(ge=0, allow_inf_nan=False)
+    minus: float = Field(ge=0, allow_inf_nan=False)
     unit: Literal["mm", "deg", "kg", "ea"] = "mm"
     gauge: str  # "caliper", "pin gauge", "bore gauge", "CMM", "height gauge", "thread gauge"
     sampling: SamplingRule
@@ -725,7 +742,14 @@ def open_questions(d: Draft) -> list[str]:
     return [q for q in d.routing.questions if q not in done]
 
 
-APPROVAL_FIELDS = {"status", "approved_by", "approved_at", "approval_sha256", "edits"}
+APPROVAL_FIELDS = {"status", "approved_by", "approved_at", "approval_sha256"}
+
+#: derived or host-local path fields that must not invalidate approval on harmless regeneration
+ARTIFACT_PATH_FIELDS: dict[str, set[str]] = {
+    "part": {"step_path", "cut_dxf_path", "drawing_pdf", "dxf_file"},
+    "geometry": {"source_file", "glb_path"},
+    "drawing": {"svg_path", "pdf_path", "dxf_path"},
+}
 
 #: fields added after drafts were first signed, with their defaults: left out of the hash
 #: while at the default so an existing approval keeps its signature
@@ -751,17 +775,28 @@ _LATER_DEFAULTS = {
 
 
 def approval_hash(draft: Draft) -> str:
-    """sha256 of what an approver signs: the whole draft except status, approval and edit log."""
+    """sha256 of what an approver signs: content plus edit log, excluding derived artifact paths."""
     import hashlib
     import json
 
     body = draft.model_dump(mode="json", exclude=APPROVAL_FIELDS)
+    for sec, path_fields in ARTIFACT_PATH_FIELDS.items():
+        got = body.get(sec)
+        if isinstance(got, dict):
+            for f in path_fields:
+                got.pop(f, None)
     for sec, defaults in _LATER_DEFAULTS.items():  # drafts signed before a field keep their hash
         got = body.get(sec)
         if isinstance(got, dict):
             for k, v in defaults.items():
                 if k in got and got[k] == v:
                     got.pop(k)
+    if not body.get("edits"):
+        body.pop("edits", None)
+    else:
+        body["edits"] = hashlib.sha256(
+            json.dumps(body["edits"], sort_keys=True, default=str).encode()
+        ).hexdigest()
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 

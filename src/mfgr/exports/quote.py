@@ -262,17 +262,20 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
                 totals[q] += unit_cost
             rows.append(buy_row)
 
+            mismatch = part_cur != shop_cur and bool(d.routing.operations)
             total_note = "buy unit price"
-            if part_cur != shop_cur and d.routing.operations:
-                total_note += f" (buy in {part_cur}, receiving in {shop_cur})"
+            if mismatch:
+                total_note += f" (buy in {part_cur}, receiving in {shop_cur}; currency mismatch — not converted)"
             if has_outside:
                 total_note += "; outside processing quoted separately"
+            if lot_qty is None:
+                total_note += "; extended cost unavailable: lot quantity unset"
             total_ext = round(max(0.0, lot_proc_total + unit_cost * lot_qty), 2) if lot_qty is not None else None
             total = {
                 "seq": "",
                 "work_center": "",
                 "description": "TOTAL (buy unit price + receiving)" if d.routing.operations else "TOTAL (buy unit price)",
-                "currency": part_cur,
+                "currency": f"MIXED ({part_cur}/{shop_cur})" if mismatch else part_cur,
                 "setup_min": total_setup,
                 "run_min": "",
                 "machine_min": "",
@@ -281,8 +284,10 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
                 "material_cost_per_part": round(unit_cost, 2),
                 "extended_cost": total_ext,
                 "pricing_basis": "buy unit price",
-                "ready": ops_ready,
+                "ready": bool(ops_ready and not mismatch and lot_qty is not None),
                 "note": total_note,
+                "extended_cost_unavailable": lot_qty is None,
+                "currency_mismatch": mismatch,
             }
         else:
             buy_row = {
@@ -304,12 +309,18 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
             for q in qtys:
                 buy_row[f"per_part_{q}"] = None
             rows.append(buy_row)
+            mismatch = part_cur != shop_cur and bool(d.routing.operations)
+            tbd_note = "unit price TBD"
+            if mismatch:
+                tbd_note += f" (buy in {part_cur}, receiving in {shop_cur}; currency mismatch)"
+            if lot_qty is None:
+                tbd_note += "; extended cost unavailable: lot quantity unset"
             total_ext = round(max(0.0, lot_proc_total), 2) if lot_qty is not None else None
             total = {
                 "seq": "",
                 "work_center": "",
                 "description": "TOTAL receiving only (unit price TBD)",
-                "currency": part_cur,
+                "currency": f"MIXED ({part_cur}/{shop_cur})" if mismatch else part_cur,
                 "setup_min": total_setup,
                 "run_min": "",
                 "machine_min": "",
@@ -319,7 +330,9 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
                 "extended_cost": total_ext,
                 "pricing_basis": "unit price TBD",
                 "ready": False,
-                "note": "unit price TBD",
+                "note": tbd_note,
+                "extended_cost_unavailable": lot_qty is None,
+                "currency_mismatch": mismatch,
             }
     else:
         mat = lookup_material(d.part, shop)
@@ -351,6 +364,8 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
             desc = "TOTAL (material + labour + machine"
             desc += ", excl. outside processing)" if has_outside else ")"
             total_note = "material priced" + ("; outside processing quoted separately" if has_outside else "")
+            if lot_qty is None:
+                total_note += "; extended cost unavailable: lot quantity unset"
             total_ext = round(max(0.0, lot_proc_total + mat_cost * lot_qty), 2) if lot_qty is not None else None
             total = {
                 "seq": "",
@@ -365,11 +380,15 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
                 "material_cost_per_part": round(mat_cost, 2),
                 "extended_cost": total_ext,
                 "pricing_basis": "material priced",
-                "ready": ops_ready,
+                "ready": bool(ops_ready and lot_qty is not None),
                 "note": total_note,
+                "extended_cost_unavailable": lot_qty is None,
             }
         else:
             total_ext = round(max(0.0, lot_proc_total), 2) if lot_qty is not None else None
+            mat_tbd_note = "material not priced: add the stock cost per part"
+            if lot_qty is None:
+                mat_tbd_note += "; extended cost unavailable: lot quantity unset"
             total = {
                 "seq": "",
                 "work_center": "",
@@ -383,12 +402,17 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
                 "material_cost_per_part": None,
                 "extended_cost": total_ext,
                 "pricing_basis": "material not priced",
-                "ready": ops_ready,
-                "note": "material not priced: add the stock cost per part",
+                "ready": bool(ops_ready and lot_qty is not None),
+                "note": mat_tbd_note,
+                "extended_cost_unavailable": lot_qty is None,
             }
 
     for q in qtys:
-        total[f"per_part_{q}"] = round(_safe_nonneg(totals[q]), 2)
+        val = totals[q]
+        if val < 0:
+            logging.getLogger(__name__).warning("negative accumulated quote total for qty=%s: %r", q, val)
+            val = 0.0
+        total[f"per_part_{q}"] = round(val, 2)
     rows.append(total)
     return rows
 

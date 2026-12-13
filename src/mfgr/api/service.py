@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import contextlib
+from functools import lru_cache
 import hashlib
 import inspect
 import logging
@@ -34,6 +35,7 @@ import re
 import shutil
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -132,14 +134,21 @@ _PATH_KEYS = {
 }
 
 
+_WIN_ABS_EMBED_RE = re.compile(r"(?:^|[\\/])[A-Za-z]:[\\/]")
+
+
 def sanitize_path_value(val: str) -> str:
     """Return a safe workspace basename for any host OS path (never leaks drive letters or host dirs)."""
     if not val:
         return val
     s = val.strip()
     if _WIN_ABS_RE.match(s) or _UNIX_HOST_ABS_RE.match(s) or "\\" in s or "/" in s:
-        if "://" in s:  # URL, not a host filesystem path
-            return s
+        if "://" in s:
+            scheme, _, rest = s.partition("://")
+            if scheme.lower() in ("http", "https") and not _WIN_ABS_EMBED_RE.search(rest):
+                return s
+            tail = rest.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+            return tail or "part.step"
         if s.startswith("/blobs/") or s.startswith("/api/") or s.startswith("/files/"):
             return s
         return s.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
@@ -477,54 +486,44 @@ DRAWING_WITHHELD = "drawing: not released; the sheet has not passed the checker 
 
 _QUOTED = re.compile(r"'([^']+)'")
 
+_QUESTION_FIELD_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"build orientation|re-orient|\borientation\b"), "orientation"),
+    (re.compile(r"load direction|main load.*model axis"), "load_direction"),
+    (re.compile(r"design load|proof load"), "design_load_n"),
+    (re.compile(r"\binfill\b"), "infill_pct"),
+    (re.compile(r"layer height|layer_mm"), "layer_height_mm"),
+    (re.compile(r"wall count|\bwalls\b|perimeter"), "wall_count"),
+    (re.compile(r"cut[_\s]?dxf|cut profile"), "cut_dxf_path"),
+    (re.compile(r"ply schedule|laminate schedule"), "ply_schedule"),
+    (re.compile(r"cure cycle"), "cure_cycle"),
+    (re.compile(r"unit cost|unit price"), "unit_cost"),
+    (re.compile(r"\bcurrency\b"), "currency"),
+    (re.compile(r"\bfacility\b"), "facility"),
+    (re.compile(r"kit[_\s]?qty|kit size"), "kit_qty"),
+    (re.compile(r"\bserializ"), "serialized"),
+    (re.compile(r"\bdatums?\b"), "datums"),
+    (re.compile(r"lot size|quantity|qty|batch"), "quantity"),
+    (re.compile(r"finish|anodi|plating|coat|paint|heat treat|passivat"), "finish"),
+    (re.compile(r"revision|\brev\b"), "revision"),
+    (re.compile(r"description"), "description"),
+    (re.compile(r"\bmaterial\b|alloy|gauge|laminate|resin|\bstock\b"), "material"),
+)
+_QC_MAT_SHOP_RE = re.compile(r"material .* not in the shop")
+_QC_FINISH_NOT_ROUTED_RE = re.compile(r"finish .* not routed")
 
+
+@lru_cache(maxsize=512)
 def question_field(q: str) -> str | None:
     """Which part field answers a routing question, or None if no single part field matches.
     Never silently falls back to ``material``."""
     s = q.lower()
-    if re.search(r"build orientation|re-orient|\borientation\b", s):
-        return "orientation"
-    if re.search(r"load direction|main load.*model axis", s):
-        return "load_direction"
-    if re.search(r"design load|proof load", s):
-        return "design_load_n"
-    if re.search(r"\binfill\b", s):
-        return "infill_pct"
-    if re.search(r"layer height|layer_mm", s):
-        return "layer_height_mm"
-    if re.search(r"wall count|\bwalls\b|perimeter", s):
-        return "wall_count"
-    if re.search(r"cut[_\s]?dxf|cut profile", s):
-        return "cut_dxf_path"
-    if re.search(r"ply schedule|laminate schedule", s):
-        return "ply_schedule"
-    if re.search(r"cure cycle", s):
-        return "cure_cycle"
-    if re.search(r"unit cost|unit price", s):
-        return "unit_cost"
-    if re.search(r"\bcurrency\b", s):
-        return "currency"
-    if re.search(r"\bfacility\b", s):
-        return "facility"
-    if re.search(r"kit[_\s]?qty|kit size", s):
-        return "kit_qty"
-    if re.search(r"\bserializ", s):
-        return "serialized"
-    if re.search(r"\bdatums?\b", s):
-        return "datums"
-    if re.search(r"lot size|quantity|qty|batch", s):
-        return "quantity"
-    if re.search(r"finish|anodi|plating|coat|paint|heat treat|passivat", s):
-        return "finish"
-    if re.search(r"revision|\brev\b", s):
-        return "revision"
-    if "description" in s:
-        return "description"
-    if re.search(r"\bmaterial\b|alloy|gauge|laminate|resin|\bstock\b", s):
-        return "material"
+    for pat, field_name in _QUESTION_FIELD_RULES:
+        if pat.search(s):
+            return field_name
     return None
 
 
+@lru_cache(maxsize=512)
 def question_covers(q: str, reason: str) -> bool:
     """True when a flag reason is caused by the open question (answering it re-drafts that line).
     Mirrors questionCovers in web/src/decide.ts."""
@@ -535,12 +534,12 @@ def question_covers(q: str, reason: str) -> bool:
     if field_ == "quantity":
         return "lot quantity unknown" in r or "lot size" in r
     if field_ == "material":
-        return "material unknown" in r or bool(re.search(r"material .* not in the shop", r))
+        return "material unknown" in r or bool(_QC_MAT_SHOP_RE.search(r))
     if field_ == "finish":
         names = [m.lower() for m in _QUOTED.findall(q)]
         if names:
             return any(f"'{n}'" in r for n in names)
-        return bool(re.search(r"finish .* not routed", r))
+        return bool(_QC_FINISH_NOT_ROUTED_RE.search(r))
     if field_ == "orientation":
         return "build orientation" in r or "z-tension" in r or "across the layers" in r
     if field_ == "load_direction":
@@ -612,7 +611,7 @@ class Service:
     #: drawing(draft) -> {"ok": bool | None, "critical", "major", "minor"}: the checker gate
     drawing_checker: Callable[[Draft], dict] = lint_drawing
     _lock: threading.RLock = field(default_factory=threading.RLock)
-    _gate_cache: dict = field(default_factory=dict)
+    _gate_cache: OrderedDict[Any, dict] = field(default_factory=OrderedDict)
     #: called with a draft id after the pipeline (re-)drafts it: the shop's review rules
     #: (mfgr.api.decisions) apply here, so a new or re-drafted draft gets them too
     after_draft: list = field(default_factory=list)
@@ -739,18 +738,25 @@ class Service:
         return self.data_dir / "drafts" / draft_id
 
     def upload_path(self, sub_id: str, filename: str) -> Path:
+        if not sub_id or any(c in sub_id for c in "/\\."):
+            raise Invalid(f"invalid submission id: {sub_id!r}")
         safe = "".join(c for c in Path(filename).name if c.isalnum() or c in "-_.") or "part.step"
-        d = self.data_dir / "uploads" / sub_id
+        root = (self.data_dir / "uploads").resolve()
+        d = (root / sub_id).resolve()
+        if not d.is_relative_to(root):
+            raise Invalid(f"invalid submission id: {sub_id!r}")
         d.mkdir(parents=True, exist_ok=True)
         return d / safe
 
     def startup(self) -> None:
         pooled = self._pool_wanted()
         self.store.fail_stale(submissions=not pooled)
-        for row in self.store._q("SELECT id FROM drafts WHERE status=?", (DraftStatus.releasing.value,)):
-            d = self.store.get_draft(row["id"])
-            self.store.save_draft(d.model_copy(update={"status": DraftStatus.failed}))
-            self.store.audit(d.id, "system", "release_failed", "status", "releasing", "failed")
+        with self._lock, self.store.tx():
+            for row in self.store._q("SELECT id FROM drafts WHERE status=?", (DraftStatus.releasing.value,)):
+                d = self.store.get_draft(row["id"])
+                failed = d.model_copy(update={"status": DraftStatus.failed})
+                self.store.save_draft(failed)
+                self.store.audit(d.id, "system", "release_failed", "status", "releasing", "failed")
         if pooled and self.runner is None:
             from mfgr.api.runner import JobRunner
             from mfgr.jobs.pool import PoolConfig
@@ -772,8 +778,14 @@ class Service:
         self.store.set_submission(sub_id, "running")
         try:
             draft = pipeline.run(part, self.draft_dir(sub_id), self.stages, draft_id=sub_id)
-        except Exception as e:  # noqa: BLE001 - surfaced through the submission
-            self.store.set_submission(sub_id, "failed", str(e))
+        except Exception as e:  # noqa: BLE001 - logged with traceback and surfaced cleanly
+            log.exception("drafting failed for submission %s", sub_id)
+            tb_lines = "".join(
+                traceback.format_exception(type(e), e, e.__traceback__, limit=-4)
+            ).strip().splitlines()
+            tail = " | ".join(line.strip() for line in tb_lines[-3:]) if tb_lines else ""
+            msg = f"{type(e).__name__}: {e}" + (f" ({tail})" if tail else "")
+            self.store.set_submission(sub_id, "failed", msg[:1000])
             return
         with self._acting(actor) as who, self.store.tx():
             self.store.insert_draft(draft)
@@ -1091,8 +1103,17 @@ class Service:
                 raise Invalid("serialized must be true or false")
         if "cut_dxf_path" in answers and answers["cut_dxf_path"]:
             raw_cut = str(answers["cut_dxf_path"]).strip()
-            if ".." in Path(raw_cut).parts:
-                raise Invalid("cut_dxf_path must not contain parent directory traversal")
+            if "://" in raw_cut or ".." in Path(raw_cut).parts:
+                raise Invalid("cut_dxf_path must not contain URL schemes or parent directory traversal")
+            data_root = self.data_dir.resolve()
+            raw_p = Path(raw_cut)
+            if _WIN_ABS_RE.match(raw_cut) or _UNIX_HOST_ABS_RE.match(raw_cut) or raw_p.is_absolute():
+                if raw_p.is_symlink() or not raw_p.resolve(strict=False).is_relative_to(data_root):
+                    raise Invalid("cut_dxf_path must reside inside the data directory")
+            else:
+                joined = self.data_dir / raw_p
+                if joined.is_symlink() or not joined.resolve(strict=False).is_relative_to(data_root):
+                    raise Invalid("cut_dxf_path must not escape the data directory via symlink")
             answers = {**answers, "cut_dxf_path": sanitize_path_value(raw_cut)}
 
         # Separate print_spec subfields (both flat/dotted aliases and nested dict)
@@ -1174,7 +1195,9 @@ class Service:
                                      {"before": m["before"], "redrafted": m["redrafted"]}, m["engineer"], at=at,
                                      reason="re-draft after answering a question changed a reviewed value")
             self.store.save_draft(d)
-        if changed:
+        if changed or d.id != draft_id:
+            if d.id != draft_id and getattr(self, "index", None) is not None:
+                self.index.refresh_id(draft_id)
             self._after_draft(d.id)
             d = self.store.get_draft(d.id)
         return d
@@ -1258,11 +1281,20 @@ class Service:
             checker = self._lint_verdict(d, wait)
         else:
             key = (d.id, str(svg), stamp, content_hash(d))
-            checker = self._gate_cache.get(key)
+            with self._lock:
+                checker = self._gate_cache.get(key)
+                if checker is not None:
+                    self._gate_cache.move_to_end(key)
             if checker is None:
-                if len(self._gate_cache) > 256:
-                    self._gate_cache.clear()
-                checker = self._gate_cache[key] = self.drawing_checker(d)
+                computed = self.drawing_checker(d)
+                with self._lock:
+                    checker = self._gate_cache.get(key)
+                    if checker is not None:
+                        self._gate_cache.move_to_end(key)
+                    else:
+                        if len(self._gate_cache) >= 256:
+                            self._gate_cache.popitem(last=False)
+                        checker = self._gate_cache[key] = computed
         attached = Path(d.part.drawing_pdf).name if has_own_drawing(d) else None
         return {"checks_failed": failed, "checker": checker, "attached": attached}
 
@@ -1340,7 +1372,8 @@ class Service:
             return d
         self.store.audit(d.id, actor, "approval_revoked", "approved_by", d.approved_by, None, reason=st["reason"])
         self.store.clear_approval(d.id, actor=actor, reason=st["reason"])
-        d = d.model_copy(update={"status": DraftStatus.in_review, "approved_by": None, "approved_at": None})
+        d = d.model_copy(update={"status": DraftStatus.in_review, "approved_by": None,
+                                 "approved_at": None, "approval_sha256": None})
         self.store.save_draft(d)
         return d
 
@@ -1397,9 +1430,21 @@ class Service:
             if self.store.draft_meta(draft_id)["superseded_by"]:
                 raise Conflict("draft was superseded by a newer revision")
             d = self._void_stale_approval(d, user)
+            d = self.store.get_draft(draft_id)
+            if d.status == DraftStatus.withdrawn:
+                raise Conflict(f"draft {draft_id} was withdrawn")
             if d.status not in (DraftStatus.drafted, DraftStatus.in_review):
                 raise Conflict(f"cannot approve a draft that is {d.status.value}")
-            gate = self.drawing_gate(d)
+            gate = self.drawing_gate(d, wait=False if self.runner is not None else True)
+            if gate["checker"].get("pending") and not without_drawing:
+                msg = (
+                    "the generated drawing is still being checked; retry shortly, release without "
+                    "drawing (STEP and inspection plan), or attach the shop's own drawing PDF"
+                )
+                raise Conflict(
+                    msg,
+                    {"message": msg, "drawing_gate": gate, "pending": True, "needs_without_drawing": True},
+                )
             withheld = not gate.get("attached") and (bool(gate["checks_failed"])
                                                      or gate["checker"].get("ok") is not True)
             if withheld and not without_drawing:
@@ -1411,14 +1456,25 @@ class Service:
                 raise Conflict(msg, {"message": msg, "drawing_gate": gate, "needs_without_drawing": True})
             waiver_why: str | None = None
             if withheld and without_drawing:
-                raw_waiver = waiver_reason if waiver_reason is not None else reason
-                waiver_why = raw_waiver.strip() if isinstance(raw_waiver, str) else ""
+                waiver_why = waiver_reason.strip() if isinstance(waiver_reason, str) else ""
                 if len(waiver_why) < MIN_WAIVER_REASON:
                     raise Invalid(
                         f"approving with a drawing waiver requires a waiver_reason of at least "
                         f"{MIN_WAIVER_REASON} characters",
                         {"message": f"waiver_reason must be at least {MIN_WAIVER_REASON} characters",
                          "field": "waiver_reason", "min_length": MIN_WAIVER_REASON},
+                    )
+                shared_raw = reason.strip() if isinstance(reason, str) else ""
+                item_reasons = {
+                    clean_reason(it.get("reason"))
+                    for it in items.values()
+                    if clean_reason(it.get("reason")) is not None
+                }
+                if (shared_raw and waiver_why == shared_raw) or waiver_why in item_reasons:
+                    raise Invalid(
+                        "waiver_reason must be distinct from the general approval or line acceptance reason",
+                        {"message": "waiver_reason must explain the drawing waiver independently",
+                         "field": "waiver_reason"},
                     )
             missing = missing_operations(d)
             if missing:
@@ -1466,11 +1522,15 @@ class Service:
             d = d.model_copy(update={"status": DraftStatus.approved, "approved_by": user, "approved_at": at})
             sha = content_hash(d)
             d = d.model_copy(update={"approval_sha256": sha})  # the signature travels with the draft
-            # confirmations confirmed before approval (bulk or a review rule) are signed with it
+            # confirmations confirmed before approval use the same draft_confirmations() index table as flags()
+            seen_refs = {a["ref"] for a in accepted}
+            pre_done = confirmed_confirmations(d)
             for i, c in enumerate(draft_confirmations(d)):
-                pre = confirmed_confirmations(d).get(c)
-                if pre:
-                    accepted.append({"ref": f"confirm:{i}", "reason": pre.get("reason") or "", "confirmed": True,
+                ref = f"confirm:{i}"
+                pre = pre_done.get(c)
+                if pre and ref not in seen_refs:
+                    seen_refs.add(ref)
+                    accepted.append({"ref": ref, "reason": pre.get("reason") or "", "confirmed": True,
                                      "by": pre.get("by"), "at": pre.get("at"),
                                      **({"rule": pre["rule"]} if pre.get("rule") else {})})
             if withheld and waiver_why:
@@ -1664,10 +1724,13 @@ def carry_review(old: Draft, new: Draft, prev: dict[str, dict], who: str, at: st
         edited.add((path, name))
         first_old.setdefault((path, name), e.get("old"))
     for e in pending_merges(old):  # unresolved from an earlier round: still the engineer's edit
-        edited.add((e.get("path") or "", e["field"]))
+        f = e.get("field")
+        if isinstance(f, str) and f:
+            edited.add((e.get("path") or "", f))
 
     def carry(kind, path_fmt, old_lines, new_lines, key, fields):
         new_by = {key(x): x for x in new_lines}
+        pos_by_id = {id(x): idx for idx, x in enumerate(new_lines)}
         out = list(new_lines)
         for o in old_lines:
             if not _reviewed(o.confidence):
@@ -1708,7 +1771,7 @@ def carry_review(old: Draft, new: Draft, prev: dict[str, dict], who: str, at: st
                 carried["unconfirmed"].append(f"{ref}:{','.join(changed)}")
             else:
                 conf = o.confidence
-            out[out.index(n)] = kept.model_copy(update={"confidence": conf})
+            out[pos_by_id[id(n)]] = kept.model_copy(update={"confidence": conf})
             carried[kind].append(ref)
             merges.extend(line_merges)
         return out
