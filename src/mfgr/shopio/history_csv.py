@@ -29,6 +29,7 @@ estimate corrected by an estimate is not evidence of what the floor did.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,9 +67,10 @@ def _f(row: dict, key: str) -> float | None:
     if not v:
         return None
     try:
-        return float(v)
+        x = float(v)
     except ValueError:
         return None
+    return x if math.isfinite(x) else None
 
 
 def rows_from_actuals(src, drafts: dict[tuple[str, str], Draft], shop: ShopConfig,
@@ -99,6 +101,9 @@ def rows_from_actuals(src, drafts: dict[tuple[str, str], Draft], shop: ShopConfi
         if setup is None or run is None:
             out.skipped.append(f"line {i}: needs actual setup and run times")
             continue
+        if not math.isfinite(setup) or not math.isfinite(run):
+            out.skipped.append(f"line {i}: setup {setup} / run {run} is not finite")
+            continue
         if setup < 0 or run <= 0:
             out.skipped.append(f"line {i}: setup {setup} / run {run} not plausible")
             continue
@@ -123,7 +128,7 @@ def rows_from_actuals(src, drafts: dict[tuple[str, str], Draft], shop: ShopConfi
                                "not joined (re-number the actual or map the work center)")
             continue
         f = {k: v for k, v in feats.items() if k != "work_center_id"}
-        if qty:
+        if qty and math.isfinite(qty):
             f["quantity"] = qty
         out.rows.append({"part_number": pn, "revision": rev, "work_center_id": feats["work_center_id"],
                          "date": row.get("date") or None, "features": f, "actual_setup_min": round(setup, 3),
