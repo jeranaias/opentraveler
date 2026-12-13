@@ -21,6 +21,11 @@ Scope and limits (stated, not hidden):
 
 from __future__ import annotations
 
+import logging
+import math
+import os
+import re
+import tempfile
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -29,6 +34,8 @@ from mfgr.model import Characteristic, Draft, ShopConfig
 
 from . import units as U
 from ._common import balloons, shop_units
+
+_LOG = logging.getLogger(__name__)
 
 NS = "http://qifstandards.org/xsd/qif3"
 QIF_VERSION = "3.0.0"
@@ -45,14 +52,20 @@ def _qn(tag: str) -> str:
 
 
 def qif_type(c: Characteristic) -> str:
-    s = c.description.lower()
-    if c.unit == "deg":
+    raw_desc = c.description or ""
+    s = raw_desc.lower()
+    kind_s = (c.kind or "").strip().lower()
+    m = c.measure
+    if c.unit == "deg" or (m is not None and m.quantity == "angle"):
         return "Angle"
-    if "thread" in s and "depth" not in s:
+    if ("thread" in s and "depth" not in s) or (c.gauge or "").strip().lower() == "thread gauge" \
+            or "thread" in kind_s or (m is not None and m.quantity == "thread"):
         return "Thread"
-    if "radius" in s or s.startswith("r "):
+    if "radius" in s or s.startswith("r ") or "radius" in kind_s or (m is not None and m.what == "radius"):
         return "Radius"
-    if " dia" in s or "diameter" in s or s.startswith("dia") or s.startswith("overall dia"):
+    if "\u00d8" in raw_desc or "\u00f8" in raw_desc or "dia" in kind_s or c.zone == "diameter" \
+            or (m is not None and m.what == "diameter") or " dia" in s or "diameter" in s \
+            or s.startswith("dia") or re.search(r"\bdia\b", s):
         return "Diameter"
     return "Length"
 
@@ -64,8 +77,14 @@ def _el(parent, tag, text=None, **attrs):
     return e
 
 
-def _fmt_num(val: float) -> str:
-    return f"{(0.0 if val == 0 else val):.6g}"
+def _fmt_num(val: float, decimals: int = 6) -> str:
+    if not math.isfinite(val):
+        raise ValueError(f"QIF numeric value must be finite, got {val!r}")
+    v = 0.0 if val == 0 else val
+    s = f"{v:.{decimals}f}"
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
 
 
 def build_qif(d: Draft, shop: ShopConfig | None = None, units: U.Units | None = None) -> ET.Element:
@@ -106,27 +125,45 @@ def build_qif(d: Draft, shop: ShopConfig | None = None, units: U.Units | None = 
     bl = balloons(d)
     next_id = 1
     for c in d.inspection.characteristics:
+        if not (math.isfinite(c.nominal) and math.isfinite(c.plus) and math.isfinite(c.minus)):
+            raise ValueError(f"{c.id}: non-finite characteristic value or tolerance")
+        if c.plus < 0 or c.minus < 0:
+            raise ValueError(f"{c.id}: negative tolerance bounds (+{c.plus}/-{c.minus})")
         t = qif_type(c)
         did, nid, iid = next_id, next_id + 1, next_id + 2
         next_id += 3
         de = _el(defs, f"{t}CharacteristicDefinition", id=did)
+        tol_note = ""
         if t == "Thread":
-            # attribute check (go / no-go): no variable tolerance
             _el(de, "ThreadSpecification", c.description)
-            req = None
+            if c.plus > 0 or c.minus > 0:
+                c_tol = c.model_copy(update={"gauge": "micrometer"})
+                req = U.requirement(c_tol, eff_units)  # type: ignore[arg-type]
+                tol = _el(de, "Tolerance")
+                _el(tol, "MaxValue", _fmt_num(req.plus, req.decimals))
+                _el(tol, "MinValue", _fmt_num(-req.minus, req.decimals))
+                _el(tol, "DefinedAsLimit", "false")
+                tol_note = f" tol +{_fmt_num(req.plus, req.decimals)}/-{_fmt_num(req.minus, req.decimals)}"
+            else:
+                k = 1.0 if eff_units == "mm" else 1.0 / U.MM_PER_IN
+                dec = U.DECIMALS.get(eff_units, 3)
+                nom_v = round(c.nominal * k, dec)
+                req = U.Requirement(eff_units, nom_v, nom_v, nom_v, 0.0, 0.0, dec, attribute=True)
         else:
             req = U.requirement(c, eff_units)  # type: ignore[arg-type]
+            if req.plus < 0 or req.minus < 0 or req.lower > req.upper:
+                raise ValueError(f"{c.id}: inverted tolerance limits ({req.lower}..{req.upper})")
             tol = _el(de, "AngularTolerance" if t == "Angle" else "Tolerance")
-            _el(tol, "MaxValue", _fmt_num(req.plus))
-            _el(tol, "MinValue", _fmt_num(-req.minus))
+            _el(tol, "MaxValue", _fmt_num(req.plus, req.decimals))
+            _el(tol, "MinValue", _fmt_num(-req.minus, req.decimals))
             _el(tol, "DefinedAsLimit", "false")
         ne = _el(noms, f"{t}CharacteristicNominal", id=nid)
         _el(ne, "CharacteristicDefinitionId", did)
-        if t != "Thread" and req is not None:
-            _el(ne, "TargetValue", _fmt_num(req.nominal))
+        if req is not None:
+            _el(ne, "TargetValue", _fmt_num(req.nominal, req.decimals))
         ie = _el(items, f"{t}CharacteristicItem", id=iid)
         b = bl.get(c.id)
-        _el(ie, "Name", c.id + (f" (balloon {b[0]})" if b and b[0] is not None else "") + f" {c.description}")
+        _el(ie, "Name", c.id + (f" (balloon {b[0]})" if b and b[0] is not None else "") + f" {c.description}{tol_note}")
         if c.critical:
             kc = _el(ie, "KeyCharacteristic")
             _el(kc, "Designator", "KC")
@@ -138,7 +175,7 @@ def build_qif(d: Draft, shop: ShopConfig | None = None, units: U.Units | None = 
 def write_qif(d: Draft, path: str | Path, shop: ShopConfig | None = None, units: U.Units | None = None,
               out_root: str | Path | None = None) -> Path:
     raw_p = Path(path)
-    if ".." in raw_p.parts:
+    if ".." in raw_p.parts or "\x00" in str(path):
         raise ValueError(f"QIF output path must not contain '..': {path}")
     p = raw_p.resolve()
     if out_root is not None:
@@ -150,6 +187,27 @@ def write_qif(d: Draft, path: str | Path, shop: ShopConfig | None = None, units:
         raise ValueError(f"QIF output path is a directory: {path}")
     root = build_qif(d, shop=shop, units=units)
     ET.indent(root)
+    payload = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode").encode("utf-8")
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_bytes(b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode").encode("utf-8"))
-    return p
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=p.parent,
+            delete=False,
+            prefix=f".{p.name}.",
+            suffix=".tmp",
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, p)
+        return p
+    except BaseException:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError as exc:
+                _LOG.debug("failed to unlink temp QIF %s: %s", tmp_path, exc)
+        raise
