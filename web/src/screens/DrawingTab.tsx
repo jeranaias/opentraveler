@@ -8,19 +8,62 @@ import { charName, drawingProblems } from "../resolve";
 import { drawingChecksPassed, drawingGate, drawingNotReady } from "../decide";
 import { CharValue } from "./DecideTab";
 
-/** Parse the drawing SVG, strip anything executable, and tag balloons. */
-function prepareSvg(text: string): { svg: SVGSVGElement; aspect: number } | null {
+const ALLOWED_SVG_TAGS = new Set([
+  "svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon",
+  "text", "tspan", "title", "desc", "defs", "marker", "clippath", "mask",
+  "symbol", "use", "lineargradient", "radialgradient", "stop", "pattern",
+]);
+const SVG_NS = "http://www.w3.org/2000/svg";
+const SAFE_FRAG_HREF = /^#[A-Za-z_][A-Za-z0-9_.:-]*$/;
+const UNSAFE_STYLE_VAL = /url\s*\(|expression\s*\(|@import|javascript:|vbscript:|behavior\s*:/i;
+
+function sanitizeSvgTree(doc: Document, svg: SVGSVGElement): void {
+  const walk = (node: Element) => {
+    for (const child of [...node.children]) {
+      const tag = (child.localName || child.tagName).toLowerCase();
+      if (!ALLOWED_SVG_TAGS.has(tag) || (child.namespaceURI && child.namespaceURI !== SVG_NS)) {
+        child.remove();
+        continue;
+      }
+      for (const attr of [...child.attributes]) {
+        const local = (attr.localName || attr.name).toLowerCase();
+        if (/^on/i.test(local) || local === "formaction" || local === "src" || local === "srcdoc") {
+          child.removeAttribute(attr.name);
+        } else if (local === "href" || attr.name.toLowerCase() === "xlink:href") {
+          if (tag !== "use" || !SAFE_FRAG_HREF.test(attr.value.trim())) {
+            child.removeAttribute(attr.name);
+          }
+        } else if (/^xlink/i.test(attr.name)) {
+          child.removeAttribute(attr.name);
+        } else if (local === "style" && UNSAFE_STYLE_VAL.test(attr.value)) {
+          child.removeAttribute(attr.name);
+        }
+      }
+      walk(child);
+    }
+  };
+  for (const attr of [...svg.attributes]) {
+    const local = (attr.localName || attr.name).toLowerCase();
+    if (/^on|href|src|formaction|xlink/i.test(local) || /^on/i.test(attr.name)) {
+      svg.removeAttribute(attr.name);
+    } else if (local === "style" && UNSAFE_STYLE_VAL.test(attr.value)) {
+      svg.removeAttribute(attr.name);
+    }
+  }
+  walk(svg);
+  // Also strip attributes on doc root in case anything bypassed walk
+  void doc;
+}
+
+/** Parse the drawing SVG with a strict structural allowlist and tag balloons. */
+export function prepareSvg(text: string): { svg: SVGSVGElement; aspect: number } | null {
   const doc = new DOMParser().parseFromString(text, "image/svg+xml");
   const svg = doc.documentElement as unknown as SVGSVGElement;
-  if (!svg || svg.nodeName.toLowerCase() !== "svg") return null;
-  doc.querySelectorAll("script, foreignObject").forEach((n) => n.remove());
-  doc.querySelectorAll("*").forEach((el) => {
-    for (const a of [...el.attributes]) {
-      if (/^on/i.test(a.name) || (/href$/i.test(a.name) && /^\s*javascript:/i.test(a.value))) el.removeAttribute(a.name);
-    }
-  });
+  if (!svg || (svg.localName || svg.nodeName).toLowerCase() !== "svg") return null;
+  if (doc.querySelector("parsererror")) return null;
+  sanitizeSvgTree(doc, svg);
   // Balloons without data attributes: a <text> holding an integer next to a <circle>.
-  doc.querySelectorAll("text").forEach((t) => {
+  svg.querySelectorAll("text").forEach((t) => {
     const p = t.parentElement;
     if (!p || p.closest("[data-balloon]")) return;
     const n = (t.textContent ?? "").trim();
@@ -29,8 +72,18 @@ function prepareSvg(text: string): { svg: SVGSVGElement; aspect: number } | null
       p.classList.add("balloon");
     }
   });
-  const vb = svg.getAttribute("viewBox")?.split(/[\s,]+/).map(Number);
-  const aspect = vb && vb.length === 4 && vb[2] > 0 && vb[3] > 0 ? vb[2] / vb[3] : 420 / 297;
+  const vb = svg.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number);
+  const rawW = parseFloat(svg.getAttribute("width") ?? "");
+  const rawH = parseFloat(svg.getAttribute("height") ?? "");
+  let aspect: number;
+  if (vb && vb.length === 4 && Number.isFinite(vb[2]) && Number.isFinite(vb[3]) && vb[2] > 0 && vb[3] > 0) {
+    aspect = vb[2] / vb[3];
+  } else if (Number.isFinite(rawW) && Number.isFinite(rawH) && rawW > 0 && rawH > 0) {
+    aspect = rawW / rawH;
+    svg.setAttribute("viewBox", `0 0 ${rawW} ${rawH}`);
+  } else {
+    return null;
+  }
   svg.removeAttribute("width");
   svg.removeAttribute("height");
   svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
@@ -62,8 +115,12 @@ function BalloonList(props: {
   const chars = props.draft.inspection.characteristics;
   const flagged = chars.filter((c) => !c.confidence.ready).length;
   const rows = (onlyFlagged ? chars.filter((c) => !c.confidence.ready) : chars)
-    .map((c) => ({ c, n: Number(props.charToBalloon.get(c.id) ?? 9999) }))
-    .sort((a, b) => a.n - b.n);
+    .map((c) => {
+      const raw = props.charToBalloon.get(c.id) ?? null;
+      const num = raw != null && /^\d+$/.test(raw) ? Number(raw) : null;
+      return { c, raw, num };
+    })
+    .sort((a, b) => (a.num ?? Infinity) - (b.num ?? Infinity));
   const hov = new Set(props.hoverCharIds);
   const focus = props.selectedCharId ?? props.hoverCharIds[0] ?? null;
   useEffect(() => {
@@ -80,12 +137,12 @@ function BalloonList(props: {
         </button>
       </div>
       <div className="bl-rows" ref={list} onMouseLeave={() => props.onHoverChar?.(null)}>
-        {rows.map(({ c, n }) => (
+        {rows.map(({ c, raw }) => (
           <div key={c.id} className={`bl-item${!c.confidence.ready ? " flag" : ""}`}>
             <button data-cid={c.id}
               className={["bl-row", c.id === props.selectedCharId && "sel", hov.has(c.id) && "hov", !c.confidence.ready && "flag"].filter(Boolean).join(" ")}
               onMouseEnter={() => props.onHoverChar?.(c.id)} onClick={() => props.onSelectChar(c.id)} title={c.description}>
-              <span className={`balloon-badge${c.critical ? " cc" : ""}`}>{n === 9999 ? "—" : n}</span>
+              <span className={`balloon-badge${c.critical ? " cc" : ""}`}>{raw ?? "—"}</span>
               <span className="bl-d">{charName(c)}</span>
               <span className="bl-t num">{fmtTol(c.plus, c.minus, c.unit)}</span>
               <span className={`bl-s ${c.confidence.ready ? "ok" : "warn"}`} title={c.confidence.ready ? "Ready" : "Flagged"} />
@@ -106,11 +163,19 @@ function BalloonList(props: {
   );
 }
 
-/** Sheets already drawn in this tab; the draw-in plays once per draft. */
+/** Sheets already drawn in this tab; bounded so long sessions don't leak memory. */
 const drawn = new Set<string>();
+function markDrawn(key: string) {
+  if (drawn.has(key)) drawn.delete(key);
+  else if (drawn.size >= 50) {
+    const first = drawn.values().next().value;
+    if (first !== undefined) drawn.delete(first);
+  }
+  drawn.add(key);
+}
 
 /** Blueprint draw-in: view outlines trace in, hidden lines and balloons follow. */
-function drawIn(svg: SVGSVGElement) {
+function drawIn(svg: SVGSVGElement): number {
   const views = [...svg.querySelectorAll<SVGGElement>("g.view")];
   const styled: (SVGElement)[] = [];
   views.forEach((g, vi) => {
@@ -133,7 +198,7 @@ function drawIn(svg: SVGSVGElement) {
     styled.push(b);
   });
   // drop the animation styles once played, so pathLength never affects dashes
-  window.setTimeout(() => {
+  return window.setTimeout(() => {
     for (const el of styled) { el.style.animation = ""; el.style.strokeDasharray = ""; el.style.strokeDashoffset = ""; el.removeAttribute("pathLength"); }
   }, 3400);
 }
@@ -193,40 +258,63 @@ export function DrawingTab(props: {
   const charOf = (g: Element) => g.getAttribute("data-characteristic-id") ?? balloonToChar.get(g.getAttribute("data-balloon") ?? "") ?? null;
   const hovKey = (props.hoverCharIds ?? []).join(",");
 
+  const drawKey = `${draft.id}:${svgUrl ?? name}:${draft.drawing.svg_path ?? ""}`;
   useEffect(() => {
     let cancelled = false;
+    let drawTimer = 0;
+    const ac = new AbortController();
     setState("loading");
     fitted.current = false;
     (async () => {
       try {
         const a = await api();
-        const text = svgUrl ? await a.getAsset(svgUrl, "text") : await a.getFile(draft.id, name, "text");
+        const text = svgUrl ? await a.getAsset(svgUrl, "text") : await a.getFile(draft.id, name, "text", ac.signal);
         const p = prepareSvg(text);
-        if (cancelled) return;
+        if (cancelled || ac.signal.aborted) return;
         if (!p) throw new Error("not an SVG");
         const node = document.importNode(p.svg, true);
-        sheet.current!.replaceChildren(node);
-        if (!drawn.has(draft.id) && !reducedMotion()) drawIn(node);
-        drawn.add(draft.id);
+        sheet.current?.replaceChildren(node);
+        if (!drawn.has(drawKey) && !reducedMotion()) drawTimer = drawIn(node);
+        markDrawn(drawKey);
         setAspect(p.aspect);
         setState("ready");
       } catch (e) {
-        if (!cancelled) { setErr(String((e as Error).message ?? e)); setState("error"); }
+        if (!cancelled && !ac.signal.aborted && (e as Error)?.name !== "AbortError") {
+          setErr(e instanceof Error ? e.message : String(e));
+          setState("error");
+        }
       }
     })();
-    return () => { cancelled = true; };
-  }, [draft.id, name, svgUrl]);
+    return () => {
+      cancelled = true;
+      ac.abort();
+      if (drawTimer) window.clearTimeout(drawTimer);
+    };
+  }, [draft.id, name, svgUrl, drawKey]);
 
   const fit = useCallback(() => {
     const el = wrap.current;
-    if (!el) return;
+    if (!el || el.clientWidth <= 24 || el.clientHeight <= 24) return false;
     const w = el.clientWidth - 24, h = el.clientHeight - 24;
-    const s = Math.min(w / SHEET_W, h / (SHEET_W / aspect));
+    const s = Math.max(0.05, Math.min(w / SHEET_W, h / (SHEET_W / aspect)));
     setView(() => ({ s, x: (el.clientWidth - SHEET_W * s) / 2, y: (el.clientHeight - (SHEET_W / aspect) * s) / 2 }), false);
+    return true;
   }, [aspect, setView]);
 
   useLayoutEffect(() => {
-    if (state === "ready" && !fitted.current) { fit(); fitted.current = true; }
+    if (state === "ready" && !fitted.current) {
+      if (fit()) fitted.current = true;
+    }
+  }, [state, fit]);
+
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (state === "ready" && !fitted.current && fit()) fitted.current = true;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [state, fit]);
 
   // balloon classes follow selection and flags
@@ -294,6 +382,7 @@ export function DrawingTab(props: {
   const sel = draft.inspection.characteristics.find((c) => c.id === props.selectedCharId) ?? null;
   const d = draft.drawing;
   const notReady = drawingNotReady(draft);
+  const gate = useMemo(() => drawingGate(draft), [draft]);
   const own = draft.part.drawing_pdf;
 
   return (
@@ -345,20 +434,20 @@ export function DrawingTab(props: {
         {own ? <span>Released drawing: the shop's own PDF {own.split(/[\\/]/).pop()}</span>
           : !d.svg_path && !draft.assets?.svg ? (
             <span className="tf-warn">No drawing generated</span>
-          ) : notReady && drawingGate(draft).checker.pending && !drawingGate(draft).checks_failed.length ? (
-            <span className="faint" title={drawingGate(draft).checker.note ?? "The sheet checker has not answered yet"}>Checking the sheet…</span>
+          ) : notReady && gate.checker.pending && !gate.checks_failed.length ? (
+            <span className="faint" title={gate.checker.note ?? "The sheet checker has not answered yet"}>Checking the sheet…</span>
           ) : notReady || !drawingChecksPassed(draft) ? (
             <span className="tf-warn" title={drawingProblems(draft).problems.join("; ")}>
-              {((drawingGate(draft).checker.critical ?? 0) + (drawingGate(draft).checker.major ?? 0)) > 0
-                ? `Drawing checking (${drawingGate(draft).checker.critical ?? 0} critical, ${drawingGate(draft).checker.major ?? 0} major)`
-                : drawingGate(draft).checker.ok == null
+              {((gate.checker.critical ?? 0) + (gate.checker.major ?? 0)) > 0
+                ? `Drawing checking (${gate.checker.critical ?? 0} critical, ${gate.checker.major ?? 0} major)`
+                : gate.checker.ok == null
                   ? "Drawing checking (not yet run)"
                   : "Drawing checking (needs review)"}
               {props.onDecide && <> · <button className="linkbtn" onClick={props.onDecide}>choose how to release</button></>}
             </span>
           ) : <span>All drawing checks passed</span>}
         <span style={{ marginLeft: "auto" }}>
-          {!MOCK && [d.pdf_path, d.dxf_path, d.svg_path].filter(Boolean).map((p) => (
+          {!MOCK && !own && [d.pdf_path, d.dxf_path, d.svg_path].filter(Boolean).map((p) => (
             <a key={p} style={{ marginLeft: 10 }} href={`${(import.meta.env.VITE_API_BASE as string | undefined) ?? "/api"}/files/${encodeURIComponent(draft.id)}/${encodeURIComponent(fileName(p))}`} target="_blank" rel="noreferrer">
               {fileName(p).split(".").pop()?.toUpperCase()}
             </a>

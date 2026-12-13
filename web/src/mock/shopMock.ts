@@ -17,24 +17,29 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 let shop: ShopConfig = clone(SHOP_SEED);
 let ver = 1;
 const audit: ShopAuditRow[] = [];
+const MAX_AUDIT = 500;
 const KEY: Record<string, string> = { work_centers: "id", materials: "code", processes: "id", finishes: "id", tools: "id" };
+const VALID_SECTIONS = new Set<Section>(["work_centers", "materials", "processes", "finishes", "tools", "drafting", "general"]);
 const version = () => `mock${String(ver).padStart(12, "0")}`;
 
 function get(s: ShopConfig, section: Section): unknown {
   if (section === "general") return { name: s.name, rules: s.rules };
+  if (!VALID_SECTIONS.has(section)) throw new ApiError(400, `400: unsupported shop section '${section}'`);
   return (s as unknown as Record<string, unknown>)[section];
 }
 
 function diff(a: unknown, b: unknown, key?: string): SectionDiff {
   const out: SectionDiff = { added: [], removed: [], changed: {} };
   if (!key) {
-    const x = (a ?? {}) as Record<string, unknown>, y = (b ?? {}) as Record<string, unknown>;
+    const x = (a && typeof a === "object" ? a : {}) as Record<string, unknown>;
+    const y = (b && typeof b === "object" ? b : {}) as Record<string, unknown>;
     const ch: Record<string, { old: unknown; new: unknown }> = {};
     for (const f of new Set([...Object.keys(x), ...Object.keys(y)]))
       if (JSON.stringify(x[f]) !== JSON.stringify(y[f])) ch[f] = { old: x[f], new: y[f] };
     if (Object.keys(ch).length) out.changed[""] = ch;
     return out;
   }
+  if (!Array.isArray(a) || !Array.isArray(b)) return out;
   const ra = new Map((a as Record<string, unknown>[]).map((r) => [String(r[key]), r]));
   const rb = new Map((b as Record<string, unknown>[]).map((r) => [String(r[key]), r]));
   for (const k of rb.keys()) if (!ra.has(k)) out.added.push(k);
@@ -53,6 +58,10 @@ function diff(a: unknown, b: unknown, key?: string): SectionDiff {
 function problems(s: ShopConfig): Problem[] {
   const P = (section: string, row: string | null, field: string | null, message: string): Problem => ({ section, row, field, message });
   const out: Problem[] = [];
+  if (!String(s.name ?? "").trim()) out.push(P("general", null, "name", "shop name is required"));
+  if (!Array.isArray(s.rules) || s.rules.some((r) => typeof r !== "string")) {
+    out.push(P("general", null, "rules", "rules must be an array of text entries"));
+  }
   const dup = (section: string, field: string, ids: string[]) => {
     const seen = new Set<string>();
     for (const i of ids) {
@@ -122,12 +131,20 @@ function problems(s: ShopConfig): Problem[] {
 }
 
 function normalize(s: ShopConfig): ShopConfig {
+  s.work_centers = Array.isArray(s.work_centers) ? s.work_centers : [];
+  s.materials = Array.isArray(s.materials) ? s.materials : [];
+  s.processes = Array.isArray(s.processes) ? s.processes : [];
+  s.finishes = Array.isArray(s.finishes) ? s.finishes : [];
+  s.tools = Array.isArray(s.tools) ? s.tools : [];
+  s.rules = Array.isArray(s.rules) ? s.rules : [];
   const have = new Set(s.processes.map((p) => p.id));
   for (const w of s.work_centers) if (!have.has(w.process_id)) { s.processes.push({ id: w.process_id, name: w.process_name || w.process_id, carbon_id: null }); have.add(w.process_id); }
   const names = new Map(s.processes.map((p) => [p.id, p.name]));
   for (const w of s.work_centers) w.process_name = names.get(w.process_id) ?? w.process_name;
   return s;
 }
+
+const probKey = (p: Problem) => `${p.section}\0${p.row ?? ""}\0${p.field ?? ""}\0${p.message}`;
 
 export const shopMock: ShopApi = {
   async get(): Promise<ShopView> {
@@ -136,12 +153,33 @@ export const shopMock: ShopApi = {
   },
   async saveSection(section, value, baseVersion, reason): Promise<SaveResult> {
     await wait(260);
+    if (!VALID_SECTIONS.has(section)) throw new ApiError(400, `400: unsupported shop section '${section}'`);
     if (baseVersion !== version()) throw new ApiError(409, "409: the shop changed since this page loaded it; reload, then save again");
     const next = normalize(clone(shop));
-    if (section === "general") { const g = value as { name: string; rules: string[] }; next.name = g.name; next.rules = g.rules; }
-    else (next as unknown as Record<string, unknown>)[section] = clone(value);
-    const before = problems(shop).map((p) => JSON.stringify(p));
-    const blocking = problems(next).filter((p) => !before.includes(JSON.stringify(p)));
+    if (section === "general") {
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new ApiError(422, "422: general section must be an object");
+      const g = value as { name?: unknown; rules?: unknown };
+      next.name = typeof g.name === "string" ? g.name : "";
+      next.rules = Array.isArray(g.rules) ? (g.rules as string[]) : [];
+    } else if (section === "drafting") {
+      if (value !== null && (typeof value !== "object" || Array.isArray(value))) throw new ApiError(422, "422: drafting section must be an object or null");
+      next.drafting = clone(value) as ShopConfig["drafting"];
+    } else {
+      if (!Array.isArray(value) || value.some((item) => !item || typeof item !== "object")) {
+        throw new ApiError(422, `422: ${section} payload must be an array of objects`);
+      }
+      (next as unknown as Record<string, unknown>)[section] = clone(value);
+    }
+    const beforeCounts = new Map<string, number>();
+    for (const p of problems(shop)) beforeCounts.set(probKey(p), (beforeCounts.get(probKey(p)) ?? 0) + 1);
+    const seenNew = new Map<string, number>();
+    const blocking: Problem[] = [];
+    for (const p of problems(next)) {
+      const k = probKey(p);
+      const n = (seenNew.get(k) ?? 0) + 1;
+      seenNew.set(k, n);
+      if (n > (beforeCounts.get(k) ?? 0)) blocking.push(p);
+    }
     if (blocking.length) {
       const message = `${blocking.length} problem(s) in the shop; nothing was saved`;
       throw new ApiError(422, `422: ${message}`, { message, problems: blocking });
@@ -155,23 +193,32 @@ export const shopMock: ShopApi = {
     const at = new Date().toISOString();
     const old = version();
     shop = next; ver += 1;
-    for (const [s, d] of Object.entries(out.diff))
-      audit.push({ seq: audit.length + 1, at, actor: getUser(), action: "shop_edit", field: s, old: { version: old },
+    for (const [s, d] of Object.entries(out.diff)) {
+      audit.push({ seq: audit.length + 1, at, actor: getUser() || "engineer", action: "shop_edit", field: s, old: { version: old },
         new: { version: version(), diff: d }, reason: reason ?? null });
+    }
+    if (audit.length > MAX_AUDIT) audit.splice(0, audit.length - MAX_AUDIT);
     return { ...out, version: version(), changed: true, shop: clone(shop), affected: out.diff.finishes ? mockAffected(shop) : [] };
   },
   async history(section) { await wait(80); return clone(audit.filter((r) => !section || r.field === section)); },
   async exportCsv(sheet) {
     await wait(80);
+    const quote = (v: unknown) => {
+      const s = v == null ? "" : String(v);
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
     if (sheet === "materials") {
       return "code,name,density_g_cm3,machinability,mrr_cm3_per_min_baseline,aliases,cutting_class,forms,carbon_item\n"
         + shop.materials.map((m) => [m.code, m.name, m.density_g_cm3, m.machinability, m.mrr_cm3_per_min_baseline,
           m.aliases.join(";"), m.cutting_class ?? "", m.forms.map((f) => `${f.form}:${f.sizes_mm.join(";")}`).join("|"), m.carbon_item ?? ""]
-          .map((v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(",")).join("\n") + "\n";
+          .map(quote).join(",")).join("\n") + "\n";
     }
-    return "id,name,kind,process_id,process_name,env_x_mm,env_y_mm,env_z_mm,labor_rate_per_hr,machine_rate_per_hr,default_setup_min\n"
-      + shop.work_centers.map((w) => [w.id, w.name, w.kind, w.process_id, w.process_name, ...w.max_envelope_mm, w.labor_rate_per_hr,
-        w.machine_rate_per_hr, w.default_setup_min].map((v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(",")).join("\n") + "\n";
+    if (sheet === "work_centers") {
+      return "id,name,kind,process_id,process_name,env_x_mm,env_y_mm,env_z_mm,labor_rate_per_hr,machine_rate_per_hr,default_setup_min\n"
+        + shop.work_centers.map((w) => [w.id, w.name, w.kind, w.process_id, w.process_name, ...w.max_envelope_mm, w.labor_rate_per_hr,
+          w.machine_rate_per_hr, w.default_setup_min].map(quote).join(",")).join("\n") + "\n";
+    }
+    throw new ApiError(400, `400: unsupported CSV export sheet '${String(sheet)}'`);
   },
   async importCsv() { await wait(200); throw new ApiError(501, "501: CSV import needs the server (sample data mode)"); },
   async timeHistory(): Promise<TimeHistory> {

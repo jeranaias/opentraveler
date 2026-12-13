@@ -4,7 +4,15 @@
 
 import type { ShopConfig, ShopMeta } from "../shopTypes";
 
-export const SHOP_SEED: ShopConfig = {
+function deepFreeze<T>(v: T): T {
+  if (v && typeof v === "object") {
+    Object.freeze(v);
+    for (const val of Object.values(v as Record<string, unknown>)) deepFreeze(val);
+  }
+  return v;
+}
+
+export const SHOP_SEED: ShopConfig = deepFreeze<ShopConfig>({
  "name": "Demo Precision Machining (sample data)",
  "work_centers": [
   {
@@ -1928,9 +1936,9 @@ export const SHOP_SEED: ShopConfig = {
  "insert_hole_max_mm": 40.0,
  "currency": "USD",
  "erp_label": "ERP"
-};
+});
 
-export const SHOP_META: ShopMeta = {
+export const SHOP_META: ShopMeta = deepFreeze<ShopMeta>({
  "kinds": [
   "saw",
   "mill_3ax",
@@ -2174,4 +2182,4 @@ export const SHOP_META: ShopMeta = {
   "turn_rough",
   "turn_finish"
  ]
-};
+});

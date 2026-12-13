@@ -65,14 +65,14 @@ export function ApproveDialog(props: {
   const confirms = refs.filter((r) => r.startsWith("confirm:"));
   const each = refs.filter((r) => !r.startsWith("confirm:") && needsConfirm(draft, r));
   const bulk = refs.filter((r) => !needsConfirm(draft, r));
-  const user = props.me?.mode === "local" || !props.me ? props.reviewer : props.me.user ?? "";
-  const approver = !props.me || props.me.roles.includes("approver");
+  const user = props.me?.user ?? (props.me?.mode === "local" ? props.reviewer : "");
+  const approver = !!props.me && (props.me.mode === "local" || (Array.isArray(props.me.roles) && props.me.roles.includes("approver")));
   const independent = independenceBlock(draft, user);
   // a generated sheet that is not ready is released without (STEP + inspection plan); the
   // shop's own PDF, when attached, replaces it
   const unmet = drawingNotReady(draft);
   const missingOps = missingOperations(draft);
-  const blocked = questions.length > 0 || merges.length > 0 || !approver || !!independent || missingOps.length > 0;
+  const blocked = !props.me || questions.length > 0 || merges.length > 0 || !approver || !!independent || missingOps.length > 0;
   const chosen = props.drawingChoice === "without";
   const pre = [...confirmedConfirmations(draft).values()];
 
@@ -102,7 +102,14 @@ export function ApproveDialog(props: {
       return each.includes(ref) || confirms.includes(ref) ? { ref, reason: r, confirm: true } : r ? { ref, reason: r } : { ref };
     });
     if (sharedOk) rememberReason(shared);
-    try { setErr(await props.onApprove(items, sharedOk ? shared.trim() : "", unmet && withoutDrawing, unmet && withoutDrawing ? waiverReason.trim() : undefined)); } finally { setBusy(false); }
+    try {
+      const msg = await props.onApprove(items, sharedOk ? shared.trim() : "", unmet && withoutDrawing, unmet && withoutDrawing ? waiverReason.trim() : undefined);
+      setErr(msg);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const toggle = (set: Set<string>, ref: string) => { const s = new Set(set); if (s.has(ref)) s.delete(ref); else s.add(ref); return s; };
@@ -136,7 +143,8 @@ export function ApproveDialog(props: {
         By approving, you take responsibility for this routing, inspection plan and drawing as released.
       </p>
       {independent && <div className="err-box">{independent}</div>}
-      {!approver && <div className="err-box">Approval needs the approver role. {props.me?.user} has: {props.me?.roles.join(", ") || "no roles"}.</div>}
+      {!props.me && <div className="err-box">Sign in required (identity unresolved — cannot approve).</div>}
+      {props.me && !approver && <div className="err-box">Approval needs the approver role. {props.me.user} has: {(props.me.roles ?? []).join(", ") || "no roles"}.</div>}
       {err && <div className="err-box">{err}</div>}
       {missingOps.length > 0 && (
         <div className="err-box">
@@ -147,10 +155,14 @@ export function ApproveDialog(props: {
         <section className="acc pre">
           <div className="acc-h">Confirmed before approval <span className="faint">signed with this approval</span></div>
           <ul className="acc-list">
-            {pre.map((p) => (
-              <li key={p.text}><div className="acc-li"><span className="acc-name">{p.text.split(/(?<=[.:])\s/)[0]}
-                <span className="acc-why">{p.rule ? p.reason : `${p.by}: ${p.reason ?? "confirmed"}`}</span></span></div></li>
-            ))}
+            {pre.map((p) => {
+              const splitAt = p.text.search(/[.:]\s/);
+              const title = splitAt >= 0 ? p.text.slice(0, splitAt + 1) : p.text;
+              return (
+                <li key={p.text}><div className="acc-li"><span className="acc-name">{title}
+                  <span className="acc-why">{p.rule ? p.reason : `${p.by}: ${p.reason ?? "confirmed"}`}</span></span></div></li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -270,56 +282,73 @@ export const RELEASE_STEPS = ["Part", "Make method", "Operations", "Inspection p
 /** VITE_CARBON_ITEM_URL, e.g. "https://carbon.example.com/x/part/{id}"; no link when unset. */
 const CARBON_ITEM_URL = (import.meta.env.VITE_CARBON_ITEM_URL as string | undefined) ?? "";
 
-export function ReleaseDialog(props: { draft: Draft; erpLabel?: string; onClose: () => void; onDone: () => void }) {
+export function ReleaseDialog(props: { draft: Draft; erpLabel?: string; onClose: () => void; onDone: (outcome?: "done" | "failed") => void }) {
   const { draft } = props;
   const erpLabel = props.erpLabel || "ERP";
   const [job, setJob] = useState<JobState | null>(null);
   const [started, setStarted] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [pollStuck, setPollStuck] = useState(false);
+  const [retryPoll, setRetryPoll] = useState(0);
   const onDone = useRef(props.onDone);
   onDone.current = props.onDone;
 
   const start = async () => {
     setStarted(true);
     setErr(null);
+    setPollStuck(false);
     try {
       const { job_id } = await (await api()).release(draft.id);
       setJob({ id: job_id, state: "queued", step: 0, total: 0, label: "Queued", steps: null, result: null, error: null });
     } catch (e) {
-      setErr(String((e as Error).message ?? e));
+      setErr(e instanceof Error ? e.message : String(e));
       setStarted(false);
     }
   };
 
-  // poll while running
+  // poll while running (bounded retries + exponential backoff)
   const jobId = job?.id;
   const running = job && (job.state === "queued" || job.state === "running");
   useEffect(() => {
     if (!jobId || !running) return;
     let stop = false;
     let t = 0;
+    let errCount = 0;
     const tick = async () => {
       try {
         const j = await (await api()).getJob(jobId);
         if (stop) return;
+        errCount = 0;
+        setErr(null);
+        setPollStuck(false);
         setJob(j);
-        if (j.state === "done" || j.state === "failed") onDone.current();
+        if (j.state === "done" || j.state === "failed") onDone.current(j.state);
         else t = window.setTimeout(tick, POLL_MS);
       } catch (e) {
-        if (!stop) { setErr(String((e as Error).message ?? e)); t = window.setTimeout(tick, POLL_MS * 4); }
+        if (stop) return;
+        errCount++;
+        const msg = e instanceof Error ? e.message : String(e);
+        if (errCount >= 5) {
+          setErr(`Poll failed after ${errCount} attempts (${msg}) — retry manually`);
+          setPollStuck(true);
+          return;
+        }
+        setErr(msg);
+        t = window.setTimeout(tick, Math.min(8000, POLL_MS * Math.pow(2, errCount)));
       }
     };
     t = window.setTimeout(tick, POLL_MS / 2);
     return () => { stop = true; clearTimeout(t); };
-  }, [jobId, running]);
+  }, [jobId, running, retryPoll]);
 
   const r = job?.result;
   const done = job?.state === "done" && (!r || r.ok);
   const failed = job?.state === "failed";
   // step labels: from the job when it reports them, else the fixed release order
-  const labels = job?.steps && job.steps.length === job.total ? job.steps : RELEASE_STEPS;
-  const known = !!job?.steps && job.steps.length === job.total; // the job reports which step it is on
-  const cur = known ? job!.step - 1 : -1;
+  const totalSteps = job?.total ?? 0;
+  const labels = job?.steps && totalSteps > 0 && job.steps.length === totalSteps ? job.steps : RELEASE_STEPS;
+  const known = !!job?.steps && totalSteps > 0 && job.steps.length === totalSteps;
+  const cur = known ? Math.max(0, Math.min(totalSteps - 1, job!.step - 1)) : -1;
   const link = done && r?.carbon_item_id && CARBON_ITEM_URL ? CARBON_ITEM_URL.replace("{id}", encodeURIComponent(r.carbon_item_id)) : null;
 
   const ops = draft.routing.operations, chars = draft.inspection.characteristics;
@@ -333,7 +362,7 @@ export function ReleaseDialog(props: { draft: Draft; erpLabel?: string; onClose:
     "Activate": "Part and make method set active",
     "Read-back": `${erpLabel} compared with the approved draft`,
   } as Record<string, string>)[label] ?? "";
-  const pct = done ? 100 : known ? ((Math.max(0, cur) + 0.5) / job!.total) * 100 : job ? 10 : 0;
+  const pct = done ? 100 : known && totalSteps > 0 ? ((cur + 0.5) / totalSteps) * 100 : job ? 10 : 0;
   const hasDrawingFile = !!(draft.drawing.svg_path || draft.assets?.svg);
   const balloonsCount = draft.drawing.dimensions.filter((x) => x.balloon != null).length;
   const drawingFailed = drawingNotReady(draft);
@@ -350,7 +379,16 @@ export function ReleaseDialog(props: { draft: Draft; erpLabel?: string; onClose:
           <button className={`btn${done ? " primary" : ""}`} onClick={props.onClose}>{done || failed ? "Close" : "Hide"}</button>
         </>}
     >
-      {err && <div className="err-box">{err}</div>}
+      {err && (
+        <div className="err-box">
+          {err}
+          {pollStuck && (
+            <button type="button" className="btn small" style={{ marginLeft: 8 }} onClick={() => { setPollStuck(false); setRetryPoll((n) => n + 1); }}>
+              Retry poll
+            </button>
+          )}
+        </div>
+      )}
       {!started && (
         <>
           <p style={{ marginTop: 0 }} className="muted">
@@ -413,13 +451,17 @@ export function ReleaseDialog(props: { draft: Draft; erpLabel?: string; onClose:
         <dl className="ids">
           <IdRow k="Part" v={r.carbon_item_id} i={0} />
           <IdRow k="Make method" v={r.carbon_make_method_id} i={1} />
-          <IdRow k="Operations" v={r.carbon_operation_ids.length ? r.carbon_operation_ids.join(", ") : null} i={2} />
+          <IdRow k="Operations" v={(r.carbon_operation_ids ?? []).length ? (r.carbon_operation_ids ?? []).join(", ") : null} i={2} />
           <IdRow k="Inspection plan" v={r.carbon_inspection_plan_id} i={3} />
           <div className="idrow" style={{ ["--i" as string]: 4 }}>
             <dt>Read-back</dt>
-            <dd className={r.readback_diff.length ? "bad" : "good"}>{r.readback_diff.length === 0 ? "Matches the approved draft, 0 differences" : (
-              <ul className="reasons" style={{ color: "var(--err)" }}>{r.readback_diff.map((x, i) => <li key={i}>{x}</li>)}</ul>
-            )}</dd>
+            <dd className={!Array.isArray(r.readback_diff) ? "bad" : r.readback_diff.length ? "bad" : "good"}>
+              {!Array.isArray(r.readback_diff)
+                ? "Unknown (not returned)"
+                : r.readback_diff.length === 0
+                  ? "Matches the approved draft, 0 differences"
+                  : <ul className="reasons" style={{ color: "var(--err)" }}>{r.readback_diff.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+            </dd>
           </div>
         </dl>
       )}
@@ -429,13 +471,19 @@ export function ReleaseDialog(props: { draft: Draft; erpLabel?: string; onClose:
 
 function IdRow(props: { k: string; v: string | null | undefined; i: number }) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => () => { if (timerRef.current != null) window.clearTimeout(timerRef.current); }, []);
   return (
     <div className="idrow" style={{ ["--i" as string]: props.i }}>
       <dt>{props.k}</dt>
       <dd className="num">{props.v ?? "—"}</dd>
       {props.v && (
         <button className="btn small ghost copy" title="Copy" onClick={() => {
-          void navigator.clipboard?.writeText(props.v!).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); }, () => undefined);
+          void navigator.clipboard?.writeText(props.v!).then(() => {
+            setCopied(true);
+            if (timerRef.current != null) window.clearTimeout(timerRef.current);
+            timerRef.current = window.setTimeout(() => setCopied(false), 1200);
+          }, () => undefined);
         }}>{copied ? "Copied" : "Copy"}</button>
       )}
     </div>

@@ -141,7 +141,7 @@ export interface Api {
   getAsset(url: string, kind: "text", signal?: AbortSignal): Promise<string>;
   /** Throws DraftPending while the upload is still being drafted. */
   getDraft(id: string): Promise<Draft>;
-  uploadPart(f: UploadFields): Promise<{ id: string | null }>;
+  uploadPart(f: UploadFields, signal?: AbortSignal): Promise<{ id: string | null; state?: string; error?: string | null }>;
   patchOperation(id: string, seq: number, patch: OperationPatch): Promise<Draft>;
   patchCharacteristic(id: string, charId: string, patch: CharacteristicPatch): Promise<Draft>;
   /** part-field answers, or {datums: {A: "F012", ...}}: the print's datums named on model features */
@@ -161,11 +161,11 @@ export interface Api {
   /** confirm many lines as drafted with one reason, recorded on each line (POST /decisions/confirm) */
   bulkConfirm(items: { draft_id: string; ref: string }[], reason: string): Promise<BulkResult>;
   /** the shop's review rules ("always accept this kind") */
-  reviewRules(): Promise<ReviewRule[]>;
+  reviewRules(signal?: AbortSignal): Promise<ReviewRule[]>;
   addReviewRule(cause: ReviewRule["cause"], maxGapPct: number | null, reason: string | null): Promise<{ rule: ReviewRule; applied: { draft_id: string; refs: string[] }[] }>;
-  deleteReviewRule(id: string): Promise<void>;
+  deleteReviewRule(id: string, opts?: { version?: string; reason?: string }): Promise<void>;
   /** Who the API sees, their roles and the auth mode. */
-  me(): Promise<Me>;
+  me(signal?: AbortSignal): Promise<Me>;
   /** Server health, auth mode and configured ERP label. */
   health(): Promise<HealthInfo>;
   /** Revision / project comparison (GET /api/compare). */
@@ -180,15 +180,15 @@ export interface Api {
   getJob(jobId: string): Promise<JobState>;
   getAudit(id: string): Promise<AuditRow[]>;
   /** GET /files/{draft_id}/{name}. kind selects the body decoding. */
-  getFile(id: string, name: string, kind: "binary"): Promise<ArrayBuffer>;
-  getFile(id: string, name: string, kind: "text"): Promise<string>;
+  getFile(id: string, name: string, kind: "binary", signal?: AbortSignal): Promise<ArrayBuffer>;
+  getFile(id: string, name: string, kind: "text", signal?: AbortSignal): Promise<string>;
 }
 
 export const MOCK = import.meta.env.VITE_MOCK === "1" || import.meta.env.VITE_MOCK === "true";
 export const BASE: string = (import.meta.env.VITE_API_BASE as string | undefined) ?? "/api";
 
 let currentUser = "engineer";
-export function setUser(name: string) { currentUser = name.trim() || "engineer"; }
+export function setUser(name: string) { currentUser = name.trim(); }
 export function getUser() { return currentUser; }
 
 export class ApiError extends Error {
@@ -199,6 +199,16 @@ export class DraftPending extends Error {
   constructor(public state: string, public error: string | null) { super(`draft is ${state}`); }
 }
 
+function asObj(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function finiteNum(v: unknown): number | null {
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
 function detailText(d: unknown): string {
   if (typeof d === "string") return d;
   if (d && typeof d === "object" && "message" in d) return String((d as { message: unknown }).message);
@@ -206,20 +216,37 @@ function detailText(d: unknown): string {
   return JSON.stringify(d);
 }
 
-async function reqRaw(path: string, init?: RequestInit): Promise<{ status: number; body: unknown }> {
+function shouldAttachUser(url: string): boolean {
+  if (!currentUser) return false;
+  if (/^(?:blob|data):/i.test(url)) return false;
+  if (typeof location !== "undefined" && /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)) {
+    try { return new URL(url, location.href).origin === location.origin; } catch { return false; }
+  }
+  return true;
+}
+
+async function fetchOk(url: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
-  headers.set("X-User", currentUser);
-  const r = await fetch(BASE + path, { ...init, headers });
-  const text = await r.text();
-  let body: unknown = text;
-  try { body = text ? JSON.parse(text) : null; } catch { /* plain text */ }
+  if (shouldAttachUser(url)) headers.set("X-User", currentUser);
+  const r = await fetch(url, { ...init, headers });
   if (!r.ok) {
+    const text = await r.text();
+    let body: unknown = null;
+    try { body = text ? JSON.parse(text) : null; } catch { /* plain text */ }
     const detail = body && typeof body === "object" && "detail" in body
       ? detailText((body as { detail: unknown }).detail)
       : String(text || r.statusText);
     const raw = body && typeof body === "object" && "detail" in body ? (body as { detail: unknown }).detail : null;
     throw new ApiError(r.status, `${r.status}: ${detail}`, raw);
   }
+  return r;
+}
+
+async function reqRaw(path: string, init?: RequestInit): Promise<{ status: number; body: unknown }> {
+  const r = await fetchOk(BASE + path, init);
+  const text = await r.text();
+  let body: unknown = text;
+  try { body = text ? JSON.parse(text) : null; } catch { /* plain text */ }
   return { status: r.status, body };
 }
 
@@ -228,7 +255,7 @@ const req = async (path: string, init?: RequestInit) => (await reqRaw(path, init
 const json = (method: string, body: Record<string, unknown>): RequestInit => ({
   method,
   headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ user: currentUser, ...body }),
+  body: JSON.stringify(currentUser ? { user: currentUser, ...body } : body),
 });
 
 function isDraft(x: unknown): x is Draft {
@@ -252,9 +279,9 @@ function lastEditTime(d: Draft): string | null {
 export function summarize(x: Record<string, unknown>): DraftSummary {
   if (isDraft(x)) {
     const f = countFlags(x);
-    const crit = x.drawing_gate?.checker?.critical ?? x.drawing_checker?.critical ?? 0;
-    const maj = x.drawing_gate?.checker?.major ?? x.drawing_checker?.major ?? 0;
-    const checksFail = x.drawing_gate?.checks_failed.length ?? 0;
+    const crit = finiteNum(x.drawing_gate?.checker?.critical ?? x.drawing_checker?.critical) ?? 0;
+    const maj = finiteNum(x.drawing_gate?.checker?.major ?? x.drawing_checker?.major) ?? 0;
+    const checksFail = x.drawing_gate?.checks_failed?.length ?? 0;
     return {
       id: x.id,
       part_number: x.part.part_number,
@@ -284,24 +311,23 @@ export function summarize(x: Record<string, unknown>): DraftSummary {
       family: x.routing.family ?? null,
     };
   }
-  const part = (x.part ?? {}) as Record<string, unknown>;
-  const num = (v: unknown) => (v == null ? null : Number(v));
-  const crit = num(x.drawing_checks_critical);
-  const maj = num(x.drawing_checks_major);
-  const baseFail = num(x.drawing_checks_failed);
+  const part = asObj(x.part);
+  const crit = finiteNum(x.drawing_checks_critical);
+  const maj = finiteNum(x.drawing_checks_major);
+  const baseFail = finiteNum(x.drawing_checks_failed);
   const totalFail = baseFail != null || crit != null || maj != null
     ? Math.max(baseFail ?? 0, (crit ?? 0) + (maj ?? 0))
     : null;
   return {
-    id: String(x.id ?? x.draft_id),
+    id: String(x.id ?? x.draft_id ?? ""),
     part_number: String(x.part_number ?? part.part_number ?? ""),
     // the list's `revision` is the internal draft revision; the part revision is `part_revision`
     revision: String(x.part_revision ?? part.revision ?? x.revision ?? ""),
     description: String(x.description ?? part.description ?? ""),
     status: (x.status as DraftSummary["status"]) ?? "drafted",
-    flags: num(x.flag_count ?? (Array.isArray(x.flags) ? x.flags.length : x.flags)),
-    decisions: num(x.decision_count ?? (x.decisions as { count?: number } | undefined)?.count),
-    questions: num(x.question_count ?? x.questions),
+    flags: finiteNum(x.flag_count ?? (Array.isArray(x.flags) ? x.flags.length : x.flags)),
+    decisions: finiteNum(x.decision_count ?? (x.decisions as { count?: number } | undefined)?.count),
+    questions: finiteNum(x.question_count ?? x.questions),
     drawing_checks_failed: totalFail,
     drawing_checks_critical: crit,
     drawing_checks_major: maj,
@@ -324,21 +350,25 @@ export function normalizeJob(id: string, x: Record<string, unknown>): JobState {
   const error = (x.error as string | undefined) ?? (result && !result.ok ? result.error ?? "Release failed" : null);
   const final = result && !result.ok ? "failed" : state;
   // GET /jobs/{id} currently reports state only; step/total/step_labels are used when present
-  const step = Number(x.step ?? x.progress ?? 0);
-  const total = Number(x.total ?? 0);
+  const step = finiteNum(x.step ?? x.progress) ?? 0;
+  const total = finiteNum(x.total) ?? 0;
   const label = String(x.message ?? x.label ?? final);
   const steps = Array.isArray(x.step_labels) ? (x.step_labels as string[]) : null;
   return { id, state: final, step, total, label, steps, result, error: error ?? null };
 }
 
 const enc = encodeURIComponent;
+const NORM_BASE = BASE.replace(/\/+$/, "");
 
 /** Blob and file URLs from the API are relative to the API root. */
 export function apiUrl(u: string): string;
 export function apiUrl(u: string | null | undefined): string | null;
 export function apiUrl(u: string | null | undefined): string | null {
   if (!u) return null;
-  return u.startsWith("/") && !u.startsWith(BASE + "/") ? BASE + u : u;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(u) || u.startsWith("//")) return u;
+  if (!NORM_BASE) return u;
+  if (u === NORM_BASE || u.startsWith(NORM_BASE + "/")) return u;
+  return u.startsWith("/") ? NORM_BASE + u : `${NORM_BASE}/${u}`;
 }
 
 const thumbOf = (t: unknown): DraftSummary["thumb"] => {
@@ -349,11 +379,10 @@ const thumbOf = (t: unknown): DraftSummary["thumb"] => {
 /** One row of GET /drafts?limit=..., with the API-relative URLs made absolute. */
 export function rowOf(x: Record<string, unknown>): DraftSummary {
   const s = summarize(x);
-  const num = (v: unknown) => (v == null ? null : Number(v));
   return {
     ...s, thumb: thumbOf(x.thumb), glb_lod: apiUrl(x.glb_lod as string | null), gate_pending: !!x.gate_pending,
-    material: (x.material as string | null) ?? null, quantity: num(x.quantity), ops: num(x.ops), chars: num(x.chars),
-    setup_min: num(x.setup_min), run_min: num(x.run_min), machine_min: num(x.machine_min),
+    material: (x.material as string | null) ?? null, quantity: finiteNum(x.quantity), ops: finiteNum(x.ops), chars: finiteNum(x.chars),
+    setup_min: finiteNum(x.setup_min), run_min: finiteNum(x.run_min), machine_min: finiteNum(x.machine_min),
   };
 }
 
@@ -399,21 +428,24 @@ const http: Api = {
     return [...pending.map(pendingRow), ...(rows as Record<string, unknown>[]).map(summarize)];
   },
   async listPage(q) {
-    const b = (await req(`/drafts?${listParams(q)}`, { signal: q.signal })) as Record<string, unknown>;
-    const rows = ((b.drafts ?? []) as Record<string, unknown>[]).map(rowOf);
+    const b = asObj(await req(`/drafts?${listParams(q)}`, { signal: q.signal }));
+    const rows = (Array.isArray(b.drafts) ? (b.drafts as Record<string, unknown>[]) : []).map(rowOf);
     return {
-      rows, pending: ((b.pending ?? []) as Record<string, unknown>[]).map(pendingRow),
-      next_cursor: (b.next_cursor as string | null) ?? null, total: Number(b.total ?? rows.length),
-      projects: (b.projects as string[] | undefined) ?? [], version: Number(b.version ?? 0),
-      pending_total: b.pending_total == null ? null : Number(b.pending_total),
+      rows,
+      pending: (Array.isArray(b.pending) ? (b.pending as Record<string, unknown>[]) : []).map(pendingRow),
+      next_cursor: (b.next_cursor as string | null) ?? null,
+      total: finiteNum(b.total) ?? rows.length,
+      projects: Array.isArray(b.projects) ? (b.projects as string[]) : [],
+      version: finiteNum(b.version) ?? 0,
+      pending_total: finiteNum(b.pending_total),
     };
   },
   async summary(project, signal) {
-    const b = (await req(`/drafts/summary${project ? `?project=${enc(project)}` : ""}`, { signal })) as Partial<DraftsSummary>;
+    const b = asObj(await req(`/drafts/summary${project ? `?project=${enc(project)}` : ""}`, { signal })) as Partial<DraftsSummary>;
     return {
       total: b.total ?? 0, by_status: b.by_status ?? {}, review: b.review ?? 0, approved: b.approved ?? 0, releasing: b.releasing ?? 0,
       released: b.released ?? 0, failed: b.failed ?? 0, decisions: b.decisions ?? 0, exact: b.exact ?? true,
-      gate_pending: b.gate_pending ?? 0, projects: b.projects ?? [], pending: Number(b.pending ?? 0), version: b.version ?? 0,
+      gate_pending: b.gate_pending ?? 0, projects: b.projects ?? [], pending: finiteNum(b.pending) ?? 0, version: b.version ?? 0,
     };
   },
   async projects(opts) {
@@ -425,13 +457,14 @@ const http: Api = {
     return (await req(`/projects${qs ? `?${qs}` : ""}`, { signal: opts?.signal })) as ProjectsOverview;
   },
   async queue(signal) {
-    const b = (await req("/queue", { signal })) as Partial<QueueState>;
+    const b = asObj(await req("/queue", { signal })) as Partial<QueueState>;
     return { runner: !!b.runner, queue: { queued: 0, running: 0, done: 0, failed: 0, ...(b.queue ?? {}) },
-      workers: b.workers ?? null, version: Number(b.version ?? 0) };
+      workers: b.workers ?? null, version: finiteNum(b.version) ?? 0 };
   },
   async getAsset(url: string, kind: "binary" | "text", signal?: AbortSignal) {
-    const r = await fetch(apiUrl(url), { signal });
-    if (!r.ok) throw new ApiError(r.status, `${r.status}: ${url}`);
+    const target = apiUrl(url);
+    if (!target) throw new ApiError(400, "empty asset url");
+    const r = await fetchOk(target, { signal });
     return (kind === "binary" ? r.arrayBuffer() : r.text()) as never;
   },
   async getDraft(id) {
@@ -441,7 +474,7 @@ const http: Api = {
     if (status === 202 || b.state) throw new DraftPending(b.state ?? "pending", b.error ?? null);
     throw new ApiError(status, "unexpected draft response");
   },
-  async uploadPart(f) {
+  async uploadPart(f, signal) {
     const fd = new FormData();
     if (f.file) fd.append("file", f.file, f.file.name);
     if (f.cut_dxf) fd.append("cut_dxf", f.cut_dxf, f.cut_dxf.name);
@@ -467,10 +500,14 @@ const http: Api = {
     if (f.serialized) fd.append("serialized", "true");
     if (f.requirements?.length) fd.append("requirements", JSON.stringify(f.requirements));
     if (f.notes?.length) fd.append("notes", JSON.stringify(f.notes));
-    fd.append("user", currentUser);
-    const body = (await req("/parts", { method: "POST", body: fd })) as Record<string, unknown> | null;
-    const id = body?.draft_id ?? body?.id ?? null;
-    return { id: id == null ? null : String(id) };
+    if (currentUser) fd.append("user", currentUser);
+    const body = asObj(await req("/parts", { method: "POST", body: fd, signal }));
+    const id = body.draft_id ?? body.id ?? null;
+    return {
+      id: id == null ? null : String(id),
+      state: typeof body.state === "string" ? body.state : undefined,
+      error: body.error == null ? null : String(body.error),
+    };
   },
   async patchOperation(id, seq, patch) {
     const b = await req(`/drafts/${enc(id)}/routing/operations/${seq}`, json("PATCH", patch));
@@ -493,8 +530,8 @@ const http: Api = {
     return isDraft(b) ? absAssets(b) : this.getDraft(id);
   },
   async answerQuestion(id, index, reason) {
-    const b = await req(`/drafts/${enc(id)}/questions/${index}/answer`, json("POST", { reason }));
-    return this.getDraft((b as { draft_id?: string }).draft_id ?? id);
+    const b = asObj(await req(`/drafts/${enc(id)}/questions/${index}/answer`, json("POST", { reason })));
+    return this.getDraft(typeof b.draft_id === "string" && b.draft_id ? b.draft_id : id);
   },
   async attachDrawing(id, file) {
     if (!file) {
@@ -503,30 +540,33 @@ const http: Api = {
     }
     const fd = new FormData();
     fd.append("file", file, file.name);
-    fd.append("user", currentUser);
+    if (currentUser) fd.append("user", currentUser);
     const b = await req(`/drafts/${enc(id)}/drawing/attachment`, { method: "POST", body: fd });
     return isDraft(b) ? absAssets(b) : this.getDraft(id);
   },
   attachedDrawingUrl(id) {
-    return `${BASE}/files/${enc(id)}/shop_drawing.pdf`;
+    return id.trim() ? `${BASE}/files/${enc(id.trim())}/shop_drawing.pdf` : null;
   },
   async bulkConfirm(items, reason) {
     return (await req("/decisions/confirm", json("POST", { items, reason }))) as BulkResult;
   },
-  async reviewRules() {
-    const b = (await req("/shop/review-rules")) as { rules?: ReviewRule[] };
-    return b.rules ?? [];
+  async reviewRules(signal) {
+    const b = asObj(await req("/shop/review-rules", { signal })) as { rules?: ReviewRule[] };
+    return Array.isArray(b.rules) ? b.rules : [];
   },
   async addReviewRule(cause, maxGapPct, reason) {
     return (await req("/shop/review-rules", json("POST", {
       cause, ...(maxGapPct != null ? { max_gap_pct: maxGapPct } : {}), ...(reason ? { reason } : {}) }))) as
       { rule: ReviewRule; applied: { draft_id: string; refs: string[] }[] };
   },
-  async deleteReviewRule(id) {
-    await req(`/shop/review-rules/${enc(id)}`, json("DELETE", {}));
+  async deleteReviewRule(id, opts) {
+    await req(`/shop/review-rules/${enc(id)}`, json("DELETE", {
+      ...(opts?.version ? { base_version: opts.version } : {}),
+      ...(opts?.reason ? { reason: opts.reason } : {}),
+    }));
   },
   async approve(id, accept, reason, withoutDrawing, waiverReason) {
-    guardApproverName();
+    guardApproverName(currentUser);
     const b = await req(`/drafts/${enc(id)}/approve`, json("POST", {
       accept,
       ...(reason ? { reason } : {}),
@@ -536,15 +576,26 @@ const http: Api = {
     return isDraft(b) ? absAssets(b) : this.getDraft(id);
   },
   async release(id) {
-    const b = (await req(`/drafts/${enc(id)}/release`, json("POST", {}))) as { job_id: string };
+    const b = asObj(await req(`/drafts/${enc(id)}/release`, json("POST", {})));
+    if (b.job_id == null || String(b.job_id).trim() === "") {
+      throw new ApiError(502, "502: missing job_id in release response");
+    }
     return { job_id: String(b.job_id) };
   },
-  async me() {
-    const b = (await req("/me")) as Partial<Me>;
-    return { user: b.user ?? null, roles: (b.roles ?? []) as Me["roles"], mode: b.mode ?? "local", label: b.label ?? null };
+  async me(signal) {
+    const b = asObj(await req("/me", { signal }));
+    const roles = Array.isArray(b.roles) ? b.roles.filter((r): r is Me["roles"][number] => typeof r === "string") : [];
+    const rawMode = typeof b.mode === "string" ? b.mode.trim() : "";
+    const mode: Me["mode"] = rawMode === "local" || rawMode === "proxy" || rawMode === "custom" ? rawMode : "proxy";
+    return {
+      user: typeof b.user === "string" ? b.user : null,
+      roles,
+      mode,
+      label: typeof b.label === "string" ? b.label : null,
+    };
   },
   async health() {
-    const b = (await req("/health")) as Record<string, unknown>;
+    const b = asObj(await req("/health"));
     const carbon = (b.carbon ?? null) as HealthInfo["carbon"];
     const rawLabel = (typeof b.erp_label === "string" && b.erp_label.trim())
       ? b.erp_label.trim()
@@ -553,7 +604,7 @@ const http: Api = {
         : "ERP";
     return {
       ok: b.ok !== false,
-      auth_mode: String(b.auth_mode ?? b.auth ?? "local"),
+      auth_mode: String(b.auth_mode ?? b.auth ?? "proxy"),
       erp_label: rawLabel,
       independent_approval: !!b.independent_approval,
       carbon,
@@ -568,32 +619,39 @@ const http: Api = {
     return (await req(`/compare?${p.toString()}`)) as CompareResult;
   },
   exportUrl(id, kind) {
-    return `${BASE}/drafts/${enc(id)}/exports/${enc(kind)}`;
+    return id.trim() && ["traveler", "quote", "fai", "qif", "print"].includes(kind)
+      ? `${BASE}/drafts/${enc(id.trim())}/exports/${enc(kind)}`
+      : null;
   },
   sourceFileUrl(id, kind) {
-    return `${BASE}/drafts/${enc(id)}/files/${enc(kind)}`;
+    return id.trim() && kind.trim()
+      ? `${BASE}/drafts/${enc(id.trim())}/files/${enc(kind.trim())}`
+      : null;
   },
   projectPackageUrl(project) {
     return project.trim() ? `${BASE}/projects/${enc(project.trim())}/package.zip` : null;
   },
   async getJob(jobId) {
-    return normalizeJob(jobId, (await req(`/jobs/${enc(jobId)}`)) as Record<string, unknown>);
+    return normalizeJob(jobId, asObj(await req(`/jobs/${enc(jobId)}`)));
   },
   async getAudit(id) {
-    const b = (await req(`/drafts/${enc(id)}/audit`)) as { audit?: AuditRow[] } | AuditRow[];
-    return Array.isArray(b) ? b : b.audit ?? [];
+    const b = await req(`/drafts/${enc(id)}/audit`);
+    if (Array.isArray(b)) return b as AuditRow[];
+    const audit = asObj(b).audit;
+    return Array.isArray(audit) ? (audit as AuditRow[]) : [];
   },
-  async getFile(id: string, name: string, kind: "binary" | "text") {
-    const r = await fetch(`${BASE}/files/${enc(id)}/${enc(name)}`);
-    if (!r.ok) throw new ApiError(r.status, `${r.status}: ${name}`);
+  async getFile(id: string, name: string, kind: "binary" | "text", signal?: AbortSignal) {
+    const r = await fetchOk(`${BASE}/files/${enc(id)}/${enc(name)}`, { signal });
     return (kind === "binary" ? r.arrayBuffer() : r.text()) as never;
   },
 };
 
 let impl: Promise<Api> | null = null;
 /** Calls that can change what is left to decide; after each, the header's Decisions count refreshes. */
-const CHANGES = new Set<keyof Api>(["uploadPart", "patchOperation", "patchCharacteristic", "answer", "confirmConfirmation",
-  "attachDrawing", "approve", "release", "bulkConfirm", "addReviewRule", "deleteReviewRule"]);
+const CHANGES = new Set<keyof Api>([
+  "uploadPart", "patchOperation", "patchCharacteristic", "answer", "answerQuestion", "confirmConfirmation",
+  "withdraw", "attachDrawing", "approve", "release", "bulkConfirm", "addReviewRule", "deleteReviewRule",
+]);
 export const DECISIONS_EVENT = "mfgr:decisions";
 
 function signalling(a: Api): Api {
@@ -602,13 +660,22 @@ function signalling(a: Api): Api {
     const f = a[k] as unknown as (...args: unknown[]) => Promise<unknown>;
     out[k] = async (...args: unknown[]) => {
       try { return await f.apply(a, args); }
-      finally { window.dispatchEvent(new Event(DECISIONS_EVENT)); }
+      finally {
+        if (typeof window !== "undefined") window.dispatchEvent(new Event(DECISIONS_EVENT));
+      }
     };
   }
   return out as unknown as Api;
 }
 
 export function api(): Promise<Api> {
-  if (!impl) impl = (MOCK ? import("./mock/mockApi").then((m) => m.mockApi) : Promise.resolve(http)).then(signalling);
+  if (!impl) {
+    impl = (MOCK ? import("./mock/mockApi").then((m) => m.mockApi) : Promise.resolve(http))
+      .then(signalling)
+      .catch((err) => {
+        impl = null;
+        throw err;
+      });
+  }
   return impl;
 }

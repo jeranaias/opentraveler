@@ -18,11 +18,16 @@ let localMode = true;
 let typed = "";
 /** App calls this on every render: the auth mode (from GET /me) and the Name field as typed.
  *  In proxy mode the name comes from the sign-in, not the field. */
-export function setActing(local: boolean, typedName: string) { localMode = local; typed = typedName; }
+export function setActing(local: boolean, typedName: string) {
+  if (localMode === local && typed === typedName) return;
+  localMode = local;
+  typed = typedName;
+}
 
 /** Throws when approving would record an empty or script-like typed name (local mode only). */
-export function guardApproverName() {
+export function guardApproverName(explicitName?: string) {
   if (!localMode) return;
-  const p = nameProblem(typed);
+  const candidate = explicitName !== undefined ? explicitName : typed;
+  const p = nameProblem(candidate);
   if (p) throw new Error(`Approval needs a person's name in the Name field: ${p}.`);
 }

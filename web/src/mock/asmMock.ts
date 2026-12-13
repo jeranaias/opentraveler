@@ -15,15 +15,17 @@ import { recordMockRelease } from "../ops/mockOps";
 import type { AsmApi, OutputName } from "../asm/api";
 import { approveBlock, limitLabel } from "../asm/logic";
 import type { AsmSummary, AssemblyView, HistoryRow, Scene } from "../asm/types";
+import { canonicalSha256 } from "./sha256";
 
 const MESHES = import.meta.glob("./asm/meshes/*.glb", { query: "?url", import: "default", eager: true }) as Record<string, string>;
 const OUTPUT_URLS = import.meta.glob("./asm/outputs/**/*", { query: "?url", import: "default", eager: true }) as Record<string, string>;
 const OUTPUT_TEXTS = import.meta.glob("./asm/outputs/**/*", { query: "?raw", import: "default" }) as Record<string, () => Promise<string>>;
 
-const KEY = "mfgr.asm.samples.v2";
+const KEY = "mfgr.asm.samples.v3";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 const now = () => new Date().toISOString();
+const actor = () => getUser() || "engineer";
 
 interface SampleEntry {
   id: string;
@@ -66,14 +68,29 @@ function initialStore(): Record<string, AsmState> {
   return out;
 }
 
+function isValidAsmState(x: unknown): x is AsmState {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return false;
+  const st = x as Partial<AsmState>;
+  if (!st.view || typeof st.view !== "object" || !st.scene || typeof st.scene !== "object") return false;
+  if (typeof st.view.id !== "string" || typeof st.view.root !== "string") return false;
+  if (!st.view.mbom || !Array.isArray(st.view.operations) || !Array.isArray(st.view.checks)) return false;
+  if (!Array.isArray(st.history)) return false;
+  return true;
+}
+
 function load(): Record<string, AsmState> {
   try {
     const raw = sessionStorage.getItem(KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, AsmState>;
-      if (parsed && typeof parsed === "object" && Object.keys(parsed).length > 0) return parsed;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const entries = Object.entries(parsed);
+        if (entries.length > 0 && entries.every(([, v]) => isValidAsmState(v))) {
+          return parsed as Record<string, AsmState>;
+        }
+      }
     }
-  } catch { /* storage blocked */ }
+  } catch { /* storage blocked or corrupted */ }
   return initialStore();
 }
 
@@ -83,7 +100,7 @@ function save() {
 }
 
 function entryOf(id: string): AsmState {
-  const st = store[id];
+  const st = Object.prototype.hasOwnProperty.call(store, id) ? store[id] : undefined;
   if (!st) throw new ApiError(404, `not found: ${id}`);
   return st;
 }
@@ -94,11 +111,23 @@ function find(id: string): AssemblyView {
 
 function audit(id: string, action: string, field: string | null, old: unknown, nw: unknown, reason?: string | null) {
   const st = entryOf(id);
-  st.history.push({ seq: st.history.length + 1, at: now(), actor: getUser(), action, field, old, new: nw, reason: reason ?? null });
+  st.history.push({ seq: st.history.length + 1, at: now(), actor: actor(), action, field, old, new: nw, reason: reason ?? null });
 }
 
 function needReason(reason: string | undefined | null, what: string) {
   if (!(reason ?? "").trim()) throw new ApiError(422, `${what} needs a reason`);
+}
+
+const GEOMETRY_GATES = new Set(["ASM-08", "ASM-09", "ASM-10", "ASM-11", "ASM-12", "ASM-13"]);
+
+function invalidateGeometryChecks(v: AssemblyView, why: string) {
+  for (const c of v.checks) {
+    if (!GEOMETRY_GATES.has(c.id)) continue;
+    c.ok = false;
+    c.waived = false;
+    c.waivers = [];
+    if (!c.findings.includes(why)) c.findings = [...c.findings, why];
+  }
 }
 
 /** an edit to an approved assembly voids the approval */
@@ -112,10 +141,13 @@ function edited(id: string, v: AssemblyView) {
 async function done(v: AssemblyView): Promise<AssemblyView> { save(); await wait(100); return clone(v); }
 
 function hash(v: AssemblyView): string {
-  const s = JSON.stringify([v.mbom, v.operations]);
-  let h1 = 0x811c9dc5, h2 = 0x1234567;
-  for (let i = 0; i < s.length; i++) { h1 = Math.imul(h1 ^ s.charCodeAt(i), 16777619); h2 = Math.imul(h2 + s.charCodeAt(i), 2654435761); }
-  return ((h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0")).repeat(4);
+  return canonicalSha256({
+    mbom: v.mbom,
+    operations: v.operations,
+    checks: v.checks,
+    waivers: v.waivers ?? [],
+    revision: v.revision,
+  });
 }
 
 function summarizeAsm(st: AsmState): AsmSummary {
@@ -193,11 +225,12 @@ export const asmMock: AsmApi = {
     } else {
       throw new ApiError(422, `the sample supports phantom and qty changes; run the server for ${action}`);
     }
-    v.changes.push({ seq: v.changes.length + 1, at: now(), by: getUser(), action, target: String(body.line), reason });
+    v.changes.push({ seq: v.changes.length + 1, at: now(), by: actor(), action, target: String(body.line), reason });
     v.bom_rows.mbom = v.bom_rows.mbom.map((r) => {
       const ln = v.mbom.lines.find((l) => l.id === r.line);
       return ln ? { ...r, qty: ln.qty, phantom: ln.phantom } : r;
     });
+    invalidateGeometryChecks(v, "MBOM changed; re-draft or waive gates");
     audit(id, `mbom_${action}`, String(body.line), null, body, reason);
     return done(v);
   },
@@ -205,10 +238,31 @@ export const asmMock: AsmApi = {
     const v = find(id);
     const op = v.operations.find((o) => o.seq === seq);
     if (!op) throw new ApiError(404, `no op ${seq}`);
+    const ALLOWED_OP_FIELDS = new Set([
+      "title", "kind", "minutes", "fixtures", "works_on", "partner", "setup_min",
+      "fit_min_per_part", "fixed_min", "work_center_id", "unattended_cure_min", "labour_share", "text",
+    ]);
+    const entries = Object.entries(changes);
+    for (const [k, val] of entries) {
+      if (!ALLOWED_OP_FIELDS.has(k)) throw new ApiError(422, `field '${k}' cannot be edited on operation ${seq}`);
+      if (["setup_min", "fit_min_per_part", "fixed_min", "unattended_cure_min", "labour_share"].includes(k)
+        && (typeof val !== "number" || !Number.isFinite(val) || val < 0)) {
+        throw new ApiError(422, `${k} must be a finite non-negative number`);
+      }
+      if ((k === "fixtures" || k === "works_on") && !Array.isArray(val)) {
+        throw new ApiError(422, `${k} must be a list`);
+      }
+    }
     edited(id, v);
     const old: Record<string, unknown> = {};
-    for (const [k, val] of Object.entries(changes)) { old[k] = (op as unknown as Record<string, unknown>)[k]; (op as unknown as Record<string, unknown>)[k] = val; }
+    for (const [k, val] of entries) {
+      old[k] = (op as unknown as Record<string, unknown>)[k];
+      (op as unknown as Record<string, unknown>)[k] = val;
+    }
     op.source = "edited";
+    if (entries.some(([k]) => k === "fixtures" || k === "works_on" || k === "kind")) {
+      invalidateGeometryChecks(v, `Operation ${seq} edited; re-draft or waive gates`);
+    }
     audit(id, "edit_op", String(seq), old, changes, reason);
     return done(v);
   },
@@ -223,6 +277,7 @@ export const asmMock: AsmApi = {
     if (st.scene.steps?.[String(seq)]) {
       st.scene.steps[String(seq)].paths = { ...st.scene.steps[String(seq)].paths, [line]: waypoints };
     }
+    invalidateGeometryChecks(v, `Insertion path edited on op ${seq}; re-draft or waive gates`);
     audit(id, "update_op_path", `${seq}:${line}`, null, { waypoints }, reason ?? "Updated insertion path waypoints");
     return done(v);
   },
@@ -237,9 +292,28 @@ export const asmMock: AsmApi = {
     const map = new Map(order.map((s, i) => [s, (i + 1) * 10]));
     v.operations = order.map((s) => ({ ...by.get(s)!, seq: map.get(s)! }));
     for (const i of st.scene.instances) if (i.step != null) i.step = map.get(i.step) ?? i.step;
+    if (st.scene.steps) {
+      const nextSteps: typeof st.scene.steps = {};
+      for (const [k, val] of Object.entries(st.scene.steps)) {
+        const oldSeq = Number(k);
+        const newSeq = Number.isFinite(oldSeq) ? (map.get(oldSeq) ?? oldSeq) : k;
+        nextSteps[String(newSeq)] = val;
+      }
+      st.scene.steps = nextSteps;
+    }
+    for (const serial of v.serials) {
+      const nextOps: typeof serial.ops = {};
+      for (const [k, val] of Object.entries(serial.ops ?? {})) {
+        const oldSeq = Number(k);
+        const newSeq = Number.isFinite(oldSeq) ? (map.get(oldSeq) ?? oldSeq) : k;
+        nextOps[String(newSeq)] = val;
+      }
+      serial.ops = nextOps;
+    }
     st.scene.ops = v.operations.map((o) => ({ seq: o.seq, title: o.title, kind: o.kind, fixtures: o.fixtures, works_on: o.works_on, partner: o.partner }));
     for (const k of v.kits) k.seq = map.get(k.seq) ?? k.seq;
     v.kits.sort((a, b) => a.seq - b.seq);
+    invalidateGeometryChecks(v, "Operation sequence changed; re-draft or waive gates");
     audit(id, "reorder_ops", null, { order: have }, { order }, reason);
     return done(v);
   },
@@ -316,11 +390,16 @@ export const asmMock: AsmApi = {
     const v = find(id);
     edited(id, v);
     const list = v.waivers ?? (v.waivers = []);
-    const wid = `W${String(list.length + 1).padStart(3, "0")}`;
+    let nextNum = list.reduce((m, item) => Math.max(m, Number(/^W(\d+)$/.exec(item.id)?.[1] ?? 0)), 0) + 1;
+    let wid = `W${String(nextNum).padStart(3, "0")}`;
+    while (list.some((item) => item.id === wid)) {
+      nextNum += 1;
+      wid = `W${String(nextNum).padStart(3, "0")}`;
+    }
     const opSeq = opts?.op_seq ?? opts?.op ?? null;
     const partRef = (opts?.part_ref ?? opts?.ref ?? "") || null;
     const role = opts?.role ?? "approver";
-    const w = { id: wid, gate, ref: partRef, op: opSeq, op_seq: opSeq, part_ref: partRef, role, reason: reason.trim(), by: getUser(), at: now() };
+    const w = { id: wid, gate, ref: partRef, op: opSeq, op_seq: opSeq, part_ref: partRef, role, reason: reason.trim(), by: actor(), at: now() };
     list.push(w);
     for (const c of v.checks) {
       if (c.id === gate) {
@@ -353,7 +432,9 @@ export const asmMock: AsmApi = {
     const v = find(id);
     const b = approveBlock(v);
     if (b) throw new ApiError(409, b);
-    v.status = "approved"; v.approved_by = getUser(); v.approved_at = now(); v.approval_sha256 = hash(v); v.approval_valid = true;
+    const sha256 = hash(v);
+    if (!/^[0-9a-f]{64}$/i.test(sha256)) throw new ApiError(500, "invalid approval sha256 digest");
+    v.status = "approved"; v.approved_by = actor(); v.approved_at = now(); v.approval_sha256 = sha256; v.approval_valid = true;
     audit(id, "approve", "status", "in_review", "approved", reason);
     return done(v);
   },
@@ -361,13 +442,16 @@ export const asmMock: AsmApi = {
     const st = entryOf(id);
     const v = st.view;
     if (v.status !== "approved") throw new ApiError(409, `only an approved assembly is released; ${id} is ${v.status}`);
+    if (!v.approval_sha256 || !/^[0-9a-f]{64}$/i.test(v.approval_sha256) || !v.approval_valid) {
+      throw new ApiError(409, "release blocked: valid 64-hex approval sha256 required");
+    }
     const job = `job_${Math.random().toString(16).slice(2, 14)}`;
     const built = v.mbom.lines.filter((l) => v.mbom.lines.some((c) => c.parent === l.child)).map((l) => l.child);
     const asms = [...new Set([...built, v.root])];
     const at = now();
     st.jobs[job] = { state: "done", result: { ok: true, methods: Object.fromEntries(asms.map((a, i) => [a, `mm_${i + 1}`])), readback_diff: [], calls: 40 } };
     v.status = "released";
-    v.release = { backend: "mock", by: getUser(), at, result: st.jobs[job].result };
+    v.release = { backend: "mock", by: actor(), at, result: st.jobs[job].result };
     recordMockRelease({
       id: job,
       job_id: job,
@@ -377,12 +461,12 @@ export const asmMock: AsmApi = {
       description: `${v.mbom.items[v.root]?.description ?? v.root} (assembly)`,
       project: v.project || "Bracket Kit",
       draft_revision: 1,
-      requested_by: getUser(),
+      requested_by: actor(),
       requested_at: at,
-      approved_by: v.approved_by ?? getUser(),
+      approved_by: v.approved_by ?? actor(),
       approved_at: v.approved_at ?? at,
       approval_auth: "local",
-      content_sha256: v.approval_sha256 ?? hash(v),
+      content_sha256: v.approval_sha256,
       released_at: at,
       finished_at: at,
       target: { backend: "mock", instance: "mock-carbon", app_url: null, recorded: true },
@@ -411,7 +495,7 @@ export const asmMock: AsmApi = {
     if (v.status !== "approved" && v.status !== "released") throw new ApiError(409, "serials are made from an approved assembly");
     for (const s of serials) {
       if (v.serials.some((u) => u.serial === s)) throw new ApiError(409, `serial ${s} exists`);
-      v.serials.push({ serial: s, mbom_sha256: v.approval_sha256 ?? "", created_at: now(), created_by: getUser(), ops: {} });
+      v.serials.push({ serial: s, mbom_sha256: v.approval_sha256 ?? "", created_at: now(), created_by: actor(), ops: {} });
     }
     audit(id, "serials", null, null, { serials }, null);
     return done(v);
@@ -421,38 +505,32 @@ export const asmMock: AsmApi = {
     const unit = v.serials.find((s) => s.serial === serial);
     const op = v.operations.find((o) => o.seq === seq);
     if (!unit || !op) throw new ApiError(422, unit ? `no op ${seq}` : `no serial ${serial}`);
+    const isEmptyVal = (val: unknown) => val == null || String(val).trim() === "";
     const out: string[] = [];
     for (const ip of op.inspection) {
       const val = values[ip.id];
-      if (val == null || val === "" || ip.nominal == null) continue;
+      if (isEmptyVal(val) || ip.nominal == null) continue;
       const x = Number(val);
       if (Number.isFinite(x) && (x > ip.nominal + (ip.plus ?? 0) + 1e-9 || x < ip.nominal - (ip.minus ?? 0) - 1e-9)) out.push(ip.id);
     }
     if (status === "done") {
-      const missing = op.inspection.filter((ip) => ip.nominal != null && !values[ip.id]).map((ip) => `${ip.id} (${limitLabel(ip)})`);
+      const missing = op.inspection.filter((ip) => ip.nominal != null && isEmptyVal(values[ip.id])).map((ip) => `${ip.id} (${limitLabel(ip)})`);
       if (missing.length) throw new ApiError(422, `op ${seq}: record ${missing.join(", ")} before signing off`);
       if (out.length && !ncr) throw new ApiError(422, `op ${seq}: ${out.join(", ")} out of limit; raise an NCR and give its number`);
       const prior = v.operations.filter((o) => o.seq < seq && (unit.ops[String(o.seq)]?.status ?? "open") === "open").map((o) => o.seq);
       if (prior.length) throw new ApiError(422, `op ${seq}: ops ${prior.join(", ")} are not signed off yet`);
     }
-    unit.ops[String(seq)] = { status: status as "open" | "done" | "ncr", by: status !== "open" ? getUser() : null, at: status !== "open" ? now() : null, actual_min: status !== "open" ? (actualMin ?? null) : null, values, out_of_limit: out, ncr: ncr || null };
+    unit.ops[String(seq)] = { status: status as "open" | "done" | "ncr", by: status !== "open" ? actor() : null, at: status !== "open" ? now() : null, actual_min: status !== "open" ? (actualMin ?? null) : null, values, out_of_limit: out, ncr: ncr || null };
     audit(id, "signoff", `${serial}:${seq}`, null, unit.ops[String(seq)], null);
     return done(v);
   },
   outputUrl(id, name: OutputName) {
-    const exact = OUTPUT_URLS[`./asm/outputs/${id}/${name}`];
-    if (exact) return exact;
-    // Fallback to the highest numbered drawing sheet if a specific sheet URL is requested
-    if (name.endsWith(".svg")) {
-      return OUTPUT_URLS[`./asm/outputs/${id}/drawing-4.svg`] ?? OUTPUT_URLS[`./asm/outputs/${id}/drawing-1.svg`] ?? null;
-    }
-    return null;
+    return OUTPUT_URLS[`./asm/outputs/${id}/${name}`] ?? null;
   },
   dfaChangeRequestUrl(_id, _findingId) { return null; },
   async outputText(id, name) {
     await wait(80);
-    const loader = OUTPUT_TEXTS[`./asm/outputs/${id}/${name}`]
-      ?? (name.endsWith(".svg") ? (OUTPUT_TEXTS[`./asm/outputs/${id}/drawing-4.svg`] ?? OUTPUT_TEXTS[`./asm/outputs/${id}/drawing-1.svg`]) : undefined);
+    const loader = OUTPUT_TEXTS[`./asm/outputs/${id}/${name}`];
     if (loader) return loader();
     throw new ApiError(404, `The browser demo does not include ${name}: run the local server to generate it.`);
   },

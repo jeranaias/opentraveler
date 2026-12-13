@@ -9,8 +9,20 @@ export interface PrintState { rows: ReqRow[]; datums: DatumRow[]; notes: string 
 export const emptyPrint = (): PrintState => ({ rows: [], datums: [], notes: "" });
 const blankRow = (): ReqRow => ({ feature: "", nominal: "", plus: "", minus: "", critical: false, note: "" });
 
-const num = (s: string) => Number(s.trim().replace(",", "."));
-const isNum = (s: string) => s.trim() !== "" && Number.isFinite(num(s));
+const STRICT_DEC = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+const MAX_META_BYTES = 4 * 1024 * 1024;
+const num = (s: string) => Number(s.trim());
+const isNum = (s: string) => {
+  const t = s.trim();
+  return STRICT_DEC.test(t) && Number.isFinite(Number(t));
+};
+
+function parseCritical(v: unknown): boolean {
+  if (typeof v === "boolean") return v;
+  if (typeof v === "number") return v === 1;
+  if (typeof v === "string") return /^(true|yes|y|1|critical|key)$/i.test(v.trim());
+  return false;
+}
 
 /** Problems that block submit, per row index. */
 export function rowProblems(r: ReqRow): string | null {
@@ -28,7 +40,7 @@ export function rowProblems(r: ReqRow): string | null {
 export function toRequest(p: PrintState): { requirements: PrintRequirement[]; notes: string[] } {
   const requirements = p.rows.filter((r) => r.feature.trim() && isNum(r.nominal)).map((r) => ({
     feature: r.feature.trim(), nominal: num(r.nominal),
-    plus: isNum(r.plus) ? num(r.plus) : 0, minus: isNum(r.minus) ? num(r.minus) : 0,
+    plus: isNum(r.plus) ? Math.abs(num(r.plus)) : 0, minus: isNum(r.minus) ? Math.abs(num(r.minus)) : 0,
     critical: r.critical, note: r.note.trim() || null,
   }));
   const notes = [
@@ -52,7 +64,7 @@ export function parsePrint(text: string): { print: PrintState; fields: MetaField
   const fromRow = (r: Record<string, unknown>): ReqRow => ({
     feature: String(r.feature ?? ""), nominal: r.nominal == null ? "" : String(r.nominal),
     plus: r.plus == null ? "" : String(r.plus), minus: r.minus == null ? "" : String(r.minus),
-    critical: !!r.critical, note: r.note == null ? "" : String(r.note),
+    critical: parseCritical(r.critical), note: r.note == null ? "" : String(r.note),
   });
   const takeNotes = (notes: unknown[]) => {
     const rest: string[] = [];
@@ -85,9 +97,10 @@ export function parsePrint(text: string): { print: PrintState; fields: MetaField
     // "Bore dia 47 +0.025/-0" or "Length 120 ±0.2"
     const tol = /^(.*?)\s+(-?\d+(?:\.\d+)?)\s*(?:\+(\d*\.?\d+)\s*\/\s*-(\d*\.?\d+)|±\s*(\d*\.?\d+))\s*(.*)$/.exec(s);
     if (cells.length >= 2 && isNum(cells[1])) {
-      const crit = cells.slice(4).find((c) => /^(critical|yes|y|true|key|1)$/i.test(c));
-      const note = cells.slice(4).filter((c) => c !== crit).join(", ");
-      out.rows.push({ feature: cells[0], nominal: cells[1], plus: cells[2] ?? "", minus: (cells[3] ?? "").replace(/^-/, ""), critical: !!crit, note });
+      const critIdx = cells.slice(4).findIndex((c) => /^(critical|yes|y|true|false|no|n|0|key|1)$/i.test(c));
+      const critRaw = critIdx >= 0 ? cells[4 + critIdx] : "";
+      const note = cells.slice(4).filter((_, idx) => idx !== critIdx).join(", ");
+      out.rows.push({ feature: cells[0], nominal: cells[1], plus: cells[2] ?? "", minus: (cells[3] ?? "").replace(/^-/, ""), critical: parseCritical(critRaw), note });
     } else if (tol) {
       const pm = tol[5];
       out.rows.push({ feature: tol[1], nominal: tol[2], plus: pm ?? tol[3], minus: pm ?? tol[4], critical: /critical/i.test(tol[6]), note: tol[6].replace(/critical/i, "").trim() });
@@ -107,7 +120,9 @@ export function PrintRequirements(props: {
   disabled?: boolean;
 }) {
   const p = props.value;
-  const set = (patch: Partial<PrintState>) => props.onChange({ ...p, ...patch });
+  const latestRef = useRef(p);
+  latestRef.current = p;
+  const set = (patch: Partial<PrintState>) => props.onChange({ ...latestRef.current, ...patch });
   const [paste, setPaste] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -115,23 +130,36 @@ export function PrintRequirements(props: {
   const load = (text: string, from: string) => {
     try {
       const r = parsePrint(text);
+      const cur = latestRef.current;
+      const keepRows = cur.rows.filter((x) =>
+        x.feature.trim() || x.nominal.trim() || x.plus.trim() || x.minus.trim() || x.note.trim());
       const merged: PrintState = {
-        rows: [...p.rows.filter((x) => x.feature.trim()), ...r.print.rows],
-        datums: [...p.datums, ...r.print.datums],
-        notes: [p.notes, r.print.notes].filter(Boolean).join("\n"),
+        rows: [...keepRows, ...r.print.rows],
+        datums: [...cur.datums, ...r.print.datums],
+        notes: [cur.notes, r.print.notes].filter(Boolean).join("\n"),
       };
       props.onChange(merged);
-      props.onFields(r.fields);
+      if (Object.keys(r.fields).length > 0) props.onFields(r.fields);
       setMsg({ text: `${from}: ${r.read} requirement${r.read === 1 ? "" : "s"}, ${r.print.datums.length} datum${r.print.datums.length === 1 ? "" : "s"}`, err: false });
       setPaste(null);
     } catch (e) {
-      setMsg({ text: `${from}: ${String((e as Error).message ?? e)}`, err: true });
+      setMsg({ text: `${from}: ${e instanceof Error ? e.message : String(e ?? "parse error")}`, err: true });
     }
   };
-  const updRow = (i: number, patch: Partial<ReqRow>) => set({ rows: p.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
-  const updDatum = (i: number, patch: Partial<DatumRow>) => set({ datums: p.datums.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+  const updRow = (i: number, patch: Partial<ReqRow>) => set({ rows: latestRef.current.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+  const updDatum = (i: number, patch: Partial<DatumRow>) => set({ datums: latestRef.current.datums.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
   const n = toRequest(p).requirements.length;
-  const nextLetter = String.fromCharCode(65 + Math.min(25, p.datums.length));
+  const usedLetters = new Set(p.datums.map((d) => d.letter.trim().toUpperCase()).filter((c) => /^[A-Z]$/.test(c)));
+  let nextLetter: string | null = null;
+  for (let code = 65; code <= 90; code++) {
+    const ch = String.fromCharCode(code);
+    if (!usedLetters.has(ch)) { nextLetter = ch; break; }
+  }
+  const datumDupCounts = new Map<string, number>();
+  for (const d of p.datums) {
+    const ch = d.letter.trim().toUpperCase();
+    if (ch) datumDupCounts.set(ch, (datumDupCounts.get(ch) ?? 0) + 1);
+  }
 
   return (
     <section className="printreq">
@@ -144,7 +172,20 @@ export function PrintRequirements(props: {
           <button type="button" className="btn small" disabled={props.disabled} onClick={() => file.current?.click()}>Load meta.json</button>
           <button type="button" className="btn small" disabled={props.disabled} onClick={() => setPaste((x) => (x == null ? "" : null))}>Paste</button>
           <input ref={file} type="file" accept=".json,application/json" hidden
-            onChange={async (e) => { const fl = e.target.files?.[0]; e.target.value = ""; if (fl) load(await fl.text(), fl.name); }} />
+            onChange={async (e) => {
+              const fl = e.target.files?.[0];
+              e.target.value = "";
+              if (!fl) return;
+              if (fl.size > MAX_META_BYTES) {
+                setMsg({ text: `${fl.name}: exceeds 4 MB limit`, err: true });
+                return;
+              }
+              try {
+                load(await fl.text(), fl.name);
+              } catch (err) {
+                setMsg({ text: `${fl.name}: ${err instanceof Error ? err.message : String(err ?? "read failed")}`, err: true });
+              }
+            }} />
         </span>
       </div>
       {msg && <div className={msg.err ? "err-box" : "pr-msg"}>{msg.text}</div>}
@@ -185,22 +226,29 @@ export function PrintRequirements(props: {
       )}
       <div className="pr-row-acts">
         <button type="button" className="btn small ghost" disabled={props.disabled} onClick={() => set({ rows: [...p.rows, blankRow()] })}>+ Requirement</button>
-        <button type="button" className="btn small ghost" disabled={props.disabled} onClick={() => set({ datums: [...p.datums, { letter: nextLetter, feature: "" }] })}>+ Datum</button>
+        <button type="button" className="btn small ghost" disabled={props.disabled || nextLetter == null}
+          title={nextLetter == null ? "All 26 datum letters A–Z are in use" : undefined}
+          onClick={() => { if (nextLetter) set({ datums: [...p.datums, { letter: nextLetter, feature: "" }] }); }}>+ Datum</button>
       </div>
       {p.datums.length > 0 && (
         <div className="pr-datums">
-          {p.datums.map((d, i) => (
-            <div key={i} className="pr-datum">
-              <span className="faint">Datum</span>
-              <input className="dl" value={d.letter} maxLength={1} disabled={props.disabled} aria-label="Datum letter"
-                onChange={(e) => updDatum(i, { letter: e.target.value.toUpperCase() })} />
-              <span className="faint">=</span>
-              <input value={d.feature} placeholder="25 H7 bore, bottom face, front journal…" disabled={props.disabled}
-                onChange={(e) => updDatum(i, { feature: e.target.value })} />
-              <button type="button" className="btn small icon ghost" aria-label="Remove datum" disabled={props.disabled}
-                onClick={() => set({ datums: p.datums.filter((_, j) => j !== i) })}>×</button>
-            </div>
-          ))}
+          {p.datums.map((d, i) => {
+            const letter = d.letter.trim().toUpperCase();
+            const badLetter = !/^[A-Z]$/.test(letter) || (datumDupCounts.get(letter) ?? 0) > 1;
+            return (
+              <div key={i} className={`pr-datum${badLetter ? " bad" : ""}`} title={badLetter ? "Use a unique A–Z datum letter" : undefined}>
+                <span className="faint">Datum</span>
+                <input className="dl" value={d.letter} maxLength={1} disabled={props.disabled} aria-label="Datum letter"
+                  aria-invalid={badLetter || undefined}
+                  onChange={(e) => updDatum(i, { letter: e.target.value.toUpperCase().replace(/[^A-Z]/g, "") })} />
+                <span className="faint">=</span>
+                <input value={d.feature} placeholder="25 H7 bore, bottom face, front journal…" disabled={props.disabled}
+                  onChange={(e) => updDatum(i, { feature: e.target.value })} />
+                <button type="button" className="btn small icon ghost" aria-label="Remove datum" disabled={props.disabled}
+                  onClick={() => set({ datums: p.datums.filter((_, j) => j !== i) })}>×</button>
+              </div>
+            );
+          })}
         </div>
       )}
       <label className="pr-notes">

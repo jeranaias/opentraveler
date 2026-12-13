@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { MOCK } from "../api";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { MOCK, api } from "../api";
 import { fmtTime } from "../format";
 import { opsApi } from "../ops/opsApi";
 import type { ConnTest, ConnectionStatus, MappingCheck, People, PersonRow } from "../ops/types";
@@ -35,17 +35,19 @@ function TestLine(props: { t: ConnTest | null; busy: boolean; erpLabel: string }
   );
 }
 
-function MappingTable(props: { m: MappingCheck; erpLabel: string }) {
-  const { m, erpLabel } = props;
+function MappingTable(props: { m: MappingCheck; erpLabel: string; canSeePaths: boolean }) {
+  const { m, erpLabel, canSeePaths } = props;
   if (!m.ok) return <div className="warn-box">{m.error}</div>;
-  const wcUnmapped = m.unmapped?.work_centers.length ?? 0;
-  const matUnmapped = m.unmapped?.materials.length ?? 0;
-  const toolUnmapped = m.unmapped?.tools?.length ?? 0;
+  const wcs = m.work_centers ?? [];
+  const mats = m.materials ?? [];
   const tools = m.tools ?? [];
+  const wcUnmapped = m.unmapped?.work_centers?.length ?? wcs.filter((w) => !w.mapped).length;
+  const matUnmapped = m.unmapped?.materials?.length ?? mats.filter((x) => !x.mapped).length;
+  const toolUnmapped = m.unmapped?.tools?.length ?? tools.filter((t) => !t.mapped).length;
   return (
     <div className="map-check">
       <p className="muted">
-        Shop <b>{m.shop}</b> against {m.mapping.file_set ? <>the mapping file <span className="num">{m.mapping.file}</span></> : "no mapping file (MFGR_CARBON_MAPPING is not set)"}.
+        Shop <b>{m.shop}</b> against {m.mapping?.file_set ? (canSeePaths ? <>the mapping file <span className="num">{m.mapping.file}</span></> : "configured server mapping file") : "no mapping file (MFGR_CARBON_MAPPING is not set)"}.
         {" "}{wcUnmapped + matUnmapped + toolUnmapped === 0 ? "Everything is mapped." : `${wcUnmapped} work center(s), ${matUnmapped} material(s) and ${toolUnmapped} tool(s) are unmapped.`}
         {m.carbon_note && <span className="faint"> {m.carbon_note}.</span>}
         {" "}<a href="#/shop">Edit the shop</a>
@@ -53,7 +55,7 @@ function MappingTable(props: { m: MappingCheck; erpLabel: string }) {
       <table className="grid compact">
         <thead><tr><th>Work center</th><th>Kind</th><th>{erpLabel} id</th><th>In {erpLabel}</th></tr></thead>
         <tbody>
-          {m.work_centers.map((w) => (
+          {wcs.map((w) => (
             <tr key={w.id} className={w.mapped ? "" : "flagged"}>
               <td><span className="num">{w.id}</span> <span className="muted">{w.name}</span></td>
               <td className="muted">{w.kind}{w.mapped_by === "outside" && <span className="faint"> (supplier process)</span>}</td>
@@ -66,7 +68,7 @@ function MappingTable(props: { m: MappingCheck; erpLabel: string }) {
       <table className="grid compact">
         <thead><tr><th>Material</th><th>{erpLabel} material item</th></tr></thead>
         <tbody>
-          {m.materials.map((x) => (
+          {mats.map((x) => (
             <tr key={x.code} className={x.mapped ? "" : "flagged"}>
               <td><span className="num">{x.code}</span> <span className="muted">{x.name}</span></td>
               <td>{x.carbon_id ? <span className="num">{x.carbon_id}</span> : <span className="warn-text">unmapped: no stock line is written</span>}</td>
@@ -83,7 +85,7 @@ function MappingTable(props: { m: MappingCheck; erpLabel: string }) {
           {tools.map((t) => (
             <tr key={t.id} className={t.mapped ? "" : "flagged"}>
               <td><span className="num">{t.id}</span> <span className="muted">{t.name}</span></td>
-              <td className="muted">{t.kind}{t.diameter_mm != null && <span className="num"> Ø{t.diameter_mm}</span>}{t.mapped_by === "mapping file" && <span className="faint"> (mapping file)</span>}</td>
+              <td className="muted">{t.kind}{t.diameter_mm != null && <span className="num"> Ø{t.diameter_mm} mm</span>}{t.mapped_by === "mapping file" && <span className="faint"> (mapping file)</span>}</td>
               <td>{t.carbon_item ? <span className="num">{t.carbon_item}</span> : <span className="warn-text">unmapped: flagged, not written</span>}</td>
               <td>{t.in_carbon == null ? <span className="faint">not checked</span> : t.in_carbon ? <span className="ops-ok">yes</span> : <span className="ops-bad">missing</span>}</td>
             </tr>
@@ -94,36 +96,74 @@ function MappingTable(props: { m: MappingCheck; erpLabel: string }) {
   );
 }
 
-function Connections(props: { erpLabel: string }) {
-  const { erpLabel } = props;
+function Connections(props: { erpLabel: string; canSeeAdmin: boolean }) {
+  const { erpLabel, canSeeAdmin } = props;
   const [s, setS] = useState<ConnectionStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [mapErr, setMapErr] = useState<string | null>(null);
   const [test, setTest] = useState<ConnTest | null>(null);
   const [busy, setBusy] = useState<"" | "test" | "map">("");
   const [map, setMap] = useState<MappingCheck | null>(null);
+  const runCtl = useRef<AbortController | null>(null);
+  const seqRef = useRef(0);
 
   useEffect(() => {
-    (async () => {
-      try { const st = await opsApi.connection(); setS(st); setTest(st.last_test); }
-      catch (e) { setErr(String((e as Error).message ?? e)); }
+    const ac = new AbortController();
+    void (async () => {
+      try {
+        const st = await opsApi.connection(ac.signal);
+        if (ac.signal.aborted) return;
+        setS(st);
+        setTest(st.last_test);
+      } catch (e) {
+        if (!ac.signal.aborted && (e as Error)?.name !== "AbortError") {
+          setErr(e instanceof Error ? e.message : String(e));
+        }
+      }
     })();
+    return () => { ac.abort(); runCtl.current?.abort(); };
   }, []);
 
   const run = async (what: "test" | "map") => {
+    runCtl.current?.abort();
+    const ac = new AbortController();
+    runCtl.current = ac;
+    const seq = ++seqRef.current;
     setBusy(what);
+    if (what === "map") { setMapErr(null); setMap(null); }
     try {
-      if (what === "test") setTest(await opsApi.testConnection());
-      else setMap(await opsApi.checkMapping());
+      if (what === "test") {
+        const res = await opsApi.testConnection(ac.signal);
+        if (!ac.signal.aborted && seq === seqRef.current) setTest(res);
+      } else {
+        const res = await opsApi.checkMapping(ac.signal);
+        if (!ac.signal.aborted && seq === seqRef.current) setMap(res);
+      }
     } catch (e) {
-      const msg = String((e as Error).message ?? e);
-      if (what === "test") setTest({ at: new Date().toISOString(), ok: false, backend: s?.carbon.backend ?? "", instance: null, error: msg });
-      else setErr(msg);
-    } finally { setBusy(""); }
+      if (ac.signal.aborted || (e as Error)?.name === "AbortError" || seq !== seqRef.current) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      if (what === "test") {
+        setTest({
+          at: new Date().toISOString(),
+          ok: false,
+          mock: !!s?.carbon.is_mock,
+          backend: s?.carbon.backend ?? "unknown",
+          instance: s?.carbon.instance ?? null,
+          error: msg,
+          message: msg,
+        });
+      } else {
+        setMapErr(msg);
+      }
+    } finally {
+      if (seq === seqRef.current) setBusy("");
+    }
   };
 
   if (err && !s) return <div className="err-box">Could not load the connection: {err}</div>;
   if (!s) return <div className="empty">Loading…</div>;
   const c = s.carbon;
+  const notLive = c.is_mock || c.backend !== "http";
   return (
     <>
       <section className="card ops-card">
@@ -138,20 +178,25 @@ function Connections(props: { erpLabel: string }) {
           {c.backend === "http" && <Row k="API key"><SetChip on={c.api_key_set} /> <span className="faint">never shown</span></Row>}
           {c.backend === "db" && <Row k="Database URL"><SetChip on={c.db_url_set} /> <span className="faint">never shown</span></Row>}
           <Row k={`Links to ${erpLabel}`}>{c.app_url ? <span className="num">{c.app_url}</span> : <span className="faint">off (set CARBON_APP_URL for links from the Releases page)</span>}</Row>
-          <Row k="Mapping file">{c.mapping.file_set ? <span className="num">{c.mapping.file}</span> : <span className="faint">not set (MFGR_CARBON_MAPPING)</span>}</Row>
+          <Row k="Mapping file">
+            {c.mapping.file_set
+              ? (canSeeAdmin ? <span className="num">{c.mapping.file}</span> : <span className="chip neutral">configured</span>)
+              : <span className="faint">not set (MFGR_CARBON_MAPPING)</span>}
+          </Row>
         </dl>
-        {c.is_mock && (
+        {notLive && (
           <div className="warn-box">
-            {MOCK ? `Sample data: no server, so no ${erpLabel} connection.` : `Releases go to an in-memory mock, not a live ${erpLabel}. Set CARBON_BACKEND=http, CARBON_API_URL and CARBON_API_KEY in the server's environment and restart it.`}
+            {MOCK ? `Sample data: no server, so no ${erpLabel} connection.` : `Releases do not go to a live HTTP ${erpLabel} backend (${c.backend}). Set CARBON_BACKEND=http, CARBON_API_URL and CARBON_API_KEY in the server's environment and restart it.`}
           </div>
         )}
         <div className="ops-actions">
           <button className="btn" disabled={!!busy} onClick={() => void run("test")} title={`A read-only call: lists ${erpLabel} work centers. Nothing is written.`}>Test connection</button>
           <button className="btn" disabled={!!busy} onClick={() => void run("map")} title={`Shop work centers, materials and tools with the ${erpLabel} record each maps to`}>{busy === "map" ? "Checking…" : "Check mapping"}</button>
           <span className="spacer" />
-          <span className="faint ops-env">Set on the server ({c.env.join(", ")}); the browser cannot change them.</span>
+          <span className="faint ops-env">Set on the server ({(c.env ?? []).join(", ") || "none reported"}); the browser cannot change them.</span>
         </div>
-        {map && <MappingTable m={map} erpLabel={erpLabel} />}
+        {mapErr && <div className="err-box" role="alert" style={{ marginTop: 10 }}>Could not check mapping: {mapErr}</div>}
+        {map && <MappingTable m={map} erpLabel={erpLabel} canSeePaths={canSeeAdmin} />}
       </section>
       <section className="card ops-card disabled" aria-disabled="true">
         <header><h2>Onshape</h2><span className="spacer" /><span className="chip neutral">Planned</span></header>
@@ -179,10 +224,31 @@ function PeopleTable(props: { rows: PersonRow[]; seen?: boolean }) {
   );
 }
 
-function PeoplePanel() {
+function PeoplePanel(props: { canSeeAdmin: boolean }) {
   const [p, setP] = useState<People | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { (async () => { try { setP(await opsApi.people()); } catch (e) { setErr(String((e as Error).message ?? e)); } })(); }, []);
+  useEffect(() => {
+    const ac = new AbortController();
+    void (async () => {
+      try {
+        const res = await opsApi.people(ac.signal);
+        if (!ac.signal.aborted) setP(res);
+      } catch (e) {
+        if (!ac.signal.aborted && (e as Error)?.name !== "AbortError") {
+          setErr(e instanceof Error ? e.message : String(e));
+        }
+      }
+    })();
+    return () => ac.abort();
+  }, []);
+  if (!props.canSeeAdmin) {
+    return (
+      <section className="card ops-card">
+        <header><h2>People</h2><span className="spacer" /><span className="chip neutral">Restricted</span></header>
+        <p className="muted">Auth configuration and the user directory require the approver role.</p>
+      </section>
+    );
+  }
   if (err) return <div className="err-box">Could not load people: {err}</div>;
   if (!p) return <div className="empty">Loading…</div>;
   const src = p.roles_source;
@@ -221,6 +287,16 @@ function PeoplePanel() {
 
 export function SettingsPage(props: { tab: "connections" | "people"; erpLabel?: string }) {
   const erpLabel = props.erpLabel || "ERP";
+  const [canSeeAdmin, setCanSeeAdmin] = useState(false);
+  useEffect(() => {
+    let off = false;
+    void api().then((a) => a.me()).then((m) => {
+      if (!off) setCanSeeAdmin(!!m && (m.mode === "local" || (m.roles ?? []).includes("approver")));
+    }).catch(() => {
+      if (!off) setCanSeeAdmin(false);
+    });
+    return () => { off = true; };
+  }, []);
   const go = useCallback((t: string) => { location.hash = t === "people" ? "#/settings/people" : "#/settings"; }, []);
   return (
     <div className="page ops settings">
@@ -236,7 +312,7 @@ export function SettingsPage(props: { tab: "connections" | "people"; erpLabel?: 
           <button role="tab" aria-selected={props.tab === "people"} className={props.tab === "people" ? "on" : ""} onClick={() => go("people")}>People</button>
         </div>
       </div>
-      {props.tab === "connections" ? <Connections erpLabel={erpLabel} /> : <PeoplePanel />}
+      {props.tab === "connections" ? <Connections erpLabel={erpLabel} canSeeAdmin={canSeeAdmin} /> : <PeoplePanel canSeeAdmin={canSeeAdmin} />}
     </div>
   );
 }

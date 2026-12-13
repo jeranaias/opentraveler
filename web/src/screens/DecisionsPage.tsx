@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
+import { api, DraftPending } from "../api";
 import { shopApi } from "../shopApi";
 import type { Draft, DraftSummary, Me } from "../types";
 import { pool } from "../paging";
@@ -24,7 +24,7 @@ const RULE_HELP: Record<ReviewRule["cause"], string> = {
   estimate_gap: "Confirms time estimates whose two sources differ by at most this much.",
 };
 
-type Data = { drafts: Draft[]; shop: ShopConfig | null; me: Me | null; loading: boolean };
+type Data = { drafts: Draft[]; shop: ShopConfig | null; me: Me | null; meFailed: boolean; failedIds: string[]; loading: boolean };
 
 /** The open drafts that have something to decide (paged list rows; a row with no count yet is
  * fetched to find out). */
@@ -34,33 +34,54 @@ async function openWithDecisions(signal: AbortSignal, project?: string): Promise
   let cursor: string | null = null;
   do {
     const p = await a.listPage({ limit: 500, cursor, status: "review", sort: "flags", project: project || undefined, signal });
-    for (const r of p.rows) if (!r.pending && OPEN.has(r.status) && (r.decisions == null || r.decisions > 0)) out.push(r);
+    for (const r of p.rows) if (OPEN.has(r.status) && (r.pending || r.decisions == null || r.decisions > 0)) out.push(r);
     cursor = p.next_cursor;
   } while (cursor && !signal.aborted);
   return out;
 }
 
 /** Load the queue: the open drafts with decisions, at most CONCURRENCY at a time, handed to
- * `onData` as they arrive (batched, so a long list does not rebuild the queue per draft). A reload
- * (progressive false) keeps what is shown until the whole queue is in. */
+ * `onData` as they arrive (batched, so a long list does not rebuild the queue per draft). */
 async function loadAll(signal: AbortSignal, project: string, onData: (d: Data) => void, progressive: boolean): Promise<void> {
   const a = await api();
-  const [rows, shop, me] = await Promise.all([
+  const [rows, shop, meRes] = await Promise.all([
     openWithDecisions(signal, project),
     shopApi().then((s) => s.get()).then((v) => v.shop).catch(() => null),
-    a.me().catch(() => null),
+    a.me().then((m) => ({ m, failed: false }), () => ({ m: null, failed: true })),
   ]);
   const drafts: Draft[] = [];
+  const failedIds: string[] = [];
   const emit = (loading: boolean) => {
     if (signal.aborted) return;
-    onData({ drafts: [...drafts].sort((x, y) => x.part.part_number.localeCompare(y.part.part_number)), shop, me, loading });
+    onData({
+      drafts: [...drafts].sort((x, y) => x.part.part_number.localeCompare(y.part.part_number)),
+      shop,
+      me: meRes.m,
+      meFailed: meRes.failed,
+      failedIds: [...failedIds],
+      loading,
+    });
   };
   if (progressive) emit(rows.length > 0);
   let timer: number | undefined;
-  await pool(rows, CONCURRENCY, (r) => a.getDraft(r.id).catch(() => null), (d) => {
-    if (d) drafts.push(d);
-    if (progressive && timer == null) timer = window.setTimeout(() => { timer = undefined; emit(true); }, 120);
-  }, signal);
+  await pool(
+    rows,
+    CONCURRENCY,
+    async (r) => {
+      try {
+        return { id: r.id, draft: await a.getDraft(r.id), err: false };
+      } catch (e) {
+        if (e instanceof DraftPending) return { id: r.id, draft: null, err: false };
+        return { id: r.id, draft: null, err: true };
+      }
+    },
+    (res) => {
+      if (res.draft) drafts.push(res.draft);
+      else if (res.err) failedIds.push(res.id);
+      if (progressive && timer == null) timer = window.setTimeout(() => { timer = undefined; emit(true); }, 120);
+    },
+    signal,
+  );
   window.clearTimeout(timer);
   emit(false);
 }
@@ -95,12 +116,11 @@ export function DecisionsPage(props: {
   }, [props.onProjectChange]);
 
   const ctl = useRef<AbortController | null>(null);
-  const dataRef = useRef(data);
-  dataRef.current = data;
   const load = useCallback(async () => {
     ctl.current?.abort();
     const c = new AbortController();
     ctl.current = c;
+    setFailed({});
     try { await loadAll(c.signal, project, setData, true); if (!c.signal.aborted) setErr(null); }
     catch (e) { if (!c.signal.aborted && (e as Error)?.name !== "AbortError") setErr(e instanceof Error ? e.message : String(e)); }
   }, [project]);
@@ -146,7 +166,8 @@ export function DecisionsPage(props: {
     setFocus((f) => (f && !items.has(f) ? null : f));
   }, [items]);
 
-  const approver = !data?.me || data.me.roles.includes("approver");
+  const approver = !!data?.me && !data.meFailed
+    && (data.me.mode === "local" || (Array.isArray(data.me.roles) && data.me.roles.includes("approver")));
   const parts = data?.drafts.length ?? 0;
   const total = queueCount(groups);
   const rawTotal = useMemo(() => (data ? data.drafts.reduce((a, d) => a + openDecisions(d).count, 0) : 0), [data]);
@@ -154,20 +175,20 @@ export function DecisionsPage(props: {
   const toggleGroup = (k: string) => setOpen((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const reasonOf = (g: QGroup) => reasons[g.key] ?? "";
 
-  const pick = (g: QGroup, idx: number, shift: boolean) => {
+  const pick = useCallback((g: QGroup, idx: number, shift: boolean) => {
     const it = g.items[idx];
-    if (!it.bulk) return;
+    if (!it?.bulk) return;
     // read the anchor now: the state updater runs after it moves
     const from = shift && anchor.current[g.key] != null ? anchor.current[g.key] : idx;
     const [a, b] = from < idx ? [from, idx] : [idx, from];
     setSel((s) => {
       const n = new Set(s);
       const on = !n.has(it.key);
-      for (let k = a; k <= b; k++) if (g.items[k].bulk) { if (on) n.add(g.items[k].key); else n.delete(g.items[k].key); }
+      for (let k = a; k <= b; k++) if (g.items[k]?.bulk) { if (on) n.add(g.items[k].key); else n.delete(g.items[k].key); }
       return n;
     });
     anchor.current[g.key] = idx;
-  };
+  }, []);
 
   const confirm = useCallback(async (g: QGroup, list: QItem[]) => {
     const reason = (reasons[g.key] ?? "").trim();
@@ -181,20 +202,34 @@ export function DecisionsPage(props: {
     if (!todo.length) return;
     setBusy(g.key);
     try {
-      const r = await (await api()).bulkConfirm(todo.map((i) => ({ draft_id: i.draft.id, ref: i.card.ref })), reason);
+      const a = await api();
+      const r = await a.bulkConfirm(todo.map((i) => ({ draft_id: i.draft.id, ref: i.card.ref })), reason);
       rememberReason(reason);
       const bad: Record<string, string> = {};
       for (const x of r.results) if (!x.ok) bad[`${x.draft_id}|${x.ref}`] = x.error ?? "refused";
       setFailed((f) => ({ ...f, ...bad }));
-      const nParts = new Set(r.results.filter((x) => x.ok).map((x) => x.draft_id)).size;
+      const okDraftIds = [...new Set(r.results.filter((x) => x.ok).map((x) => x.draft_id))];
+      const nParts = okDraftIds.length;
       toast(`Confirmed ${pl(r.confirmed, "line")} on ${pl(nParts, "part")}${Object.keys(bad).length ? `; ${Object.keys(bad).length} refused` : ""} · reason recorded on each`,
         Object.keys(bad).length > 0);
       setSel((s) => new Set([...s].filter((k) => !todo.some((i) => i.key === k))));
-      await load();
+      if (okDraftIds.length > 0) {
+        const refreshed = await Promise.all(okDraftIds.map(async (id) => [id, await a.getDraft(id).catch(() => null)] as const));
+        const byId = new Map<string, Draft | null>(refreshed);
+        setData((cur) => {
+          if (!cur) return cur;
+          const nextDrafts: Draft[] = [];
+          for (const d of cur.drafts) {
+            const upd = byId.has(d.id) ? byId.get(d.id)! : d;
+            if (upd && OPEN.has(upd.status) && openDecisions(upd).count > 0) nextDrafts.push(upd);
+          }
+          return { ...cur, drafts: nextDrafts };
+        });
+      }
       decisionsChanged();
     } catch (e) { toast(e instanceof Error ? e.message : String(e), true); }
     finally { setBusy(null); }
-  }, [reasons, toast, load]);
+  }, [reasons, toast]);
 
   const addRule = async (g: QGroup, pct: number | null, reason: string) => {
     if (!g.rule) return;
@@ -239,7 +274,7 @@ export function DecisionsPage(props: {
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  });
+  }, [flat, focus, confirm, pick, toast]);
 
   return (
     <div className="page decisions-page">
@@ -292,9 +327,19 @@ export function DecisionsPage(props: {
       </div>
 
       {err && <div className="card q-err"><b>Could not load the decisions</b><div>{err}</div><button className="btn small" onClick={() => void load()}>Retry</button></div>}
+      {data && data.failedIds.length > 0 && (
+        <div className="card q-err" role="alert">
+          <b>{pl(data.failedIds.length, "part")} could not be loaded</b>
+          <div className="faint">Partial queue shown ({data.failedIds.slice(0, 5).join(", ")}{data.failedIds.length > 5 ? "…" : ""}).</div>
+          <button className="btn small" onClick={() => void load()}>Retry</button>
+        </div>
+      )}
+      {data?.meFailed && (
+        <div className="warn-box" role="status">Could not verify your role — "Always accept this kind" rule creation is disabled.</div>
+      )}
       {!data && !err && <div className="card shop-sk"><div className="sk-line" style={{ width: "40%" }} /><div className="sk-line" style={{ width: "70%" }} /><div className="sk-line" style={{ width: "55%" }} /></div>}
       {data?.loading && <div className="muted q-loading" aria-live="polite">Loading parts… {data.drafts.length ? `${pl(data.drafts.length, "part")} so far` : ""}</div>}
-      {data && !data.loading && !groups.length && <div className="card q-empty">Nothing to decide. Every open part is ready for approval.</div>}
+      {data && !data.loading && !groups.length && data.failedIds.length === 0 && <div className="card q-empty">Nothing to decide. Every open part is ready for approval.</div>}
 
       <div className="q-groups">
         {groups.map((g) => {
@@ -400,7 +445,7 @@ function RuleForm(props: { group: QGroup; busy: boolean; onCancel: () => void; o
   const gap = g.rule === "estimate_gap";
   const n = Number(pct);
   const pctOk = !gap || (n > 0 && n <= 100);
-  const covered = gap ? g.items.filter((i) => i.gap != null && i.gap <= n).length : g.items.filter((i) => i.bulk).length;
+  const covered = gap ? g.items.filter((i) => i.bulk && i.gap != null && i.gap <= n).length : g.items.filter((i) => i.bulk).length;
   return (
     <div className="q-rule">
       <div className="q-rule-head"><b>Always accept this kind</b><span className="muted">{RULE_HELP[g.rule!]}</span></div>

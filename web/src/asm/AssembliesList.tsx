@@ -1,7 +1,7 @@
 // Assemblies: every imported BOM with its state, and the import dialog (indented BOM,
 // optional build sequence, assembly STEP and item meshes).
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MOCK } from "../api";
 import { StatusChip } from "../components/Chips";
 import { Dialog } from "../components/Dialog";
@@ -36,18 +36,30 @@ export function AssembliesList(props: {
     else setLocalProject(next);
   }, [props.onProjectChange]);
 
+  const [loading, setLoading] = useState(false);
+  const reqSeq = useRef(0);
+
   useEffect(() => { const t = window.setTimeout(() => setQDeb(q), 180); return () => window.clearTimeout(t); }, [q]);
 
   const load = useCallback(async () => {
+    const my = ++reqSeq.current;
+    setLoading(true);
     try {
-      setRows(await (await asmApi()).list({
+      const next = await (await asmApi()).list({
         project: project || undefined,
         q: qDeb || undefined,
         status: status === "all" ? undefined : status,
         sort,
-      }));
+      });
+      if (my !== reqSeq.current) return;
+      setRows(next);
       setErr(null);
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    } catch (e) {
+      if (my !== reqSeq.current) return;
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (my === reqSeq.current) setLoading(false);
+    }
   }, [project, qDeb, status, sort]);
 
   useEffect(() => { void load(); }, [load]);
@@ -57,7 +69,8 @@ export function AssembliesList(props: {
     [project, props.projectsOverview],
   );
 
-  const open = rows?.filter((r) => r.status === "drafted" || r.status === "in_review").length ?? 0;
+  const isReviewStatus = (s: string) => s === "drafted" || s === "in_review";
+  const open = rows?.filter((r) => isReviewStatus(r.status)).length ?? 0;
   const qCount = rows?.reduce((a, r) => a + r.open_questions, 0) ?? 0;
   const totalChecksPass = rows?.reduce((a, r) => a + (r.checks_passed ?? 0), 0) ?? 0;
   const totalChecks = rows?.reduce((a, r) => a + (r.checks_total ?? 0), 0) ?? 0;
@@ -119,7 +132,7 @@ export function AssembliesList(props: {
         </div>
         {projectList.length > 0 && (
           <select className="select" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Filter assemblies by project">
-            <option value="">All projects ({props.projectsOverview?.totals.assemblies.total ?? 0})</option>
+            <option value="">All projects ({props.projectsOverview?.totals?.assemblies?.total ?? 0})</option>
             {projectList.map((p) => <option key={p.name} value={p.name}>{projectOptionLabel(p, "assemblies")}</option>)}
           </select>
         )}
@@ -136,7 +149,7 @@ export function AssembliesList(props: {
           </button>
         )}
         <span className="spacer" />
-        <button type="button" className="btn ghost" onClick={() => void load()}>Refresh</button>
+        <button type="button" className="btn ghost" disabled={loading} onClick={() => void load()}>{loading ? "Refreshing…" : "Refresh"}</button>
       </div>
 
       {err && <div className="err-box">{err}</div>}
@@ -219,6 +232,10 @@ function AsmGlyph() {
   );
 }
 
+const MAX_IMPORT_FILE_BYTES = 100 * 1024 * 1024;
+const MAX_IMPORT_TOTAL_BYTES = 250 * 1024 * 1024;
+const MAX_MESH_FILES = 128;
+
 function ImportDialog(props: { defaultProject?: string; onClose: () => void; onDone: (id: string) => void }) {
   const [bom, setBom] = useState<File | null>(null);
   const [seq, setSeq] = useState<File | null>(null);
@@ -228,14 +245,59 @@ function ImportDialog(props: { defaultProject?: string; onClose: () => void; onD
   const [mass, setMass] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const ctlRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => { ctlRef.current?.abort(); }, []);
 
   const go = async () => {
-    if (!bom) return;
-    setBusy(true); setErr(null);
+    if (!bom || busy) return;
+    let parsedMass: string | undefined;
+    if (mass.trim()) {
+      const m = Number(mass.trim().replace(",", "."));
+      if (!Number.isFinite(m) || m <= 0) {
+        setErr("Declared mass must be a positive number in kg");
+        return;
+      }
+      parsedMass = String(m);
+    }
+    if (meshes.length > MAX_MESH_FILES) {
+      setErr(`At most ${MAX_MESH_FILES} mesh files can be attached in one upload`);
+      return;
+    }
+    const allFiles = [bom, ...(seq ? [seq] : []), ...(step ? [step] : []), ...meshes];
+    let totalBytes = 0;
+    for (const f of allFiles) {
+      if (f.size > MAX_IMPORT_FILE_BYTES) {
+        setErr(`File '${f.name}' exceeds the 100 MB per-file cap`);
+        return;
+      }
+      totalBytes += f.size;
+    }
+    if (totalBytes > MAX_IMPORT_TOTAL_BYTES) {
+      setErr("Total upload size exceeds 250 MB");
+      return;
+    }
+    ctlRef.current?.abort();
+    const ctl = new AbortController();
+    ctlRef.current = ctl;
+    setBusy(true);
+    setErr(null);
+    let createdId: string | null = null;
     try {
-      const v = await (await asmApi()).importBom({ bom, sequence: seq, step, meshes, project, declared_mass_kg: mass });
-      props.onDone(v.id);
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); setBusy(false); }
+      const v = await (await asmApi()).importBom(
+        { bom, sequence: seq, step, meshes, project: project.trim() || undefined, declared_mass_kg: parsedMass },
+        ctl.signal,
+      );
+      createdId = v.id;
+    } catch (e) {
+      if ((e as Error)?.name !== "AbortError") {
+        setErr(e instanceof Error ? e.message : String(e));
+      }
+    } finally {
+      if (ctlRef.current === ctl) ctlRef.current = null;
+      setBusy(false);
+    }
+    if (createdId) props.onDone(createdId);
   };
 
   return (

@@ -14,38 +14,55 @@ export function OpTimeline(props: {
   onHover: (key: string | null) => void;
   onSelect: (key: string) => void;
 }) {
-  const lot = props.lot ?? 1;
-  const blocks = props.ops.map((o) => ({ o, ...opElapsed(o, lot), g: setupOf(props.setups, o.seq) }));
-  const total = blocks.reduce((a, b) => a + b.setup + b.run, 0) || 1;
-  // tick spacing: about 6 ticks
-  const raw = total / 6;
-  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
-  const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
-  const ticks: number[] = [];
-  for (let t = 0; t <= total + 1e-9; t += step) ticks.push(t);
+  const hasExplicitLot = props.lot != null && Number.isFinite(props.lot) && props.lot > 0;
+  const lot = hasExplicitLot ? props.lot! : 1;
+  const blocks = props.ops.map((o) => {
+    const el = opElapsed(o, lot);
+    const setup = Number.isFinite(el.setup) && el.setup >= 0 ? el.setup : 0;
+    const run = Number.isFinite(el.run) && el.run >= 0 ? el.run : 0;
+    return { o, setup, run, g: setupOf(props.setups, o.seq) };
+  });
+  const sum = blocks.reduce((a, b) => a + b.setup + b.run, 0);
+  const total = Number.isFinite(sum) && sum > 0 ? sum : 1;
+  // tick spacing: about 6 ticks, bounded for safety
+  const ticks: number[] = [0];
+  if (Number.isFinite(sum) && sum > 0) {
+    const raw = total / 6;
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
+    if (Number.isFinite(step) && step > 0) {
+      for (let i = 1, t = step; i <= 64 && t <= total + 1e-9; i++, t += step) ticks.push(t);
+    }
+  }
   let acc = 0;
   return (
     <div className="timeline" aria-label="Lot timeline">
       <div className="tl-head">
         <span className="tl-title">Lot timeline</span>
-        <span className="faint">{props.lot ? `lot of ${props.lot}` : "1 part, lot not set"} · setup + lot × max(run, machine)</span>
+        <span className="faint">{hasExplicitLot ? `lot of ${lot}` : "1 part, lot not set"} · setup + lot × max(run, machine)</span>
         <span className="spacer" />
-        <span className="tl-total num">{fmtDuration(total)}</span>
+        <span className="tl-total num">{fmtDuration(Number.isFinite(sum) ? sum : 0)}</span>
       </div>
-      <div className="tl-track">
+      <div className="tl-track" role="list" aria-label="Operations sequence">
         {blocks.map((b, i) => {
           const key = `op:${b.o.seq}`;
+          const dur = b.setup + b.run;
           const left = (acc / total) * 100;
-          const w = ((b.setup + b.run) / total) * 100;
-          const sw = b.setup + b.run > 0 ? (b.setup / (b.setup + b.run)) * 100 : 0;
-          acc += b.setup + b.run;
+          const w = (dur / total) * 100;
+          const sw = dur > 0 ? (b.setup / dur) * 100 : 0;
+          acc += dur;
           const color = b.g ? setupColor(b.g.idx) : "var(--tl-neutral)";
-          const cls = ["tl-block", key === props.selectedKey && "sel", key === props.hoveredKey && "hov", !b.o.confidence.ready && "flag"].filter(Boolean).join(" ");
+          const cls = ["tl-block", key === props.selectedKey && "sel", key === props.hoveredKey && "hov", !b.o.confidence?.ready && "flag"].filter(Boolean).join(" ");
           return (
-            <button key={key} className={cls} style={{ left: `${left}%`, width: `${w}%`, ["--c" as string]: color, animationDelay: `${i * 50}ms` }}
+            <button key={`op:${i}:${b.o.seq}`} type="button" role="listitem" className={cls}
+              style={{ left: `${left}%`, width: `${w}%`, ["--c" as string]: color, animationDelay: `${i * 50}ms` }}
               title={`Op ${b.o.seq} ${b.o.work_center_id}\nsetup ${b.setup.toFixed(1)} min + run ${b.run.toFixed(1)} min\n${b.o.description}`}
               onMouseEnter={() => props.onHover(key)} onMouseLeave={() => props.onHover(null)}
-              onClick={() => props.onSelect(key)} tabIndex={-1}>
+              onFocus={() => props.onHover(key)} onBlur={() => props.onHover(null)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.onSelect(key); }
+              }}
+              onClick={() => props.onSelect(key)}>
               <span className="tl-setup" style={{ width: `${sw}%` }} />
               <span className="tl-run" />
               {w > 4.5 && <span className="tl-lbl num">{b.o.seq}</span>}
@@ -55,7 +72,7 @@ export function OpTimeline(props: {
       </div>
       <div className="tl-axis">
         {ticks.map((t) => (
-          <span key={t} style={{ left: `${(t / total) * 100}%` }} className="num">{t === 0 ? "0" : t >= 60 ? `${+(t / 60).toFixed(1)} h` : `${+t.toFixed(1)}`}</span>
+          <span key={t} style={{ left: `${(t / total) * 100}%` }} className="num">{t === 0 ? "0" : fmtDuration(t)}</span>
         ))}
       </div>
       <div className="tl-legend">

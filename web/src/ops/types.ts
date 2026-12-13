@@ -1,8 +1,26 @@
 // Shapes of the operations endpoints in src/mfgr/api/ops.py.
 
 export type ReleaseOutcome = "released" | "refused" | "failed" | "in_progress";
+export type ReleaseState = ReleaseOutcome | "done" | "queued" | "running" | "error";
+export type AuthMode = "local" | "proxy" | "custom";
+export type ErpBackend = "http" | "carbon" | "carbon_mock" | "mock" | "db" | "none" | string;
+export type MappedBySource = "work_centers" | "outside" | "shop" | "mapping file";
 
 export interface ReleaseFile { name: string; kind: string; bytes: number }
+
+export const SHA256_RE = /^[0-9a-f]{64}$/i;
+export const isValidSha256 = (h: string | null | undefined): h is string => typeof h === "string" && SHA256_RE.test(h);
+
+/** Normalize result/state consistency on persisted release records. */
+export function releaseStatus(r: Pick<ReleaseRecord, "result" | "state">): { outcome: ReleaseOutcome; consistent: boolean } {
+  const s = r.state;
+  const matched =
+    (r.result === "released" && (s === "done" || s === "released")) ||
+    (r.result === "refused" && s === "refused") ||
+    (r.result === "failed" && (s === "failed" || s === "error")) ||
+    (r.result === "in_progress" && (s === "in_progress" || s === "queued" || s === "running"));
+  return { outcome: r.result, consistent: matched };
+}
 
 /** One release attempt (GET /releases). Built server-side from stored records only. */
 export interface ReleaseRecord {
@@ -22,12 +40,12 @@ export interface ReleaseRecord {
   content_sha256: string | null;
   released_at: string | null;
   finished_at: string | null;
-  target: { backend: string | null; instance: string | null; app_url: string | null; recorded: boolean };
+  target: { backend: ErpBackend | null; instance: string | null; app_url: string | null; recorded: boolean; is_mock?: boolean };
   carbon: { item_id: string | null; make_method_id: string | null; inspection_plan_id: string | null; operations: number };
   links: { part: string | null; make_method: string | null; inspection_plan: string | null };
   result: ReleaseOutcome;
   reason: string | null;
-  state: string;
+  state: ReleaseState;
   readback_diff: string[];
   warnings: string[];
   attachments: { files: ReleaseFile[]; drawing: string; drawing_withheld: string | null; notes: string[] };
@@ -71,7 +89,7 @@ export interface ConnectionStatus {
 
 export interface MappedWorkCenter {
   id: string; name: string; kind: string; carbon_id: string | null; mapped: boolean;
-  mapped_by: "work_centers" | "outside"; in_carbon: boolean | null; process_id: string; carbon_process_id: string | null;
+  mapped_by: MappedBySource; in_carbon: boolean | null; process_id: string; carbon_process_id: string | null;
 }
 
 export interface MappingCheck {
@@ -99,14 +117,14 @@ export interface MappedTool {
   diameter_mm: number | null;
   carbon_item: string | null;
   mapped: boolean;
-  mapped_by: "shop" | "mapping file";
+  mapped_by: MappedBySource;
   in_carbon: boolean | null;
 }
 
-export interface PersonRow { user: string; roles: string[]; may_approve: boolean; last_at?: string; actions?: number; mode?: string | null }
+export interface PersonRow { user: string; roles: string[]; may_approve: boolean; last_at?: string; actions?: number; mode?: AuthMode | null }
 
 export interface People {
-  mode: "local" | "proxy" | "custom";
+  mode: AuthMode;
   label: string | null;
   header: string | null;
   roles_source: { kind: string; header?: string; reviewer_group?: string; approver_group?: string };

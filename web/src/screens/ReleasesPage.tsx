@@ -1,8 +1,8 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { BASE, MOCK, api } from "../api";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { BASE, MOCK, api, getUser } from "../api";
 import { ActiveProjectStrip } from "../components/ProjectDashboard";
 import { fmtTime } from "../format";
-import { opsApi, releasesCsvUrl } from "../ops/opsApi";
+import { fetchReleasesCsv, opsApi, releasesCsvUrl } from "../ops/opsApi";
 import { OUTCOME_LABEL, approvers, counts, csvQuery, filterReleases, shortHash, targetLabel, type ReleaseFilter, type ReleaseSort } from "../ops/releases";
 import type { ReleaseOutcome, ReleaseRecord } from "../ops/types";
 import { projectOptionLabel, withProjectHash, type ProjectsOverview } from "../projects";
@@ -106,9 +106,12 @@ export function ReleasesPage(props: {
 }) {
   const erpLabel = props.erpLabel || "ERP";
   const [rows, setRows] = useState<ReleaseRecord[] | null>(null);
+  const [rowsProject, setRowsProject] = useState<string>("");
   const [projects, setProjects] = useState<string[]>([]);
   const [localProject, setLocalProject] = useState<string>("");
   const [err, setErr] = useState<string | null>(null);
+  const [sumErr, setSumErr] = useState<string | null>(null);
+  const [dlErr, setDlErr] = useState<string | null>(null);
   const [f, setF] = useState<ReleaseFilter>({ part: "", approver: "", result: "", q: "", sort: "requested" });
   const [open, setOpen] = useState<string | null>(null);
 
@@ -118,36 +121,108 @@ export function ReleasesPage(props: {
     else setLocalProject(next);
   }, [props.onProjectChange]);
 
+  const ctlRef = useRef<AbortController | null>(null);
+  const seqRef = useRef(0);
   const load = useCallback(async () => {
-    try { setRows((await opsApi.listReleases({ project: project || undefined })).releases); setErr(null); }
-    catch (e) { setErr(String((e as Error).message ?? e)); }
+    ctlRef.current?.abort();
+    const ac = new AbortController();
+    ctlRef.current = ac;
+    const seq = ++seqRef.current;
+    setRows(null);
+    setErr(null);
+    try {
+      const res = await opsApi.listReleases({ project: project || undefined, signal: ac.signal });
+      if (ac.signal.aborted || seq !== seqRef.current) return;
+      setRows(res.releases);
+      setRowsProject(project);
+      setErr(null);
+    } catch (e) {
+      if ((e as Error)?.name === "AbortError" || ac.signal.aborted || seq !== seqRef.current) return;
+      setRows(null);
+      setErr(e instanceof Error ? e.message : String(e));
+    }
   }, [project]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => ctlRef.current?.abort(); }, [load]);
+
+  const overviewProjectsKey = props.projectsOverview?.projects.map((p) => p.name).join(",") ?? "";
   useEffect(() => {
     if (props.projectsOverview) {
       setProjects(props.projectsOverview.projects.map((p) => p.name));
+      setSumErr(null);
       return;
     }
     let off = false;
     void (async () => {
       try {
         const s = await (await api()).summary();
-        if (!off) setProjects(s.projects);
-      } catch { /* older API without summary */ }
+        if (!off) { setProjects(s.projects); setSumErr(null); }
+      } catch (e) {
+        if (!off) setSumErr(e instanceof Error ? e.message : String(e));
+      }
     })();
     return () => { off = true; };
-  }, [props.projectsOverview]);
+  }, [overviewProjectsKey, props.projectsOverview]);
 
+  const activeRows = rows && rowsProject === project ? rows : null;
   const effFilter = useMemo<ReleaseFilter>(() => ({ ...f, project }), [f, project]);
-  const shown = useMemo(() => (rows ? filterReleases(rows, effFilter) : null), [rows, effFilter]);
-  const c = useMemo(() => counts(rows ?? []), [rows]);
-  const names = useMemo(() => approvers(rows ?? []), [rows]);
-  const tdpProject = project || projects[0] || "";
+  const baseRows = useMemo(
+    () => (activeRows ? filterReleases(activeRows, { ...effFilter, result: "" }) : null),
+    [activeRows, effFilter],
+  );
+  const shown = useMemo(() => (activeRows ? filterReleases(activeRows, effFilter) : null), [activeRows, effFilter]);
+  const c = useMemo(() => counts(baseRows ?? []), [baseRows]);
+  const names = useMemo(() => approvers(baseRows ?? []), [baseRows]);
+  const tdpProject = project;
   const activeDash = useMemo(
     () => (project ? props.projectsOverview?.projects.find((p) => p.name === project) ?? null : null),
     [project, props.projectsOverview],
   );
   const projectList = props.projectsOverview?.projects ?? [];
+
+  const downloadTdp = async (e: MouseEvent<HTMLAnchorElement>) => {
+    if (MOCK || !tdpProject) return;
+    e.preventDefault();
+    setDlErr(null);
+    try {
+      const u = getUser();
+      const res = await fetch(`${BASE}/projects/${encodeURIComponent(tdpProject)}/package.zip`, {
+        credentials: "same-origin",
+        headers: u ? { "X-User": u } : {},
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${tdpProject}-package.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (ex) {
+      setDlErr(`TDP ZIP download failed: ${ex instanceof Error ? ex.message : String(ex)}`);
+    }
+  };
+
+  const downloadCsv = async (e: MouseEvent<HTMLAnchorElement>) => {
+    if (MOCK) return;
+    e.preventDefault();
+    setDlErr(null);
+    try {
+      const csv = await fetchReleasesCsv(csvQuery(effFilter));
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = project ? `releases-${project}.csv` : "releases.csv";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (ex) {
+      setDlErr(`CSV export failed: ${ex instanceof Error ? ex.message : String(ex)}`);
+    }
+  };
+
+  const overviewTotal = props.projectsOverview?.totals?.releases?.total;
 
   return (
     <div className="page ops">
@@ -160,7 +235,7 @@ export function ReleasesPage(props: {
               : <>Every release attempt to {erpLabel}, newest first: who approved, what was signed, where it went and what came back.</>}
           </span>
         </div>
-        {rows && rows.length > 0 && (
+        {activeRows && activeRows.length > 0 && (
           <div className="stats">
             <div className="stat ok"><span className="v num">{c.released}</span><span className="l">Released</span></div>
             <div className="stat warn"><span className="v num">{c.refused}</span><span className="l">Refused</span></div>
@@ -184,7 +259,7 @@ export function ReleasesPage(props: {
         </div>
         {(projectList.length > 0 || projects.length > 0) && (
           <select className="select" value={project} aria-label="Filter releases by project" onChange={(e) => setProject(e.target.value)}>
-            <option value="">All projects{props.projectsOverview ? ` (${props.projectsOverview.totals.releases.total})` : ""}</option>
+            <option value="">All projects{overviewTotal != null ? ` (${overviewTotal})` : ""}</option>
             {projectList.length > 0
               ? projectList.map((p) => <option key={p.name} value={p.name}>{projectOptionLabel(p, "releases")}</option>)
               : projects.map((p) => <option key={p} value={p}>{p}</option>)}
@@ -197,15 +272,17 @@ export function ReleasesPage(props: {
           <option value="result">Result</option>
         </select>
         {MOCK || !tdpProject
-          ? <button className="btn" disabled title={MOCK ? "Run the server to generate a Technical Data Package ZIP" : "Select a project to download its TDP ZIP"}>Download TDP ZIP</button>
-          : <a className="btn" href={`${BASE}/projects/${encodeURIComponent(tdpProject)}/package.zip`} download title={`Download Technical Data Package ZIP for ${tdpProject}`}>Download TDP ZIP</a>}
+          ? <button className="btn" disabled title={MOCK ? "Run the server to generate a Technical Data Package ZIP" : "Select a project first to download its TDP ZIP"}>Download TDP ZIP</button>
+          : <a className="btn" href={`${BASE}/projects/${encodeURIComponent(tdpProject)}/package.zip`} onClick={(e) => void downloadTdp(e)} download title={`Download Technical Data Package ZIP for ${tdpProject}`}>Download TDP ({tdpProject})</a>}
         <div className="spacer" />
         <button className="btn ghost" onClick={() => void load()}>Refresh</button>
         {MOCK
           ? <button className="btn" disabled title="Sample data has no release records">Export CSV</button>
-          : <a className="btn" href={releasesCsvUrl(csvQuery(effFilter))} download title="Download the filtered register as CSV (generated by the server)">Export CSV</a>}
+          : <a className="btn" href={releasesCsvUrl(csvQuery(effFilter)) ?? undefined} onClick={(e) => void downloadCsv(e)} download title="Download the filtered register as CSV (generated by the server)">Export CSV</a>}
       </div>
-      {rows && rows.length > 0 && (
+      {sumErr && <div className="warn-box" role="status">Could not load project list: {sumErr}</div>}
+      {dlErr && <div className="err-box" role="alert">{dlErr}</div>}
+      {baseRows && activeRows && activeRows.length > 0 && (
         <div className="toolbar">
           <div className="searchbox">
             <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" fill="none" /><path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
@@ -221,15 +298,15 @@ export function ReleasesPage(props: {
             {RESULTS.map((x) => (
               <button key={x || "all"} role="tab" aria-selected={f.result === x} className={f.result === x ? "on" : ""} onClick={() => setF({ ...f, result: x })}>
                 {x ? OUTCOME_LABEL[x] : "All"}
-                <span className="n num">{x ? c[x] : rows.length}</span>
+                <span className="n num">{x ? c[x] : baseRows.length}</span>
               </button>
             ))}
           </div>
         </div>
       )}
       {err && <div className="err-box">Could not load releases: {err}</div>}
-      {!rows && !err && <div className="empty">Loading…</div>}
-      {shown && shown.length === 0 && <Empty total={rows?.length ?? 0} erpLabel={erpLabel} />}
+      {!activeRows && !err && <div className="empty">Loading…</div>}
+      {shown && shown.length === 0 && <Empty total={activeRows?.length ?? 0} erpLabel={erpLabel} />}
       {shown && shown.length > 0 && (
         <div className="card ops-table">
           <table className="grid rl">
@@ -250,7 +327,7 @@ export function ReleasesPage(props: {
                     </td>
                     <td>{r.project ? <span className="proj-badge">{r.project}</span> : <span className="faint">—</span>}</td>
                     <td>{r.approved_by ?? <span className="faint">—</span>}</td>
-                    <td className="num">{fmtTime(r.approved_at)}</td>
+                    <td className="num">{r.approved_at ? fmtTime(r.approved_at) : <span className="faint">—</span>}</td>
                     <td className="num" title={r.content_sha256 ?? "no signed approval"}>{shortHash(r.content_sha256)}</td>
                     <td className="num">{r.released_at ? fmtTime(r.released_at) : <span className="faint">—</span>}</td>
                     <td className="rl-target" title={targetLabel(r.target, erpLabel)}>{targetLabel(r.target, erpLabel)}</td>

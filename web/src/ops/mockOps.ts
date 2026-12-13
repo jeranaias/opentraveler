@@ -190,12 +190,22 @@ const SEED_RELEASES: ReleaseRecord[] = [
   },
 ];
 
+const MOCK_CARBON_INSTANCE = "mock-carbon";
 const mockReleases: ReleaseRecord[] = clone(SEED_RELEASES);
+
+function normProjectKey(s: string | null | undefined): string {
+  return (s ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
 
 export function recordMockRelease(rec: ReleaseRecord): void {
   const idx = mockReleases.findIndex((r) => r.id === rec.id);
-  if (idx >= 0) mockReleases[idx] = clone(rec);
-  else mockReleases.unshift(clone(rec));
+  if (idx >= 0) {
+    const prevRev = mockReleases[idx].draft_revision ?? 0;
+    const nextRev = rec.draft_revision ?? 0;
+    if (nextRev >= prevRev) mockReleases[idx] = clone(rec);
+  } else {
+    mockReleases.unshift(clone(rec));
+  }
 }
 
 export function resetMockReleases(): void {
@@ -214,43 +224,45 @@ interface MockReleasesQuery {
 
 export const mockOps = {
   async listReleases(q?: MockReleasesQuery): Promise<{ releases: ReleaseRecord[]; total: number }> {
-    let rows = clone(mockReleases);
+    let rows = mockReleases;
     if (q?.project?.trim()) {
-      const p = q.project.trim();
-      rows = rows.filter((r) => (r.project ?? "").trim() === p);
+      const p = normProjectKey(q.project);
+      rows = rows.filter((r) => normProjectKey(r.project) === p);
     }
     if (q?.part?.trim()) {
       const needle = q.part.trim().toLowerCase();
-      rows = rows.filter((r) => (r.part_number ?? "").toLowerCase().includes(needle) || r.description.toLowerCase().includes(needle));
+      rows = rows.filter((r) => (r.part_number ?? "").toLowerCase().includes(needle) || (r.description ?? "").toLowerCase().includes(needle));
     }
     if (q?.approver?.trim()) {
       const needle = q.approver.trim().toLowerCase();
-      rows = rows.filter((r) => (r.approved_by ?? "").toLowerCase() === needle);
+      rows = rows.filter((r) => (r.approved_by ?? "").trim().toLowerCase() === needle);
     }
     if (q?.result?.trim()) {
-      rows = rows.filter((r) => r.result === q.result);
+      const want = q.result.trim().toLowerCase();
+      rows = rows.filter((r) => (r.result ?? "").toLowerCase() === want);
     }
     if (q?.q?.trim()) {
       const words = q.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
       rows = rows.filter((r) => {
-        const hay = `${r.part_number} ${r.description} ${r.project ?? ""} ${r.approved_by ?? ""} ${r.requested_by} ${r.result}`.toLowerCase();
+        const hay = `${r.part_number ?? ""} ${r.description ?? ""} ${r.project ?? ""} ${r.approved_by ?? ""} ${r.requested_by ?? ""} ${r.result}`.toLowerCase();
         return words.every((w) => hay.includes(w));
       });
     }
+    rows = rows.map((r) => clone(r));
     const sort = q?.sort ?? "requested";
     if (sort === "project") {
-      rows.sort((a, b) => (a.project ?? "").localeCompare(b.project ?? "") || b.requested_at.localeCompare(a.requested_at));
+      rows.sort((a, b) => (a.project ?? "").localeCompare(b.project ?? "") || (b.requested_at ?? "").localeCompare(a.requested_at ?? ""));
     } else if (sort === "part") {
       rows.sort((a, b) => (a.part_number ?? "").localeCompare(b.part_number ?? ""));
     } else {
-      rows.sort((a, b) => b.requested_at.localeCompare(a.requested_at));
+      rows.sort((a, b) => (b.requested_at ?? "").localeCompare(a.requested_at ?? ""));
     }
-    return { releases: rows, total: mockReleases.length };
+    return { releases: rows, total: rows.length };
   },
   async connection(): Promise<ConnectionStatus> {
     return {
       carbon: {
-        backend: "mock", instance: null, app_url: null, api_key_set: false, db_url_set: false, is_mock: true,
+        backend: "mock", instance: MOCK_CARBON_INSTANCE, app_url: null, api_key_set: false, db_url_set: false, is_mock: true,
         mapping: { file_set: false, file: null },
         env: ["CARBON_BACKEND", "CARBON_API_URL", "CARBON_API_KEY", "CARBON_DB_URL", "CARBON_APP_URL", "MFGR_CARBON_MAPPING"],
       },
@@ -260,7 +272,7 @@ export const mockOps = {
     };
   },
   async testConnection(): Promise<ConnTest> {
-    return { at: new Date().toISOString(), ok: false, backend: "mock", instance: null, mock: true, message: SAMPLE_NOTE };
+    return { at: new Date().toISOString(), ok: false, backend: "mock", instance: MOCK_CARBON_INSTANCE, mock: true, message: SAMPLE_NOTE };
   },
   async checkMapping(): Promise<MappingCheck> {
     return {

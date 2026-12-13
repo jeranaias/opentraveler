@@ -10,6 +10,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { cssVar, isDark, reducedMotion } from "../components/theme";
+import { dialogOpen } from "../components/Dialog";
 import { parseGlb } from "../three/glbClient";
 import { asmApi } from "./api";
 import { DEFAULT_DIR, deltaFixtures, easeOutQuad, isClashWaived, limitLabel, opParts, resolveMoveLeader, stepAnimTiming, stepCamera, stepView, TURN_MS, waiversForOp } from "./logic";
@@ -27,6 +28,7 @@ function toProduct(r: number[], p: number[]): THREE.Vector3 {
 
 /** The point at share k (0..1) of the move along a polyline. */
 function along(pts: THREE.Vector3[], k: number): THREE.Vector3 {
+  if (pts.length === 0) return new THREE.Vector3();
   if (pts.length === 1) return pts[0].clone();
   const seg = pts.slice(1).map((p, i) => p.distanceTo(pts[i]));
   const total = seg.reduce((a, b) => a + b, 0) || 1;
@@ -88,16 +90,24 @@ function matrix(m: number[]): THREE.Matrix4 {
 export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 600 }: Props) {
   const compactRef = useRef(!!compact);
   compactRef.current = !!compact;
+  const wrapRef = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<Ctx | null>(null);
+  const geomKeys = useRef<Map<string, string>>(new Map());
   const [loaded, setLoaded] = useState(0);
   const [missing, setMissing] = useState<string[]>([]);
   const [playing, setPlaying] = useState(false);
   const [replay, setReplay] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const ops = useMemo(() => [...view.operations].sort((a, b) => a.seq - b.seq), [view.operations]);
-  const idx = Math.max(0, ops.findIndex((o) => o.seq === seq));
+  const matchedIdx = seq == null ? -1 : ops.findIndex((o) => o.seq === seq);
+  const stepMissing = ops.length === 0 || (seq != null && matchedIdx < 0);
+  const idx = Math.max(0, matchedIdx);
   const op = ops[idx];
+
+  useEffect(() => {
+    if (ops.length > 0 && matchedIdx < 0) onStep(ops[0].seq);
+  }, [ops, matchedIdx, onStep]);
 
   // ---------- renderer ----------
   useEffect(() => {
@@ -108,7 +118,9 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
     el.appendChild(renderer.domElement);
     const sc = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
-    sc.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    const envRt = pmrem.fromScene(roomEnv, 0.04);
+    sc.environment = envRt.texture;
     sc.environmentIntensity = 0.85;
     pmrem.dispose();
     const key = new THREE.DirectionalLight("#ffffff", 1.4);
@@ -145,11 +157,27 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
     return () => {
       ro.disconnect();
       cancelAnimationFrame(c.raf);
+      c.anims.clear();
+      c.holder.clear();
+      c.floor.clear();
+      sc.environment?.dispose();
+      envRt.dispose();
+      roomEnv.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        m.geometry?.dispose?.();
+        if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+        else m.material?.dispose?.();
+      });
+      (roomEnv as unknown as { dispose?: () => void }).dispose?.();
       controls.dispose();
-      renderer.dispose();
       for (const g of c.geoms.values()) g.dispose();
       for (const g of c.edges.values()) g.dispose();
-      el.removeChild(renderer.domElement);
+      c.geoms.clear();
+      c.edges.clear();
+      geomKeys.current.clear();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      if (renderer.domElement.parentElement === el) el.removeChild(renderer.domElement);
       ctx.current = null;
     };
   }, []);
@@ -157,15 +185,31 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
   // ---------- meshes (once per item) ----------
   useEffect(() => {
     let off = false;
+    const c = ctx.current;
+    if (!c) return;
+    setLoaded(0);
+    setErr(null);
+    setMissing([]);
     (async () => {
-      const c = ctx.current!;
       const a = await asmApi();
       const want = new Set<string>();
       for (const i of scene.instances) if (i.mesh) want.add(i.item);
       for (const [pn, f] of Object.entries(scene.fixtures)) if (f.mesh) want.add(pn);
+      for (const [pn, prevKey] of [...geomKeys.current.entries()]) {
+        const nextKey = want.has(pn) ? `${view.id}:${pn}:${scene.blobs?.[pn] ?? ""}` : null;
+        if (nextKey !== prevKey) {
+          c.geoms.get(pn)?.dispose();
+          c.edges.get(pn)?.dispose();
+          c.geoms.delete(pn);
+          c.edges.delete(pn);
+          geomKeys.current.delete(pn);
+        }
+      }
       const miss: string[] = [];
       await Promise.all([...want].map(async (pn) => {
-        if (c.geoms.has(pn)) return;
+        if (off || ctx.current !== c) return;
+        const key = `${view.id}:${pn}:${scene.blobs?.[pn] ?? ""}`;
+        if (c.geoms.has(pn) && geomKeys.current.get(pn) === key) return;
         try {
           // parsed (and its feature edges found) in the GLB worker, off the main thread
           const p = await parseGlb(await a.mesh(view.id, pn, scene.blobs?.[pn]), 28);
@@ -184,15 +228,25 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
               edges.push(e.applyMatrix4(m4));
             }
           }
-          if (!geos.length) return;
+          if (off || ctx.current !== c || !geos.length) {
+            geos.forEach((g) => g.dispose());
+            edges.forEach((g) => g.dispose());
+            return;
+          }
           const geo = geos.length === 1 ? geos[0] : mergeGeoms(geos);
+          if (geos.length > 1) geos.forEach((g) => g.dispose());
           geo.computeVertexNormals();
+          const edgeGeo = edges.length === 1 ? edges[0] : edges.length ? mergeLines(edges) : new THREE.EdgesGeometry(geo, 28);
+          if (edges.length > 1) edges.forEach((g) => g.dispose());
+          c.geoms.get(pn)?.dispose();
+          c.edges.get(pn)?.dispose();
           c.geoms.set(pn, geo);
-          c.edges.set(pn, edges.length === 1 ? edges[0] : edges.length ? mergeLines(edges) : new THREE.EdgesGeometry(geo, 28));
+          c.edges.set(pn, edgeGeo);
+          geomKeys.current.set(pn, key);
         } catch { miss.push(pn); }
       }));
-      if (!off) { setMissing(miss); setLoaded((n) => n + 1); }
-    })().catch((e) => setErr(String(e)));
+      if (!off && ctx.current === c) { setMissing(miss); setLoaded((n) => n + 1); }
+    })().catch((e) => { if (!off && ctx.current === c) setErr(String(e)); });
     return () => { off = true; };
   }, [view.id, scene]);
 
@@ -205,20 +259,24 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
   useEffect(() => {
     const c = ctx.current;
     if (!c || !sv || !loaded) return;
+    const stepGeos: THREE.BufferGeometry[] = [];
+    const stepMats: THREE.Material[] = [];
+    const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => { stepGeos.push(g); return g; };
+    const trackMat = <T extends THREE.Material>(m: T): T => { stepMats.push(m); return m; };
     c.anims.clear();
     c.holder.clear();
     const dark = isDark();
     const edgeCol = cssVar("--edge", dark ? "#c6cfdb" : "#2a323c");
-    const grey = new THREE.MeshStandardMaterial({ color: dark ? "#8b95a3" : "#c9ced6", roughness: 0.65, metalness: 0.05 });
-    const amber = new THREE.MeshStandardMaterial({ color: AMBER, roughness: 0.55 });
-    const edgeMat = new THREE.LineBasicMaterial({ color: edgeCol, transparent: true, opacity: 0.45 });
+    const grey = trackMat(new THREE.MeshStandardMaterial({ color: dark ? "#8b95a3" : "#c9ced6", roughness: 0.65, metalness: 0.05 }));
+    const amber = trackMat(new THREE.MeshStandardMaterial({ color: AMBER, roughness: 0.55 }));
+    const edgeMat = trackMat(new THREE.LineBasicMaterial({ color: edgeCol, transparent: true, opacity: 0.45 }));
     const lineColour = new Map<string, string>();
     const reduce = reducedMotion();
     const t0 = performance.now();
     const st = scene.steps?.[String(sv.seq)];
     const r = sv.rotation;
     const errCol = cssVar("--err", dark ? "#f08a80" : "#b4362c");
-    const red = new THREE.MeshStandardMaterial({ color: errCol, roughness: 0.5, emissive: errCol, emissiveIntensity: 0.25 });
+    const red = trackMat(new THREE.MeshStandardMaterial({ color: errCol, roughness: 0.5, emissive: errCol, emissiveIntensity: 0.25 }));
     const locCol = cssVar("--accent", dark ? "#5ea2ff" : "#2f6fd6");
     // collision on: parts that overlap, and what a blocked part hits, are red; a blocked part stops where it hits
     const curOp = view.operations.find((o) => o.seq === sv.seq);
@@ -265,15 +323,16 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
       if (state === "new") {
         const col = lineColour.get(mv.leadKey) ?? NEW[lineColour.size % NEW.length];
         lineColour.set(mv.leadKey, col);
-        mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.05 });
+        mat = trackMat(new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.05 }));
       } else if (segs.some((x) => locBy.has(x))) {
         // carries the locating feature of a part going in now
-        mat = new THREE.MeshStandardMaterial({ color: dark ? "#8b95a3" : "#c9ced6", roughness: 0.6, emissive: locCol, emissiveIntensity: 0.35 });
+        mat = trackMat(new THREE.MeshStandardMaterial({ color: dark ? "#8b95a3" : "#c9ced6", roughness: 0.6, emissive: locCol, emissiveIntensity: 0.35 }));
       }
       if (mv.isRed) mat = red;
       const g = new THREE.Group();
       g.add(new THREE.Mesh(geo, mat));
-      g.add(new THREE.LineSegments(c.edges.get(inst.item)!, edgeMat));
+      const edgeGeo = c.edges.get(inst.item);
+      if (edgeGeo) g.add(new THREE.LineSegments(edgeGeo, edgeMat));
       g.matrixAutoUpdate = false;
       const M = matrix(inst.matrix);
       g.matrix.copy(M);
@@ -281,9 +340,11 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
       if (state === "new") {
         // along its real path from staging (or the plain approach offset when there is none); a blocked
         // part (and any move_with follower) stops where the leader hits and stays there, red
-        const pts = pathKey ? st!.paths[pathKey].map((p) => toProduct(r, p))
-          : [new THREE.Vector3(...(inst.approach as [number, number, number])), new THREE.Vector3()];
-        const end = mv.blocked ? mv.stopFraction! : 1;
+        const rawPts = pathKey ? st?.paths?.[pathKey] : undefined;
+        const approach = inst.approach ?? [0, 0, 0];
+        const pts = rawPts?.length ? rawPts.map((p) => toProduct(r, p))
+          : [new THREE.Vector3(approach[0] ?? 0, approach[1] ?? 0, approach[2] ?? 0), new THREE.Vector3()];
+        const end = mv.blocked ? Math.min(1, Math.max(0, mv.stopFraction ?? 1)) : 1;
         const delay = timing.moveStartMs(moveOf(colKey));
         const set = (k: number) => {
           const e = easeOutQuad(k);
@@ -313,15 +374,15 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
       let geo = c.geoms.get(f);
       if (!geo && fx?.box_mm && fx.matrix) {
         const [x, y, z] = fx.box_mm;
-        geo = new THREE.BoxGeometry(x, y, z).translate(0, 0, z / 2);
+        geo = trackGeo(new THREE.BoxGeometry(x, y, z).translate(0, 0, z / 2));
       }
       if (!geo) continue;
       const M = fx?.matrix ? matrix(fx.matrix) : new THREE.Matrix4();
       const surface = !!fx?.surface;
       const hit = redKeys.has(`fx:${f}`), loc = locBy.has(`fx:${f}`);
-      const m = new THREE.Mesh(geo, hit ? red : new THREE.MeshStandardMaterial(surface
+      const m = new THREE.Mesh(geo, hit ? red : trackMat(new THREE.MeshStandardMaterial(surface
         ? { color: dark ? "#3a4656" : "#b9c3d0", roughness: 0.9, transparent: true, opacity: 0.85, ...(loc ? { emissive: locCol, emissiveIntensity: 0.3 } : {}) }
-        : { color: loc ? locCol : FIXTURE, transparent: true, opacity: loc ? 0.5 : 0.3, depthWrite: false }));
+        : { color: loc ? locCol : FIXTURE, transparent: true, opacity: loc ? 0.5 : 0.3, depthWrite: false })));
       m.matrixAutoUpdate = false;
       m.matrix.copy(M);
       if (afterInsertSet.has(f) && !reduce && moves.length > 0) {
@@ -346,7 +407,10 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
     }
     // the locating features' points (product frame), and where a clash is
     const dot = (p: number[], col: string, rad: number) => {
-      const s = new THREE.Mesh(new THREE.SphereGeometry(rad, 16, 12), new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: 0.9 }));
+      const s = new THREE.Mesh(
+        trackGeo(new THREE.SphereGeometry(rad, 16, 12)),
+        trackMat(new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: 0.9 })),
+      );
       s.position.set(p[0], p[1], p[2]);
       s.renderOrder = 10;
       c.holder.add(s);
@@ -377,6 +441,9 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
       const size = box.getSize(new THREE.Vector3());
       const span = Math.max(size.x, size.y) * 1.6 || 1000;
       const grid = new THREE.GridHelper(span, 16, dark ? "#4a5565" : "#b6bfcb", dark ? "#2c343f" : "#dde2e8");
+      trackGeo(grid.geometry);
+      if (Array.isArray(grid.material)) grid.material.forEach(trackMat);
+      else trackMat(grid.material);
       grid.rotation.x = Math.PI / 2;
       const ctr = box.getCenter(new THREE.Vector3());
       grid.position.set(ctr.x, ctr.y, all.min.z - 0.5);
@@ -395,6 +462,13 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
       }
     }
     c.needs = true;
+    return () => {
+      c.anims.clear();
+      c.holder.clear();
+      c.floor.clear();
+      for (const g of stepGeos) g.dispose();
+      for (const m of stepMats) m.dispose();
+    };
   }, [sv, loaded, scene, view, replay]);
 
   // ---------- play ----------
@@ -439,13 +513,16 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
   }, [playing, loaded, idx, ops, onStep, playDwellMs]);
 
   useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
     const on = (e: KeyboardEvent) => {
+      if (dialogOpen() || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       if ((e.target as HTMLElement)?.closest("input,textarea,select")) return;
-      if (e.key === "ArrowRight" && idx + 1 < ops.length) onStep(ops[idx + 1].seq);
-      if (e.key === "ArrowLeft" && idx > 0) onStep(ops[idx - 1].seq);
+      if (e.key === "ArrowRight" && idx + 1 < ops.length) { e.preventDefault(); onStep(ops[idx + 1].seq); }
+      if (e.key === "ArrowLeft" && idx > 0) { e.preventDefault(); onStep(ops[idx - 1].seq); }
     };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
+    el.addEventListener("keydown", on);
+    return () => el.removeEventListener("keydown", on);
   }, [idx, ops, onStep]);
 
   const byLine = new Map(view.mbom.lines.map((l) => [l.id, l]));
@@ -478,10 +555,11 @@ export function StepPlayer({ view, scene, seq, onStep, compact, playDwellMs = 60
   }, [stp, op]);
 
   return (
-    <div className="sp">
+    <div className="sp" ref={wrapRef} tabIndex={0}>
       <div className="sp-canvas" ref={host} />
       {!loaded && <div className="viewer-msg">Loading parts…</div>}
       {err && <div className="viewer-msg err">{err}</div>}
+      {!err && stepMissing && <div className="viewer-msg err">{ops.length === 0 ? "No operations in routing" : `Step Op ${seq} not found`}</div>}
       {op && !compact && (
         <div className="sp-card">
           <div className="sp-k">Step {idx + 1} of {ops.length} · Op {op.seq}</div>
