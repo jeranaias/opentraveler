@@ -200,7 +200,10 @@ def choose_ortho_scale(
     max_sum_xy: float = 355.0,
 ) -> tuple[float, str]:
     """Select the largest ISO 5455 scale fitting Side, Top, and End views cleanly on A2."""
-    pts = np.vstack([b.mesh.v for b in bodies if len(b.mesh.v) > 0])
+    pts_list = [b.mesh.v for b in bodies if len(b.mesh.v) > 0]
+    if not pts_list:
+        return 0.02, "1:50"
+    pts = np.vstack(pts_list)
     dx = max(1.0, float(pts[:, 0].max() - pts[:, 0].min()))
     dy = max(1.0, float(pts[:, 1].max() - pts[:, 1].min()))
     dz = max(1.0, float(pts[:, 2].max() - pts[:, 2].min()))
@@ -287,11 +290,15 @@ class ToolingCatalog:
         return cat
 
     def step_path_for(self, fid: str) -> Path | None:
+        root = self.tooling_dir.resolve()
         fx = self.fixtures_by_id.get(fid)
         if fx and isinstance(fx.get("files"), dict) and fx["files"].get("step"):
-            p_rel = self.tooling_dir / fx["files"]["step"]
-            if p_rel.is_file():
+            p_rel = (self.tooling_dir / fx["files"]["step"]).resolve()
+            if p_rel.is_relative_to(root) and p_rel.is_file():
                 return p_rel
+        # Reject fixture IDs containing path separators, '..', or any glob metacharacter
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", fid or ""):
+            return None
         for sub in ("models", "step"):
             models_dir = self.tooling_dir / sub
             if models_dir.is_dir():
@@ -725,10 +732,14 @@ def build_tooling_installation_spec(
     iso_view_title = "ISOMETRIC VIEW (NTS)"
     hmap = dict(hold_notes_by_pn or {})
 
-    if overall_bodies:
-        pts = np.vstack([b.mesh.v for b in overall_bodies if len(b.mesh.v)])
+    env_pts = [b.mesh.v for b in overall_bodies if len(b.mesh.v)]
+    if env_pts:
+        pts = np.vstack(env_pts)
         lo, hi = pts.min(axis=0), pts.max(axis=0)
         dx, dy, dz = float(hi[0] - lo[0]), float(hi[1] - lo[1]), float(hi[2] - lo[2])
+        # Recompute the envelope from the bodies actually drawn so post-rotation
+        # geometry is never reported with stale pre-rotation STEP bounds.
+        env_x, env_y, env_z = dx, dy, dz
         xm, ym, zm = 0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2])
         side_dims.append(
             ViewDim("h", (float(lo[0]), ym, float(lo[2])), (float(hi[0]), ym, float(lo[2])),
@@ -757,17 +768,33 @@ def build_tooling_installation_spec(
     comp_sum = sum(float(c["mass_kg"]) for c in comps if c.get("mass_kg") is not None)
     pl_sum_line = f"TOTAL LINES: {len(pl_rows)} | FIXTURE MASS: {fx_mass:.2f} kg (COMPONENT SUM: {comp_sum:.3f} kg, EST)"
 
+    env_ok = bool(env_pts) and stp is not None
+    if env_ok:
+        _env_src = "EXACT STEP BOUNDS" if not rotate_base_horizontal else "POST-ORIENTATION STEP BOUNDS"
+        _ref_tag = "INCL. REF BODIES, " if bg_bodies else ""
+        env_txt = (
+            f"OVERALL CAD ENVELOPE {env_x:.1f} x {env_y:.1f} x {env_z:.1f} mm "
+            f"({_ref_tag}{_env_src}, REF)"
+        )
+    else:
+        env_txt = "OVERALL CAD ENVELOPE NOT VERIFIED (NO STEP MODEL LOADED)"
     notes: list[str] = [
-        f"PRODUCTION TOOLING ASSEMBLY ({fid} REV {revision}): OVERALL CAD ENVELOPE {env_x:.1f} x {env_y:.1f} x {env_z:.1f} mm (EXACT STEP BOUNDS, REF). GENERAL TOLERANCES PER TITLE BLOCK UNLESS NOTED.",
+        f"PRODUCTION TOOLING ASSEMBLY ({fid} REV {revision}): {env_txt}. GENERAL TOLERANCES PER TITLE BLOCK UNLESS NOTED.",
     ]
     if orient_note:
         notes.append(orient_note)
     notes.extend(holds)
     notes.extend(extra_notes)
     src_tail = " NON-SOLID HARDWARE/KIT LINES MARKED [KIT/HW REF] IN PARTS LIST." if has_kit_ref else ""
+    _rs = (release_status or "").strip().upper()
+    if _rs in ("RELEASED", "APPROVED", "RELEASE"):
+        _who = owner.strip() if owner else "NAMED ENGINEER"
+        _when = f" ON {date.strip()}" if date.strip() else ""
+        rel_tail = f"RELEASE STATUS: {release_status} — APPROVED BY {_who}{_when}."
+    else:
+        rel_tail = f"RELEASE STATUS: {release_status} PENDING HUMAN CHECKED & APPROVED SIGN-OFF."
     notes.append(
-        f"CONTROLLED SOURCES: fixtures.json & {stp.name if stp else 'NO STEP'}.{src_tail} "
-        f"RELEASE STATUS: {release_status} PENDING HUMAN CHECKED & APPROVED SIGN-OFF."
+        f"CONTROLLED SOURCES: fixtures.json & {stp.name if stp else 'NO STEP'}.{src_tail} {rel_tail}"
     )
 
     spec_kwargs: dict = dict(
