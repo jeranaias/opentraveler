@@ -185,20 +185,14 @@ def _chain(segs: list[list[tuple[float, float]]]) -> list[tuple[float, float]]:
         return []
     segs = [list(s) for s in segs]
     path = segs.pop(0)
-    visited: set[int] = set()
     while segs:
         end = path[-1]
         best, bi, rev = None, -1, False
         for i, s in enumerate(segs):
-            if i in visited:
-                continue
             for r, p in ((False, s[0]), (True, s[-1])):
                 d = math.hypot(p[0] - end[0], p[1] - end[1])
                 if best is None or d < best:
                     best, bi, rev = d, i, r
-        if bi < 0:
-            break
-        visited.add(bi)
         s = segs.pop(bi)
         path += list(reversed(s))[1:] if rev else s[1:]
     return path

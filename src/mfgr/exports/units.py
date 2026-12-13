@@ -186,3 +186,27 @@ def length(mm: float, units: Units = "mm", decimals: int | None = None) -> str:
         return "0.0"
     s = f"{q:.2f}"
     return s[:-1] if s.endswith("0") else s
+
+
+def requirement_with_mm_fallback(c: Characteristic, units: Units = "mm") -> tuple[Requirement, str | None]:
+    """Convert ``c`` in ``units``; on UnitsError fall back to mm (constructing unrounded
+    mm limits when a sub-micron zone closes at 3 decimals) and return the original error."""
+    try:
+        return requirement(c, units), None
+    except UnitsError as exc:
+        try:
+            return requirement(c, "mm"), str(exc)
+        except UnitsError:
+            d_mm = DECIMALS["mm"]
+            return (
+                Requirement(
+                    "mm",
+                    round(c.nominal, d_mm),
+                    c.nominal + c.plus,
+                    c.nominal - c.minus,
+                    c.plus,
+                    c.minus,
+                    d_mm,
+                ),
+                str(exc),
+            )

@@ -14,8 +14,6 @@ REM-OT-2586  Broad except Exception relabels validator faults as generator failu
 
 from __future__ import annotations
 
-import math
-from collections import Counter
 from unittest.mock import MagicMock, patch
 
 import pytest

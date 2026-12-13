@@ -18,7 +18,6 @@ exports are repaired.
 import inspect
 import textwrap
 
-import pytest
 
 import mfgr.inspection as pkg
 

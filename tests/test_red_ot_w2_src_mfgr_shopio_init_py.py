@@ -6,15 +6,9 @@ buggy code and PASSES once the fix lands.
 
 from __future__ import annotations
 
-import importlib
 import inspect
-import json
-import os
 import re
-import sys
-import textwrap
 from pathlib import Path
-from unittest import mock
 
 import pytest
 

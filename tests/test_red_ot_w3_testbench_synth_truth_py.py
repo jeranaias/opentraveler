@@ -14,7 +14,6 @@ import pytest
 from testbench.synth.truth import (
     FeatureList,
     characteristics,
-    cyl_checks,
     cylinders_from_features,
     keyway_area_mm2,
     line_key,

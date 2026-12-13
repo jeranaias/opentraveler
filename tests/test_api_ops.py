@@ -242,7 +242,8 @@ def test_people_proxy_mode(tmp_path):
     try:
         client, _, _ = make_client(tmp_path)
         with client:
-            p = client.get("/settings/people", headers={"X-Forwarded-User": "rev"}).json()
+            assert client.get("/settings/people", headers={"X-Forwarded-User": "rev"}).status_code == 403
+            p = client.get("/settings/people", headers={"X-Forwarded-User": "boss"}).json()
             assert p["mode"] == "proxy" and p["header"] == "X-Forwarded-User"
             assert p["roles_source"] == {"kind": "static_map"}
             assert p["configured"] == [{"user": "boss", "roles": ["approver", "reviewer"], "may_approve": True},

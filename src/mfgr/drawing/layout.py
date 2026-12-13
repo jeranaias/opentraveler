@@ -1973,14 +1973,14 @@ class Layout:
             if ball and prev_ball:
                 # two ballooned notes in a row: the balloons are taller than the line pitch
                 y -= max(0.0, 2 * BALLOON_R + 0.8 - size * pitch)
-            elif pitch < 1.70 and (ball or prev_ball):
-                # at compact pitch, keep balloons clear of adjacent non-ballooned note lines
-                y -= max(0.0, BALLOON_R + size * 0.55 + 0.6 - size * pitch)
+            elif ball or prev_ball:
+                # keep balloons clear of adjacent non-ballooned note lines
+                y -= max(0.0, BALLOON_R + size * 0.65 + 0.6 - size * pitch)
             prev_ball = ball
             for k, sub in enumerate(parts):
                 y -= size * pitch
-                if k == 1 and ball and pitch < 1.70:
-                    y -= max(0.0, BALLOON_R + size * 0.55 + 0.6 - size * pitch)
+                if k == 1 and ball:
+                    y -= max(0.0, BALLOON_R + size * 0.65 + 0.6 - size * pitch)
                 prefix = f"{i}. " if k == 0 else "     "
                 t = Text(x, y, prefix + sub.strip() if k else prefix + sub, size, layer=TEXT, anchor="start",
                          owner=own, kind="note")

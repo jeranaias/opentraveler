@@ -25,16 +25,15 @@ crash mid-way; this function is the in-process equivalent without the queue.
 
 from __future__ import annotations
 
-import math
 import threading
-from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from mfgr.carbon.base import CarbonBackend
 from mfgr.carbon import mapping as carbon_mapping
+from mfgr.carbon.http_backend import round_carbon_time
 from mfgr.carbon.mapping import (DRAWING_FLAG, STOCK_FLAG, CarbonMapping, approval_record,
                                  mapping_fingerprint, stock_spec, stock_tag, with_shop)
-from mfgr.carbon.queue import CARBON_TIME_DP, diff_readback
+from mfgr.carbon.queue import diff_readback
 from mfgr.model import Draft, DraftStatus, ReleaseResult, ShopConfig, approval_problems, open_questions
 
 RELEASABLE = {DraftStatus.approved, DraftStatus.releasing, DraftStatus.released}
@@ -52,16 +51,7 @@ def _item_lock(item_id: str) -> threading.RLock:
         return lock
 
 
-_TIME_QUANT = Decimal(10) ** -CARBON_TIME_DP
-
-
-def _round_carbon_time(value: float | None) -> float | None:
-    if value is None:
-        return None
-    v = float(value)
-    if not math.isfinite(v):
-        return v
-    return float(Decimal(str(v)).quantize(_TIME_QUANT, rounding=ROUND_HALF_UP))
+_round_carbon_time = round_carbon_time
 
 
 def at_carbon_precision(draft: Draft) -> Draft:

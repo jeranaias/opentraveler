@@ -153,7 +153,7 @@ def identity_from_headers(headers, cfg: AuthConfig) -> Identity:
             roles.add(REVIEWER)
         if cfg.approver_group in groups:
             roles.add(APPROVER)
-    if not roles:
+    else:
         if user in cfg.static_roles:
             roles |= cfg.static_roles[user]
         else:

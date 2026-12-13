@@ -488,7 +488,7 @@ def _close(a: Any, b: Any, tol: float = 1e-6) -> bool:
 
 def diff_readback(draft: Draft, readback: dict, wc_map: dict[str, str]) -> list[str]:
     """Human-readable differences between the draft and what Carbon has live. Empty = exact match."""
-    from mfgr.carbon.http_backend import sampling_to_carbon
+    from mfgr.carbon.http_backend import round_carbon_time, sampling_to_carbon
 
     out: list[str] = []
     if not readback.get("make_method_id"):
@@ -539,8 +539,8 @@ def diff_readback(draft: Draft, readback: dict, wc_map: dict[str, str]) -> list[
             have = g.get(field)
             want_f = _to_float(want)
             have_f = _to_float(have)
-            want_r = None if want_f is None else round(want_f, CARBON_TIME_DP)
-            have_r = None if have_f is None else round(have_f, CARBON_TIME_DP)
+            want_r = None if want_f is None else round_carbon_time(want_f)
+            have_r = None if have_f is None else round_carbon_time(have_f)
             if (have is not None and have_f is None) or not _close(want_r, have_r):
                 out.append(f"op {seq}: {field} {have!r} != {want_r!r}")
 

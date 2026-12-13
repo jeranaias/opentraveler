@@ -1615,6 +1615,25 @@ def rule_lay05_arrows(ctx: Ctx) -> list[Violation]:
         }
         touch = any(point_seg_dist(x, y, s) <= 0.4 for s in near_lines if id(s) not in own_ids) or \
             any(point_circle_dist(x, y, c) <= 0.4 for c in circs)
+        if not touch and len(a.pts) == 3:
+            # Datum feature triangles attach at their flat base (on an outline/extension line)
+            # and point outward into a thin colinear stem toward the datum box.
+            base_pts = [p for p in a.pts if math.hypot(p[0] - x, p[1] - y) > 1e-6]
+            if len(base_pts) == 2:
+                p1, p2 = base_pts
+                bx, by = (p1[0] + p2[0]) / 2.0, (p1[1] + p2[1]) / 2.0
+                base_len = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+                height = math.hypot(x - bx, y - by)
+                if base_len >= 0.75 * max(height, 1e-6):
+                    base_lines = _query_seg_grid(line_grid, bx - 0.5, by - 0.5, bx + 0.5, by + 0.5)
+                    if own_ids:
+                        touch = any(point_seg_dist(bx, by, s) <= 0.4 for s in base_lines if id(s) not in own_ids) or \
+                            any(point_circle_dist(bx, by, c) <= 0.4 for c in circs)
+                    else:
+                        base_stems = {id(s) for s in base_lines if s.cls == "thin" and point_seg_dist(bx, by, s) <= 0.15}
+                        if base_stems:
+                            touch = any(point_seg_dist(bx, by, s) <= 0.4 for s in base_lines if id(s) not in base_stems) or \
+                                any(point_circle_dist(bx, by, c) <= 0.4 for c in circs)
         if not touch:
             # Exempt coordinate / orientation axis triad arrows pointing to an axis label
             # (e.g. +X, +Y, +Z, FWD (-X), BED X) rather than terminating on part geometry.
@@ -3165,9 +3184,9 @@ def rule_tbn05_truncation_and_cells(ctx: Ctx) -> list[Violation]:
     sm = ctx.sheet
     out: list[Violation] = []
 
-    # 1. Critical: zero '…' or '...' truncation characters in title block or notes block
+    # 1. Critical: zero '…' or '...' truncation characters in title block, parts list, or notes block
     for t in sm.texts:
-        if t.in_balloon or t.region not in ("title", "notes"):
+        if t.in_balloon or t.region not in ("title", "notes", "partslist"):
             continue
         if "…" in t.s or "..." in t.s:
             out.append(Violation(
@@ -3221,7 +3240,7 @@ def rule_lay14_no_ellipsis(ctx: Ctx) -> list[Violation]:
     """LAY-14: never silently clip drawing sheet/balloon text cells with an ellipsis ('…' or '...')."""
     hits = [
         t for t in ctx.sheet.texts
-        if (t.in_balloon or t.region not in ("title", "notes"))
+        if (t.in_balloon or t.region not in ("title", "notes", "partslist"))
         and ("…" in t.s or t.s.rstrip().endswith("..."))
     ]
     if not hits:

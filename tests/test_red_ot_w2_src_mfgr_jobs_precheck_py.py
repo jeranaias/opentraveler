@@ -12,9 +12,7 @@ Reproducer tests for precheck.py defects:
 
 import math
 import os
-import tempfile
 
-import pytest
 
 from mfgr.jobs.precheck import (
     MAX_TIMEOUT_S,

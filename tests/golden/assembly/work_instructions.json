@@ -38,13 +38,13 @@
    "callouts": [],
    "checks": [
     [
-     "IP020-1",
+     "IP020-a16100",
      "Deck flat to the frame",
      "feeler gauge",
      "0 +0.5 / -0 mm"
     ],
     [
-     "IP020-2",
+     "IP020-6adaca",
      "Bond line: continuous squeeze-out, no voids at the edges",
      "visual",
      "continuous fillet, no voids"
@@ -106,7 +106,7 @@
    ],
    "checks": [
     [
-     "IP040-1",
+     "IP040-33e6e4",
      "Torque Screw M5 x 12",
      "torque wrench",
      "4 ± 0.4 N.m"
@@ -141,13 +141,13 @@
    ],
    "checks": [
     [
-     "IP050-1",
+     "IP050-b1acbf",
      "Torque Lock nut M12",
      "torque wrench",
      "40 ± 4 N.m"
     ],
     [
-     "IP050-2",
+     "IP050-b1acbf-2",
      "Torque Lock nut M12",
      "torque wrench",
      "40 ± 4 N.m"
@@ -256,7 +256,7 @@
    "callouts": [],
    "checks": [
     [
-     "IP070-1",
+     "IP070-894fc4",
      "Controller boots and reads the battery",
      "test procedure",
      "pass"
@@ -306,7 +306,7 @@
    ],
    "checks": [
     [
-     "IP090-1",
+     "IP090-532a4e",
      "Torque Screw M5 x 12",
      "torque wrench",
      "4 ± 0.4 N.m"
@@ -375,7 +375,7 @@
    "callouts": [],
    "checks": [
     [
-     "IP100-1",
+     "IP100-3ba484",
      "Product mass (against the roll-up) and CG",
      "scales / CG rig",
      "15.75 ± 0.47 kg"

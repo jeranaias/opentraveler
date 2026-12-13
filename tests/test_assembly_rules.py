@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from mfgr.api.carbon import InMemoryBackend
-from mfgr.assembly import bom_io, checks, draft as D, example, mbom, release as rel, scene
+from mfgr.assembly import bom_io, checks, collide, draft as D, example, feasibility, mbom, propose, release as rel, scene, support
 from mfgr.assembly import mesh as M
 from mfgr.assembly.model import Consume, InspectionPoint, approval_hash, approval_problems
 
@@ -26,6 +26,12 @@ def ebom():
 def drafted(sequence: bool = True):
     steps = bom_io.load_sequence(json.dumps(example.sequence())) if sequence else None
     d, seeds = D.draft_assembly("asm_test00", ebom(), SHOP, BOUNDS, steps=steps)
+    if not sequence:
+        d.contacts = support.compute_contacts(d, MESHES)
+        d.operations, d.suggestions, d.access_checks, seeds = propose.propose_assembly(d, MESHES, SHOP, d.contacts)
+        D.fill_approach(d, BOUNDS)
+    d.collisions = collide.analyse(d, MESHES)
+    d.feasibility = feasibility.analyse(d, MESHES)
     D.refresh(d, SHOP, BOUNDS, seeds)
     return d
 

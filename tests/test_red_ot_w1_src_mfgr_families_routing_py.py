@@ -51,7 +51,7 @@ def _shop(*, sample_every: int = 25) -> object:
     mats = list(base.materials) + [
         Material(code="PA12-CF", name="PA12-CF filament", density_g_cm3=1.2, machinability=1.0),
     ]
-    ps = PrintShop(
+    ps = PrintShop.model_construct(
         printers=[Printer(id="FDM-1", name="FDM", process="FDM", plate_mm=(250.0, 250.0))],
         sample_every=sample_every,
     )

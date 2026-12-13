@@ -10,14 +10,12 @@ buggy code and PASS after the fix is applied.
 from __future__ import annotations
 
 import hashlib
-import re
-from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 
 from mfgr.api.decisions import Decisions
-from mfgr.api.service import Invalid
+from mfgr.api.service import Invalid, NotFound
 
 
 # ---------------------------------------------------------------------------

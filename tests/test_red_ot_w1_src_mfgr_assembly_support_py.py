@@ -21,7 +21,7 @@ from mfgr.assembly.model import (
     Consume,
     Contacts,
 )
-from mfgr.assembly.support import analyse, fixture_key
+from mfgr.assembly.support import analyse
 
 
 # ---------------------------------------------------------------------------

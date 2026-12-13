@@ -5,15 +5,11 @@ All four tests are expected to FAIL on the current buggy code
 and PASS once the corresponding fix is applied.
 """
 
-import math
 
 import pytest
 
 from mfgr.families.printing import (
-    AXIS_VEC,
     axis_vec,
-    load_vec,
-    out_of_layer_deg,
     resolve,
 )
 from mfgr.model import (

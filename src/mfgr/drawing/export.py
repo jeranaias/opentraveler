@@ -164,7 +164,8 @@ def svg_text(sheet: Sheet) -> str:
             if piece[0] == "run":
                 _, s, (x, y) = piece
                 tr = f' transform="rotate(-90 {x:.3f} {Y(y):.3f})"' if t.rot == 90 else ""
-                out.append(f'<text x="{x:.3f}" y="{Y(y):.3f}" font-size="{t.size:.2f}"{weight}{tr}'
+                owner = ' data-owner="partslist"' if t.owner == "partslist" else ""
+                out.append(f'<text x="{x:.3f}" y="{Y(y):.3f}" font-size="{t.size:.2f}"{weight}{tr}{owner}'
                            f'{_fit(s, t.size, t.bold)} xml:space="preserve">{html.escape(s)}</text>')
             else:
                 if len(piece[1]) < 2:

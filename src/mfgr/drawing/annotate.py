@@ -1141,6 +1141,8 @@ class Builder:
                 W = P(pp, "width")
                 dep = P(pp, "depth") if g0.kind != FeatureKind.step else P(pp, "height", "depth")
                 rad = P(pp, "corner_radius", "radius")
+                if rad is None and g0.kind == FeatureKind.slot and P(pp, "full_radius") and W is not None:
+                    rad = W / 2
                 fid = tuple(ft.id for ft in g)
                 pre = f"{len(g)}X " if len(g) > 1 else ""
                 word = {FeatureKind.pocket: "POCKET", FeatureKind.slot: "SLOT"}.get(g0.kind, "STEP")

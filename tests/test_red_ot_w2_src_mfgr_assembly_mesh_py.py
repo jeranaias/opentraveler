@@ -7,9 +7,7 @@ buggy code and PASSES once the fix is applied.
 
 import inspect
 import json
-import math
 import struct
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,12 +15,6 @@ import numpy as np
 import pytest
 
 from mfgr.assembly.mesh import (
-    Mesh,
-    _CT,
-    _NC,
-    box,
-    cylinder,
-    merge,
     read_glb,
     read_stl,
     read_step_solids,

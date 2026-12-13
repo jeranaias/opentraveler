@@ -10,9 +10,7 @@ calibrated model or physics-calibrated estimate collapses, silently zeroing or
 negating released operation times.
 """
 
-import math
 
-import pytest
 
 from mfgr.model import Confidence
 from mfgr.routing.calibration import Estimate

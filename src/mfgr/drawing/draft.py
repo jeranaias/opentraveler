@@ -1338,8 +1338,8 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
         ch = notes_height(sum(1 + sn.count("\n") for sn, _ in col_notes), nsz, pitch=pitch)
         bal = [bool(a is not None and a.char_ids) for _, a in col_notes]
         ch += sum(1 for p, q in zip(bal, bal[1:]) if p and q) * max(0.0, 2 * BALLOON_R + 0.8 - nsz * pitch)
-        if pitch < 1.70:
-            gap_b = max(0.0, BALLOON_R + nsz * 0.55 + 0.6 - nsz * pitch)
+        gap_b = max(0.0, BALLOON_R + nsz * 0.65 + 0.6 - nsz * pitch)
+        if gap_b > 0.0:
             ch += sum(1 for idx_b, b_flag in enumerate(bal)
                       if (b_flag and (idx_b == 0 or not bal[idx_b - 1]))
                       or (not b_flag and idx_b > 0 and bal[idx_b - 1])) * gap_b
@@ -1499,11 +1499,12 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
         py = min(max(tb[3] + 3.0, fy_lo), max(fy_lo, fy_hi - nh))
         placed = (px, py, min(px + nw, fx_hi), min(py + nh, fy_hi))
         at.problems.append("no clear space for the notes")
-    if placed_cols is not None:
-        for col_r, _, _, _ in placed_cols:
-            lay.rects.append((col_r, "keepout"))
-    else:
-        lay.rects.append((placed, "keepout"))
+    notes_keepouts = (
+        [(col_r, "keepout") for col_r, _, _, _ in placed_cols]
+        if placed_cols is not None
+        else [(placed, "keepout")]
+    )
+    lay.rects.extend(notes_keepouts)
     # Optional ASME Y14.37 composite overlays (Ply Schedule table, 0-deg warp arrow) & FDM build triads
     # placed in verified free space after notes reserve their column(s)
     if use_overlay_ply and raw_ply_opt:
@@ -1560,6 +1561,17 @@ def _render_at(part: PartInput, sheet_size: str, views: dict[str, View], b: Buil
         for vname in names:
             if views[vname].section or getattr(views[vname], "label", None):
                 lay.section_label(views[vname], 6.0)
+    # Replace the temporary notes-block keepout reservation with the actual note lines and balloons
+    if notes_keepouts:
+        pending_ko = list(notes_keepouts)
+        kept_rects = []
+        for entry in lay.rects:
+            if entry in pending_ko:
+                pending_ko.remove(entry)
+            else:
+                kept_rects.append(entry)
+        lay.rects = kept_rects
+        lay._r_synced_list = None
     if placed_cols is not None:
         for col_r, col_notes, start_i, hdr in placed_cols:
             lay.notes(col_r[0] + 1.0, col_r[3] - 1.0, col_notes, size=nsz, start_num=start_i, heading=hdr,

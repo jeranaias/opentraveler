@@ -428,10 +428,13 @@ def inspection_rows(d: Draft, units: U.Units = "mm") -> list[dict[str, object]]:
     ordered = sorted(d.inspection.characteristics, key=lambda c: balloon_sort_key(c, bl_map))
     out: list[dict[str, object]] = []
     for c in ordered:
-        try:
-            req = U.requirement(c, units).text()
-        except U.UnitsError:
-            req = U.requirement(c, "mm").text() + " (mm: zone too small for inch rounding)"
+        req_obj, warn = U.requirement_with_mm_fallback(c, units)
+        if warn is None:
+            req = req_obj.text()
+        elif "zone too small" in warn or "closes when rounded" in warn:
+            req = req_obj.text() + " (mm: zone too small for inch rounding)"
+        else:
+            req = req_obj.text() + f" ({warn})"
         samp = sampling_text(c.sampling.kind, c.sampling.n)
         info = bl_map.get(c.id)
         out.append({

@@ -78,10 +78,10 @@ def test_actor_recorded_and_materials_view_verified(monkeypatch):
     """REM-OT-2422 & REM-OT-2418: actor stored in description and view columns queried dynamically."""
     b = _FakeBackend(view_cols=["materialSubstanceId", "materialFormId"])
     monkeypatch.setattr("testbench.carbon.cleanup_test_records.backend", lambda: b)
-    rc = sm.main(["--actor", "jesse-qa"])
+    rc = sm.main(["--actor", "demo-qa"])
     assert rc == 0
-    assert b.inserted_items and "jesse-qa" in b.inserted_items[0][2]
+    assert b.inserted_items and "demo-qa" in b.inserted_items[0][2]
 
     b_prod = _FakeBackend(test_instance=False)
     with pytest.raises(RuntimeError, match="test_instance"):
-        sm.ensure(b_prod, actor="jesse")
+        sm.ensure(b_prod, actor="demo")

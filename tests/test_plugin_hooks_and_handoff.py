@@ -20,7 +20,18 @@ from fastapi.testclient import TestClient
 
 from api_fakes import STEP_BYTES, make_client, upload
 from mfgr import plugins
-from mfgr.assembly.model import AsmItem, AsmOp, AssemblyDraft, Bom, BomLine, Consume, Locate, MethodStatement
+from mfgr.assembly.model import (
+    AsmItem,
+    AsmOp,
+    AssemblyDraft,
+    Bom,
+    BomLine,
+    Collisions,
+    Consume,
+    FeasibilityReport,
+    Locate,
+    MethodStatement,
+)
 from mfgr.exports import handoff as H
 from mfgr.exports import quote
 from mfgr.model import (
@@ -683,6 +694,13 @@ def test_evidence_envelope_draft_and_assembly_gates_and_sqlite_sidecars(tmp_path
     # Assembly gate run -> pass when consumed once and checks succeed
     asm_ok = asm.model_copy(
         update={
+            "collisions": Collisions(
+                key="ok",
+                tol_mm=0.25,
+                step_mm=2.0,
+                paths={"10": {"L001": [[0.0, 0.0, 10.0], [0.0, 0.0, 0.0]]}},
+            ),
+            "feasibility": FeasibilityReport(key="ok", tol_mm=0.25, step_mm=2.0),
             "operations": [
                 AsmOp(
                     seq=10,
@@ -692,6 +710,7 @@ def test_evidence_envelope_draft_and_assembly_gates_and_sqlite_sidecars(tmp_path
                     consumes=[Consume(line="L001", qty=1.0)],
                     locate={"L001": Locate(method="mate")},
                     method=MethodStatement(hold="clamp"),
+                    paths={"L001": [[0.0, 0.0, 10.0], [0.0, 0.0, 0.0]]},
                 )
             ]
         }
@@ -725,9 +744,9 @@ def test_evidence_envelope_rejects_local_path_leaks_and_invalid_metrics(tmp_path
     step_dig = H.artifact_digest(art_dir / "part.step", role="step")
 
     for bad_path in (
-        r"C:\Users\jesse\secret.step",
-        "/home/jesse/secret.step",
-        "/Users/jesse/secret.step",
+        r"C:\Users\demo\secret.step",
+        "/home/demo/secret.step",
+        "/Users/demo/secret.step",
         "/tmp/secret.step",
         "/var/log/secret.log",
         "/etc/passwd",

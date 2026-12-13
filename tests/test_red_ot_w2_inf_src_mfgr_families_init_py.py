@@ -5,16 +5,11 @@ violates.  All tests are expected to FAIL on the unfixed codebase and PASS
 after the corresponding fix lands.
 """
 
-import math
-import re
-from unittest.mock import patch
 
-import pytest
 
 from mfgr.model import (
     BBox,
     BUILTIN_WC_KINDS,
-    FamilyCheck,
     FamilyStep,
     Material,
     Member,
@@ -23,20 +18,13 @@ from mfgr.model import (
     ProcessFamily,
     ShopConfig,
     Vec3,
-    WorkCenter,
-    WorkCenterKind,
 )
 from mfgr.families import (
-    BUILTIN_FAMILIES,
-    BUILTIN_KINDS,
     MACHINED,
     all_kind_ids,
-    catalogue,
-    is_cored_material,
     is_machined,
     kinds,
     resolve_family,
-    stacked_bodies,
 )
 
 

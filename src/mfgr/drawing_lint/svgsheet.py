@@ -755,7 +755,8 @@ class _Reader:
         bold = (attrs.get("font-weight") or "").lower() in ("bold", "700", "800", "900")
         anchor = attrs.get("text-anchor", "start")
         rec = {"s": s, "x": x, "y": y, "size": size, "bold": bold, "anchor": anchor, "m": m,
-               "balloon": balloon is not None, "parent": parent, "idx": self.idx}
+               "balloon": balloon is not None, "parent": parent, "idx": self.idx,
+               "owner": el.get("data-owner") or attrs.get("data-owner")}
         if balloon is not None:
             balloon["texts"].append(rec)
         self.items.append(("text", rec, parent, self.idx))
@@ -844,8 +845,9 @@ def _build_text(rec: dict, s: str | None = None, width_override: float | None = 
     rot = (-math.degrees(math.atan2(uy - ay, ux - ax))) % 360.0
     if abs(rot - 360) < 0.5:
         rot = 0.0
+    region = "partslist" if rec.get("owner") == "partslist" else "sheet"
     return Txt(s, ax, ay, size, round(rot, 1), (min(xs), min(ys), max(xs), max(ys)), bold, rec["balloon"],
-               rec["idx"])
+               rec["idx"], region=region)
 
 
 def _merge_texts(items: list[tuple]) -> list[Txt]:
@@ -1175,6 +1177,8 @@ def _assign_regions(sm: SheetModel) -> None:
     notes_head = [t for t in sm.texts if re.match(r"^NOTES?\s*[:(]?", t.s.upper()) and not t.in_balloon]
     for t in sm.texts:
         cx, cy = (t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2
+        if t.region == "partslist":
+            continue
         if t.in_balloon:
             t.region = "balloon"
         elif tb and rect_contains(tb, cx, cy):

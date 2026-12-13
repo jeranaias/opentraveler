@@ -182,11 +182,13 @@ def _resolve(path: str) -> Callable:
     return fn
 
 
-def worker_main(conn, mem_mb: int, priority: str, warm: tuple[str, ...]) -> None:  # pragma: no cover - child
+def worker_main(
+    conn, mem_mb: int, priority: str, warm: tuple[str, ...], parent_pid: int | None = None
+) -> None:  # pragma: no cover - child
     # one worker is one CPU: native libraries must not start a thread per core each
     for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ.setdefault(var, "1")
-    limit_self(mem_mb, priority)
+    limit_self(mem_mb, priority, parent_pid=parent_pid)
     os.environ["MFGR_IN_WORKER"] = "1"
     for mod in warm:  # import the heavy libraries once, before the first task
         try:
@@ -356,8 +358,12 @@ class WorkerPool:
 
     def _spawn(self, interactive: bool) -> _Worker:
         parent, child = self._ctx.Pipe(duplex=True)
-        proc = self._ctx.Process(target=worker_main, args=(child, self.cfg.mem_mb, self.cfg.priority, self.warm),
-                                 name="mfgr-worker", daemon=False)
+        proc = self._ctx.Process(
+            target=worker_main,
+            args=(child, self.cfg.mem_mb, self.cfg.priority, self.warm, os.getpid()),
+            name="mfgr-worker",
+            daemon=False,
+        )
         proc.start()
         child.close()
         w = _Worker(proc=proc, conn=parent, job=WorkerJob(proc.pid, self.cfg.mem_mb, self.cfg.priority),

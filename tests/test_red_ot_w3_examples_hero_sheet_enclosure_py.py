@@ -10,13 +10,11 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-import pytest
 
 # ---------------------------------------------------------------------------
 # Ensure the examples/hero directory is importable
@@ -51,7 +49,7 @@ class TestFilletEdgeIdentity:
         After the first fillet, the second call must still find the
         correct inner-radius edges — not stale or shifted ones."""
         # Build the raw box assembly (no fillets yet)
-        from build123d import Box, BuildPart, Locations, Mode, Pos
+        from build123d import Box, BuildPart, Locations, Pos
 
         T = sheet_enclosure.T
         RI = sheet_enclosure.RI

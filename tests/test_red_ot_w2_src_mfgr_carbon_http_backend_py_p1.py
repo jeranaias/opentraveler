@@ -92,9 +92,9 @@ def test_to_minutes_and_sampling_reject_invalid_inputs():
     assert hb.to_minutes(30, "Pieces/Hour", "Minutes/Piece") == pytest.approx(2.0)
 
     with pytest.raises(CarbonConfigError):
-        hb.sampling_to_carbon(SamplingRule(kind="first_last", n=0))
+        hb.sampling_to_carbon(SamplingRule.model_construct(kind="first_last", n=0))
     with pytest.raises(CarbonConfigError):
-        hb.sampling_to_carbon(SamplingRule(kind="every_n", n=0))
+        hb.sampling_to_carbon(SamplingRule.model_construct(kind="every_n", n=0))
     assert hb.sampling_to_carbon(SamplingRule(kind="first_last", n=4))["samplingSampleSize"] == 4
     assert hb.sampling_to_carbon(SamplingRule(kind="every_n", n=8))["samplingPercentage"] == pytest.approx(12.5)
 

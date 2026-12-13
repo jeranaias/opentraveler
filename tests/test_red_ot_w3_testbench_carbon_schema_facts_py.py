@@ -17,13 +17,8 @@ REM-OT-2409  Hardcoded Supabase-only storage.buckets query aborts the probe
 from __future__ import annotations
 
 import ast
-import importlib
-import inspect
-import sys
-import textwrap
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
 
 import pytest
 

@@ -57,13 +57,12 @@ import pg8000.native
 from mfgr.carbon import floor as floor_mod
 from mfgr.carbon.base import CarbonBackend
 from mfgr.carbon.floor import char_labels, doc_text, feature_description, feature_type, paragraph_doc
-from mfgr.carbon.http_backend import fmt_num, parse_num, sampling_to_carbon, to_minutes
+from mfgr.carbon.http_backend import fmt_num, parse_num, round_carbon_time, sampling_to_carbon, to_minutes
 from mfgr.carbon.mapping import (
     STOCK_FLAG, CarbonMapping, approval_record, document_names, drawing_flags, load_mapping,
     mapping_fingerprint, overhead_rate, overhead_warning, rates_include_overhead, stock_quantity, stock_spec,
     stock_tag, with_shop,
 )
-from mfgr.carbon.queue import CARBON_TIME_DP
 from mfgr.model import Characteristic, Draft, Operation, PartInput, ShopConfig, WorkCenter
 
 log = logging.getLogger(__name__)
@@ -666,9 +665,9 @@ class DbBackend(CarbonBackend):
                 "processId": wc_map[pkey],
                 "workCenterId": wc_map[op.work_center_id],
                 "description": op.description,
-                "setupTime": Decimal(str(round(op.setup_min, CARBON_TIME_DP))), "setupUnit": SETUP_UNIT,
-                "laborTime": Decimal(str(round(op.run_min_per_part, CARBON_TIME_DP))), "laborUnit": RUN_UNIT,
-                "machineTime": Decimal(str(round(op.machine_min_per_part, CARBON_TIME_DP))), "machineUnit": RUN_UNIT,
+                "setupTime": Decimal(str(round_carbon_time(op.setup_min))), "setupUnit": SETUP_UNIT,
+                "laborTime": Decimal(str(round_carbon_time(op.run_min_per_part))), "laborUnit": RUN_UNIT,
+                "machineTime": Decimal(str(round_carbon_time(op.machine_min_per_part))), "machineUnit": RUN_UNIT,
                 **osp,
                 "customFields": {MFGR_KEY: {
                     "seq": op.seq,

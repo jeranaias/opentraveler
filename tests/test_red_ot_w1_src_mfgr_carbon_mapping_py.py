@@ -11,10 +11,7 @@ produces different hashes on different machines, breaking cross-machine provenan
 
 from __future__ import annotations
 
-import hashlib
-import json
 
-import pytest
 
 from mfgr.carbon.mapping import (
     CarbonMapping,
@@ -26,8 +23,6 @@ from mfgr.model import (
     Draft,
     DraftStatus,
     Drawing,
-    Feature,
-    FeatureKind,
     InspectionPlan,
     PartGeometry,
     PartInput,
@@ -40,7 +35,6 @@ from mfgr.model import (
     Operation,
     Characteristic,
     SamplingRule,
-    Measure,
 )
 
 

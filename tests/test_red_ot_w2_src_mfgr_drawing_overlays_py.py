@@ -9,11 +9,9 @@ Covers:
   [REM-OT-0918] Fallback iso rect uses hardcoded 80 mm offset, may exit frame
 """
 
-import math
 import time
 from unittest.mock import MagicMock
 
-import pytest
 
 from mfgr.drawing.overlays import (
     OVERLAY_FONT_MM,
@@ -24,16 +22,10 @@ from mfgr.drawing.overlays import (
     draw_warp_arrow,
 )
 from mfgr.drawing.sheet import (
-    BORDER,
-    DIMS,
-    TEXT,
-    VISIBLE,
     Line,
-    Poly,
     Rect,
     Sheet,
     Text,
-    rect_inflate,
 )
 
 

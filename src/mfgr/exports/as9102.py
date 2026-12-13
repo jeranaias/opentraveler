@@ -184,11 +184,9 @@ def build_forms(d: Draft, shop: ShopConfig | None = None, units: U.Units = "mm",
     matched_keys: set[str] = set()
     form3: list[list[str]] = []
     for c in d.inspection.characteristics:
-        try:
-            req = U.requirement(c, units)
-        except U.UnitsError as e:
-            warnings.append(str(e) + "; shown in mm")
-            req = U.requirement(c, "mm")
+        req, warn = U.requirement_with_mm_fallback(c, units)
+        if warn is not None:
+            warnings.append(warn + "; shown in mm")
         loc = bl.get(c.id)
         ref = f"{loc[1]} view, balloon {loc[0]}" if loc and loc[0] is not None else (
             f"{loc[1]} view" if loc else "not on the drawing")

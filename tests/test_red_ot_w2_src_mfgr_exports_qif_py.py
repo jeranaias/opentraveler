@@ -105,10 +105,16 @@ def test_thread_with_tolerance_emits_tolerance_target_value_and_traceable_name()
 
 
 def test_qif_rejects_non_finite_and_negative_bounds_and_preserves_large_fixed_decimal() -> None:
+    def _unsafe_char(cid: str, desc: str, nom: float, plus: float, minus: float) -> Characteristic:
+        return Characteristic.model_construct(
+            id=cid, feature_id="F001", description=desc, nominal=nom, plus=plus, minus=minus,
+            unit="mm", gauge="caliper", sampling=SamplingRule(kind="all"), confidence=Confidence(score=0.95, ready=True),
+        )
+
     with pytest.raises(ValueError, match="non-finite"):
-        qif.build_qif(_draft([_char("C1", "Hole", float("nan"), 0.1, 0.1)]))
+        qif.build_qif(_draft([_unsafe_char("C1", "Hole", float("nan"), 0.1, 0.1)]))
     with pytest.raises(ValueError, match="negative tolerance"):
-        qif.build_qif(_draft([_char("C1", "Hole", 10.0, -0.1, 0.1)]))
+        qif.build_qif(_draft([_unsafe_char("C1", "Hole", 10.0, -0.1, 0.1)]))
 
     # Large nominal > 6 significant digits must not truncate or emit scientific notation
     root = qif.build_qif(_draft([_char("C1", "Long span", 1234.567, 0.05, 0.05)]))

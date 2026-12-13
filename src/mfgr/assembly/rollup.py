@@ -38,6 +38,26 @@ def _convert_qty(qty: float, src_unit: str, dst_unit: str, part_number: str) -> 
     return qty * scale
 
 
+def _simple_units(bom: Bom, pn: str) -> float:
+    """Multiply line quantities down the tree; break cycles along simple paths on cyclic BOMs."""
+    from .bom_io import BomError
+
+    try:
+        return bom.units(pn)
+    except BomError:
+        pass
+
+    def _calc(node: str, path: tuple[str, ...]) -> float:
+        if node == bom.root:
+            return 1.0
+        if node in path:
+            return 0.0
+        nxt = path + (node,)
+        return sum(ln.qty * _calc(ln.parent, nxt) for ln in bom.parents_of(node))
+
+    return _calc(pn, ())
+
+
 def _positive_shift(val: Any) -> float | None:
     if isinstance(val, bool) or val is None:
         return None
@@ -137,7 +157,7 @@ def rollup(d: AssemblyDraft, shop: ShopConfig | None, bounds: scene_mod.Bounds,
     labour_cost = 0.0
     unpriced_wcs: list[str] = []
     owner = op_owner(d)
-    mult = {seq: max(1.0, bom.units(a)) for seq, a in owner.items()}  # a sub-assembly built n times
+    mult = {seq: max(1.0, _simple_units(bom, a)) for seq, a in owner.items()}  # a sub-assembly built n times
     for op in d.ordered_ops():
         h = hours.setdefault(op.work_center_id or "(none)", {"setup_min": 0.0, "run_min": 0.0, "labour_min": 0.0,
                                                              "unattended_cure_min": 0.0,
@@ -172,7 +192,7 @@ def rollup(d: AssemblyDraft, shop: ShopConfig | None, bounds: scene_mod.Bounds,
         it = bom.items[ln.child]
         if it.kind in ("assembly", "fixture"):
             continue
-        per = max(1.0, bom.units(bom.owner(ln)))
+        per = max(1.0, _simple_units(bom, bom.owner(ln)))
         if it.unit_cost is None:
             unpriced.append(it.part_number)
             continue
@@ -230,9 +250,19 @@ def rollup(d: AssemblyDraft, shop: ShopConfig | None, bounds: scene_mod.Bounds,
     unpositioned_mass = 0.0
     unpositioned_items: list[str] = []
     missing_ancestors: list[str] = []
+    mass_warnings: list[str] = []
     mom = np.zeros(3)
     missing: list[str] = []
-    for inst in scene_mod.instances(bom):
+    from .bom_io import BomError
+
+    try:
+        geom_instances = scene_mod.instances(bom)
+        cons_instances = scene_mod.instances(bom, include_kinds=("consumable",))
+    except BomError as exc:
+        geom_instances = []
+        cons_instances = []
+        mass_warnings.append(str(exc))
+    for inst in geom_instances:
         it = bom.items[inst.item]
         if it.mass_kg is None:
             missing.append(it.part_number)
@@ -251,7 +281,7 @@ def rollup(d: AssemblyDraft, shop: ShopConfig | None, bounds: scene_mod.Bounds,
         tot += m
         positioned_mass += m
         mom += m * w
-    for inst in scene_mod.instances(bom, include_kinds=("consumable",)):
+    for inst in cons_instances:
         it = bom.items[inst.item]
         ln = inst.line
         anc_mult = _ancestor_multiplier(bom, inst.id, missing_ancestors)
@@ -276,7 +306,7 @@ def rollup(d: AssemblyDraft, shop: ShopConfig | None, bounds: scene_mod.Bounds,
                 unpositioned_items.append(it.part_number)
     missing = sorted(set(missing))
     unpositioned_items = sorted(set(unpositioned_items))
-    mass_warnings = [f"missing ancestor line {aid} in mass/CG multiplier" for aid in missing_ancestors]
+    mass_warnings.extend(f"missing ancestor line {aid} in mass/CG multiplier" for aid in missing_ancestors)
     cg = (mom / positioned_mass).round(1).tolist() if positioned_mass > 0 else None
     cg_notes: list[str] = []
     if unpositioned_mass > 0:

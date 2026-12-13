@@ -6,7 +6,6 @@ but currently does not, causing failures on the unfixed codebase.
 
 import ast
 import importlib
-import inspect
 import pathlib
 import textwrap
 

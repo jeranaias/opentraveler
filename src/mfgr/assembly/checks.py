@@ -371,7 +371,7 @@ def check_locating(d: AssemblyDraft) -> CheckResult:
     return CheckResult(id="ASM-11", name=name, ok=not f, severity="major", findings=f, refs=refs)
 
 
-SELF_HOLD_LOCATE_METHODS = frozenset({"pin", "hole", "slot", "notch"})
+SELF_HOLD_LOCATE_METHODS = frozenset({"pin", "hole"})
 
 
 def is_positive_hold_locate(loc) -> bool:

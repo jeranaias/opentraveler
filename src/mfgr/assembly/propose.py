@@ -388,7 +388,7 @@ def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstac
 
     seg_cache: dict[tuple[tuple[float, ...], tuple[float, ...], float, bool], tuple[bool, str | None]] = {}
 
-    def _cached_seg(s_vec: np.ndarray, e_vec: np.ndarray, s_step: float, *, include_end: bool = True) -> tuple[bool, str | None]:
+    def _cached_seg(s_vec: np.ndarray, e_vec: np.ndarray, s_step: float, *, include_end: bool = False) -> tuple[bool, str | None]:
         ck = (
             tuple(round(float(x), 4) for x in s_vec),
             tuple(round(float(x), 4) for x in e_vec),

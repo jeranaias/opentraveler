@@ -146,7 +146,7 @@ def test_concurrent_releases_for_same_item_serialize_without_duplicate_versions(
         assert len(mms) == 1  # second thread saw check_current match and created no second version
 
 
-def test_post_activate_readback_anomaly_returns_failed_release_result():
+def test_post_activate_readback_anomaly_returns_failed_release_result(monkeypatch):
     """REM-OT-0573: anomalies during final diff() are caught inside release(), not raised."""
     class _MalformedReadbackBackend:
         mapping = None
@@ -177,10 +177,19 @@ def test_post_activate_readback_anomaly_returns_failed_release_result():
             self._n += 1
             if self._n < 3:
                 return {"make_method_id": None, "operations": [], "characteristics": []}
-            # Malformed seq triggers ValueError inside diff_readback
+            # Non-integer seq is now surfaced cleanly in readback_diff without crashing diff_readback
             return {"make_method_id": "mm-1", "operations": [{"seq": "not-an-int"}], "characteristics": []}
 
     d = draft("REL-ERR", n_ops=1, n_chars=0)
     res = release(d, _MalformedReadbackBackend(), shop())  # type: ignore[arg-type]
     assert not res.ok
-    assert res.error and "verify_readback: ValueError:" in res.error
+    assert any("not-an-int" in item for item in res.readback_diff)
+
+    # An actual ValueError inside verify_readback / diff() must be caught and surfaced, never raised
+    def _boom(*args, **kwargs):
+        raise ValueError("malformed sequence payload")
+
+    monkeypatch.setattr("mfgr.carbon.release.diff", _boom)
+    res_err = release(d, _MalformedReadbackBackend(), shop())  # type: ignore[arg-type]
+    assert not res_err.ok
+    assert res_err.error and "verify_readback: ValueError:" in res_err.error

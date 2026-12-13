@@ -151,7 +151,11 @@ def test_mcp_assembly_tools_propose_only_and_refuse_release(ctx, tmp_path):
 
     names = {t.name for t in anyio.run(server.list_tools)}
     assert {"draft_assembly", "propose_sequence", "list_open_questions", "release_assembly"} <= names
-    d = call("draft_assembly", bom_path=str(files["bom"]))  # no sequence: order guesses to confirm
+    d = call(
+        "draft_assembly",
+        bom_path=str(files["bom"]),
+        mesh_paths=[str(p) for p in sorted(files["meshes"].glob("*.glb"))],
+    )  # no sequence: order guesses to confirm
     aid = d["id"]
     qs = call("list_open_questions", asm_id=aid)
     assert qs and all(q["code"] == "sequence_guess" for q in qs)
@@ -209,7 +213,8 @@ def test_a_release_cut_off_by_a_restart_goes_back_to_approved(tmp_path):
     st = Store(tmp_path / "db.sqlite3")
     svc = AssemblyService(store=st, data_dir=tmp_path / "data", shop_fn=example.shop)
     files = example.write(tmp_path / "ex")
-    d = svc.create(files["bom"].read_bytes(), "bom.csv", "j.engineer", sequence=files["sequence"].read_bytes())
+    ms = {p.name: p.read_bytes() for p in sorted(files["meshes"].glob("*.glb"))}
+    d = svc.create(files["bom"].read_bytes(), "bom.csv", "j.engineer", sequence=files["sequence"].read_bytes(), meshes=ms)
     svc.approve(d.id, "j.engineer", None)
     svc.start_release(d.id, "j.engineer")
     assert svc.get(d.id).status == "releasing"

@@ -134,4 +134,4 @@ def test_draft_drawing_sets_title_extra_contextvar_before_kit_dispatch(tmp_path)
             options={"title_extra": [("PROJECT", "ORBITER")]},
         )
     assert seen_title_extra == [[("PROJECT", "ORBITER")]]
-    assert TITLE_EXTRA.get() == []  # cleanly reset on exit
+    assert TITLE_EXTRA.get() == ()  # cleanly reset on exit

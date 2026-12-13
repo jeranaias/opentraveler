@@ -21,8 +21,6 @@ import inspect
 import json
 import os
 import re
-import threading
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -33,10 +31,8 @@ from mfgr.api.auth import (
     REVIEWER,
     AuthConfig,
     Identity,
-    acting,
     actor,
     config,
-    current_identity,
     identity_from_headers,
     name_problem,
     parse_roles,
@@ -239,28 +235,28 @@ class TestProxySecretConstantTimeComparison:
 # ===================================================================
 
 class TestEmptyGroupHeaderFallback:
-    """When the roles header is present but yields no recognized groups,
-    the user should fall through to static_roles or default REVIEWER."""
+    """When roles_header is configured and present, empty or unrecognized groups fail closed (zero roles)
+    matching REM-OT-0042; only an absent roles_header falls through to static_roles or default REVIEWER."""
 
     def test_empty_group_header_falls_back_to_reviewer(self):
-        """Header present but empty string → should default to REVIEWER,
-        not yield an empty role set."""
+        """Present empty roles_header must fail closed with zero roles; omitted header falls back to REVIEWER."""
         cfg = AuthConfig(
             header="X-Forwarded-User",
             roles_header="X-Forwarded-Groups",
         )
         headers = {
             "X-Forwarded-User": "alice",
-            "X-Forwarded-Groups": "",  # present but empty
+            "X-Forwarded-Groups": "",  # present but empty -> fail closed
         }
         ident = identity_from_headers(headers, cfg)
-        assert REVIEWER in ident.roles, (
-            "User with empty group header should fall back to REVIEWER, "
-            "not receive zero roles"
+        assert ident.roles == frozenset(), (
+            "Explicitly present empty group header must yield zero roles (fail closed)"
         )
+        ident_absent = identity_from_headers({"X-Forwarded-User": "alice"}, cfg)
+        assert REVIEWER in ident_absent.roles
 
     def test_unrecognized_group_header_falls_back_to_reviewer(self):
-        """Header present with unknown groups → should default to REVIEWER."""
+        """Present roles_header with only unrecognized groups fails closed with zero roles."""
         cfg = AuthConfig(
             header="X-Forwarded-User",
             roles_header="X-Forwarded-Groups",
@@ -272,27 +268,24 @@ class TestEmptyGroupHeaderFallback:
             "X-Forwarded-Groups": "unknown-team,other-group",
         }
         ident = identity_from_headers(headers, cfg)
-        assert REVIEWER in ident.roles, (
-            "User with unrecognized groups should fall back to REVIEWER"
+        assert ident.roles == frozenset(), (
+            "Explicitly present header with unrecognized groups must yield zero roles"
         )
 
     def test_unrecognized_group_header_uses_static_roles_if_available(self):
-        """If static_roles has the user, that should take precedence
-        over the default REVIEWER fallback."""
+        """Absent roles_header uses static_roles when present; explicit header stays authoritative."""
         cfg = AuthConfig(
             header="X-Forwarded-User",
             roles_header="X-Forwarded-Groups",
             static_roles={"alice": frozenset({APPROVER, REVIEWER})},
         )
-        headers = {
-            "X-Forwarded-User": "alice",
-            "X-Forwarded-Groups": "unknown-team",
-        }
-        ident = identity_from_headers(headers, cfg)
-        assert APPROVER in ident.roles, (
-            "Static roles should be consulted when group header yields "
-            "no recognized groups"
+        ident_absent = identity_from_headers({"X-Forwarded-User": "alice"}, cfg)
+        assert APPROVER in ident_absent.roles
+        ident_present = identity_from_headers(
+            {"X-Forwarded-User": "alice", "X-Forwarded-Groups": "unknown-team"},
+            cfg,
         )
+        assert ident_present.roles == frozenset()
 
 
 # ===================================================================
@@ -355,7 +348,6 @@ class TestLocalModeFailOpen:
                     warnings.simplefilter("always")
                     cfg = config()
                     # Also check logging
-                    import logging
                     # If neither warnings nor logging were used, this fails
                     warning_emitted = (
                         len(w) > 0

@@ -14,7 +14,6 @@ import inspect
 import pathlib
 import re
 
-import pytest
 
 # ---------------------------------------------------------------------------
 # Helpers

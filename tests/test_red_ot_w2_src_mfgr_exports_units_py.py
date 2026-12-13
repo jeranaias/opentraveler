@@ -58,9 +58,15 @@ def test_scale_invariant_inward_rounding_and_clamped_flag_and_non_finite_rejecti
 
     # Negative tolerance or non-finite nominal raises UnitsError
     with pytest.raises(U.UnitsError):
-        U.requirement(_char(10.0, -0.01, 0.0), "mm")
+        U.requirement(Characteristic.model_construct(
+            id="C001", feature_id="F001", description="Width", nominal=10.0, plus=-0.01, minus=0.0,
+            unit="mm", gauge="caliper", sampling=SamplingRule(kind="all"), confidence=Confidence(score=0.95, ready=True),
+        ), "mm")
     with pytest.raises(U.UnitsError):
-        U.requirement(_char(float("nan"), 0.1, 0.1), "mm")
+        U.requirement(Characteristic.model_construct(
+            id="C001", feature_id="F001", description="Width", nominal=float("nan"), plus=0.1, minus=0.1,
+            unit="mm", gauge="caliper", sampling=SamplingRule(kind="all"), confidence=Confidence(score=0.95, ready=True),
+        ), "mm")
 
 
 def test_length_inch_uses_round_half_up_and_handles_non_finite_and_invalid_units() -> None:

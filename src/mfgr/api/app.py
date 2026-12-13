@@ -1155,11 +1155,20 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
             payload = (env.model_dump_json(indent=2, exclude_none=True) + "\n").encode("utf-8")
             return payload, f"{base}_evidence.json", "application/json"
         if internal == "shop_packet":
+            from mfgr.exports import units as U
+
             base = f"{d.part.part_number}_rev{d.part.revision}"
             zbuf = io.BytesIO()
             with tempfile.TemporaryDirectory(prefix="ot_pkt_") as tmp:
-                pkt_kinds = ("traveler", "fai_xlsx", "qif") + (("quote",) if shop is not None else ())
+                pkt_kinds = ("traveler", "fai_xlsx") + (("quote",) if shop is not None else ())
                 res = export_all(d, Path(tmp), shop, units, sha, kinds=pkt_kinds, printed=printed)
+                for qif_units in ((units, "mm") if units != "mm" else ("mm",)):
+                    try:
+                        q_res = export_all(d, Path(tmp), shop, qif_units, sha, kinds=("qif",), printed=printed)
+                        res["qif"] = q_res["qif"]
+                        break
+                    except U.UnitsError:
+                        continue
                 with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     for paths in res.values():
                         for fp in paths:

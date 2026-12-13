@@ -8,7 +8,6 @@ REM-OT-2211: Motor hole PCD radii (8.0, 9.5) and start angles (45.0, 135.0) are
 
 from __future__ import annotations
 
-import importlib
 import inspect
 import logging
 import sys

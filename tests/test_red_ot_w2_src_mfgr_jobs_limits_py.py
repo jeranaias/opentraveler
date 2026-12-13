@@ -17,12 +17,9 @@ Covers:
 
 from __future__ import annotations
 
-import ctypes
 import inspect
 import os
-import signal
 import sys
-import textwrap
 from pathlib import Path
 from unittest import mock
 

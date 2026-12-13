@@ -9,11 +9,8 @@ REM-OT-2383: Writers and entry points (synth, golden, harness) may embed
              canonical constants, allowing silent version drift.
 """
 
-import importlib
 import json
 import pathlib
-import sys
-import textwrap
 
 import pytest
 

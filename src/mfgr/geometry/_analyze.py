@@ -170,7 +170,7 @@ def _attach_pmi(
         scale, target_unit = unit_info
         val = float(item.value) * scale if item.value is not None else None
         plus = float(item.plus) * scale if item.plus is not None else None
-        minus = float(item.minus) * scale if item.minus is not None else None
+        minus = abs(float(item.minus)) * scale if item.minus is not None else None
         matches = [f for f in feats if set(f.face_ids) & set(item.face_ids)]
         if item.kind == "dimension":
             if val is None or val <= 0:

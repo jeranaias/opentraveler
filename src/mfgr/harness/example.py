@@ -220,6 +220,8 @@ def example_harness_with_bulkhead() -> HarnessSpec:
     """Variant of EX-HRN-504 with an explicit bulkhead feedthrough for HAR-08 gate testing."""
     spec = example_harness().model_copy(deep=True)
     spec.connectors[3].bay = "OUTBOARD AXLE"
+    if spec.splices:
+        spec.splices[0].bay = "CONTROL BOX"
     spec.bulkheads.append(
         Bulkhead(
             id="BH1",

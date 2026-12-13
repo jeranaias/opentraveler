@@ -156,7 +156,8 @@ def bom_csv() -> str:
     w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore", lineterminator="\n")
     w.writeheader()
     for r in rows:
-        w.writerow(r)
+        flat = {k: (";".join(str(x) for x in v) if isinstance(v, (list, tuple)) else v) for k, v in r.items()}
+        w.writerow(flat)
     return buf.getvalue()
 
 

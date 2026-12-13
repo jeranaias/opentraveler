@@ -145,7 +145,7 @@ class WorkerJob:
 
 # ---------- in the worker ----------
 
-def limit_self(mem_mb: int, priority: str = "below_normal") -> None:
+def limit_self(mem_mb: int, priority: str = "below_normal", parent_pid: int | None = None) -> None:
     """Called first thing in a worker on POSIX (Windows is limited from outside by WorkerJob)."""
     if os.name == "nt":
         return
@@ -165,6 +165,7 @@ def limit_self(mem_mb: int, priority: str = "below_normal") -> None:
     except OSError as exc:
         sys.stderr.write(f"mfgr worker: priority not lowered ({exc})\n")
     if sys.platform.startswith("linux"):
+        expected_ppid = parent_pid if parent_pid is not None else os.getppid()
         try:
             import signal
 
@@ -174,8 +175,9 @@ def limit_self(mem_mb: int, priority: str = "below_normal") -> None:
                 errno = ctypes.get_errno()
                 sys.stderr.write(f"mfgr worker: prctl(PR_SET_PDEATHSIG) failed (rc={rc}, errno={errno})\n")
             # REM-OT-1414: handle parent-death race — if parent already died
-            # before we set the signal, we are reparented to init (ppid == 1).
-            if os.getppid() == 1:
+            # before PR_SET_PDEATHSIG took effect, ppid changes away from expected_ppid
+            # (never assume ppid==1 means dead since pytest/supervisor may be PID 1 in containers).
+            if os.getppid() != expected_ppid:
                 os.kill(os.getpid(), signal.SIGKILL)
         except OSError as exc:
             sys.stderr.write(f"mfgr worker: parent-death signal not set ({exc})\n")

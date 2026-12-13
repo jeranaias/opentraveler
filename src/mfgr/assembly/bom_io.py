@@ -161,8 +161,21 @@ def _names(v) -> list[str]:
     """A list cell: "a; b | c" from a CSV, or a JSON list."""
     if v is None:
         return []
-    parts = v if isinstance(v, (list, tuple)) else re.split(r"[;|,]", str(v))
-    return [str(x).strip() for x in parts if str(x).strip()]
+    if isinstance(v, (list, tuple)):
+        parts = v
+    else:
+        s = str(v).strip()
+        if s.startswith("[") and s.endswith("]"):
+            s = s[1:-1]
+        parts = re.split(r"[;|,]", s)
+    out = []
+    for x in parts:
+        item = str(x).strip()
+        if len(item) >= 2 and item[0] == item[-1] and item[0] in ("'", '"'):
+            item = item[1:-1].strip()
+        if item:
+            out.append(item)
+    return out
 
 
 def _item_from(r: dict, row: int) -> AsmItem:

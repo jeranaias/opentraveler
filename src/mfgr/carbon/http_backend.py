@@ -47,6 +47,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from decimal import Decimal, ROUND_HALF_UP
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -106,6 +107,19 @@ class _UrlTokenFilter(logging.Filter):
 
 MFGR_KEY = "mfgr"  # our key inside customFields (the DB backend uses the same)
 TIME_DP = 2  # methodOperation setupTime/laborTime/machineTime are NUMERIC(.., 2) in Carbon
+_TIME_QUANT = Decimal(10) ** -TIME_DP
+
+
+def round_carbon_time(value: float | None) -> float | None:
+    """Round operation times half-up to Carbon's 2-decimal SQL precision."""
+    if value is None:
+        return None
+    v = float(value)
+    if not math.isfinite(v):
+        return v
+    return float(Decimal(str(v)).quantize(_TIME_QUANT, rounding=ROUND_HALF_UP))
+
+
 OSP_FIELDS = ("operationSupplierProcessId", "operationLeadTime", "operationMinimumCost", "operationUnitCost")
 
 PLAN_NAME = "Routing inspection plan (mfgr)"
@@ -1405,9 +1419,9 @@ class HttpBackend(CarbonBackend):
         args: dict[str, Any] = dict(
             makeMethodId=make_method_id, order=op.seq, operationOrder="After Previous",
             operationType=op_type, processId=proc, workCenterId=wc, description=op.description,
-            setupTime=round(op.setup_min, TIME_DP), setupUnit="Total Minutes",
-            laborTime=round(op.run_min_per_part, TIME_DP), laborUnit="Minutes/Piece",
-            machineTime=round(op.machine_min_per_part, TIME_DP), machineUnit="Minutes/Piece")
+            setupTime=round_carbon_time(op.setup_min), setupUnit="Total Minutes",
+            laborTime=round_carbon_time(op.run_min_per_part), laborUnit="Minutes/Piece",
+            machineTime=round_carbon_time(op.machine_min_per_part), machineUnit="Minutes/Piece")
         if insp:
             args["inspectionDocumentId"] = insp
         if op_type == "Outside Processing":
