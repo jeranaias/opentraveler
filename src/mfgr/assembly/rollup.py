@@ -71,9 +71,11 @@ def rollup(d: AssemblyDraft, shop: ShopConfig | None, bounds: scene_mod.Bounds) 
         else:
             parts_cost += qty * it.unit_cost
     # ---- lead time (a sub-assembly built n times: attended work scales by n, batch cures run in parallel)
+    # Coverage: op_owner maps every op seq of the routing; an op missing from the map is
+    # attributed to the root assembly (documented fallback, mirroring the hours loop's .get).
     own_min: dict[str, float] = {}
     for op in d.ordered_ops():
-        a = owner[op.seq]
+        a = owner.get(op.seq, bom.root)
         k = mult.get(op.seq, 1.0)
         cure_unit = float(op.unattended_cure_min or 0.0) + (float(op.fixed_min) if op.kind == "cure" else 0.0)
         attended_run = op.fit_min_per_part * op.parts_count(bom) + (0.0 if op.kind == "cure" else op.fixed_min)
