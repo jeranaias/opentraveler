@@ -9,7 +9,7 @@ import hashlib
 import json
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 #: what an item is in an assembly
 ItemKind = Literal["assembly", "part", "buy", "consumable", "fixture"]
@@ -525,6 +525,32 @@ class GateWaiver(BaseModel):
     by: str
     role: str = ""  # approver / quality role (e.g. "QA Lead", "Chief Engineer")
     at: str
+
+    @field_validator("by")
+    @classmethod
+    def _validate_by(cls, v: str) -> str:
+        """REM-OT-0376: a waiver must name a person, never a script or a path — the same
+        identity guard approvals carry via ``mfgr.model.approver_problem``."""
+        from mfgr.model import approver_problem
+
+        bad = approver_problem(v)
+        if bad:
+            raise ValueError(f"waiver {bad}")
+        return v
+
+    @field_validator("role")
+    @classmethod
+    def _validate_role(cls, v: str) -> str:
+        """REM-OT-0376: ``role`` is optional, but when given it must name a human role,
+        not a script or a path."""
+        if not v.strip():
+            return v
+        from mfgr.model import approver_problem
+
+        bad = approver_problem(v)
+        if bad:
+            raise ValueError(f"waiver role {bad}")
+        return v
 
 
 class OpSignoff(BaseModel):
