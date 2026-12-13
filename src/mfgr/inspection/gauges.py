@@ -55,8 +55,18 @@ BY_TYPE: dict[str, tuple[Gauge, ...]] = {
 
 
 def select(char_type: str, nominal: float, band: float) -> tuple[str, str | None]:
-    """-> (gauge name, reason or None). `band` is plus + minus."""
-    options = [g for g in BY_TYPE[char_type] if g.min_size <= abs(nominal) <= g.max_size] or list(BY_TYPE[char_type])
+    """-> (gauge name, reason or None). `band` is plus + minus.
+
+    An unmapped `char_type` never raises: it falls back to the CMM with a
+    reason naming the unmapped type so the inspection plan can continue and
+    the characteristic stays flagged for a gauge study.
+    """
+    mapped = BY_TYPE.get(char_type)
+    if not mapped:
+        label = char_type if char_type else "<empty>"
+        return CMM.name, (f"gauge: no gauge class mapped for '{label}'; "
+                          f"gauge study required (defaulted to {CMM.name})")
+    options = [g for g in mapped if g.min_size <= abs(nominal) <= g.max_size] or list(mapped)
     if char_type == "thread":
         return THREAD.name, None
     if char_type == "weld":  # throat and leg by fillet weld gauge, accepted to the weld class
