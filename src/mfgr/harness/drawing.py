@@ -10,9 +10,10 @@ Produces a 3-sheet drawing set (SVG, DXF, and combined multi-page PDF):
 
 from __future__ import annotations
 
+import logging
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from mfgr.drawing import titleblock as tb
@@ -34,6 +35,7 @@ from mfgr.drawing.sheet import (
     arrowhead,
     rect_inflate,
     rects_overlap,
+    seg_hits_rect,
     text_width,
 )
 from mfgr.model import ShopConfig
@@ -50,6 +52,8 @@ from .model import (
     harness_bom,
     total_wire_length_m,
 )
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -162,14 +166,34 @@ def _draw_table(
     return y_bot
 
 
+def _pin_wire_lookup_with_conflicts(
+    spec: HarnessSpec,
+) -> tuple[dict[tuple[str, str], tuple[Wire, str]], dict[tuple[str, str], list[str]]]:
+    """Map (connector_id, pin) -> (wire, remote_endpoint_label) while tracking duplicate assignments."""
+    out: dict[tuple[str, str], tuple[Wire, str]] = {}
+    conflicts: dict[tuple[str, str], list[str]] = {}
+    for w in spec.wires:
+        for ref, pin, remote in (
+            (w.from_ref, w.from_pin, w.to_label),
+            (w.to_ref, w.to_pin, w.from_label),
+        ):
+            if not pin:
+                continue
+            key = (ref, pin)
+            if key in out:
+                first_w = out[key][0].id
+                wids = conflicts.setdefault(key, [first_w])
+                if w.id not in wids:
+                    wids.append(w.id)
+                _log.warning("Duplicate cavity assignment on %s:%s (%s)", ref, pin, ", ".join(wids))
+            else:
+                out[key] = (w, remote)
+    return out, conflicts
+
+
 def _pin_wire_lookup(spec: HarnessSpec) -> dict[tuple[str, str], tuple[Wire, str]]:
     """Map (connector_id, pin) -> (wire, remote_endpoint_label)."""
-    out: dict[tuple[str, str], tuple[Wire, str]] = {}
-    for w in spec.wires:
-        if w.from_pin:
-            out[(w.from_ref, w.from_pin)] = (w, w.to_label)
-        if w.to_pin:
-            out[(w.to_ref, w.to_pin)] = (w, w.from_label)
+    out, _ = _pin_wire_lookup_with_conflicts(spec)
     return out
 
 
@@ -294,14 +318,8 @@ def _safe_harness_slug(raw: str, fallback: str) -> str:
     return cleaned or fallback
 
 
-def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str, total_sheets: int) -> Sheet:
+def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str, total_sheets: int) -> list[Sheet]:
     total_pins = sum(max(len(c.pins), 1) for c in spec.connectors)
-    size = "A3" if total_pins <= 26 and len(spec.connectors) <= 6 else "A2"
-    sh, fr, tbr = _setup_sheet(spec, size, "WIRING DIAGRAM & PIN-OUTS", "NTS",
-                               f"1 OF {total_sheets}", date, shop)
-    fx0, fy0, fx1, fy1 = fr
-
-    # Partition connectors: primary (most pins, or first) on left; remaining on right
     conns = list(spec.connectors)
     if len(conns) <= 1:
         left_conns, right_conns = conns, []
@@ -309,6 +327,28 @@ def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str
         primary = max(conns, key=lambda c: len(c.pins))
         left_conns = [primary]
         right_conns = [c for c in conns if c.id != primary.id]
+
+    def _stack_height(cs: list[Connector], pitch_v: float, gap_v: float = 12.0) -> float:
+        if not cs:
+            return 0.0
+        return (
+            sum(max(len(c.pins), 1) * pitch_v + 12.0 for c in cs)
+            + max(0, len(cs) - 1) * gap_v
+            + 4.0
+        )
+
+    candidates = ("A3", "A2", "A1", "A0") if (total_pins <= 26 and len(conns) <= 6) else ("A2", "A1", "A0")
+    size = candidates[-1]
+    for cand_sz in candidates:
+        _, cand_h = ISO_SHEETS[cand_sz]
+        est_avail_h = (cand_h - 20.0) - 72.0
+        if max(_stack_height(left_conns, 4.2, 8.0), _stack_height(right_conns, 4.2, 8.0)) <= est_avail_h:
+            size = cand_sz
+            break
+
+    sh, fr, tbr = _setup_sheet(spec, size, "WIRING DIAGRAM & PIN-OUTS", "NTS",
+                               f"1 OF {total_sheets}", date, shop)
+    fx0, fy0, fx1, fy1 = fr
 
     # Pin-out tables occupy the right column above the title block
     pin_table_w = tb.TB_W - 14.0  # 166 mm aligned with title block right edge
@@ -323,32 +363,58 @@ def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str
                 anchor="start", owner="heading", kind="label"))
     diag_top = diag_y_top - 8.0
 
-    # Compute pin pitch to fit both left and right stacks comfortably inside [diag_y_bot, diag_top]
+    # Compute pitch/gap so both left and right stacks stay strictly inside [diag_y_bot, diag_top]
     avail_h = diag_top - diag_y_bot
     n_left = sum(max(len(c.pins), 1) for c in left_conns)
     n_right = sum(max(len(c.pins), 1) for c in right_conns)
     pitch = min(7.8, max(5.2, (avail_h - 14.0 * max(len(left_conns), len(right_conns))) / max(n_left, n_right, 1)))
+    gap = 12.0
+    if max(_stack_height(left_conns, pitch, gap), _stack_height(right_conns, pitch, gap)) > avail_h:
+        gap = 8.0
+        # Solve tight pitch if 5.2 exceeds avail_h; clamp cleanly down to 3.2 before rebalancing
+        for test_cs in (left_conns, right_conns):
+            if not test_cs:
+                continue
+            overhead = len(test_cs) * 12.0 + max(0, len(test_cs) - 1) * gap + 4.0
+            n_side = sum(max(len(c.pins), 1) for c in test_cs)
+            max_pitch_here = (avail_h - overhead) / max(n_side, 1)
+            pitch = min(pitch, max_pitch_here)
+        pitch = max(3.2, pitch)
+        # Rebalance columns only if single-primary/rest stacking still overflows avail_h
+        if max(_stack_height(left_conns, pitch, gap), _stack_height(right_conns, pitch, gap)) > avail_h and len(conns) > 2:
+            l_tmp: list[Connector] = []
+            r_tmp: list[Connector] = []
+            lh_tmp = rh_tmp = 0.0
+            for c in sorted(conns, key=lambda x: len(x.pins), reverse=True):
+                ch = max(len(c.pins), 1) * pitch + 12.0 + gap
+                if lh_tmp <= rh_tmp:
+                    l_tmp.append(c)
+                    lh_tmp += ch
+                else:
+                    r_tmp.append(c)
+                    rh_tmp += ch
+            left_conns, right_conns = l_tmp, r_tmp
     box_w = 40.0
 
     # Place left connectors
     pin_pos: dict[tuple[str, str], tuple[float, float]] = {}
-    left_h_tot = sum(max(len(c.pins), 1) * pitch + 12.0 for c in left_conns) + max(0, len(left_conns) - 1) * 14.0
+    left_h_tot = _stack_height(left_conns, pitch, gap)
     ly = diag_top - max(0.0, (avail_h - left_h_tot) / 2.0)
     for c in left_conns:
         anch = _draw_connector_symbol(sh, c, diag_x0 + 2.0, ly, box_w, pitch, "right")
         for p, xy in anch.items():
             pin_pos[(c.id, p)] = xy
-        ly -= max(len(c.pins), 1) * pitch + 24.0
+        ly -= max(len(c.pins), 1) * pitch + 12.0 + gap
 
     # Place right connectors
-    right_h_tot = sum(max(len(c.pins), 1) * pitch + 12.0 for c in right_conns) + max(0, len(right_conns) - 1) * 14.0
+    right_h_tot = _stack_height(right_conns, pitch, gap)
     ry = diag_top - max(0.0, (avail_h - right_h_tot) / 2.0)
     rx0 = diag_x1 - box_w - 2.0
     for c in right_conns:
         anch = _draw_connector_symbol(sh, c, rx0, ry, box_w, pitch, "left")
         for p, xy in anch.items():
             pin_pos[(c.id, p)] = xy
-        ry -= max(len(c.pins), 1) * pitch + 24.0
+        ry -= max(len(c.pins), 1) * pitch + 12.0 + gap
 
     # Place splices in the middle routing zone, vertically centred among their connected pins
     chan_x0 = diag_x0 + box_w + 11.0
@@ -428,8 +494,6 @@ def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str
         placed_labels.append((sx - rx - 1.5, y_lo - 4.0, sx + rx + 1.5, y_hi + 1.0))
 
     # Pass 2: place wire labels cleanly clear of all other labels AND all vertical wire trunks
-    from mfgr.drawing.sheet import seg_hits_rect
-
     for w, pts in routed_wires:
         awg_s = f"{w.gauge_awg}G" if w.gauge_awg else (f"{w.gauge_mm2:g}" if w.gauge_mm2 else "")
         tag_s = f"{w.id} {awg_s} {w.color}".strip()
@@ -486,8 +550,8 @@ def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str
             kind="note",
         ))
 
-    # ---- Right column: Connector Pin-Out Tables (stacked top-down above title block)
-    pw_map = _pin_wire_lookup(spec)
+    # ---- Right column: Connector Pin-Out Tables (stacked top-down, paginated clear of title block)
+    pw_map, pin_conflicts = _pin_wire_lookup_with_conflicts(spec)
     py = fy1 - 6.0
     sh.add(Text(pt_x0, py - 2.0, "CONNECTOR PIN-OUT TABLES", 3.0, bold=True,
                 anchor="start", owner="pinout", kind="label"))
@@ -500,12 +564,38 @@ def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str
         ("COL", 18.0, "middle"),
         ("TO / DEST", pin_table_w - 104.0, "start"),
     ]
-    row_h = 4.6 if total_pins > 20 else 5.2
+    base_row_h = 4.6 if total_pins > 20 else 5.2
+    pin_floor = tbr[3] + 4.0
+    est_pin_h = sum(6.0 + 5.2 + max(len(c.pins), 0) * base_row_h + 4.2 for c in spec.connectors)
+    avail_pin_col_h = max(py - pin_floor, 20.0)
+    if est_pin_h > avail_pin_col_h and total_pins > 0:
+        row_h = max(3.6, min(base_row_h, (avail_pin_col_h - len(spec.connectors) * 15.4) / total_pins))
+    else:
+        row_h = base_row_h
+
+    pinout_sheets: list[Sheet] = [sh]
+    cur_sh = sh
+    cur_tbr = tbr
+    cur_x0 = pt_x0
+    cur_py = py
+    cur_floor = cur_tbr[3] + 4.0
     for c in spec.connectors:
-        p_rows = []
+        p_rows: list[list[str]] = []
         for pin in c.pins:
+            conflict_wids = pin_conflicts.get((c.id, pin.pin))
             hit = pw_map.get((c.id, pin.pin))
-            if hit is not None:
+            if conflict_wids:
+                w, dest = hit  # type: ignore[misc]
+                wids_s = ", ".join(conflict_wids)
+                p_rows.append([
+                    pin.pin,
+                    pin.signal or w.signal,
+                    wids_s,
+                    w.gauge_label,
+                    w.color,
+                    f"DUPLICATE CAVITY ({wids_s}) -> {dest}",
+                ])
+            elif hit is not None:
                 w, dest = hit
                 p_rows.append([pin.pin, pin.signal or w.signal, w.id, w.gauge_label, w.color, dest])
             else:
@@ -513,9 +603,53 @@ def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str
                                "CAVITY PLUG" if pin.plugged else "NC"])
         k_s = f" | KEY {c.key_code}" if c.key_code else ""
         tbl_title = f"{c.id} - {c.name or c.part_number} ({c.part_number}{k_s})"
-        py = _draw_table(sh, pt_x0, py, tbl_title, p_cols, p_rows,
-                         row_h=row_h, head_h=5.2, font_size=2.0, owner=f"pinout:{c.id}")
-        py -= 4.2
+        row_idx = 0
+        while row_idx < len(p_rows) or (len(p_rows) == 0 and row_idx == 0):
+            avail_here = cur_py - cur_floor
+            max_fit = int((avail_here - 11.2) // row_h) if avail_here > 11.2 else 0
+            if (len(p_rows) > 0 and max_fit <= 0) or (len(p_rows) == 0 and avail_here < 11.2):
+                if len(pinout_sheets) == 1:
+                    cur_sh.add(Text(
+                        cur_x0, cur_floor + 0.5,
+                        "PIN-OUT TABLES CONTINUED ON NEXT SHEET",
+                        2.1, bold=True, anchor="start", owner="pinout:cont", kind="note",
+                    ))
+                cont_sh, cont_fr, cont_tbr = _setup_sheet(
+                    spec, size, "CONNECTOR PIN-OUT TABLES (CONT.)", "NTS",
+                    f"1 OF {total_sheets}", date, shop,
+                )
+                pinout_sheets.append(cont_sh)
+                cur_sh = cont_sh
+                cur_tbr = cont_tbr
+                cur_x0 = cont_fr[0] + 6.0
+                cur_py = cont_fr[3] - 6.0
+                cur_sh.add(Text(cur_x0, cur_py - 2.0, "CONNECTOR PIN-OUT TABLES (CONTINUED)", 3.0, bold=True,
+                                anchor="start", owner="pinout", kind="label"))
+                cur_py -= 6.5
+                cur_floor = cur_tbr[3] + 4.0
+                avail_here = cur_py - cur_floor
+                max_fit = max(1, int((avail_here - 11.2) // row_h))
+            chunk = p_rows[row_idx : row_idx + max_fit] if p_rows else []
+            title_here = tbl_title if row_idx == 0 else f"{tbl_title} (CONT.)"
+            cur_py = _draw_table(cur_sh, cur_x0, cur_py, title_here, p_cols, chunk,
+                                 row_h=row_h, head_h=5.2, font_size=2.0, owner=f"pinout:{c.id}")
+            cur_py -= 4.2
+            if not p_rows:
+                break
+            row_idx += len(chunk)
+
+    if pin_conflicts:
+        conf_msg = "; ".join(f"{cid}:{pin} ({', '.join(wids)})" for (cid, pin), wids in sorted(pin_conflicts.items()))
+        sh.add(Text(
+            fx0 + 6.0,
+            fy0 + (10.0 if unrouted_wires else 6.0),
+            f"DUPLICATE PIN ASSIGNMENTS: {conf_msg}",
+            2.3,
+            bold=True,
+            anchor="start",
+            owner="warning:pin_conflict",
+            kind="note",
+        ))
 
     # ---- Bottom-left: Electrical Isolation Domains table & Symbol Legend
     dom_w = min(206.0, tbr[0] - fx0 - 12.0)
@@ -549,7 +683,7 @@ def _sheet1_wiring_diagram(spec: HarnessSpec, shop: ShopConfig | None, date: str
     sh.add(Text(fx0 + 6.0, leg_y,
                 "LEGEND:  > PLUG PIN   < RECEPTACLE SOCKET   [o] INLINE SPLICE   --- SHIELDED GROUP   X CAVITY PLUG",
                 2.2, anchor="start", owner="legend", kind="note"))
-    return sh
+    return pinout_sheets
 
 
 # ---------------------------------------------------------------- Sheet 2: Formboard Assembly View
@@ -636,7 +770,7 @@ def _sheet2_formboard(
         {"formboard": (fb_w, fb_h)},
         layout="single",
         requested_sheet="A3",
-        candidate_sheets=("A3", "A2", "A1"),
+        candidate_sheets=("A3", "A2", "A1", "A0"),
         reserve_bottom=82.0,
         band_x=76.0,
         band_y=52.0,
@@ -649,9 +783,60 @@ def _sheet2_formboard(
     # Position formboard centred horizontally in frame, comfortably above title block and notes
     view_y0 = max(tbr[3] + 28.0, fy0 + 92.0)
     view_y1 = fy1 - 22.0
+    avail_w = max((fx1 - fx0) - 64.0, 20.0)
+    avail_h = max(view_y1 - view_y0, 20.0)
     drawn_w, drawn_h = fb_w * s, fb_h * s
-    ox = fx0 + max(32.0, (fx1 - fx0 - drawn_w) / 2.0)
-    oy = view_y0 + max(0.0, (view_y1 - view_y0 - drawn_h) / 2.0)
+    if drawn_w > avail_w or drawn_h > avail_h:
+        # Escalate / re-request tighter scale with full clearance bands before falling back
+        retry = choose_sheet_and_scale(
+            {"formboard": (fb_w, fb_h)},
+            layout="single",
+            requested_sheet=choice.sheet_size,
+            candidate_sheets=("A2", "A1", "A0"),
+            reserve_bottom=92.0,
+            band_x=84.0,
+            band_y=114.0,
+        )
+        if retry.sheet_size != choice.sheet_size or retry.scale < choice.scale:
+            choice = retry
+            sh, fr, tbr = _setup_sheet(spec, choice.sheet_size, "FORMBOARD ASSEMBLY VIEW",
+                                       choice.scale_text, f"2 OF {total_sheets}", date, shop)
+            fx0, fy0, fx1, fy1 = fr
+            s = choice.scale
+            view_y0 = max(tbr[3] + 28.0, fy0 + 92.0)
+            view_y1 = fy1 - 22.0
+            avail_w = max((fx1 - fx0) - 64.0, 20.0)
+            avail_h = max(view_y1 - view_y0, 20.0)
+            drawn_w, drawn_h = fb_w * s, fb_h * s
+        if drawn_w > avail_w or drawn_h > avail_h:
+            fit_scale = min(avail_w / fb_w, avail_h / fb_h)
+            std_cands = (1.0, 0.5, 0.2, 0.1, 0.05, 0.04, 0.02, 0.01, 0.005, 0.002, 0.001)
+            picked = next((sc for sc in std_cands if sc <= fit_scale), None)
+            if picked is None:
+                _log.warning(
+                    "Formboard (%g x %g mm) exceeds smallest standard scale on %s; clamping scale to fit",
+                    fb_w, fb_h, choice.sheet_size,
+                )
+                s = fit_scale
+                scale_txt = f"1:{1.0 / max(s, 1e-9):.1f}"
+            else:
+                s = picked
+                scale_txt = "1:1" if s >= 1.0 else f"1:{round(1.0 / s)}"
+            choice = replace(
+                choice,
+                scale=s,
+                scale_text=scale_txt,
+                width_share=(fb_w * s) / max(fx1 - fx0, 1.0),
+            )
+            sh, fr, tbr = _setup_sheet(spec, choice.sheet_size, "FORMBOARD ASSEMBLY VIEW",
+                                       choice.scale_text, f"2 OF {total_sheets}", date, shop)
+            fx0, fy0, fx1, fy1 = fr
+            view_y0 = max(tbr[3] + 28.0, fy0 + 92.0)
+            view_y1 = fy1 - 22.0
+            drawn_w, drawn_h = fb_w * s, fb_h * s
+
+    ox = max(fx0 + 32.0, min(fx1 - 32.0 - drawn_w, fx0 + max(32.0, (fx1 - fx0 - drawn_w) / 2.0)))
+    oy = max(view_y0, min(view_y1 - drawn_h, view_y0 + max(0.0, (view_y1 - view_y0 - drawn_h) / 2.0)))
 
     def S(x: float, y: float) -> tuple[float, float]:
         return (ox + (x - bx0) * s, oy + (y - by0) * s)
@@ -687,8 +872,15 @@ def _sheet2_formboard(
 
     # ---- Exclusion zones (drawn first, behind bundles)
     for ez in spec.exclusion_zones:
-        ex0, ey0 = S(ez.rect_xy[0], ez.rect_xy[1])
-        ex1, ey1 = S(ez.rect_xy[2], ez.rect_xy[3])
+        rx0, rx1 = sorted((float(ez.rect_xy[0]), float(ez.rect_xy[2])))
+        ry0, ry1 = sorted((float(ez.rect_xy[1]), float(ez.rect_xy[3])))
+        ex0, ey0 = S(rx0, ry0)
+        ex1, ey1 = S(rx1, ry1)
+        ex0, ex1 = sorted((ex0, ex1))
+        ey0, ey1 = sorted((ey0, ey1))
+        if ex1 - ex0 < 1e-6 or ey1 - ey0 < 1e-6:
+            _log.warning("Skipping degenerate exclusion zone %s (%s)", ez.id, ez.name)
+            continue
         sh.add(Poly([(ex0, ey0), (ex1, ey0), (ex1, ey1), (ex0, ey1)],
                     layer=HIDDEN, style="hidden", closed=True,
                     fill_rgb=(0.97, 0.94, 0.94), stroke=True, owner=f"ez:{ez.id}"))
@@ -929,9 +1121,23 @@ def _sheet2_formboard(
     ny = fy0 + 5.0
     lh = 4.6
     max_nw = tbr[0] - fx0 - 16.0
+    notes_ceil = min(fy1 - 10.0, oy - 4.0)
+    if notes_ceil < fy0 + 24.0:
+        notes_ceil = fy1 - 10.0
+    avail_nh = max(notes_ceil - ny - 3.5, lh)
+    if len(notes) * lh > avail_nh:
+        lh = max(3.4, min(lh, avail_nh / max(len(notes), 1)))
+    max_lines = max(1, int(avail_nh // lh))
+    if len(notes) > max_lines:
+        omitted = len(notes) - (max_lines - 1)
+        _log.warning("Formboard notes (%d lines) exceed frame ceiling; omitting %d trailing lines", len(notes), omitted)
+        notes = notes[: max_lines - 1] + [
+            f"ADDITIONAL {omitted} SPEC NOTE(S) OMITTED DUE TO SHEET FRAME HEIGHT."
+        ]
+    base_fs = 2.5 if lh >= 4.0 else 2.1
     for idx_n, line in enumerate(reversed(notes)):
         num_i = len(notes) - idx_n
-        txt, fs = _fit_text(f"{num_i}. {line}", 2.5, max_nw)
+        txt, fs = _fit_text(f"{num_i}. {line}", base_fs, max_nw)
         sh.add(Text(fx0 + 6.0, ny + idx_n * lh, txt, fs, anchor="start", owner="notes", kind="note"))
     sh.add(Text(fx0 + 6.0, ny + len(notes) * lh + 1.5, "NOTES (ASME Y14.44):", 2.9, bold=True,
                 anchor="start", owner="notes", kind="note"))
@@ -942,18 +1148,62 @@ def _sheet2_formboard(
 # ---------------------------------------------------------------- Sheet 3: Wire List & Harness BOM
 
 
-def _sheet3_wire_list_and_bom(
-    spec: HarnessSpec, bom: list[BomItem], checks: list[HarnessCheck],
-    shop: ShopConfig | None, date: str, total_sheets: int,
-) -> Sheet:
+def _draw_sheet3_summary(
+    sh: Sheet,
+    fr: Rect,
+    tbr: Rect,
+    spec: HarnessSpec,
+    checks: list[HarnessCheck],
+) -> None:
+    """Draw bottom-left Summary & Automated Checks block strictly from finalized checks."""
+    x0 = fr[0] + 6.0
+    sum_w = tbr[0] - x0 - 6.0
+    sum_top = tbr[3]
+    all_ok = all(c.ok for c in checks)
+    s_cols = [("PARAMETER", 68.0, "start"), ("VALUE", sum_w - 68.0, "start")]
+    unrouted = _find_unrouted_wires(spec)
+    s_rows = [
+        ["TOTAL WIRES / CONDUCTOR LENGTH", f"{len(spec.wires)} wires  /  {total_wire_length_m(spec):.3f} m"],
+        ["CONNECTORS / SPLICES / BUNDLES",
+         f"{len(spec.connectors)} connectors, {len(spec.splices)} splices, {len(spec.bundles)} bundles"],
+        ["ESTIMATED HARNESS MASS", f"{estimate_mass_kg(spec):.4f} kg  (incl. {spec.wire_waste_pct:g}% wire allowance in BOM)"],
+        ["AUTOMATED CHECKS (HAR-01..06)",
+         "ALL PASS" if all_ok else ", ".join(f"{c.id} FAIL" for c in checks if not c.ok)],
+        ["GOVERNING STANDARD", spec.standard],
+    ]
+    if unrouted:
+        s_rows.append([
+            "WIRES NOT SHOWN (SHEET 1)",
+            ", ".join(f"{w.id} (missing {'/'.join(m)})" for w, m in unrouted),
+        ])
+    _draw_table(sh, x0, sum_top, "HARNESS SUMMARY & VERIFICATION", s_cols, s_rows,
+                row_h=5.2, head_h=5.4, font_size=2.1, owner="summary")
+
+
+def _build_sheet3_pages(
+    spec: HarnessSpec,
+    bom: list[BomItem],
+    shop: ShopConfig | None,
+    date: str,
+    total_sheets: int,
+) -> tuple[list[Sheet], Rect, Rect]:
+    """Build Sheet 3 (and continuation sheets if needed), stopping all tables >= tbr[3] + 6.0."""
     size = "A3" if len(spec.wires) <= 18 and len(bom) <= 18 else "A2"
-    sh, fr, tbr = _setup_sheet(spec, size, "WIRE LIST & HARNESS BOM", "NTS",
-                               f"3 OF {total_sheets}", date, shop)
+    pages: list[Sheet] = []
+
+    def _new_page(subtitle: str) -> tuple[Sheet, Rect, Rect]:
+        sh_p, fr_p, tbr_p = _setup_sheet(spec, size, subtitle, "NTS", f"3 OF {total_sheets}", date, shop)
+        pages.append(sh_p)
+        return sh_p, fr_p, tbr_p
+
+    sh, fr, tbr = _new_page("WIRE LIST & HARNESS BOM")
     fx0, fy0, fx1, fy1 = fr
     full_w = (fx1 - fx0) - 12.0
     x0 = fx0 + 6.0
+    y_cur = fy1 - 6.0
+    y_floor = tbr[3] + 6.0
 
-    # ---- Table 1: Wire List (From-To Run Schedule)
+    # ---- Table 1: Wire List (From-To Run Schedule), paginated above summary/title block
     w_cols = [
         ("WIRE", 20.0, "middle"),
         ("FROM", 26.0, "middle"),
@@ -983,15 +1233,36 @@ def _sheet3_wire_list_and_bom(
         ]
         for w in sorted(spec.wires, key=lambda x: x.id)
     ]
-    y_after_wires = _draw_table(
-        sh, x0, fy1 - 6.0, "WIRE LIST (FROM-TO RUN SCHEDULE)", w_cols, w_rows,
-        row_h=5.2, head_h=6.0, font_size=2.2, owner="wirelist",
-    )
+    wire_row_h = 5.2
+    if not w_rows:
+        y_cur = _draw_table(
+            sh, x0, y_cur, "WIRE LIST (FROM-TO RUN SCHEDULE)", w_cols, [],
+            row_h=wire_row_h, head_h=6.0, font_size=2.2, owner="wirelist",
+        )
+        y_cur -= 6.0
+    else:
+        w_idx = 0
+        while w_idx < len(w_rows):
+            avail = y_cur - y_floor
+            fit_n = int((avail - 12.0) // wire_row_h) if avail > 12.0 else 0
+            if fit_n <= 0:
+                sh, fr, tbr = _new_page("WIRE LIST & HARNESS BOM (CONT.)")
+                fx0, fy0, fx1, fy1 = fr
+                full_w = (fx1 - fx0) - 12.0
+                x0 = fx0 + 6.0
+                y_cur = fy1 - 6.0
+                y_floor = tbr[3] + 6.0
+                fit_n = max(1, int((y_cur - y_floor - 12.0) // wire_row_h))
+            chunk = w_rows[w_idx : w_idx + fit_n]
+            w_title = "WIRE LIST (FROM-TO RUN SCHEDULE)" if w_idx == 0 else "WIRE LIST (FROM-TO RUN SCHEDULE - CONT.)"
+            y_cur = _draw_table(
+                sh, x0, y_cur, w_title, w_cols, chunk,
+                row_h=wire_row_h, head_h=6.0, font_size=2.2, owner="wirelist",
+            )
+            y_cur -= 6.0
+            w_idx += len(chunk)
 
-    # ---- Table 2: Harness Bill of Materials
-    bom_top = y_after_wires - 6.0
-    avail_bom_h = bom_top - (tbr[3] + 6.0)
-    bom_row_h = min(5.4, max(3.8, (avail_bom_h - 12.0) / max(len(bom), 1)))
+    # ---- Table 2: Harness Bill of Materials, paginated strictly above tbr[3] + 6.0
     b_cols = [
         ("FIND", 14.0, "middle"),
         ("PART NUMBER", 42.0, "start"),
@@ -1005,32 +1276,61 @@ def _sheet3_wire_list_and_bom(
         [str(it.find), it.part_number, it.description, it.spec_or_mpn, f"{it.qty:g}", it.unit, it.ref_des]
         for it in bom
     ]
-    _draw_table(sh, x0, bom_top, "HARNESS BILL OF MATERIALS (BOM)", b_cols, b_rows,
-                row_h=bom_row_h, head_h=5.8, font_size=2.1, owner="bom")
+    avail_bom_h = y_cur - y_floor
+    if not b_rows:
+        if avail_bom_h < 18.0:
+            sh, fr, tbr = _new_page("WIRE LIST & HARNESS BOM (CONT.)")
+            fx0, fy0, fx1, fy1 = fr
+            x0 = fx0 + 6.0
+            y_cur = fy1 - 6.0
+        _draw_table(sh, x0, y_cur, "HARNESS BILL OF MATERIALS (BOM)", b_cols, [],
+                    row_h=5.2, head_h=5.8, font_size=2.1, owner="bom")
+    elif avail_bom_h >= 12.0 + len(b_rows) * 3.8:
+        bom_row_h = min(5.4, max(3.8, (avail_bom_h - 12.0) / max(len(bom), 1)))
+        _draw_table(sh, x0, y_cur, "HARNESS BILL OF MATERIALS (BOM)", b_cols, b_rows,
+                    row_h=bom_row_h, head_h=5.8, font_size=2.1, owner="bom")
+    else:
+        bom_row_h = 4.6
+        b_idx = 0
+        while b_idx < len(b_rows):
+            avail = y_cur - y_floor
+            fit_n = int((avail - 11.8) // bom_row_h) if avail > 11.8 else 0
+            if fit_n <= 0:
+                sh, fr, tbr = _new_page("WIRE LIST & HARNESS BOM (CONT.)")
+                fx0, fy0, fx1, fy1 = fr
+                x0 = fx0 + 6.0
+                y_cur = fy1 - 6.0
+                y_floor = tbr[3] + 6.0
+                fit_n = max(1, int((y_cur - y_floor - 11.8) // bom_row_h))
+            chunk = b_rows[b_idx : b_idx + fit_n]
+            b_title = "HARNESS BILL OF MATERIALS (BOM)" if b_idx == 0 else "HARNESS BILL OF MATERIALS (BOM - CONT.)"
+            y_cur = _draw_table(sh, x0, y_cur, b_title, b_cols, chunk,
+                                row_h=bom_row_h, head_h=5.8, font_size=2.1, owner="bom")
+            y_cur -= 6.0
+            b_idx += len(chunk)
 
-    # ---- Bottom-left Summary & Automated Checks block (beside title block)
-    sum_w = tbr[0] - x0 - 6.0
-    sum_top = tbr[3]
-    all_ok = all(c.ok for c in checks)
-    s_cols = [("PARAMETER", 68.0, "start"), ("VALUE", sum_w - 68.0, "start")]
-    unrouted = _find_unrouted_wires(spec)
-    s_rows = [
-        ["TOTAL WIRES / CONDUCTOR LENGTH", f"{len(spec.wires)} wires  /  {total_wire_length_m(spec):.3f} m"],
-        ["CONNECTORS / SPLICES / BUNDLES",
-         f"{len(spec.connectors)} connectors, {len(spec.splices)} splices, {len(spec.bundles)} bundles"],
-        ["ESTIMATED HARNESS MASS", f"{estimate_mass_kg(spec):.4f} kg  (incl. {spec.wire_waste_pct:g}% wire allowance in BOM)"],
-        ["AUTOMATED CHECKS (HAR-01..06)",
-         "ALL PASS" if all_ok else ", ".join(f"{c.id} FAIL" for c in checks if not c.ok)],
-        ["GOVERNING STANDARD", spec.standard],
-    ]
-    if unrouted:
-        s_rows.append([
-            "WIRES NOT SHOWN (SHEET 1)",
-            ", ".join(f"{w.id} (missing {'/'.join(m)})" for w, m in unrouted),
-        ])
-    _draw_table(sh, x0, sum_top, "HARNESS SUMMARY & VERIFICATION", s_cols, s_rows,
-                row_h=5.2, head_h=5.4, font_size=2.1, owner="summary")
-    return sh
+    return pages, fr, tbr
+
+
+def _sheet3_wire_list_and_bom(
+    spec: HarnessSpec, bom: list[BomItem], checks: list[HarnessCheck],
+    shop: ShopConfig | None, date: str, total_sheets: int,
+) -> Sheet:
+    pages, last_fr, last_tbr = _build_sheet3_pages(spec, bom, shop, date, total_sheets)
+    _draw_sheet3_summary(pages[-1], last_fr, last_tbr, spec, checks)
+    return pages[-1]
+
+
+def _renumber_sheets(sheets: list[Sheet], initial_total: int) -> None:
+    """Update title-block 'i OF N' sheet numbers when overflow spawns continuation pages."""
+    total = len(sheets)
+    if total == initial_total:
+        return
+    pat = re.compile(rf"^\d+\s+OF\s+{initial_total}$")
+    for idx, sh in enumerate(sheets, start=1):
+        for p in sh.prims:
+            if isinstance(p, Text) and (p.owner or "") == "title" and pat.fullmatch(p.s.strip()):
+                p.s = f"{idx} OF {total}"
 
 
 def harness_sheets(
@@ -1041,28 +1341,20 @@ def harness_sheets(
     parent_mass_budget_kg: float | None = None,
     include_all_checks: bool = False,
 ) -> HarnessDrawingOut:
-    """Generate the 3-sheet ASME Y14.44 wire harness drawing package."""
+    """Generate the ASME Y14.44 wire harness drawing package (3+ sheets)."""
     bom = harness_bom(spec)
-    total_sheets = 3
-    s1 = _sheet1_wiring_diagram(spec, shop, date, total_sheets)
-    s2, choice = _sheet2_formboard(spec, bom, shop, date, total_sheets)
-    # Run HAR-01..09 including layout collision check and R3 checks before writing summary on sheet 3
-    all_pre = check_harness(spec, [s1, s2], parent_mass_budget_kg=parent_mass_budget_kg, include_extended=True)
+    initial_total = 3
+    s1_pages = _sheet1_wiring_diagram(spec, shop, date, initial_total)
+    s2, choice = _sheet2_formboard(spec, bom, shop, date, initial_total)
+    s3_pages, s3_last_fr, s3_last_tbr = _build_sheet3_pages(spec, bom, shop, date, initial_total)
+    sheets = [*s1_pages, s2, *s3_pages]
+    _renumber_sheets(sheets, initial_total)
+
+    # Single check_harness pass across ALL sheets (including Sheet 3 Wire List & BOM) before drawing Summary
+    all_checks = check_harness(
+        spec, sheets, parent_mass_budget_kg=parent_mass_budget_kg, include_extended=True,
+    )
     unrouted = _find_unrouted_wires(spec)
-    if unrouted:
-        unrouted_msgs = [
-            f"wire {w.id} dropped from sheet 1 wiring diagram: unresolved endpoint(s) {', '.join(m)}"
-            for w, m in unrouted
-        ]
-        har02 = next((c for c in all_pre if c.id == "HAR-02"), None)
-        if har02 is not None:
-            har02.ok = False
-            har02.findings.extend(unrouted_msgs)
-        else:
-            all_pre.append(HarnessCheck(id="HAR-02", name="Wire continuity", ok=False,
-                                        severity="critical", findings=unrouted_msgs))
-    s3 = _sheet3_wire_list_and_bom(spec, bom, all_pre, shop, date, total_sheets)
-    all_checks = check_harness(spec, [s1, s2, s3], parent_mass_budget_kg=parent_mass_budget_kg, include_extended=True)
     if unrouted:
         unrouted_msgs = [
             f"wire {w.id} dropped from sheet 1 wiring diagram: unresolved endpoint(s) {', '.join(m)}"
@@ -1077,6 +1369,11 @@ def harness_sheets(
         else:
             all_checks.append(HarnessCheck(id="HAR-02", name="Wire continuity", ok=False,
                                            severity="critical", findings=unrouted_msgs))
+
+    # Render finalized check status into the Sheet 3 Summary & Verification table
+    s3_last = s3_pages[-1]
+    _draw_sheet3_summary(s3_last, s3_last_fr, s3_last_tbr, spec, all_checks)
+
     # Keep HAR-07..09 in checks whenever any fails, or bulkheads/components are defined, or caller opts in
     ext_active = (
         include_all_checks
@@ -1086,8 +1383,15 @@ def harness_sheets(
     )
     checks = all_checks if ext_active else [c for c in all_checks if c.id not in ("HAR-07", "HAR-08", "HAR-09")]
 
-    sheets = [s1, s2, s3]
-    names = ["wiring_diagram", "formboard", "wire_list_bom"]
+    names = [
+        *(["wiring_diagram"] if len(s1_pages) == 1 else [
+            "wiring_diagram" if i == 0 else f"wiring_diagram_cont{i}" for i in range(len(s1_pages))
+        ]),
+        "formboard",
+        *(["wire_list_bom"] if len(s3_pages) == 1 else [
+            "wire_list_bom" if i == 0 else f"wire_list_bom_cont{i}" for i in range(len(s3_pages))
+        ]),
+    ]
     summary = {
         "doc_type": "wire_harness",
         "standard": spec.standard,
@@ -1120,11 +1424,19 @@ def write_harness_drawings(
     *,
     date: str = "2026-01-01",
     watermark: str | None = None,
+    parent_mass_budget_kg: float | None = None,
+    include_all_checks: bool = False,
 ) -> tuple[HarnessDrawingOut, dict[str, list[Path] | Path]]:
     """Write per-sheet SVG and DXF files plus one combined multi-page PDF."""
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    res = harness_sheets(spec, shop=shop, date=date)
+    res = harness_sheets(
+        spec,
+        shop=shop,
+        date=date,
+        parent_mass_budget_kg=parent_mass_budget_kg,
+        include_all_checks=include_all_checks,
+    )
     safe_pn = _safe_harness_slug(spec.part_number, "harness")
     safe_rev = _safe_harness_slug(spec.revision, "0")
     meta = None

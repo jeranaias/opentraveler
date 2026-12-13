@@ -9,7 +9,9 @@ per item, because each one is a markup the drafter must clear.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
+import logging
 import math
 import re
 from collections import defaultdict
@@ -18,6 +20,8 @@ from enum import Enum
 
 from .svgsheet import (Balloon, Circ, Rect, Seg, SheetModel, Txt, View, inflate, point_circle_dist, point_seg_dist,
                        rect_contains, rect_overlap, seg_hits_rect, seg_intersect)
+
+_log = logging.getLogger(__name__)
 
 try:
     from mfgr.drawing.layout import LAY02_BALLOON_INFLATE, LAY02_TEXT_BALLOON_INFLATE, LAY02_TEXT_INFLATE
@@ -96,6 +100,18 @@ def _roll(rule: str, sev: Severity, what: str, hits: list[tuple[float, float] | 
     return [Violation(rule, sev, f"{len(hits)} x {what}{more}", hits[0], len(hits))]
 
 
+def _safe_float(val: object, default: float | None = None) -> float | None:
+    """Coerce scalar to finite float, logging and returning default on bool or malformed input."""
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        v = float(val)
+    except (TypeError, ValueError):
+        _log.warning("Ignoring non-numeric tolerance/dimension field value %r", val)
+        return default
+    return v if math.isfinite(v) else default
+
+
 # ---------------------------------------------------------------- number parsing
 
 _TOK = re.compile(r"(±\s*|[+\-](?=\d|\.\d))?(\d+(?:\.\d+)?|\.\d+)")
@@ -120,18 +136,28 @@ def numbers(s: str) -> list[NumTok]:
         nxt2 = s[b:b + 2]
         dec = len(txt.split(".")[1]) if "." in txt else 0
         v = float(txt)
+        # Reject +/- as a tolerance sign when attached to an alphanumeric code/thread (e.g. M10x1.5-6H, PN-10)
+        is_alnum_prefix = (a > 0 and s[a - 1].isalnum())
+        if sign in ("+", "-") and (is_alnum_prefix or (nxt.isalpha() and nxt not in "Xx")):
+            sign = ""
         if sign:
             kind = "tol"
         elif (nxt2 in ("X ", "x ") or (nxt in "Xx" and b + 1 == len(s))) and "." not in txt:
             kind = "count"
         elif nxt == "°":
             kind = "angle"
-        elif prev.isalpha() and prev not in "ØR":
-            kind = "thread" if prev in "Mm" else "other"
+        elif prev.isalpha() and prev not in "Ø⌀R":
+            # 'M10' or 'M8x1.25' -> thread ONLY when uppercase/lowercase M with word/space/boundary start
+            is_metric_thread = prev in "Mm" and (a < 2 or not s[a - 2].isalpha())
+            kind = "thread" if is_metric_thread else "other"
         elif prev in "x×X" and a >= 2 and s[a - 2].isdigit():
             kind = "other"  # pitch of M10x1.5
-        elif prev == "-" or prev == "/":
+        elif prev == "-" and a >= 2 and s[a - 2].isalnum():
+            kind = "other"  # hyphenated suffix (e.g. -6H thread class, -20 UNC)
+        elif prev in "-/":
             kind = "other"
+        elif nxt.isalpha() and nxt not in "Xx":
+            kind = "other"  # trailing designator attached without space (e.g. 6H)
         else:
             kind = "nominal"
         signed = -v if sign == "-" else v
@@ -188,9 +214,16 @@ def rule_tol01(ctx: Ctx) -> list[Violation]:
     pool = [t for t in ctx.sheet.texts if t.region in ("sheet", "notes")]
     out = []
     for rq in reqs:
+        if not isinstance(rq, dict):
+            _log.warning("Skipping non-dict tolerance entry in meta.tolerances: %r", rq)
+            continue
         name = rq.get("feature", "?")
-        nom = float(rq.get("nominal") or 0.0)
-        p, m = float(rq.get("plus") or 0.0), float(rq.get("minus") or 0.0)
+        nom = _safe_float(rq.get("nominal"), 0.0 if rq.get("nominal") is None else None)
+        p = _safe_float(rq.get("plus"), 0.0 if rq.get("plus") is None else None)
+        m = _safe_float(rq.get("minus"), 0.0 if rq.get("minus") is None else None)
+        if nom is None or p is None or m is None:
+            _log.warning("Skipping malformed tolerance entry for %r: %r", name, rq)
+            continue
         note = (rq.get("note") or "").strip()
         crit = bool(rq.get("critical"))
         sev = Severity.critical if crit else Severity.major
@@ -430,11 +463,21 @@ def rule_tol08_gdt_notes(ctx: Ctx) -> list[Violation]:
 
 
 _BOXED_BIN = 10.0
-_BOXED_CACHE: dict[tuple[int, int, int, int], tuple[dict[int, list[Seg]], dict[int, list[Seg]]]] = {}
+_BOXED_CACHE: dict[str, tuple[dict[int, list[Seg]], dict[int, list[Seg]]]] = {}
+
+
+def _segs_digest(segs: list[Seg]) -> str:
+    """Content-bound cache key over axis-aligned segments (immune to GC id() reuse)."""
+    h = hashlib.blake2b(digest_size=16)
+    h.update(len(segs).to_bytes(8, "little", signed=False))
+    for s in segs:
+        if abs(s.y1 - s.y2) < 0.05 or abs(s.x1 - s.x2) < 0.05:
+            h.update(f"{round(s.x1, 3)},{round(s.y1, 3)},{round(s.x2, 3)},{round(s.y2, 3)};".encode("ascii"))
+    return h.hexdigest()
 
 
 def _axis_seg_bins(segs: list[Seg]) -> tuple[dict[int, list[Seg]], dict[int, list[Seg]]]:
-    key = (id(segs), len(segs), id(segs[0]) if segs else 0, id(segs[-1]) if segs else 0)
+    key = _segs_digest(segs)
     got = _BOXED_CACHE.get(key)
     if got is not None:
         return got
@@ -520,24 +563,59 @@ def rule_cmp01_turned_lengths(ctx: Ctx) -> list[Violation]:
     """CMP-01 / CMP-02: on a turned part, the step lengths must cover the overall
     length. Lengths measured between chamfers leave the chamfer widths undefined
     and the chain no longer closes on the overall length."""
-    geo = ctx.geometry or {}
-    if not geo.get("is_rotational"):
+    geo = ctx.geometry
+    if not isinstance(geo, dict) or not geo.get("is_rotational"):
         return []
     feats = geo.get("features") or []
-    turned = [f for f in feats if f.get("kind") == "turned_diameter" and f.get("location")
-              and (f.get("params") or {}).get("length")]
-    if len(turned) < 2:
+    if not isinstance(feats, list):
+        _log.warning("CMP-01 skipped: malformed geometry features (%s)", type(feats).__name__)
         return []
-    bb = geo.get("bbox") or {}
-    lo, hi = bb.get("min") or {}, bb.get("max") or {}
-    size = {k: (hi.get(k, 0) - lo.get(k, 0)) for k in "xyz"}
+    bb = geo.get("bbox")
+    if not isinstance(bb, dict) or not isinstance(bb.get("min"), dict) or not isinstance(bb.get("max"), dict):
+        _log.warning("CMP-01 skipped: geometry missing valid bbox.min/max")
+        return []
+    lo, hi = bb["min"], bb["max"]
+    size = {}
+    for k in "xyz":
+        lo_k = _safe_float(lo.get(k), None)
+        hi_k = _safe_float(hi.get(k), None)
+        if lo_k is None or hi_k is None:
+            _log.warning("CMP-01 skipped: missing numeric bbox.%s bounds", k)
+            return []
+        size[k] = hi_k - lo_k
+
+    turned_valid: list[tuple[dict, float, float]] = []
+    for f in feats:
+        if not isinstance(f, dict) or f.get("kind") != "turned_diameter":
+            continue
+        loc = f.get("location")
+        params = f.get("params")
+        if not isinstance(loc, dict) or not isinstance(params, dict):
+            _log.warning("CMP-01 ignored turned_diameter without location/params: %r", f)
+            continue
+        fl = _safe_float(params.get("length"), None)
+        if fl is not None and fl > 0.0:
+            turned_valid.append((f, fl, 0.0))
+    if len(turned_valid) < 2:
+        return []
+
     ax = "z"
-    a = turned[0].get("axis")
-    if a:
-        ax = max("xyz", key=lambda k: abs(a.get(k, 0)))
-    ivs = sorted((f["location"][ax] - f["params"]["length"] / 2, f["location"][ax] + f["params"]["length"] / 2)
-                 for f in turned)
-    z0, z1 = lo.get(ax, ivs[0][0]), hi.get(ax, ivs[-1][1])
+    a = turned_valid[0][0].get("axis")
+    if isinstance(a, dict) and a:
+        ax = max("xyz", key=lambda k: abs(_safe_float(a.get(k), 0.0) or 0.0))
+    ivs_list: list[tuple[float, float]] = []
+    for f, fl, _ in turned_valid:
+        loc_ax = _safe_float(f["location"].get(ax), None)
+        if loc_ax is None:
+            _log.warning("CMP-01 ignored turned_diameter lacking coordinate %r: %r", ax, f.get("location"))
+            continue
+        ivs_list.append((loc_ax - fl / 2.0, loc_ax + fl / 2.0))
+    if len(ivs_list) < 2:
+        return []
+    ivs = sorted(ivs_list)
+    z0 = _safe_float(lo.get(ax), ivs[0][0])
+    z1 = _safe_float(hi.get(ax), ivs[-1][1])
+    assert z0 is not None and z1 is not None
     gaps, cur = [], z0
     for s, e in ivs:
         if s - cur > 0.2:
@@ -561,11 +639,17 @@ def rule_cmp01_turned_lengths(ctx: Ctx) -> list[Violation]:
     if printed:
         n_steps = len(ivs)
         # a gap that holds two chamfers (one on each shoulder) splits between them
-        cz = sorted(f["location"][ax] for f in feats if f.get("kind") == "chamfer" and f.get("location"))
+        cz_vals: list[float] = []
+        for f in feats:
+            if isinstance(f, dict) and f.get("kind") == "chamfer" and isinstance(f.get("location"), dict):
+                cv = _safe_float(f["location"].get(ax), None)
+                if cv is not None:
+                    cz_vals.append(cv)
+        cz = sorted(cz_vals)
         pieces = []
         for gs, ge in gaps:
             inside = [z for z in cz if gs - 0.05 <= z <= ge + 0.05]
-            cuts = [(a + b) / 2 for a, b in zip(inside, inside[1:])]
+            cuts = [(a_ + b_) / 2 for a_, b_ in zip(inside, inside[1:])]
             edges = [gs] + cuts + [ge]
             pieces += list(zip(edges, edges[1:]))
         owners = []  # per gap piece: candidate step indices it may belong to
@@ -578,22 +662,29 @@ def rule_cmp01_turned_lengths(ctx: Ctx) -> list[Violation]:
         for o in owners:
             combos *= len(o)
         if combos <= 4096:
+            base_lens = [e - s for s, e in ivs]
+            piece_lens = [ge - gs for gs, ge in pieces]
+            printed_get = printed.get
             for pick in itertools.product(*owners):
-                lens = [e - s for s, e in ivs]
-                for (gs, ge), k in zip(pieces, pick):
+                lens = list(base_lens)
+                for p_len, k in zip(piece_lens, pick):
                     if k is not None:
-                        lens[k] += ge - gs
-                pool = dict(printed)
+                        lens[k] += p_len
+                used_cnt: dict[float, int] = {}
                 miss = 0
                 for L in lens:
                     key = round(L, 2)
-                    if pool.get(key, 0) > 0:
-                        pool[key] -= 1
+                    avail = printed_get(key, 0) - used_cnt.get(key, 0)
+                    if avail > 0:
+                        used_cnt[key] = used_cnt.get(key, 0) + 1
                     else:
                         miss += 1
-                best = min(best, miss)
-            if best <= 1:
-                return []
+                        if miss >= best:
+                            break
+                if miss < best:
+                    best = miss
+                    if best <= 1:
+                        return []
     cham =[f for f in feats if f.get("kind") == "chamfer"]
     why = " (each gap is a chamfer: the steps are measured between chamfers, not shoulder to shoulder)" \
         if cham and len(cham) >= len(gaps) // 2 else ""
@@ -707,6 +798,8 @@ def rule_cmp03_hidden(ctx: Ctx) -> list[Violation]:
             continue  # it carries an arrow along itself: a dimension line or leader
         for (px, py), (qx, qy) in (((s.x1, s.y1), (s.x2, s.y2)), ((s.x2, s.y2), (s.x1, s.y1))):
             L = math.hypot(px - qx, py - qy)
+            if L < 1e-9:
+                continue
             dx, dy = (px - qx) / L, (py - qy) / L
             # Query within reach=3.0 + margin
             qx0, qy0, qx1, qy1 = px - 3.5, py - 3.5, px + 3.5, py + 3.5
@@ -1061,6 +1154,8 @@ def _axis_of_other_feature(s: Seg, geo_segs: list[Seg]) -> bool:
     it square, and it overruns the outermost two by the same amount (a hidden cross bore's
     axis). Such a line can pass through a hole's centre without being that hole's mark."""
     L = s.length
+    if L < 1e-9:
+        return False
     ux, uy = (s.x2 - s.x1) / L, (s.y2 - s.y1) / L
     ts = []
     for g in geo_segs:
@@ -1086,6 +1181,8 @@ def rule_con04_overrun(ctx: Ctx) -> list[Violation]:
         if s.cls != "center":
             continue
         L = s.length
+        if L < 1e-9:
+            continue
         ux, uy = (s.x2 - s.x1) / L, (s.y2 - s.y1) / L
         # centre mark of a circle: measure overrun past that circle
         own = [c for c in geo_circ if point_seg_dist(c.cx, c.cy, s) < 0.15 and L <= 2 * c.r + 4 * cfg.overrun_max]
@@ -1287,14 +1384,19 @@ def rule_con07_pcd(ctx: Ctx) -> list[Violation]:
             for r, grp in by_r.items():
                 if r >= C.r - 0.01:
                     continue
-                dists: dict[float, list[Circ]] = defaultdict(list)
+                dists: dict[float, list[tuple[Circ, float]]] = defaultdict(list)
                 for h in grp:
                     d = math.hypot(h.cx - C.cx, h.cy - C.cy)
                     if d > h.r + 0.5:
-                        dists[round(d * 20) / 20].append(h)
-                for R, hs in dists.items():
-                    # merge neighbouring buckets
-                    hs = [h for h in grp if abs(math.hypot(h.cx - C.cx, h.cy - C.cy) - R) < 0.06]
+                        dists[round(round(d * 20.0) / 20.0, 2)].append((h, d))
+                for b_key in sorted(dists):
+                    hs = [
+                        h
+                        for nb in (round(b_key - 0.05, 2), b_key, round(b_key + 0.05, 2))
+                        for h, d in dists.get(nb, ())
+                        if abs(d - b_key) < 0.06
+                    ]
+                    R = b_key
                     if len(hs) < 3:
                         continue
                     key = (round(C.cx, 1), round(C.cy, 1), round(R, 1), r)
@@ -1367,26 +1469,51 @@ def rule_lay01_text_height(ctx: Ctx) -> list[Violation]:
     return out
 
 
+def _box_grid(boxes: list[Rect], cell: float = 20.0) -> dict[tuple[int, int], list[int]]:
+    grid: dict[tuple[int, int], list[int]] = {}
+    for idx, b in enumerate(boxes):
+        for gx in range(int(math.floor(b[0] / cell)), int(math.floor(b[2] / cell)) + 1):
+            for gy in range(int(math.floor(b[1] / cell)), int(math.floor(b[3] / cell)) + 1):
+                grid.setdefault((gx, gy), []).append(idx)
+    return grid
+
+
 def rule_lay02_overlaps(ctx: Ctx) -> list[Violation]:
     sm = ctx.sheet
     ts = [t for t in sm.texts if t.region != "title"]
     out = []
+    cell = 20.0
+    inf_ts = [inflate(t.box, LAY02_TEXT_INFLATE) for t in ts]
+    tgrid = _box_grid(inf_ts, cell)
     for i, a in enumerate(ts):
-        ia = inflate(a.box, LAY02_TEXT_INFLATE)
-        for b in ts[i + 1:]:
+        ia = inf_ts[i]
+        cands: set[int] = set()
+        for gx in range(int(math.floor(ia[0] / cell)), int(math.floor(ia[2] / cell)) + 1):
+            for gy in range(int(math.floor(ia[1] / cell)), int(math.floor(ia[3] / cell)) + 1):
+                for j in tgrid.get((gx, gy), ()):
+                    if j > i:
+                        cands.add(j)
+        for j in sorted(cands):
+            b = ts[j]
             if a.in_balloon and b.in_balloon:
                 continue
-            if rect_overlap(ia, inflate(b.box, LAY02_TEXT_INFLATE)):
+            if rect_overlap(ia, inf_ts[j]):
                 out.append(Violation("LAY-02", Severity.major, f"text '{a.s}' overlaps '{b.s}'", _c(a.box)))
-    for t in ts:
-        if t.in_balloon:
-            continue
-        # a balloon keeps a clear gap to every text it does not hold: a viewer's font that
-        # sets a little wider than the layout's metrics must not run the text into it
-        it = inflate(t.box, LAY02_TEXT_BALLOON_INFLATE)
-        for bl in sm.balloons:
-            if rect_overlap(it, inflate(bl.box, LAY02_BALLOON_INFLATE)) and not rect_contains(bl.box, *_c(t.box)):
-                out.append(Violation("LAY-02", Severity.major, f"text '{t.s}' overlaps balloon {bl.label}", _c(t.box)))
+    if sm.balloons and ts:
+        inf_bl = [inflate(bl.box, LAY02_BALLOON_INFLATE) for bl in sm.balloons]
+        bgrid = _box_grid(inf_bl, cell)
+        for t in ts:
+            if t.in_balloon:
+                continue
+            it = inflate(t.box, LAY02_TEXT_BALLOON_INFLATE)
+            bcands: set[int] = set()
+            for gx in range(int(math.floor(it[0] / cell)), int(math.floor(it[2] / cell)) + 1):
+                for gy in range(int(math.floor(it[1] / cell)), int(math.floor(it[3] / cell)) + 1):
+                    bcands.update(bgrid.get((gx, gy), ()))
+            for bi in sorted(bcands):
+                bl = sm.balloons[bi]
+                if rect_overlap(it, inf_bl[bi]) and not rect_contains(bl.box, *_c(t.box)):
+                    out.append(Violation("LAY-02", Severity.major, f"text '{t.s}' overlaps balloon {bl.label}", _c(t.box)))
     return out
 
 
@@ -1470,22 +1597,27 @@ def rule_lay05_arrows(ctx: Ctx) -> list[Violation]:
     sm = ctx.sheet
     lines = [s for s in sm.segs if s.cls in ("visible", "hidden", "thin", "center", "medium")]
     circs = [c for c in sm.circles if c.cls in ("visible", "hidden", "center", "thin")]
+    line_grid = _seg_grid(lines)
     out = []
     cuts = _cut_arrows(sm)
+    ax_re = re.compile(r"^(?:[+-][XYZUV]|FWD\b|AFT\b|BED\s+[XY]|0°|NORMAL\b)")
     for i, a in enumerate(sm.arrows):
         x, y = a.tip
         if sm.title and rect_contains(sm.title, x, y):
             continue
         if i in cuts:
             continue  # viewing-direction arrow of a cutting plane
-        own = [s for s in lines if s.cls == "thin" and point_seg_dist(x, y, s) < 0.05
-               and abs(((s.x2 - s.x1) * a.dir[1] - (s.y2 - s.y1) * a.dir[0])) / max(s.length, 1e-9) < 0.05]
-        touch = any(point_seg_dist(x, y, s) <= 0.4 for s in lines if s not in own) or \
+        near_lines = _query_seg_grid(line_grid, x - 0.5, y - 0.5, x + 0.5, y + 0.5)
+        own_ids = {
+            id(s) for s in near_lines
+            if s.cls == "thin" and point_seg_dist(x, y, s) < 0.05
+            and abs(((s.x2 - s.x1) * a.dir[1] - (s.y2 - s.y1) * a.dir[0])) / max(s.length, 1e-9) < 0.05
+        }
+        touch = any(point_seg_dist(x, y, s) <= 0.4 for s in near_lines if id(s) not in own_ids) or \
             any(point_circle_dist(x, y, c) <= 0.4 for c in circs)
         if not touch:
             # Exempt coordinate / orientation axis triad arrows pointing to an axis label
             # (e.g. +X, +Y, +Z, FWD (-X), BED X) rather than terminating on part geometry.
-            ax_re = re.compile(r"^(?:[+-][XYZUV]|FWD\b|AFT\b|BED\s+[XY]|0°|NORMAL\b)")
             is_axis_arrow = any(
                 ax_re.match(t.s.strip().upper())
                 and min(abs(t.box[0] - x), abs(t.box[2] - x)) <= 6.0
@@ -1584,20 +1716,26 @@ def rule_lay07_fill(ctx: Ctx) -> list[Violation]:
 def rule_lay08_scale(ctx: Ctx) -> list[Violation]:
     sm = ctx.sheet
     out = []
-    std = ctx.cfg.standard_scales
+    std = [q for q in ctx.cfg.standard_scales if q > 0]
     if sm.scale is None:
         all_up = " ".join(t.s.upper() for t in sm.texts)
         has_nts = any(t.s.strip().upper() == "NTS" for t in sm.texts if t.region == "title")
         if not (has_nts and ("CONSUMABLE SPECIFICATION" in all_up or "NO 3D CAD MODEL" in all_up)):
             out.append(Violation("LAY-08", Severity.minor, "no sheet scale found in the title block"))
-    elif not any(abs(sm.scale - s) / s < 1e-3 for s in std):
+    elif sm.scale <= 0 or not any(abs(sm.scale - s) / s < 1e-3 for s in std):
         out.append(Violation("LAY-08", Severity.minor, f"sheet scale {sm.scale_text} is not from the standard series"))
     for t in sm.texts:
         if t.region == "title":
             continue
         m = re.search(r"SCALE\s+(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)", t.s.upper())
         if m:
-            s = float(m.group(1)) / float(m.group(2))
+            num_s, den_s = float(m.group(1)), float(m.group(2))
+            if den_s <= 0 or num_s <= 0:
+                out.append(Violation("LAY-08", Severity.minor,
+                                     f"view scale {m.group(1)}:{m.group(2)} has invalid zero/non-positive factor",
+                                     _c(t.box)))
+                continue
+            s = num_s / den_s
             if not any(abs(s - q) / q < 1e-3 for q in std):
                 out.append(Violation("LAY-08", Severity.minor, f"view scale {m.group(1)}:{m.group(2)} is not from "
                                                                "the standard series", _c(t.box)))
@@ -1612,15 +1750,13 @@ def rule_lay10_inside(ctx: Ctx) -> list[Violation]:
         if t.region == "zone":
             continue
         b = t.box
-        inside_tb = tb is not None and b[0] >= tb[0] - 0.1 and b[1] >= tb[1] - 0.1 and b[2] <= tb[2] + 0.1             and b[3] <= tb[3] + 0.1
-        # ASME Y14.1 zone-channel labels (1..12, A..H) live legitimately in the margin band around the inner frame
+        inside_tb = tb is not None and b[0] >= tb[0] - 0.1 and b[1] >= tb[1] - 0.1 and b[2] <= tb[2] + 0.1 and b[3] <= tb[3] + 0.1
+        # ASME Y14.1 zone-channel labels (1..12, A..H) live legitimately ONLY on zoned sheets (fr[0] > 11.0)
         cx_t, cy_t = _c(b)
         in_zone_band = (
-            re.fullmatch(r"(\d{1,2}|[A-H])", t.s.strip()) is not None
-            and (
-                (0.0 <= cx_t <= fr[0] or fr[2] <= cx_t <= sm.width)
-                or (0.0 <= cy_t <= fr[1] or fr[3] <= cy_t <= sm.height)
-            )
+            fr[0] > 11.0
+            and re.fullmatch(r"(\d{1,2}|[A-H])", t.s.strip()) is not None
+            and not rect_contains(fr, cx_t, cy_t)
             and b[0] >= 2.0 and b[1] >= 2.0 and b[2] <= sm.width - 2.0 and b[3] <= sm.height - 2.0
         )
         if in_zone_band:
@@ -1674,11 +1810,21 @@ def rule_tbn02_identity(ctx: Ctx) -> list[Violation]:
     pn = (ctx.meta or {}).get("part_number") or (ctx.drawing or {}).get("part_number")
     rev = (ctx.meta or {}).get("revision") or (ctx.drawing or {}).get("revision")
     tb = [t.s.strip() for t in ctx.sheet.texts if t.region == "title"]
+    tb_norm = [" ".join(s.split()).upper() for s in tb]
     out = []
-    if pn and pn not in tb and not any(pn in s for s in tb):
-        out.append(Violation("TBN-02", Severity.critical, f"part number {pn} is not in the title block"))
-    if rev and rev not in tb:
-        out.append(Violation("TBN-02", Severity.critical, f"revision {rev} is not in the title block"))
+    if pn:
+        pn_n = " ".join(str(pn).split()).upper()
+        if pn_n not in tb_norm and not any(pn_n in s for s in tb_norm):
+            out.append(Violation("TBN-02", Severity.critical, f"part number {pn} is not in the title block"))
+    if rev is not None and str(rev).strip():
+        rev_n = " ".join(str(rev).split()).upper()
+        rev_found = (rev_n in tb_norm) or any(
+            re.search(rf"\bREV(?:ISION)?\s*[:.]?\s*{re.escape(rev_n)}\b", s)
+            or (len(rev_n) >= 2 and re.search(rf"(?<![A-Z0-9]){re.escape(rev_n)}(?![A-Z0-9])", s))
+            for s in tb_norm
+        )
+        if not rev_found:
+            out.append(Violation("TBN-02", Severity.critical, f"revision {rev} is not in the title block"))
     return out
 
 
@@ -1852,7 +1998,8 @@ def _fids(c: dict) -> set[str]:
 
 
 def _is_gdt_row(c: dict) -> bool:
-    return float(c.get("nominal") or 0.0) == 0.0 and bool(_GDT_DESC.search(c.get("description") or ""))
+    nom = _safe_float(c.get("nominal"), 0.0)
+    return nom == 0.0 and bool(_GDT_DESC.search(c.get("description") or ""))
 
 
 def _dim_texts(ctx: Ctx) -> dict[str, list[str]]:
@@ -1861,6 +2008,19 @@ def _dim_texts(ctx: Ctx) -> dict[str, list[str]]:
         if d.get("characteristic_id") and d.get("text") is not None:
             out[d["characteristic_id"]].append(str(d["text"]))
     return out
+
+
+def _sheet_is_inches(ctx: Ctx) -> bool:
+    u_meta = str((ctx.drawing or {}).get("units") or (ctx.meta or {}).get("units") or "").strip().lower()
+    if u_meta in ("in", "inch", "inches"):
+        return True
+    if u_meta in ("mm", "millimeter", "millimeters", "millimetre", "millimetres"):
+        return False
+    for t in ctx.sheet.texts:
+        up = t.s.upper()
+        if re.search(r"DIMENSIONS\s+(?:ARE\s+)?IN\s+INCH|UNITS?\s*[:=]\s*IN(?:CH(?:ES)?)?\b", up):
+            return True
+    return False
 
 
 def rule_ins07_attribution(ctx: Ctx) -> list[Violation]:
@@ -1875,6 +2035,7 @@ def rule_ins07_attribution(ctx: Ctx) -> list[Violation]:
     sheet_text = " ".join(t.s.upper() for t in ctx.sheet.texts)
     where = {cid: (b.cx, b.cy) for b in ctx.sheet.balloons for cid in b.char_ids}
     flagged: set[str] = set()
+    in_sheet = _sheet_is_inches(ctx)
 
     def bad(cid: str, why: str) -> None:
         if cid in flagged:
@@ -1884,7 +2045,8 @@ def rule_ins07_attribution(ctx: Ctx) -> list[Violation]:
         out.append(Violation("INS-07", Severity.critical, f"{cid} '{c.get('description', '')}' is ballooned on "
                                                            f"'{texts[cid][0]}': {why}", where.get(cid)))
 
-    dias = {float(r.get("nominal") or 0) for r in rows.values() if re.search(r"\bdia", r.get("description") or "", re.I)}
+    dias = {v for r in rows.values() if re.search(r"\bdia", r.get("description") or "", re.I)
+            for v in [_safe_float(r.get("nominal"), 0.0)] if v is not None}
     dias |= {float(x) for x in re.findall(r"[Ø⌀]\s*(\d+(?:\.\d+)?)", sheet_text)}
     for cid, ts in texts.items():
         c = rows.get(cid)
@@ -1893,7 +2055,15 @@ def rule_ins07_attribution(ctx: Ctx) -> list[Violation]:
         desc = c.get("description") or ""
         t = " ".join(ts)
         u = t.upper()
-        nom = float(c.get("nominal") or 0.0)
+        nom = _safe_float(c.get("nominal"), 0.0)
+        if nom is None:
+            nom = 0.0
+        row_u = str(c.get("unit") or "mm").strip().lower()
+        cands_nom = [nom]
+        if nom > 0 and row_u == "mm" and in_sheet:
+            cands_nom.append(nom / 25.4)
+        elif nom > 0 and row_u in ("in", "inch", "inches") and not in_sheet:
+            cands_nom.append(nom * 25.4)
         if re.search(r"\bweld\b|\bthroat\b", re.sub(r"\(.*?\)", " ", desc), re.I):  # not '(after welding)'
             if not re.search(r"WELD|\ba\s?\d|⌳|◣", t, re.I):
                 bad(cid, "a weld size belongs in a weld symbol, not a linear dimension")
@@ -1913,9 +2083,10 @@ def rule_ins07_attribution(ctx: Ctx) -> list[Violation]:
             continue
         if nom > 0 and not _is_gdt_row(c) and not re.search(r"\bthread\b", desc, re.I):
             vals = [n.value for n in numbers(t)] + [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)", t)]
-            if not any(abs(v - nom) < 5e-3 for v in vals) and not (
+            tol_cmp = 5e-4 if in_sheet else 5e-3
+            if not any(abs(v - cn) < tol_cmp for v in vals for cn in cands_nom) and not (
                     re.search(r"keyway|keyseat|key seat", desc, re.I)
-                    and any(abs(v + nom - D) < 5e-3 for v in vals for D in dias)):  # depth from the far side
+                    and any(abs(v + cn - D) < 5e-3 for v in vals for cn in cands_nom for D in dias)):
                 bad(cid, f"the annotation does not state {_fmt(nom)}")
                 continue
     # characteristics sharing one balloon must describe one feature in one direction
@@ -2053,9 +2224,10 @@ def rule_tol11_basic_and_tolerance(ctx: Ctx) -> list[Violation]:
             if not re.search(r"PCD|bolt circle|pitch|centre distance|center distance|distance|position|"
                              r"height above", o.get("description") or "", re.I):
                 continue
-            if any(abs(float(o.get("nominal") or 0) - v) < 5e-3 for v in vals):
+            o_nom = _safe_float(o.get("nominal"), None)
+            if o_nom is not None and any(abs(o_nom - v) < 5e-3 for v in vals):
                 out.append(Violation("TOL-11", Severity.major,
-                                     f"{oid} tolerances {_fmt(float(o['nominal']))} (+{_fmt(float(o.get('plus') or 0))}"
+                                     f"{oid} tolerances {_fmt(o_nom)} (+{_fmt(float(o.get('plus') or 0))}"
                                      f"/-{_fmt(float(o.get('minus') or 0))}) while {cid} makes it BASIC under a "
                                      "position tolerance: resolve to one control"))
     return out
@@ -2088,7 +2260,7 @@ def rule_tol12_draft_datums(ctx: Ctx) -> list[Violation]:
             if re.search(r"\d", c):
                 tol_seen = True
                 continue
-            if tol_seen and re.fullmatch(r"[A-Z](?:\s*-\s*[A-Z])?(?:\s*[ⓂⓁ])?", c):
+            if tol_seen and re.fullmatch(r"[A-Z](?:\s*-\s*[A-Z])?(?:\s*[ⓂⓁⓈ])?", c):
                 for L in re.findall(r"[A-Z]", c):
                     cited[L].add(cid)
                     if engineer:
@@ -2119,7 +2291,7 @@ def _frame_refs(t: str) -> list[list[str]]:
         if re.search(r"\d", c):
             tol_seen = True
             continue
-        if tol_seen and re.fullmatch(r"[A-Z](?:\s*-\s*[A-Z])?(?:\s*[ⓂⓁ])?", c):
+        if tol_seen and re.fullmatch(r"[A-Z](?:\s*-\s*[A-Z])?(?:\s*[ⓂⓁⓈ])?", c):
             cur.append(re.sub(r"\s+", "", c))
     if cur:
         frames.append(cur)
@@ -2846,14 +3018,27 @@ def _fcf_boxes(sm: SheetModel) -> list[Rect]:
 def rule_tol18_fcf_attached(ctx: Ctx) -> list[Violation]:
     """TOL-18 (ASME Y14.5-2018 §6.4): every Feature Control Frame must be attached to a
     feature via a leader/extension line or stacked directly beneath a parent dimension or
-    another attached FCF — never floating unattached in empty air."""
+    another attached FCF — never floating unattached in empty air.
+
+    Deduplicates stroked-symbol boxes already caught by TOL-16 so no duplicate critical
+    finding is emitted for the same floating FCF."""
     sm = ctx.sheet
     boxes = _fcf_boxes(sm)
     if not boxes:
         return []
+    tol16_boxes = [
+        f.box for f in _detect_svg_fcf_boxes(sm)
+        if f.glyph_strokes >= 2
+    ]
     segs = [s for s in sm.segs if s.cls in ("thin", "medium", "visible")]
     out: list[Violation] = []
     for bx in boxes:
+        if any(
+            abs(bx[0] - tb[0]) <= 1.0 and abs(bx[1] - tb[1]) <= 1.0
+            and abs(bx[2] - tb[2]) <= 1.0 and abs(bx[3] - tb[3]) <= 1.0
+            for tb in tol16_boxes
+        ):
+            continue
         x0, y0, x1, y1 = bx
         # Check for any segment extending OUTSIDE the box whose endpoint touches the box border
         attached = False
@@ -2900,8 +3085,20 @@ def rule_tol17_self_referencing_datum(ctx: Ctx) -> list[Violation]:
         t = str(d.get("text") or "")
         if "│" not in t:
             continue
-        # Detect standalone datum feature box '│ X │' after whitespace or at end of text
-        datum_boxes = re.findall(r"(?:^|\s{2,})│\s*([A-Z])\s*│(?:\s|$)", t)
+        # Detect standalone datum feature box '│ X │' separated from FCF boxes by a blank bar gap
+        datum_boxes: list[str] = []
+        bar_parts = t.split("│")[1:-1]
+        cur_grp: list[str] = []
+        for bp in bar_parts:
+            bs = bp.strip()
+            if not bs:
+                if len(cur_grp) == 1 and re.fullmatch(r"[A-Z]", cur_grp[0]):
+                    datum_boxes.append(cur_grp[0])
+                cur_grp = []
+            else:
+                cur_grp.append(bs)
+        if len(cur_grp) == 1 and re.fullmatch(r"[A-Z]", cur_grp[0]):
+            datum_boxes.append(cur_grp[0])
         if not datum_boxes:
             continue
         frefs = _frame_refs(t)
@@ -2968,9 +3165,9 @@ def rule_tbn05_truncation_and_cells(ctx: Ctx) -> list[Violation]:
     sm = ctx.sheet
     out: list[Violation] = []
 
-    # 1. Critical: zero '…' or '...' truncation characters anywhere in title block, notes, or sheet tables
+    # 1. Critical: zero '…' or '...' truncation characters in title block or notes block
     for t in sm.texts:
-        if t.in_balloon:
+        if t.in_balloon or t.region not in ("title", "notes"):
             continue
         if "…" in t.s or "..." in t.s:
             out.append(Violation(
@@ -3021,8 +3218,12 @@ def rule_tbn05_truncation_and_cells(ctx: Ctx) -> list[Violation]:
 
 
 def rule_lay14_no_ellipsis(ctx: Ctx) -> list[Violation]:
-    """LAY-14: never silently clip drawing text cells with an ellipsis ('…' or '...')."""
-    hits = [t for t in ctx.sheet.texts if "…" in t.s or t.s.rstrip().endswith("...")]
+    """LAY-14: never silently clip drawing sheet/balloon text cells with an ellipsis ('…' or '...')."""
+    hits = [
+        t for t in ctx.sheet.texts
+        if (t.in_balloon or t.region not in ("title", "notes"))
+        and ("…" in t.s or t.s.rstrip().endswith("..."))
+    ]
     if not hits:
         return []
     return [Violation(
@@ -3032,7 +3233,14 @@ def rule_lay14_no_ellipsis(ctx: Ctx) -> list[Violation]:
     )]
 
 
+def rule_svg_warnings(ctx: Ctx) -> list[Violation]:
+    """Surface reader warnings (truncated path data, width-metrics fallback) as lint violations."""
+    warns = getattr(ctx.sheet, "warnings", None) or []
+    return [Violation("SVG-01", Severity.major, str(w)) for w in warns]
+
+
 ALL_RULES = [
+    rule_svg_warnings,
     rule_tol01, rule_tol03_general, rule_tol04_datums, rule_tol06_finish,
     rule_cmp03_hidden, rule_cmp04_decimals, rule_cmp07_operation, rule_tol08_gdt_notes, rule_con08_callouts,
     rule_cmp01_turned_lengths,

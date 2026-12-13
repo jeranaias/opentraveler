@@ -52,20 +52,38 @@ def _seg_seg_dist_2d(a: tuple[float, float], b: tuple[float, float],
 
 def _seg_seg_dist_3d(a: tuple[float, float, float], b: tuple[float, float, float],
                      c: tuple[float, float, float], d: tuple[float, float, float]) -> float:
-    """Sampled minimum distance between 3D segments ab and cd (accurate to < 0.2%)."""
-    best = math.inf
-    for i in range(11):
-        t = i / 10.0
-        p = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
-        vx, vy, vz = d[0] - c[0], d[1] - c[1], d[2] - c[2]
-        l2 = vx * vx + vy * vy + vz * vz
-        if l2 < 1e-12:
-            u = 0.0
+    """Exact closed-form minimum Euclidean distance between 3D segments ab and cd."""
+    ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    vx, vy, vz = d[0] - c[0], d[1] - c[1], d[2] - c[2]
+    wx, wy, wz = a[0] - c[0], a[1] - c[1], a[2] - c[2]
+    aa = ux * ux + uy * uy + uz * uz
+    ee = vx * vx + vy * vy + vz * vz
+    f = vx * wx + vy * wy + vz * wz
+    eps = 1e-12
+    if aa <= eps and ee <= eps:
+        return math.dist(a, c)
+    if aa <= eps:
+        s = 0.0
+        t = max(0.0, min(1.0, f / ee))
+    else:
+        c_dot = ux * wx + uy * wy + uz * wz
+        if ee <= eps:
+            t = 0.0
+            s = max(0.0, min(1.0, -c_dot / aa))
         else:
-            u = max(0.0, min(1.0, ((p[0] - c[0]) * vx + (p[1] - c[1]) * vy + (p[2] - c[2]) * vz) / l2))
-        q = (c[0] + u * vx, c[1] + u * vy, c[2] + u * vz)
-        best = min(best, math.dist(p, q))
-    return best
+            b_dot = ux * vx + uy * vy + uz * vz
+            denom = aa * ee - b_dot * b_dot
+            s = max(0.0, min(1.0, (b_dot * f - c_dot * ee) / denom)) if denom > eps else 0.0
+            t = (b_dot * s + f) / ee
+            if t < 0.0:
+                t = 0.0
+                s = max(0.0, min(1.0, -c_dot / aa))
+            elif t > 1.0:
+                t = 1.0
+                s = max(0.0, min(1.0, (b_dot - c_dot) / aa))
+    px, py, pz = a[0] + s * ux, a[1] + s * uy, a[2] + s * uz
+    qx, qy, qz = c[0] + t * vx, c[1] + t * vy, c[2] + t * vz
+    return math.dist((px, py, pz), (qx, qy, qz))
 
 
 def check_connector_pin_capacity(spec: HarnessSpec) -> HarnessCheck:
@@ -80,9 +98,14 @@ def check_connector_pin_capacity(spec: HarnessSpec) -> HarnessCheck:
             term_counts[w.to_ref].append(w.id)
     for c in spec.connectors:
         cap = c.effective_pin_count
-        if cap <= 0:
-            continue
         wires = term_counts.get(c.id, [])
+        if cap <= 0:
+            if wires:
+                f07.append(
+                    f"connector {c.id} ({c.part_number}): pin capacity unknown ({cap}) "
+                    f"with {len(wires)} terminated conductor(s)"
+                )
+            continue
         if len(wires) > cap:
             f07.append(f"connector {c.id} ({c.part_number}): {len(wires)} terminated conductors exceed "
                        f"{cap}-pin capacity (overflow by {len(wires) - cap})")
@@ -145,10 +168,27 @@ def check_bulkhead_feedthroughs(spec: HarnessSpec) -> HarnessCheck:
                     q.append(st)
         return False
 
+    known_nodes = (
+        {c.id for c in spec.connectors}
+        | {sp.id for sp in spec.splices}
+        | {comp.id for comp in spec.components}
+    )
     for w in spec.wires:
         ba = node_bay.get(w.from_ref, "")
         bb = node_bay.get(w.to_ref, "")
-        if not ba or not bb or ba == bb:
+        if not ba or not bb:
+            missing_ends: list[str] = []
+            if w.from_ref in known_nodes and not ba:
+                missing_ends.append(w.from_ref)
+            if w.to_ref in known_nodes and not bb:
+                missing_ends.append(w.to_ref)
+            if missing_ends:
+                f08.append(
+                    f"wire {w.id} ({w.from_ref} -> {w.to_ref}): bulkhead continuity cannot be verified "
+                    f"because endpoint(s) {', '.join(missing_ends)} omit a declared bay"
+                )
+            continue
+        if ba == bb:
             continue
         pair = {ba, bb}
         for bh in spec.bulkheads:
@@ -205,8 +245,26 @@ def check_formboard_bom_balloons(
         return HarnessCheck(id="HAR-09", name="Formboard BOM balloon completeness",
                             ok=True, severity="major", findings=[])
     if sheets:
-        # Sheet 2 is the formboard in the 3-sheet package; fall back to scanning all provided sheets
-        scan = [sheets[1]] if len(sheets) >= 2 else list(sheets)
+        def _has_formboard_role(sh: Sheet, *, include_any_text: bool = False) -> bool:
+            if "FORMBOARD" in (getattr(sh, "title", "") or "").upper():
+                return True
+            for p in sh.prims:
+                if getattr(p, "tag", None) and str(p.tag.get("sheet_role", "")).lower() == "formboard":
+                    return True
+                own = (getattr(p, "owner", None) or "").lower()
+                if own.startswith("fb:") or own.startswith("clamp:") or own == "fb_notes":
+                    return True
+                if isinstance(p, Text) and "FORMBOARD" in p.s.upper():
+                    if include_any_text or own == "title" or p.kind == "title":
+                        return True
+            return False
+
+        # Identify formboard sheet(s) explicitly; fall back to scanning all sheets when unmarked
+        scan = [sh for sh in sheets if _has_formboard_role(sh, include_any_text=False)]
+        if not scan:
+            scan = [sh for sh in sheets if _has_formboard_role(sh, include_any_text=True)]
+        if not scan:
+            scan = list(sheets)
         ballooned_finds: set[int] = set()
         for sh in scan:
             for p in sh.prims:
@@ -460,7 +518,22 @@ def check_harness(
                     out_ws = [wire_by_id[wid] for wid in wids if wire_by_id[wid].from_ref == sid]
                     sides = [(lbl, ws) for lbl, ws in (("in", in_ws), ("out", out_ws)) if ws]
                     for side_lbl, ws in sides:
-                        cma_tot = sum(AWG_TO_CMA.get(w.gauge_awg, 0.0) for w in ws if w.gauge_awg is not None)
+                        unknown_ws = [
+                            w for w in ws
+                            if w.gauge_awg is not None and w.gauge_awg not in AWG_TO_CMA
+                        ]
+                        if unknown_ws:
+                            bad_desc = ", ".join(f"{w.id} ({w.gauge_awg} AWG)" for w in unknown_ws)
+                            f02.append(
+                                f"splice {sid} ({sp_obj.mpn}) {side_lbl}-side wire(s) {bad_desc} use "
+                                "unmapped gauge_awg; cannot verify MiniSeal CMA capacity"
+                            )
+                            continue
+                        cma_tot = sum(
+                            AWG_TO_CMA[w.gauge_awg] if w.gauge_awg is not None else float(w.gauge_mm2) * 1973.529
+                            for w in ws
+                            if w.gauge_awg is not None or w.gauge_mm2 is not None
+                        )
                         if cma_tot > 0 and (cma_tot < cma_min or cma_tot > cma_max):
                             f02.append(
                                 f"splice {sid} ({sp_obj.mpn}) {side_lbl}-side combined CMA {cma_tot:.0f} "
@@ -560,12 +633,82 @@ def check_harness(
     for b in spec.bundles:
         if b.max_clamp_pitch_mm is None or b.max_clamp_pitch_mm <= 0:
             continue
-        stations = sorted(
-            cl.station_mm if cl.station_mm is not None else cl.at_xy[0]
-            for cl in b.clamps
-        )
+        # Build single 1D cumulative geodesic arc-length parameterization over branch segments
+        seg_arcs: list[tuple[tuple[float, float], tuple[float, float], float, float]] = []
+        node_arc: dict[tuple[float, float], float] = {}
+        poly_branches = [br for br in b.branches if len(br.points_xy) >= 2]
+        if poly_branches:
+            # Compute shortest-path distance along connected branches from primary root vertex
+            adj_segs: dict[tuple[float, float], list[tuple[tuple[float, float], float]]] = {}
+            for br in poly_branches:
+                for p_raw, q_raw in zip(br.points_xy, br.points_xy[1:]):
+                    p = (round(float(p_raw[0]), 6), round(float(p_raw[1]), 6))
+                    q = (round(float(q_raw[0]), 6), round(float(q_raw[1]), 6))
+                    seg_l = math.hypot(q[0] - p[0], q[1] - p[1])
+                    if seg_l > 1e-9:
+                        adj_segs.setdefault(p, []).append((q, seg_l))
+                        adj_segs.setdefault(q, []).append((p, seg_l))
+            # Seed root per connected branch component starting from branches[0].points_xy[0]
+            for br in poly_branches:
+                root = (round(float(br.points_xy[0][0]), 6), round(float(br.points_xy[0][1]), 6))
+                if root in node_arc:
+                    continue
+                node_arc[root] = 0.0
+                q_bfs: deque[tuple[float, float]] = deque([root])
+                while q_bfs:
+                    cur = q_bfs.popleft()
+                    base_s = node_arc[cur]
+                    for nxt, seg_l in adj_segs.get(cur, ()):
+                        cand = base_s + seg_l
+                        if nxt not in node_arc or cand < node_arc[nxt] - 1e-9:
+                            node_arc[nxt] = cand
+                            q_bfs.append(nxt)
+            for br in poly_branches:
+                for p_raw, q_raw in zip(br.points_xy, br.points_xy[1:]):
+                    p = (round(float(p_raw[0]), 6), round(float(p_raw[1]), 6))
+                    q = (round(float(q_raw[0]), 6), round(float(q_raw[1]), 6))
+                    seg_l = math.hypot(q[0] - p[0], q[1] - p[1])
+                    if seg_l <= 1e-9:
+                        continue
+                    sa, sb = node_arc.get(p, 0.0), node_arc.get(q, seg_l)
+                    s_lo = min(sa, sb)
+                    seg_arcs.append((p_raw, q_raw, s_lo, s_lo + seg_l))
+
+        def _clamp_station(cl_obj) -> float | None:
+            if cl_obj.station_mm is not None:
+                return float(cl_obj.station_mm)
+            xy = getattr(cl_obj, "at_xy", None)
+            if xy is None or len(xy) < 2:
+                return None
+            px, py = float(xy[0]), float(xy[1])
+            if not seg_arcs:
+                return px
+            best_d2 = math.inf
+            best_sta = 0.0
+            for p0, p1, s0, _ in seg_arcs:
+                dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+                l2 = dx * dx + dy * dy
+                t = max(0.0, min(1.0, ((px - p0[0]) * dx + (py - p0[1]) * dy) / l2))
+                qx, qy = p0[0] + t * dx, p0[1] + t * dy
+                d2 = (px - qx) ** 2 + (py - qy) ** 2
+                if d2 < best_d2:
+                    best_d2 = d2
+                    best_sta = s0 + t * math.sqrt(l2)
+            return best_sta
+
+        stations_raw: list[float] = []
+        bad_clamp = False
+        for cl in b.clamps:
+            st = _clamp_station(cl)
+            if st is None:
+                f04.append(f"bundle {b.id} clamp {cl.id} lacks both station_mm and valid at_xy coordinates")
+                bad_clamp = True
+            else:
+                stations_raw.append(st)
+        stations = sorted(stations_raw)
         if not stations:
-            f04.append(f"bundle {b.id} declares max_clamp_pitch_mm={b.max_clamp_pitch_mm:g} but has 0 clamps")
+            if not bad_clamp:
+                f04.append(f"bundle {b.id} declares max_clamp_pitch_mm={b.max_clamp_pitch_mm:g} but has 0 clamps")
             continue
         for s0, s1 in zip(stations, stations[1:]):
             span = abs(s1 - s0)
@@ -574,17 +717,19 @@ def check_harness(
                     f"bundle {b.id} unsupported clamp span {span:.1f} mm "
                     f"(STA {s0:g}..{s1:g}) exceeds max_clamp_pitch_mm={b.max_clamp_pitch_mm:g}"
                 )
-        # Also verify bundle branch endpoints aren't left unsupported beyond max_clamp_pitch_mm
-        br_xs = [pt[0] for br in b.branches for pt in br.points_xy]
-        if br_xs:
-            if min(stations) - min(br_xs) > b.max_clamp_pitch_mm + 1e-6:
+        # Verify leading/trailing spans against unified bundle arc-length extent [0.0 .. max_arc]
+        max_arc = max((s1 for _, _, _, s1 in seg_arcs), default=0.0)
+        if max_arc <= 0.0:
+            max_arc = sum(float(br.length_mm) for br in b.branches if getattr(br, "length_mm", 0.0) > 0.0)
+        if max_arc > 0.0:
+            if min(stations) > b.max_clamp_pitch_mm + 1e-6:
                 f04.append(
-                    f"bundle {b.id} leading unsupported span {min(stations) - min(br_xs):.1f} mm "
+                    f"bundle {b.id} leading unsupported span {min(stations):.1f} mm "
                     f"exceeds max_clamp_pitch_mm={b.max_clamp_pitch_mm:g}"
                 )
-            if max(br_xs) - max(stations) > b.max_clamp_pitch_mm + 1e-6:
+            if max_arc - max(stations) > b.max_clamp_pitch_mm + 1e-6:
                 f04.append(
-                    f"bundle {b.id} trailing unsupported span {max(br_xs) - max(stations):.1f} mm "
+                    f"bundle {b.id} trailing unsupported span {max_arc - max(stations):.1f} mm "
                     f"exceeds max_clamp_pitch_mm={b.max_clamp_pitch_mm:g}"
                 )
     results.append(HarnessCheck(id="HAR-04", name="Domain separation and exclusion zones",
