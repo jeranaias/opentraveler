@@ -137,13 +137,19 @@ class WebhookInbox:
     def __init__(self, db_path: str, secrets: str | Iterable[str], *,
                  handlers: Mapping[str, Handler] | None = None,
                  tables: Iterable[str] = HANDLED_TABLES,
-                 tolerance_s: float = DEFAULT_TOLERANCE_S, stale_after_s: float = 120.0):
+                 tolerance_s: float = DEFAULT_TOLERANCE_S, stale_after_s: float = 120.0,
+                 expected_company_ids: Iterable[str] | None = None):
         self.db_path = db_path
         self.secrets = [secrets] if isinstance(secrets, str) else list(secrets)
         self.handlers = dict(handlers or {})
         self.tables = set(tables)
         self.tolerance_s = tolerance_s
         self.stale_after_s = stale_after_s
+        # Tenant allowlist: None keeps today's behaviour (every signed company is
+        # served); a configured set scopes intake to the companies we actually run.
+        self.expected_company_ids = None if expected_company_ids is None else {
+            str(c) for c in expected_company_ids
+        }
         with self._conn() as c:
             c.executescript(_SCHEMA)
 
@@ -165,11 +171,20 @@ class WebhookInbox:
         verify_signature(self.secrets, header, body, now=now, tolerance_s=self.tolerance_s)
         try:
             data = json.loads(body)
-            if isinstance(data, dict) and data.get("eventId") is not None:
-                data["eventId"] = str(data["eventId"])
-            return WebhookEvent.model_validate(data)
+            if isinstance(data, dict):
+                # Carbon may send scalar ids as JSON numbers; normalise them before
+                # validation so a valid delivery is never answered with a 400 that
+                # Carbon would retry forever.
+                for name in ("companyId", "eventId"):
+                    if data.get(name) is not None:
+                        data[name] = str(data[name])
+            event = WebhookEvent.model_validate(data)
         except (ValueError, ValidationError) as e:
             raise WebhookPayloadError(f"not a Carbon webhook event: {e}") from e
+        if self.expected_company_ids is not None and event.companyId not in self.expected_company_ids:
+            raise WebhookPayloadError(
+                f"event is for company {event.companyId!r}, which this inbox does not serve")
+        return event
 
     def handle(self, headers: Mapping[str, str], body: bytes, *, now: float | None = None) -> InboxResult:
         """Verify, de-duplicate and dispatch one delivery."""
