@@ -25,7 +25,9 @@ crash mid-way; this function is the in-process equivalent without the queue.
 
 from __future__ import annotations
 
+import math
 import threading
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from mfgr.carbon.base import CarbonBackend
@@ -50,12 +52,29 @@ def _item_lock(item_id: str) -> threading.RLock:
         return lock
 
 
+_TIME_QUANT = Decimal(10) ** -CARBON_TIME_DP
+
+
+def _round_carbon_time(value: float | None) -> float | None:
+    if value is None:
+        return None
+    v = float(value)
+    if not math.isfinite(v):
+        return v
+    return float(Decimal(str(v)).quantize(_TIME_QUANT, rounding=ROUND_HALF_UP))
+
+
 def at_carbon_precision(draft: Draft) -> Draft:
-    """The draft as Carbon can store it: operation times rounded to Carbon's scale, so a
-    3-decimal estimate is not reported as a read-back difference (or a needless new version)."""
-    ops = [o.model_copy(update={f: round(getattr(o, f), CARBON_TIME_DP)
-                                for f in ("setup_min", "run_min_per_part", "machine_min_per_part")})
-           for o in draft.routing.operations]
+    """The draft as Carbon can store it: operation times rounded half-up to Carbon's scale,
+    so a 3-decimal estimate is not reported as a read-back difference (or a needless new version)."""
+    ops = []
+    for o in draft.routing.operations:
+        upd = {}
+        for f in ("setup_min", "run_min_per_part", "machine_min_per_part"):
+            val = getattr(o, f, None)
+            if val is not None:
+                upd[f] = _round_carbon_time(val)
+        ops.append(o.model_copy(update=upd))
     return draft.model_copy(update={"routing": draft.routing.model_copy(update={"operations": ops})})
 
 
@@ -121,11 +140,23 @@ def diff(draft: Draft, readback: dict, wc_map: dict[str, str], shop: ShopConfig 
     # _extras_diff and diff_floor (neither reads operation times); round only for diff_readback.
     extras = _extras_diff(draft, readback, shop, documents, mapping) + diff_floor(draft, readback, shop, mapping)
     draft = at_carbon_precision(draft)
-    out = diff_readback(draft, readback, wc_map) + extras
-    seqs = [o.get("seq") for o in readback.get("operations") or []]
-    want = sorted(o.seq for o in draft.routing.operations)
-    if seqs != want and not diff_readback(draft, readback, wc_map):
-        out.append(f"operation order {seqs} != {want}")
+    rb_diff = diff_readback(draft, readback, wc_map)
+    out = rb_diff + extras
+    if not rb_diff:
+        raw_ops = readback.get("operations") or []
+        seqs: list[int | None] = []
+        for o in raw_ops if isinstance(raw_ops, list) else []:
+            raw_seq = o.get("seq") if isinstance(o, dict) else None
+            if raw_seq is not None and not isinstance(raw_seq, bool):
+                try:
+                    seqs.append(int(raw_seq))
+                except (TypeError, ValueError):
+                    seqs.append(None)
+            else:
+                seqs.append(None)
+        want = sorted(o.seq for o in draft.routing.operations)
+        if seqs != want:
+            out.append(f"operation order {seqs} != {want}")
     plan_id = readback.get("inspection_plan_id")
     for o in readback.get("operations") or []:
         if o.get("operation_type") == "Inspection" and (
@@ -177,6 +208,15 @@ def _shop_for(backend: CarbonBackend, shop: ShopConfig | None) -> ShopConfig | N
         return None
 
 
+def _reset_warnings(backend: CarbonBackend) -> None:
+    if hasattr(backend, "warnings"):
+        try:
+            backend.warnings = []  # type: ignore[attr-defined]
+        except AttributeError:
+            # Read-only warnings property on a custom backend; leave untouched.
+            return
+
+
 def _warnings(backend: CarbonBackend, readback: dict) -> list[str]:
     """What the reviewer and the ERP admin must look at: master-data differences the backend
     saw (never written) plus the flags Carbon carries on the released make method."""
@@ -200,9 +240,13 @@ def release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None
     step = "ensure_shop"
     docs: dict[str, int] | None = None
     after: dict[str, Any] = {}
+    mm_id: str | None = None
+    plan_id: str | None = None
+    activated = False
     raw_mapping = getattr(backend, "mapping", None)
     mapping = with_shop(raw_mapping, shop) if isinstance(raw_mapping, CarbonMapping) else None
     try:
+        _reset_warnings(backend)
         if hook is not None:
             hook(draft_id=draft.id, shop=shop, inspection_plan_id=None, draft=draft)
         wc_map = backend.ensure_shop(shop); calls += 1
@@ -229,13 +273,16 @@ def release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None
 
             step = "draft_make_method"
             mm_id = backend.draft_make_method(item_id); calls += 1
+            res.carbon_make_method_id = mm_id
             step = "replace_inspection_plan"
             plan_id = backend.replace_inspection_plan(item_id, list(draft.inspection.characteristics)); calls += 1
+            res.carbon_inspection_plan_id = plan_id
             if hook is not None:
                 hook(draft_id=draft.id, shop=shop, inspection_plan_id=plan_id, draft=draft)
             step = "replace_operations"
             ops = sorted(draft.routing.operations, key=lambda o: o.seq)
             out["op_ids"] = backend.replace_operations(mm_id, ops, wc_map); calls += 1
+            res.carbon_operation_ids = list(out["op_ids"] or [])
             step = "pre_activate_check"
             live_now = backend.read_back(item_id); calls += 1
             if live_now.get("make_method_id") and not diff(draft, live_now, wc_map, shop, docs, mapping):
@@ -252,6 +299,7 @@ def release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None
                 )
             step = "activate"
             backend.activate(mm_id, plan_id); calls += 1
+            activated = True
             step = "read_back"
             after = backend.read_back(item_id); calls += 1
             step = "verify_readback"
@@ -266,9 +314,37 @@ def release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None
             if not res.ok:
                 res.error = f"read-back differs from the draft ({len(res.readback_diff)} differences)"
     except Exception as e:  # surfaced to the reviewer, never swallowed
+        if mm_id and not res.carbon_make_method_id:
+            res.carbon_make_method_id = mm_id
+        if plan_id and not res.carbon_inspection_plan_id:
+            res.carbon_inspection_plan_id = plan_id
+        if out.get("op_ids") and not res.carbon_operation_ids:
+            res.carbon_operation_ids = list(out["op_ids"])
+        warnings = _warnings(backend, after if isinstance(after, dict) else {})
+        if activated and mm_id:
+            deact = getattr(backend, "deactivate", None) or getattr(backend, "rollback", None)
+            if callable(deact):
+                try:
+                    try:
+                        deact(mm_id, plan_id)
+                    except TypeError:
+                        deact(mm_id)
+                    calls += 1
+                    warnings.append(f"rollback_performed: deactivated ({mm_id}, {plan_id}) after {step} failure")
+                except Exception as rb_exc:  # noqa: BLE001 - preserve primary release error
+                    warnings.append(f"rollback_failed: {type(rb_exc).__name__}: {rb_exc}")
+            else:
+                warnings.append(
+                    f"partial_state: activated make_method={mm_id!r} inspection_plan={plan_id!r} before {step} failure"
+                )
+        elif mm_id or plan_id:
+            warnings.append(
+                f"partial_state: orphaned Draft make_method={mm_id!r} inspection_plan={plan_id!r} "
+                f"left unactivated after {step} failure"
+            )
         res.calls = calls
         res.error = f"{step}: {type(e).__name__}: {e}"
-        res.warnings = _warnings(backend, after if isinstance(after, dict) else {})
+        res.warnings = warnings
         res.documents = docs
         return res
     return res

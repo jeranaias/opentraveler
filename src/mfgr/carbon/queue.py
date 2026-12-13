@@ -33,17 +33,19 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import socket
 import sqlite3
 import threading
 import time
 import uuid
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from mfgr.carbon.base import CarbonBackend
 from mfgr.model import Draft, ReleaseResult, ShopConfig, approval_problems
@@ -135,11 +137,26 @@ def default_worker_id() -> str:
     return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
 
+def _drain_connections(conns: list[sqlite3.Connection], lock: threading.Lock, path: str) -> None:
+    with lock:
+        pending = list(conns)
+        conns.clear()
+    for c in pending:
+        try:
+            c.close()
+        except sqlite3.Error as exc:
+            log.warning("release queue %s: connection close failed: %s", path, exc)
+
+
 class ReleaseQueue:
     def __init__(self, path: str, *, lease_s: float = 900.0):
         self.path = path
         self.lease_s = lease_s
         self._local = threading.local()
+        self._conns_lock = threading.Lock()
+        self._conns: list[sqlite3.Connection] = []
+        self._conn_gen = 0
+        self._finalizer = weakref.finalize(self, _drain_connections, self._conns, self._conns_lock, path)
         with self._conn() as c:
             c.executescript(_SCHEMA)
             cols = {r["name"] for r in c.execute("PRAGMA table_info(releases)").fetchall()}
@@ -147,6 +164,12 @@ class ReleaseQueue:
                 c.execute("ALTER TABLE releases ADD COLUMN lease_s REAL")
 
     # ------------------------------------------------------------ plumbing
+
+    def __enter__(self) -> ReleaseQueue:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
 
     def _open(self) -> sqlite3.Connection:
         """Open with retries: opening can fail transiently (e.g. a scanner holding the WAL file)."""
@@ -170,24 +193,39 @@ class ReleaseQueue:
     def _conn(self) -> Iterator[sqlite3.Connection]:
         """This thread's connection, kept open between calls (one open per thread, not per call)."""
         c = getattr(self._local, "conn", None)
-        if c is None or getattr(self._local, "pid", None) != os.getpid():
-            c = self._local.conn = self._open()
-            self._local.pid = os.getpid()
+        pid = os.getpid()
+        if c is None or getattr(self._local, "pid", None) != pid or getattr(self._local, "gen", -1) != self._conn_gen:
+            c = self._open()
+            with self._conns_lock:
+                self._conns.append(c)
+                gen = self._conn_gen
+            self._local.conn = c
+            self._local.pid = pid
+            self._local.gen = gen
         try:
             yield c
         except sqlite3.DatabaseError as e:
             if not isinstance(e, sqlite3.OperationalError) or "locked" not in str(e):
-                self.close()  # a broken connection is reopened on next use
+                self._drop_thread_conn()  # a broken connection is reopened on next use
             raise
 
-    def close(self) -> None:
+    def _drop_thread_conn(self) -> None:
         c = getattr(self._local, "conn", None)
         self._local.conn = None
         if c is not None:
+            with self._conns_lock:
+                if c in self._conns:
+                    self._conns.remove(c)
             try:
                 c.close()
-            except sqlite3.Error as exc:  # a broken connection: dropped either way
+            except sqlite3.Error as exc:
                 log.warning("release queue %s: connection close failed: %s", getattr(self, "path", "?"), exc)
+
+    def close(self) -> None:
+        self._local.conn = None
+        with self._conns_lock:
+            self._conn_gen += 1
+        _drain_connections(self._conns, self._conns_lock, getattr(self, "path", "?"))
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -360,7 +398,15 @@ class ReleaseQueue:
         state: State = row["state"]
         done, total = int(row["steps_done"]), int(row["steps_total"])
         name = row["current_step"] or (STEPS[done] if done < total else None)
-        result = ReleaseResult.model_validate_json(row["result_json"]) if row["result_json"] else None
+        error = row["error"]
+        result: ReleaseResult | None = None
+        if row["result_json"]:
+            try:
+                result = ReleaseResult.model_validate_json(row["result_json"])
+            except (ValidationError, ValueError) as exc:
+                log.warning("release %s: unreadable result_json: %s", release_id, exc)
+                note = f"result unreadable ({type(exc).__name__})"
+                error = f"{error}; {note}" if error else note
         if state == "queued":
             label = "queued" if done == 0 else f"queued (resumes at step {done + 1} of {total}: {name})"
         elif state == "running":
@@ -368,10 +414,10 @@ class ReleaseQueue:
         elif state == "done":
             label = "done (no changes)" if skipped else "done"
         else:
-            label = f"failed: {row['error']}"
+            label = f"failed: {error}"
         return ReleaseStatus(release_id=release_id, draft_id=row["draft_id"], state=state, step=done,
                              total=total, step_name=name if state in ("queued", "running") else None,
-                             label=label, error=row["error"], unchanged=bool(skipped) and state == "done",
+                             label=label, error=error, unchanged=bool(skipped) and state == "done",
                              result=result, attempts=int(row["attempts"]), updated_at=row["updated_at"])
 
     def latest_for_draft(self, draft_id: str) -> ReleaseStatus | None:
@@ -407,12 +453,37 @@ class ReleaseQueue:
 
 
 CARBON_TIME_DP = 2  # methodOperation setupTime/laborTime/machineTime are NUMERIC(.., 2)
+CARBON_CHAR_DP = 6  # inspection feature nominal/tolerances compared at 6 dp
+
+
+def _to_float(v: Any) -> float | None:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _to_int(v: Any) -> int | None:
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v
+    f = _to_float(v)
+    if f is None or not f.is_integer():
+        return None
+    return int(f)
 
 
 def _close(a: Any, b: Any, tol: float = 1e-6) -> bool:
     if a is None or b is None:
         return a is None and b is None
-    return abs(float(a) - float(b)) <= tol * max(1.0, abs(float(a)), abs(float(b)))
+    fa, fb = _to_float(a), _to_float(b)
+    if fa is None or fb is None:
+        return False
+    return abs(fa - fb) <= tol * max(1.0, abs(fa), abs(fb))
 
 
 def diff_readback(draft: Draft, readback: dict, wc_map: dict[str, str]) -> list[str]:
@@ -422,8 +493,27 @@ def diff_readback(draft: Draft, readback: dict, wc_map: dict[str, str]) -> list[
     out: list[str] = []
     if not readback.get("make_method_id"):
         out.append("no active make method")
-    got_ops = {int(o["seq"]): o for o in readback.get("operations", [])}
-    if len(got_ops) != len(readback.get("operations", [])):
+    raw_ops = readback.get("operations")
+    if raw_ops is None:
+        raw_ops = []
+    elif not isinstance(raw_ops, list):
+        out.append("malformed operations payload in Carbon")
+        raw_ops = []
+    got_ops: dict[int, dict[str, Any]] = {}
+    dup_ops = False
+    for idx, o in enumerate(raw_ops):
+        if not isinstance(o, dict):
+            out.append(f"malformed operation entry at index {idx} in Carbon")
+            continue
+        seq = _to_int(o.get("seq"))
+        if seq is None:
+            out.append(f"malformed operation seq {o.get('seq')!r} in Carbon")
+            continue
+        if seq in got_ops:
+            dup_ops = True
+        else:
+            got_ops[seq] = o
+    if dup_ops:
         out.append("duplicate operation numbers in Carbon")
     want_ops = {o.seq: o for o in draft.routing.operations}
     for seq in sorted(set(got_ops) - set(want_ops)):
@@ -447,15 +537,33 @@ def diff_readback(draft: Draft, readback: dict, wc_map: dict[str, str]) -> list[
             # Carbon stores operation times at 2 dp: compare at that precision on both sides,
             # so a 3-decimal estimate is not a difference (nor a needless new method version)
             have = g.get(field)
-            want_r = None if want is None else round(float(want), CARBON_TIME_DP)
-            have_r = None if have is None else round(float(have), CARBON_TIME_DP)
-            if not _close(want_r, have_r):
+            want_f = _to_float(want)
+            have_f = _to_float(have)
+            want_r = None if want_f is None else round(want_f, CARBON_TIME_DP)
+            have_r = None if have_f is None else round(have_f, CARBON_TIME_DP)
+            if (have is not None and have_f is None) or not _close(want_r, have_r):
                 out.append(f"op {seq}: {field} {have!r} != {want_r!r}")
 
     from mfgr.carbon.floor import char_labels, feature_description, feature_type
 
-    got_chars = {c["id"]: c for c in readback.get("characteristics", [])}
-    if len(got_chars) != len(readback.get("characteristics", [])):
+    raw_chars = readback.get("characteristics")
+    if raw_chars is None:
+        raw_chars = []
+    elif not isinstance(raw_chars, list):
+        out.append("malformed characteristics payload in Carbon")
+        raw_chars = []
+    got_chars: dict[str, dict[str, Any]] = {}
+    dup_chars = False
+    for idx, c in enumerate(raw_chars):
+        if not isinstance(c, dict) or not isinstance(c.get("id"), (str, int)) or isinstance(c.get("id"), bool):
+            out.append(f"malformed characteristic entry at index {idx} in Carbon")
+            continue
+        cid = str(c["id"])
+        if cid in got_chars:
+            dup_chars = True
+        else:
+            got_chars[cid] = c
+    if dup_chars:
         out.append("duplicate characteristic labels in Carbon")
     # Carbon labels a characteristic with the drawing's balloon number (the id without one)
     labels = char_labels(draft)
@@ -476,15 +584,24 @@ def diff_readback(draft: Draft, readback: dict, wc_map: dict[str, str]) -> list[
         if g.get("unit") != c.unit:
             out.append(f"characteristic {cid}: unit {g.get('unit')!r} != {c.unit!r}")
         for field, want in (("nominal", c.nominal), ("plus", c.plus), ("minus", c.minus)):
-            if not _close(want, g.get(field)):
-                out.append(f"characteristic {cid}: {field} {g.get(field)!r} != {want!r}")
+            have = g.get(field)
+            want_f = _to_float(want)
+            have_f = _to_float(have)
+            want_r = None if want_f is None else round(want_f, CARBON_CHAR_DP)
+            have_r = None if have_f is None else round(have_f, CARBON_CHAR_DP)
+            if (have is not None and have_f is None) or not _close(want_r, have_r):
+                out.append(f"characteristic {cid}: {field} {have!r} != {want_r!r}")
         if "sampling" in g:
-            want_s = sampling_to_carbon(c.sampling)
-            for k, v in want_s.items():
-                have = g["sampling"].get(k)
-                same = _close(v, have) if isinstance(v, float) else (v == have or (v is None and have is None))
-                if not same:
-                    out.append(f"characteristic {cid}: {k} {have!r} != {v!r}")
+            sampling = g.get("sampling")
+            if not isinstance(sampling, dict):
+                out.append(f"characteristic {cid}: sampling {sampling!r} is not a mapping")
+            else:
+                want_s = sampling_to_carbon(c.sampling)
+                for k, v in want_s.items():
+                    have = sampling.get(k)
+                    same = _close(v, have) if isinstance(v, float) else (v == have or (v is None and have is None))
+                    if not same:
+                        out.append(f"characteristic {cid}: {k} {have!r} != {v!r}")
     return out
 
 
