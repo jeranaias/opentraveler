@@ -189,6 +189,10 @@ class CompositeShellResult:
     dxf_path: str
     geometry: CompositeShellGeometry
     outputs_valid: bool
+    lint_ok: bool = True
+    notes_dropped: int = 0
+    issues: list[str] = field(default_factory=list)
+    lint_findings: list[str] = field(default_factory=list)
 
 
 def _extract_crisp_elev_edges(shp, is_rh: bool, dihedral_deg: float = 18.0) -> tuple[
@@ -201,12 +205,39 @@ def _extract_crisp_elev_edges(shp, is_rh: bool, dihedral_deg: float = 18.0) -> t
     RH (``+Y``): looks inboard from ``+Y`` toward ``-Y`` -> horizontal ``u = -X`` (LE right, cutouts left).
     LH (``-Y``): looks inboard from ``-Y`` toward ``+Y`` -> horizontal ``u = +X`` (LE left, cutouts right).
     """
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder
+    from OCP.TopoDS import TopoDS
+
     bb = shp.bounding_box()
     x_min, x_max = float(bb.min.X), float(bb.max.X)
+    y_min, y_max = float(bb.min.Y), float(bb.max.Y)
     z_min, z_max = float(bb.min.Z), float(bb.max.Z)
+    y_span = max(0.0, y_max - y_min)
+    to_f = getattr(TopoDS, "Face_s", TopoDS.Face)
 
     def _proj(x: float, z: float) -> tuple[float, float]:
         return (-x if is_rh else x, z)
+
+    def _is_interior_bore_cyl(fc, fbb) -> bool:
+        if "CYLINDER" not in str(fc.geom_type).upper():
+            return False
+        if not (float(fbb.min.X) > x_min + 2.0 and float(fbb.max.X) < x_max - 2.0):
+            return False
+        try:
+            raw_fc = fc.wrapped if hasattr(fc, "wrapped") else fc
+            surf = BRepAdaptor_Surface(to_f(raw_fc))
+            if surf.GetType() != GeomAbs_Cylinder:
+                return False
+            cyl = surf.Cylinder()
+            rad = float(cyl.Radius())
+            ax_dir = cyl.Axis().Direction()
+            if abs(float(ax_dir.Z())) < 0.9:
+                return False
+            return rad <= 25.0 and (y_span <= 0.0 or rad < 0.5 * y_span)
+        except Exception as exc:
+            _log.warning("Failed cylinder check in _extract_crisp_elev_edges: %s", exc)
+            return False
 
     # Map canonical 3D edge endpoint pairs -> (p0, p1, adjacent face unit normals, interior-bore flags)
     edge_adj: dict[
@@ -219,11 +250,7 @@ def _extract_crisp_elev_edges(shp, is_rh: bool, dihedral_deg: float = 18.0) -> t
         nlen = math.sqrt(nv.X * nv.X + nv.Y * nv.Y + nv.Z * nv.Z) or 1.0
         n_unit = (float(nv.X) / nlen, float(nv.Y) / nlen, float(nv.Z) / nlen)
         fbb = fc.bounding_box()
-        is_bore_cyl = (
-            "CYLINDER" in str(fc.geom_type).upper()
-            and float(fbb.min.X) > x_min + 2.0
-            and float(fbb.max.X) < x_max - 2.0
-        )
+        is_bore_cyl = _is_interior_bore_cyl(fc, fbb)
         for ed in fc.edges():
             if ed.length < 0.2:
                 continue
@@ -245,9 +272,9 @@ def _extract_crisp_elev_edges(shp, is_rh: bool, dihedral_deg: float = 18.0) -> t
     seen_2d: set[tuple[int, int, int, int]] = set()
 
     for t0, t1, norms, bore_flags in edge_adj.values():
-        # Skip interior cylindrical bore edges (drawn cleanly via hidden lines + centerline)
-        # without ever suppressing thin trailing-edge airfoil Z-boundary/cutout edges.
-        if any(bore_flags):
+        # Skip edges owned purely by interior cylindrical bore faces (drawn via hidden + centerlines)
+        # without suppressing edges shared with planar end caps or cutout faces.
+        if bore_flags and all(bore_flags):
             continue
         keep = len(norms) <= 1
         if not keep:
@@ -688,23 +715,44 @@ def draft_composite_shell_drawing(
         )
         y_cur = lam_r[1] - 3.5
 
-    # Choose principal view scale (ISO 5455 standard: 1:2 on A2!)
+    # Choose principal view scale based on measured left-bay horizontal & vertical budgets
     main_x0, main_x1 = fx0 + 4.0, right_x0 - 8.0
-    sc = 0.5  # 1:2 -> 360x330 = 180x165 mm
-    for cand in ISO_SCALES:
-        if cand <= 1.0 and geo.chord_mm * cand <= 220.0 and geo.height_mm * cand <= 180.0:
+    is_rh = geo.handed_side.startswith("RH")
+    eb0, eb1, eb2, eb3 = geo.elev_bbox
+    elev_w_mm = max(1.0, eb2 - eb0)
+    elev_h_mm = max(1.0, eb3 - eb1)
+    sec_h_mm = max(0.0, geo.thickness_mm) if geo.section_loop_xy else 0.0
+    left_margin = 62.0 if is_rh else 42.0
+    right_margin = 24.0
+    avail_left_w = max(40.0, (main_x1 - main_x0) - left_margin - right_margin)
+    has_sec_sub = bool(geo.section_loop_xy and (spec.section_subtitle.strip() or spec.sub_components))
+    # Top banner/dims (34) + gap to section (28) + section caption/dim (36.5/30) + minimum notes reserve (34)
+    vert_overhead = 34.0 + (28.0 + (36.5 if has_sec_sub else 30.0) if geo.section_loop_xy else 12.0) + 34.0
+    avail_left_h = max(40.0, (fy1 - fy0) - vert_overhead)
+
+    cand_scales = tuple(sorted({*ISO_SCALES, 0.05, 0.02, 0.01}, reverse=True))
+    sc = cand_scales[-1]
+    scale_fits = False
+    for cand in cand_scales:
+        if cand <= 1.0 and elev_w_mm * cand <= avail_left_w and (elev_h_mm + sec_h_mm) * cand <= avail_left_h:
             sc = cand
+            scale_fits = True
             break
 
-    # Isometric scale inside remaining right-column bay above Title Block
+    # Isometric scale inside remaining right-column bay above Title Block (decided BEFORE title block!)
     iso_y_top = y_cur
     iso_y_bot = fy0 + tb.ASME_TB_H + 4.0
     iw, ih = geo.v_iso.size
-    iso_sc = 0.1
-    for cand in (0.25, 0.2, 0.1, 0.05):
-        if iw * cand <= tb.ASME_TB_W - 24.0 and ih * cand <= (iso_y_top - iso_y_bot - 16.0):
-            iso_sc = cand
-            break
+    iso_sc = 0.0
+    draw_iso = False
+    if iso_y_top - iso_y_bot >= 28.0 and iw > 0 and ih > 0:
+        iso_avail_w = max(10.0, tb.ASME_TB_W - 24.0)
+        iso_avail_h = max(10.0, iso_y_top - iso_y_bot - 16.0)
+        for cand in (0.25, 0.2, 0.1, 0.05, 0.02, 0.01):
+            if iw * cand <= iso_avail_w and ih * cand <= iso_avail_h:
+                iso_sc = cand
+                draw_iso = True
+                break
 
     # Title Block bottom-right (explicit ESTIMATE mass tag, CHECK PRINT status, clean FINISH)
     tol_kg = round(spec.mass_kg * (spec.mass_tol_pct / 100.0), 3)
@@ -713,6 +761,7 @@ def draft_composite_shell_drawing(
         if spec.mass_kg > 0
         else "-"
     )
+    tb_scale_str = f"{_scale_str(sc)} (ISO {_scale_str(iso_sc)})" if draw_iso else _scale_str(sc)
     tb.draw_asme_title_block(
         sh,
         part_number=spec.part_number,
@@ -720,7 +769,7 @@ def draft_composite_shell_drawing(
         description=spec.description,
         material=spec.material_title,
         finish=spec.finish,
-        scale=f"{_scale_str(sc)} (ISO {_scale_str(iso_sc)})",
+        scale=tb_scale_str,
         sheet_no="1 OF 1",
         date=date_str,
         owner=spec.owner,
@@ -734,8 +783,8 @@ def draft_composite_shell_drawing(
         status=spec.status,
     )
 
-    # Draw Isometric Reference View in lower-right bay
-    if iso_y_top - iso_y_bot >= 28.0 and iw > 0 and ih > 0:
+    # Draw Isometric Reference View in lower-right bay only when bay and scale actually fit
+    if draw_iso:
         bx0_i, by0_i = geo.v_iso.bbox[0], geo.v_iso.bbox[1]
         iso_ox = right_x0 + 0.5 * (tb.ASME_TB_W - iw * iso_sc)
         iso_oy = iso_y_bot + 10.0 + 0.5 * ((iso_y_top - iso_y_bot - 14.0) - ih * iso_sc)
@@ -748,8 +797,6 @@ def draft_composite_shell_drawing(
                     2.6, bold=True, anchor="middle", layer=TEXT, owner="iso", kind="label"))
 
     # ---- LEFT ZONE: Principal Outboard OML Elevation (true mirrored!) + SECTION A-A + 0° WARP + NOTES
-    is_rh = geo.handed_side.startswith("RH")
-    eb0, eb1, eb2, eb3 = geo.elev_bbox
     ew_s = (eb2 - eb0) * sc
     eh_s = (eb3 - eb1) * sc
 
@@ -816,7 +863,7 @@ def draft_composite_shell_drawing(
     # 3. Rudder through-cutout heights & chordwise depth on Trailing-Edge cutout side (left for RH, right for LH)
     if geo.cutouts:
         te_side_left = is_rh
-        for ci, ct in enumerate(geo.cutouts):
+        for ct in geo.cutouts:
             u_cut = -ct.x_cut if is_rh else ct.x_cut
             x_cut_sh = E(u_cut, ct.z_min)[0]
             y_lo_sh = E(u_cut, ct.z_min)[1]
@@ -827,37 +874,59 @@ def draft_composite_shell_drawing(
             else:
                 _dim_v(sh, y_lo_sh, y_hi_sh, r_elev[2], r_elev[2], r_elev[2] + 15.0,
                        _fmt_dim(ct.height_mm), fs=SHEET_FONT_MM)
-            if ci == len(geo.cutouts) - 1:
-                # Single chordwise cutout depth callout (with THRU CUTOUT label — never SLOT depth!)
-                x_te_sh = r_elev[0] if te_side_left else r_elev[2]
-                _dim_h(sh, min(x_te_sh, x_cut_sh), max(x_te_sh, x_cut_sh),
-                       y_hi_sh, y_hi_sh, r_elev[3] + 18.0,
-                       f"{_fmt_dim(ct.chord_depth_mm)} (2X THRU CUTOUT)", fs=SHEET_FONT_MM)
 
-    # Explicit 0° WARP composite fiber direction arrow cleanly to the right of Elevation View
-    warp_x = r_elev[2] + (30.0 if is_rh else 42.0)
-    if warp_x + 36.0 <= main_x1:
-        wy0, wy1 = r_elev[1] + 22.0, r_elev[1] + 82.0
+        x_te_sh = r_elev[0] if te_side_left else r_elev[2]
+        n_cut = len(geo.cutouts)
+        ref_depth = geo.cutouts[0].chord_depth_mm
+        same_depth = all(abs(c.chord_depth_mm - ref_depth) <= 0.1 for c in geo.cutouts)
+        if same_depth:
+            ct_last = geo.cutouts[-1]
+            u_cut = -ct_last.x_cut if is_rh else ct_last.x_cut
+            x_cut_sh = E(u_cut, ct_last.z_max)[0]
+            y_hi_sh = E(u_cut, ct_last.z_max)[1]
+            tag = "THRU CUTOUT" if n_cut == 1 else f"{n_cut}X THRU CUTOUT"
+            _dim_h(sh, min(x_te_sh, x_cut_sh), max(x_te_sh, x_cut_sh),
+                   y_hi_sh, y_hi_sh, r_elev[3] + 18.0,
+                   f"{_fmt_dim(ct_last.chord_depth_mm)} ({tag})", fs=SHEET_FONT_MM)
+        else:
+            for ci, ct in enumerate(geo.cutouts):
+                u_cut = -ct.x_cut if is_rh else ct.x_cut
+                x_cut_sh = E(u_cut, ct.z_max)[0]
+                y_hi_sh = E(u_cut, ct.z_max)[1]
+                _dim_h(sh, min(x_te_sh, x_cut_sh), max(x_te_sh, x_cut_sh),
+                       y_hi_sh, y_hi_sh, r_elev[3] + 18.0 + ci * 7.5,
+                       f"{_fmt_dim(ct.chord_depth_mm)} (THRU CUTOUT)", fs=SHEET_FONT_MM)
+
+    # Explicit 0° WARP composite fiber direction arrow + FWD axis (with fallback placement when elevation is wide)
+    def _draw_warp_and_fwd(wx: float, wy0: float, wy1: float) -> None:
         w_rgb = (0.08, 0.42, 0.18)
-        sh.add(Line(warp_x, wy0, warp_x, wy1, layer=VISIBLE, style="visible", stroke_rgb=w_rgb, owner="warp"))
-        sh.add(Line(warp_x - 2.4, wy0, warp_x + 2.4, wy0, layer=VISIBLE, style="medium", stroke_rgb=w_rgb, owner="warp"))
-        ah_w = arrowhead((warp_x, wy1), (0.0, 1.0), "warp", length=3.8, width=1.5)
+        sh.add(Line(wx, wy0, wx, wy1, layer=VISIBLE, style="visible", stroke_rgb=w_rgb, owner="warp"))
+        sh.add(Line(wx - 2.4, wy0, wx + 2.4, wy0, layer=VISIBLE, style="medium", stroke_rgb=w_rgb, owner="warp"))
+        ah_w = arrowhead((wx, wy1), (0.0, 1.0), "warp", length=3.8, width=1.5)
         ah_w.stroke_rgb = w_rgb
         sh.add(ah_w)
-        sh.add(Text(warp_x + 4.0, wy1 - 6.0, "0° WARP", SHEET_FONT_MM, bold=True,
+        sh.add(Text(wx + 4.0, wy1 - 6.0, "0° WARP", SHEET_FONT_MM, bold=True,
                     anchor="start", layer=TEXT, owner="warp", kind="label"))
-        sh.add(Text(warp_x + 4.0, wy1 - 12.0, "SPAN / SPAR +Z", 2.8, bold=True,
+        sh.add(Text(wx + 4.0, wy1 - 12.0, "SPAN / SPAR +Z", 2.8, bold=True,
                     anchor="start", layer=TEXT, owner="warp", kind="label"))
-        sh.add(Text(warp_x + 4.0, wy1 - 17.0, "(±3° TOL)", 2.8,
+        sh.add(Text(wx + 4.0, wy1 - 17.0, "(±3° TOL)", 2.8,
                     anchor="start", layer=TEXT, owner="warp", kind="label"))
-        # Also mark aircraft LE / +X orientation arrow clearly below warp arrow
-        ax_y = r_elev[1] + 12.0
+        ax_y = wy0 - 10.0
         dx_le = 16.0 if is_rh else -16.0
-        ax_x0 = warp_x if is_rh else warp_x + 16.0
+        ax_x0 = wx if is_rh else wx + 16.0
         sh.add(Line(ax_x0, ax_y, ax_x0 + dx_le, ax_y, layer=DIMS, style="thin", owner="coord"))
         sh.add(arrowhead((ax_x0 + dx_le, ax_y), (1.0 if is_rh else -1.0, 0.0), "coord", length=2.4, width=0.9))
-        sh.add(Text(warp_x, ax_y - 5.5, "FWD (-X) ->" if is_rh else "<- FWD (-X)", 2.8, bold=True,
+        sh.add(Text(wx, ax_y - 5.5, "FWD (-X) ->" if is_rh else "<- FWD (-X)", 2.8, bold=True,
                     anchor="start", layer=TEXT, owner="coord", kind="label"))
+
+    warp_x = r_elev[2] + (30.0 if is_rh else 42.0)
+    if warp_x + 36.0 <= main_x1:
+        _draw_warp_and_fwd(warp_x, r_elev[1] + 22.0, r_elev[1] + 82.0)
+    else:
+        fb_wx = max(main_x0 + 4.0, main_x1 - 38.0)
+        fb_wy1 = max(fy0 + 45.0, r_elev[1] - 6.0)
+        fb_wy0 = max(fy0 + 20.0, fb_wy1 - 36.0)
+        _draw_warp_and_fwd(fb_wx, fb_wy0, fb_wy1)
 
     # ---- SECTION A-A (TRUE AIRFOIL CROSS-SECTION) aligned directly beneath Elevation View
     sec_cy = r_elev[1] - 28.0
@@ -871,9 +940,13 @@ def draft_composite_shell_drawing(
         sx1 = max(p[0] for p in sec_pts)
         sy0 = min(p[1] for p in sec_pts)
         sy1 = max(p[1] for p in sec_pts)
-        # Draw subtle cross-hatch strokes inside outer airfoil envelope (step 5.5 mm, skip bore interior)
+        # Draw subtle cross-hatch strokes inside outer airfoil envelope (step 5.0 mm, skip actual bore interiors)
         bore_sh = [
-            (elev_ox + ((-br.cx if is_rh else br.cx) - eb0) * sc, sec_cy, (br.diameter_mm * 0.5) * sc)
+            (
+                elev_ox + ((-br.cx if is_rh else br.cx) - eb0) * sc,
+                sec_cy + (((br.cy - geo.y_center_mm) if is_rh else (geo.y_center_mm - br.cy)) * sc),
+                (br.diameter_mm * 0.5) * sc,
+            )
             for br in geo.bores
         ]
         n_lp = len(sec_pts)
@@ -899,23 +972,24 @@ def draft_composite_shell_drawing(
                     sh.add(Line(xa, ya, xb, yb, layer=DIMS, style="hatch", owner="view:secAA"))
             d_val += 5.0
 
-        # Draw torque-tube bore circle + centermark ONCE in Section A-A
-        for br in geo.bores:
+        # Draw torque-tube bore circle + centermark ONCE in Section A-A at true offset Y
+        for bi, br in enumerate(geo.bores):
             bu = -br.cx if is_rh else br.cx
+            bv = (br.cy - geo.y_center_mm) if is_rh else (geo.y_center_mm - br.cy)
             bcx = elev_ox + (bu - eb0) * sc
+            bcy = sec_cy + bv * sc
             br_r = (br.diameter_mm * 0.5) * sc
             sh.add(Poly(
-                [(bcx + br_r * math.cos(2 * math.pi * k / 24), sec_cy + br_r * math.sin(2 * math.pi * k / 24))
+                [(bcx + br_r * math.cos(2 * math.pi * k / 24), bcy + br_r * math.sin(2 * math.pi * k / 24))
                  for k in range(24)],
                 layer=VISIBLE, style="visible", closed=True, fill_rgb=(1.0, 1.0, 1.0), stroke=True, owner="view:secAA",
             ))
-            sh.add(Line(bcx - br_r - 2.5, sec_cy, bcx + br_r + 2.5, sec_cy, layer=CENTER, style="center", owner="view:secAA"))
-            sh.add(Line(bcx, sec_cy - br_r - 2.5, bcx, sec_cy + br_r + 2.5, layer=CENTER, style="center", owner="view:secAA"))
-            # Single clean bore callout (NO duplicate '7'!)
+            sh.add(Line(bcx - br_r - 2.5, bcy, bcx + br_r + 2.5, bcy, layer=CENTER, style="center", owner="view:secAA"))
+            sh.add(Line(bcx, bcy - br_r - 2.5, bcx, bcy + br_r + 2.5, layer=CENTER, style="center", owner="view:secAA"))
             kx_b = bcx + (-22.0 if is_rh else 22.0)
-            ky_b = sec_cy - sec_h_s * 0.5 - 12.0
+            ky_b = min(bcy - br_r - 8.0, sec_cy - sec_h_s * 0.5 - 12.0 - bi * 8.0)
             _draw_leader_text(
-                sh, bcx, sec_cy - br_r, kx_b, ky_b,
+                sh, bcx, bcy - br_r, kx_b, ky_b,
                 [f"Ø{_fmt_dim(br.diameter_mm)} THRU ({spec.bore_note})",
                  f"STA X {br.cx:.1f} / Y {br.cy:+.1f}"],
                 fs=2.8, owner="dim:bore",
@@ -955,7 +1029,8 @@ def draft_composite_shell_drawing(
 
     # ---- BOTTOM-LEFT: Numbered NOTES block (ASME Y14.100, zero ellipsis, zero conflicting wording)
     has_sec_sub = bool(geo.section_loop_xy and (spec.section_subtitle.strip() or spec.sub_components))
-    notes_top = (sec_cy - sec_h_s * 0.5 - (36.5 if has_sec_sub else 30.0))
+    extra_bore_drop = max(0, len(geo.bores) - 1) * 8.0
+    notes_top = (sec_cy - sec_h_s * 0.5 - (36.5 if has_sec_sub else 30.0) - extra_bore_drop)
     notes_list = _build_composite_shell_notes(spec, geo)
     notes_w = main_x1 - main_x0
     n_fs = 2.75
@@ -969,36 +1044,95 @@ def draft_composite_shell_drawing(
     sh.add(Text(main_x0, notes_top - 2.0, "NOTES:", max(n_fs, 2.8), bold=True,
                 anchor="start", layer=TEXT, owner="notes", kind="note"))
     yn = notes_top - 6.5
+    notes_rendered = 0
     for ln in wrapped:
         if yn - n_fs * 0.5 < fy0 + 2.5:
             break
         sh.add(Text(main_x0, yn, ln, n_fs, anchor="start", layer=TEXT, owner="notes", kind="note"))
         yn -= lh_n
+        notes_rendered += 1
+    notes_dropped = max(0, len(wrapped) - notes_rendered)
+    if notes_dropped > 0:
+        _log.warning("Composite shell notes overflowed by %d lines on %s", notes_dropped, spec.part_number)
 
-    # Export SVG, PDF, DXF from one shared primitive list
-    stem = f"{spec.part_number}_{spec.revision}"
+    def _safe_stem_part(val: str, fallback: str) -> str:
+        raw_s = str(val or "").strip()
+        cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_s)
+        cleaned = re.sub(r"\.{2,}", "_", cleaned).strip("._-")
+        return cleaned or fallback
+
+    # Export SVG, PDF, DXF from one shared primitive list inside out_dir
+    safe_pn = _safe_stem_part(spec.part_number, "PART")
+    safe_rev = _safe_stem_part(spec.revision, "A")
+    stem = f"{safe_pn}_{safe_rev}"
     svg_p = str(out / f"{stem}.svg")
     pdf_p = str(out / f"{stem}.pdf")
     dxf_p = str(out / f"{stem}.dxf")
+    out_resolved = out.resolve()
+    for candidate_p in (svg_p, pdf_p, dxf_p):
+        if not Path(candidate_p).resolve().is_relative_to(out_resolved):
+            raise ValueError(f"Output path escapes output directory: {candidate_p}")
     title_str = f"{spec.part_number} rev {spec.revision} — {spec.description}"
     meta = dict(metadata or {})
     pdf_meta = {
         "author": meta.get("author") or spec.owner,
         "creator": meta.get("creator") or spec.owner,
         "producer": meta.get("producer") or spec.owner,
-        "subject": meta.get("subject") or f"{title_str} ({spec.project})" if spec.project else title_str,
+        "subject": meta.get("subject") or (f"{title_str} ({spec.project})" if spec.project else title_str),
     }
     write_svg(sh, svg_p)
     write_pdf(sh, pdf_p, title=title_str, metadata=pdf_meta)
     write_dxf(sh, dxf_p, metadata=pdf_meta)
 
+    issues: list[str] = []
+    if not scale_fits:
+        issues.append(f"principal_scale_overflow:{_scale_str(sc)}")
+    if notes_dropped > 0:
+        issues.append(f"notes_dropped:{notes_dropped}")
+    small_texts = [t.s for t in sh.texts() if t.size < 2.50 - 1e-6]
+    if small_texts:
+        issues.append(f"sub_2_5mm_text:{len(small_texts)}")
+    ellipses = [t.s for t in sh.texts() if "…" in t.s or "..." in t.s]
+    if ellipses:
+        issues.append(f"ellipsis_truncation:{len(ellipses)}")
+
     out_ok = True
     try:
+        svg_txt = Path(svg_p).read_text(encoding="utf-8")
+        if "<svg" not in svg_txt:
+            out_ok = False
+            issues.append("invalid_svg")
         raw_pdf = Path(pdf_p).read_bytes()
         if not raw_pdf.startswith(b"%PDF") or len(re.findall(rb"/Type\s*/Page\b", raw_pdf)) != 1:
             out_ok = False
-        _ = read_dxf_texts(dxf_p)
-    except Exception:
+            issues.append("invalid_pdf")
+        dxf_texts = read_dxf_texts(dxf_p)
+        if not dxf_texts:
+            out_ok = False
+            issues.append("empty_dxf_texts")
+    except Exception as exc:
+        _log.warning("Composite shell output verification failed: %s", exc)
+        out_ok = False
+        issues.append(f"output_verify_error:{exc}")
+
+    lint_ok = True
+    lint_findings: list[str] = []
+    try:
+        from mfgr.drawing_lint import Severity, lint
+
+        lint_viols = lint(svg_p)
+        lint_findings = [f"{v.severity.value}:{v.rule}:{v.message}" for v in lint_viols]
+        serious = [v for v in lint_viols if v.severity in (Severity.critical, Severity.major)]
+        lint_ok = len(serious) == 0
+        crit_count = sum(1 for v in lint_viols if v.severity == Severity.critical)
+        if crit_count > 0:
+            issues.append(f"lint_critical:{crit_count}")
+    except Exception as exc:
+        _log.warning("Composite shell drawing_lint execution failed: %s", exc)
+        lint_ok = False
+        issues.append(f"lint_error:{exc}")
+
+    if issues:
         out_ok = False
 
     return CompositeShellResult(
@@ -1006,12 +1140,16 @@ def draft_composite_shell_drawing(
         revision=spec.revision,
         sheet_size="A2",
         scale_text=_scale_str(sc),
-        iso_scale_text=_scale_str(iso_sc),
+        iso_scale_text=_scale_str(iso_sc) if draw_iso else "-",
         svg_path=svg_p,
         pdf_path=pdf_p,
         dxf_path=dxf_p,
         geometry=geo,
         outputs_valid=out_ok,
+        lint_ok=lint_ok,
+        notes_dropped=notes_dropped,
+        issues=issues,
+        lint_findings=lint_findings,
     )
 
 
@@ -1026,9 +1164,14 @@ def _build_composite_shell_notes(spec: CompositeShellSpec, geo: CompositeShellGe
         f"{spec.dxf_file or (spec.part_number + '_' + spec.revision + '.dxf')}.",
     ]
     if spec.mass_kg > 0:
+        sub_qty = sum(int(r.qty) for r in spec.sub_components) if spec.sub_components else 0
+        if sub_qty > 0:
+            scope_txt = f"COVERS ALL {sub_qty} BONDED SUB-COMPONENTS"
+        else:
+            scope_txt = "COVERS COMPLETE BONDED ASSEMBLY"
         notes.append(
             f"ESTIMATED TOTAL BONDED ASSEMBLY MASS: {spec.mass_kg:.3f} kg ESTIMATE "
-            f"(±{tol_kg:.3f} kg / ±{spec.mass_tol_pct:g}%; COVERS ALL 6 BONDED SUB-COMPONENTS, NOT SINGLE 0.68 mm SKIN)."
+            f"(±{tol_kg:.3f} kg / ±{spec.mass_tol_pct:g}%; {scope_txt}, NOT SINGLE {spec.skin_thickness_mm:g} mm SKIN)."
         )
     if spec.opposite_pn:
         notes.append(
