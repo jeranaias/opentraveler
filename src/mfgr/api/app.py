@@ -333,6 +333,10 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     app = FastAPI(title="OpenTraveler", version="0.1.0", lifespan=lifespan)
     app.state.service = svc
     app.state.assembly_jobs = asm_jobs
+    from mfgr.plugins import discover_plugins, mount_plugin_routers
+
+    plugin_registry = discover_plugins(service=svc)
+    app.state.plugins = plugin_registry
     open_r = APIRouter()
     # every other route needs an identity in proxy mode (no-op in local mode)
     r = APIRouter(dependencies=[Depends(auth.current_identity)])
@@ -422,6 +426,11 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     def me(ident: Identity = Depends(auth.current_identity)):
         """Who the API thinks is acting, their roles, and the auth mode."""
         return ident.public()
+
+    @r.get("/plugins")
+    def list_plugins():
+        """Registered Open-Core plugin status, mounted routers, and validation diagnostics."""
+        return sanitize_payload(plugin_registry.status_summary())
 
     # ---------- upload + drafting ----------
 
@@ -954,6 +963,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         "packet": "shop_packet",
         "shop_packet": "shop_packet",
         "print": "print",
+        "handoff": "handoff_json",
+        "evidence": "evidence_json",
     }
 
     def _render_inspection_csv(d) -> tuple[bytes, str]:
@@ -1009,6 +1020,71 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         if internal == "erp_csv":
             data, fname = _render_erp_csv(d)
             return data, fname, "text/csv"
+        if internal in ("handoff_json", "evidence_json"):
+            from mfgr.exports.handoff import (
+                artifact_digest,
+                build_evidence_envelope,
+                build_manufacturing_handoff,
+            )
+
+            base = f"{d.part.part_number}_rev{d.part.revision}"
+            arts = []
+            seen_rel: set[str] = set()
+            for art_kind, role in (
+                ("step", "step"),
+                ("drawing_pdf", "drawing"),
+                ("drawing_svg", "drawing"),
+                ("drawing_dxf", "drawing"),
+            ):
+                p = resolve_draft_artifact(svc, d, art_kind)
+                if p is not None and p.name not in seen_rel:
+                    seen_rel.add(p.name)
+                    arts.append(artifact_digest(p, role=role))
+            src_p = resolve_draft_artifact(svc, d, "source")
+            if src_p is not None and src_p.suffix.lower() == ".3mf" and src_p.name not in seen_rel:
+                seen_rel.add(src_p.name)
+                arts.append(artifact_digest(src_p, role="3mf"))
+            draft_dir = svc.draft_dir(d.id)
+            if draft_dir.is_dir():
+                for p in sorted(draft_dir.glob("*.3mf")):
+                    if p.is_file() and p.name not in seen_rel:
+                        seen_rel.add(p.name)
+                        arts.append(artifact_digest(p, role="3mf"))
+
+            if internal == "handoff_json":
+                if d.status.value not in ("approved", "releasing", "released"):
+                    raise Conflict(f"handoff requires an approved draft (current status={d.status.value})")
+                appr = svc.store.get_approval(d.id) or {}
+                auth_mode = (appr.get("auth") or {}).get("mode", "local")
+                verified_via, auth_context = {
+                    "proxy": ("proxy_header", "proxy_sso"),
+                    "custom": ("explicit_api_token", "proxy_sso"),
+                }.get(auth_mode, ("cli_os_user", "interactive_tty"))
+                try:
+                    handoff = build_manufacturing_handoff(
+                        d,
+                        shop=shop,
+                        canonical_unit=units,  # type: ignore[arg-type]
+                        artifacts=arts,
+                        verified_via=verified_via,  # type: ignore[arg-type]
+                        auth_context=auth_context,  # type: ignore[arg-type]
+                    )
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                payload = (handoff.model_dump_json(indent=2, exclude_none=True) + "\n").encode("utf-8")
+                return payload, f"{base}_handoff.json", "application/json"
+
+            rs = svc.review_state(d, wait=False)
+            try:
+                env = build_evidence_envelope(
+                    draft=d,
+                    drawing_gate=rs["gate"],
+                    artifacts=arts,
+                )
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            payload = (env.model_dump_json(indent=2, exclude_none=True) + "\n").encode("utf-8")
+            return payload, f"{base}_evidence.json", "application/json"
         if internal == "shop_packet":
             base = f"{d.part.part_number}_rev{d.part.revision}"
             zbuf = io.BytesIO()
@@ -1206,6 +1282,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     for router in (open_r, r, decisions_api.router(svc), shop_api.router(svc, asm_svc=asm_svc), ops.ops_router(svc), asm_r):
         app.include_router(router)
         app.include_router(router, prefix="/api", include_in_schema=False)
+
+    mount_plugin_routers(app, plugin_registry, service=svc)
 
     # ---------- errors ----------
 
