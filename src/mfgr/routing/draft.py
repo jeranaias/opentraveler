@@ -186,6 +186,9 @@ def assess(tag: str, est: dict[str, Estimate] | None, blockers: list[str],
             if e.n_wc_rows >= MIN_ROWS_WC:
                 reasons.append(f"not enough history overall for the calibrated model ({name})")
             ratios.append(math.inf)
+        elif e.model <= 0:
+            reasons.append(f"model collapsed to zero ({name})")
+            ratios.append(math.inf)
         else:
             width = (e.p90 - e.p10) / e.model if e.p10 is not None and e.p90 is not None else math.inf
             big = not math.isfinite(width) or _matters(name, width * e.model, lot, lot_labor)
@@ -216,6 +219,8 @@ def assess(tag: str, est: dict[str, Estimate] | None, blockers: list[str],
     if blockers:
         score = min(score, 0.3)
     ready = not reasons and score >= 0.5
+    s_mult = max(0.25, min(4.0, s_mult))
+    r_mult = max(0.25, min(4.0, r_mult))
     return Confidence(score=round(score, 3), ready=ready, reasons=reasons, estimates=estimates), s_mult, r_mult
 
 
