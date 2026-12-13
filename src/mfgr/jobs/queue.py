@@ -10,10 +10,13 @@ result is stored in the same transaction that marks the row done.
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from typing import Any
 
 from mfgr.api.store import Store, now
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS work_queue (
@@ -61,12 +64,24 @@ class WorkQueue:
     # ----- jobs -----
 
     def enqueue(self, kind: str, ref: str, payload: dict, priority: int = 0) -> str:
-        """A job for ``ref``; an active job of the same kind for the same ref is reused."""
+        """A job for ``ref``; an active job of the same kind for the same ref is reused.
+
+        Reusing a *queued* row refreshes it with the newer payload and priority -- the request
+        that just arrived is the one the shop actually wants, and dropping it silently would
+        run stale work. A *running* row is left exactly as it is: swapping its payload
+        underneath the worker would change the job mid-flight.
+        """
         with self.store._lock:
             row = self.store._db.execute(
-                "SELECT id FROM work_queue WHERE ref=? AND kind=? AND state IN ('queued','running')",
+                "SELECT id, state FROM work_queue WHERE ref=? AND kind=? AND state IN ('queued','running')",
                 (ref, kind)).fetchone()
             if row is not None:
+                if row["state"] == "queued":
+                    self.store._db.execute(
+                        "UPDATE work_queue SET payload=?, priority=?, updated_at=?"
+                        " WHERE id=? AND state='queued'",
+                        (json.dumps(payload), priority, now(), row["id"]))
+                    self.bump()
                 return row["id"]
             job_id = "w_" + uuid.uuid4().hex[:12]
             t = now()
@@ -100,8 +115,18 @@ class WorkQueue:
         return out
 
     def update_payload(self, job_id: str, payload: dict) -> None:
+        """Replace a job's payload.
+
+        Only queued/running rows are writable -- a done/failed job is history and keeps the
+        payload it was recorded with. The write stamps ``updated_at`` and moves the version
+        counter, because that is what the web polls to notice the change.
+        """
         with self.store._lock:
-            self.store._db.execute("UPDATE work_queue SET payload=? WHERE id=?", (json.dumps(payload), job_id))
+            cur = self.store._db.execute(
+                "UPDATE work_queue SET payload=?, updated_at=? WHERE id=? AND state IN ('queued','running')",
+                (json.dumps(payload), now(), job_id))
+            if cur.rowcount == 1:
+                self.bump()
 
     def set_stage(self, job_id: str, stage: str) -> None:
         with self.store._lock:
@@ -109,16 +134,21 @@ class WorkQueue:
         self.bump()
 
     def finish(self, job_id: str, ok: bool, error: str | None = None) -> None:
-        """Mark a job done or failed. Call inside the transaction that stores its result."""
+        """Mark a job done or failed. Call inside the transaction that stores its result.
+
+        The caller already holds ``Store._lock`` (the result is written in the caller's own
+        transaction), so this deliberately does *not* re-acquire it: a worker reporting into a
+        transaction the supervisor holds would otherwise block behind that very transaction.
+        The version counter is bumped inline for the same reason -- ``bump()`` takes the lock.
+        """
         t = now()
-        with self.store._lock:
-            cur = self.store._db.execute(
-                "UPDATE work_queue SET state=?, error=?, finished_at=?, updated_at=?"
-                " WHERE id=? AND state='running'",
-                ("done" if ok else "failed", error, t, t, job_id))
-            if cur.rowcount != 1:
-                raise RuntimeError(f"finish({job_id}): no running job matched (already terminal or never claimed)")
-            self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
+        cur = self.store._db.execute(
+            "UPDATE work_queue SET state=?, error=?, finished_at=?, updated_at=?"
+            " WHERE id=? AND state='running'",
+            ("done" if ok else "failed", error, t, t, job_id))
+        if cur.rowcount != 1:
+            raise RuntimeError(f"finish({job_id}): no running job matched (already terminal or never claimed)")
+        self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
 
     def requeue(self, job_id: str, error: str | None = None) -> None:
         with self.store._lock:
@@ -175,23 +205,47 @@ class WorkQueue:
             "SELECT * FROM work_queue WHERE state='running' ORDER BY started_at LIMIT ?", (limit,))]
 
     def stages(self, refs: list[str]) -> dict[str, str]:
-        """The current stage of the active job of each ref (for the pending cards)."""
+        """The current stage of the active job of each ref (for the pending cards).
+
+        One answer per ref, chosen deterministically: the highest-priority active job wins
+        (``priority DESC``, then newest ``created_at``, then ``id``), so repeated polls never
+        flip between two active kinds for the same ref. A running row whose stage was never
+        written reports ``"running"`` instead of ``None``, which callers render as a blank card.
+        """
         if not refs:
             return {}
         out: dict[str, str] = {}
         for i in range(0, len(refs), 500):
             chunk = refs[i:i + 500]
-            for r in self.store._q(
-                    f"SELECT ref, stage, state FROM work_queue WHERE ref IN ({','.join('?' * len(chunk))})"
-                    " AND state IN ('queued','running')", tuple(chunk)):
-                out[r["ref"]] = r["stage"] if r["state"] == "running" else "queued"
+            rows = self.store._q(
+                f"SELECT ref, stage, state FROM work_queue WHERE ref IN ({','.join('?' * len(chunk))})"
+                " AND state IN ('queued','running')"
+                " ORDER BY priority DESC, created_at DESC, id", tuple(chunk))
+            for r in rows:
+                ref = r["ref"]
+                if ref in out:
+                    continue
+                if r["state"] == "running":
+                    out[ref] = r["stage"] or "running"
+                else:
+                    out[ref] = r["stage"] or "queued"
         return out
 
     @staticmethod
     def _row(r: Any, payload: bool = True) -> dict:
         d = dict(r)
         if payload:
-            d["payload"] = json.loads(d["payload"]) if d.get("payload") else {}
+            raw = d.get("payload")
+            if raw:
+                try:
+                    d["payload"] = json.loads(raw)
+                except (json.JSONDecodeError, ValueError):
+                    # one corrupt row is data to report, not a crash for every reader
+                    log.warning("work_queue payload for %s is not valid JSON; reading it as empty",
+                                d.get("id"))
+                    d["payload"] = {}
+            else:
+                d["payload"] = {}
         else:
             d.pop("payload", None)
         return d
