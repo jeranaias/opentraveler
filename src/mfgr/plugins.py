@@ -4,6 +4,12 @@ Discovers optional external extensions from Python entry points under group
 ``mfgr.plugins`` using ``importlib.metadata.entry_points``. Core OpenTraveler
 runs standalone with zero plugins installed; registered plugins are strictly
 type- and schema-validated and fail closed when malformed.
+
+Installing a package is not enough to activate it: an entry point loads only when its name
+is listed in ``MFGR_PLUGINS`` (comma- or space-separated; empty or unset loads none), so a
+transitive dependency cannot add code paths or HTTP routes on its own. API plugins must
+expose an ``APIRouter``; it is mounted behind the same sign-in dependency as the core
+routes. Whole FastAPI sub-apps are refused, because a mounted ASGI app bypasses that check.
 """
 
 from __future__ import annotations
@@ -14,11 +20,12 @@ import logging
 import math
 import os
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal, Mapping, Protocol, Sequence, runtime_checkable
+from typing import Any, Callable, Collection, Literal, Mapping, Protocol, Sequence, runtime_checkable
 
 log = logging.getLogger(__name__)
 
 PLUGIN_ENTRY_POINT_GROUP = "mfgr.plugins"
+PLUGIN_ALLOWLIST_ENV = "MFGR_PLUGINS"
 _QUOTE_ATTRS = (
     "plugin_name",
     "plugin_version",
@@ -60,7 +67,7 @@ class PluginDiagnostic:
     entry_point: str
     value: str
     kind: Literal["quote", "api", "quote+api", "unknown"]
-    status: Literal["loaded", "rejected"]
+    status: Literal["loaded", "rejected", "not_allowed"]
     plugin_name: str | None = None
     plugin_version: str | None = None
     error: str | None = None
@@ -127,6 +134,12 @@ class PluginRegistry:
                 for d in self.diagnostics
             ],
         }
+
+
+def allowed_plugins(environ: Mapping[str, str] | None = None) -> frozenset[str]:
+    """Entry-point names listed in ``MFGR_PLUGINS``; empty or unset means none."""
+    raw = (os.environ if environ is None else environ).get(PLUGIN_ALLOWLIST_ENV, "") or ""
+    return frozenset(n for n in raw.replace(",", " ").split() if n)
 
 
 def _env_strict() -> bool:
@@ -306,6 +319,13 @@ def _materialize_entry_point(raw: Any, *, service: Any) -> Any:
     return raw
 
 
+def _refuse_sub_app(ep_name: str, where: str) -> None:
+    raise PluginValidationError(
+        f"entry point {ep_name!r}: {where} is a FastAPI sub-app; sub-apps are not mounted because they "
+        "would bypass sign-in. Expose an APIRouter (router/api_router/get_router/create_router) instead"
+    )
+
+
 def _extract_api_mount(ep_name: str, obj: Any, *, service: Any) -> ApiPluginMount | None:
     api_router_cls, fastapi_cls = _fastapi_types()
     pname = getattr(obj, "plugin_name", None) if isinstance(getattr(obj, "plugin_name", None), str) else None
@@ -320,10 +340,7 @@ def _extract_api_mount(ep_name: str, obj: Any, *, service: Any) -> ApiPluginMoun
             plugin_name=pname, plugin_version=pver,
         )
     if isinstance(obj, fastapi_cls):
-        return ApiPluginMount(
-            entry_point=ep_name, kind="app", target=obj, prefix=raw_prefix or f"/plugins/{ep_name}",
-            plugin_name=pname, plugin_version=pver,
-        )
+        _refuse_sub_app(ep_name, "the entry point")
 
     for attr in ("router", "api_router"):
         if hasattr(obj, attr):
@@ -338,15 +355,7 @@ def _extract_api_mount(ep_name: str, obj: Any, *, service: Any) -> ApiPluginMoun
             )
 
     if hasattr(obj, "app"):
-        val = getattr(obj, "app")
-        if not isinstance(val, fastapi_cls):
-            raise PluginValidationError(
-                f"entry point {ep_name!r}.app must be a FastAPI instance, got {type(val).__name__}"
-            )
-        return ApiPluginMount(
-            entry_point=ep_name, kind="app", target=val, prefix=raw_prefix or f"/plugins/{ep_name}",
-            plugin_name=pname, plugin_version=pver,
-        )
+        _refuse_sub_app(ep_name, ".app")
 
     for method in ("get_router", "create_router"):
         if hasattr(obj, method):
@@ -364,18 +373,7 @@ def _extract_api_mount(ep_name: str, obj: Any, *, service: Any) -> ApiPluginMoun
             )
 
     if hasattr(obj, "create_app"):
-        fn = getattr(obj, "create_app")
-        if not callable(fn):
-            raise PluginValidationError(f"entry point {ep_name!r}.create_app must be callable")
-        val = _call_factory(fn, service=service)
-        if not isinstance(val, fastapi_cls):
-            raise PluginValidationError(
-                f"entry point {ep_name!r}.create_app() must return a FastAPI app, got {type(val).__name__}"
-            )
-        return ApiPluginMount(
-            entry_point=ep_name, kind="app", target=val, prefix=raw_prefix or f"/plugins/{ep_name}",
-            plugin_name=pname, plugin_version=pver,
-        )
+        _refuse_sub_app(ep_name, ".create_app")
 
     return None
 
@@ -396,20 +394,36 @@ def discover_plugins(
     strict: bool | None = None,
     entry_points_fn: Callable[..., Any] | None = None,
     service: Any = None,
+    allow: Collection[str] | None = None,
 ) -> PluginRegistry:
     """Discover and validate ``mfgr.plugins`` entry points.
+
+    Only entry points named in ``allow`` (default: the ``MFGR_PLUGINS`` allowlist) are loaded;
+    the rest are recorded as ``not_allowed`` and never imported.
 
     By default (``strict=False`` unless ``MFGR_PLUGINS_STRICT=1``), broken optional
     plugins fail closed: they are rejected, recorded in ``registry.errors``, and never
     registered as active quote estimators or mounted FastAPI routes.
     """
     eff_strict = _env_strict() if strict is None else bool(strict)
+    allowed = allowed_plugins() if allow is None else frozenset(allow)
     reg = PluginRegistry()
     seen_ep_names: set[str] = set()
 
     for ep in _select_entry_points(group, entry_points_fn):
         ep_name = str(getattr(ep, "name", "") or "<unnamed>")
         ep_val = str(getattr(ep, "value", "") or "")
+        if ep_name not in allowed:
+            reg.diagnostics.append(
+                PluginDiagnostic(
+                    entry_point=ep_name,
+                    value=ep_val,
+                    kind="unknown",
+                    status="not_allowed",
+                    error=f"not listed in {PLUGIN_ALLOWLIST_ENV}",
+                )
+            )
+            continue
         try:
             if ep_name in seen_ep_names:
                 raise PluginValidationError(f"duplicate entry point name {ep_name!r} in group {group!r}")
@@ -520,22 +534,22 @@ def mount_plugin_routers(
     *,
     service: Any = None,
     strict: bool | None = None,
+    dependencies: Sequence[Any] = (),
 ) -> list[str]:
-    """Mount validated FastAPI routers/apps from ``mfgr.plugins`` onto ``app``."""
+    """Mount validated plugin routers onto ``app``, each behind ``dependencies``.
+
+    ``create_app`` passes the core sign-in dependency, so a plugin route answers only the
+    requests a core route would. Anything that is not an APIRouter is refused.
+    """
     reg = registry if registry is not None else discover_plugins(strict=strict, service=service)
     mounted: list[str] = []
+    deps = list(dependencies)
     for mount in reg.api_mounts:
-        if mount.kind == "router":
-            prefix = str(getattr(mount.target, "prefix", "") or "")
-            app.include_router(mount.target)
-            if not prefix.startswith("/api"):
-                app.include_router(mount.target, prefix="/api", include_in_schema=False)
-        else:
-            mount_path = mount.prefix or f"/plugins/{mount.entry_point}"
-            if not mount_path.startswith("/"):
-                mount_path = f"/{mount_path}"
-            app.mount(mount_path, mount.target)
-            if not mount_path.startswith("/api"):
-                app.mount(f"/api{mount_path}", mount.target)
+        if mount.kind != "router":
+            raise PluginError(f"plugin {mount.entry_point!r}: only APIRouter plugins are mounted, got {mount.kind!r}")
+        prefix = str(getattr(mount.target, "prefix", "") or "")
+        app.include_router(mount.target, dependencies=deps)
+        if not prefix.startswith("/api"):
+            app.include_router(mount.target, prefix="/api", include_in_schema=False, dependencies=deps)
         mounted.append(mount.entry_point)
     return mounted

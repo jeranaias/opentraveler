@@ -221,7 +221,7 @@ def _sample_draft(
 
 
 class _GoodQuotePlugin:
-    plugin_name = "mock-quote-pro"
+    plugin_name = "mock-pricing-plugin"
     plugin_version = "1.2.3"
 
     def estimate_operation(self, operation: dict[str, Any]) -> dict[str, Any]:
@@ -277,23 +277,24 @@ def test_valid_quote_plugin_entry_point_discovery_and_quote_bands(monkeypatch, t
         "entry_points",
         lambda *, group=None: [_DummyEntryPoint("mock_qp", "mock_pkg:GoodQuotePlugin", _GoodQuotePlugin)],
     )
+    monkeypatch.setenv("MFGR_PLUGINS", "mock_qp")
     reg = plugins.discover_plugins()
-    assert "mock-quote-pro" in reg.quote_plugins
+    assert "mock-pricing-plugin" in reg.quote_plugins
     assert reg.errors == {}
 
     qp = plugins.get_quote_plugin()
-    assert qp is not None and qp.plugin_name == "mock-quote-pro"
+    assert qp is not None and qp.plugin_name == "mock-pricing-plugin"
 
     d = _sample_draft(tmp_path)
     one = quote.predict_quote_band(d.routing.operations[0])
-    assert one["source"] == "mock-quote-pro"
+    assert one["source"] == "mock-pricing-plugin"
     assert one["plugin_version"] == "1.2.3"
     assert one["p10"] == pytest.approx(6.8)
     assert one["p50"] == pytest.approx(8.0)
     assert one["p90"] == pytest.approx(10.0)
 
     qb = quote.quote_bands(d, _shop(), quantities=(1, 10))
-    assert qb["plugin"] == {"active": True, "name": "mock-quote-pro", "version": "1.2.3"}
+    assert qb["plugin"] == {"active": True, "name": "mock-pricing-plugin", "version": "1.2.3"}
     t10 = qb["totals_per_part"]["10"]
     assert t10["p10"] < t10["p50"] < t10["p90"]
 
@@ -344,6 +345,7 @@ def test_broken_plugins_fail_closed_in_discovery_and_strict_mode(monkeypatch):
         _DummyEntryPoint("garbage_obj", "bad:Garbage", 42),
     ]
     monkeypatch.setattr(importlib.metadata, "entry_points", lambda *, group=None: eps)
+    monkeypatch.setenv("MFGR_PLUGINS", "import_err, missing_method empty_name,wrong_arity bad_router garbage_obj")
 
     reg = plugins.discover_plugins()
     assert reg.quote_plugins == {}
@@ -412,6 +414,7 @@ def test_fastapi_plugin_router_mounted_before_spastatic_and_status_endpoint(monk
         _DummyEntryPoint("broken_ext", "ext:Broken", RuntimeError("boom")),
     ]
     monkeypatch.setattr(importlib.metadata, "entry_points", lambda *, group=None: eps)
+    monkeypatch.setenv("MFGR_PLUGINS", "quote_ext,subapp_ext,broken_ext")
 
     # Create a real web_dist/index.html so SPAStatic catch-all IS mounted at "/"
     web_dist = tmp_path / "web_dist"
@@ -438,9 +441,10 @@ def test_fastapi_plugin_router_mounted_before_spastatic_and_status_endpoint(monk
         r2 = client.get("/api/ext-quote/ping")
         assert r2.status_code == 200 and r2.json() == {"plugin": "router-ok"}
 
-        # Sub-app mounted before SPAStatic
-        r3 = client.get("/plugins/subapp_ext/health")
-        assert r3.status_code == 200 and r3.json() == {"plugin": "subapp-ok"}
+        # A FastAPI sub-app would bypass sign-in, so it is refused and never mounted
+        for path in ("/plugins/subapp_ext/health", "/api/plugins/subapp_ext/health"):
+            r3 = client.get(path)
+            assert "subapp-ok" not in r3.text, (path, r3.status_code)
 
         # SPAStatic still serves index.html for unknown frontend routes
         r_spa = client.get("/parts")
@@ -448,8 +452,92 @@ def test_fastapi_plugin_router_mounted_before_spastatic_and_status_endpoint(monk
 
         # /api/plugins summarizes active plugins and quarantined errors cleanly
         st = client.get("/api/plugins").json()
-        assert [q["plugin_name"] for q in st["quote_plugins"]] == ["mock-quote-pro"]
+        assert [q["plugin_name"] for q in st["quote_plugins"]] == ["mock-pricing-plugin"]
         assert "broken_ext" in st["errors"]
+        assert "sub-app" in st["errors"]["subapp_ext"]
+
+
+def _plugin_app(monkeypatch, tmp_path, eps, allow: str | None):
+    from mfgr.api.app import create_app
+    from mfgr.api.service import Service
+    from mfgr.api.store import Store
+    from api_fakes import fake_stages, passing_checker
+
+    monkeypatch.setattr(importlib.metadata, "entry_points", lambda *, group=None: eps)
+    if allow is None:
+        monkeypatch.delenv("MFGR_PLUGINS", raising=False)
+    else:
+        monkeypatch.setenv("MFGR_PLUGINS", allow)
+    svc = Service(
+        store=Store(tmp_path / "db.sqlite3"),
+        data_dir=tmp_path / "data",
+        stages=fake_stages(),
+        drawing_checker=passing_checker,
+        use_pool=False,
+    )
+    return create_app(svc)
+
+
+def test_unlisted_plugin_is_never_imported_or_mounted(monkeypatch, tmp_path):
+    loads: list[str] = []
+    router = APIRouter(prefix="/ext-unlisted")
+
+    @router.get("/ping")
+    def _ping():
+        return {"ok": True}
+
+    class _Recording(_DummyEntryPoint):
+        def load(self):
+            loads.append(self.name)
+            return super().load()
+
+    class _WithRouter:
+        api_router = router
+
+    eps = [_Recording("unlisted_ext", "ext:Unlisted", _WithRouter)]
+    for allow in (None, "", "some_other_plugin"):
+        loads.clear()
+        app = _plugin_app(monkeypatch, tmp_path / f"a{len(allow or 'x')}", eps, allow)
+        assert loads == [], f"MFGR_PLUGINS={allow!r} imported an unlisted plugin"
+        with TestClient(app) as client:
+            assert client.get("/api/ext-unlisted/ping").status_code == 404
+            st = client.get("/api/plugins").json()
+        assert st["api_mounts"] == []
+        assert [d["status"] for d in st["diagnostics"]] == ["not_allowed"]
+
+    loads.clear()
+    app = _plugin_app(monkeypatch, tmp_path / "listed", eps, "unlisted_ext")
+    assert loads == ["unlisted_ext"]
+    with TestClient(app) as client:
+        assert client.get("/api/ext-unlisted/ping").json() == {"ok": True}
+
+
+def test_plugin_routes_need_sign_in_in_proxy_mode(monkeypatch, tmp_path):
+    from mfgr.api import auth
+    from mfgr.api.auth import AuthConfig
+
+    router = APIRouter(prefix="/ext-secure")
+
+    @router.get("/ping")
+    def _ping():
+        return {"ok": True}
+
+    class _WithRouter:
+        router = None
+
+    _WithRouter.router = router
+    eps = [_DummyEntryPoint("secure_ext", "ext:Secure", _WithRouter)]
+    app = _plugin_app(monkeypatch, tmp_path, eps, "secure_ext")
+    auth.configure(AuthConfig(header="X-Forwarded-User", proxy_secret="s3cret"))
+    try:
+        with TestClient(app) as client:
+            for path in ("/ext-secure/ping", "/api/ext-secure/ping"):
+                assert client.get(path).status_code == 401
+                assert client.get(path, headers={"X-Forwarded-User": "mallory"}).status_code == 401
+                ok = client.get(path, headers={"X-Forwarded-User": "alice", "X-Proxy-Secret": "s3cret"})
+                assert ok.status_code == 200 and ok.json() == {"ok": True}
+    finally:
+        auth.configure(None)
 
 
 # ---------------------------------------------------------------- ManufacturingHandoffV1
@@ -526,6 +614,21 @@ def test_manufacturing_handoff_round_trip_and_canonical_sha256(tmp_path):
     )
     assert revoked.expected_payload_sha256() == handoff_in.signoff.payload_sha256
     assert revoked.is_authorized_at(signed_dt + timedelta(hours=2)) is False
+
+
+def test_collected_artifacts_are_only_the_parts_own_files(tmp_path):
+    d = _sample_draft(tmp_path, family="printed")
+    art_dir = tmp_path / "artifacts"
+    other = art_dir / "other_part"
+    other.mkdir()
+    (other / "other.step").write_bytes(STEP_BYTES)
+    (other / "other.3mf").write_bytes(b"PKother")
+    (art_dir / "stray.stp").write_bytes(STEP_BYTES)
+    (art_dir / "notes").mkdir()
+    (art_dir / "notes" / "part.step").write_bytes(STEP_BYTES)  # same basename, different folder
+
+    got = {a.rel_path: a.role for a in H.collect_draft_artifacts(d, art_dir)}
+    assert got == {"part.step": "step", "plate_01.3mf": "3mf", "drawing.pdf": "drawing"}
 
 
 def test_manufacturing_handoff_printed_rules_and_rejections(tmp_path):
@@ -752,6 +855,14 @@ def test_evidence_envelope_rejects_local_path_leaks_and_invalid_metrics(tmp_path
                 metrics={"source": bad_path} if ".." not in bad_path else {"source": "C:\\Users\\a"},
             )
 
+    # a local prefix inside a relative path or URL is not a host path (MFGR_DATA_DIR=/data)
+    for fine in ("exports/data/part.step", "https://shop.example/data/x.pdf", "see docs/var/notes", "metadata/tmp/x"):
+        env = H.build_evidence_envelope(draft=d, artifacts=[step_dig], metadata={"note": fine})
+        assert env.metadata["note"] == fine
+    for leak in ("failed reading /data/drafts/x.step", "path='/data/x'", "(/home/demo/x)"):
+        with pytest.raises(ValueError, match="local path"):
+            H.build_evidence_envelope(draft=d, artifacts=[step_dig], metadata={"note": leak})
+
     with pytest.raises(ValueError, match="non-finite"):
         H.build_evidence_envelope(draft=d, artifacts=[step_dig], metrics={"score": float("nan")})
 
@@ -836,26 +947,30 @@ def test_handoff_cli_round_trip(tmp_path):
 # ---------------------------------------------------------------- AST firewall
 
 
+FORBIDDEN_NAMES = ("thornveil", "quotepro", "datum_cev", "linetwin", "physics_vv", "qa_cell", "alembic", "lanchester")
+_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _forbidden_import(name: str) -> bool:
+    # the open core imports none of the listed packages, and not Datum either (it is a peer, not a dependency)
+    top = name.split(".")[0].lower()
+    return top == "datum" or any(top == f or top.startswith(f) for f in FORBIDDEN_NAMES)
+
+
 def test_ast_firewall_zero_proprietary_or_external_imports_in_src_mfgr():
-    src_root = Path(__file__).resolve().parents[1] / "src" / "mfgr"
-    forbidden_roots = ("thornveil", "quotepro", "alembic", "datum", "lanchester", "linetwin", "physics_vv", "qa_cell")
-    forbidden_strings = ("thornveil", "quotepro", "lanchester")
+    src_root = _ROOT / "src" / "mfgr"
     violations: list[str] = []
 
     for py_file in sorted(src_root.rglob("*.py")):
         rel = py_file.relative_to(src_root).as_posix()
-        source = py_file.read_text(encoding="utf-8")
-        tree = ast.parse(source, filename=rel)
-
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=rel)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    top = alias.name.split(".")[0].lower()
-                    if any(top == f or top.startswith(f) for f in forbidden_roots):
+                    if _forbidden_import(alias.name):
                         violations.append(f"{rel}:{node.lineno}: import {alias.name}")
             elif isinstance(node, ast.ImportFrom):
-                mod = (node.module or "").split(".")[0].lower()
-                if any(mod == f or mod.startswith(f) for f in forbidden_roots):
+                if node.level == 0 and _forbidden_import(node.module or ""):
                     violations.append(f"{rel}:{node.lineno}: from {node.module} import ...")
             elif isinstance(node, ast.Call):
                 fn = node.func
@@ -863,13 +978,62 @@ def test_ast_firewall_zero_proprietary_or_external_imports_in_src_mfgr():
                     isinstance(fn, ast.Attribute) and fn.attr == "import_module"
                 )
                 if is_dyn_import and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
-                    mod = node.args[0].value.split(".")[0].lower()
-                    if any(mod == f or mod.startswith(f) for f in forbidden_roots):
+                    if _forbidden_import(node.args[0].value):
                         violations.append(f"{rel}:{node.lineno}: dynamic import {node.args[0].value!r}")
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                low = node.value.lower()
-                for fs in forbidden_strings:
-                    if fs in low:
-                        violations.append(f"{rel}:{node.lineno}: proprietary string reference {fs!r}")
 
     assert not violations, "Apache-2.0 AST firewall violation(s):\n" + "\n".join(violations)
+
+
+def _published_files() -> list[Path]:
+    """Everything that ships as source, docs or schema: src/, docs/, any schemas/ folder,
+    *.schema.json anywhere, and the top-level Markdown files."""
+    skip = {".git", "node_modules", "dist", ".venv", "out", "tests"}
+    files: set[Path] = set()
+    for top in ("src", "docs", "schemas"):
+        d = _ROOT / top
+        if d.is_dir():
+            files |= {p for p in d.rglob("*") if p.is_file()}
+    for p in _ROOT.rglob("*"):
+        if skip & set(p.relative_to(_ROOT).parts):
+            continue
+        if p.is_file() and (p.name.endswith(".schema.json") or "schemas" in p.relative_to(_ROOT).parts[:-1]):
+            files.add(p)
+    files |= {p for p in _ROOT.glob("*.md") if p.is_file()}
+    return sorted(files)
+
+
+def test_no_proprietary_names_in_src_docs_or_schemas():
+    files = _published_files()
+    assert any(p.name == "handoff.py" for p in files)  # the scan really covers src
+    violations: list[str] = []
+    for p in files:
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        low = text.lower()
+        for name in FORBIDDEN_NAMES:
+            i = low.find(name)
+            if i >= 0:
+                line = low.count("\n", 0, i) + 1
+                violations.append(f"{p.relative_to(_ROOT).as_posix()}:{line}: {name!r}")
+    assert not violations, "proprietary name(s) in published files:\n" + "\n".join(violations)
+
+
+def _envelope_with_producer(tmp_path, producer: str) -> H.EvidenceEnvelopeV1:
+    d = _sample_draft(tmp_path, ready=True)
+    env = H.build_evidence_envelope(draft=d, artifacts=[H.artifact_digest(tmp_path / "artifacts" / "part.step", role="step")])
+    body = env.model_dump(mode="json")
+    body["producer_system"] = producer
+    return H.EvidenceEnvelopeV1.model_validate(body)
+
+
+@pytest.mark.parametrize("bad", ["thornveil", "x-", "X-SHOP", "datum-cev", "x-" + "a" * 64, "opentraveler ", "x-_lead"])
+def test_producer_system_rejects_names_outside_the_pattern(tmp_path, bad):
+    with pytest.raises(ValueError, match="producer_system"):
+        _envelope_with_producer(tmp_path, bad)
+
+
+@pytest.mark.parametrize("good", ["opentraveler", "datum", "x-acme", "x-0shop_2", "x-" + "a" * 63])
+def test_producer_system_accepts_the_open_names(tmp_path, good):
+    assert _envelope_with_producer(tmp_path, good).producer_system == good

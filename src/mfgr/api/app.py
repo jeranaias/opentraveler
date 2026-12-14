@@ -1283,7 +1283,8 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         app.include_router(router)
         app.include_router(router, prefix="/api", include_in_schema=False)
 
-    mount_plugin_routers(app, plugin_registry, service=svc)
+    # plugin routes get the same sign-in dependency as the core routes (r above)
+    mount_plugin_routers(app, plugin_registry, service=svc, dependencies=[Depends(auth.current_identity)])
 
     # ---------- errors ----------
 
