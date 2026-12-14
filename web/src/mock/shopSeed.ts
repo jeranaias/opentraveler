@@ -1957,7 +1957,11 @@ export const SHOP_META: ShopMeta = {
   "bench",
   "anneal",
   "insert",
-  "proof_test"
+  "proof_test",
+  "bond",
+  "paint",
+  "kit_out",
+  "test"
  ],
  "families": [
   {

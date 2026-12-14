@@ -8,14 +8,9 @@ Covers:
 """
 
 import csv
-import inspect
 import io
 import json
-import re
-import textwrap
-from pathlib import Path
 
-import pytest
 
 from mfgr.assembly import example
 

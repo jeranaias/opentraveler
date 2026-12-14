@@ -7,8 +7,6 @@ They are expected to FAIL on the current buggy code and PASS after the fix.
 from __future__ import annotations
 
 import io
-import math
-import sys
 import threading
 
 import pytest
@@ -20,7 +18,7 @@ from mfgr.assembly.bom_io import (
     from_rows,
     load_bom,
 )
-from mfgr.assembly.model import Bom, UNITS
+from mfgr.assembly.model import Bom
 
 
 # ---------------------------------------------------------------------------

@@ -21,8 +21,6 @@ import inspect
 import json
 import os
 import re
-import threading
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -33,10 +31,8 @@ from mfgr.api.auth import (
     REVIEWER,
     AuthConfig,
     Identity,
-    acting,
     actor,
     config,
-    current_identity,
     identity_from_headers,
     name_problem,
     parse_roles,
@@ -355,7 +351,6 @@ class TestLocalModeFailOpen:
                     warnings.simplefilter("always")
                     cfg = config()
                     # Also check logging
-                    import logging
                     # If neither warnings nor logging were used, this fails
                     warning_emitted = (
                         len(w) > 0

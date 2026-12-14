@@ -8,11 +8,7 @@ fixed.
 
 from __future__ import annotations
 
-import importlib
 import inspect
-import sys
-import textwrap
-from unittest.mock import patch
 
 import pytest
 

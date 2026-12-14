@@ -32,11 +32,11 @@ from mfgr.model import ShopConfig
 from mfgr.shopconf.store import ShopConfigError, ShopFile, load_shop, normalize, shop_file, shop_path, version
 from mfgr.shopconf.validate import problems
 
-log = logging.getLogger(__name__)
-
 from .history_csv import HistoryImport, load_history, rows_from_actuals, rows_from_edits
 from .shop_csv import ShopCsvError, parse_materials, parse_work_centers
 from .shop_csv import load_shop_csv as _load_shop_csv
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Path containment (REM-OT-1572)
