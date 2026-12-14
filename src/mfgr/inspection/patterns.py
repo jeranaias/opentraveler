@@ -276,13 +276,15 @@ def _grid(fs, pts, ax, min_n: int = 7) -> Pattern | None:
     n = len(fs)
     if fs[0].kind in (K.slot, K.pocket):
         return None
+    # a full m x n rectangle first: the corners of a non-square 2x2 all lie on one circle,
+    # so the polygon test below would otherwise hide it (a 2x2 square is left to _circular)
+    rect = _rect_grid(fs, pts, ax, min_n)
+    if rect is not None:
+        return rect
     if n >= 3:
         rs = np.hypot(*(pts - pts.mean(axis=0)).T)
         if float(rs.max() - rs.min()) < TOL:
             return None  # regular polygon on one circle (e.g. 8X bolt circle), never a grid
-    rect = _rect_grid(fs, pts, ax, min_n)
-    if rect is not None:
-        return rect
     if n < min_n:
         return None
     tree = cKDTree(pts)
