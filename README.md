@@ -138,13 +138,15 @@ cd web && npm ci && npm run build && cd ..
 
 ```sh
 git clone https://github.com/jeranaias/opentraveler && cd opentraveler
-docker compose up --build                           # API + review UI on http://127.0.0.1:8000, mock Carbon
+CARBON_BACKEND=mock docker compose up --build       # API + review UI on http://127.0.0.1:8000, mock Carbon
 ```
 
-To release into a live Carbon instance or start the MCP server:
+Compose defaults to the `http` backend, so a plain `docker compose up` expects a Carbon host;
+`CARBON_BACKEND=mock` (above) is the local try-out. To release into a live Carbon instance or
+start the MCP server (the key passes through from your shell or a mode-0600 `.env`):
 
 ```sh
-CARBON_BACKEND=http CARBON_API_URL=https://your-carbon-host CARBON_API_KEY=crbn_... docker compose up
+CARBON_API_URL=https://your-carbon-host CARBON_API_KEY=crbn_... docker compose up
 docker compose --profile mcp up                     # adds MCP HTTP server on http://127.0.0.1:8765/mcp
 ```
 

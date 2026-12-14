@@ -7,8 +7,8 @@ services:
     # people in and set MFGR_AUTH_HEADER + MFGR_AUTH_PROXY_SECRET (docs/on-prem-itar.md), not "0.0.0.0".
     ports:
       - "127.0.0.1:8000:8000"
-    # Keep CARBON_API_KEY and MFGR_AUTH_PROXY_SECRET out of compose files: inject via mode-0600 .env
-    # or runtime orchestrator secrets (docs/on-prem-itar.md). CARBON_DB_URL is omitted (testbench only).
+    # Never write a CARBON_API_KEY or MFGR_AUTH_PROXY_SECRET value here: both pass through from the
+    # shell or a mode-0600 .env (docs/on-prem-itar.md). CARBON_DB_URL is omitted (testbench only).
     env_file:
       - path: .env
         required: false
@@ -16,6 +16,7 @@ services:
       # Safe default requires explicit Carbon HTTP target; pass CARBON_BACKEND=mock for local smoke runs.
       CARBON_BACKEND: ${CARBON_BACKEND:-http}
       CARBON_API_URL: ${CARBON_API_URL:-}
+      CARBON_API_KEY: ${CARBON_API_KEY:-}
       MFGR_CARBON_MAPPING: ${MFGR_CARBON_MAPPING:-}
       MFGR_CARBON_TEST_INSTANCE: ${MFGR_CARBON_TEST_INSTANCE:-}
       MFGR_SHOP_CONFIG: ${MFGR_SHOP_CONFIG:-}
@@ -24,6 +25,7 @@ services:
       MFGR_MAX_UPLOAD_MB: ${MFGR_MAX_UPLOAD_MB:-200}
       # sign-in through a reverse proxy; set MFGR_AUTH_HEADER + MFGR_AUTH_PROXY_SECRET outside localhost dev
       MFGR_AUTH_HEADER: ${MFGR_AUTH_HEADER:-}
+      MFGR_AUTH_PROXY_SECRET: ${MFGR_AUTH_PROXY_SECRET:-}
       MFGR_AUTH_ROLES_HEADER: ${MFGR_AUTH_ROLES_HEADER:-}
       MFGR_AUTH_ROLES: ${MFGR_AUTH_ROLES:-}
       MFGR_ROLE_REVIEWER_GROUP: ${MFGR_ROLE_REVIEWER_GROUP:-}
@@ -65,6 +67,8 @@ services:
     environment:
       MFGR_API_URL: http://opentraveler:8000
       MFGR_AUTH_HEADER: ${MFGR_AUTH_HEADER:-}
+      # the MCP server sends it to the API when the API requires it (proxy mode)
+      MFGR_AUTH_PROXY_SECRET: ${MFGR_AUTH_PROXY_SECRET:-}
       MFGR_AUTH_ROLES_HEADER: ${MFGR_AUTH_ROLES_HEADER:-}
       MFGR_AUTH_ROLES: ${MFGR_AUTH_ROLES:-}
       MFGR_ROLE_REVIEWER_GROUP: ${MFGR_ROLE_REVIEWER_GROUP:-}

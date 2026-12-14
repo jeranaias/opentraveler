@@ -47,15 +47,15 @@ npm run dev
 ## Run with Docker (single command)
 
 ```sh
-docker compose up --build
+CARBON_BACKEND=mock docker compose up --build
 ```
 
-Open `http://127.0.0.1:8000`. The container builds `web/dist`, serves the UI at `/`, the API at `/` and `/api`, and stores persistent state in the `opentraveler-data` Docker volume (`/data`).
+Compose defaults to the `http` backend; `CARBON_BACKEND=mock` keeps a try-out local. Open `http://127.0.0.1:8000`. The container builds `web/dist`, serves the UI at `/`, the API at `/` and `/api`, and stores persistent state in the `opentraveler-data` Docker volume (`/data`).
 
 To release into a real Carbon instance or start the optional MCP server:
 
 ```sh
-CARBON_BACKEND=http CARBON_API_URL=https://your-carbon-host CARBON_API_KEY=crbn_... docker compose up
+CARBON_API_URL=https://your-carbon-host CARBON_API_KEY=crbn_... docker compose up   # key from your shell or .env
 docker compose --profile mcp up                     # starts MCP HTTP server on http://127.0.0.1:8765/mcp (see docs/mcp.md)
 ```
 

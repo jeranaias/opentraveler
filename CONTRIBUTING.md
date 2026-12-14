@@ -47,8 +47,8 @@ npm run dev:mock        # built-in sample data, no API needed
 npm run dev             # against the API on :8000
 ```
 
-Docker: `docker compose up --build` runs the API and UI together on
-http://localhost:8000, with the mock Carbon backend. More in
+Docker: `CARBON_BACKEND=mock docker compose up --build` runs the API and UI together on
+http://localhost:8000, with the mock Carbon backend (compose defaults to `http`). More in
 [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
 ## Running tests

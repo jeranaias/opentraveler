@@ -262,10 +262,18 @@ def test_docker_compose_hardening() -> None:
     ):
         assert required_snippet in text, f"Missing compose hardening directive: {required_snippet!r}"
 
-    active_lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    active_lines = [line.strip() for line in text.splitlines() if not line.lstrip().startswith("#")]
     active_body = "\n".join(active_lines)
-    for forbidden_plain in ("CARBON_API_KEY:", "CARBON_DB_URL:", "MFGR_AUTH_PROXY_SECRET:"):
-        assert forbidden_plain not in active_body, f"Unexpected hardcoded/empty secret key {forbidden_plain!r}"
+    assert "CARBON_DB_URL" not in active_body, "CARBON_DB_URL is testbench only"
+    # secrets pass through from the shell or .env and are never written here: the only form a
+    # secret key may take is a pass-through with an empty default
+    for key in ("CARBON_API_KEY", "MFGR_AUTH_PROXY_SECRET"):
+        lines = [ln for ln in active_lines if ln.startswith(f"{key}:") or ln.startswith(f"- {key}")]
+        assert lines, f"{key} must pass through from the shell (README: {key}=... docker compose up)"
+        for ln in lines:
+            assert ln == f"{key}: ${{{key}:-}}", f"secret {key} must only pass through, never carry a value: {ln!r}"
+    assert active_body.count("MFGR_AUTH_PROXY_SECRET: ${MFGR_AUTH_PROXY_SECRET:-}") == 2, \
+        "both the API and the MCP server need the proxy secret"
 
 
 def test_jtest_win_shell_hardening() -> None:
