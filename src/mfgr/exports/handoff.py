@@ -53,6 +53,13 @@ LOCAL_UNIX_PREFIXES = (
     "/srv/",
     "/private/",
 )
+# a local prefix counts only where a path starts: at the start of the text or after whitespace or
+# punctuation, never inside a relative path or URL ("exports/data/x", "https://host/data/x")
+LOCAL_UNIX_PATH_RE = re.compile(
+    r"(?:^|[\s\"'=(\[<,;])(?:" + "|".join(re.escape(p) for p in LOCAL_UNIX_PREFIXES) + ")"
+)
+# producer_system: the open core, Datum, or an operator-chosen "x-" name (edited in place in v1)
+PRODUCER_SYSTEM_PATTERN = r"^(datum|opentraveler|x-[a-z0-9][a-z0-9_-]{0,62})$"
 
 MM_PER_IN = 25.4
 
@@ -171,7 +178,7 @@ def _assert_no_local_path_leaks(obj: Any, *, field_path: str = "metadata") -> No
             WINDOWS_DRIVE_PREFIX_RE.match(norm)
             or WINDOWS_DRIVE_ANY_RE.search(norm)
             or norm.startswith("//")
-            or any(prefix in norm for prefix in LOCAL_UNIX_PREFIXES)
+            or LOCAL_UNIX_PATH_RE.search(norm)
         ):
             raise ValueError(f"machine-local path leak forbidden in {field_path}: {obj!r}")
     elif isinstance(obj, Mapping):
@@ -314,7 +321,7 @@ class EvidenceEnvelopeV1(StrictWireModel):
 
     schema_version: Literal["1.0"] = "1.0"
     envelope_id: SafeToken
-    producer_system: Literal["opentraveler", "alembic_qa_cell", "linetwin", "physics_vv", "datum_cev"]
+    producer_system: Annotated[str, Field(pattern=PRODUCER_SYSTEM_PATTERN)]
     producer_version: SafeToken
     domain: SafeToken
     requirement_id: SafeToken | None = None
@@ -603,7 +610,13 @@ def artifact_digest(
 
 
 def collect_draft_artifacts(draft: Draft, artifact_dir: str | Path | None = None) -> list[ArtifactDigest]:
-    """Collect verified CAD/drawing/3MF ``ArtifactDigest`` records strictly inside ``artifact_dir``."""
+    """Collect verified CAD/drawing/3MF ``ArtifactDigest`` records strictly inside ``artifact_dir``.
+
+    Only the part's own files: the paths the draft names (STEP, source, drawing PDF/SVG/DXF),
+    resolved inside ``artifact_dir``, plus the 3MF files sitting directly beside the part's own
+    STEP. Nothing is found by searching the tree, so other parts' files in a shared folder are
+    never hashed into this part's handoff.
+    """
     if artifact_dir is None:
         return []
     base = Path(artifact_dir).resolve()
@@ -612,35 +625,33 @@ def collect_draft_artifacts(draft: Draft, artifact_dir: str | Path | None = None
 
     found: dict[str, ArtifactDigest] = {}
 
-    def _try_add(candidate: str | Path | None, role: ArtifactRole) -> None:
+    def _try_add(candidate: str | Path | None, role: ArtifactRole) -> Path | None:
         if not candidate:
-            return
+            return None
         raw_str = str(candidate).replace("\\", "/")
-        cand_names: list[Path] = []
         raw_p = Path(raw_str)
-        if not raw_p.is_absolute() and ".." not in raw_p.parts:
-            cand_names.append(base / raw_p)
-        cand_names.append(base / raw_p.name)
-        for cp in cand_names:
-            try:
-                res = cp.resolve()
-            except OSError:
-                continue
-            if res.is_file() and res.is_relative_to(base):
-                dig = artifact_digest(res, role=role, base_dir=base)
-                found.setdefault(dig.rel_path, dig)
-                return
+        if raw_p.is_absolute():
+            cp = raw_p
+        elif ".." not in raw_p.parts:
+            cp = base / raw_p
+        else:
+            return None
+        try:
+            res = cp.resolve()
+        except OSError:
+            return None
+        if res.is_file() and res.is_relative_to(base):
+            dig = artifact_digest(res, role=role, base_dir=base)
+            found.setdefault(dig.rel_path, dig)
+            return res
+        return None
 
-    _try_add(draft.part.step_path, "step")
-    _try_add(draft.geometry.source_file, "step")
-    for p in sorted(base.rglob("*.3mf")):
-        if p.is_file() and p.resolve().is_relative_to(base):
-            dig = artifact_digest(p, role="3mf", base_dir=base)
-            found.setdefault(dig.rel_path, dig)
-    for p in sorted(base.rglob("*.step")) + sorted(base.rglob("*.stp")):
-        if p.is_file() and p.resolve().is_relative_to(base):
-            dig = artifact_digest(p, role="step", base_dir=base)
-            found.setdefault(dig.rel_path, dig)
+    step_files = [_try_add(draft.part.step_path, "step"), _try_add(draft.geometry.source_file, "step")]
+    for step_dir in sorted({p.parent for p in step_files if p is not None}):
+        for p in sorted(step_dir.glob("*.3mf")):
+            if p.is_file() and p.resolve().is_relative_to(base):
+                dig = artifact_digest(p, role="3mf", base_dir=base)
+                found.setdefault(dig.rel_path, dig)
 
     _try_add(draft.part.drawing_pdf, "drawing")
     _try_add(draft.drawing.pdf_path, "drawing")
