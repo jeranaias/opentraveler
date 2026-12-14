@@ -6,9 +6,7 @@ those work centers is silently skipped because the ``if wc not in rb`` guard
 treats a missing key as "skip" instead of defaulting to bias 1.0.
 """
 
-import math
 
-import pytest
 
 from mfgr.model import (
     ShopConfig,
@@ -20,7 +18,6 @@ from mfgr.routing.synthetic import (
     TRUE_SETUP_BIAS,
     synthetic_history,
     prismatic_part,
-    random_part,
 )
 import numpy as np
 

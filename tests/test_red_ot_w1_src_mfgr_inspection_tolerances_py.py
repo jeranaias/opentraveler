@@ -11,7 +11,6 @@ buggy code and PASS once the fixes are applied.
 
 from __future__ import annotations
 
-import math
 
 import pytest
 

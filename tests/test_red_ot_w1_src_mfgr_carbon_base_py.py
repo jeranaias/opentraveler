@@ -20,7 +20,6 @@ buggy code.
 from __future__ import annotations
 
 import inspect
-from abc import ABC, abstractmethod
 
 import pytest
 

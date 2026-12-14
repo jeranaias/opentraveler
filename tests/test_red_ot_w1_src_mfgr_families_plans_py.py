@@ -16,7 +16,6 @@ the fix every row must carry the shaping seq.
 
 from __future__ import annotations
 
-import pytest
 
 from mfgr.families.plans import draft_family_plan
 from mfgr.model import (
