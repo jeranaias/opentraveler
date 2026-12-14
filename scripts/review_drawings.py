@@ -247,7 +247,10 @@ def render(pdf: str, out: Path, dpi: int) -> str:
     try:
         import pypdfium2 as pdfium  # Apache-2.0 / BSD-3
 
-        with pdfium.PdfDocument(pdf) as doc:
+        # PdfDocument is not a context manager in pypdfium2 4.x (CI pins 4.30.1), so close it
+        # explicitly; close() exists on every version.
+        doc = pdfium.PdfDocument(pdf)
+        try:
             page = doc[0]
             try:
                 page.render(scale=dpi / 2 / 72).to_pil().save(str(out / "sheet.png"))
@@ -256,8 +259,9 @@ def render(pdf: str, out: Path, dpi: int) -> str:
                 for k, crop in enumerate(((0, h, w, 0), (w, h, 0, 0), (0, 0, w, h), (w, 0, 0, h)), 1):
                     page.render(scale=dpi / 72, crop=crop).to_pil().save(str(out / f"q{k}.png"))
             finally:
-                if hasattr(page, "close"):
-                    page.close()
+                page.close()
+        finally:
+            doc.close()
         return "ok"
     except ModuleNotFoundError:
         try:

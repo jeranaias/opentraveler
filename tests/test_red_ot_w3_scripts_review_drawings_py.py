@@ -69,14 +69,12 @@ def test_render_closes_pdfium_and_warns_when_no_backend(tmp_path, monkeypatch, c
         def close(self):
             closed.append("page")
 
+    # models pypdfium2 4.x (CI pins 4.30.1): close(), but no context-manager protocol
     class _FakeDoc:
         def __init__(self, _pdf):
             pass
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
+        def close(self):
             closed.append("doc")
 
         def __getitem__(self, idx):
