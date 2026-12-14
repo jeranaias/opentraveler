@@ -31,7 +31,6 @@ import os
 import re
 import tempfile
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -43,8 +42,21 @@ log = logging.getLogger(__name__)
 SHOP_SCHEMA_VERSION = 1
 
 
+def _field_errors(exc: ValidationError, limit: int = 12) -> str:
+    """Each failing field as "path.to.field: message", so the operator knows what to fix."""
+    parts = []
+    for e in exc.errors()[:limit]:
+        loc = ".".join(str(x) for x in e.get("loc", ())) or "<root>"
+        parts.append(f"{loc}: {e.get('msg', 'invalid')}")
+    more = len(exc.errors()) - limit
+    if more > 0:
+        parts.append(f"... and {more} more")
+    return "; ".join(parts)
+
+
 class ShopConfigError(ValueError):
-    """Raised when a shop configuration file cannot be validated or migrated."""
+    """Raised when a shop configuration file cannot be validated or migrated. The file is never
+    moved or reseeded; ``quarantine_path`` is kept for callers and is always None."""
 
     def __init__(self, message: str, *, path: Path | None = None, quarantine_path: Path | None = None):
         super().__init__(message)
@@ -340,38 +352,27 @@ class ShopFile:
         self._key: tuple[int, int, int, int] | None = None
         self._shop: ShopConfig | None = None
 
-    def _quarantine(self) -> Path | None:
-        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        target = self.path.with_name(f"{self.path.name}.bad-{ts}")
-        n = 1
-        while target.exists():
-            target = self.path.with_name(f"{self.path.name}.bad-{ts}-{n}")
-            n += 1
-        try:
-            os.replace(self.path, target)
-        except OSError as exc:
-            log.warning("failed to quarantine %s to %s: %s", self.path, target, exc)
-            return None
+    def _invalid(self, why: str) -> ShopConfigError:
+        # never move, rename or reseed the file: drafting with the default shop's rates would be
+        # silently wrong, and an older or newer build may still need the file as it is
         self._shop, self._key = None, None
-        return target
+        msg = (f"shop config {self.path} is invalid; drafting is refused until it is fixed "
+               f"(the file is left untouched): {why}")
+        log.error("%s", msg)
+        return ShopConfigError(msg, path=self.path)
 
     def _parse_and_migrate(self, raw: str) -> ShopConfig:
         try:
             data = json.loads(raw)
         except json.JSONDecodeError as exc:
-            qpath = self._quarantine()
-            raise ShopConfigError(f"corrupt JSON in shop config {self.path}: {exc}",
-                                  path=self.path, quarantine_path=qpath) from exc
+            raise self._invalid(f"corrupt JSON: {exc}") from exc
         if not isinstance(data, dict):
-            qpath = self._quarantine()
-            raise ShopConfigError(f"shop config {self.path} must be a JSON object",
-                                  path=self.path, quarantine_path=qpath)
+            raise self._invalid("it must be a JSON object")
         sv = data.get("schema_version")
         if sv is not None and (isinstance(sv, bool) or not isinstance(sv, int) or sv < 0 or sv > SHOP_SCHEMA_VERSION):
-            qpath = self._quarantine()
-            raise ShopConfigError(
-                f"unsupported shop schema_version {sv!r} in {self.path} (supported <= {SHOP_SCHEMA_VERSION})",
-                path=self.path, quarantine_path=qpath)
+            raise self._invalid(
+                f"schema_version {sv!r} is not supported by this build (supported <= {SHOP_SCHEMA_VERSION}); "
+                "it was probably written by a newer OpenTraveler")
         try:
             return ShopConfig.model_validate(data)
         except ValidationError:
@@ -379,9 +380,7 @@ class ShopFile:
             try:
                 shop = ShopConfig.model_validate(migrated)
             except ValidationError as exc2:
-                qpath = self._quarantine()
-                raise ShopConfigError(f"invalid shop config {self.path}: {exc2}",
-                                      path=self.path, quarantine_path=qpath) from exc2
+                raise self._invalid(_field_errors(exc2)) from exc2
             log.info("migrated legacy shop config %s", self.path)
             return shop
 
@@ -402,9 +401,7 @@ class ShopFile:
                 try:
                     raw = self.path.read_text(encoding="utf-8")
                 except UnicodeDecodeError as exc:
-                    qpath = self._quarantine()
-                    raise ShopConfigError(f"unreadable UTF-8 in shop config {self.path}: {exc}",
-                                          path=self.path, quarantine_path=qpath) from exc
+                    raise self._invalid(f"unreadable UTF-8: {exc}") from exc
                 self._shop = normalize(self._parse_and_migrate(raw))
                 self._key = key
             return self._shop.model_copy(deep=True)

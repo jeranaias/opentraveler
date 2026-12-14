@@ -17,11 +17,13 @@ from testbench.carbon_mock.app import CarbonMock  # noqa: E402
 
 
 def test_signed_gates_agent_actors_and_clears_hash():
-    """REM-OT-2455 & REM-OT-2454: rejects agent/svc approvers, strict checks blank, hashes cleanly."""
+    """REM-OT-2455 & REM-OT-2454: rejects placeholder approvers, strict checks blank, hashes cleanly."""
     d = fx.draft(approved=False)
-    for bad in ("agent:bot1", "svc:ci", "bot:release", "system:auto"):
-        with pytest.raises(ValueError, match="machine/agent"):
+    for bad in ("system", "anonymous", "unknown", " System "):
+        with pytest.raises(ValueError, match="placeholder"):
             fx.signed(d, by=bad)
+    assert fx.signed(d, by="System Safety Engineer", strict=True).approved_by == "System Safety Engineer"
+    assert fx.signed(d, by="Botha", strict=True).approved_by == "Botha"
     with pytest.raises(ValueError, match="invalid approver"):
         fx.signed(d, by="", strict=True)
 

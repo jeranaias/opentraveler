@@ -65,34 +65,69 @@ def test_shop_file_migrates_renamed_legacy_fields(tmp_path):
     assert loaded.processes and loaded.drafting is not None
 
 
-def test_shop_file_quarantines_corrupt_and_invalid_files_with_typed_error(tmp_path):
-    p_bad_json = tmp_path / "shop.json"
-    p_bad_json.write_text("{not valid json", encoding="utf-8")
-    with pytest.raises(ShopConfigError) as exc1:
-        ShopFile(p_bad_json).load()
-    assert not p_bad_json.exists()
-    bad_files = list(tmp_path.glob("shop.json.bad-*"))
-    assert len(bad_files) == 1
-    assert bad_files[0].read_text(encoding="utf-8") == "{not valid json"
-    assert exc1.value.quarantine_path == bad_files[0]
+def _fails_loudly_and_leaves_file(p, raw: str, *needles: str) -> ShopConfigError:
+    """Load must raise, name what is wrong, and leave the file byte-for-byte where it was:
+    no quarantine rename, no reseed (an older build rolled back to must still find it)."""
+    p.write_text(raw, encoding="utf-8")
+    f = ShopFile(p)
+    for _ in range(2):  # a second load fails the same way; nothing was reseeded in between
+        with pytest.raises(ShopConfigError) as exc:
+            f.load()
+        assert p.read_text(encoding="utf-8") == raw
+    assert not list(p.parent.glob(p.name + ".bad-*"))
+    msg = str(exc.value)
+    assert "drafting is refused" in msg and str(p) in msg
+    for n in needles:
+        assert n in msg, (n, msg)
+    assert exc.value.quarantine_path is None
+    return exc.value
 
-    # Unrecoverable schema violation is also quarantined and raises ShopConfigError
-    p_bad_schema = tmp_path / "shop_schema.json"
-    p_bad_schema.write_text(json.dumps({"name": "Broken", "work_centers": "not-a-list"}), encoding="utf-8")
-    with pytest.raises(ShopConfigError) as exc2:
-        ShopFile(p_bad_schema).load()
-    assert not p_bad_schema.exists()
-    assert exc2.value.quarantine_path is not None and exc2.value.quarantine_path.is_file()
 
-    # Unsupported future schema_version is rejected and quarantined
-    p_future = tmp_path / "shop_future.json"
-    payload = demo_shop().model_dump(mode="json")
-    payload["schema_version"] = SHOP_SCHEMA_VERSION + 10
-    p_future.write_text(json.dumps(payload), encoding="utf-8")
-    with pytest.raises(ShopConfigError) as exc3:
-        ShopFile(p_future).load()
-    assert not p_future.exists()
-    assert exc3.value.quarantine_path is not None and "schema_version" in str(exc3.value)
+def test_invalid_shop_file_fails_loudly_and_is_never_moved_or_reseeded(tmp_path):
+    _fails_loudly_and_leaves_file(tmp_path / "a.json", "{not valid json", "corrupt JSON")
+    _fails_loudly_and_leaves_file(tmp_path / "b.json", "[1, 2]", "JSON object")
+
+    # a field that fails validation is named in the error
+    bad = demo_shop().model_dump(mode="json")
+    bad["work_centers"][0]["labor_rate_per_hr"] = "forty"
+    _fails_loudly_and_leaves_file(tmp_path / "c.json", json.dumps(bad), "work_centers.0.labor_rate_per_hr")
+    _fails_loudly_and_leaves_file(tmp_path / "d.json", json.dumps({"name": "Broken", "work_centers": "not-a-list"}),
+                                  "work_centers")
+
+    # a file from a newer build is refused, not rewritten
+    future = demo_shop().model_dump(mode="json")
+    future["schema_version"] = SHOP_SCHEMA_VERSION + 10
+    _fails_loudly_and_leaves_file(tmp_path / "e.json", json.dumps(future), "schema_version")
+
+
+def test_fixing_the_file_clears_the_error(tmp_path):
+    p = tmp_path / "shop.json"
+    bad = demo_shop().model_dump(mode="json")
+    bad["work_centers"][0]["labor_rate_per_hr"] = "forty"
+    p.write_text(json.dumps(bad), encoding="utf-8")
+    f = ShopFile(p)
+    with pytest.raises(ShopConfigError):
+        f.load()
+    bad["work_centers"][0]["labor_rate_per_hr"] = 40.0
+    p.write_text(json.dumps(bad), encoding="utf-8")
+    assert f.load().work_centers[0].labor_rate_per_hr == 40.0
+
+
+def test_service_refuses_to_draft_on_an_invalid_shop_file(tmp_path):
+    from api_fakes import fake_stages, make_client
+
+    from mfgr import pipeline
+
+    data = tmp_path / "data"
+    data.mkdir()
+    bad = demo_shop().model_dump(mode="json")
+    bad["work_centers"][0]["labor_rate_per_hr"] = "forty"
+    raw = json.dumps(bad)
+    (data / "shop.json").write_text(raw, encoding="utf-8")
+    _client, svc, _ = make_client(tmp_path, stages=fake_stages(shop=pipeline.load_shop))
+    with pytest.raises(ShopConfigError, match="work_centers.0.labor_rate_per_hr"):
+        svc.stages.shop()
+    assert (data / "shop.json").read_text(encoding="utf-8") == raw
 
 
 def test_unconfigured_load_shop_backwards_compat_and_normalized_parity(monkeypatch):

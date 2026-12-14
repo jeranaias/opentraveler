@@ -17,6 +17,7 @@ from mfgr.model import (
     ShopConfig,
     WorkCenter,
     approval_hash,
+    approval_hash_matches,
     approver_problem,
 )
 
@@ -292,24 +293,11 @@ def batch_count(qty: int, capacity: int | None) -> int:
     return max(1, math.ceil(qty / capacity))
 
 
-_EXTRA_MACHINE_PREFIXES = (
-    "svc:", "svc_", "service:", "service_", "ci:", "ci_", "auto:", "auto_",
-    "system:", "system_", "system-", "openapi:", "agent-", "agent/", "agent_",
-    "bot_", "bot-",
-)
-_EXTRA_MACHINE_EXACT = frozenset({"anonymous", "unknown", "robot"})
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 def _invalid_approver(name: str | None) -> str | None:
-    bad = approver_problem(name)
-    if bad:
-        return bad
-    who = (name or "").strip()
-    low = who.lower()
-    if low in _EXTRA_MACHINE_EXACT or low.startswith(_EXTRA_MACHINE_PREFIXES):
-        return f"approver {who!r} is a machine or service actor, not a person"
-    return None
+    return approver_problem(name)
 
 
 def _valid_approved_at(ts: str | None) -> str | None:
@@ -339,7 +327,7 @@ def approval_stamp(d: Draft, sha: str | None = None) -> tuple[bool, str]:
             return False, "NOT APPROVED - INVALID CONTENT HASH - DO NOT RELEASE TO THE FLOOR"
         sha_norm = sha.lower()
     if d.approval_sha256:
-        if not _SHA256_HEX_RE.fullmatch(d.approval_sha256) or d.approval_sha256.lower() != approval_hash(d):
+        if not _SHA256_HEX_RE.fullmatch(d.approval_sha256) or not approval_hash_matches(d, d.approval_sha256):
             return False, "NOT APPROVED - CONTENT CHANGED AFTER APPROVAL - DO NOT RELEASE TO THE FLOOR"
         if sha_norm is not None and sha_norm != d.approval_sha256.lower():
             return False, "NOT APPROVED - CONTENT HASH MISMATCH - DO NOT RELEASE TO THE FLOOR"

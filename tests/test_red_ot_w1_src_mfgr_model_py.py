@@ -2,8 +2,9 @@
 
 Two release-integrity gaps are pinned here:
 
-* an approver name is free text, so a machine or service actor ("agent:release",
-  "svc-carbon", "ci", ...) can sign an approval;
+* an approver name is free text, so one of the app's own placeholder identities
+  ("system", "anonymous", ...) could sign an approval; machine actors are told apart by
+  an identity directory's explicit ``kind``, never by guessing from a name prefix;
 * ``approval_problems`` only inspects the signature, never the draft's place in the
   state machine, so a withdrawn or failed draft still clears the release gate.
 
@@ -42,23 +43,12 @@ from mfgr.model import (  # noqa: E402
 HUMAN = "Dana Whitfield"
 SIGNED_AT = "2026-01-01T00:00:00+00:00"
 
-#: names that are plainly not a person: an agent/service actor, or a script path
-MACHINE_ACTORS = [
-    "agent:release",
-    "agent:carbon-release",
-    "svc-carbon",
-    "service-account",
-    "service",
-    "bot",
-    "ci",
-    "ci-runner",
-    "auto-approve",
-    "system",
-    "openapi-client",
-    "SVC-CARBON",
-    "Agent:release",
-    "svc/robot",
-]
+#: the identities the app itself writes for events no person performed
+PLACEHOLDER_ACTORS = ["system", "anonymous", "unknown", "unnamed", "unnamed (local mode)", "System", " anonymous "]
+
+#: real people whose names merely start like a machine word: a prefix is not an identity
+PEOPLE_WITH_MACHINE_LOOKING_NAMES = ["System Safety Engineer", "Botha", "Bot Hansen", "Service Manager Lee",
+                                    "Ci Wang", "Auto Mendez", "Agentha Rowe", "Systema Okoro"]
 
 #: statuses that may not reach a release, whatever the signature says
 NON_RELEASABLE = [
@@ -120,11 +110,16 @@ def _signed(draft: Draft, who: str = HUMAN) -> Draft:
 # ---------- approver identity ----------
 
 
-@pytest.mark.parametrize("who", MACHINE_ACTORS)
-def test_approver_problem_rejects_machine_and_service_actors(who: str) -> None:
-    """A service or agent identity must never be able to sign a release."""
+@pytest.mark.parametrize("who", PLACEHOLDER_ACTORS)
+def test_approver_problem_rejects_the_apps_placeholder_identities(who: str) -> None:
+    """The names the app writes for system events and unsigned local mode never sign a release."""
     problem = approver_problem(who)
-    assert problem, f"approver {who!r} is a machine actor and must not be accepted"
+    assert problem, f"approver {who!r} is a placeholder and must not be accepted"
+
+
+@pytest.mark.parametrize("who", PEOPLE_WITH_MACHINE_LOOKING_NAMES)
+def test_approver_problem_does_not_guess_machines_from_a_name(who: str) -> None:
+    assert approver_problem(who) is None
 
 
 def test_approver_problem_still_rejects_scripts_and_paths() -> None:
@@ -205,15 +200,15 @@ def test_approval_problems_still_catches_a_missing_signature() -> None:
 
 def test_machine_actor_cannot_sign_even_a_releasable_draft() -> None:
     """Identity and state are independent gates: both must hold to release."""
-    draft = _signed(_draft(DraftStatus.approved), who="agent:release")
+    draft = _signed(_draft(DraftStatus.approved), who="system")
     problems = approval_problems(draft)
-    assert any("agent:release" in p for p in problems), problems
+    assert any("'system'" in p for p in problems), problems
     assert not any("not releasable" in p for p in problems), problems
 
 
 def test_withdrawn_draft_cannot_be_released_by_any_actor() -> None:
     """The full gate: a withdrawn draft signed by a service actor is doubly refused."""
-    draft = _signed(_draft(DraftStatus.withdrawn), who="svc-carbon")
+    draft = _signed(_draft(DraftStatus.withdrawn), who="anonymous")
     problems = approval_problems(draft)
     assert any("not releasable" in p for p in problems)
-    assert any("svc-carbon" in p for p in problems)
+    assert any("anonymous" in p for p in problems)

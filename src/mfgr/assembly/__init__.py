@@ -21,7 +21,8 @@ A product goes from a parts list to a buildable, kittable, signable plan:
 
 People approve everything; agents may draft and propose. Approval, gate waiver,
 and release are human-only operations enforced at the API boundary: the caller is
-resolved through ``mfgr.api.auth.acting`` and ``mfgr.api.assembly._who``, so an
-``agent:*`` actor is rejected before any approve / waive / release call reaches
-:mod:`.service`.
+resolved through ``mfgr.api.auth.acting`` and ``mfgr.api.assembly._who`` and must hold
+the approver role, which agent credentials are not given. Names are never used to guess
+a machine actor; :mod:`.service` refuses only the app's own placeholder identities
+(``mfgr.model.RESERVED_ACTORS``) and script paths.
 """

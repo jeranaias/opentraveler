@@ -57,20 +57,34 @@ def test_bom_gates_not_waivable_rem_ot_0189() -> None:
     assert any(c.id == "ASM-01" for c in checks.blocking(d))
 
 
-def test_absent_collisions_and_feasibility_fail_closed_rem_ot_0191() -> None:
+GEOMETRIC_GATES = {"ASM-09", "ASM-10", "ASM-13"}
+
+
+def test_bom_only_assembly_releases_with_a_warning_on_the_geometric_gates() -> None:
+    """No item has a mesh: interference, paths and feasibility have nothing to check, so they
+    warn (shown, not blocking) instead of refusing the release."""
     d = _draft_with_missing_consume()
     d.operations = [AsmOp(seq=10, title="Fit", kind="bench", consumes=[Consume(line="L001", qty=1)])]
-    c09 = checks.check_interference(d)
-    c10 = checks.check_paths(d)
-    c13 = checks.check_feasibility(d)
-
-    assert c09.ok is False and c09.severity == "major"
-    assert c10.ok is False and c10.severity == "major"
-    assert c13.ok is False and c13.severity == "major"
+    for c in (checks.check_interference(d), checks.check_paths(d), checks.check_feasibility(d)):
+        assert c.ok is False and c.severity == "minor", c
+        assert any("BOM-only" in f for f in c.findings), c.findings
 
     d.checks = checks.run_checks(d, example.shop())
-    blk_ids = {c.id for c in checks.blocking(d)}
-    assert {"ASM-09", "ASM-10", "ASM-13"} <= blk_ids
+    assert not GEOMETRIC_GATES & {c.id for c in checks.blocking(d)}
+    gates = {g["id"]: g["status"] for g in checks.release_summary(d, example.shop())["gates"]}
+    assert all(gates[g] == "warn" for g in GEOMETRIC_GATES), gates
+
+
+def test_absent_collisions_and_feasibility_fail_closed_when_meshes_exist_rem_ot_0191() -> None:
+    """An assembly that has meshes but was never run still blocks: a missing run is not a pass."""
+    d = _draft_with_missing_consume()
+    d.mbom.items["P1"].mesh = "p1.glb"
+    d.operations = [AsmOp(seq=10, title="Fit", kind="bench", consumes=[Consume(line="L001", qty=1)])]
+    for c in (checks.check_interference(d), checks.check_paths(d), checks.check_feasibility(d)):
+        assert c.ok is False and c.severity == "major", c
+
+    d.checks = checks.run_checks(d, example.shop())
+    assert GEOMETRIC_GATES <= {c.id for c in checks.blocking(d)}
 
 
 def test_waivers_reject_unqualified_or_empty_reason_rem_ot_0190() -> None:

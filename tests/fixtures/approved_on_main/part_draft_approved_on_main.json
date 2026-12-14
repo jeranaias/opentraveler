@@ -1,0 +1,311 @@
+{
+ "id": "27c083d80239",
+ "part": {
+  "part_number": "LEGACY-1",
+  "revision": "A",
+  "description": "Bracket",
+  "material": "6061-T6",
+  "quantity": 10,
+  "finish": null,
+  "step_path": "/tmp/tmpxf711wge/data/uploads/27c083d80239/bracket.step",
+  "requirements": [],
+  "notes": [],
+  "drawing_pdf": null,
+  "make_buy": "make",
+  "supplier": null,
+  "mpn": null,
+  "mass_kg": null,
+  "receiving_checks": [],
+  "spec": null,
+  "unit": null,
+  "cure_min": null,
+  "shelf_life_days": null,
+  "storage_temp": null,
+  "process_family": null,
+  "dxf_controlled": false,
+  "dxf_file": null,
+  "cad_controlled": false,
+  "cad_profile_tol_mm": null,
+  "shell_thickness_mm": null,
+  "shell_thickness_tol_mm": null,
+  "mass_tol_pct": null,
+  "mass_is_estimate": false,
+  "ply_schedule": "",
+  "warp_direction": null,
+  "revisions": [],
+  "general_tol_note": null,
+  "project": null,
+  "customer": null,
+  "variant": null,
+  "print_spec": null,
+  "release_after": [],
+  "facility": "",
+  "unit_cost": null,
+  "currency": "",
+  "cure_cycle": "",
+  "kit_qty": null,
+  "cut_dxf_path": "",
+  "serialized": false,
+  "critical": false,
+  "flight_critical": false
+ },
+ "geometry": {
+  "source_file": "/tmp/tmpxf711wge/data/uploads/27c083d80239/bracket.step",
+  "units": "mm",
+  "bbox": {
+   "min": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+   },
+   "max": {
+    "x": 100.0,
+    "y": 60.0,
+    "z": 20.0
+   }
+  },
+  "volume_mm3": 100000.0,
+  "surface_area_mm2": 20000.0,
+  "face_count": 12,
+  "is_rotational": false,
+  "is_sheet_metal": false,
+  "sheet_thickness_mm": null,
+  "stock": "plate",
+  "stock_size_mm": [
+   105.0,
+   65.0,
+   25.0
+  ],
+  "removed_volume_mm3": 70625.0,
+  "features": [
+   {
+    "id": "F001",
+    "kind": "through_hole",
+    "face_ids": [],
+    "params": {
+     "diameter": 10.0
+    },
+    "axis": {
+     "x": 0.0,
+     "y": 0.0,
+     "z": 1.0
+    },
+    "location": null,
+    "tolerance": null
+   }
+  ],
+  "has_pmi": false,
+  "glb_path": "/tmp/tmpxf711wge/data/drafts/27c083d80239/model.glb",
+  "pmi": [],
+  "bodies": 1,
+  "members": [],
+  "warnings": [],
+  "obb_size_mm": null,
+  "prismatic_polygonal": false,
+  "arc_sweep_deg": null,
+  "is_planar_constant_thickness": null,
+  "largest_flat_axis": null,
+  "needs_supports": null
+ },
+ "routing": {
+  "part_number": "LEGACY-1",
+  "revision": "A",
+  "family": null,
+  "operations": [
+   {
+    "seq": 10,
+    "work_center_id": "saw1",
+    "process_id": "p_saw",
+    "description": "Saw stock",
+    "setup_min": 10.0,
+    "run_min_per_part": 2.0,
+    "machine_min_per_part": 2.0,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {}
+    }
+   },
+   {
+    "seq": 20,
+    "work_center_id": "vmc1",
+    "process_id": "p_mill",
+    "description": "Mill all features",
+    "setup_min": 45.0,
+    "run_min_per_part": 9.5,
+    "machine_min_per_part": 9.5,
+    "feature_ids": [
+     "F001"
+    ],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.5,
+     "ready": true,
+     "reasons": [
+      "engineer confirmed"
+     ],
+     "estimates": {}
+    }
+   },
+   {
+    "seq": 30,
+    "work_center_id": "qc1",
+    "process_id": "p_insp",
+    "description": "Final inspection",
+    "setup_min": 0.0,
+    "run_min_per_part": 5.0,
+    "machine_min_per_part": 0.0,
+    "feature_ids": [],
+    "inspection_characteristic_ids": [],
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {}
+    }
+   }
+  ],
+  "questions": [],
+  "confirmations": [],
+  "notes": [],
+  "alternatives": [],
+  "print_spec": null
+ },
+ "inspection": {
+  "part_number": "LEGACY-1",
+  "revision": "A",
+  "kind": null,
+  "characteristics": [
+   {
+    "id": "C001",
+    "feature_id": "F001",
+    "description": "Hole dia 10.00",
+    "nominal": 10.0,
+    "plus": 0.1,
+    "minus": 0.1,
+    "unit": "mm",
+    "gauge": "pin gauge",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.95,
+     "ready": true,
+     "reasons": [],
+     "estimates": {}
+    },
+    "feature_ids": [],
+    "source": null,
+    "count": null,
+    "kind": null,
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": null,
+    "measure": null
+   },
+   {
+    "id": "C002",
+    "feature_id": null,
+    "description": "Overall length 100.00",
+    "nominal": 100.0,
+    "plus": 0.3,
+    "minus": 0.2,
+    "unit": "mm",
+    "gauge": "caliper",
+    "sampling": {
+     "kind": "first_last",
+     "n": null,
+     "aql": null
+    },
+    "operation_seq": 20,
+    "critical": false,
+    "confidence": {
+     "score": 0.5,
+     "ready": true,
+     "reasons": [
+      "engineer confirmed"
+     ],
+     "estimates": {}
+    },
+    "feature_ids": [],
+    "source": null,
+    "count": null,
+    "kind": null,
+    "zone": null,
+    "datum_refs": [],
+    "datum": null,
+    "basic": [],
+    "requirement": null,
+    "pattern": null,
+    "label": null,
+    "measure": null
+   }
+  ],
+  "datums": [],
+  "confirmations": [],
+  "notes": []
+ },
+ "drawing": {
+  "part_number": "LEGACY-1",
+  "revision": "A",
+  "sheet": "A3",
+  "views": [
+   "front",
+   "top",
+   "iso"
+  ],
+  "dimensions": [
+   {
+    "characteristic_id": "C001",
+    "view": "front",
+    "text": "10.00",
+    "balloon": 1
+   },
+   {
+    "characteristic_id": "C002",
+    "view": "front",
+    "text": "100.00",
+    "balloon": 2
+   }
+  ],
+  "svg_path": "/tmp/tmpxf711wge/data/drafts/27c083d80239/drawing.svg",
+  "pdf_path": "/tmp/tmpxf711wge/data/drafts/27c083d80239/drawing.pdf",
+  "dxf_path": "/tmp/tmpxf711wge/data/drafts/27c083d80239/drawing.dxf",
+  "checks": {
+   "all_characteristics_dimensioned": true
+  },
+  "confidence": {
+   "score": 0.95,
+   "ready": true,
+   "reasons": [],
+   "estimates": {}
+  },
+  "required": true,
+  "waivers": []
+ },
+ "status": "approved",
+ "approved_by": "j.approver",
+ "approved_at": "2026-12-14T20:47:01.951+00:00",
+ "approval_sha256": "9a6aa70fff02ce6db45bda1b20fdf84d9b42bc38414964afbf578602e525e7de",
+ "edits": [
+  {
+   "at": "2026-12-14T20:47:01.917+00:00",
+   "by": "j.reviewer",
+   "field": "inspection.characteristics[C002].plus",
+   "old": 0.2,
+   "new": 0.3,
+   "reason": "per print note 4"
+  }
+ ]
+}

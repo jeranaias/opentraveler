@@ -20,7 +20,7 @@ from . import render as R
 from . import scene as scene_mod
 from .draft import kits as kits_of
 from .mesh import Mesh
-from .model import AsmItem, AssemblyDraft, OpSignoff, SerialUnit, approval_hash
+from .model import AsmItem, AssemblyDraft, OpSignoff, SerialUnit, approval_hash_matches
 
 CARRIED_FIXTURE_LIMIT = 12
 
@@ -393,7 +393,7 @@ def is_approval_valid(d: AssemblyDraft) -> bool:
         and (d.approved_by or "").strip()
         and (d.approved_at or "").strip()
         and (d.approval_sha256 or "").strip()
-        and d.approval_sha256 == approval_hash(d)
+        and approval_hash_matches(d, d.approval_sha256)
     )
 
 

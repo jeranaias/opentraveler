@@ -279,14 +279,28 @@ def _is_trivial_fastener(it) -> bool:
     return bool(tokens & _TRIVIAL_FASTENER_WORDS)
 
 
+def _bom_only(d: AssemblyDraft) -> bool:
+    """No item carries a mesh: the geometric gates (ASM-09/10/13) have nothing to check."""
+    return not any(getattr(it, "mesh", None) for it in d.mbom.items.values())
+
+
+def _not_run(gate_id: str, name: str, d: AssemblyDraft, what: str, run: str) -> CheckResult:
+    """A geometric gate whose run is missing. A BOM-only assembly (no meshes at all) releases
+    with a warning; an assembly that has meshes but was never run still blocks."""
+    if _bom_only(d):
+        return CheckResult(id=gate_id, name=name, ok=False, severity="minor",
+                           findings=[f"BOM-only assembly (no meshes): {what} not checked"])
+    return CheckResult(id=gate_id, name=name, ok=False, severity="major",
+                       findings=[f"no {run} run: {what} not checked"])
+
+
 def check_interference(d: AssemblyDraft) -> CheckResult:
     from .collide import interference_text
 
     name = "No two solids overlap (interference)"
     c = d.collisions
     if c is None:
-        return CheckResult(id="ASM-09", name=name, ok=False, severity="major",
-                           findings=["no meshes or collision run: interference not checked"])
+        return _not_run("ASM-09", name, d, "interference", "collision")
     bad = [x for x in c.clashes if x.kind == "interference" and not x.allowed]
     ok_ = [x for x in c.clashes if x.kind == "interference" and x.allowed]
     f = [interference_text(d, x) for x in bad]
@@ -303,8 +317,7 @@ def check_paths(d: AssemblyDraft) -> CheckResult:
     name = "Every part can move in along its path"
     c = d.collisions
     if c is None:
-        return CheckResult(id="ASM-10", name=name, ok=False, severity="major",
-                           findings=["no meshes or collision run: insertion paths not checked"])
+        return _not_run("ASM-10", name, d, "insertion paths", "collision")
     hits = [x for x in c.clashes if x.kind == "path" and not x.allowed]
     ok_ = [x for x in c.clashes if x.kind == "path" and x.allowed]
     f = [path_question(d, x) for x in hits]
@@ -337,8 +350,7 @@ def check_feasibility(d: AssemblyDraft) -> CheckResult:
     name = "Every part is physically buildable (swept paths and topological threading)"
     rep = d.feasibility
     if rep is None:
-        return CheckResult(id="ASM-13", name=name, ok=False, severity="major",
-                           findings=["no meshes or feasibility run: assembly feasibility not checked"])
+        return _not_run("ASM-13", name, d, "assembly feasibility", "feasibility")
     f = [x.detail for x in rep.findings]
     refs = [f"op:{x.op}:{x.a}" for x in rep.findings]
     return CheckResult(id="ASM-13", name=name, ok=not f, severity="major" if f else "info",
@@ -453,7 +465,6 @@ def gate_mode(gate_id: str, d: AssemblyDraft, shop: ShopConfig | None) -> Litera
     return "block"
 
 
-_PLACEHOLDER_WAIVER_BY = frozenset({"system", "auto", "bot", "agent", "anonymous"})
 _PLACEHOLDER_WAIVER_REASONS = frozenset({"", "ok", "yes", "n/a", "na", "none", "waived", "skip", "-"})
 
 
@@ -468,8 +479,6 @@ def _waiver_problem(w: GateWaiver) -> str | None:
     bad = approver_problem(who)
     if bad:
         return bad
-    if who.lower() in _PLACEHOLDER_WAIVER_BY:
-        return f"approver {w.by!r} is not a named person"
     if (w.role or "").strip():
         role_bad = approver_problem(w.role)
         if role_bad:

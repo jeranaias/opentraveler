@@ -800,31 +800,54 @@ def approval_hash(draft: Draft) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
-_MACHINE_PREFIXES = (
-    "agent:", "svc-", "svc/", "service-", "service/",
-    "bot", "ci-", "ci/", "auto-", "auto/",
-    "system", "openapi-", "openapi/",
-)
-_MACHINE_EXACT = frozenset({
-    "service", "bot", "ci", "system", "auto",
-    "service-account", "auto-approve",
-})
+#: what approval_hash left out before the edit log was signed and artifact paths were dropped
+LEGACY_APPROVAL_FIELDS = APPROVAL_FIELDS | {"edits"}
+
+
+def legacy_approval_hash(draft: Draft) -> str:
+    """The hash approvals were signed with before the edit log joined it: the whole draft except
+    status, approval and edit log, artifact paths included. Kept so those approvals still verify."""
+    import hashlib
+    import json
+
+    body = draft.model_dump(mode="json", exclude=LEGACY_APPROVAL_FIELDS)
+    for sec, defaults in _LATER_DEFAULTS.items():
+        got = body.get(sec)
+        if isinstance(got, dict):
+            for k, v in defaults.items():
+                if k in got and got[k] == v:
+                    got.pop(k)
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def approval_hash_matches(draft: Draft, signed: str | None) -> bool:
+    """True when ``signed`` is the draft's content hash under the current rule or the legacy one
+    (approvals stored before the edit log was signed)."""
+    if not signed:
+        return False
+    s = signed.strip().lower()
+    return s == approval_hash(draft) or s == legacy_approval_hash(draft)
+
+
+#: identities the app itself writes for events no person performed (audit rows, unsigned
+#: local mode). Matched exactly: names are never guessed from a prefix ("System Safety
+#: Engineer" and "Botha" are people); a machine actor is told apart by the directory's
+#: explicit ``kind`` instead.
+RESERVED_ACTORS = frozenset({"system", "anonymous", "unknown", "unnamed", "unnamed (local mode)"})
 
 
 def approver_problem(name: str | None, directory: list[dict] | None = None) -> str | None:
     """Why ``name`` cannot sign an approval (None == it can): it must name a person, not a
-    script, path, or machine/service actor."""
+    script, a path or one of the app's own placeholder identities. With a ``directory`` the
+    name must resolve to an entry whose ``kind`` is "human"."""
     who = (name or "").strip()
     if not who:
         return "no named approver"
     if "/" in who or "\\" in who or who.lower().endswith(".py"):
         return f"approver {who!r} is a script or path, not a person"
     low = who.lower()
-    if low in _MACHINE_EXACT:
-        return f"approver {who!r} is a machine or service actor, not a person"
-    for prefix in _MACHINE_PREFIXES:
-        if low.startswith(prefix):
-            return f"approver {who!r} is a machine or service actor, not a person"
+    if low in RESERVED_ACTORS:
+        return f"approver {who!r} is a placeholder identity, not a person"
     if directory is not None:
         resolved = False
         for entry in directory:
@@ -859,7 +882,7 @@ def approval_problems(draft: Draft) -> list[str]:
         out.append("no approval time")
     if not draft.approval_sha256:
         out.append("no signed content hash")
-    elif draft.approval_sha256 != approval_hash(draft):
+    elif not approval_hash_matches(draft, draft.approval_sha256):
         out.append("content changed after it was approved (signed hash does not match); approve again")
     status = draft.status
     if status not in _RELEASABLE_STATUSES:

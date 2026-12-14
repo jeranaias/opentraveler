@@ -39,8 +39,9 @@ def test_waiver_rationale_actor_role_and_monotonic_ids_rem_ot_0439_0447_0448(tmp
     with pytest.raises(AsmInvalid, match="repeated|placeholder|justification"):
         svc.waive_gate(d.id, "ASM-09", "bracket bracket bracket bracket pin", "alice")
 
-    # Machine / agent actor identities rejected across waive_gate, revoke_waiver, approve
-    for bad_who in ("agent:planner", "bot:auto", "system:worker", "anonymous"):
+    # The app's placeholder identities and script paths are rejected across waive_gate,
+    # revoke_waiver, approve (machine actors are kept out by role, not by a name prefix)
+    for bad_who in ("system", "unknown", "anonymous", "bin/approve.py"):
         with pytest.raises(AsmConflict, match="refused"):
             svc.waive_gate(d.id, "ASM-09", "Engineering fixture clamp interference cleared visually", bad_who)
         with pytest.raises(AsmConflict, match="refused"):

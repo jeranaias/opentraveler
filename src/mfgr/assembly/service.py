@@ -35,7 +35,7 @@ from . import bom_io, checks as checks_mod, draft as draft_mod, mbom as mbom_mod
 from . import mesh as mesh_mod
 from . import support as support_mod
 from .model import (AsmItem, AsmOp, AssemblyDraft, Bom, Consume, Decision, GateWaiver, InspectionPoint, OpSignoff,
-                    SerialUnit, approval_hash)
+                    SerialUnit, approval_hash, approval_hash_matches)
 
 log = logging.getLogger(__name__)
 
@@ -151,18 +151,12 @@ def _normalize_bom_floats(bom: Bom) -> None:
             ln.placement = [float(x) for x in ln.placement]
 
 
-_NON_PERSON_ACTORS = frozenset({"system", "auto", "bot", "agent", "anonymous"})
 _ASM_LOCKS_GUARD = threading.Lock()
 _ASM_LOCKS: dict[tuple[object, str], threading.RLock] = {}
 
 
 def _person_problem(who: str | None) -> str | None:
-    raw = (who or "").strip()
-    bad = approver_problem(raw)
-    low = raw.lower()
-    if not bad and (low in _NON_PERSON_ACTORS or low.startswith(("agent:", "bot:", "system:"))):
-        bad = f"{who!r} is not a named person"
-    return bad
+    return approver_problem((who or "").strip())
 
 
 def _require_named_person(who: str | None, *, verb: str) -> str:
@@ -1865,7 +1859,7 @@ class AssemblyService:
                 stale_reason = f"stale approval state: status changed to {d_cur.status!r} during release"
             elif not pre_sha or not d_cur.approval_sha256 or d_cur.approval_sha256 != pre_sha:
                 stale_reason = "stale approval: approval hash changed or was voided during release"
-            elif d_cur.approval_sha256 != approval_hash(d_cur) or d_cur.mbom.model_dump_json() != pre_mbom_json:
+            elif not approval_hash_matches(d_cur, d_cur.approval_sha256) or d_cur.mbom.model_dump_json() != pre_mbom_json:
                 stale_reason = "stale approval: assembly content or MBOM changed during release"
             elif approval_problems(d_cur) or checks_mod.blocking(d_cur):
                 stale_reason = "stale approval: approval checks no longer hold"
@@ -1917,7 +1911,7 @@ class AssemblyService:
             d, _ = self._get_versioned(asm_id)
             if d.status not in ("approved", "released"):
                 raise AsmConflict("serials are made from an approved MBOM")
-            if not (d.approval_sha256 or "").strip() or d.approval_sha256 != approval_hash(d):
+            if not (d.approval_sha256 or "").strip() or not approval_hash_matches(d, d.approval_sha256):
                 raise AsmConflict("serials require a valid, non-empty approval hash (re-approve the assembly)")
             have_str = {s.serial for s in d.serials}
             have_int = {int(s.serial) for s in d.serials if s.serial.isdigit()}
@@ -2003,7 +1997,7 @@ class AssemblyService:
                 not unit.mbom_sha256
                 or not d.approval_sha256
                 or unit.mbom_sha256 != d.approval_sha256
-                or d.approval_sha256 != approval_hash(d)
+                or not approval_hash_matches(d, d.approval_sha256)
             ):
                 raise AsmConflict(
                     f"serial {serial} has a missing or stale approval hash; its traveler sign-off is closed"

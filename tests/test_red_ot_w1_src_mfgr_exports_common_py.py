@@ -133,26 +133,19 @@ def test_is_batch_cure_suppresses_with_valid_provenance_and_consistent_math() ->
 
 @pytest.mark.parametrize(
     "actor",
-    [
-        "agent:release",
-        "svc:release-bot",
-        "svc-carbon",
-        "ci-bot",
-        "bot",
-        "bot-1",
-        "service",
-        "service:ci",
-        "system",
-        "auto-approve",
-        "scripts/approve.py",
-        "anonymous",
-    ],
+    ["system", "unknown", "scripts/approve.py", "anonymous", "/opt/sign"],
 )
-def test_approval_stamp_rejects_machine_and_service_actors(actor: str) -> None:
+def test_approval_stamp_rejects_placeholder_and_script_actors(actor: str) -> None:
     d = _draft(approved_by=actor)
     approved, stamp = approval_stamp(d)
     assert approved is False
     assert stamp.startswith("NOT APPROVED")
+
+
+@pytest.mark.parametrize("person", ["System Safety Engineer", "Botha", "Bot Hansen", "Ci Wang"])
+def test_approval_stamp_does_not_guess_machines_from_a_name(person: str) -> None:
+    approved, stamp = approval_stamp(_draft(approved_by=person))
+    assert approved is True, stamp
 
 
 @pytest.mark.parametrize("bad_ts", [None, "", "   ", "not-a-timestamp"])

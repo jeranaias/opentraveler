@@ -46,7 +46,7 @@ from mfgr.api.carbon import CarbonConfig, basic_release, make_backend, redact_er
 from mfgr.api.store import ACTING_AUTH, NotFound, Store, content_hash, now
 from mfgr.carbon.base import CarbonBackend
 from mfgr.model import (Confidence, Draft, DraftStatus, PartInput, PrintSpec, ReleaseResult, answered_questions,
-                        approver_problem, open_questions)
+                        approval_hash_matches, approver_problem, open_questions)
 
 log = logging.getLogger(__name__)
 
@@ -1332,7 +1332,7 @@ class Service:
         terms = self.store.get_approval_terms(d.id)
         if appr is None:
             reason = "no signed approval on record"
-        elif appr["content_sha256"] != content_hash(d):
+        elif not approval_hash_matches(d, appr["content_sha256"]):
             reason = "draft changed since it was approved"
         elif terms is not None:
             with self._lock:
@@ -1572,7 +1572,7 @@ class Service:
             retry = d.status == DraftStatus.failed and d.approved_by
             if d.status != DraftStatus.approved and not retry:
                 raise Conflict(f"only an approved draft can be released (draft is {d.status.value})")
-            if appr is None or appr["content_sha256"] != content_hash(d):
+            if appr is None or not approval_hash_matches(d, appr["content_sha256"]):
                 raise Conflict("draft content no longer matches the signed approval; approve again")
             st = self.approval_state(d)
             if st is not None and not st["valid"]:
@@ -1603,7 +1603,7 @@ class Service:
                 return
             d = self.store.get_draft(job["draft_id"])
             appr = self.store.get_approval(d.id)
-            if not d.approval_sha256 and appr and appr["content_sha256"] == content_hash(d):
+            if not d.approval_sha256 and appr and approval_hash_matches(d, appr["content_sha256"]):
                 d = d.model_copy(update={"approval_sha256": appr["content_sha256"]})  # approved before the field
             terms = self.store.get_approval_terms(d.id)
             without_drawing = bool(terms and terms["without_drawing"])
@@ -1611,7 +1611,7 @@ class Service:
             invalid_reason: str | None = None
             if d.status != DraftStatus.releasing:
                 invalid_reason = f"draft status is {d.status.value}, expected releasing"
-            elif appr is None or appr["content_sha256"] != content_hash(d):
+            elif appr is None or not approval_hash_matches(d, appr["content_sha256"]):
                 invalid_reason = "draft content no longer matches the signed approval"
             elif st is not None and not st["valid"]:
                 invalid_reason = f"the signed approval no longer holds: {st['reason']}"

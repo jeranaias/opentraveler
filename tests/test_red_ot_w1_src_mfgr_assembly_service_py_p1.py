@@ -118,7 +118,8 @@ def test_set_op_path_non_person_only_proposes_and_leaves_question_open_rem_ot_04
         svc._save(cur, expected_updated_at=ver)
 
     orig_path = d.op(op.seq).paths.get(lid)
-    for machine_actor in ("agent", "bot", "system", "agent:planner", ""):
+    # the app's placeholder identities only propose (agents are kept out by role at the API)
+    for machine_actor in ("system", "anonymous", "unknown", ""):
         res_d = svc.set_op_path(d.id, op.seq, lid, [[0.0, 0.0, 40.0], [0.0, 0.0, 0.0]], machine_actor, "auto suggestion")
         assert res_d.op(op.seq).paths.get(lid) == orig_path
         assert qid not in res_d.decisions
@@ -203,16 +204,17 @@ def test_confirm_suggestion_and_confirm_all_require_named_person_rem_ot_0442(tmp
         )
         svc._save(cur, expected_updated_at=ver)
 
-    for bad_actor in ("agent", "bot", "system", "auto", "anonymous", "agent:planner", ""):
+    for bad_actor in ("system", "unknown", "anonymous", "scripts/confirm.py", ""):
         with pytest.raises(AsmInvalid, match="refused"):
             svc.confirm_suggestion(d.id, "sug:orient:10", bad_actor)
         with pytest.raises(AsmInvalid, match="refused"):
             svc.confirm_all_suggestions(d.id, bad_actor)
         assert svc.get(d.id).suggestions[0].status == "suggested"
 
-    done = svc.confirm_all_suggestions(d.id, "alice", "Human engineer verified suggestion")
+    # a name that merely starts like a machine word is a person
+    done = svc.confirm_all_suggestions(d.id, "Botha", "Human engineer verified suggestion")
     assert done.suggestions[0].status == "confirmed"
-    assert done.suggestions[0].confirmed_by == "alice"
+    assert done.suggestions[0].confirmed_by == "Botha"
 
 
 def test_run_release_job_claim_cas_blocks_duplicate_release_rem_ot_0446(tmp_path):

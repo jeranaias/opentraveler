@@ -843,18 +843,19 @@ _LATER_WAIVER = {"op_seq": None, "part_ref": "", "role": ""}
 _LATER_TOP = {"allow_overlap": [], "tolerances": {}, "waivers": [], "process_pack": None, "suggestions": []}
 
 
-def approval_hash(d: AssemblyDraft) -> str:
+def _signed_body(d: AssemblyDraft, *, legacy: bool) -> dict:
     body = d.model_dump(mode="json", include=set(_SIGNED))
     if isinstance(body.get("mbom"), dict):
         body["mbom"].pop("next_line_seq", None)
     for k, v in _LATER_TOP.items():
         if body.get(k) == v:
             body.pop(k, None)
-    for s in body.get("suggestions", []):
-        if isinstance(s, dict):
-            s.pop("status", None)
-            s.pop("confirmed_by", None)
-            s.pop("confirmed_at", None)
+    if not legacy:
+        for s in body.get("suggestions", []):
+            if isinstance(s, dict):
+                s.pop("status", None)
+                s.pop("confirmed_by", None)
+                s.pop("confirmed_at", None)
     for op in body.get("operations", []):
         for k, v in _LATER_OP.items():
             if op.get(k) == v:
@@ -863,7 +864,25 @@ def approval_hash(d: AssemblyDraft) -> str:
         for k, v in _LATER_WAIVER.items():
             if w.get(k) == v:
                 w.pop(k, None)
-    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    return body
+
+
+def approval_hash(d: AssemblyDraft) -> str:
+    return hashlib.sha256(json.dumps(_signed_body(d, legacy=False), sort_keys=True).encode()).hexdigest()
+
+
+def legacy_approval_hash(d: AssemblyDraft) -> str:
+    """The hash assembly approvals were signed with before suggestion confirmations left it
+    (suggestion status, confirmed_by and confirmed_at were signed). Kept so they still verify."""
+    return hashlib.sha256(json.dumps(_signed_body(d, legacy=True), sort_keys=True).encode()).hexdigest()
+
+
+def approval_hash_matches(d: AssemblyDraft, signed: str | None) -> bool:
+    """True when ``signed`` is the assembly's content hash under the current or the legacy rule."""
+    if not signed:
+        return False
+    s = signed.strip().lower()
+    return s == approval_hash(d) or s == legacy_approval_hash(d)
 
 
 def approval_problems(d: AssemblyDraft) -> list[str]:
@@ -877,7 +896,7 @@ def approval_problems(d: AssemblyDraft) -> list[str]:
         out.append("no approval time")
     if not d.approval_sha256:
         out.append("no signed content hash")
-    elif d.approval_sha256 != approval_hash(d):
+    elif not approval_hash_matches(d, d.approval_sha256):
         out.append("content changed after it was approved (signed hash does not match); approve again")
     return out
 

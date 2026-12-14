@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import random
 
-from mfgr.model import (BBox, Characteristic, Confidence, Draft, DraftStatus, Drawing, Feature, FeatureKind,
-                        InspectionPlan, Material, Operation, PartGeometry, PartInput, Routing, SamplingRule,
-                        ShopConfig, StockKind, Vec3, WorkCenter, approval_hash, approver_problem)
+from mfgr.model import (RESERVED_ACTORS, BBox, Characteristic, Confidence, Draft, DraftStatus, Drawing, Feature,
+                        FeatureKind, InspectionPlan, Material, Operation, PartGeometry, PartInput, Routing,
+                        SamplingRule, ShopConfig, StockKind, Vec3, WorkCenter, approval_hash, approver_problem)
 
 TEST_APPROVER = "Test Approver"
-_MACHINE_APPROVER_PREFIXES = (
-    "agent:", "svc:", "svc-", "service:", "bot:", "system:", "auto-", "machine:", "worker:",
-)
 
 
 def signed(d: Draft, by: str = TEST_APPROVER, at: str = "2026-11-28T12:00:00Z", *, strict: bool = False) -> Draft:
@@ -19,13 +16,13 @@ def signed(d: Draft, by: str = TEST_APPROVER, at: str = "2026-11-28T12:00:00Z", 
     again after changing a signed draft, as an approver would have to.
 
     Note: ``mfgr.api.app`` / ``mfgr.model.approval_problems`` is the authoritative production
-    approval gate; this helper rejects explicit machine/agent actors and, when ``strict=True``,
+    approval gate; this helper rejects the app's placeholder identities and, when ``strict=True``,
     enforces full ``approver_problem`` checks while keeping ``strict=False`` backwards-compatible
     for negative approval-gate tests.
     """
     norm = (by or "").strip().lower()
-    if norm in {"agent", "bot", "system", "worker"} or norm.startswith(_MACHINE_APPROVER_PREFIXES):
-        raise ValueError(f"refusing machine/agent approver {by!r} in test fixture")
+    if norm in RESERVED_ACTORS:
+        raise ValueError(f"refusing placeholder approver {by!r} in test fixture")
     if strict:
         problem = approver_problem(by)
         if problem:

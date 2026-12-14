@@ -36,7 +36,7 @@ from mfgr.assembly import scene as scene_mod
 from mfgr.assembly import support as support_mod
 from mfgr.assembly.bom_io import to_rows
 from mfgr.assembly.draft import kits
-from mfgr.assembly.model import approval_hash
+from mfgr.assembly.model import approval_hash, approval_hash_matches
 from mfgr.assembly.service import AsmConflict, AsmInvalid, AsmNotFound, AssemblyService
 
 MAX_BYTES = 200 * 1024 * 1024
@@ -160,7 +160,7 @@ def view(svc: AssemblyService, asm_id: str) -> dict:
     out["bom_rows"] = {"ebom": to_rows(d.ebom), "mbom": to_rows(d.mbom)}
     out["diff"] = mbom_mod.diff(d)
     out["kits"] = kits(d)
-    out["approval_valid"] = bool(d.approval_sha256 and d.approval_sha256 == approval_hash(d))
+    out["approval_valid"] = approval_hash_matches(d, d.approval_sha256)
     job = svc.last_release(asm_id) if d.status == "released" else None
     out["release"] = None if not job else {"backend": job["backend"], "by": job["requested_by"],
                                            "at": job["updated_at"], "result": job.get("result")}

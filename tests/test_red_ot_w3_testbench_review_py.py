@@ -24,7 +24,7 @@ def test_approve_requires_explicit_testbench_context_and_is_deterministic(monkey
         review.approve(d)
 
     with pytest.raises(ValueError, match="invalid testbench reviewer"):
-        review.approve(d, testbench_context=True, reviewer="agent:auto")
+        review.approve(d, testbench_context=True, reviewer="system")
 
     s1 = review.approve(d, testbench_context=True)
     s2 = review.approve(d, testbench_context=True)
