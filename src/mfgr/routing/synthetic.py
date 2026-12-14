@@ -17,6 +17,7 @@ import numpy as np
 from mfgr.model import BBox, Feature, FeatureKind, PartGeometry, PartInput, ShopConfig, StockKind, Tolerance, Vec3
 
 _log = logging.getLogger(__name__)
+
 K = FeatureKind
 
 TRUE_RUN_BIAS = {
