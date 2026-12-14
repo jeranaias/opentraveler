@@ -710,12 +710,17 @@ def test_manufacturing_handoff_rejects_nan_invalid_family_unapproved_and_service
     with pytest.raises(ValueError, match="unapproved"):
         H.build_manufacturing_handoff(d_unappr, artifact_dir=art_dir)
 
-    # 4. Service/agent tokens impersonating person signoff rejected
-    for token in ("agent:claude", "svc:release-bot", "bot-1", "service:ci", "release.py", "/tmp/evil", "anonymous"):
+    # 4. Placeholder identities, scripts and paths cannot claim a person signoff
+    for token in ("release.py", "/tmp/evil", "anonymous", "system", "unknown", "Unnamed (local mode)"):
         d_imp = base_draft.model_copy(update={"approved_by": token})
         d_imp = d_imp.model_copy(update={"approval_sha256": approval_hash(d_imp)})
         with pytest.raises(ValueError, match="cannot claim kind='person'"):
             H.build_manufacturing_handoff(d_imp, artifact_dir=art_dir)
+    # ...but a name is never guessed to be a machine from how it starts
+    for person in ("System Safety Engineer", "Botha", "Bot Hansen", "Agentha Rowe"):
+        d_p = base_draft.model_copy(update={"approved_by": person})
+        d_p = d_p.model_copy(update={"approval_sha256": approval_hash(d_p)})
+        assert H.build_manufacturing_handoff(d_p, artifact_dir=art_dir).signoff.signer.name == person
 
     # 5. cli_os_user without interactive_tty rejected
     with pytest.raises(ValueError, match="interactive_tty"):

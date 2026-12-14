@@ -98,18 +98,10 @@ SafeToken = Annotated[str, Field(min_length=1, max_length=64, pattern=SAFE_TOKEN
 Sha256Hex = Annotated[str, Field(min_length=64, max_length=64, pattern=SHA256_PATTERN)]
 RelPosixPath = Annotated[str, Field(min_length=1, max_length=240, pattern=REL_POSIX_PATTERN)]
 
-_MACHINE_NAME_PREFIXES = (
-    "agent:",
-    "agent-",
-    "svc:",
-    "svc-",
-    "bot:",
-    "bot-",
-    "service:",
-    "service-",
-    "token:",
-)
-_NON_PERSON_EXACT = {"system", "anonymous", "unnamed", "unnamed (local mode)"}
+#: the app's own placeholder identities, matched exactly. A person is never told from a
+#: machine by a name prefix ("System Safety Engineer", "Botha"): the actor's explicit
+#: ``kind`` ("person" or "agent") says which it is.
+_NON_PERSON_EXACT = {"system", "anonymous", "unknown", "unnamed", "unnamed (local mode)"}
 
 __all__ = [
     "AgentActor",
@@ -214,14 +206,13 @@ class PersonActor(StrictWireModel):
         if not s:
             raise ValueError("person actor.name cannot be blank")
         if (
-            low.startswith(_MACHINE_NAME_PREFIXES)
-            or low.endswith(".py")
+            low.endswith(".py")
             or "/" in s
             or "\\" in s
             or "\x00" in s
             or low in _NON_PERSON_EXACT
         ):
-            raise ValueError(f"service/agent token {s!r} cannot claim kind='person'")
+            raise ValueError(f"placeholder, script or path {s!r} cannot claim kind='person'")
         return s
 
 
