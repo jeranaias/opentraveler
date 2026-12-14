@@ -339,7 +339,7 @@ def read_glb(path: str | Path) -> Mesh:
         if ni in path:
             raise ValueError(f"GLB node graph contains a cycle at node {ni}")
         if depth > 256:
-            raise ValueError(f"GLB node graph exceeds maximum depth of 256")
+            raise ValueError("GLB node graph exceeds maximum depth of 256")
         path.add(ni)
         nd = gltf["nodes"][ni]
         M = parent @ node_mat(nd)

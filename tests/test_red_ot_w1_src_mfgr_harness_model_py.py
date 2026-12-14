@@ -12,7 +12,6 @@ REM-OT-1331: Numeric aerospace fields (length_mm, diameter_mm, qty, mass_g,
 
 from __future__ import annotations
 
-import math
 import tempfile
 from pathlib import Path
 
@@ -29,11 +28,9 @@ from mfgr.harness.model import (
     HarnessAccessory,
     HarnessComponent,
     HarnessSpec,
-    Pin,
     Splice,
     Wire,
     load_harness,
-    save_harness,
 )
 
 

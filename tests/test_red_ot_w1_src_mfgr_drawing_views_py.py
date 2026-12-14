@@ -19,7 +19,6 @@ from mfgr.drawing.views import (
     ViewCircle,
     _n,
     frame_for,
-    project_view,
 )
 
 

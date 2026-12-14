@@ -17,19 +17,13 @@ The fix should:
      used by the text creator.
 """
 
-import math
 import re
-import textwrap
 
-import pytest
 
 from mfgr.drawing.sheet import (
-    BORDER,
     DIMS,
     TEXT,
-    VISIBLE,
     Circle,
-    Line,
     Poly,
     Sheet,
     Text,

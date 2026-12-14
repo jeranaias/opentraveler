@@ -10,7 +10,6 @@ that use it are never marked ready until an engineer confirms them.
 from __future__ import annotations
 
 import math
-import re
 
 # (upper bound of nominal size in mm, +/- deviation in mm)
 LINEAR_STEPS: tuple[tuple[float, float], ...] = (

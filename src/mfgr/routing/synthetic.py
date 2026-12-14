@@ -14,9 +14,9 @@ import math
 
 import numpy as np
 
-_log = logging.getLogger(__name__)
-
 from mfgr.model import BBox, Feature, FeatureKind, PartGeometry, PartInput, ShopConfig, StockKind, Tolerance, Vec3
+
+_log = logging.getLogger(__name__)
 
 K = FeatureKind
 
