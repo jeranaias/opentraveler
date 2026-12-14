@@ -9,9 +9,13 @@ const fmtWhen = (iso: string) => {
 };
 
 /** Shop > Review rules: the kinds of decision the shop always accepts, who set each and when. */
-export function ReviewRulesSection(props: { refresh: number; version?: string; toast: (m: string, err?: boolean) => void; onCount?: (n: number) => void }) {
-  const [rules, setRules] = useState<ReviewRule[] | null>(null);
-  const [me, setMe] = useState<Me | null>(null);
+export function ReviewRulesSection(props: {
+  refresh: number; version?: string; toast: (m: string, err?: boolean) => void; onCount?: (n: number) => void;
+  /** first-render state (server render and tests); the browser still loads both from the API */
+  initialRules?: ReviewRule[] | null; initialMe?: Me | null;
+}) {
+  const [rules, setRules] = useState<ReviewRule[] | null>(props.initialRules ?? null);
+  const [me, setMe] = useState<Me | null>(props.initialMe ?? null);
   const [meErr, setMeErr] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const [err, setErr] = useState<string | null>(null);

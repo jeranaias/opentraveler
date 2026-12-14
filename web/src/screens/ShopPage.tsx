@@ -47,6 +47,13 @@ function sanitizeUrlAdd(raw: string | null, page: PageSection): Record<string, u
   }
 }
 
+/** Whether clicking a link with unsaved shop edits should ask before leaving: only in-app
+ *  hash navigation off the Shop page does. Downloads, new tabs and external links stay. */
+export function shouldConfirmLeave(href: string, download: boolean, target: string | null | undefined): boolean {
+  if (download || (target && target !== "_self")) return false;
+  return href.startsWith("#") && !href.startsWith("#/shop");
+}
+
 /** `#/shop/<section>?row=&field=&add=<json>` */
 export function parseShopHash(hash: string): { page: PageSection; focus: Focus | null } {
   const m = /^#\/shop(?:\/([^/?]+))?(?:\?(.*))?$/.exec(hash);
@@ -126,26 +133,33 @@ export function ShopPage(props: {
     return () => window.removeEventListener("beforeunload", on);
   }, [anyDirty]);
   // leaving the Shop page (header link, Back, or hash navigation) with unsaved edits asks first
-  const skipHashConfirm = useRef(false);
+  // the hash a confirmed link click is about to navigate to: its hashchange is not asked again.
+  // Kept as the exact target so a click that never changes the hash cannot wave a later
+  // navigation through.
+  const skipHashConfirm = useRef<string | null>(null);
   useEffect(() => {
     if (!anyDirty) return;
     const onClick = (e: MouseEvent) => {
       const a = (e.target as HTMLElement | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
       const href = a?.getAttribute("href") ?? "";
-      if (!a || href.startsWith("#/shop")) return;
+      // only in-app hash links leave the page; a download (Export CSV clicks a blob link),
+      // a new tab or an external link does not, so it neither asks nor arms the skip
+      if (!a || !shouldConfirmLeave(href, a.hasAttribute("download"), a.target)) return;
       if (!window.confirm("The shop has unsaved changes. Leave and lose them?")) {
         e.preventDefault();
         e.stopPropagation();
       } else {
-        skipHashConfirm.current = true;
+        skipHashConfirm.current = a.hash; // normalized like the hashchange URL (percent-encoding)
       }
     };
     const onHash = (e: HashChangeEvent) => {
-      if (skipHashConfirm.current) { skipHashConfirm.current = false; return; }
       const next = new URL(e.newURL).hash;
+      const skip = skipHashConfirm.current;
+      skipHashConfirm.current = null;
+      if (skip !== null && skip === next) return;
       if (next.startsWith("#/shop")) return;
       if (!window.confirm("The shop has unsaved changes. Leave and lose them?")) {
-        skipHashConfirm.current = true;
+        skipHashConfirm.current = new URL(e.oldURL).hash;
         history.replaceState(null, "", e.oldURL);
         window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL: e.newURL, newURL: e.oldURL }));
       }

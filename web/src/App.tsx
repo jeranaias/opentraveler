@@ -18,6 +18,11 @@ const ComparePage = lazy(() => loadCompare().then((m) => ({ default: m.ComparePa
 const AssembliesList = lazy(() => loadAssemblies().then((m) => ({ default: m.AssembliesList })));
 const AssemblyPage = lazy(() => loadAssembly().then((m) => ({ default: m.AssemblyPage })));
 
+/** Shown when the sign-in probe fails. The page is not read-only: the server still decides,
+ *  per request, whether a change is allowed, so say only what is known. */
+const AUTH_UNKNOWN_NOTE =
+  "Could not confirm who is signed in. Approving needs a confirmed sign-in, and the server still checks every change. Reload once sign-in is back.";
+
 function PageLoading() {
   return <div className="page route-loading" aria-busy="true" aria-label="Loading"><div className="sk-line" style={{ width: "32%" }} /><div className="sk-line" style={{ width: "58%" }} /></div>;
 }
@@ -148,7 +153,7 @@ export function App(props: { initialHealth?: HealthInfo | null; initialMe?: Me |
       const probeFailed = meRes.status === "rejected" || healthRes.status === "rejected" || (!nextMe && !nextHealth);
       if (probeFailed) {
         setAuthState("unknown");
-        setAuthError("Sign-in verification failed; operating in read-only safe mode.");
+        setAuthError(AUTH_UNKNOWN_NOTE);
       } else {
         setAuthState(resolveAuthState(nextMe, nextHealth));
         setAuthError(null);
@@ -156,7 +161,7 @@ export function App(props: { initialHealth?: HealthInfo | null; initialMe?: Me |
     })().catch(() => {
       if (!off) {
         setAuthState("unknown");
-        setAuthError("Sign-in verification failed; operating in read-only safe mode.");
+        setAuthError(AUTH_UNKNOWN_NOTE);
       }
     });
     return () => { off = true; };
@@ -301,7 +306,7 @@ export function App(props: { initialHealth?: HealthInfo | null; initialMe?: Me |
       )}
       {authError && authState === "unknown" && (
         <div className="auth-banner err" role="alert">
-          <b>SIGN-IN UNAVAILABLE — READ-ONLY SAFE MODE</b>
+          <b>SIGN-IN NOT CONFIRMED</b>
           <span className="auth-banner-note">{authError}</span>
         </div>
       )}

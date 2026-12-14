@@ -178,6 +178,11 @@ test("Auth/role SSR rendering is fail-closed when me is null or lacks approver",
   assert.ok(proxyNoMeHtml.includes("Checking sign-in..."), "unresolved identity must stay in checking state");
   assert.ok(!proxyNoMeHtml.includes("Local mode"), "unresolved proxy identity must not grant Local mode");
 
+  // a failed probe says what is known and does not claim a read-only mode nothing enforces
+  const probeFailedHtml = renderToStaticMarkup(createElement(App, { initialHealth: null, initialMe: null }));
+  assert.ok(probeFailedHtml.includes("SIGN-IN NOT CONFIRMED"), probeFailedHtml.slice(0, 400));
+  assert.ok(!/read-only/i.test(probeFailedHtml), "the banner must not promise a read-only mode");
+
   const draft: Draft = {
     id: "d-auth-1",
     status: "in_review",
@@ -210,6 +215,18 @@ test("Auth/role SSR rendering is fail-closed when me is null or lacks approver",
     drawingChoice: null, onClose: () => {}, onApprove: async () => null,
   }));
   assert.ok(approveReviewerOnly.includes("needs the approver role"));
+});
+
+test("Shop leave-guard asks only for in-app hash navigation, never for a download", async () => {
+  const { shouldConfirmLeave } = await vite.ssrLoadModule("/src/screens/ShopPage.tsx");
+  assert.equal(shouldConfirmLeave("#/decisions", false, ""), true);
+  assert.equal(shouldConfirmLeave("#/?project=Atlas%20Robotics", false, null), true);
+  assert.equal(shouldConfirmLeave("#/shop/materials", false, ""), false, "moving within the Shop page stays");
+  // Export CSV clicks a hidden <a download href="blob:...">: no prompt, and no skip armed
+  assert.equal(shouldConfirmLeave("blob:http://127.0.0.1/abc", true, ""), false);
+  assert.equal(shouldConfirmLeave("#/decisions", true, ""), false, "any download link stays on the page");
+  assert.equal(shouldConfirmLeave("#/decisions", false, "_blank"), false, "a new tab does not leave");
+  assert.equal(shouldConfirmLeave("https://example.com/", false, ""), false);
 });
 
 test("DrawingTab.prepareSvg strips active SVG payloads and preserves geometric elements", async () => {
@@ -458,10 +475,23 @@ test("UploadDialog.parseFilename preserves suffixes, ReviewRulesSection is fail-
   }));
   assert.ok(uploadHtml.includes("New item"));
 
-  const rrHtml = renderToStaticMarkup(createElement(ReviewRulesSection, {
-    refresh: 0, toast: () => {},
+  // rules are present in every render, so only the role decides whether Delete shows; the
+  // approver render is the control that proves the check can fail
+  const rule = { id: "rr-1", name: "General tolerance", cause: "general_tolerance", created_by: "a.approver",
+    created_at: "2026-01-01T00:00:00Z" };
+  const rr = (initialMe: Me | null) => renderToStaticMarkup(createElement(ReviewRulesSection, {
+    refresh: 0, toast: () => {}, initialRules: [rule], initialMe,
   }));
-  assert.ok(!rrHtml.includes("Delete rule"), "ReviewRulesSection SSR must not show Delete button without authenticated approver");
+  const rrApprover = rr({ user: "a.approver", roles: ["reviewer", "approver"], mode: "proxy", label: null });
+  assert.ok(rrApprover.includes("General tolerance"), "the seeded rule must render");
+  assert.ok(rrApprover.includes("Delete rule"), "an approver sees Delete (control)");
+  const rrNoMe = rr(null);
+  assert.ok(rrNoMe.includes("General tolerance") && !rrNoMe.includes("Delete rule"),
+    "ReviewRulesSection must not show Delete without a signed-in identity");
+  const rrReviewer = rr({ user: "r.only", roles: ["reviewer"], mode: "proxy", label: null });
+  assert.ok(rrReviewer.includes("General tolerance") && !rrReviewer.includes("Delete rule"),
+    "ReviewRulesSection must not show Delete to a reviewer without the approver role");
+  assert.ok(rrReviewer.includes("needs the approver role"));
 
   // Empty buffer, invalid edgeAngle, and malformed binary all reject cleanly.
   await assert.rejects(() => parseGlbBuffer(new ArrayBuffer(0), null), /Empty or invalid GLB buffer/);
