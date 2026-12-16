@@ -24,7 +24,7 @@ on:
       - ".github/workflows/drawings.yml"
   # feature branches run through their pull request only, so a lane push starts one run, not two
   push:
-    branches: [main, drawing/integ1]
+    branches: [main, "drawing/**"]
     paths:
       - "src/mfgr/drawing/**"
       - "src/mfgr/drawing_lint/**"
@@ -47,7 +47,6 @@ on:
 
 permissions:
   contents: read
-  actions: read  # the pixel diff downloads the last successful run's sheets (read only)
 
 # Cancel stale PR runs on force-push/update, but never cancel main or scheduled runs mid-flight.
 concurrency:
@@ -63,6 +62,9 @@ jobs:
     name: sheet ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read  # the pixel diff downloads the last successful run's sheets (read only)
     strategy:
       fail-fast: false
       matrix:
@@ -71,8 +73,8 @@ jobs:
     steps:
       - name: Start clock
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.12"
           enable-cache: true
@@ -83,48 +85,76 @@ jobs:
           uv sync --frozen --python 3.12
           echo "SYNC_SECONDS=$(( $(date +%s) - t ))" >> "$GITHUB_ENV"
       - name: Cache the built STEP
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .step-cache
           key: step-${{ matrix.part }}-${{ hashFiles(format('examples/hero/{0}.py', matrix.part), 'examples/hero/_common.py', 'uv.lock') }}
       - name: Draft, lint, audit and render
         id: draw
+        env:
+          PART: ${{ matrix.part }}
         run: |
           t=$(date +%s)
           set +e
-          uv run --frozen --with "$PYPDFIUM2" python scripts/review_drawings.py \
-            --out out/ci --part "${{ matrix.part }}" --step-cache .step-cache --json > out-summary.json
+          uv run --no-sync --with "$PYPDFIUM2" python scripts/review_drawings.py \
+            --out out/ci --part "$PART" --step-cache .step-cache --json > out-summary.json
           rc=$?
           set -e
           cat out-summary.json
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           echo "SCRIPT_SECONDS=$(( $(date +%s) - t ))" >> "$GITHUB_ENV"
           # 0 passes the linter, 1 drew but fails it (the aggregate decides), 2 did not draw
-          if [ "$rc" -ge 2 ]; then echo "::error title=${{ matrix.part }}::the sheet did not draw (rc=$rc)"; fi
+          if [ "$rc" -eq 1 ]; then
+            echo "::warning title=$PART::sheet drew with linter failures (rc=1); aggregate gate will decide"
+          elif [ "$rc" -ge 2 ]; then
+            echo "::error title=$PART::the sheet did not draw (rc=$rc)"
+          fi
       - name: Pixel diff against the last successful run (information only)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE: ${{ github.base_ref || github.ref_name }}
+          PART: ${{ matrix.part }}
+          BASE: ${{ github.base_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          d=out/ci/${{ matrix.part }}
+          d="out/ci/$PART"
           [ -f "$d/sheet.png" ] || exit 0
-          id=$(gh run list -R "$GITHUB_REPOSITORY" -w drawings.yml -b "$BASE" -s success -L 1 --json databaseId -q '.[0].databaseId' || true)
-          if [ -z "$id" ]; then echo '{"note": "no earlier successful run on '"$BASE"'"}' > "$d/pixdiff.json"; exit 0; fi
-          gh run download "$id" -R "$GITHUB_REPOSITORY" -n "drawing-${{ matrix.part }}" -D baseline || true
+          id=""
+          if [ -n "$BASE" ]; then
+            id=$(gh run list -R "$GITHUB_REPOSITORY" -w drawings.yml -b "$BASE" -s success -L 1 --json databaseId -q '.[0].databaseId' || true)
+          fi
+          if [ -z "$id" ] && [ -n "$DEFAULT_BRANCH" ]; then
+            id=$(gh run list -R "$GITHUB_REPOSITORY" -w drawings.yml -b "$DEFAULT_BRANCH" -s success -L 1 --json databaseId -q '.[0].databaseId' || true)
+          fi
+          if [ -z "$id" ]; then
+            id=$(gh run list -R "$GITHUB_REPOSITORY" -w drawings.yml -s success -L 1 --json databaseId -q '.[0].databaseId' || true)
+          fi
+          if [ -z "$id" ]; then
+            printf '{"note": "no earlier successful run found"}\n' > "$d/pixdiff.json"
+            exit 0
+          fi
+          rm -rf baseline && mkdir -p baseline
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n "drawing-$PART" -D baseline || true
           old=$(find baseline -name sheet.png | head -1)
-          if [ -z "$old" ]; then echo '{"note": "baseline run '"$id"' has no sheet"}' > "$d/pixdiff.json"; exit 0; fi
-          uv run --frozen python scripts/scoreboard.py pixdiff "$d/sheet.png" "$old" "$d/diff.png"
+          if [ -z "$old" ]; then
+            printf '{"note": "baseline run %s has no sheet"}\n' "$id" > "$d/pixdiff.json"
+            exit 0
+          fi
+          uv run --no-sync --with "$PYPDFIUM2" python scripts/scoreboard.py pixdiff "$d/sheet.png" "$old" "$d/diff.png"
       - name: Job timing
         if: always()
+        env:
+          PART: ${{ matrix.part }}
+          DRAW_RC: ${{ steps.draw.outputs.rc }}
         run: |
-          mkdir -p out/ci/${{ matrix.part }}
+          mkdir -p "out/ci/$PART"
           now=$(date +%s)
           printf '{"job_seconds": %s, "sync_seconds": %s, "script_seconds": %s, "rc": "%s"}\n' \
-            "$(( now - JOB_START ))" "${SYNC_SECONDS:-null}" "${SCRIPT_SECONDS:-null}" "${{ steps.draw.outputs.rc }}" \
-            > out/ci/${{ matrix.part }}/timing.json
-          cat out/ci/${{ matrix.part }}/timing.json
-      - uses: actions/upload-artifact@v7
+            "$(( now - JOB_START ))" "${SYNC_SECONDS:-null}" "${SCRIPT_SECONDS:-null}" "$DRAW_RC" \
+            > "out/ci/$PART/timing.json"
+          cat "out/ci/$PART/timing.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: drawing-${{ matrix.part }}
@@ -152,15 +182,20 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: drawing-*
           path: art
       - name: Scoreboard, published-sheet gate and balloon audit
-        run: python3 scripts/scoreboard.py aggregate art
-      - uses: actions/upload-artifact@v7
+        run: uv run --no-project --python 3.12 python scripts/scoreboard.py aggregate art
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: drawings-aggregate
