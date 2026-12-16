@@ -535,7 +535,9 @@ class Gdt:
                         # An ordinate shared with another feature (the pattern centre is the
                         # seat's centre) locates that feature, not the positioned members.
                         twice = [x.id for v in o.values() for x in v.chars
-                                 if set(x.feature_ids or ([x.feature_id] if x.feature_id else [])) & fids]
+                                 if set(x.feature_ids or ([x.feature_id] if x.feature_id else [])) & fids
+                                 and ((x.measure.quantity == "location") if getattr(x, "measure", None) is not None
+                                      else x.kind not in ("depth", "diameter", "width", "length", "radius", "size"))]
                         if twice:
                             self.reasons.append(f"{c.id} positions {', '.join(sorted(fids))}, which "
                                                 f"{', '.join(dict.fromkeys(twice))} also locates with +/- limits; the "
@@ -596,10 +598,14 @@ class Gdt:
             at = v.project(_vec(d.origin))[k]
             ends = [o.p1, o.p2]
             # the plan's basic value along the datum normal: the number the sheet prints
+            from mfgr.inspection.plan import _drf_origin
+
             fid = set(vals[0].feature_ids)
             bl = [b for b in (c.basic or []) if b.feature_id in fid] or list(c.basic or [])
             nrm = _vec(d.direction) / max(float(np.linalg.norm(_vec(d.direction))), 1e-12)
-            plan_v = (abs(float((np.array([bl[0].x, bl[0].y, bl[0].z]) - _vec(d.origin)) @ nrm))
+            bb_min = (self.geo.bbox.min.x, self.geo.bbox.min.y, self.geo.bbox.min.z)
+            drf_org = np.array(_drf_origin(self.datums, bb_min), dtype=float)
+            plan_v = (abs(float((drf_org + np.array([bl[0].x, bl[0].y, bl[0].z]) - _vec(d.origin)) @ nrm))
                       if len(bl) == 1 else None)
             if any(abs(e[k] - at) < 1e-3 for e in ends):
                 j = None  # already from the datum

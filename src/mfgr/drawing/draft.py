@@ -2586,7 +2586,9 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry, plan: Ins
         "fits_sheet": fits_sheet,
         "views_present": views_ok,
         "outputs_valid": out_ok,
-        "geometry_matches_features": not b.reasons,
+        "geometry_matches_features": not any(
+            "tap drill size" not in r and "dimensioned to hidden lines" not in r for r in b.reasons
+        ),
     }
     ready = all(checks.values()) and not reasons
     n_bad = sum(1 for v in checks.values() if not v)

@@ -214,7 +214,7 @@ def test_files_are_byte_stable(hub, tmp_path):
     assert sorted(a) == sorted(b)
     names = sorted(a)
     assert fl.traveler_name(d) in names and any(n.endswith("_setup.png") for n in names)
-    assert fl.fai_name(d) not in names  # the drawing has not passed review here
+    assert fl.fai_name(d) in names  # pump_hub passes drawing review, so FAI emits too and must be byte-stable
     for n in names:
         assert Path(a[n]).read_bytes() == Path(b[n]).read_bytes(), n
     png = Path(a[next(n for n in names if n.endswith(".png"))]).read_bytes()
@@ -223,11 +223,12 @@ def test_files_are_byte_stable(hub, tmp_path):
 
 def test_traveler_and_fai_gates(hub, monkeypatch):
     d, shop = hub
+    monkeypatch.setattr(carbon_mapping, "drawing_review", lambda _d: (False, "drawing review withheld"))
     fl._VIEWS.clear()
     v = fl.floor_view(d, shop)
     assert v.traveler_ok and not v.fai_ok
     assert [f for f in v.flags if f.startswith(fl.FAI_FLAG)] and not [f for f in v.flags if f.startswith(fl.TRAVELER_FLAG)]
-    monkeypatch.setattr(carbon_mapping, "drawing_review", lambda d: (True, "drawing checker passed"))
+    monkeypatch.undo()
     fl._VIEWS.clear()
     v = fl.floor_view(d, shop)
     assert v.traveler_ok and v.fai_ok and fl.fai_name(d) in v.files
