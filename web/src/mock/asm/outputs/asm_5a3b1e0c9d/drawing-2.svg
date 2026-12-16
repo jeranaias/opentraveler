@@ -1744,41 +1744,41 @@
 <text x="321.200" y="273.300" font-size="2.50" textLength="8.335" lengthAdjust="spacingAndGlyphs" xml:space="preserve">SHEET</text>
 <text x="321.200" y="277.262" font-size="3.50" textLength="4.865" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1/1</text>
 <text x="366.200" y="273.300" font-size="2.50" textLength="6.668" lengthAdjust="spacingAndGlyphs" xml:space="preserve">DATE</text>
-<text x="366.200" y="277.262" font-size="3.50" textLength="17.899" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2026-12-04</text>
+<text x="366.200" y="277.262" font-size="3.50" textLength="17.899" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2026-12-16</text>
 <text x="231.200" y="281.300" font-size="2.50" textLength="9.443" lengthAdjust="spacingAndGlyphs" xml:space="preserve">DRAWN</text>
 <text x="291.200" y="281.300" font-size="2.50" textLength="12.223" lengthAdjust="spacingAndGlyphs" xml:space="preserve">CHECKED</text>
 <text x="351.200" y="281.300" font-size="2.50" textLength="13.893" lengthAdjust="spacingAndGlyphs" xml:space="preserve">APPROVED</text>
-<text x="236.305" y="228.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
-<text x="245.200" y="228.750" font-size="2.50" textLength="14.727" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-RAIL-201</text>
-<text x="291.200" y="228.750" font-size="2.50" textLength="9.030" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Side rail</text>
-<text x="389.305" y="228.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2</text>
-<text x="402.610" y="228.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
-<text x="236.305" y="222.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2</text>
-<text x="245.200" y="222.750" font-size="2.50" textLength="14.588" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-XMB-202</text>
-<text x="291.200" y="222.750" font-size="2.50" textLength="16.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Cross member</text>
-<text x="389.305" y="222.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3</text>
-<text x="402.610" y="222.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
-<text x="236.305" y="216.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3</text>
-<text x="245.200" y="216.750" font-size="2.50" textLength="16.115" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-DECK-203</text>
-<text x="291.200" y="216.750" font-size="2.50" textLength="12.505" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Deck panel</text>
-<text x="389.305" y="216.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
-<text x="402.610" y="216.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
-<text x="236.305" y="210.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">4</text>
-<text x="245.200" y="210.750" font-size="2.50" textLength="14.447" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-ADH-901</text>
-<text x="291.200" y="210.750" font-size="2.50" textLength="39.312" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Structural adhesive (NOT SHOWN)</text>
-<text x="388.610" y="210.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">40</text>
-<text x="403.305" y="210.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">g</text>
-<text x="236.305" y="204.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">5</text>
-<text x="245.200" y="204.750" font-size="2.50" textLength="14.447" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-SCR-902</text>
-<text x="291.200" y="204.750" font-size="2.50" textLength="16.533" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Screw M5 x 12</text>
-<text x="388.610" y="204.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">12</text>
-<text x="402.610" y="204.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
-<text x="234.084" y="198.250" font-size="2.50" font-weight="bold" textLength="5.833" lengthAdjust="spacingAndGlyphs" xml:space="preserve">FIND</text>
-<text x="257.765" y="198.250" font-size="2.50" font-weight="bold" textLength="18.470" lengthAdjust="spacingAndGlyphs" xml:space="preserve">PART NUMBER</text>
-<text x="327.457" y="198.250" font-size="2.50" font-weight="bold" textLength="17.085" lengthAdjust="spacingAndGlyphs" xml:space="preserve">DESCRIPTION</text>
-<text x="387.430" y="198.250" font-size="2.50" font-weight="bold" textLength="5.140" lengthAdjust="spacingAndGlyphs" xml:space="preserve">QTY</text>
-<text x="401.084" y="198.250" font-size="2.50" font-weight="bold" textLength="5.833" lengthAdjust="spacingAndGlyphs" xml:space="preserve">UNIT</text>
-<text x="311.832" y="191.340" font-size="2.80" font-weight="bold" textLength="16.335" lengthAdjust="spacingAndGlyphs" xml:space="preserve">PARTS LIST</text>
+<text x="236.305" y="228.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
+<text x="245.200" y="228.750" font-size="2.50" data-owner="partslist" textLength="14.727" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-RAIL-201</text>
+<text x="291.200" y="228.750" font-size="2.50" data-owner="partslist" textLength="9.030" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Side rail</text>
+<text x="389.305" y="228.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2</text>
+<text x="402.610" y="228.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
+<text x="236.305" y="222.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2</text>
+<text x="245.200" y="222.750" font-size="2.50" data-owner="partslist" textLength="14.588" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-XMB-202</text>
+<text x="291.200" y="222.750" font-size="2.50" data-owner="partslist" textLength="16.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Cross member</text>
+<text x="389.305" y="222.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3</text>
+<text x="402.610" y="222.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
+<text x="236.305" y="216.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3</text>
+<text x="245.200" y="216.750" font-size="2.50" data-owner="partslist" textLength="16.115" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-DECK-203</text>
+<text x="291.200" y="216.750" font-size="2.50" data-owner="partslist" textLength="12.505" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Deck panel</text>
+<text x="389.305" y="216.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
+<text x="402.610" y="216.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
+<text x="236.305" y="210.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">4</text>
+<text x="245.200" y="210.750" font-size="2.50" data-owner="partslist" textLength="14.447" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-ADH-901</text>
+<text x="291.200" y="210.750" font-size="2.50" data-owner="partslist" textLength="39.312" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Structural adhesive (NOT SHOWN)</text>
+<text x="388.610" y="210.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">40</text>
+<text x="403.305" y="210.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">g</text>
+<text x="236.305" y="204.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">5</text>
+<text x="245.200" y="204.750" font-size="2.50" data-owner="partslist" textLength="14.447" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-SCR-902</text>
+<text x="291.200" y="204.750" font-size="2.50" data-owner="partslist" textLength="16.533" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Screw M5 x 12</text>
+<text x="388.610" y="204.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">12</text>
+<text x="402.610" y="204.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
+<text x="234.084" y="198.250" font-size="2.50" font-weight="bold" data-owner="partslist" textLength="5.833" lengthAdjust="spacingAndGlyphs" xml:space="preserve">FIND</text>
+<text x="257.765" y="198.250" font-size="2.50" font-weight="bold" data-owner="partslist" textLength="18.470" lengthAdjust="spacingAndGlyphs" xml:space="preserve">PART NUMBER</text>
+<text x="327.457" y="198.250" font-size="2.50" font-weight="bold" data-owner="partslist" textLength="17.085" lengthAdjust="spacingAndGlyphs" xml:space="preserve">DESCRIPTION</text>
+<text x="387.430" y="198.250" font-size="2.50" font-weight="bold" data-owner="partslist" textLength="5.140" lengthAdjust="spacingAndGlyphs" xml:space="preserve">QTY</text>
+<text x="401.084" y="198.250" font-size="2.50" font-weight="bold" data-owner="partslist" textLength="5.833" lengthAdjust="spacingAndGlyphs" xml:space="preserve">UNIT</text>
+<text x="311.832" y="191.340" font-size="2.80" font-weight="bold" data-owner="partslist" textLength="16.335" lengthAdjust="spacingAndGlyphs" xml:space="preserve">PARTS LIST</text>
 <text x="16.000" y="281.780" font-size="2.60" textLength="48.121" lengthAdjust="spacingAndGlyphs" xml:space="preserve">5. Op 40: Torque Screw M5 x 12 to 4 N.m</text>
 <text x="16.000" y="277.180" font-size="2.60" textLength="27.024" lengthAdjust="spacingAndGlyphs" xml:space="preserve">4. Op 30: Cure 120 min</text>
 <text x="16.000" y="272.580" font-size="2.60" textLength="93.057" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3. CONSUMABLE EX-ADH-901 (Op 20): Structural adhesive, 40 g, cure 120 min</text>
