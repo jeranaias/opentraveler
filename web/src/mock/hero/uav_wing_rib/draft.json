@@ -7,7 +7,7 @@
   "material": "AL7075-T6",
   "quantity": 20,
   "finish": "Clear anodize",
-  "step_path": "",
+  "step_path": "uploads/uav_wing_rib.step",
   "requirements": [],
   "notes": [
    "1. Break sharp edges 0.25 mm max.",
@@ -438,34 +438,34 @@
     "work_center_id": "SAW-01",
     "process_id": "PRC-SAW",
     "description": "Saw cut plate stock 156 x 70 x 12",
-    "setup_min": 9.66,
-    "run_min_per_part": 0.99,
-    "machine_min_per_part": 1.12,
+    "setup_min": 9.17,
+    "run_min_per_part": 1.083,
+    "machine_min_per_part": 1.225,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.72,
+     "score": 0.727,
      "ready": true,
      "reasons": [],
      "estimates": {
       "physics_run": 0.905,
       "history_rows_run": 150.0,
-      "physics_cal_run": 1.2384,
-      "model_run": 1.1197,
-      "p10_run": 0.9926,
-      "p90_run": 1.2631,
-      "nearest_run": 1.1548,
+      "physics_cal_run": 1.2239,
+      "model_run": 1.2253,
+      "p10_run": 1.0942,
+      "p90_run": 1.3721,
+      "nearest_run": 1.1138,
       "nearest_dist_run": 0.4788,
-      "wc_ratio_run": 1.3684,
+      "wc_ratio_run": 1.3524,
       "physics_setup": 10.0,
       "history_rows_setup": 150.0,
-      "physics_cal_setup": 9.8895,
-      "model_setup": 9.6582,
-      "p10_setup": 8.1693,
-      "p90_setup": 11.4185,
-      "nearest_setup": 8.7086,
+      "physics_cal_setup": 10.1004,
+      "model_setup": 9.1722,
+      "p10_setup": 7.7927,
+      "p90_setup": 10.796,
+      "nearest_setup": 10.3721,
       "nearest_dist_setup": 0.4788,
-      "wc_ratio_setup": 0.9889,
+      "wc_ratio_setup": 1.01,
       "physics_cut": 0.105,
       "physics_handling": 0.8
      }
@@ -476,9 +476,9 @@
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
     "description": "Mill op 1, vise: +Z side, face, profile",
-    "setup_min": 92.59,
-    "run_min_per_part": 1.903,
-    "machine_min_per_part": 6.547,
+    "setup_min": 81.68,
+    "run_min_per_part": 2.114,
+    "machine_min_per_part": 7.273,
     "feature_ids": [
      "F001",
      "F002",
@@ -510,28 +510,28 @@
      "C017"
     ],
     "confidence": {
-     "score": 0.72,
+     "score": 0.727,
      "ready": true,
      "reasons": [],
      "estimates": {
       "physics_run": 4.7196,
-      "history_rows_run": 266.0,
-      "physics_cal_run": 6.7929,
-      "model_run": 6.5473,
-      "p10_run": 5.8039,
-      "p90_run": 7.386,
-      "nearest_run": 6.5907,
-      "nearest_dist_run": 0.7449,
-      "wc_ratio_run": 1.4393,
+      "history_rows_run": 269.0,
+      "physics_cal_run": 6.8543,
+      "model_run": 7.2725,
+      "p10_run": 6.4943,
+      "p90_run": 8.1439,
+      "nearest_run": 6.9999,
+      "nearest_dist_run": 0.7425,
+      "wc_ratio_run": 1.4523,
       "physics_setup": 67.0,
-      "history_rows_setup": 266.0,
-      "physics_cal_setup": 87.9182,
-      "model_setup": 92.5859,
-      "p10_setup": 78.3126,
-      "p90_setup": 109.4606,
-      "nearest_setup": 91.5606,
-      "nearest_dist_setup": 0.7449,
-      "wc_ratio_setup": 1.3122,
+      "history_rows_setup": 269.0,
+      "physics_cal_setup": 87.5163,
+      "model_setup": 81.6832,
+      "p10_setup": 69.3975,
+      "p90_setup": 96.1439,
+      "nearest_setup": 89.1343,
+      "nearest_dist_setup": 0.7425,
+      "wc_ratio_setup": 1.3062,
       "physics_positioning": 0.36,
       "physics_spot_drill": 0.25,
       "physics_drill": 0.1236,
@@ -551,9 +551,9 @@
     "work_center_id": "VMC-01",
     "process_id": "PRC-MILL",
     "description": "Mill op 2 (flip), vise: -Z side, face to thickness",
-    "setup_min": 77.34,
-    "run_min_per_part": 1.369,
-    "machine_min_per_part": 2.104,
+    "setup_min": 77.6,
+    "run_min_per_part": 1.507,
+    "machine_min_per_part": 2.316,
     "feature_ids": [
      "F013"
     ],
@@ -563,28 +563,28 @@
      "C003"
     ],
     "confidence": {
-     "score": 0.635,
+     "score": 0.727,
      "ready": true,
      "reasons": [],
      "estimates": {
       "physics_run": 1.6347,
-      "history_rows_run": 266.0,
-      "physics_cal_run": 2.3528,
-      "model_run": 2.104,
-      "p10_run": 1.8651,
-      "p90_run": 2.3735,
-      "nearest_run": 2.4475,
-      "nearest_dist_run": 0.6395,
-      "wc_ratio_run": 1.4393,
+      "history_rows_run": 269.0,
+      "physics_cal_run": 2.374,
+      "model_run": 2.3157,
+      "p10_run": 2.0679,
+      "p90_run": 2.5931,
+      "nearest_run": 2.3692,
+      "nearest_dist_run": 0.6365,
+      "wc_ratio_run": 1.4523,
       "physics_setup": 56.5,
-      "history_rows_setup": 266.0,
-      "physics_cal_setup": 74.14,
-      "model_setup": 77.3386,
-      "p10_setup": 65.4159,
-      "p90_setup": 91.4343,
-      "nearest_setup": 80.4394,
-      "nearest_dist_setup": 0.6395,
-      "wc_ratio_setup": 1.3122,
+      "history_rows_setup": 269.0,
+      "physics_cal_setup": 73.8011,
+      "model_setup": 77.5993,
+      "p10_setup": 65.9279,
+      "p90_setup": 91.337,
+      "nearest_setup": 69.4662,
+      "nearest_dist_setup": 0.6365,
+      "wc_ratio_setup": 1.3062,
       "physics_positioning": 0.03,
       "physics_face_mill": 0.2385,
       "physics_back_face": 0.2462,
@@ -597,34 +597,34 @@
     "work_center_id": "DEBURR-01",
     "process_id": "PRC-DEBURR",
     "description": "Deburr all edges",
-    "setup_min": 2.97,
-    "run_min_per_part": 1.477,
+    "setup_min": 3.08,
+    "run_min_per_part": 1.641,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.72,
+     "score": 0.727,
      "ready": true,
      "reasons": [],
      "estimates": {
       "physics_run": 0.9511,
       "history_rows_run": 200.0,
-      "physics_cal_run": 1.6379,
-      "model_run": 1.4766,
-      "p10_run": 1.3089,
-      "p90_run": 1.6657,
-      "nearest_run": 1.4724,
-      "nearest_dist_run": 0.2778,
-      "wc_ratio_run": 1.7221,
+      "physics_cal_run": 1.6408,
+      "model_run": 1.641,
+      "p10_run": 1.4654,
+      "p90_run": 1.8376,
+      "nearest_run": 1.5581,
+      "nearest_dist_run": 0.3755,
+      "wc_ratio_run": 1.7252,
       "physics_setup": 3.0,
       "history_rows_setup": 200.0,
-      "physics_cal_setup": 2.9734,
-      "model_setup": 2.9655,
-      "p10_setup": 2.5084,
-      "p90_setup": 3.506,
-      "nearest_setup": 2.9592,
-      "nearest_dist_setup": 0.2778,
-      "wc_ratio_setup": 0.9911,
+      "physics_cal_setup": 3.0536,
+      "model_setup": 3.0765,
+      "p10_setup": 2.6137,
+      "p90_setup": 3.6211,
+      "nearest_setup": 2.991,
+      "nearest_dist_setup": 0.3755,
+      "wc_ratio_setup": 1.0179,
       "physics_edges": 0.6511
      }
     }
@@ -634,34 +634,34 @@
     "work_center_id": "FINISH-01",
     "process_id": "PRC-WASH",
     "description": "Wash and dry",
-    "setup_min": 9.43,
-    "run_min_per_part": 0.66,
+    "setup_min": 9.33,
+    "run_min_per_part": 0.762,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.655,
+     "score": 0.717,
      "ready": true,
      "reasons": [],
      "estimates": {
       "physics_run": 0.65,
       "history_rows_run": 200.0,
-      "physics_cal_run": 0.7514,
-      "model_run": 0.6598,
-      "p10_run": 0.5849,
-      "p90_run": 0.7443,
-      "nearest_run": 0.665,
-      "nearest_dist_run": 0.2552,
-      "wc_ratio_run": 1.156,
+      "physics_cal_run": 0.7502,
+      "model_run": 0.7623,
+      "p10_run": 0.6807,
+      "p90_run": 0.8536,
+      "nearest_run": 0.6792,
+      "nearest_dist_run": 0.3585,
+      "wc_ratio_run": 1.1541,
       "physics_setup": 10.0,
       "history_rows_setup": 200.0,
-      "physics_cal_setup": 10.0952,
-      "model_setup": 9.426,
-      "p10_setup": 7.9728,
-      "p90_setup": 11.1439,
-      "nearest_setup": 9.1794,
-      "nearest_dist_setup": 0.2552,
-      "wc_ratio_setup": 1.0095,
+      "physics_cal_setup": 10.1619,
+      "model_setup": 9.3258,
+      "p10_setup": 7.9231,
+      "p90_setup": 10.9768,
+      "nearest_setup": 10.7639,
+      "nearest_dist_setup": 0.3585,
+      "wc_ratio_setup": 1.0162,
       "physics_wash": 0.65
      }
     }
@@ -691,34 +691,34 @@
     "work_center_id": "INSP-01",
     "process_id": "PRC-INSP",
     "description": "Final inspection",
-    "setup_min": 21.31,
-    "run_min_per_part": 3.588,
+    "setup_min": 20.98,
+    "run_min_per_part": 3.954,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.72,
+     "score": 0.727,
      "ready": true,
      "reasons": [],
      "estimates": {
       "physics_run": 2.9,
-      "history_rows_run": 297.0,
-      "physics_cal_run": 3.9508,
-      "model_run": 3.5883,
-      "p10_run": 3.1809,
-      "p90_run": 4.048,
-      "nearest_run": 3.758,
-      "nearest_dist_run": 0.2818,
-      "wc_ratio_run": 1.3624,
+      "history_rows_run": 299.0,
+      "physics_cal_run": 4.0018,
+      "model_run": 3.9539,
+      "p10_run": 3.5308,
+      "p90_run": 4.4276,
+      "nearest_run": 3.7033,
+      "nearest_dist_run": 0.3935,
+      "wc_ratio_run": 1.3799,
       "physics_setup": 18.0,
-      "history_rows_setup": 297.0,
-      "physics_cal_setup": 21.0469,
-      "model_setup": 21.3147,
-      "p10_setup": 18.0288,
-      "p90_setup": 25.1996,
-      "nearest_setup": 20.566,
-      "nearest_dist_setup": 0.2818,
-      "wc_ratio_setup": 1.1693,
+      "history_rows_setup": 299.0,
+      "physics_cal_setup": 20.4195,
+      "model_setup": 20.9767,
+      "p10_setup": 17.8217,
+      "p90_setup": 24.6903,
+      "nearest_setup": 20.9775,
+      "nearest_dist_setup": 0.3935,
+      "wc_ratio_setup": 1.1344,
       "physics_visual": 0.5,
       "physics_sample_checks": 2.4
      }
@@ -729,34 +729,34 @@
     "work_center_id": "PACK-01",
     "process_id": "PRC-PACK",
     "description": "Pack",
-    "setup_min": 4.96,
-    "run_min_per_part": 0.764,
+    "setup_min": 4.54,
+    "run_min_per_part": 0.758,
     "machine_min_per_part": 0.0,
     "feature_ids": [],
     "inspection_characteristic_ids": [],
     "confidence": {
-     "score": 0.72,
+     "score": 0.727,
      "ready": true,
      "reasons": [],
      "estimates": {
       "physics_run": 0.5278,
       "history_rows_run": 200.0,
-      "physics_cal_run": 0.7988,
-      "model_run": 0.7637,
-      "p10_run": 0.677,
-      "p90_run": 0.8615,
-      "nearest_run": 0.7515,
-      "nearest_dist_run": 0.2567,
-      "wc_ratio_run": 1.5135,
+      "physics_cal_run": 0.7915,
+      "model_run": 0.7578,
+      "p10_run": 0.6767,
+      "p90_run": 0.8486,
+      "nearest_run": 0.7799,
+      "nearest_dist_run": 0.3595,
+      "wc_ratio_run": 1.4996,
       "physics_setup": 5.0,
       "history_rows_setup": 200.0,
-      "physics_cal_setup": 5.0684,
-      "model_setup": 4.9632,
-      "p10_setup": 4.198,
-      "p90_setup": 5.8678,
-      "nearest_setup": 4.7398,
-      "nearest_dist_setup": 0.2567,
-      "wc_ratio_setup": 1.0137,
+      "physics_cal_setup": 5.016,
+      "model_setup": 4.5433,
+      "p10_setup": 3.86,
+      "p90_setup": 5.3476,
+      "nearest_setup": 5.0612,
+      "nearest_dist_setup": 0.3595,
+      "wc_ratio_setup": 1.0032,
       "physics_pack": 0.5278
      }
     }
@@ -979,7 +979,7 @@
     "plus": 0.4,
     "minus": 0.4,
     "unit": "mm",
-    "gauge": "CMM",
+    "gauge": "caliper",
     "sampling": {
      "kind": "first_last",
      "n": null,
@@ -988,12 +988,11 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
+     "score": 0.95,
+     "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.8,
-      "needs_confirmation": 1.0
+      "band": 0.8
      }
     },
     "feature_ids": [
@@ -1037,7 +1036,7 @@
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
-    "gauge": "CMM",
+    "gauge": "caliper",
     "sampling": {
      "kind": "first_last",
      "n": null,
@@ -1046,12 +1045,11 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
+     "score": 0.95,
+     "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.5,
-      "needs_confirmation": 1.0
+      "band": 0.5
      }
     },
     "feature_ids": [
@@ -1095,7 +1093,7 @@
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
-    "gauge": "CMM",
+    "gauge": "caliper",
     "sampling": {
      "kind": "first_last",
      "n": null,
@@ -1104,12 +1102,11 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
+     "score": 0.95,
+     "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.3,
-      "needs_confirmation": 1.0
+      "band": 0.3
      }
     },
     "feature_ids": [
@@ -1153,7 +1150,7 @@
     "plus": 0.15,
     "minus": 0.15,
     "unit": "mm",
-    "gauge": "CMM",
+    "gauge": "caliper",
     "sampling": {
      "kind": "first_last",
      "n": null,
@@ -1162,12 +1159,11 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
+     "score": 0.95,
+     "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.3,
-      "needs_confirmation": 1.0
+      "band": 0.3
      }
     },
     "feature_ids": [
@@ -1262,7 +1258,7 @@
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
-    "gauge": "CMM",
+    "gauge": "caliper",
     "sampling": {
      "kind": "first_last",
      "n": null,
@@ -1271,12 +1267,11 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
+     "score": 0.95,
+     "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.5,
-      "needs_confirmation": 1.0
+      "band": 0.5
      }
     },
     "feature_ids": [
@@ -1314,7 +1309,7 @@
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
-    "gauge": "CMM",
+    "gauge": "caliper",
     "sampling": {
      "kind": "first_last",
      "n": null,
@@ -1323,12 +1318,11 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
+     "score": 0.95,
+     "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.5,
-      "needs_confirmation": 1.0
+      "band": 0.5
      }
     },
     "feature_ids": [
@@ -1519,7 +1513,7 @@
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
-    "gauge": "CMM",
+    "gauge": "caliper",
     "sampling": {
      "kind": "first_last",
      "n": null,
@@ -1528,12 +1522,11 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
+     "score": 0.95,
+     "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.5,
-      "needs_confirmation": 1.0
+      "band": 0.5
      }
     },
     "feature_ids": [
@@ -1571,7 +1564,7 @@
     "plus": 0.25,
     "minus": 0.25,
     "unit": "mm",
-    "gauge": "CMM",
+    "gauge": "caliper",
     "sampling": {
      "kind": "first_last",
      "n": null,
@@ -1580,12 +1573,11 @@
     "operation_seq": 20,
     "critical": false,
     "confidence": {
-     "score": 0.2,
-     "ready": false,
+     "score": 0.95,
+     "ready": true,
      "reasons": [],
      "estimates": {
-      "band": 0.5,
-      "needs_confirmation": 1.0
+      "band": 0.5
      }
     },
     "feature_ids": [
@@ -1896,10 +1888,10 @@
    "fits_sheet": true,
    "views_present": true,
    "outputs_valid": true,
-   "geometry_matches_features": true
+   "geometry_matches_features": false
   },
   "confidence": {
-   "score": 0.88,
+   "score": 0.73,
    "ready": false,
    "reasons": [
     "F001: \u00d85 is the M6 tap drill size; the part data does not say whether it is tapped. Engineer to confirm (name the thread in the part's tolerances, e.g. 'M10x1.5-6H holes')."
@@ -1937,6 +1929,5 @@
   "critical": 0,
   "major": 0,
   "minor": 1
- },
- "synced_at": "2026-12-16T07:14:32.766736+00:00"
+ }
 }

@@ -2971,10 +2971,10 @@
    "geometry_matches_features": true
   },
   "confidence": {
-   "score": 0.4,
-   "ready": false,
+   "score": 0.96,
+   "ready": true,
    "reasons": [
-    "drawing checker passed (c=4, M=34, m=1)"
+    "passed drawing checker round 30"
    ],
    "estimates": {
     "scale": 2.0,
@@ -2988,11 +2988,10 @@
  "approval_sha256": null,
  "edits": [],
  "drawing_checker": {
-  "ok": false,
-  "critical": 4,
-  "major": 34,
-  "minor": 1,
+  "ok": true,
+  "critical": 0,
+  "major": 0,
+  "minor": 0,
   "round": 30
- },
- "synced_at": "2026-12-16T07:14:47.822636+00:00"
+ }
 }

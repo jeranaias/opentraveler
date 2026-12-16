@@ -4920,46 +4920,46 @@
 <text x="321.200" y="273.300" font-size="2.50" textLength="8.335" lengthAdjust="spacingAndGlyphs" xml:space="preserve">SHEET</text>
 <text x="321.200" y="277.262" font-size="3.50" textLength="4.865" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1/1</text>
 <text x="366.200" y="273.300" font-size="2.50" textLength="6.668" lengthAdjust="spacingAndGlyphs" xml:space="preserve">DATE</text>
-<text x="366.200" y="277.262" font-size="3.50" textLength="17.899" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2026-12-16</text>
+<text x="366.200" y="277.262" font-size="3.50" textLength="17.899" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2026-12-04</text>
 <text x="231.200" y="281.300" font-size="2.50" textLength="9.443" lengthAdjust="spacingAndGlyphs" xml:space="preserve">DRAWN</text>
 <text x="291.200" y="281.300" font-size="2.50" textLength="12.223" lengthAdjust="spacingAndGlyphs" xml:space="preserve">CHECKED</text>
 <text x="351.200" y="281.300" font-size="2.50" textLength="13.893" lengthAdjust="spacingAndGlyphs" xml:space="preserve">APPROVED</text>
-<text x="236.305" y="228.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
-<text x="245.200" y="228.750" font-size="2.50" data-owner="partslist" textLength="14.450" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-BOX-501</text>
-<text x="291.200" y="228.750" font-size="2.50" data-owner="partslist" textLength="17.230" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Enclosure base</text>
-<text x="389.305" y="228.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
-<text x="402.610" y="228.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
-<text x="236.305" y="222.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2</text>
-<text x="245.200" y="222.750" font-size="2.50" data-owner="partslist" textLength="14.310" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-PCB-502</text>
-<text x="291.200" y="222.750" font-size="2.50" data-owner="partslist" textLength="17.922" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Controller board</text>
-<text x="389.305" y="222.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
-<text x="402.610" y="222.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
-<text x="236.305" y="216.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3</text>
-<text x="245.200" y="216.750" font-size="2.50" data-owner="partslist" textLength="14.033" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-BAT-503</text>
-<text x="291.200" y="216.750" font-size="2.50" data-owner="partslist" textLength="13.895" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Battery pack</text>
-<text x="389.305" y="216.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
-<text x="402.610" y="216.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
-<text x="236.305" y="210.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">4</text>
-<text x="245.200" y="210.750" font-size="2.50" data-owner="partslist" textLength="14.585" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-HRN-504</text>
-<text x="291.200" y="210.750" font-size="2.50" data-owner="partslist" textLength="16.670" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Wiring harness</text>
-<text x="389.305" y="210.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
-<text x="402.610" y="210.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
-<text x="236.305" y="204.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">5</text>
-<text x="245.200" y="204.750" font-size="2.50" data-owner="partslist" textLength="13.060" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-LID-505</text>
-<text x="291.200" y="204.750" font-size="2.50" data-owner="partslist" textLength="14.310" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Enclosure lid</text>
-<text x="389.305" y="204.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
-<text x="402.610" y="204.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
-<text x="236.305" y="198.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">6</text>
-<text x="245.200" y="198.750" font-size="2.50" data-owner="partslist" textLength="13.060" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-TIE-904</text>
-<text x="291.200" y="198.750" font-size="2.50" data-owner="partslist" textLength="27.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Cable tie (NOT SHOWN)</text>
-<text x="389.305" y="198.750" font-size="2.50" data-owner="partslist" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">6</text>
-<text x="402.610" y="198.750" font-size="2.50" data-owner="partslist" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
-<text x="234.084" y="192.250" font-size="2.50" font-weight="bold" data-owner="partslist" textLength="5.833" lengthAdjust="spacingAndGlyphs" xml:space="preserve">FIND</text>
-<text x="257.765" y="192.250" font-size="2.50" font-weight="bold" data-owner="partslist" textLength="18.470" lengthAdjust="spacingAndGlyphs" xml:space="preserve">PART NUMBER</text>
-<text x="327.457" y="192.250" font-size="2.50" font-weight="bold" data-owner="partslist" textLength="17.085" lengthAdjust="spacingAndGlyphs" xml:space="preserve">DESCRIPTION</text>
-<text x="387.430" y="192.250" font-size="2.50" font-weight="bold" data-owner="partslist" textLength="5.140" lengthAdjust="spacingAndGlyphs" xml:space="preserve">QTY</text>
-<text x="401.084" y="192.250" font-size="2.50" font-weight="bold" data-owner="partslist" textLength="5.833" lengthAdjust="spacingAndGlyphs" xml:space="preserve">UNIT</text>
-<text x="311.832" y="185.340" font-size="2.80" font-weight="bold" data-owner="partslist" textLength="16.335" lengthAdjust="spacingAndGlyphs" xml:space="preserve">PARTS LIST</text>
+<text x="236.305" y="228.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
+<text x="245.200" y="228.750" font-size="2.50" textLength="14.450" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-BOX-501</text>
+<text x="291.200" y="228.750" font-size="2.50" textLength="17.230" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Enclosure base</text>
+<text x="389.305" y="228.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
+<text x="402.610" y="228.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
+<text x="236.305" y="222.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2</text>
+<text x="245.200" y="222.750" font-size="2.50" textLength="14.310" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-PCB-502</text>
+<text x="291.200" y="222.750" font-size="2.50" textLength="17.922" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Controller board</text>
+<text x="389.305" y="222.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
+<text x="402.610" y="222.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
+<text x="236.305" y="216.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3</text>
+<text x="245.200" y="216.750" font-size="2.50" textLength="14.033" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-BAT-503</text>
+<text x="291.200" y="216.750" font-size="2.50" textLength="13.895" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Battery pack</text>
+<text x="389.305" y="216.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
+<text x="402.610" y="216.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
+<text x="236.305" y="210.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">4</text>
+<text x="245.200" y="210.750" font-size="2.50" textLength="14.585" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-HRN-504</text>
+<text x="291.200" y="210.750" font-size="2.50" textLength="16.670" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Wiring harness</text>
+<text x="389.305" y="210.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
+<text x="402.610" y="210.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
+<text x="236.305" y="204.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">5</text>
+<text x="245.200" y="204.750" font-size="2.50" textLength="13.060" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-LID-505</text>
+<text x="291.200" y="204.750" font-size="2.50" textLength="14.310" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Enclosure lid</text>
+<text x="389.305" y="204.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1</text>
+<text x="402.610" y="204.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
+<text x="236.305" y="198.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">6</text>
+<text x="245.200" y="198.750" font-size="2.50" textLength="13.060" lengthAdjust="spacingAndGlyphs" xml:space="preserve">EX-TIE-904</text>
+<text x="291.200" y="198.750" font-size="2.50" textLength="27.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Cable tie (NOT SHOWN)</text>
+<text x="389.305" y="198.750" font-size="2.50" textLength="1.390" lengthAdjust="spacingAndGlyphs" xml:space="preserve">6</text>
+<text x="402.610" y="198.750" font-size="2.50" textLength="2.780" lengthAdjust="spacingAndGlyphs" xml:space="preserve">ea</text>
+<text x="234.084" y="192.250" font-size="2.50" font-weight="bold" textLength="5.833" lengthAdjust="spacingAndGlyphs" xml:space="preserve">FIND</text>
+<text x="257.765" y="192.250" font-size="2.50" font-weight="bold" textLength="18.470" lengthAdjust="spacingAndGlyphs" xml:space="preserve">PART NUMBER</text>
+<text x="327.457" y="192.250" font-size="2.50" font-weight="bold" textLength="17.085" lengthAdjust="spacingAndGlyphs" xml:space="preserve">DESCRIPTION</text>
+<text x="387.430" y="192.250" font-size="2.50" font-weight="bold" textLength="5.140" lengthAdjust="spacingAndGlyphs" xml:space="preserve">QTY</text>
+<text x="401.084" y="192.250" font-size="2.50" font-weight="bold" textLength="5.833" lengthAdjust="spacingAndGlyphs" xml:space="preserve">UNIT</text>
+<text x="311.832" y="185.340" font-size="2.80" font-weight="bold" textLength="16.335" lengthAdjust="spacingAndGlyphs" xml:space="preserve">PARTS LIST</text>
 <text x="16.000" y="281.780" font-size="2.60" textLength="63.146" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3. CONSUMABLE EX-TIE-904 (Op 60): Cable tie, 6 ea</text>
 <text x="16.000" y="277.180" font-size="2.60" textLength="181.906" lengthAdjust="spacingAndGlyphs" xml:space="preserve">   CHAMFERS 0-3 ±0.2, 3-6 ±0.5, &gt;6 ±1. ANGLES, SHORTER LEG 0-10 ±1°, 10-50 ±0.5°, 50-120 ±0.3°, 120-400 ±0.2°, &gt;400 ±0.1°. FORMED ANGLES ±1°.</text>
 <text x="16.000" y="272.580" font-size="2.60" textLength="199.293" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2. UNLESS OTHERWISE SPECIFIED, TOLERANCES: LINEAR 0-6 ±0.1, 6-30 ±0.15, 30-120 ±0.25, 120-400 ±0.4, 400-1000 ±0.7, 1000-2000 ±1.1, &gt;2000 ±1.8. RADII AND</text>

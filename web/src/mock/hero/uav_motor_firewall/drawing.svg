@@ -320,7 +320,7 @@
 <text x="460.000" y="408.100" font-size="2.50" textLength="8.335" lengthAdjust="spacingAndGlyphs" xml:space="preserve">SHEET</text>
 <text x="460.000" y="412.062" font-size="3.50" textLength="10.700" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1 OF 1</text>
 <text x="505.000" y="408.100" font-size="2.50" textLength="6.668" lengthAdjust="spacingAndGlyphs" xml:space="preserve">DATE</text>
-<text x="505.000" y="412.062" font-size="3.50" textLength="17.899" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2026-12-15</text>
+<text x="505.000" y="412.062" font-size="3.50" textLength="17.899" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2026-12-04</text>
 <text x="370.000" y="416.100" font-size="2.50" textLength="9.443" lengthAdjust="spacingAndGlyphs" xml:space="preserve">DRAWN</text>
 <text x="430.000" y="416.100" font-size="2.50" textLength="12.223" lengthAdjust="spacingAndGlyphs" xml:space="preserve">CHECKED</text>
 <text x="490.000" y="416.100" font-size="2.50" textLength="13.893" lengthAdjust="spacingAndGlyphs" xml:space="preserve">APPROVED</text>
@@ -345,15 +345,15 @@
 <text x="144.243" y="262.153" font-size="3.50" textLength="2.335" lengthAdjust="spacingAndGlyphs" xml:space="preserve">B</text>
 <text x="62.654" y="288.675" font-size="3.50" textLength="2.527" lengthAdjust="spacingAndGlyphs" xml:space="preserve">C</text>
 <text x="169.934" y="321.175" font-size="3.50" textLength="22.365" lengthAdjust="spacingAndGlyphs" xml:space="preserve">SECTION A-A</text>
-<text x="16.000" y="345.075" font-size="3.50" font-weight="bold" textLength="13.223" lengthAdjust="spacingAndGlyphs" xml:space="preserve">NOTES:</text>
-<text x="16.000" y="351.200" font-size="3.50" textLength="123.897" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1. DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018.</text>
-<text x="16.000" y="357.325" font-size="3.50" textLength="86.160" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2. UNLESS OTHERWISE SPECIFIED, TOLERANCES:</text>
-<text x="16.000" y="363.450" font-size="3.50" textLength="96.509" lengthAdjust="spacingAndGlyphs" xml:space="preserve">     LINEAR 0-6 ±0.1, 6-30 ±0.15, 30-120 ±0.25, 120-400 ±0.4,</text>
-<text x="16.000" y="369.575" font-size="3.50" textLength="74.725" lengthAdjust="spacingAndGlyphs" xml:space="preserve">     400-1000 ±0.7, 1000-2000 ±1.1, &gt;2000 ±1.8.</text>
-<text x="16.000" y="375.700" font-size="3.50" textLength="83.843" lengthAdjust="spacingAndGlyphs" xml:space="preserve">     RADII AND CHAMFERS 0-3 ±0.2, 3-6 ±0.5, &gt;6 ±1.</text>
-<text x="16.000" y="381.825" font-size="3.50" textLength="185.538" lengthAdjust="spacingAndGlyphs" xml:space="preserve">     ANGLES, SHORTER LEG 0-10 ±1°, 10-50 ±0.5°, 50-120 ±0.3°, 120-400 ±0.2°, &gt;400 ±0.1°. FORMED ANGLES ±1°.</text>
-<text x="16.000" y="387.950" font-size="3.50" textLength="40.457" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3. REMOVE ALL BURRS.</text>
-<text x="16.000" y="394.075" font-size="3.50" textLength="70.025" lengthAdjust="spacingAndGlyphs" xml:space="preserve">4. 1. BREAK SHARP EDGES 0.25 MM MAX.</text>
-<text x="16.000" y="400.200" font-size="3.50" textLength="63.599" lengthAdjust="spacingAndGlyphs" xml:space="preserve">5. 2. DEBURR ALL MOUNTING HOLES.</text>
+<text x="16.000" y="345.625" font-size="3.50" font-weight="bold" textLength="13.223" lengthAdjust="spacingAndGlyphs" xml:space="preserve">NOTES:</text>
+<text x="16.000" y="351.750" font-size="3.50" textLength="123.897" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1. DIMENSIONS ARE IN MILLIMETERS. INTERPRET PER ASME Y14.5-2018.</text>
+<text x="16.000" y="357.875" font-size="3.50" textLength="86.160" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2. UNLESS OTHERWISE SPECIFIED, TOLERANCES:</text>
+<text x="16.000" y="364.000" font-size="3.50" textLength="96.509" lengthAdjust="spacingAndGlyphs" xml:space="preserve">     LINEAR 0-6 ±0.1, 6-30 ±0.15, 30-120 ±0.25, 120-400 ±0.4,</text>
+<text x="16.000" y="370.125" font-size="3.50" textLength="74.725" lengthAdjust="spacingAndGlyphs" xml:space="preserve">     400-1000 ±0.7, 1000-2000 ±1.1, &gt;2000 ±1.8.</text>
+<text x="16.000" y="376.250" font-size="3.50" textLength="83.843" lengthAdjust="spacingAndGlyphs" xml:space="preserve">     RADII AND CHAMFERS 0-3 ±0.2, 3-6 ±0.5, &gt;6 ±1.</text>
+<text x="16.000" y="382.375" font-size="3.50" textLength="185.538" lengthAdjust="spacingAndGlyphs" xml:space="preserve">     ANGLES, SHORTER LEG 0-10 ±1°, 10-50 ±0.5°, 50-120 ±0.3°, 120-400 ±0.2°, &gt;400 ±0.1°. FORMED ANGLES ±1°.</text>
+<text x="16.000" y="388.500" font-size="3.50" textLength="40.457" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3. REMOVE ALL BURRS.</text>
+<text x="16.000" y="394.625" font-size="3.50" textLength="70.025" lengthAdjust="spacingAndGlyphs" xml:space="preserve">4. 1. BREAK SHARP EDGES 0.25 MM MAX.</text>
+<text x="16.000" y="400.750" font-size="3.50" textLength="63.599" lengthAdjust="spacingAndGlyphs" xml:space="preserve">5. 2. DEBURR ALL MOUNTING HOLES.</text>
 <text x="16.000" y="406.875" font-size="3.50" textLength="26.068" lengthAdjust="spacingAndGlyphs" xml:space="preserve">6. 4X FILLET R6</text>
 </g></svg>
