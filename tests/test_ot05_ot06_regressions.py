@@ -241,6 +241,20 @@ def test_ot05_rect_grid_and_sheet_metal_flange_separation():
     pats = find_patterns(grid_feats)
     assert len(pats) == 1 and pats[0].kind == "rect_grid" and pats[0].count == 6
 
+    # A non-square 2x2 (60 x 40): its four corners all sit on one circle, which must not
+    # hide the rectangle; a 2x2 square still goes to the square / PCD callout instead.
+    def _four(w: float, h: float) -> list[Feature]:
+        return [Feature(id=f"F{i + 1:03d}", kind=FeatureKind.through_hole, face_ids=[i + 1],
+                        params={"diameter": 6.6, "depth": 10.0}, axis=ax,
+                        location=Vec3(x=10.0 + w * c, y=10.0 + h * r, z=10.0))
+                for i, (c, r) in enumerate((c, r) for r in range(2) for c in range(2))]
+
+    rect = find_patterns(_four(60.0, 40.0))
+    assert len(rect) == 1 and rect[0].kind == "rect_grid" and rect[0].count == 4, rect
+    assert {rect[0].pitch, rect[0].pitch_y} == {60.0, 40.0}
+    square = find_patterns(_four(50.0, 50.0))
+    assert not any(p.kind == "rect_grid" for p in square), square
+
     # Parallel sheet-metal flanges at z=+1 and z=-75 must not merge into one 4X pitch-X-5 group
     sheet_feats = [
         Feature(id="F001", kind=FeatureKind.through_hole, face_ids=[1], params={"diameter": 5.5, "depth": 1.5},
