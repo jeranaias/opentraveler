@@ -1,5 +1,5 @@
-import { lazy, memo, Suspense, type ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BASE, MOCK, api, type DraftPage, type DraftsSummary, type ListSort, type ListStatus } from "../api";
+import { lazy, memo, Suspense, type MouseEvent, type ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BASE, MOCK, api, getUser, type DraftPage, type DraftsSummary, type ListSort, type ListStatus } from "../api";
 import type { DraftSummary } from "../types";
 import { StatusChip } from "../components/Chips";
 import { Thumb } from "../components/Thumb";
@@ -151,6 +151,31 @@ const isAbort = (e: unknown) => (e as Error)?.name === "AbortError";
 // what the list showed when the user opened a part: Back shows it at once, where it was
 let saved: { query: Query; list: List; sum: DraftsSummary | null; scrollTop: number } | null = null;
 
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+async function downloadProjectTdp(e: MouseEvent<HTMLAnchorElement>, project: string) {
+  if (MOCK) return;
+  e.preventDefault();
+  try {
+    const u = getUser();
+    const res = await fetch(`${BASE}/projects/${encodeURIComponent(project)}/package.zip`, {
+      credentials: "same-origin",
+      headers: u ? { "X-User": u } : {},
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${project}-package.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (err) {
+    console.warn("TDP download failed:", err);
+  }
+}
+
 /** The nearest scrolling ancestor (the app's .main), or the document. */
 function scrollerOf(el: HTMLElement): HTMLElement {
   for (let n = el.parentElement; n; n = n.parentElement) {
@@ -167,23 +192,26 @@ export function PartsList(props: {
   projectsOverview?: ProjectsOverview | null;
   onProjectChange?: (project: string) => void;
 }) {
-  const [list, setList] = useState<List | null>(saved?.list ?? null);
-  const [sum, setSum] = useState<DraftsSummary | null>(saved?.sum ?? null);
+  const initialProject = props.project !== undefined ? props.project : (saved?.query.project ?? "");
+  const validSaved = saved && saved.query.project === initialProject ? saved : null;
+  const [list, setList] = useState<List | null>(validSaved?.list ?? null);
+  const [sum, setSum] = useState<DraftsSummary | null>(validSaved?.sum ?? null);
+  const [sumErr, setSumErr] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [upload, setUpload] = useState<{ file: File | null } | null>(null);
-  const [filter, setFilter] = useState<Filter>(saved?.query.status ?? "all");
-  const [sort, setSort] = useState<Sort>(saved?.query.sort ?? "updated");
-  const [q, setQ] = useState(saved?.query.q ?? "");
-  const [qDeb, setQDeb] = useState(q);
-  const [localProject, setLocalProject] = useState(saved?.query.project ?? "");
+  const [filter, setFilter] = useState<Filter>(validSaved?.query.status ?? "all");
+  const [sort, setSort] = useState<Sort>(validSaved?.query.sort ?? "updated");
+  const [q, setQ] = useState(validSaved?.query.q ?? "");
+  const [qDeb, setQDeb] = useState(validSaved?.query.q ?? "");
+  const [localProject, setLocalProject] = useState(validSaved?.query.project ?? "");
   const project = props.project !== undefined ? props.project : localProject;
   const setProject = useCallback((next: string) => {
     if (props.onProjectChange) props.onProjectChange(next);
     else setLocalProject(next);
   }, [props.onProjectChange]);
-  const [makeBuy, setMakeBuy] = useState<MakeBuyFilter>(saved?.query.make_buy ?? "");
-  const [family, setFamily] = useState<string>(saved?.query.family ?? "");
-  const [drawingFailed, setDrawingFailed] = useState<boolean>(saved?.query.drawing_failed ?? false);
+  const [makeBuy, setMakeBuy] = useState<MakeBuyFilter>(validSaved?.query.make_buy ?? "");
+  const [family, setFamily] = useState<string>(validSaved?.query.family ?? "");
+  const [drawingFailed, setDrawingFailed] = useState<boolean>(validSaved?.query.drawing_failed ?? false);
   const [pageDrag, setPageDrag] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -202,13 +230,10 @@ export function PartsList(props: {
   const moreCtl = useRef<AbortController | null>(null);
 
   const fetchPage = useCallback(async (qq: Query, cursor: string | null, limit: number, signal: AbortSignal): Promise<DraftPage> => {
-    const p = await (await api()).listPage({
+    return (await api()).listPage({
       limit, cursor, sort: qq.sort, status: qq.status, project: qq.project || undefined, q: qq.q || undefined,
       make_buy: qq.make_buy || undefined, family: qq.family || undefined, drawing_failed: qq.drawing_failed || undefined, signal,
     });
-    if (!qq.drawing_failed) return p;
-    const filtered = p.rows.filter((r) => !!r.gate_pending || (r.drawing_checks_failed ?? 0) > 0 || ((r.drawing_checks_critical ?? 0) + (r.drawing_checks_major ?? 0)) > 0);
-    return { ...p, rows: filtered, total: filtered.length };
   }, []);
 
   const loadFirst = useCallback(async (qq: Query, mode: "replace" | "refresh") => {
@@ -231,16 +256,23 @@ export function PartsList(props: {
       });
       setErr(null);
     } catch (e) {
-      if (!isAbort(e)) setErr(String((e as Error).message ?? e));
+      if (!isAbort(e)) setErr(e instanceof Error ? e.message : String(e));
     }
   }, [fetchPage]);
 
+  const sumSeq = useRef(0);
   const loadSummary = useCallback(async (proj: string) => {
-    try { setSum(await (await api()).summary(proj || undefined)); } catch { /* the stats wait for the next refresh */ }
+    const seq = ++sumSeq.current;
+    try {
+      const next = await (await api()).summary(proj || undefined);
+      if (seq === sumSeq.current) { setSum(next); setSumErr(null); }
+    } catch (e) {
+      if (seq === sumSeq.current) setSumErr(e instanceof Error ? e.message : String(e));
+    }
   }, []);
 
   // a new query: the first page (a saved list for the same query shows at once and refreshes)
-  const restored = useRef(saved && keyOf(saved.query) === key ? saved.scrollTop : null);
+  const restored = useRef(validSaved && keyOf(validSaved.query) === key ? validSaved.scrollTop : null);
   useEffect(() => {
     const same = listRef.current?.key === key;
     void loadFirst(query, same ? "refresh" : "replace");
@@ -284,11 +316,16 @@ export function PartsList(props: {
   const cur = list; // stale rows stay (dimmed) until the new query answers
   const stale = !!list && list.key !== key;
   const pending = cur?.pending ?? [];
-  const rows = cur?.rows ?? [];
+  const rawRows = cur?.rows ?? [];
+  const rows = useMemo(() => {
+    if (!pending.length) return rawRows;
+    const pendingIds = new Set(pending.map((x) => x.id));
+    return rawRows.filter((r) => !pendingIds.has(r.id));
+  }, [pending, rawRows]);
   const known = cur ? (cur.cursor ? Math.max(cur.total, rows.length) : rows.length) : 0;
   const loaded = pending.length + rows.length;
-  const firstRun = !MOCK && !!sum && sum.total === 0 && sum.pending === 0 && !err && !!list && !rows.length && !pending.length;
-  const empty = !!cur && !stale && !rows.length && !pending.length && (sum?.total ?? 0) > 0;
+  const firstRun = !MOCK && !!sum && !sumErr && sum.total === 0 && sum.pending === 0 && !err && !!list && !rows.length && !pending.length;
+  const empty = !!cur && !stale && !rows.length && !pending.length && (sum == null || sum.total > 0 || !!sumErr);
   const count = cur ? pending.length + known + (empty ? 0 : 1) : 8; // 8 skeletons before the first page
 
   // ---------- virtual grid ----------
@@ -315,7 +352,7 @@ export function PartsList(props: {
     setRange((o) => (o.start === r.start && o.end === r.end ? o : r));
   }, []);
 
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const g = grid.current;
     if (!g) return;
     const s = scrollerOf(g);
@@ -328,10 +365,10 @@ export function PartsList(props: {
     s.addEventListener("scroll", on, { passive: true });
     return () => { ro.disconnect(); s.removeEventListener("scroll", on); };
   }, [firstRun, measure]);
-  useLayoutEffect(() => { measure(); }, [m, totalRows, measure]);
+  useIsomorphicLayoutEffect(() => { measure(); }, [m, totalRows, measure]);
 
   // Back from a part: the scroll position it had
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (restored.current != null && scroller.current && list && width > 0) {
       scroller.current.scrollTop = restored.current;
       restored.current = null;
@@ -342,7 +379,7 @@ export function PartsList(props: {
   // scroller already holds the next page)
   useEffect(() => () => {
     const l = listRef.current;
-    if (l) saved = { query: { status: filter, sort, project, q, make_buy: makeBuy, family, drawing_failed: drawingFailed }, list: l, sum, scrollTop: lastScroll.current };
+    if (l) saved = { query: { status: filter, sort, project, q: qDeb, make_buy: makeBuy, family, drawing_failed: drawingFailed }, list: l, sum, scrollTop: lastScroll.current };
   });
 
   // infinite scroll: ask for more rows before the window reaches the placeholders
@@ -375,26 +412,36 @@ export function PartsList(props: {
     if (el) el.focus({ preventScroll: true });
     else { focusNext.current = i; measure(); }
   }, [measure]);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const i = focusNext.current;
     if (i == null) return;
     const el = grid.current?.querySelector<HTMLElement>(`[data-idx="${i}"]`);
     if (el) { focusNext.current = null; el.focus({ preventScroll: true }); }
   });
 
+  useEffect(() => {
+    if (!pageDrag) return;
+    const reset = () => setPageDrag(false);
+    window.addEventListener("dragend", reset);
+    window.addEventListener("drop", reset);
+    return () => { window.removeEventListener("dragend", reset); window.removeEventListener("drop", reset); };
+  }, [pageDrag]);
+
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || upload) return;
-      const t = e.target as HTMLElement;
-      const typing = t && ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName);
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || upload) return;
+      const t = e.target as HTMLElement | null;
+      const typing = !!t && (t.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName));
       if (e.key === "/" && !typing) { e.preventDefault(); search.current?.focus(); return; }
       if (typing) return;
+      if (t?.closest("button:not([data-idx]), a:not([data-idx])")) return;
       if (e.key === "u") { e.preventDefault(); setUpload({ file: null }); return; }
-      const at = (document.activeElement as HTMLElement | null)?.dataset?.idx;
-      const n = moveIndex(at == null ? -1 : Number(at), e.key, mRef.current.cols, loadedRef.current);
-      if (n == null) return;
+      const atRaw = (document.activeElement as HTMLElement | null)?.dataset?.idx;
+      const curIdx = atRaw == null ? -1 : Number(atRaw);
+      const n = moveIndex(curIdx, e.key, mRef.current.cols, loadedRef.current);
+      if (n == null || n === curIdx) return;
       e.preventDefault();
       focusCard(n);
     };
@@ -415,9 +462,9 @@ export function PartsList(props: {
   for (let i = startIdx; i < endIdx; i++) {
     const d = delayOf(i - startIdx);
     if (!cur) { items.push(<SkeletonCard key={`sk${i}`} delay={d} />); continue; }
-    if (i < pending.length) { items.push(<PartCard key={pending[i].id} r={pending[i]} idx={i} delay={d} activeProject={project} />); continue; }
+    if (i < pending.length) { items.push(<PartCard key={`p:${pending[i].id}`} r={pending[i]} idx={i} delay={d} activeProject={project} />); continue; }
     const j = i - pending.length;
-    if (j < rows.length) { items.push(<PartCard key={rows[j].id} r={rows[j]} idx={i} delay={d} activeProject={project} />); continue; }
+    if (j < rows.length) { items.push(<PartCard key={`r:${rows[j].id}`} r={rows[j]} idx={i} delay={d} activeProject={project} />); continue; }
     if (i === count - 1 && !empty) {
       items.push(
         <button key="drop" className="pcard drop-card" onClick={() => setUpload({ file: null })}>
@@ -437,8 +484,8 @@ export function PartsList(props: {
 
   return (
     <div className={`page parts${pageDrag ? " dragging" : ""}`}
-      onDragOver={(e) => { if (!upload && e.dataTransfer.types.includes("Files")) { e.preventDefault(); setPageDrag(true); } }}
-      onDragLeave={(e) => { if (e.currentTarget === e.target) setPageDrag(false); }}
+      onDragOver={(e) => { if (!upload && e.dataTransfer.types.includes("Files")) { e.preventDefault(); if (!pageDrag) setPageDrag(true); } }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target && pageDrag) setPageDrag(false); }}
       onDrop={(e) => { e.preventDefault(); setPageDrag(false); const fl = e.dataTransfer.files[0]; if (fl) setUpload({ file: fl }); }}
     >
       <div className="page-head">
@@ -499,7 +546,9 @@ export function PartsList(props: {
         </select>
         <div className="spacer" />
         {project && !MOCK && (
-          <a className="btn" href={`${BASE}/projects/${encodeURIComponent(project)}/package.zip`} download title={`Download full TDP package ZIP for ${project}`}>
+          <a className="btn" href={`${BASE}/projects/${encodeURIComponent(project)}/package.zip`}
+            onClick={(e) => void downloadProjectTdp(e, project)}
+            download title={`Download full TDP package ZIP for ${project}`}>
             Download TDP ZIP
           </a>
         )}
@@ -528,6 +577,7 @@ export function PartsList(props: {
           }}>Clear filters</button>
         )}
       </div>
+      {sumErr && <div className="warn-box" role="status">Could not load summary statistics: {sumErr}</div>}
       {err && <div className="err-box">Could not load drafts: {err}</div>}
       {/* first run: an empty store (not sample data) gets the setup checklist instead of an empty grid */}
       {firstRun ? <FirstRun erpLabel={props.erpLabel} onUpload={() => setUpload({ file: null })} /> : (

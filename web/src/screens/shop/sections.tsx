@@ -21,18 +21,24 @@ const PHYS_LABEL: Record<string, [string, string]> = {
   prove_out_min: ["Prove-out per setup", "min"], mrr_factor: ["Rigidity factor", "× MRR"], overhead_rate_per_hr: ["Overhead", "$/h"],
   sub_spindle: ["Sub-spindle", ""],
 };
-const num = (v: unknown) => (typeof v === "number" ? v : null);
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const money = (v: number | null | undefined) => (v == null ? null : v.toFixed(2));
 
+function usageCount(u: ShopUsageEntry | null, activeProject: string): number {
+  if (!u || u.count === 0) return 0;
+  return activeProject ? (u.project_count ?? u.count) : u.count;
+}
+
 function renderUsage(u: ShopUsageEntry | null, activeProject: string) {
-  if (!u || u.count === 0) return <span className="faint">—</span>;
-  const n = activeProject ? (u.project_count ?? u.count) : u.count;
-  const tip = u.projects.length ? `Projects: ${u.projects.join(", ")}` : `${n} uses`;
+  const n = usageCount(u, activeProject);
+  if (!u || n === 0) return <span className="faint">—</span>;
+  const scopedProjects = activeProject ? (u.projects ?? []).filter((p) => p === activeProject) : (u.projects ?? []);
+  const tip = scopedProjects.length ? `Projects: ${scopedProjects.join(", ")}` : `${n} uses`;
   return (
     <span className="shop-usage-cell" title={tip}>
       <span className="shop-usage-pill num">{n}</span>
-      {!activeProject && u.projects.length > 0 && (
-        <span className="faint num">{u.projects.length}p</span>
+      {!activeProject && scopedProjects.length > 0 && (
+        <span className="faint num">{scopedProjects.length}p</span>
       )}
     </span>
   );
@@ -42,12 +48,17 @@ function byField(probs: Problem[], row: string, field: string) {
   return probs.filter((p) => p.row === row && (p.field === field || p.field?.startsWith(field + ".")));
 }
 
-/** Applies a Shop-link once: adds the prefilled row, or points at the row. */
+/** Applies a Shop-link once per version/focus key: adds the prefilled row, or points at the row. */
 function useDeepLink<T>(focus: Focus | null, rows: T[], setRows: (r: T[]) => void, rowId: (r: T) => string,
-  blank: () => T): { row: string; field?: string | null } | null {
+  blank: () => T, version = ""): { row: string; field?: string | null } | null {
   const done = useRef<string | null>(null);
+  const lastVer = useRef(version);
   const [target, setTarget] = useState<{ row: string; field?: string | null } | null>(null);
   useEffect(() => {
+    if (lastVer.current !== version) {
+      lastVer.current = version;
+      done.current = null;
+    }
     if (!focus || done.current === focus.key) return;
     done.current = focus.key;
     if (focus.add) {
@@ -57,7 +68,7 @@ function useDeepLink<T>(focus: Focus | null, rows: T[], setRows: (r: T[]) => voi
       setRows([...rows, row]);
       setTarget({ row: rowId(row) });
     } else if (focus.row) setTarget({ row: focus.row, field: focus.field });
-  }, [focus, rows, setRows, rowId, blank]);
+  }, [focus, rows, setRows, rowId, blank, version]);
   return target;
 }
 
@@ -69,35 +80,111 @@ const blankWc = (): WorkCenter => ({
   axes: null, carbon_id: null,
 });
 
-function parseEnvelope(s: string): [number, number, number] | null {
-  const xs = s.split(/[x×*,\s]+/i).map((t) => Number(t.replace(",", "."))).filter((n) => !Number.isNaN(n));
-  return xs.length === 3 ? [xs[0], xs[1], xs[2]] : null;
+export function parseEnvelope(s: string): [number, number, number] | null {
+  const tokens = s.split(/[x×*,\s]+/i).map((t) => t.trim()).filter(Boolean);
+  if (tokens.length !== 3) return null;
+  const xs = tokens.map((t) => Number(t.replace(",", ".")));
+  if (xs.some((n) => !Number.isFinite(n) || n <= 0)) return null;
+  return [xs[0], xs[1], xs[2]];
 }
+
 const setPhys = (w: WorkCenter, k: string, v: number | boolean | null): WorkCenter => {
   const p = { ...(w.physics ?? {}) };
   if (v == null) delete p[k]; else p[k] = v;
   return { ...w, physics: p };
 };
 
+function normalizeWorkCenters(list: WorkCenter[] | undefined): WorkCenter[] {
+  return (Array.isArray(list) ? list : []).map((w) => ({
+    ...w,
+    max_envelope_mm: Array.isArray(w.max_envelope_mm) && w.max_envelope_mm.length === 3
+      ? [Number(w.max_envelope_mm[0]) || 0, Number(w.max_envelope_mm[1]) || 0, Number(w.max_envelope_mm[2]) || 0]
+      : [0, 0, 0],
+    physics: w.physics && typeof w.physics === "object" && !Array.isArray(w.physics) ? w.physics : {},
+  }));
+}
+
+function MaxSheetEditor(props: { value: Record<string, number> | undefined; onChange: (m: Record<string, number>) => void }) {
+  const format = (obj: Record<string, number> | undefined) => Object.entries(obj ?? {}).map(([g, t]) => `${g}=${t}`).join(", ");
+  const [v, setV] = useState(() => format(props.value));
+  const [bad, setBad] = useState<string | null>(null);
+  const focusedRef = useRef(false);
+  const dirtyRef = useRef(false);
+
+  useEffect(() => {
+    if (!focusedRef.current && !dirtyRef.current) {
+      setV(format(props.value));
+      setBad(null);
+    }
+  }, [props.value]);
+
+  const commit = () => {
+    const trimmed = v.trim();
+    if (!trimmed) {
+      dirtyRef.current = false;
+      setBad(null);
+      props.onChange({});
+      return;
+    }
+    const next: Record<string, number> = {};
+    for (const rawPart of trimmed.split(",")) {
+      const part = rawPart.trim();
+      if (!part) { setBad("Remove empty entries"); return; }
+      const eqIdx = part.indexOf("=");
+      if (eqIdx <= 0 || eqIdx === part.length - 1) { setBad(`Invalid entry "${part}": use group=thickness`); return; }
+      const g = part.slice(0, eqIdx).trim();
+      const rawN = part.slice(eqIdx + 1).trim();
+      const n = Number(rawN);
+      if (!g || !Number.isFinite(n) || n <= 0) { setBad(`Invalid thickness in "${part}": expected > 0`); return; }
+      next[g] = n;
+    }
+    dirtyRef.current = false;
+    setBad(null);
+    props.onChange(next);
+  };
+
+  return (
+    <div>
+      <input className={`sf-in${bad ? " bad" : ""}`} value={v} placeholder="steel=20, stainless=12"
+        aria-invalid={!!bad || undefined}
+        onFocus={() => { focusedRef.current = true; }}
+        onChange={(e) => { dirtyRef.current = true; setV(e.target.value); setBad(null); }}
+        onBlur={() => { focusedRef.current = false; commit(); }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") commit();
+          if (e.key === "Escape") {
+            dirtyRef.current = false;
+            setV(format(props.value));
+            setBad(null);
+            (e.currentTarget as HTMLInputElement).blur();
+          }
+        }} />
+      {bad && <div className="sf-err">{bad}</div>}
+    </div>
+  );
+}
+
 export function WorkCentersSection(props: { ctx: SectionCtx; focus: Focus | null; refresh: number; onImported: (r: SaveResult) => void }) {
   const { ctx } = props;
-  const s = useSection(ctx, "work_centers", ctx.view.shop.work_centers);
+  const origWcs = useMemo(() => normalizeWorkCenters(ctx.view.shop.work_centers), [ctx.view.shop.work_centers]);
+  const s = useSection(ctx, "work_centers", origWcs);
   const rows = s.value;
   const setRows = s.setValue;
-  const procIds = ctx.view.shop.processes.map((p) => p.id);
-  const target = useDeepLink(props.focus, rows, setRows, (r) => r.id, blankWc);
+  const procIds = useMemo(() => (ctx.view.shop.processes ?? []).map((p) => p.id), [ctx.view.shop.processes]);
+  const target = useDeepLink(props.focus, rows, setRows, (r) => r.id, blankWc, ctx.view.version);
   const meta = ctx.view.meta;
   const probs = problemMap(s.problems);
   const [pick, setPick] = useState<{ row: string; field?: string | null } | null>(null);
 
   const cols: Col<WorkCenter>[] = useMemo(() => [
-    { key: "id", label: "ID", width: 104, kind: "text", get: (r) => r.id, set: (r, v) => ({ ...r, id: String(v).trim() }), render: (r) => <b className="num">{r.id || <span className="faint">new</span>}</b> },
-    { key: "name", label: "Name", kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
-    { key: "usage", label: "Projects", width: 82, kind: "readonly", get: (r) => lookupUsage(ctx.filter.usage?.work_centers, [r.id])?.count ?? 0,
+    { key: "id", field: "id", label: "ID", width: 104, kind: "text", get: (r) => r.id, set: (r, v) => ({ ...r, id: String(v).trim() }), render: (r) => <b className="num">{r.id || <span className="faint">new</span>}</b> },
+    { key: "name", field: "name", label: "Name", kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
+    { key: "usage", label: "Projects", width: 82, kind: "readonly", get: (r) => usageCount(lookupUsage(ctx.filter.usage?.work_centers, [r.id]), ctx.filter.project),
       render: (r) => renderUsage(lookupUsage(ctx.filter.usage?.work_centers, [r.id]), ctx.filter.project) },
-    { key: "kind", label: "Kind", width: 116, kind: "select", get: (r) => r.kind, set: (r, v) => ({ ...r, kind: String(v) }),
+    { key: "kind", field: "kind", label: "Kind", width: 116, kind: "select", get: (r) => r.kind, set: (r, v) => ({ ...r, kind: String(v) }),
       options: () => meta.kinds.map((k) => ({ value: k, label: kindLabel(k) })), render: (r) => <span className="kind-tag">{kindLabel(r.kind)}</span> },
-    { key: "process_id", label: "Process", width: 128, kind: "text", datalist: procIds, get: (r) => r.process_id,
+    { key: "process_id", field: "process_id", label: "Process", width: 128, kind: "text", datalist: procIds, get: (r) => r.process_id,
       set: (r, v) => { const id = String(v).trim(); const p = ctx.view.shop.processes.find((x) => x.id === id); return { ...r, process_id: id, process_name: p?.name ?? (r.process_name || id) }; },
       render: (r) => <span className="num" title={r.process_name}>{r.process_id}</span> },
     { key: "labor", field: "labor_rate_per_hr", label: "Labor", unit: "$/h", width: 76, right: true, kind: "num", get: (r) => r.labor_rate_per_hr, set: (r, v) => ({ ...r, labor_rate_per_hr: Number(v) }), render: (r) => money(r.labor_rate_per_hr) },
@@ -108,12 +195,16 @@ export function WorkCentersSection(props: { ctx: SectionCtx; focus: Focus | null
         : num(r.physics?.overhead_rate_per_hr) == null ? <span className="warn-text" title={`No overhead rate: ${ctx.erpLabel} gets 0`}>not set</span> : money(num(r.physics?.overhead_rate_per_hr)) },
     { key: "env", field: "max_envelope_mm", label: "Envelope X × Y × Z", unit: "mm", width: 150, right: true, kind: "text",
       get: (r) => r.max_envelope_mm.map((x) => +x.toFixed(1)).join(" × "),
-      set: (r, v) => { const e = parseEnvelope(String(v)); return e ? { ...r, max_envelope_mm: e } : r; } },
+      set: (r, v) => {
+        const e = parseEnvelope(String(v));
+        if (!e) { ctx.toast("Envelope must be 3 positive numbers: X × Y × Z (mm)", true); return r; }
+        return { ...r, max_envelope_mm: e };
+      } },
     { key: "spindle", field: "physics.spindle_kw", label: "Spindle", unit: "kW", width: 66, right: true, kind: "num", optional: true,
       get: (r) => num(r.physics?.spindle_kw) || null, set: (r, v) => setPhys(r, "spindle_kw", v == null ? null : Number(v)) },
-    { key: "axes", label: "Axes", width: 52, right: true, kind: "num", optional: true, get: (r) => r.axes ?? null, set: (r, v) => ({ ...r, axes: v == null ? null : Math.round(Number(v)) }) },
+    { key: "axes", field: "axes", label: "Axes", width: 52, right: true, kind: "num", optional: true, get: (r) => r.axes ?? null, set: (r, v) => ({ ...r, axes: v == null ? null : Math.round(Number(v)) }) },
     { key: "setup", field: "default_setup_min", label: "Setup", unit: "min", width: 64, right: true, kind: "num", get: (r) => r.default_setup_min, set: (r, v) => ({ ...r, default_setup_min: Number(v) }) },
-  ], [meta.kinds, procIds, ctx.view.shop.processes, ctx.filter.usage, ctx.filter.project]);
+  ], [meta.kinds, procIds, ctx]);
 
   const shownWcs = useMemo(() => filterShopRows(rows, {
     project: ctx.filter.project, onlyUsed: ctx.filter.onlyUsed, q: ctx.filter.q, sort: ctx.filter.sort,
@@ -146,13 +237,7 @@ export function WorkCentersSection(props: { ctx: SectionCtx; focus: Focus | null
         })}
         {(r.kind === "laser" || (sheet && Object.keys(sheet).length > 0)) && (
           <Field label="Max sheet by material group" unit="mm" wide probs={pk("max_sheet_mm")} hint="group=thickness, e.g. steel=20, stainless=12">
-            <TextInput value={Object.entries(sheet ?? {}).map(([g, t]) => `${g}=${t}`).join(", ")}
-              onChange={(v) => {
-                const m: Record<string, number> = {};
-                for (const part of v.split(",")) { const [g, t] = part.split("=").map((x) => x.trim()); if (g && t && !Number.isNaN(Number(t))) m[g] = Number(t); }
-                const p = { ...(r.physics ?? {}), max_sheet_mm: m };
-                set({ ...r, physics: p });
-              }} />
+            <MaxSheetEditor value={sheet} onChange={(m) => set({ ...r, physics: { ...(r.physics ?? {}), max_sheet_mm: m } })} />
           </Field>
         )}
         <Field label={`${ctx.erpLabel} work center`} hint="Overrides the mapping file for this work center." probs={byField(s.problems, r.id, "carbon_id")}>
@@ -166,13 +251,13 @@ export function WorkCentersSection(props: { ctx: SectionCtx; focus: Focus | null
     <div className="shop-sec">
       <SectionHead title="Work centers" sub={<>{shownWcs.length}{shownWcs.length !== rows.length ? ` of ${rows.length}` : ""} machines and benches{ctx.filter.project && ctx.filter.onlyUsed ? ` used by ${ctx.filter.project}` : ""}. Rates in $/h, envelopes in mm; open a row for its time-model data.</>}>
         <CsvTools sheet="work_centers" version={ctx.view.version} disabled={s.dirty} toast={ctx.toast} onImported={props.onImported} />
-        <button className="btn small" onClick={() => { setRows([...rows, blankWc()]); }}>Add work center</button>
+        <button type="button" className="btn small" onClick={() => { setRows([...rows, blankWc()]); }}>Add work center</button>
       </SectionHead>
-      <SaveBar dirty={s.dirty} busy={s.busy} stale={s.stale} what="work centers" onSave={s.save} onDiscard={s.discard} onReload={ctx.reload} />
+      <SaveBar dirty={s.dirty} busy={s.busy} stale={s.stale} what="work centers" onSave={s.save} onDiscard={s.discard} onReload={s.reload} />
       <ProblemList problems={s.problems} onPick={(p) => setPick({ row: p.row ?? "", field: p.field })} />
-      <RowTable rows={shownWcs.map((x) => x.row)} orig={ctx.view.shop.work_centers} cols={cols} rowId={(r) => r.id} problems={probs}
-        onChange={(i, r) => { const idx = shownWcs[i]?.origIdx; if (idx != null) setRows(rows.map((x, j) => (j === idx ? r : x))); }}
-        onRemove={(i) => { const idx = shownWcs[i]?.origIdx; if (idx != null) setRows(rows.filter((_, j) => j !== idx)); }}
+      <RowTable rows={shownWcs.map((x) => x.row)} orig={origWcs} cols={cols} rowId={(r) => r.id} problems={probs}
+        onChange={(prev, next) => setRows(rows.map((x) => (x === prev ? next : x)))}
+        onRemove={(row) => setRows(rows.filter((x) => x !== row))}
         detail={detail} focus={pick ?? target} empty={ctx.filter.project ? `No work centers used by ${ctx.filter.project} match.` : "No work centers."} />
       <ChangeHistory section="work_centers" refresh={props.refresh} />
     </div>
@@ -187,21 +272,33 @@ const blankMat = (): Material => ({
 });
 const formLabel = (f: string) => f.replace("_", " ");
 
+function normalizeMaterials(list: Material[] | undefined): Material[] {
+  return (Array.isArray(list) ? list : []).map((m) => ({
+    ...m,
+    aliases: Array.isArray(m.aliases) ? m.aliases : [],
+    forms: (Array.isArray(m.forms) ? m.forms : []).map((f) => ({
+      ...f,
+      sizes_mm: Array.isArray(f.sizes_mm) ? f.sizes_mm : [],
+    })),
+  }));
+}
+
 export function MaterialsSection(props: { ctx: SectionCtx; focus: Focus | null; refresh: number; onImported: (r: SaveResult) => void }) {
   const { ctx } = props;
-  const s = useSection(ctx, "materials", ctx.view.shop.materials);
+  const origMats = useMemo(() => normalizeMaterials(ctx.view.shop.materials), [ctx.view.shop.materials]);
+  const s = useSection(ctx, "materials", origMats);
   const rows = s.value, setRows = s.setValue;
   const meta = ctx.view.meta;
-  const target = useDeepLink(props.focus, rows, setRows, (r) => r.code, blankMat);
+  const target = useDeepLink(props.focus, rows, setRows, (r) => r.code, blankMat, ctx.view.version);
   const probs = problemMap(s.problems);
   const [pick, setPick] = useState<{ row: string; field?: string | null } | null>(null);
 
   const cols: Col<Material>[] = useMemo(() => [
-    { key: "code", label: "Code", width: 104, kind: "text", get: (r) => r.code, set: (r, v) => ({ ...r, code: String(v).trim() }), render: (r) => <b className="num">{r.code || <span className="faint">new</span>}</b> },
-    { key: "name", label: "Name", width: 190, kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
-    { key: "usage", label: "Projects", width: 82, kind: "readonly", get: (r) => lookupUsage(ctx.filter.usage?.materials, [r.code, r.name, ...r.aliases])?.count ?? 0,
+    { key: "code", field: "code", label: "Code", width: 104, kind: "text", get: (r) => r.code, set: (r, v) => ({ ...r, code: String(v).trim() }), render: (r) => <b className="num">{r.code || <span className="faint">new</span>}</b> },
+    { key: "name", field: "name", label: "Name", width: 190, kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
+    { key: "usage", label: "Projects", width: 82, kind: "readonly", get: (r) => usageCount(lookupUsage(ctx.filter.usage?.materials, [r.code, r.name, ...r.aliases]), ctx.filter.project),
       render: (r) => renderUsage(lookupUsage(ctx.filter.usage?.materials, [r.code, r.name, ...r.aliases]), ctx.filter.project) },
-    { key: "aliases", label: "Aliases", kind: "list", get: (r) => r.aliases.join(", "), set: (r, v) => ({ ...r, aliases: splitList(String(v)) }),
+    { key: "aliases", field: "aliases", label: "Aliases", kind: "list", get: (r) => r.aliases.join(", "), set: (r, v) => ({ ...r, aliases: splitList(String(v)) }),
       placeholder: "names prints use", render: (r) => r.aliases.length ? <span className="alias-list">{r.aliases.map((a) => <span key={a} className="alias">{a}</span>)}</span> : <span className="faint">none</span> },
     { key: "density", field: "density_g_cm3", label: "Density", unit: "g/cm³", width: 70, right: true, kind: "num", get: (r) => r.density_g_cm3, set: (r, v) => ({ ...r, density_g_cm3: Number(v) }) },
     { key: "mach", field: "machinability", label: "Machin.", unit: "× 6061", width: 68, right: true, kind: "num", get: (r) => r.machinability, set: (r, v) => ({ ...r, machinability: Number(v) }) },
@@ -229,16 +326,16 @@ export function MaterialsSection(props: { ctx: SectionCtx; focus: Focus | null; 
         hint="Empty: any form. Sizes are plate / sheet thickness, round bar diameter, or the small side of rectangular bar.">
         <div className="forms">
           {r.forms.map((f, k) => (
-            <div key={k} className="form-row">
+            <div key={`${f.form}:${k}`} className="form-row">
               <select className="sf-in" value={f.form} onChange={(e) => set({ ...r, forms: r.forms.map((x, j) => (j === k ? { ...x, form: e.target.value as StockKind } : x)) })}>
                 {meta.stock_forms.map((sf) => <option key={sf} value={sf}>{formLabel(sf)}</option>)}
               </select>
               <TextInput value={f.sizes_mm.join(", ")} placeholder="sizes, e.g. 6, 10, 12.7" width={220}
-                onChange={(v) => set({ ...r, forms: r.forms.map((x, j) => (j === k ? { ...x, sizes_mm: splitList(v).map(Number).filter((n) => !Number.isNaN(n)) } : x)) })} />
-              <button className="btn small ghost" onClick={() => set({ ...r, forms: r.forms.filter((_, j) => j !== k) })}>Remove</button>
+                onChange={(v) => set({ ...r, forms: r.forms.map((x, j) => (j === k ? { ...x, sizes_mm: splitList(v).map(Number).filter((n) => Number.isFinite(n) && n > 0) } : x)) })} />
+              <button type="button" className="btn small ghost" onClick={() => set({ ...r, forms: r.forms.filter((_, j) => j !== k) })}>Remove</button>
             </div>
           ))}
-          <button className="btn small" onClick={() => {
+          <button type="button" className="btn small" onClick={() => {
             const free = meta.stock_forms.find((sf) => !r.forms.some((f) => f.form === sf)) ?? meta.stock_forms[0];
             set({ ...r, forms: [...r.forms, { form: free, sizes_mm: [] }] });
           }}>Add form</button>
@@ -251,16 +348,16 @@ export function MaterialsSection(props: { ctx: SectionCtx; focus: Focus | null; 
     <div className="shop-sec">
       <SectionHead title="Materials" sub={<>{shownMats.length}{shownMats.length !== rows.length ? ` of ${rows.length}` : ""} materials{ctx.filter.project && ctx.filter.onlyUsed ? ` used by ${ctx.filter.project}` : ""}. A part's material matches by code, name or alias (case, spacing and word order ignored).</>}>
         <CsvTools sheet="materials" version={ctx.view.version} disabled={s.dirty} toast={ctx.toast} onImported={props.onImported} />
-        <button className="btn small" onClick={() => setRows([...rows, blankMat()])}>Add material</button>
+        <button type="button" className="btn small" onClick={() => setRows([...rows, blankMat()])}>Add material</button>
       </SectionHead>
-      <SaveBar dirty={s.dirty} busy={s.busy} stale={s.stale} what="materials" onSave={s.save} onDiscard={s.discard} onReload={ctx.reload} />
-      {props.focus?.add && target && rows.some((r) => r.code === target.row) && !ctx.view.shop.materials.some((m) => m.code === target.row) && (
+      <SaveBar dirty={s.dirty} busy={s.busy} stale={s.stale} what="materials" onSave={s.save} onDiscard={s.discard} onReload={s.reload} />
+      {props.focus?.add && target && rows.some((r) => r.code === target.row) && !origMats.some((m) => m.code === target.row) && (
         <div className="prefill-note">Pre-filled from the draft: check the numbers, then Save.</div>
       )}
       <ProblemList problems={s.problems} onPick={(p) => setPick({ row: p.row ?? "", field: p.field })} />
-      <RowTable rows={shownMats.map((x) => x.row)} orig={ctx.view.shop.materials} cols={cols} rowId={(r) => r.code} problems={probs}
-        onChange={(i, r) => { const idx = shownMats[i]?.origIdx; if (idx != null) setRows(rows.map((x, j) => (j === idx ? r : x))); }}
-        onRemove={(i) => { const idx = shownMats[i]?.origIdx; if (idx != null) setRows(rows.filter((_, j) => j !== idx)); }}
+      <RowTable rows={shownMats.map((x) => x.row)} orig={origMats} cols={cols} rowId={(r) => r.code} problems={probs}
+        onChange={(prev, next) => setRows(rows.map((x) => (x === prev ? next : x)))}
+        onRemove={(row) => setRows(rows.filter((x) => x !== row))}
         detail={detail} focus={pick ?? target} empty={ctx.filter.project ? `No materials used by ${ctx.filter.project} match.` : "No materials."} />
       <ChangeHistory section="materials" refresh={props.refresh} />
     </div>
@@ -276,21 +373,30 @@ const blankFinish = (): Finish => ({
 const blankProc = (): Process => ({ id: "", name: "", carbon_id: null });
 const BASIS: Record<string, string> = { per_part: "per part", per_lot: "per lot", per_kg: "per kg", per_m2: "per m²" };
 
+function normalizeFinishes(list: Finish[] | undefined): Finish[] {
+  return (Array.isArray(list) ? list : []).map((f) => ({
+    ...f,
+    keywords: Array.isArray(f.keywords) ? f.keywords : [],
+  }));
+}
+
 export function FinishesSection(props: { ctx: SectionCtx; focus: Focus | null; refresh: number }) {
   const { ctx } = props;
-  const f = useSection(ctx, "finishes", ctx.view.shop.finishes);
-  const p = useSection(ctx, "processes", ctx.view.shop.processes);
-  const wcs = ctx.view.shop.work_centers;
-  const target = useDeepLink(props.focus, f.value, f.setValue, (r) => r.id, blankFinish);
+  const origFinishes = useMemo(() => normalizeFinishes(ctx.view.shop.finishes), [ctx.view.shop.finishes]);
+  const origProcs = useMemo(() => (Array.isArray(ctx.view.shop.processes) ? ctx.view.shop.processes : []), [ctx.view.shop.processes]);
+  const f = useSection(ctx, "finishes", origFinishes);
+  const p = useSection(ctx, "processes", origProcs);
+  const wcs = useMemo(() => normalizeWorkCenters(ctx.view.shop.work_centers), [ctx.view.shop.work_centers]);
+  const target = useDeepLink(props.focus, f.value, f.setValue, (r) => r.id, blankFinish, ctx.view.version);
   const [pick, setPick] = useState<{ row: string; field?: string | null } | null>(null);
   const wcKind = (id: string) => wcs.find((w) => w.id === id)?.kind;
 
   const fcols: Col<Finish>[] = useMemo(() => [
-    { key: "id", label: "ID", width: 104, kind: "text", get: (r) => r.id, set: (r, v) => ({ ...r, id: String(v).trim() }), render: (r) => <b className="num">{r.id || <span className="faint">new</span>}</b> },
-    { key: "name", label: "Name", width: 130, kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
-    { key: "usage", label: "Projects", width: 78, kind: "readonly", get: (r) => lookupUsage(ctx.filter.usage?.finishes, [r.id, r.name, ...r.keywords])?.count ?? 0,
+    { key: "id", field: "id", label: "ID", width: 104, kind: "text", get: (r) => r.id, set: (r, v) => ({ ...r, id: String(v).trim() }), render: (r) => <b className="num">{r.id || <span className="faint">new</span>}</b> },
+    { key: "name", field: "name", label: "Name", width: 130, kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
+    { key: "usage", label: "Projects", width: 78, kind: "readonly", get: (r) => usageCount(lookupUsage(ctx.filter.usage?.finishes, [r.id, r.name, ...r.keywords]), ctx.filter.project),
       render: (r) => renderUsage(lookupUsage(ctx.filter.usage?.finishes, [r.id, r.name, ...r.keywords]), ctx.filter.project) },
-    { key: "keywords", label: "Finish text", kind: "list", get: (r) => r.keywords.join(", "), set: (r, v) => ({ ...r, keywords: splitList(String(v)) }),
+    { key: "keywords", field: "keywords", label: "Finish text", kind: "list", get: (r) => r.keywords.join(", "), set: (r, v) => ({ ...r, keywords: splitList(String(v)) }),
       placeholder: "words that call for it", render: (r) => r.keywords.length ? <span className="alias-list">{r.keywords.map((a) => <span key={a} className="alias">{a}</span>)}</span> : <span className="faint">name only</span> },
     { key: "wc", field: "work_center_id", label: "Work center", width: 112, kind: "select", get: (r) => r.work_center_id, set: (r, v) => ({ ...r, work_center_id: String(v) }),
       options: (r) => [...(r.work_center_id && !wcs.some((w) => w.id === r.work_center_id) ? [{ value: r.work_center_id, label: `${r.work_center_id} (missing)` }] : []), { value: "", label: "Choose…" },
@@ -298,7 +404,7 @@ export function FinishesSection(props: { ctx: SectionCtx; focus: Focus | null; r
       render: (r) => <span className="num">{r.work_center_id || <span className="faint">none</span>}</span> },
     { key: "where", label: "Where", width: 78, kind: "readonly", get: (r) => wcKind(r.work_center_id) ?? "",
       render: (r) => wcKind(r.work_center_id) === "outside" ? <span className="chip neutral">Outside</span> : wcKind(r.work_center_id) ? <span className="chip accent">In house</span> : <span className="faint">—</span> },
-    { key: "supplier", label: "Supplier", width: 118, kind: "text", get: (r) => r.supplier ?? "", set: (r, v) => ({ ...r, supplier: String(v).trim() || null }),
+    { key: "supplier", field: "supplier", label: "Supplier", width: 118, kind: "text", get: (r) => r.supplier ?? "", set: (r, v) => ({ ...r, supplier: String(v).trim() || null }),
       render: (r) => r.supplier ?? (wcKind(r.work_center_id) === "outside" ? <span className="warn-text">not set</span> : <span className="faint">—</span>) },
     { key: "lead", field: "lead_days", label: "Lead", unit: "days", width: 60, right: true, kind: "num", optional: true, get: (r) => r.lead_days ?? null, set: (r, v) => ({ ...r, lead_days: v == null ? null : Number(v) }) },
     { key: "basis", field: "cost_basis", label: "Cost basis", width: 90, kind: "select", get: (r) => r.cost_basis, set: (r, v) => ({ ...r, cost_basis: v as Finish["cost_basis"] }),
@@ -324,8 +430,8 @@ export function FinishesSection(props: { ctx: SectionCtx; focus: Focus | null; r
   }), [p.value, ctx.filter, wcs]);
 
   const pcols: Col<Process>[] = useMemo(() => [
-    { key: "id", label: "ID", width: 130, kind: "text", get: (r) => r.id, set: (r, v) => ({ ...r, id: String(v).trim() }), render: (r) => <b className="num">{r.id || <span className="faint">new</span>}</b> },
-    { key: "name", label: "Name", kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
+    { key: "id", field: "id", label: "ID", width: 130, kind: "text", get: (r) => r.id, set: (r, v) => ({ ...r, id: String(v).trim() }), render: (r) => <b className="num">{r.id || <span className="faint">new</span>}</b> },
+    { key: "name", field: "name", label: "Name", kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
     { key: "used", label: "Run at", kind: "readonly", get: (r) => wcs.filter((w) => w.process_id === r.id).map((w) => w.id).join(", "),
       render: (r) => { const u = wcs.filter((w) => w.process_id === r.id).map((w) => w.id); return u.length ? <span className="num">{u.join(", ")}</span> : <span className="faint">no work center</span>; } },
     { key: "carbon", field: "carbon_id", label: `${ctx.erpLabel} process`, width: 150, kind: "text", get: (r) => r.carbon_id ?? "", set: (r, v) => ({ ...r, carbon_id: String(v).trim() || null }),
@@ -335,27 +441,27 @@ export function FinishesSection(props: { ctx: SectionCtx; focus: Focus | null; r
   return (
     <div className="shop-sec">
       <SectionHead title="Finishes and outside processing" sub={`A finish is routed when the part's finish text names it. Outside rows carry the supplier terms the ${ctx.erpLabel} release sends.`}>
-        <button className="btn small" onClick={() => f.setValue([...f.value, blankFinish()])}>Add finish</button>
+        <button type="button" className="btn small" onClick={() => f.setValue([...f.value, blankFinish()])}>Add finish</button>
       </SectionHead>
-      <SaveBar dirty={f.dirty} busy={f.busy} stale={f.stale} what="finishes" onSave={f.save} onDiscard={f.discard} onReload={ctx.reload} />
-      {props.focus?.add && target && !ctx.view.shop.finishes.some((x) => x.id === target.row) && f.value.some((x) => x.id === target.row) && (
+      <SaveBar dirty={f.dirty} busy={f.busy} stale={f.stale} what="finishes" onSave={f.save} onDiscard={f.discard} onReload={f.reload} />
+      {props.focus?.add && target && !origFinishes.some((x) => x.id === target.row) && f.value.some((x) => x.id === target.row) && (
         <div className="prefill-note">Pre-filled from the draft: pick the work center and the supplier terms, then Save.</div>
       )}
       <ProblemList problems={f.problems} onPick={(x) => setPick({ row: x.row ?? "", field: x.field })} />
-      <RowTable rows={shownFinishes.map((x) => x.row)} orig={ctx.view.shop.finishes} cols={fcols} rowId={(r) => r.id} problems={problemMap(f.problems)}
-        onChange={(i, r) => { const idx = shownFinishes[i]?.origIdx; if (idx != null) f.setValue(f.value.map((x, j) => (j === idx ? r : x))); }}
-        onRemove={(i) => { const idx = shownFinishes[i]?.origIdx; if (idx != null) f.setValue(f.value.filter((_, j) => j !== idx)); }}
+      <RowTable rows={shownFinishes.map((x) => x.row)} orig={origFinishes} cols={fcols} rowId={(r) => r.id} problems={problemMap(f.problems)}
+        onChange={(prev, next) => f.setValue(f.value.map((x) => (x === prev ? next : x)))}
+        onRemove={(row) => f.setValue(f.value.filter((x) => x !== row))}
         focus={pick ?? target} empty={ctx.filter.project ? `No finishes used by ${ctx.filter.project} match.` : "No finishes."} />
       <ChangeHistory section="finishes" refresh={props.refresh} />
 
       <SectionHead title="Processes" sub="What each work center runs. Work centers of one process must be of one kind.">
-        <button className="btn small" onClick={() => p.setValue([...p.value, blankProc()])}>Add process</button>
+        <button type="button" className="btn small" onClick={() => p.setValue([...p.value, blankProc()])}>Add process</button>
       </SectionHead>
-      <SaveBar dirty={p.dirty} busy={p.busy} stale={p.stale} what="processes" onSave={p.save} onDiscard={p.discard} onReload={ctx.reload} />
+      <SaveBar dirty={p.dirty} busy={p.busy} stale={p.stale} what="processes" onSave={p.save} onDiscard={p.discard} onReload={p.reload} />
       <ProblemList problems={p.problems} />
-      <RowTable rows={shownProcs.map((x) => x.row)} orig={ctx.view.shop.processes} cols={pcols} rowId={(r) => r.id} problems={problemMap(p.problems)}
-        onChange={(i, r) => { const idx = shownProcs[i]?.origIdx; if (idx != null) p.setValue(p.value.map((x, j) => (j === idx ? r : x))); }}
-        onRemove={(i) => { const idx = shownProcs[i]?.origIdx; if (idx != null) p.setValue(p.value.filter((_, j) => j !== idx)); }} />
+      <RowTable rows={shownProcs.map((x) => x.row)} orig={origProcs} cols={pcols} rowId={(r) => r.id} problems={problemMap(p.problems)}
+        onChange={(prev, next) => p.setValue(p.value.map((x) => (x === prev ? next : x)))}
+        onRemove={(row) => p.setValue(p.value.filter((x) => x !== row))} />
       <ChangeHistory section="processes" refresh={props.refresh} />
     </div>
   );
@@ -375,15 +481,16 @@ const blankTool = (): ShopTool => ({ id: "", name: "", kind: "drill", diameter_m
 
 export function ToolsSection(props: { ctx: SectionCtx; focus: Focus | null; refresh: number }) {
   const { ctx } = props;
-  const t = useSection(ctx, "tools", ctx.view.shop.tools ?? []);
-  const target = useDeepLink(props.focus, t.value, t.setValue, (r) => r.id, blankTool);
+  const origTools = useMemo(() => (Array.isArray(ctx.view.shop.tools) ? ctx.view.shop.tools : []), [ctx.view.shop.tools]);
+  const t = useSection(ctx, "tools", origTools);
+  const target = useDeepLink(props.focus, t.value, t.setValue, (r) => r.id, blankTool, ctx.view.version);
   const [pick, setPick] = useState<{ row: string; field?: string | null } | null>(null);
   const kinds = ctx.view.meta.tool_kinds ?? Object.keys(TOOL_KIND);
 
   const cols: Col<ShopTool>[] = useMemo(() => [
-    { key: "id", label: "ID", width: 110, kind: "text", get: (r) => r.id, set: (r, v) => ({ ...r, id: String(v).trim() }), render: (r) => <b className="num">{r.id || <span className="faint">new</span>}</b> },
-    { key: "name", label: "Name", kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
-    { key: "kind", label: "Kind", width: 150, kind: "select", get: (r) => r.kind, set: (r, v) => ({ ...r, kind: String(v) }),
+    { key: "id", field: "id", label: "ID", width: 110, kind: "text", get: (r) => r.id, set: (r, v) => ({ ...r, id: String(v).trim() }), render: (r) => <b className="num">{r.id || <span className="faint">new</span>}</b> },
+    { key: "name", field: "name", label: "Name", kind: "text", get: (r) => r.name, set: (r, v) => ({ ...r, name: String(v) }) },
+    { key: "kind", field: "kind", label: "Kind", width: 150, kind: "select", get: (r) => r.kind, set: (r, v) => ({ ...r, kind: String(v) }),
       options: () => kinds.map((k) => ({ value: k, label: TOOL_KIND[k] ?? k })), render: (r) => TOOL_KIND[r.kind] ?? r.kind },
     { key: "dia", field: "diameter_mm", label: "Diameter", unit: "mm", width: 76, right: true, kind: "num", optional: true,
       get: (r) => r.diameter_mm ?? null, set: (r, v) => ({ ...r, diameter_mm: v == null ? null : Number(v) }),
@@ -403,13 +510,13 @@ export function ToolsSection(props: { ctx: SectionCtx; focus: Focus | null; refr
   return (
     <div className="shop-sec">
       <SectionHead title="Tools" sub={`Cutting tools the planner can name. A release lists each operation's tools in ${ctx.erpLabel} by these rows' tool items; a tool with no item is flagged, never invented.`}>
-        <button className="btn small" onClick={() => t.setValue([...t.value, blankTool()])}>Add tool</button>
+        <button type="button" className="btn small" onClick={() => t.setValue([...t.value, blankTool()])}>Add tool</button>
       </SectionHead>
-      <SaveBar dirty={t.dirty} busy={t.busy} stale={t.stale} what="tools" onSave={t.save} onDiscard={t.discard} onReload={ctx.reload} />
+      <SaveBar dirty={t.dirty} busy={t.busy} stale={t.stale} what="tools" onSave={t.save} onDiscard={t.discard} onReload={t.reload} />
       <ProblemList problems={t.problems} onPick={(x) => setPick({ row: x.row ?? "", field: x.field })} />
-      <RowTable rows={shownTools.map((x) => x.row)} orig={ctx.view.shop.tools ?? []} cols={cols} rowId={(r) => r.id} problems={problemMap(t.problems)}
-        onChange={(i, r) => { const idx = shownTools[i]?.origIdx; if (idx != null) t.setValue(t.value.map((x, j) => (j === idx ? r : x))); }}
-        onRemove={(i) => { const idx = shownTools[i]?.origIdx; if (idx != null) t.setValue(t.value.filter((_, j) => j !== idx)); }}
+      <RowTable rows={shownTools.map((x) => x.row)} orig={origTools} cols={cols} rowId={(r) => r.id} problems={problemMap(t.problems)}
+        onChange={(prev, next) => t.setValue(t.value.map((x) => (x === prev ? next : x)))}
+        onRemove={(row) => t.setValue(t.value.filter((x) => x !== row))}
         focus={pick ?? target} />
       <ChangeHistory section="tools" refresh={props.refresh} />
     </div>

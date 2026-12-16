@@ -34,6 +34,7 @@ interface Ctx {
   faces: Map<number, THREE.Mesh[]>;
   mats: Map<THREE.Mesh, FaceMat>;
   edges: THREE.LineBasicMaterial;
+  metalness: number;
   modelQuat: THREE.Quaternion; // model (Z-up part) -> world, from the GLB
   floor: THREE.Group;
   grid: THREE.ShaderMaterial | null;
@@ -51,29 +52,61 @@ interface Ctx {
   raf: number;
 }
 
+function disposeGroup(group: THREE.Object3D, skipMat?: THREE.Material, skipMap?: THREE.Texture | null) {
+  group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    m.geometry?.dispose?.();
+    const list = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+    for (const mat of list) {
+      if (!mat || mat === skipMat) continue;
+      const map = (mat as { map?: THREE.Texture | null }).map;
+      if (map && map !== skipMap) map.dispose?.();
+      mat.dispose?.();
+    }
+  });
+  group.clear();
+}
+
 // One WebGL renderer and environment map for the session: the canvas moves between part pages,
-// so shader programs compile once and the environment is filtered once.
+// so shader programs compile once and the environment is filtered once. If two Viewers mount
+// simultaneously, the second creates a dedicated renderer cleanly.
 let sharedRenderer: THREE.WebGLRenderer | null = null;
 let sharedEnv: THREE.Texture | null = null;
-function stageRenderer(): THREE.WebGLRenderer {
+function makeRenderer(): THREE.WebGLRenderer {
+  const r = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  r.toneMapping = THREE.NeutralToneMapping;
+  r.toneMappingExposure = 1.0;
+  r.shadowMap.enabled = true;
+  r.shadowMap.type = THREE.PCFSoftShadowMap;
+  r.localClippingEnabled = true;
+  r.debug.checkShaderErrors = import.meta.env.DEV;
+  return r;
+}
+function stageRenderer(forHost?: HTMLDivElement | null): { renderer: THREE.WebGLRenderer; owned: boolean } {
   if (!sharedRenderer) {
-    const r = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    r.toneMapping = THREE.NeutralToneMapping;
-    r.toneMappingExposure = 1.0;
-    r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
-    r.localClippingEnabled = true;
-    r.debug.checkShaderErrors = import.meta.env.DEV;
-    sharedRenderer = r;
+    sharedRenderer = makeRenderer();
+    return { renderer: sharedRenderer, owned: false };
   }
-  return sharedRenderer;
+  const curParent = sharedRenderer.domElement.parentElement;
+  if (curParent && forHost && curParent !== forHost) {
+    return { renderer: makeRenderer(), owned: true };
+  }
+  return { renderer: sharedRenderer, owned: false };
 }
 let envPending: Promise<THREE.Texture> | null = null;
 /** The filtered room environment. The room's shaders compile in parallel first (as PMREM draws
  * them: into a render target, no tone mapping), so only the blur shader compiles in line. */
 function stageEnv(r: THREE.WebGLRenderer): Promise<THREE.Texture> {
-  if (sharedEnv) return Promise.resolve(sharedEnv);
+  if (sharedEnv && r === sharedRenderer) return Promise.resolve(sharedEnv);
+  if (r !== sharedRenderer) {
+    const room = new RoomEnvironment();
+    const pmrem = new THREE.PMREMGenerator(r);
+    const tex = pmrem.fromScene(room, 0.04).texture;
+    disposeGroup(room);
+    pmrem.dispose();
+    return Promise.resolve(tex);
+  }
   envPending ??= (async () => {
     const room = new RoomEnvironment();
     const rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType });
@@ -89,6 +122,7 @@ function stageEnv(r: THREE.WebGLRenderer): Promise<THREE.Texture> {
     await nextTask();
     const pmrem = new THREE.PMREMGenerator(r);
     sharedEnv = pmrem.fromScene(room, 0.04).texture;
+    disposeGroup(room);
     pmrem.dispose();
     return sharedEnv;
   })();
@@ -103,7 +137,7 @@ export function prewarmStage(): void {
     const go = (d: { timeRemaining(): number }) => { if (d.timeRemaining() >= 40) fn(); else w.requestIdleCallback!(go); };
     w.requestIdleCallback!(go);
   };
-  idle(() => { const r = stageRenderer(); idle(() => void stageEnv(r)); });
+  idle(() => { const { renderer: r } = stageRenderer(); idle(() => void stageEnv(r)); });
 }
 
 const nextTask = () => new Promise<void>((ok) => { const ch = new MessageChannel(); ch.port1.onmessage = () => ok(); ch.port2.postMessage(0); });
@@ -201,6 +235,7 @@ export function Viewer(props: {
   /** feature-recognition replay on first load: faces lit in order */
   reveal?: ColorGroup[] | null;
   facts?: { v: string; l: string }[];
+  unitLabel?: string;
   onPickFace?: (face: number) => void;
   onHoverFace?: (face: number | null) => void;
 }) {
@@ -209,6 +244,7 @@ export function Viewer(props: {
   const [state, setState] = useState<"loading" | "ready" | "error" | "none">(props.glbName || props.glbUrl ? "loading" : "none");
   /** which model is showing: the low-detail one has no faces to pick or light */
   const [detail, setDetail] = useState<"lod" | "full" | null>(null);
+  const [degraded, setDegraded] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [hover, setHover] = useState<number | null>(null);
   const [legendHover, setLegendHover] = useState<string | null>(null);
@@ -232,27 +268,45 @@ export function Viewer(props: {
   const request = () => { if (ctx.current) ctx.current.needs = true; };
   // resolves with the stage once the renderer and environment are up (after the page's first paint)
   const stageReady = useRef<{ p: Promise<Ctx>; ok: (c: Ctx) => void } | null>(null);
-  if (!stageReady.current) { let ok!: (c: Ctx) => void; const p = new Promise<Ctx>((r) => { ok = r; }); stageReady.current = { p, ok }; }
+  const ensureStageReady = () => {
+    if (!stageReady.current) {
+      let ok!: (c: Ctx) => void;
+      const p = new Promise<Ctx>((r) => { ok = r; });
+      stageReady.current = { p, ok };
+    }
+    return stageReady.current;
+  };
+  ensureStageReady();
 
   // ---------- renderer lifecycle: started after the page paints, one step per task ----------
   useEffect(() => {
     let disposed = false;
     let teardown: (() => void) | null = null;
+    ensureStageReady();
     void (async () => {
       await afterPaint();
       if (disposed) return;
-      const renderer = stageRenderer();
+      const { renderer, owned } = stageRenderer(host.current);
       await nextTask();
-      if (disposed) return;
+      if (disposed) { if (owned) renderer.dispose(); return; }
       const env = await stageEnv(renderer);
       await nextTask();
-      if (disposed) return;
-      teardown = start(renderer, env);
+      if (disposed) {
+        if (owned) { env.dispose(); renderer.dispose(); }
+        return;
+      }
+      teardown = start(renderer, env, owned);
     })();
-    return () => { disposed = true; teardown?.(); };
+    return () => {
+      disposed = true;
+      teardown?.();
+      ctx.current = null;
+      stageReady.current = null;
+      setMeasurePts([]);
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const start = (renderer: THREE.WebGLRenderer, env: THREE.Texture) => {
+  const start = (renderer: THREE.WebGLRenderer, env: THREE.Texture, owned: boolean) => {
     const el = host.current!;
     el.appendChild(renderer.domElement);
 
@@ -283,6 +337,7 @@ export function Viewer(props: {
     const c: Ctx = {
       renderer, scene, camera, controls, holder, faces: new Map(), mats: new Map(),
       edges: new THREE.LineBasicMaterial({ color: css("--edge", "#2a323c"), transparent: true, opacity: 0.62 }),
+      metalness: 0.5,
       modelQuat: new THREE.Quaternion(), floor, grid: null, key, light: () => undefined,
       arrow, measure, section: new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0), sectionOn: false, anims: new Set(), needs: true, hold: false, raf: 0,
     };
@@ -297,7 +352,9 @@ export function Viewer(props: {
       hemi.groundColor.set(css("--light-ground", "#7c8896"));
       ambient.intensity = n("--light-ambient", 0);
       scene.environmentIntensity = n("--light-env", 0.9);
-      for (const fm of c.mats.values()) { fm.mat.metalness = n("--model-metalness", 0.5); fm.mat.roughness = n("--model-roughness", 0.36); }
+      c.metalness = n("--model-metalness", 0.5);
+      const rough = n("--model-roughness", 0.36);
+      for (const fm of c.mats.values()) { fm.mat.metalness = c.metalness; fm.mat.roughness = rough; }
       c.edges.opacity = n("--edge-opacity", 0.62);
       c.needs = true;
     };
@@ -306,6 +363,7 @@ export function Viewer(props: {
     controls.addEventListener("start", () => { c.anims.forEach((a) => (a as { cam?: boolean }).cam && c.anims.delete(a)); });
 
     let lastQ = new THREE.Quaternion();
+    let lastQuatPush = 0;
     const loop = (t: number) => {
       c.raf = requestAnimationFrame(loop);
       for (const a of [...c.anims]) { if (!a(t)) c.anims.delete(a); c.needs = true; }
@@ -313,7 +371,11 @@ export function Viewer(props: {
       if (!c.needs || c.hold) return;
       c.needs = false;
       renderer.render(scene, camera);
-      if (!camera.quaternion.equals(lastQ)) { lastQ = camera.quaternion.clone(); setCamQuat(lastQ); }
+      if (!camera.quaternion.equals(lastQ) && (t - lastQuatPush >= 100 || c.anims.size === 0)) {
+        lastQ = camera.quaternion.clone();
+        lastQuatPush = t;
+        setCamQuat(lastQ);
+      }
     };
     c.raf = requestAnimationFrame(loop);
 
@@ -396,14 +458,22 @@ export function Viewer(props: {
       dom.removeEventListener("pointerup", onUp);
       dom.removeEventListener("pointermove", onMove);
       dom.removeEventListener("pointerleave", onLeave);
+      disposeGroup(floor, undefined, contactTex);
+      disposeGroup(arrow);
+      disposeGroup(measure);
       scene.traverse((o) => {
         const m = o as THREE.Mesh;
         m.geometry?.dispose?.();
         const mat = m.material as THREE.Material | THREE.Material[] | undefined;
         if (Array.isArray(mat)) mat.forEach((x) => x.dispose()); else mat?.dispose?.();
       });
-      scene.environment = null; // shared: kept for the next part page
-      renderer.renderLists.dispose();
+      scene.environment = null;
+      if (owned) {
+        env.dispose();
+        renderer.dispose();
+      } else {
+        renderer.renderLists.dispose();
+      }
       if (dom.parentElement === el) el.removeChild(dom);
       ctx.current = null;
     };
@@ -419,6 +489,19 @@ export function Viewer(props: {
     // travel on an arc around the target so the move reads as an orbit, not a zoom
     const r0 = p0.clone().sub(t0), r1 = position.clone().sub(target);
     const l0 = r0.length(), l1 = r1.length();
+    if (l0 < 1e-6 || l1 < 1e-6) {
+      let start = -1;
+      const anim = (t: number) => {
+        if (start < 0) start = t;
+        const k = ease(Math.min(1, (t - start) / ms));
+        c.camera.position.copy(p0).lerp(position, k);
+        c.controls.target.copy(t0).lerp(target, k);
+        return k < 1;
+      };
+      (anim as { cam?: boolean }).cam = true;
+      c.anims.add(anim);
+      return;
+    }
     const q = new THREE.Quaternion().setFromUnitVectors(r0.clone().normalize(), r1.clone().normalize());
     const qi = new THREE.Quaternion();
     let start = -1;
@@ -437,18 +520,20 @@ export function Viewer(props: {
   };
 
   const fitBox = (box: THREE.Box3, dir: THREE.Vector3, pad = 1.04) => {
-    const c = ctx.current!;
+    const c = ctx.current;
+    if (!c) return { target: new THREE.Vector3(), position: new THREE.Vector3(1, 1, 1) };
     const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const radius = Math.max(sphere.radius, 1e-3);
     const vfov = (c.camera.fov * Math.PI) / 180;
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * c.camera.aspect);
-    const dist = (sphere.radius * pad) / Math.sin(Math.min(vfov, hfov) / 2);
+    const dist = (radius * pad) / Math.sin(Math.min(vfov, hfov) / 2);
     c.camera.near = Math.max(0.01, dist / 100);
     c.camera.far = dist * 100;
     c.camera.updateProjectionMatrix();
     return { target: sphere.center.clone(), position: sphere.center.clone().addScaledVector(dir.clone().normalize(), dist) };
   };
 
-  const partBox = () => new THREE.Box3().setFromObject(ctx.current!.holder);
+  const partBox = () => (ctx.current ? new THREE.Box3().setFromObject(ctx.current.holder) : new THREE.Box3());
 
   const setView = (v: View, ms = CAM_MS) => {
     const c = ctx.current;
@@ -459,12 +544,13 @@ export function Viewer(props: {
 
   /** Blueprint grid, contact shadow and key light under the part box `box`. */
   const layoutStage = (box: THREE.Box3) => {
-    const c = ctx.current!;
+    const c = ctx.current;
+    if (!c || box.isEmpty()) return;
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    const span = Math.max(size.x, size.z, size.y);
+    const span = Math.max(size.x, size.z, size.y, 1e-3);
     const y = box.min.y;
-    c.floor.clear();
+    disposeGroup(c.floor, undefined, contactTex);
     const step = Math.pow(10, Math.floor(Math.log10(span / 4)));
     const grid = new THREE.ShaderMaterial({
       vertexShader: GRID_VS, fragmentShader: GRID_FS, transparent: true, depthWrite: false,
@@ -507,8 +593,10 @@ export function Viewer(props: {
     const name = props.glbName, full = props.glbUrl ?? null, lod = props.lodUrl ?? null;
     if (!name && !full) { setState("none"); return; }
     let cancelled = false, fullIn = false, shown = false, seq = 0;
+    const ctl = new AbortController();
     setState("loading");
     setDetail(null);
+    setDegraded(null);
 
     /** Put a parsed model on the stage. The first one frames the camera; a swap keeps it. Its
      * shaders compile in parallel (KHR_parallel_shader_compile) before it is drawn. */
@@ -521,7 +609,7 @@ export function Viewer(props: {
       c.faces.clear();
       c.mats.clear();
       const { root, meshes, modelQuat } = buildGroup(p, () => new THREE.MeshStandardMaterial({
-        color: base.clone(), metalness: 0.5, roughness: 0.36, side: THREE.DoubleSide, envMapIntensity: 1.0,
+        color: base.clone(), metalness: c.metalness, roughness: 0.36, side: THREE.DoubleSide, envMapIntensity: 1.0,
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
       }), c.edges);
       c.modelQuat.copy(modelQuat);
@@ -597,22 +685,29 @@ export function Viewer(props: {
 
     (async () => {
       const a = await api();
-      const fullBuf = full ? a.getAsset(full, "binary") : a.getFile(props.draftId, name!, "binary");
+      const fullBuf = full
+        ? a.getAsset(full, "binary", ctl.signal)
+        : a.getFile(props.draftId, name!, "binary", ctl.signal);
       if (lod) {
         // the low-detail model shows unless the full one is already in
-        void a.getAsset(lod, "binary").then((b) => parseGlb(b, 30)).then((p) => (fullIn ? undefined : install(p, "lod"))).catch(() => { /* the full model follows */ });
+        void a.getAsset(lod, "binary", ctl.signal)
+          .then((b) => parseGlb(b, 30, { signal: ctl.signal }))
+          .then((p) => (fullIn ? undefined : install(p, "lod")))
+          .catch(() => { /* the full model follows */ });
       }
       try {
-        const p = await parseGlb(await fullBuf, 30);
+        const p = await parseGlb(await fullBuf, 30, { signal: ctl.signal });
         if (cancelled) return;
         fullIn = true;
         await install(p, "full");
         if (!cancelled) replay();
       } catch (e) {
-        if (!cancelled && !shown) { setErr(String((e as Error).message ?? e)); setState("error"); }
+        if (cancelled || (e as Error)?.name === "AbortError") return;
+        if (shown) setDegraded(String((e as Error).message ?? e));
+        else { setErr(String((e as Error).message ?? e)); setState("error"); }
       }
     })();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; ctl.abort(); };
   }, [props.draftId, props.glbName, props.glbUrl, props.lodUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- theme: model, edge, grid colours come from CSS tokens ----------
@@ -632,7 +727,11 @@ export function Viewer(props: {
   // ---------- face colours: mode groups, reveal, highlight (eased) ----------
   const legendFaces = legendHover ? props.groups.find((g) => g.key === legendHover)?.faces ?? [] : [];
   const lit = legendFaces.length ? legendFaces : props.highlight;
-  const groupsKey = props.groups.map((g) => `${g.key}:${g.color}:${g.faces.length}`).join("|");
+  const groupsKey = props.groups.map((g) => {
+    const f = g.faces;
+    const sum = f.reduce((a, b) => a + b, 0);
+    return `${g.key}:${g.color}:${f.length}:${f[0] ?? ""}:${f[f.length - 1] ?? ""}:${sum}`;
+  }).join("|");
   const colorKey = `${lit.join(",")}|${props.colorMode}|${groupsKey}|${revealAt}|${themeTick}|${detail}`;
   useEffect(() => {
     const c = ctx.current;
@@ -663,9 +762,13 @@ export function Viewer(props: {
       fm.toO = on || set.size === 0 ? 1 : dim;
       fm.toE = on ? 0.22 : mode && revealAt != null ? 0.18 : 0;
       fm.mat.emissive.copy(on ? accent : mode ?? new THREE.Color(0));
-      fm.mat.metalness = mode && !on ? 0.18 : 0.5;
-      fm.mat.transparent = fm.toO < 1 || fm.fromO < 1;
-      fm.mat.depthWrite = fm.toO === 1;
+      fm.mat.metalness = mode && !on ? 0.18 : c.metalness;
+      const nextTransparent = fm.toO < 1 || fm.fromO < 1;
+      if (fm.mat.transparent !== nextTransparent) {
+        fm.mat.transparent = nextTransparent;
+        fm.mat.needsUpdate = true;
+      }
+      fm.mat.depthWrite = fm.toO === 1 && fm.fromO === 1;
     }
     let start = -1;
     c.anims.add((t) => {
@@ -675,7 +778,14 @@ export function Viewer(props: {
         fm.mat.color.lerpColors(fm.from, fm.to, k);
         fm.mat.opacity = fm.fromO + (fm.toO - fm.fromO) * k;
         fm.mat.emissiveIntensity = fm.fromE + (fm.toE - fm.fromE) * k;
-        if (k === 1) fm.mat.transparent = fm.toO < 1;
+        if (k === 1) {
+          const finalT = fm.toO < 1;
+          if (fm.mat.transparent !== finalT) {
+            fm.mat.transparent = finalT;
+            fm.mat.needsUpdate = true;
+          }
+          fm.mat.depthWrite = fm.toO === 1;
+        }
       }
       return k < 1;
     });
@@ -683,6 +793,8 @@ export function Viewer(props: {
 
   // ---------- frame the selection ----------
   const fr = props.frame.join(",");
+  const axisKey = props.frameAxis ? `${props.frameAxis.x},${props.frameAxis.y},${props.frameAxis.z}` : "";
+  const setupKey = props.setup ? `${props.setup.axis.x},${props.setup.axis.y},${props.setup.axis.z}` : "";
   useEffect(() => {
     const c = ctx.current;
     if (!c || state !== "ready" || !props.frame.length || props.setup) return;
@@ -705,10 +817,9 @@ export function Viewer(props: {
     }
     const f = fitBox(box, dir, 1.3);
     flyTo(f.target, f.position);
-  }, [fr, state, detail]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fr, axisKey, setupKey, state, detail]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- setup pose: flip with a lift ----------
-  const setupKey = props.setup ? `${props.setup.axis.x},${props.setup.axis.y},${props.setup.axis.z}` : "";
   useEffect(() => {
     const c = ctx.current;
     if (!c || state !== "ready") return;
@@ -725,7 +836,7 @@ export function Viewer(props: {
     const endBox = partBox();
     c.holder.quaternion.copy(q0);
     const size = endBox.getSize(new THREE.Vector3()).length();
-    c.arrow.clear();
+    disposeGroup(c.arrow);
     let start = -1;
     const ms = reducedMotion() ? 1 : FLIP_MS;
     if (!q0.equals(q1)) {
@@ -759,18 +870,28 @@ export function Viewer(props: {
     }
   }, [setupKey, state]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ---------- section plane ----------
+  // ---------- section plane (clipping attachment split from slider plane constant) ----------
   useEffect(() => {
     const c = ctx.current;
     if (!c || state !== "ready") return;
+    c.sectionOn = sectionOn;
+    const planes = sectionOn ? [c.section] : null;
+    for (const fm of c.mats.values()) { fm.mat.clippingPlanes = planes; fm.mat.needsUpdate = true; }
+    c.edges.clippingPlanes = planes;
+    c.edges.needsUpdate = true;
+    request();
+  }, [sectionOn, state, detail]);
+
+  useEffect(() => {
+    const c = ctx.current;
+    if (!c || state !== "ready" || !sectionOn) return;
     const box = partBox();
+    if (box.isEmpty()) return;
     const n = { x: new THREE.Vector3(-1, 0, 0), y: new THREE.Vector3(0, -1, 0), z: new THREE.Vector3(0, 0, -1) }[sectionAxis];
     const lo = box.min[sectionAxis], hi = box.max[sectionAxis];
-    c.section.set(n, lo + (hi - lo) * sectionPos);
-    c.sectionOn = sectionOn;
-    for (const fm of c.mats.values()) { fm.mat.clippingPlanes = sectionOn ? [c.section] : null; fm.mat.needsUpdate = true; }
-    c.edges.clippingPlanes = sectionOn ? [c.section] : null;
-    c.edges.needsUpdate = true;
+    const d = lo + (hi - lo) * sectionPos;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || !Number.isFinite(d)) return;
+    c.section.set(n, d);
     request();
   }, [sectionOn, sectionAxis, sectionPos, state, detail]);
 
@@ -778,9 +899,11 @@ export function Viewer(props: {
   useEffect(() => {
     const c = ctx.current;
     if (!c) return;
-    c.measure.clear();
+    disposeGroup(c.measure);
     if (measureOn && measurePts.length) {
-      const r = partBox().getSize(new THREE.Vector3()).length() / 160;
+      const box = partBox();
+      const span = box.isEmpty() ? 10 : Math.max(box.getSize(new THREE.Vector3()).length(), 1e-3);
+      const r = span / 160;
       const col = css("--accent-3d", "#2f7fd8");
       for (const m of measurePts) {
         const dot = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), new THREE.MeshBasicMaterial({ color: col, depthTest: false }));
@@ -801,12 +924,13 @@ export function Viewer(props: {
   useEffect(() => { if (!measureOn) setMeasurePts([]); }, [measureOn]);
 
   const dist = measurePts.length === 2 ? measurePts[0].p.distanceTo(measurePts[1].p) : null;
-  const delta = measurePts.length === 2 ? (() => {
+  const delta = measurePts.length === 2 && ctx.current ? (() => {
     // report the delta in model axes (X/Y/Z of the part), not viewer axes
-    const c = ctx.current!;
+    const c = ctx.current;
     const inv = c.holder.quaternion.clone().multiply(c.modelQuat).invert();
     return measurePts[1].p.clone().sub(measurePts[0].p).applyQuaternion(inv);
   })() : null;
+  const unitText = props.unitLabel ?? "mm";
 
   const revealing = revealAt != null && !!props.reveal;
   const rv = props.reveal ?? [];
@@ -886,13 +1010,14 @@ export function Viewer(props: {
               : props.label ?? <span className="faint">Hover or select a line to light its faces. Click a face to find its line.</span>}
           {measureOn && dist != null && delta && (
             <span className="num">
-              {dist.toFixed(2)}<span className="unit"> mm</span>
+              {dist.toFixed(2)}<span className="unit"> {unitText}</span>
               <span className="faint"> · ΔX {Math.abs(delta.x).toFixed(2)} ΔY {Math.abs(delta.y).toFixed(2)} ΔZ {Math.abs(delta.z).toFixed(2)} · face_{measurePts[0].face} → face_{measurePts[1].face}</span>
             </span>
           )}
         </span>
         {hover != null && <span className="box num">face_{hover}</span>}
-        {state === "ready" && detail === "lod" && <span className="box faint">Loading full detail…</span>}
+        {state === "ready" && detail === "lod" && !degraded && <span className="box faint">Loading full detail…</span>}
+        {state === "ready" && degraded && <span className="box warn" title={degraded}>Preview only (full detail failed)</span>}
       </div>
     </div>
   );

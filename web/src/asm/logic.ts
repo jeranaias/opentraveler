@@ -201,12 +201,13 @@ export function stepView(v: Pick<AssemblyView, "mbom" | "operations">, scene: Sc
     else pieces.set(inst.id, works.has(inst.line) || relSegs.some((x) => works.has(x)) ? "worked" : "done");
   }
   const sup = scene.support?.ops[String(seq)];
+  const normFx = (f: string) => (f.startsWith("fx:") ? f.slice(3) : f);
   const fixtures = sup?.fixtures ?? op?.fixtures ?? [];
   const rawAfter = sup?.fixtures_after_insert ?? scene.ops?.find((o) => o.seq === seq)?.fixtures_after_insert ?? [];
-  const afterSet = new Set(rawAfter.map((f) => (f.startsWith("fx:") ? f.slice(3) : f)));
-  const fixturesDuringInsert = sup?.fixtures_during_insert ?? fixtures.filter((f) => !afterSet.has(f));
-  const duringSet = new Set(fixturesDuringInsert);
-  const fixturesAfterInsert = sup?.fixtures_after_insert ?? fixtures.filter((f) => afterSet.has(f) && !duringSet.has(f));
+  const afterSet = new Set(rawAfter.map(normFx));
+  const fixturesDuringInsert = sup?.fixtures_during_insert ?? fixtures.filter((f) => !afterSet.has(normFx(f)));
+  const duringSet = new Set(fixturesDuringInsert.map(normFx));
+  const fixturesAfterInsert = sup?.fixtures_after_insert ?? fixtures.filter((f) => afterSet.has(normFx(f)) && !duringSet.has(normFx(f)));
   return {
     seq, owner, pieces, fixtures, fixturesDuringInsert, fixturesAfterInsert,
     rotation: sup?.rotation ?? IDENTITY3, orientation: sup?.orientation ?? "upright",
@@ -260,6 +261,15 @@ export function resolveMoveLeader(
   return { colKey, leadKey, pathKey, stopFraction, blocked, isRed };
 }
 
+function parseWaiverOp(v: number | string | null | undefined): number | null {
+  if (v == null) return null;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  const s = String(v).trim().replace(/^op:/i, "");
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
 /** Waivers applying to op `seq`, matching mfgr.assembly.checks.waivers_for_op():
  * targeted op_seq/op, targeted op:<seq>[:part] ref/part_ref, or whole-gate waiver on a gate
  * that actually fails at op `seq`. */
@@ -272,17 +282,29 @@ export function waiversForOp(
   const opRef = `op:${seq}`;
   const opPrefix = `op:${seq}:`;
   const gatesAtOp = new Set<string>();
+  const failingGates = new Set<string>();
   for (const c of v.checks ?? []) {
     if (c.ok) continue;
+    failingGates.add(c.id);
     if ((c.refs ?? []).some((r) => r === opRef || r.startsWith(opPrefix))) gatesAtOp.add(c.id);
   }
   return waivers.filter((w) => {
-    const wOp = w.op_seq ?? w.op ?? null;
+    if (!failingGates.has(w.gate)) return false;
+    const wOp = parseWaiverOp(w.op_seq ?? w.op);
     const wRef = (w.part_ref ?? w.ref ?? "") || "";
-    if (wOp != null) return wOp === seq;
+    if (wOp != null) {
+      if (wOp !== seq) return false;
+      if (wRef.startsWith("op:") && wRef !== opRef && !wRef.startsWith(opPrefix)) return false;
+      return true;
+    }
     if (wRef) return wRef === opRef || wRef.startsWith(opPrefix);
     return gatesAtOp.has(w.gate);
   });
+}
+
+function leafRefSegment(id: string): string {
+  const last = id.split("/").pop() ?? id;
+  return last.split("#")[0];
 }
 
 /** Whether a StepPlayer clash is covered by one of the op's active waivers. */
@@ -295,7 +317,7 @@ export function isClashWaived(clash: SceneClash, opWaivers: GateWaiver[]): boole
     const refParts = ref.split(":");
     const tail = refParts[refParts.length - 1];
     return ref === clash.a || ref === clash.b || tail === clash.a || tail === clash.b
-      || clash.a.split("/").includes(tail) || clash.b.split("/").includes(tail);
+      || leafRefSegment(clash.a) === tail || leafRefSegment(clash.b) === tail;
   });
 }
 
@@ -315,11 +337,14 @@ export function deltaFixtures(
   const ops = [...v.operations].sort((a, b) => a.seq - b.seq);
   const idx = ops.findIndex((o) => o.seq === seq);
   const owner = owners.get(seq) ?? v.mbom.root;
-  const active = stepView(v, scene, seq).fixtures;
+  const sceneOpsBySeq = new Map((scene.ops ?? []).map((o) => [o.seq, o]));
+  const fixturesFor = (s: number, op: AsmOp) =>
+    scene.support?.ops[String(s)]?.fixtures ?? sceneOpsBySeq.get(s)?.fixtures ?? op.fixtures ?? [];
+  const active = idx >= 0 ? fixturesFor(seq, ops[idx]) : [];
   let prev: string[] = [];
   for (let i = idx - 1; i >= 0; i--) {
     if ((owners.get(ops[i].seq) ?? v.mbom.root) === owner) {
-      prev = stepView(v, scene, ops[i].seq).fixtures;
+      prev = fixturesFor(ops[i].seq, ops[i]);
       break;
     }
   }
@@ -338,15 +363,19 @@ export function ownerPieces(v: Pick<AssemblyView, "mbom">, scene: Scene, owner: 
   return scene.instances.filter((i) => !prefix || i.id.startsWith(prefix));
 }
 
-/** line id -> the op that consumes it (first one; consumables may split). */
+/** line id -> the op that consumes it (lowest seq first; consumables may split). */
 export function consumedBy(ops: AsmOp[]): Map<string, number> {
   const out = new Map<string, number>();
-  for (const op of ops) for (const c of op.consumes) if (!out.has(c.line)) out.set(c.line, op.seq);
+  for (const op of [...ops].sort((a, b) => a.seq - b.seq)) {
+    for (const c of op.consumes) if (!out.has(c.line)) out.set(c.line, op.seq);
+  }
   return out;
 }
 
+const NON_BLOCKING_SEVERITIES = new Set<string>(["minor", "info", "note"]);
+
 export function blocking(checks: CheckResult[]): CheckResult[] {
-  return checks.filter((c) => !c.ok && c.mode !== "warn" && !c.waived && (c.severity === "critical" || c.severity === "major"));
+  return checks.filter((c) => !c.ok && c.mode !== "warn" && !c.waived && !NON_BLOCKING_SEVERITIES.has(c.severity));
 }
 
 /** Why approval is refused, or null. */
@@ -385,13 +414,15 @@ export function opMinutes(op: AsmOp, parts: number): number {
   return op.setup_min + op.fixed_min + op.fit_min_per_part * parts + (op.unattended_cure_min ?? 0);
 }
 
-/** Attended vs unattended cure hours derived from rollup (or operations fallback). */
+/** Attended vs unattended cure hours derived from rollup (preferring unattended_cure_hours). */
 export function hourSplit(v: Pick<AssemblyView, "rollup" | "operations">): { attended: number; unattended: number; total: number } {
   const r = v.rollup;
   const attended = r.labour_hours;
-  const explicitCure = r.unattended_cure_hours ?? r.cure_hours;
+  const explicitCure = r.unattended_cure_hours;
   if (explicitCure != null) {
-    return { attended, unattended: Math.max(0, explicitCure), total: r.total_hours };
+    const unattended = Math.max(0, explicitCure);
+    const total = r.total_hours > 0 ? r.total_hours : attended + unattended;
+    return { attended, unattended, total };
   }
   const fromOps = v.operations.reduce((s, o) => s + (o.unattended_cure_min ?? 0), 0) / 60;
   const unattended = fromOps > 0 ? fromOps : Math.max(0, r.total_hours - attended);
@@ -420,8 +451,10 @@ export function limitLabel(ip: { nominal?: number | null; plus?: number | null; 
   if (ip.limit_text) return ip.limit_text;
   if (ip.nominal == null) return "no limit";
   const u = ip.unit ? ` ${ip.unit}` : "";
-  if (ip.plus != null && ip.minus != null && ip.plus === ip.minus) return `${ip.nominal} \u00b1 ${ip.plus}${u}`;
-  return `${ip.nominal} +${ip.plus ?? 0} / -${ip.minus ?? 0}${u}`;
+  const plus = ip.plus != null ? Math.abs(ip.plus) : null;
+  const minus = ip.minus != null ? Math.abs(ip.minus) : null;
+  if (plus != null && minus != null && plus === minus) return `${ip.nominal} \u00b1 ${plus}${u}`;
+  return `${ip.nominal} +${plus ?? 0} / -${minus ?? 0}${u}`;
 }
 
 export function money(n: number): string {

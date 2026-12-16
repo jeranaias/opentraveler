@@ -27,44 +27,78 @@ export interface ConfirmedConfirmation { kind: "confirmation"; text: string; by:
 /** text -> the edit that confirmed it. Mirrors confirmed_confirmations in service.py. */
 export function confirmedConfirmations(d: Draft): Map<string, ConfirmedConfirmation> {
   const out = new Map<string, ConfirmedConfirmation>();
-  for (const e of d.edits as unknown as ConfirmedConfirmation[]) if (e && e.kind === "confirmation") out.set(e.text, e);
+  for (const e of (d.edits ?? []) as unknown as ConfirmedConfirmation[]) if (e && e.kind === "confirmation") out.set(e.text, e);
   return out;
 }
 
-/** [index, text] of the confirmations still to confirm; the index is the `confirm:<i>` ref. */
+/** [index, text] of the confirmations still to confirm; the index is the `confirm:<i>` ref.
+ * Tracks per-text edit counts so duplicate confirmation prompts require separate edits (unless indexed). */
 export function openConfirmations(d: Draft): [number, string][] {
-  const done = confirmedConfirmations(d);
-  return draftConfirmations(d).map((c, i): [number, string] => [i, c]).filter(([, c]) => !done.has(c));
+  const edits = (d.edits ?? []) as unknown as (ConfirmedConfirmation & { index?: number })[];
+  const byIdx = new Set<number>();
+  const byText = new Map<string, number>();
+  for (const e of edits) {
+    if (!e || e.kind !== "confirmation") continue;
+    if (typeof e.index === "number") byIdx.add(e.index);
+    else if (typeof e.text === "string") byText.set(e.text, (byText.get(e.text) ?? 0) + 1);
+  }
+  const used = new Map<string, number>();
+  return draftConfirmations(d)
+    .map((c, i): [number, string] => [i, c])
+    .filter(([i, c]) => {
+      if (byIdx.has(i)) return false;
+      const avail = byText.get(c) ?? 0;
+      const seen = used.get(c) ?? 0;
+      if (seen < avail) { used.set(c, seen + 1); return false; }
+      return true;
+    });
 }
 
-/** The engineer attached the shop's own drawing PDF: it replaces the generated sheet. */
-export const hasOwnDrawing = (d: Draft) => !!d.part.drawing_pdf;
+/** The engineer attached the shop's own drawing PDF (or gate reports attached): it replaces the generated sheet. */
+export const hasOwnDrawing = (d: Draft) => !!(d.part?.drawing_pdf || d.drawing_gate?.attached);
 
 /** Geometry and route questions: no part field answers them, a reviewer answers with a reason
- * (POST /drafts/{id}/questions/{i}/answer). Mirrors reasoned_question in src/mfgr/api/service.py. */
+ * (POST /drafts/{id}/questions/{i}/answer). Note: callers rendering UI must check isShopQuestion(q)
+ * first because 'No work center for ...' questions belong on the Shop page unless reasoned. */
 export const reasonedQuestion = (q: string) =>
   /^(geometry:|the part may not be one machined body|no work center for )/i.test(q.trim());
 
 /** Questions answered with a reason, by their text (kept in the edits, as the API does). */
 export function answeredQuestions(d: Draft): Map<string, { by?: string; at?: string; reason?: string }> {
   const m = new Map<string, { by?: string; at?: string; reason?: string }>();
-  for (const e of d.edits ?? []) if (e.kind === "question_answer" && typeof e.text === "string") m.set(e.text, e as never);
+  for (const e of d.edits ?? []) if (e && e.kind === "question_answer" && typeof e.text === "string") m.set(e.text, e as never);
   return m;
 }
 
 /** Routing questions still open: [index into routing.questions, text]. */
 export function openQuestions(d: Draft): [number, string][] {
-  const done = answeredQuestions(d);
-  return d.routing.questions.map((q, i): [number, string] => [i, q]).filter(([, q]) => !done.has(q));
+  const edits = (d.edits ?? []) as unknown as { kind?: string; text?: string; index?: number }[];
+  const byIdx = new Set<number>();
+  const byText = new Map<string, number>();
+  for (const e of edits) {
+    if (!e || e.kind !== "question_answer") continue;
+    if (typeof e.index === "number") byIdx.add(e.index);
+    else if (typeof e.text === "string") byText.set(e.text, (byText.get(e.text) ?? 0) + 1);
+  }
+  const used = new Map<string, number>();
+  return (d.routing.questions ?? [])
+    .map((q, i): [number, string] => [i, q])
+    .filter(([i, q]) => {
+      if (byIdx.has(i)) return false;
+      const avail = byText.get(q) ?? 0;
+      const seen = used.get(q) ?? 0;
+      if (seen < avail) { used.set(q, seen + 1); return false; }
+      return true;
+    });
 }
 
 export function countFlags(d: Draft) {
-  const ops = d.routing.operations.filter((o) => !o.confidence.ready).length;
-  const chars = d.inspection.characteristics.filter((c) => !c.confidence.ready).length;
+  const ops = (d.routing.operations ?? []).filter((o) => !o.confidence.ready).length;
+  const chars = (d.inspection.characteristics ?? []).filter((c) => !c.confidence.ready).length;
   const drawing = d.drawing.confidence.ready || hasOwnDrawing(d) ? 0 : 1;
   const questions = openQuestions(d).length;
   const confirmations = openConfirmations(d).length;
-  return { ops, chars, drawing, questions, confirmations, total: ops + chars + drawing + confirmations };
+  return { ops, chars, drawing, questions, confirmations, total: ops + chars + drawing + confirmations + questions };
 }
 
 export type PrintSpecField = "orientation" | "load_direction" | "design_load_n" | "infill_pct";
@@ -132,7 +166,7 @@ export function questionField(q: string): AnswerField {
 /** Re-draft merges still waiting for the engineer (the API's `merges`, else from edits). */
 export function pendingMerges(d: Draft): Merge[] {
   if (d.merges) return d.merges;
-  return (d.edits as unknown as Merge[]).filter((e) => e && e.kind === "merge" && !e.resolved);
+  return ((d.edits ?? []) as unknown as Merge[]).filter((e) => e && e.kind === "merge" && !e.resolved);
 }
 
 export function mergesFor(d: Draft, ref: string): Merge[] {
@@ -142,18 +176,21 @@ export function mergesFor(d: Draft, ref: string): Merge[] {
 /** Critical (or print-required) lines and the drawing cannot be bulk-accepted:
  * each needs its own confirmation and reason. Mirrors needs_line_confirmation in service.py. */
 export function needsConfirm(d: Draft, ref: string): boolean {
-  const f = d.flags?.find((x) => x.ref === ref);
-  if (f) return f.confirm_each;
-  if (ref === "drawing" || ref.startsWith("confirm:")) return true;
-  if (ref.startsWith("char:")) {
-    const c = d.inspection.characteristics.find((x) => `char:${x.id}` === ref);
-    return !!c?.critical || !!(c as unknown as { print_required?: boolean })?.print_required;
-  }
-  if (ref.startsWith("op:")) {
-    const o = d.routing.operations.find((x) => `op:${x.seq}` === ref);
-    return !!(o as unknown as { print_required?: boolean })?.print_required;
-  }
-  return false;
+  const fallback = (): boolean => {
+    if (ref === "drawing" || ref.startsWith("confirm:")) return true;
+    if (ref.startsWith("char:")) {
+      const c = d.inspection.characteristics.find((x) => `char:${x.id}` === ref);
+      return !!c?.critical || !!(c as unknown as { print_required?: boolean })?.print_required;
+    }
+    if (ref.startsWith("op:")) {
+      const o = d.routing.operations.find((x) => `op:${x.seq}` === ref);
+      return !!(o as unknown as { print_required?: boolean })?.print_required;
+    }
+    return false;
+  };
+  const f = (Array.isArray(d.flags) ? d.flags : []).find((x) => x.ref === ref);
+  if (f) return f.confirm_each === true || fallback();
+  return fallback();
 }
 
 /** Flag refs the API accepts at approval: confirm:<i>, op:<seq>, char:<id>, drawing.
@@ -214,6 +251,12 @@ export function facesFor(d: Draft, l: LineRef | null): number[] {
 
 /** Why `user` may not approve this revision under independent approval, or null. */
 export function independenceBlock(d: Draft, user: string | null | undefined): string | null {
-  if (!d.independent_approval || !user || !(d.authors ?? []).includes(user)) return null;
-  return `Independent approval is required: ${user} edited, confirmed or answered in this revision. Another approver must approve it.`;
+  if (!d.independent_approval) return null;
+  const actor = (user ?? "").trim();
+  if (!actor) return "Independent approval is required: signer identity is unknown.";
+  if (!Array.isArray(d.authors)) {
+    return "Independent approval is required: revision author record is unavailable.";
+  }
+  if (!d.authors.includes(actor)) return null;
+  return `Independent approval is required: ${actor} edited, confirmed or answered in this revision. Another approver must approve it.`;
 }

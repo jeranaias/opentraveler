@@ -9,13 +9,14 @@ import { join } from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { probe, stageContrast, type Finding } from "./probe";
+import { MOCK_FIXTURES } from "../scripts/pw-shared.mjs";
 
 type Theme = "light" | "dark";
 const THEMES: Theme[] = ["light", "dark"];
 const OUT = process.env.A11Y_RESULTS ?? "test-results/a11y-results.jsonl";
 const SHOTS = process.env.A11Y_SHOTS; // a folder: dark-mode screenshots of each screen (local only)
 const TABS = ["To decide", "Routing", "Inspection", "Drawing", "Part", "History"];
-const ASM = "asm_5a3b1e0c9d"; // the mock's sample assembly (src/mock/asm/sample.json)
+const ASM = MOCK_FIXTURES.primaryAssemblyId; // the mock's sample assembly (src/mock/asm/sample.json)
 const ASM_TABS = ["decide", "dfa", "structure", "routing", "kits", "wi", "drawing", "travelers", "history"];
 const SHOP = ["work_centers", "materials", "finishes", "tools", "drafting", "time_history", "review_rules", "history"];
 
@@ -136,9 +137,19 @@ for (const theme of THEMES) {
     expect(own, JSON.stringify(own, null, 1)).toEqual([]);
   });
   test(`${theme}: 3D viewer, the part body against the background`, async ({ page }) => {
+    // Verify software GL (SwiftShader) is active unless hardware override explicitly requested.
+    if (process.env.A11Y_ALLOW_HW_GL !== "1") {
+      await open(page, theme, "#/", "a.pcard");
+      const glRenderer = await page.evaluate(() => {
+        const c = document.createElement("canvas").getContext("webgl");
+        const e = c?.getExtension("WEBGL_debug_renderer_info");
+        return c ? String(c.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : c.RENDERER)) : "none";
+      });
+      expect(glRenderer, `Expected SwiftShader software WebGL renderer, got: ${glRenderer}`).toMatch(/SwiftShader/i);
+    }
     // thin sample parts (a bent sheet chassis, a thin motor-mount plate) and a machined bracket
     const own: Finding[] = [];
-    for (const id of ["d-ot1005", "d-ot1003", "d-ot1001"]) {
+    for (const id of MOCK_FIXTURES.viewerContrastDraftIds) {
       await open(page, theme, `#/drafts/${id}`, ".left canvas");
       await page.waitForFunction(() => !!(window as unknown as { __otStage?: unknown }).__otStage, undefined, { timeout: 20_000 });
       await page.waitForTimeout(2500); // the full model replaces the low-detail one

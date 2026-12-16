@@ -32,11 +32,11 @@ function toInput(v: unknown): string {
   return String(v);
 }
 
-function SamplingEditor(props: { value: SamplingRule; onChange: (v: SamplingRule) => void; onKey: (e: React.KeyboardEvent) => void; autoFocus?: boolean }) {
+function SamplingEditor(props: { value: SamplingRule; onChange: (v: SamplingRule) => void; onKey: (e: React.KeyboardEvent) => void; autoFocus?: boolean; disabled?: boolean }) {
   const v = props.value;
   return (
     <span style={{ display: "flex", gap: 4 }}>
-      <select className="cell" value={v.kind} autoFocus={props.autoFocus} onKeyDown={props.onKey}
+      <select className="cell" value={v.kind} autoFocus={props.autoFocus} disabled={props.disabled} onKeyDown={props.onKey}
         onChange={(e) => {
           const kind = e.target.value as SamplingRule["kind"];
           props.onChange({ kind, n: kind === "every_n" ? v.n ?? 5 : null, aql: kind === "aql" ? v.aql ?? 1.0 : null });
@@ -47,7 +47,7 @@ function SamplingEditor(props: { value: SamplingRule; onChange: (v: SamplingRule
         <option value="aql">AQL</option>
       </select>
       {(v.kind === "every_n" || v.kind === "aql") && (
-        <input className="cell num" style={{ width: 52 }} onKeyDown={props.onKey}
+        <input className="cell num" style={{ width: 52 }} disabled={props.disabled} onKeyDown={props.onKey}
           value={toInput(v.kind === "every_n" ? v.n : v.aql)}
           onChange={(e) => {
             const n = parseNum(e.target.value);
@@ -82,8 +82,11 @@ export function ReviewTable<T>(props: {
   const [edit, setEdit] = useState<{ key: string | null; vals: Values }>({ key: null, vals: {} });
   const [focusCol, setFocusCol] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveErr, setSaveErr] = useState<string | null>(null);
+  const savingRef = useRef(false);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
 
+  const colMap = useMemo(() => new Map(columns.map((c) => [c.id, c])), [columns]);
   const editCols = useMemo(() => columns.flatMap((c) => [...(c.alsoEdit ?? []), c]), [columns]);
   const editingRow = useMemo(
     () => (editingKey ? props.rows.find((r) => props.rowKey(r) === editingKey) ?? null : null),
@@ -97,8 +100,17 @@ export function ReviewTable<T>(props: {
     return v;
   };
   const vals = edit.key === editingKey ? edit.vals : seed();
-  const setVal = (id: string, v: unknown) => setEdit({ key: editingKey, vals: { ...vals, [id]: v } });
-  useEffect(() => { if (!editingKey) setFocusCol(null); }, [editingKey]);
+  const setVal = (id: string, v: unknown) => {
+    setSaveErr(null);
+    setEdit({ key: editingKey, vals: { ...vals, [id]: v } });
+  };
+  useEffect(() => {
+    if (!editingKey) {
+      setFocusCol(null);
+      setEdit({ key: null, vals: {} });
+      setSaveErr(null);
+    }
+  }, [editingKey]);
 
   // keep the selected row in view
   useEffect(() => {
@@ -107,8 +119,15 @@ export function ReviewTable<T>(props: {
     tr?.scrollIntoView({ block: "nearest" });
   }, [props.selectedKey]);
 
+  const cancelEdit = () => {
+    if (saving || savingRef.current) return;
+    setEdit({ key: null, vals: {} });
+    setSaveErr(null);
+    props.onEditingChange(null);
+  };
+
   const commit = async () => {
-    if (!editingRow) return;
+    if (saving || savingRef.current || !editingRow) return;
     const patch: Values = {};
     for (const c of editCols) {
       if (!c.edit) continue;
@@ -117,21 +136,39 @@ export function ReviewTable<T>(props: {
       if (c.edit.type === "number") {
         const n = parseNum(toInput(after));
         if (n == null) continue; // blank or invalid: keep the old value
+        if (c.edit.min != null && n < c.edit.min) {
+          setSaveErr(`${c.header} must be at least ${c.edit.min}`);
+          return;
+        }
         after = n;
       }
-      if (c.edit.type === "select" && c.edit.numeric) after = after === "" || after == null ? null : Number(after);
+      if (c.edit.type === "select" && c.edit.numeric) {
+        after = after === "" || after == null ? null : parseNum(toInput(after));
+      }
       if (JSON.stringify(before) !== JSON.stringify(after)) patch[c.id] = after;
     }
     if (Object.keys(patch).length) {
+      savingRef.current = true;
       setSaving(true);
-      try { await props.onCommit(editingRow, patch); } finally { setSaving(false); }
+      setSaveErr(null);
+      try {
+        await props.onCommit(editingRow, patch);
+      } catch (e) {
+        setSaveErr(e instanceof Error ? e.message : String(e));
+        savingRef.current = false;
+        setSaving(false);
+        return;
+      }
+      savingRef.current = false;
+      setSaving(false);
     }
+    setEdit({ key: null, vals: {} });
     props.onEditingChange(null);
   };
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); void commit(); }
-    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); props.onEditingChange(null); }
+    if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); if (!saving && !savingRef.current) void commit(); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelEdit(); }
     else e.stopPropagation();
   };
 
@@ -149,19 +186,20 @@ export function ReviewTable<T>(props: {
       return (
         <span className="stack-edit">
           {c.alsoEdit.filter((x) => x.edit).map((x) => <Fragment key={x.id}>{editorFor({ ...x, alsoEdit: undefined })}</Fragment>)}
-          {editorFor({ ...c, alsoEdit: undefined })}
+          {c.edit ? editorFor({ ...c, alsoEdit: undefined }) : null}
         </span>
       );
     }
-    const ed = c.edit!;
+    if (!c.edit) return null;
+    const ed = c.edit;
     const autoFocus = focusCol ? focusCol === c.id : editCols.find((x) => x.edit)?.id === c.id;
     const set = (v: unknown) => setVal(c.id, v);
     if (ed.type === "sampling") {
-      return <SamplingEditor value={(vals[c.id] as SamplingRule) ?? { kind: "all" }} onChange={set} onKey={onKey} autoFocus={autoFocus} />;
+      return <SamplingEditor value={(vals[c.id] as SamplingRule) ?? { kind: "all" }} onChange={set} onKey={onKey} autoFocus={autoFocus} disabled={saving} />;
     }
     if (ed.type === "select") {
       return (
-        <select className="cell" value={toInput(vals[c.id])} autoFocus={autoFocus} onKeyDown={onKey} onChange={(e) => set(e.target.value)}>
+        <select className="cell" value={toInput(vals[c.id])} autoFocus={autoFocus} disabled={saving} onKeyDown={onKey} onChange={(e) => set(e.target.value)}>
           {ed.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       );
@@ -172,6 +210,7 @@ export function ReviewTable<T>(props: {
         value={toInput(vals[c.id])}
         autoFocus={autoFocus}
         inputMode={ed.type === "number" ? "decimal" : undefined}
+        min={ed.type === "number" ? ed.min : undefined}
         onFocus={(e) => e.currentTarget.select()}
         onKeyDown={onKey}
         onChange={(e) => set(e.target.value)}
@@ -186,11 +225,14 @@ export function ReviewTable<T>(props: {
       <thead>
         {table.getHeaderGroups().map((hg) => (
           <tr key={hg.id}>
-            {hg.headers.map((h, i) => (
-              <th key={h.id} className={columns[i].align === "r" ? "r" : undefined} title={columns[i].title}>
-                {flexRender(h.column.columnDef.header, h.getContext())}
-              </th>
-            ))}
+            {hg.headers.map((h) => {
+              const col = colMap.get(h.column.id);
+              return (
+                <th key={h.id} className={col?.align === "r" ? "r" : undefined} title={col?.title}>
+                  {flexRender(h.column.columnDef.header, h.getContext())}
+                </th>
+              );
+            })}
           </tr>
         ))}
       </thead>
@@ -210,13 +252,14 @@ export function ReviewTable<T>(props: {
                 onMouseLeave={() => props.onHover?.(null)}
                 onClick={() => props.onSelect(key)}
               >
-                {row.getVisibleCells().map((cell, i) => {
-                  const c = columns[i];
-                  const cls = [c.align === "r" && "r", c.edit && !editing && "editable"].filter(Boolean).join(" ") || undefined;
+                {row.getVisibleCells().map((cell) => {
+                  const c = colMap.get(cell.column.id);
+                  const canEdit = !!(c && (c.edit || c.alsoEdit?.some((x) => x.edit)));
+                  const cls = [c?.align === "r" && "r", canEdit && !editing && "editable"].filter(Boolean).join(" ") || undefined;
                   return (
                     <td key={cell.id} className={cls}
-                      onDoubleClick={() => { if (c.edit && !editing) { setFocusCol(c.id); props.onSelect(key); props.onEditingChange(key); } }}>
-                      {editing && c.edit ? editorFor(c) : flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      onDoubleClick={() => { if (c && canEdit && !editing) { setFocusCol(c.id); props.onSelect(key); props.onEditingChange(key); } }}>
+                      {editing && c && canEdit ? editorFor(c) : flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>
                   );
                 })}
@@ -224,9 +267,10 @@ export function ReviewTable<T>(props: {
               {editing && (
                 <tr className="detail"><td colSpan={columns.length}>
                   <span className="faint"><kbd>Enter</kbd> save · <kbd>Esc</kbd> cancel · <kbd>Tab</kbd> next field</span>
+                  {saveErr && <span className="warn-text" role="alert" style={{ marginLeft: 10 }}>{saveErr}</span>}
                   <span style={{ float: "right", display: "inline-flex", gap: 6 }}>
-                    <button className="btn small" onClick={(e) => { e.stopPropagation(); props.onEditingChange(null); }}>Cancel</button>
-                    <button className="btn small primary" disabled={saving} onClick={(e) => { e.stopPropagation(); void commit(); }}>Save</button>
+                    <button type="button" className="btn small" disabled={saving} onClick={(e) => { e.stopPropagation(); cancelEdit(); }}>Cancel</button>
+                    <button type="button" className="btn small primary" disabled={saving} onClick={(e) => { e.stopPropagation(); void commit(); }}>{saving ? "Saving…" : "Save"}</button>
                   </span>
                 </td></tr>
               )}

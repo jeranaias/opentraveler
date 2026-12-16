@@ -85,6 +85,7 @@ export function openDecisions(d: Draft): Decisions {
     const clears = lines.filter(([, rs]) => rs.length > 0 && rs.every((r) => questionCovers(q, r))).map(([ref]) => ref);
     const touches = lines.filter(([ref, rs]) => !clears.includes(ref) && rs.some((r) => questionCovers(q, r))).map(([ref]) => ref);
     clears.forEach((r) => absorbed.add(r));
+    touches.forEach((r) => absorbed.add(r));
     return { index, text: q, clears, touches };
   });
   const rest = lines.map(([ref]) => ref).filter((r) => !absorbed.has(r));
@@ -108,7 +109,7 @@ export function drawingChecksPassed(d: Draft): boolean {
   if (!hasFile) return false;
   const g = drawingGate(d);
   const checkEntries = Object.keys(d.drawing.checks ?? {});
-  if (checkEntries.length === 0) return false;
+  if (!d.drawing_gate && checkEntries.length === 0) return false;
   if (g.checks_failed.length > 0) return false;
   if (g.checker.ok !== true) return false;
   if (((g.checker.critical ?? 0) + (g.checker.major ?? 0)) > 0) return false;
@@ -140,25 +141,32 @@ export function checkerText(c: CheckerVerdict): string {
 // a question that only an added operation (or a corrected finish) closes; mirrors service.manual_op_question
 const MANUAL_OP = /not a process this shop routes|add the operation manually|add it as an outside operation/i;
 
+export function manualOpProcesses(q: string): string[] {
+  if (!MANUAL_OP.test(q)) return [];
+  return [...q.matchAll(/'([^']+)'/g)].map((m) => m[1].trim()).filter(Boolean);
+}
+
 export function manualOpQuestion(q: string): string | null {
-  if (!MANUAL_OP.test(q)) return null;
-  const m = /'([^']+)'/.exec(q);
-  return m ? m[1] : q;
+  return manualOpProcesses(q)[0] ?? null;
 }
 
 export function hasOperationFor(d: Draft, process: string): boolean {
   const want = process.toLowerCase().trim();
+  if (!want) return false;
   const words = (want.match(/[a-z0-9]+/g) ?? []).filter((w) => w.length > 3);
   return d.routing.operations.some((o) => {
-    const text = `${o.description} ${o.process_id}`.toLowerCase();
-    return text.includes(want) || (words.length > 0 && text.includes(words[0]));
+    const pid = (o.process_id ?? "").toLowerCase().trim();
+    const text = `${o.description} ${pid}`.toLowerCase();
+    return pid === want || text.includes(want) || (words.length > 0 && words.every((w) => text.includes(w)));
   });
 }
 
 /** Processes open questions ask for that the routing still has no operation for. */
 export function missingOperations(d: Draft): string[] {
   if (d.missing_operations) return d.missing_operations;
-  return d.routing.questions.map(manualOpQuestion).filter((p): p is string => p !== null && !hasOperationFor(d, p));
+  return (d.routing.questions ?? [])
+    .flatMap(manualOpProcesses)
+    .filter((p) => !hasOperationFor(d, p));
 }
 
 /** One stop of "Next decision": questions first (an answer re-drafts), then lines in review order. */
@@ -188,8 +196,8 @@ export interface ReviewSummary {
 /** "24 ready · 2 need a decision · 1 general-tolerance confirmation". */
 export function reviewSummary(d: Draft): ReviewSummary {
   const dec = openDecisions(d);
-  const lines = d.routing.operations.length + d.inspection.characteristics.length + 1;
-  const ready = lines - dec.flagged;
+  const lines = d.routing.operations.length + d.inspection.characteristics.length + (hasOwnDrawing(d) ? 0 : 1);
+  const ready = Math.max(0, Math.min(lines, lines - dec.flagged));
   // a question that clears several lines is one decision
   const decisions = dec.questions.length + dec.lines.length;
   const conf = openConfirmations(d).map(([, c]) => c);
@@ -198,13 +206,24 @@ export function reviewSummary(d: Draft): ReviewSummary {
   const gate = drawingGate(d);
   const own = !!gate.attached || hasOwnDrawing(d);
   const checksFailed = own ? 0 : gate.checks_failed.length;
-  const checkerUnmet = !own && !checksFailed && gate.checker.ok !== true;
+  const checkerUnmet = !own && !checksFailed && drawingNotReady(d);
+  const missingSheet = !d.drawing.svg_path && !d.assets?.svg && d.drawing.required !== false;
   const pl = (n: number, s: string) => `${n} ${s}${n === 1 ? "" : "s"}`;
   const parts = [`${ready} ready`];
   if (decisions) parts.push(`${decisions} need${decisions === 1 ? "s" : ""} a decision`);
   if (general) parts.push(pl(general, "general-tolerance confirmation"));
   if (other) parts.push(pl(other, "draft confirmation"));
   if (checksFailed) parts.push(`${pl(checksFailed, "drawing check")} failed`);
-  else if (checkerUnmet) parts.push(gate.checker.pending ? "checking the sheet…" : "drawing not passed by the checker");
+  else if (checkerUnmet) {
+    parts.push(
+      missingSheet
+        ? "drawing not generated"
+        : gate.checker.pending
+          ? "checking the sheet…"
+          : gate.checker.ok !== true
+            ? "drawing not passed by the checker"
+            : "drawing gate unmet",
+    );
+  }
   return { lines, ready, decisions, general, other, checksFailed, checkerUnmet, text: parts.join(" · ") };
 }

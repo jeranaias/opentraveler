@@ -119,6 +119,7 @@ textarea.sf-in.notes { height: auto; padding: 6px 8px; line-height: 1.5; resize:
 .shop-fix { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 9px; border-radius: var(--r); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); background: var(--accent-bg); color: var(--accent); font-size: 12px; font-weight: 600; line-height: 18px; max-width: 100%; }
 .shop-fix span:not([aria-hidden]) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shop-fix:hover { text-decoration: none; border-color: var(--accent); filter: brightness(1.04); }
+.shop-fix.disabled, .shop-fix.disabled:hover { cursor: not-allowed; filter: none; background: var(--panel-2); border-color: var(--line); color: var(--text-3); }
 .shop-fix.compact { margin-top: 0; padding: 1px 7px; font-size: 11.5px; }
 .shop-fixes { display: flex; flex-wrap: wrap; gap: 6px; }
 .shop-findings { padding: 10px 12px; border: 1px solid var(--warn-line); background: var(--warn-bg); border-radius: var(--r-lg); font-size: 12.5px; }

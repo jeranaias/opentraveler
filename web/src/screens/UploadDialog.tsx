@@ -5,6 +5,28 @@ import { PrintRequirements, emptyPrint, rowProblems, toRequest, type MetaFields,
 
 const MODEL_RE = /\.(step|stp|stl|obj|glb|3mf|dxf|svg)$/i;
 const CUT_DXF_RE = /\.(dxf|svg)$/i;
+const MAX_MODEL_BYTES = 100 * 1024 * 1024;
+const MAX_CUT_DXF_BYTES = 20 * 1024 * 1024;
+const STRICT_NONNEG_DEC = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+const META_FIELD_KEYS: readonly (keyof MetaFields)[] = [
+  "part_number", "revision", "description", "material", "quantity", "finish",
+];
+
+function isValidLot(raw: string): boolean {
+  const t = raw.trim();
+  if (t === "") return true;
+  if (!/^\d+$/.test(t)) return false;
+  const n = Number(t);
+  return Number.isSafeInteger(n) && n >= 1;
+}
+
+function isValidDecimal(raw: string, positiveOnly = false): boolean {
+  const t = raw.trim();
+  if (t === "") return true;
+  if (!STRICT_NONNEG_DEC.test(t)) return false;
+  const n = Number(t);
+  return Number.isFinite(n) && (positiveOnly ? n > 0 : n >= 0);
+}
 
 const PROCESS_FAMILIES: { value: string; label: string }[] = [
   { value: "", label: "Auto-detect from geometry & material" },
@@ -44,11 +66,34 @@ export function UploadDialog(props: { onClose: () => void; onUploaded: (id: stri
   const [err, setErr] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const cutDxfInput = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => () => {
+    unmountedRef.current = true;
+    abortRef.current?.abort();
+  }, []);
+
+  const close = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    submittingRef.current = false;
+    props.onClose();
+  };
 
   const take = (fl: File | undefined) => {
     if (!fl) return;
     if (!MODEL_RE.test(fl.name)) {
       setErr(`${fl.name} is not a supported file (.step, .stp, .stl, .obj, .glb, .3mf, .dxf, .svg).`);
+      return;
+    }
+    if (fl.size <= 0) {
+      setErr(`${fl.name} is empty (0 bytes).`);
+      return;
+    }
+    if (fl.size > MAX_MODEL_BYTES) {
+      setErr(`${fl.name} exceeds the 100 MB upload size limit.`);
       return;
     }
     setErr(null);
@@ -65,6 +110,14 @@ export function UploadDialog(props: { onClose: () => void; onUploaded: (id: stri
       setErr(`${fl.name} is not a supported 1:1 cut profile (.dxf or .svg).`);
       return;
     }
+    if (fl.size <= 0) {
+      setErr(`${fl.name} is empty (0 bytes).`);
+      return;
+    }
+    if (fl.size > MAX_CUT_DXF_BYTES) {
+      setErr(`${fl.name} exceeds the 20 MB 1:1 cut profile size limit.`);
+      return;
+    }
     setErr(null);
     setCutDxf(fl);
   };
@@ -75,46 +128,93 @@ export function UploadDialog(props: { onClose: () => void; onUploaded: (id: stri
 
   const badRows = print.rows.filter((r) => rowProblems(r)).length;
   const needFile = makeBuy === "make";
-  const valid = (!needFile || !!file) && f.part_number.trim() !== "" && (f.quantity === "" || /^\d+$/.test(f.quantity)) && badRows === 0;
+  const numericErrors: string[] = [];
+  if (!isValidLot(f.quantity)) numericErrors.push("typical lot size must be a whole number >= 1");
+  if (!isValidDecimal(f.mass_kg)) numericErrors.push("declared mass must be >= 0");
+  if (!isValidDecimal(f.unit_cost)) numericErrors.push("unit cost must be >= 0");
+  if (makeBuy === "make" && !isValidDecimal(f.shell_thickness_mm, true)) numericErrors.push("thickness must be > 0");
+  const valid = (!needFile || !!file) && f.part_number.trim() !== "" && numericErrors.length === 0 && badRows === 0;
   /** a loaded meta.json fills the fields still empty (revision "A" counts as empty) */
   const fillFields = (m: MetaFields) => setF((s) => {
     const n = { ...s };
-    for (const k of Object.keys(m) as (keyof MetaFields)[]) {
+    for (const k of META_FIELD_KEYS) {
       const v = m[k];
-      if (v != null && (!s[k] || (k === "revision" && s[k] === "A"))) n[k] = v;
+      if (typeof v === "string" && v !== "" && (!s[k] || (k === "revision" && s[k] === "A"))) n[k] = v;
     }
     return n;
   });
   const submit = async () => {
-    if (!valid) return;
+    if (busy || submittingRef.current || !valid) return;
+    submittingRef.current = true;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     setBusy(true);
     setErr(null);
     try {
-      const fields: UploadFields = {
-        file, cut_dxf: cutDxf, ...f, make_buy: makeBuy, serialized,
-        part_number: f.part_number.trim(), revision: f.revision.trim() || "A", ...toRequest(print),
+      const baseFields: UploadFields = {
+        file,
+        part_number: f.part_number.trim(),
+        revision: f.revision.trim() || "A",
+        description: f.description,
+        material: f.material,
+        quantity: f.quantity.trim(),
+        finish: f.finish,
+        project: f.project,
+        facility: f.facility,
+        unit_cost: f.unit_cost.trim(),
+        currency: f.currency,
+        mass_kg: f.mass_kg.trim(),
+        make_buy: makeBuy,
+        serialized,
+        ...toRequest(print),
       };
-      const r = await (await api()).uploadPart(fields);
+      const fields: UploadFields = makeBuy === "make"
+        ? {
+            ...baseFields,
+            cut_dxf: cutDxf,
+            process_family: f.process_family,
+            shell_thickness_mm: f.shell_thickness_mm.trim(),
+            ply_schedule: f.ply_schedule,
+            cure_cycle: f.cure_cycle,
+          }
+        : {
+            ...baseFields,
+            cut_dxf: null,
+            supplier: f.supplier,
+            mpn: f.mpn,
+            spec: f.spec,
+          };
+      const r = await (await api()).uploadPart(fields, ac.signal);
+      if (ac.signal.aborted || unmountedRef.current) return;
       props.onUploaded(r.id);
     } catch (e) {
+      if (ac.signal.aborted || unmountedRef.current) return;
       setErr(String((e as Error).message ?? e));
-    } finally { setBusy(false); }
+    } finally {
+      submittingRef.current = false;
+      if (!unmountedRef.current) setBusy(false);
+    }
   };
 
   const field = (k: keyof typeof f, label: string, extra?: React.InputHTMLAttributes<HTMLInputElement>, full = false) => (
     <label className={full ? "full" : undefined}>
       {label}
       <input value={f[k]} onChange={(e) => setF((s) => ({ ...s, [k]: e.target.value }))} disabled={busy}
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submit(); } }} {...extra} />
+        onKeyDown={(e) => { if (e.key === "Enter" && !busy && !submittingRef.current) { e.preventDefault(); void submit(); } }} {...extra} />
     </label>
   );
 
   return (
-    <Dialog title="New item" onClose={props.onClose} wide
+    <Dialog title="New item" onClose={close} wide
       footer={<>
-        <button className="btn" onClick={props.onClose}>Cancel</button>
-        {badRows > 0 && <span className="faint foot-note">{badRows} requirement row{badRows > 1 ? "s" : ""} to fix</span>}
-        <button className="btn primary" disabled={!valid || busy} onClick={submit}>{busy ? "Uploading…" : "Upload and draft"}</button>
+        <button type="button" className="btn" onClick={close}>{busy ? "Cancel upload" : "Cancel"}</button>
+        {(badRows > 0 || numericErrors.length > 0) && (
+          <span className="faint foot-note">
+            {numericErrors.length > 0 ? numericErrors[0] : `${badRows} requirement row${badRows > 1 ? "s" : ""} to fix`}
+          </span>
+        )}
+        <button type="button" className="btn primary" disabled={!valid || busy} onClick={() => void submit()}>{busy ? "Uploading…" : "Upload and draft"}</button>
       </>}>
       {err && <div className="err-box">{err}</div>}
       <div className="form">

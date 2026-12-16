@@ -1,14 +1,14 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { mergesFor } from "../flags";
 import { lineDecision } from "../decide";
 import { MergePanel } from "../components/Review";
-import type { Draft, Operation, OperationPatch } from "../types";
+import type { Draft, Merge, Operation, OperationPatch } from "../types";
 import { Breakdown, ConfidenceChip, Estimates, RangeBar, ScoreRing, estimateSet, physicsBreakdown } from "../components/Chips";
 import { ReviewTable, type ColSpec } from "../components/ReviewTable";
 import { OpTimeline } from "../components/OpTimeline";
 import { FlagShopFixes } from "../components/ShopFixLink";
 import { fmtMin } from "../format";
-import { KIND_LABEL, kindColor, machiningSetups, setupColor, setupOf } from "../setups";
+import { KIND_LABEL, kindColor, kindLabel, machiningSetups, setupColor, setupOf } from "../setups";
 
 export const opKey = (o: Operation) => `op:${o.seq}`;
 
@@ -23,22 +23,35 @@ export function RoutingTab(props: {
   onEditingChange: (key: string | null) => void;
   expanded: Set<string>;
   onToggleExpand: (key: string) => void;
-  onPatch: (seq: number, patch: OperationPatch) => Promise<void>;
+  onPatch: (seq: number, patch: OperationPatch) => Promise<boolean> | Promise<void>;
   onAccept: (key: string) => void;
   onResolve: (key: string, patch: Record<string, unknown>) => void;
   hoveredKey: string | null;
   onHover: (key: string | null) => void;
   onHoverFeature?: (featureId: string | null) => void;
+  shopWorkCenters?: string[];
   locked: boolean;
 }) {
   const { draft, expanded, onToggleExpand, locked } = props;
   // the pill menu's actions, read at click time so the columns (and the table) stay stable
   const act = useRef(props);
-  act.current = props;
+  useEffect(() => { act.current = props; });
   const ops = draft.routing.operations;
-  const wcOptions = useMemo(() => [...new Set(ops.map((o) => o.work_center_id))].sort(), [ops]);
+  const mergesByOp = useMemo(() => {
+    const m = new Map<string, Merge[]>();
+    for (const o of ops) {
+      const k = opKey(o);
+      m.set(k, mergesFor(draft, k));
+    }
+    return m;
+  }, [draft, ops]);
+  const wcOptions = useMemo(
+    () => [...new Set([...(props.shopWorkCenters ?? []), ...ops.map((o) => o.work_center_id)].filter(Boolean))].sort(),
+    [ops, props.shopWorkCenters],
+  );
   const features = useMemo(() => new Map(draft.geometry.features.map((f) => [f.id, f])), [draft.geometry.features]);
   const setups = useMemo(() => machiningSetups(draft), [draft]);
+  const lot = draft.part.quantity != null && Number.isFinite(draft.part.quantity) && draft.part.quantity > 0 ? draft.part.quantity : null;
 
   const columns = useMemo<ColSpec<Operation>[]>(() => [
     {
@@ -77,15 +90,15 @@ export function RoutingTab(props: {
     },
     {
       id: "setup_min", header: "Setup", unit: "min", align: "r", width: 62, title: "Setup, min", get: (o) => o.setup_min,
-      render: (o) => <span className="num">{fmtMin(o.setup_min)}</span>, edit: locked ? undefined : { type: "number" },
+      render: (o) => <span className="num">{fmtMin(o.setup_min)}</span>, edit: locked ? undefined : { type: "number", min: 0 },
     },
     {
       id: "run_min_per_part", header: "Run", unit: "min", align: "r", width: 56, title: "Labor run per part, min", get: (o) => o.run_min_per_part,
-      render: (o) => <span className="num">{fmtMin(o.run_min_per_part)}</span>, edit: locked ? undefined : { type: "number" },
+      render: (o) => <span className="num">{fmtMin(o.run_min_per_part)}</span>, edit: locked ? undefined : { type: "number", min: 0 },
     },
     {
       id: "machine_min_per_part", header: "Mach", unit: "min", align: "r", width: 62, title: "Machine time per part, min", get: (o) => o.machine_min_per_part,
-      render: (o) => <span className="num strong">{fmtMin(o.machine_min_per_part)}</span>, edit: locked ? undefined : { type: "number" },
+      render: (o) => <span className="num strong">{fmtMin(o.machine_min_per_part)}</span>, edit: locked ? undefined : { type: "number", min: 0 },
     },
     {
       id: "estimates", header: "Estimates", unit: "min", width: 204, title: "Independent time estimates (physics, shop history, nearest past part) against the drafted value",
@@ -107,7 +120,7 @@ export function RoutingTab(props: {
   return (
     <>
       <div className="tabbody">
-        <OpTimeline ops={ops} lot={draft.part.quantity ?? null} setups={setups}
+        <OpTimeline ops={ops} lot={lot} setups={setups}
           selectedKey={props.selectedKey} hoveredKey={props.hoveredKey} onHover={props.onHover} onSelect={props.onSelect} />
         <ReviewTable
           rows={ops}
@@ -117,71 +130,86 @@ export function RoutingTab(props: {
           onSelect={props.onSelect}
           editingKey={props.editingKey}
           onEditingChange={props.onEditingChange}
-          onCommit={(o, patch) => props.onPatch(o.seq, patch as OperationPatch)}
-          flagged={(o) => !o.confidence.ready || mergesFor(draft, opKey(o)).length > 0}
+          onCommit={async (o, patch) => {
+            const p = { ...patch } as Record<string, unknown>;
+            for (const k of ["setup_min", "run_min_per_part", "machine_min_per_part"]) {
+              if (k in p) {
+                const v = p[k];
+                if (typeof v !== "number" || !Number.isFinite(v) || v < 0) {
+                  throw new Error(`${k} must be a non-negative number`);
+                }
+              }
+            }
+            const ok = await props.onPatch(o.seq, p as OperationPatch);
+            if (ok === false) throw new Error("Save failed");
+          }}
+          flagged={(o) => !o.confidence.ready || (mergesByOp.get(opKey(o))?.length ?? 0) > 0}
           expanded={expanded}
           hoveredKey={props.hoveredKey}
           onHover={props.onHover}
           empty="No operations."
-          detail={(o) => (
-            <div className="detail-grid">
-              <MergePanel merges={mergesFor(draft, opKey(o))} locked={locked}
-                onResolve={(patch) => props.onResolve(opKey(o), patch)} />
-              {!o.confidence.ready && o.confidence.reasons.length > 0 && !mergesFor(draft, opKey(o)).length && (
-                <div className="grow flagbox">
-                  <div className="dh">Flagged because</div>
-                  <ul className="reasons">{o.confidence.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
-                  <div className="decide"><span className="dd-k">Decide</span>{lineDecision(o.confidence.reasons)}</div>
-                  <FlagShopFixes draft={draft} flagRef={opKey(o)} />
-                </div>
-              )}
-              <div className="grow">
-                <div className="dh">Features</div>
-                <div className="featchips">
-                  {o.feature_ids.length ? o.feature_ids.map((fid) => {
-                    const f = features.get(fid);
-                    return (
-                      <span key={fid} className="fchip" style={{ ["--c" as string]: f ? kindColor(f.kind) : "var(--text-3)" }}
-                        onMouseEnter={() => props.onHoverFeature?.(fid)} onMouseLeave={() => props.onHoverFeature?.(null)}>
-                        <i /><b className="num">{fid}</b> {f ? KIND_LABEL[f.kind] : ""}
-                        {f?.params.diameter != null && <span className="num faint"> Ø{f.params.diameter.toFixed(2)}</span>}
-                        {f?.params.depth != null && <span className="num faint"> ↧{f.params.depth.toFixed(1)}</span>}
-                      </span>
-                    );
-                  }) : <span className="faint">No features (whole part)</span>}
-                </div>
-              </div>
-              <div>
-                <div className="dh">Run estimates <span className="faint">min/part</span></div>
-                <Estimates s={estimateSet(o.confidence.estimates, "run")} drafted={perPart(o)} />
-              </div>
-              <div>
-                <div className="dh">Setup estimates <span className="faint">min</span></div>
-                <Estimates s={estimateSet(o.confidence.estimates, "setup")} drafted={o.setup_min} />
-              </div>
-              {physicsBreakdown(o.confidence.estimates).length > 0 && (
+          detail={(o) => {
+            const rowMerges = mergesByOp.get(opKey(o)) ?? [];
+            return (
+              <div className="detail-grid">
+                <MergePanel merges={rowMerges} locked={locked}
+                  onResolve={(patch) => props.onResolve(opKey(o), patch)} />
+                {!o.confidence.ready && o.confidence.reasons.length > 0 && !rowMerges.length && (
+                  <div className="grow flagbox">
+                    <div className="dh">Flagged because</div>
+                    <ul className="reasons">{o.confidence.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>
+                    <div className="decide"><span className="dd-k">Decide</span>{lineDecision(o.confidence.reasons)}</div>
+                    <FlagShopFixes draft={draft} flagRef={opKey(o)} />
+                  </div>
+                )}
                 <div className="grow">
-                  <div className="dh">Physics time by step <span className="faint">min/part</span></div>
-                  <Breakdown e={o.confidence.estimates} />
+                  <div className="dh">Features</div>
+                  <div className="featchips">
+                    {o.feature_ids.length ? o.feature_ids.map((fid) => {
+                      const f = features.get(fid);
+                      return (
+                        <span key={fid} className="fchip" style={{ ["--c" as string]: f ? kindColor(f.kind) : "var(--text-3)" }}
+                          onMouseEnter={() => props.onHoverFeature?.(fid)} onMouseLeave={() => props.onHoverFeature?.(null)}>
+                          <i /><b className="num">{fid}</b> {f ? (KIND_LABEL[f.kind] ?? kindLabel(f.kind)) : ""}
+                          {f?.params?.diameter != null && <span className="num faint"> Ø{f.params.diameter.toFixed(2)}</span>}
+                          {f?.params?.depth != null && <span className="num faint"> ↧{f.params.depth.toFixed(1)}</span>}
+                        </span>
+                      );
+                    }) : <span className="faint">No features (whole part)</span>}
+                  </div>
                 </div>
-              )}
-              <div>
-                <div className="dh">Checks</div>
-                <div className="num">{o.inspection_characteristic_ids.join(", ") || "—"}</div>
-              </div>
-              <div>
-                <div className="dh">Score</div>
-                <ScoreRing score={o.confidence.score} ready={o.confidence.ready} />
-              </div>
-              {!o.confidence.ready && !locked && !mergesFor(draft, opKey(o)).length && (
-                <div style={{ alignSelf: "center" }}>
-                  <button className="btn small" onClick={(e) => { e.stopPropagation(); props.onAccept(opKey(o)); }}>
-                    Confirm as drafted <kbd>a</kbd>
-                  </button>
+                <div>
+                  <div className="dh">{o.machine_min_per_part > 0 ? "Cycle estimates" : "Run estimates"} <span className="faint">min/part</span></div>
+                  <Estimates s={estimateSet(o.confidence.estimates, "run")} drafted={perPart(o)} />
                 </div>
-              )}
-            </div>
-          )}
+                <div>
+                  <div className="dh">Setup estimates <span className="faint">min</span></div>
+                  <Estimates s={estimateSet(o.confidence.estimates, "setup")} drafted={o.setup_min} />
+                </div>
+                {physicsBreakdown(o.confidence.estimates).length > 0 && (
+                  <div className="grow">
+                    <div className="dh">Physics time by step <span className="faint">min/part</span></div>
+                    <Breakdown e={o.confidence.estimates} />
+                  </div>
+                )}
+                <div>
+                  <div className="dh">Checks</div>
+                  <div className="num">{o.inspection_characteristic_ids.join(", ") || "—"}</div>
+                </div>
+                <div>
+                  <div className="dh">Score</div>
+                  <ScoreRing score={o.confidence.score} ready={o.confidence.ready} />
+                </div>
+                {!o.confidence.ready && !locked && !rowMerges.length && (
+                  <div style={{ alignSelf: "center" }}>
+                    <button className="btn small" onClick={(e) => { e.stopPropagation(); props.onSelect(opKey(o)); props.onAccept(opKey(o)); }}>
+                      Confirm as drafted <kbd>a</kbd>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          }}
         />
       </div>
       <div className="tabfoot">
@@ -190,8 +218,8 @@ export function RoutingTab(props: {
         <span>Run <b className="num">{fmtMin(totals.run)}</b> min/part</span>
         <span>Machine <b className="num">{fmtMin(totals.mach)}</b> min/part</span>
         <span className="spacer" />
-        {draft.part.quantity ? (
-          <span>At lot {draft.part.quantity}: <b className="num">{fmtMin(totals.setup / draft.part.quantity + totals.run)}</b> labor min/part</span>
+        {lot != null ? (
+          <span>At lot {lot}: <b className="num">{fmtMin(totals.setup / lot + totals.run)}</b> labor min/part</span>
         ) : <span className="warn-text">Lot size not set</span>}
       </div>
     </>

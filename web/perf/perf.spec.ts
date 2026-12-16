@@ -4,7 +4,10 @@ import { appendFileSync } from "node:fs";
 import { EOL } from "node:os";
 import { test, expect, type Page } from "@playwright/test";
 
+import { DEFAULT_PERF_CALIBRATED_GL, resolveGlBackend } from "../scripts/pw-shared.mjs";
+
 const PARTS = Number(process.env.PERF_PARTS ?? 1000);
+const EXPECTED_GL = resolveGlBackend(process.env.PERF_GL, DEFAULT_PERF_CALIBRATED_GL);
 const BUDGET = {
   fmpMs: 1000,          // first card painted
   fps: 55,              // average during the scroll (target 60)
@@ -17,9 +20,11 @@ const BUDGET = {
 
 // one JSON line per metric; perf/run.mjs prints the table when every test has run
 const OUT = process.env.PERF_RESULTS ?? "test-results/perf-results.jsonl";
-const record = (metric: string, value: number, unit: string, budget: string, ok: boolean) => {
-  const v = `${Number.isInteger(value) ? value : value.toFixed(1)} ${unit}`.trim();
-  appendFileSync(OUT, JSON.stringify({ metric, value: v, budget, ok }) + EOL);
+const record = (metric: string, value: number | string, unit: string, budget: string, ok: boolean) => {
+  const v = typeof value === "number"
+    ? `${Number.isInteger(value) ? value : value.toFixed(1)} ${unit}`.trim()
+    : `${value} ${unit}`.trim();
+  appendFileSync(OUT, JSON.stringify({ metric, value: v, budget, gl: EXPECTED_GL, ok }) + EOL);
   return ok;
 };
 
@@ -52,6 +57,12 @@ async function probes(page: Page) {
 }
 
 async function openList(page: Page, query = "") {
+  const manifestRes = await page.request.get("/.perf-manifest.json").catch(() => null);
+  if (manifestRes && manifestRes.ok()) {
+    const mf = (await manifestRes.json()) as { parts?: number; viteMock?: string };
+    expect(mf.viteMock, "Served bundle must be VITE_MOCK=1").toBe("1");
+    expect(Number(mf.parts), `Served bundle parts (${mf.parts}) does not match PERF_PARTS (${PARTS})`).toBe(PARTS);
+  }
   await probes(page);
   await noThrottle(page);
   await page.goto(`/${query}#/`);

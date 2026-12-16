@@ -24,6 +24,7 @@ export function ProjectSwitcher(props: {
   const [sort, setSort] = useState<ProjectSort>("name");
   const [hi, setHi] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const projects = overview?.projects ?? [];
@@ -35,27 +36,29 @@ export function ProjectSwitcher(props: {
 
   useEffect(() => {
     if (!open) return;
-    setHi(Math.max(0, options.indexOf(project)));
-    const t = window.setTimeout(() => inputRef.current?.focus(), 20);
-    const onDoc = (e: MouseEvent) => {
+    const t = window.setTimeout(() => (inputRef.current ?? menuRef.current)?.focus(), 20);
+    const onDoc = (e: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); setOpen(false); }
     };
-    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("pointerdown", onDoc);
     window.addEventListener("keydown", onKey);
-    return () => { window.clearTimeout(t); document.removeEventListener("mousedown", onDoc); window.removeEventListener("keydown", onKey); };
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { window.clearTimeout(t); document.removeEventListener("pointerdown", onDoc); window.removeEventListener("keydown", onKey); };
+  }, [open]);
 
   useEffect(() => {
-    if (hi >= options.length) setHi(0);
-  }, [options.length, hi]);
+    if (!open) return;
+    const idx = options.indexOf(project);
+    setHi(idx >= 0 ? idx : -1);
+  }, [open, options, project]);
 
   const activeItem = project ? projects.find((p) => p.name === project) ?? null : null;
+  const unknownScope = !!project && !activeItem && projects.length > 0;
   const triggerCount = activeItem
     ? activeItem.parts.total
-    : totals
+    : !project && totals
       ? totals.parts.total
       : null;
 
@@ -65,15 +68,17 @@ export function ProjectSwitcher(props: {
     setQ("");
   };
 
+  const optId = (idx: number) => `proj-switch-opt-${idx}`;
+
   return (
     <div className="proj-switch" ref={wrapRef}>
       <button
         type="button"
-        className={`proj-trigger${project ? " scoped" : ""}`}
-        aria-haspopup="listbox"
+        className={`proj-trigger${project ? " scoped" : ""}${unknownScope ? " warn" : ""}`}
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Project scope: ${project || "All projects"}`}
-        title={project ? `Scoped to project ${project}. Click to switch projects.` : "Showing all projects. Click to filter by project."}
+        aria-label={`Project scope: ${project || "All projects"}${unknownScope ? " (unknown project)" : ""}`}
+        title={unknownScope ? `Unknown project "${project}" — not in loaded projects` : project ? `Scoped to project ${project}. Click to switch projects.` : "Showing all projects. Click to filter by project."}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" && !open) { e.preventDefault(); setOpen(true); }
@@ -83,7 +88,7 @@ export function ProjectSwitcher(props: {
           <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.5h4.6A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
         </svg>
         <span className="proj-trigger-name">{project || "All projects"}</span>
-        {triggerCount != null && <span className="proj-trigger-cnt num">{triggerCount}</span>}
+        {triggerCount != null ? <span className="proj-trigger-cnt num">{triggerCount}</span> : unknownScope ? <span className="proj-trigger-cnt" title="Unknown project">—</span> : null}
         <svg className="caret" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           <path d="M2.2 3.6L5 6.4l2.8-2.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
@@ -91,13 +96,25 @@ export function ProjectSwitcher(props: {
 
       {open && (
         <div
+          ref={menuRef}
+          tabIndex={-1}
           className="proj-menu"
           role="dialog"
           aria-label="Switch project"
           onKeyDown={(e) => {
-            if (e.key === "ArrowDown") { e.preventDefault(); setHi((i) => (i + 1) % options.length); }
-            else if (e.key === "ArrowUp") { e.preventDefault(); setHi((i) => (i - 1 + options.length) % options.length); }
-            else if (e.key === "Enter") { e.preventDefault(); pick(options[hi] ?? ""); }
+            if (options.length === 0) return;
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setHi((i) => (i < 0 ? 0 : (i + 1) % options.length));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setHi((i) => (i <= 0 ? options.length - 1 : i - 1));
+            } else if (e.key === "Enter" && !(e.target as HTMLElement)?.closest("button")) {
+              if (hi >= 0 && hi < options.length) {
+                e.preventDefault();
+                pick(options[hi]);
+              }
+            }
           }}
         >
           {projects.length > 1 && (
@@ -121,8 +138,10 @@ export function ProjectSwitcher(props: {
             </div>
           )}
 
-          <div className="proj-menu-list" role="listbox" aria-label="Projects">
+          <div className="proj-menu-list" role="listbox" aria-label="Projects"
+            aria-activedescendant={hi >= 0 && hi < options.length ? optId(hi) : undefined}>
             <button
+              id={optId(0)}
               type="button"
               role="option"
               aria-selected={project === ""}
@@ -152,6 +171,7 @@ export function ProjectSwitcher(props: {
               const selected = project === p.name;
               return (
                 <button
+                  id={optId(optIdx)}
                   key={p.name}
                   type="button"
                   role="option"

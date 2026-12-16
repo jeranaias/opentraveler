@@ -18,13 +18,14 @@ import type { Api, DraftsSummary, ListQuery } from "../api";
 import { ApiError, DraftPending, getUser, normalizeJob, pendingRow, summarize } from "../api";
 import type { ProjectDashboard, ShopUsage } from "../projects";
 import { filterProjects, sortProjects } from "../projects";
-import type { AcceptItem, ApprovalVoid, AuditRow, CompareResult, Confidence, Draft, DraftStatus, DraftSummary, HealthInfo, JobState, Me, Merge, ReleaseRecord } from "../types";
+import type { AcceptItem, ApprovalVoid, AuditRow, CompareResult, Confidence, Draft, DraftStatus, DraftSummary, HealthInfo, JobState, Me, Merge, ReleaseRecord, ReleaseResult } from "../types";
 import { acceptableRefs, draftConfirmations, isPrintSpecField, needsConfirm, openQuestions, pendingMerges, questionField, reasonOk, reasonedQuestion, waiverReasonOk } from "../flags";
 import { drawingBlock, drawingGate, hasOperationFor, manualOpQuestion, missingOperations, openDecisions } from "../decide";
 import { DRAFTED_AT, HERO, draftId, heroDraft, heroFiles, heroFolders, heroRedraft } from "./sample";
-import { guardApproverName } from "../names";
+import { guardApproverName, nameProblem } from "../names";
 import { mockOps, recordMockRelease } from "../ops/mockOps";
 import type { Affected, ReviewRule, ShopConfig } from "../shopTypes";
+import { canonicalSha256, hash32 } from "./sha256";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -39,7 +40,7 @@ const CHAR_FIELDS = ["description", "nominal", "plus", "minus", "gauge", "sampli
 
 // ?independent=1 turns on independent approval (MFGR_INDEPENDENT_APPROVAL)
 const INDEPENDENT = (() => { try { return new URLSearchParams(location.search).get("independent") === "1"; } catch { return false; } })();
-const AUTHOR_ACTIONS = ["edit", "confirm", "merge_resolved", "answer"];
+const AUTHOR_ACTIONS = ["edit", "confirm", "merge_resolved", "answer", "drawing_attached", "drawing_detached"];
 function authors(id: string): string[] {
   return [...new Set((audit.get(id) ?? []).filter((a) => AUTHOR_ACTIONS.includes(a.action) && a.actor && a.actor !== "system")
     .map((a) => String(a.actor)))].sort();
@@ -47,6 +48,14 @@ function authors(id: string): string[] {
 
 const voids = new Map<string, ApprovalVoid>();     // approvals an edit or answer made void
 const ownDrawings = new Map<string, string>();      // draft id -> object URL of the attached shop drawing
+const MAX_OWN_DRAWINGS = 64;
+function revokeOwnDrawing(id: string) {
+  const prev = ownDrawings.get(id);
+  if (prev) {
+    try { URL.revokeObjectURL(prev); } catch { /* SSR / already revoked */ }
+    ownDrawings.delete(id);
+  }
+}
 const withheld = new Map<string, boolean>();        // approved as "release without drawing"
 const releases = new Map<string, ReleaseRecord>();  // what the release returned
 const DRAWING_WITHHELD = "drawing: not released; the sheet has not passed the checker gate (STEP only)";
@@ -80,9 +89,11 @@ const AUTH = (() => { try { return new URLSearchParams(location.search).get("aut
 function me(): Me {
   if (AUTH === "proxy") return { user: "j.smith", roles: ["approver", "reviewer"], mode: "proxy", label: null };
   if (AUTH === "reviewer") return { user: "r.lee", roles: ["reviewer"], mode: "proxy", label: null };
-  return { user: getUser(), roles: ["approver", "reviewer"], mode: "local", label: LOCAL_LABEL };
+  const user = getUser() || "engineer";
+  const roles: Me["roles"] = nameProblem(user) ? ["reviewer"] : ["approver", "reviewer"];
+  return { user, roles, mode: "local", label: LOCAL_LABEL };
 }
-const who = () => me().user ?? "engineer";
+const who = () => me().user || "engineer";
 const stamp = () => { const m = me(); return { mode: m.mode, roles: m.roles }; };
 
 const drafts = new Map<string, Draft>();
@@ -96,7 +107,7 @@ let storeVersion = 1;
 function log(id: string, actor: string, action: string, field: string | null, old: unknown, nw: unknown,
   at = now(), reason: string | null = null) {
   const rows = audit.get(id) ?? [];
-  rows.push({ seq: ++auditSeq, draft_id: id, at, actor, action, field, old, new: nw, reason,
+  rows.push({ seq: ++auditSeq, at, actor, action, field, old, new: nw, reason,
     auth: actor === "system" ? null : stamp() });
   audit.set(id, rows);
   updated.set(id, at);
@@ -104,7 +115,7 @@ function log(id: string, actor: string, action: string, field: string | null, ol
 }
 
 const confirm = (c: Confidence): Confidence => ({ ...c, ready: true, reasons: [REVIEWED] });
-const reviewed = (c: Confidence) => c.reasons.includes(REVIEWED) || c.reasons.includes(MERGE_REASON);
+const reviewed = (c: Confidence) => c.ready === true && c.reasons.includes(REVIEWED);
 
 const HERO_PROJECT: Record<string, string> = {
   robot_elbow_bracket: "Bracket Kit",
@@ -140,8 +151,9 @@ const SEED_STATE: Record<string, SeedState> = {
  * spanning in-review, approved, and mock-ERP released states so the demo reflects a live shop. */
 for (const f of heroFolders) {
   const d = heroDraft(f);
+  if (!d) continue;
   const at = DRAFTED_AT[f] ?? "2026-12-01T09:00:00Z";
-  d.id = draftId(d);
+  d.id = draftId(d, new Set(drafts.keys()));
   folder.set(d.id, f);
   d.part = { ...d.part, project: d.part.project || HERO_PROJECT[f] || "Bracket Kit" };
   d.status = "drafted";
@@ -217,6 +229,7 @@ const synth = new Map<string, Synth>();
 /** A synthetic part in full: a copy of its sample part under its own number. */
 function materialize(s: Synth): Draft {
   const d = heroDraft(s.folder);
+  if (!d) throw err(404, `not found: hero ${s.folder}`);
   d.id = s.id;
   d.part = { ...d.part, part_number: s.part_number, description: s.description, project: s.project };
   for (const x of [d.routing, d.inspection, d.drawing]) x.part_number = s.part_number;
@@ -238,6 +251,7 @@ function heroRow(f: string): DraftSummary {
   let r = heroRows.get(f);
   if (!r) {
     const d = heroDraft(f);
+    if (!d) throw err(404, `not found: hero ${f}`);
     d.id = draftId(d);
     d.status = "drafted"; d.edits = []; d.approved_by = null; d.approved_at = null;
     r = summarize(view(d) as unknown as Record<string, unknown>);
@@ -290,10 +304,10 @@ const STATUS_OF: Record<string, (s: DraftStatus) => boolean> = {
   failed: (s) => s === "failed",
 };
 
-function query(q: Omit<ListQuery, "limit" | "cursor" | "signal">): DraftSummary[] {
+function query(q: Omit<ListQuery, "limit" | "cursor" | "signal">, sourceRows?: DraftSummary[]): DraftSummary[] {
   const words = (q.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   const st = q.status && q.status !== "all" ? STATUS_OF[q.status] : null;
-  const rows = allRows().filter((r) => (!st || st(r.status)) && (!q.project || (r.project ?? "") === q.project)
+  const rows = (sourceRows ?? allRows()).filter((r) => (!st || st(r.status)) && (!q.project || (r.project ?? "") === q.project)
     && (!q.make_buy || (r.make_buy ?? "make") === q.make_buy) && (!q.family || r.family === q.family)
     && (!q.drawing_failed || (r.drawing_checks_failed ?? 0) > 0 || ((r.drawing_checks_critical ?? 0) + (r.drawing_checks_major ?? 0)) > 0)
     && (!words.length || words.every((w) => [r.part_number, r.description, r.material ?? "", r.project ?? ""].some((x) => x.toLowerCase().includes(w)))));
@@ -314,7 +328,7 @@ function aborted(signal?: AbortSignal) {
 
 const RELEASE_STEPS = ["Part", "Make method", "Operations", "Inspection plan", "Activate", "Read-back"];
 
-interface MockJob { draftId: string; started: number; by: string }
+interface MockJob { draftId: string; started: number; by: string; finished?: boolean; settledResult?: ReleaseResult }
 const jobs = new Map<string, MockJob>();
 const STEP_MS = 620;
 
@@ -369,7 +383,7 @@ function applyEdit(d: Draft, obj: Record<string, unknown>, path: string, ref: st
     const old = obj[k];
     obj[k] = v;
     log(d.id, actor, "edit", `${path}.${k}`, old, v, at, reason);
-    d.edits.push({ at, by: actor, field: `${path}.${k}`, old, new: v, reason });
+    d.edits.push({ at, by: actor, field: `${path}.${k}`, old, new: v, ...(reason ? { reason } : {}) });
   }
   // a merge is resolved by the fields sent (keep one value); a bare confirm keeps yours
   const sent = new Set(changes.map(([k]) => k));
@@ -510,10 +524,11 @@ function applyRules(d: Draft): string[] {
   const merged = new Set(pendingMerges(d).map((m) => m.ref));
   const pre = new Set((d.edits as Record<string, unknown>[]).filter((e) => e.kind === "confirmation").map((e) => e.text));
   const at = now(), done: string[] = [];
+  const confirmCid = (text: string) => `cid:${hash32(text).toString(16).padStart(8, "0")}`;
   draftConfirmations(d).forEach((c, i) => {
     const r = pre.has(c) ? null : ruleCovering(c);
     if (r?.cause !== "general_tolerance") return;
-    d.edits.push({ kind: "confirmation", text: c, by: "system", at, reason: ruleNote(r), rule: r.id });
+    d.edits.push({ kind: "confirmation", id: confirmCid(c), index: i, text: c, by: "system", at, reason: ruleNote(r), rule: r.id });
     log(d.id, "system", "confirm", `confirmations[${i}]`, null, c, at, ruleNote(r));
     done.push(`confirm:${i}`);
   });
@@ -543,17 +558,20 @@ function applyAll() {
 
 /** Same as Decisions._confirm_one: one line confirmed as drafted with the shared reason. */
 function confirmOne(id: string, ref: string, reason: string): { already?: boolean } {
-  const d = drafts.get(id);
-  if (!d) throw err(404, `not found: ${id}`);
+  const d = get(id);
   if (!isOpen(d)) throw err(409, `draft is ${d.status}; only drafted or in-review drafts take a bulk confirm`);
-  if (ref.startsWith("confirm:")) {
-    const i = Number(ref.slice(8));
-    const text = draftConfirmations(d)[i];
-    if (text === undefined) throw err(404, `confirmation ${i}`);
-    if ((d.edits as Record<string, unknown>[]).some((e) => e.kind === "confirmation" && e.text === text)) return { already: true };
+  if (ref.startsWith("confirm:") || ref.startsWith("cid:")) {
+    const allConfs = draftConfirmations(d);
+    const i = ref.startsWith("confirm:")
+      ? Number(ref.slice(8))
+      : allConfs.findIndex((c) => `cid:${hash32(c).toString(16).padStart(8, "0")}` === ref);
+    const text = Number.isInteger(i) && i >= 0 ? allConfs[i] : undefined;
+    if (text === undefined) throw err(404, `confirmation ${ref}`);
+    const cid = `cid:${hash32(text).toString(16).padStart(8, "0")}`;
+    if ((d.edits as Record<string, unknown>[]).some((e) => e.kind === "confirmation" && (e.id === cid || e.text === text))) return { already: true };
     editable(d, who());
     const at = now();
-    d.edits.push({ kind: "confirmation", text, by: who(), at, reason });
+    d.edits.push({ kind: "confirmation", id: cid, index: i, text, by: who(), at, reason });
     log(d.id, who(), "confirm", `confirmations[${i}]`, null, text, at, reason);
     return {};
   }
@@ -615,6 +633,7 @@ export function mockShopUsage(project?: string): ShopUsage {
   const add = (tbl: typeof wc, key: string | null | undefined, p: string) => {
     const k = (key ?? "").trim();
     if (!k) return;
+    if (projFilter && p !== projFilter) return;
     const e = tbl[k] ?? (tbl[k] = { count: 0, parts: 0, assemblies: 0, projects: new Set(), pc: 0 });
     e.count++; e.parts++;
     if (p) e.projects.add(p);
@@ -631,7 +650,6 @@ export function mockShopUsage(project?: string): ShopUsage {
   }
   const ser = (tbl: typeof wc) => Object.fromEntries(
     Object.entries(tbl)
-      .filter(([, v]) => !projFilter || v.projects.has(projFilter))
       .map(([k, v]) => [k, { count: v.count, parts: v.parts, assemblies: v.assemblies, projects: [...v.projects].sort(), ...(projFilter ? { project_count: v.pc } : {}) }]),
   );
   return { project: projFilter, projects: [...allProjects].sort(), work_centers: ser(wc), materials: ser(mat), finishes: ser(fin), families: ser(fam) };
@@ -673,14 +691,15 @@ export const mockApi: Api = {
   async listPage(q) {
     await wait(q.cursor ? 60 : 80);
     aborted(q.signal);
-    const rows = query(q);
+    const all = allRows();
+    const rows = query(q, all);
     const off = q.cursor ? Number(q.cursor.replace(/^o:/, "")) || 0 : 0;
     const end = off + Math.max(1, q.limit);
     const showPending = !q.cursor && (!q.status || q.status === "all" || q.status === "review");
     const pending = showPending ? pendingRows() : [];
     return {
       rows: rows.slice(off, end), pending, next_cursor: end < rows.length ? `o:${end}` : null, total: rows.length,
-      projects: [...new Set(allRows().map((r) => r.project).filter((x): x is string => !!x))].sort(),
+      projects: [...new Set(all.map((r) => r.project).filter((x): x is string => !!x))].sort(),
       version: version(), pending_total: showPending ? pending.length : null,
     };
   },
@@ -694,7 +713,7 @@ export const mockApi: Api = {
     for (const r of rows) by[r.status] = (by[r.status] ?? 0) + 1;
     const open = rows.filter((r) => r.status === "drafted" || r.status === "in_review");
     const s: DraftsSummary = {
-      total: rows.length, by_status: by, review: open.length, approved: (by.approved ?? 0) + (by.releasing ?? 0), releasing: by.releasing ?? 0,
+      total: rows.length, by_status: by, review: open.length, approved: by.approved ?? 0, releasing: by.releasing ?? 0,
       released: by.released ?? 0, failed: by.failed ?? 0, decisions: open.reduce((a, r) => a + (r.decisions ?? r.flags ?? 0), 0),
       exact: open.every((r) => r.decisions != null), gate_pending: rows.filter((r) => r.gate_pending).length,
       projects: [...new Set(all.map((r) => r.project).filter((x): x is string => !!x))].sort(), pending: SYNTH_JOBS, version: version(),
@@ -899,6 +918,7 @@ export const mockApi: Api = {
     need("reviewer", "upload");
     const src = "quad_motor_mount";
     const d = heroDraft(src);
+    if (!d) throw err(500, `missing hero template ${src}`);
     d.id = Math.random().toString(16).slice(2, 14);
     folder.set(d.id, src);
     const fname = f.file?.name ?? `${f.part_number || "item"}.meta`;
@@ -981,7 +1001,8 @@ export const mockApi: Api = {
     const at = now();
     log(d.id, who(), "withdraw", "status", d.status, "withdrawn", at, reason.trim());
     d.status = "withdrawn";
-    d.approved_by = null; d.approved_at = null;
+    d.approved_by = null; d.approved_at = null; d.approval = null;
+    revokeOwnDrawing(d.id);
     return view(d);
   },
 
@@ -995,7 +1016,7 @@ export const mockApi: Api = {
     if ((reason ?? "").trim().length < 10) throw err(422, "answering a question needs a reason the reviewer can read (at least 10 characters)");
     editable(d, who());
     const at = now();
-    d.edits.push({ kind: "question_answer", text, by: who(), at, reason: reason.trim() });
+    d.edits.push({ kind: "question_answer", index, text, by: who(), at, reason: reason.trim() });
     log(d.id, who(), "question_answered", `routing.questions[${index}]`, text, null, at, reason.trim());
     return view(d);
   },
@@ -1008,9 +1029,14 @@ export const mockApi: Api = {
     editable(d, who());
     const at = now();
     const old = d.part.drawing_pdf ?? null;
-    const prev = ownDrawings.get(id);
-    if (prev) URL.revokeObjectURL(prev);
-    if (file) ownDrawings.set(id, URL.createObjectURL(file)); else ownDrawings.delete(id);
+    revokeOwnDrawing(id);
+    if (file) {
+      if (ownDrawings.size >= MAX_OWN_DRAWINGS) {
+        const oldest = ownDrawings.keys().next().value;
+        if (oldest !== undefined) revokeOwnDrawing(oldest);
+      }
+      ownDrawings.set(id, URL.createObjectURL(file));
+    }
     d.part.drawing_pdf = file ? file.name : null;
     log(d.id, who(), file ? "drawing_attached" : "drawing_detached", "part.drawing_pdf", old, file?.name ?? null, at,
       file ? `the shop's own drawing ${file.name} is released in place of the generated sheet` : "the generated drawing is used again");
@@ -1068,13 +1094,13 @@ export const mockApi: Api = {
     await wait(300);
     need("reviewer", "answering");
     const d = get(id);
-    if (answers.datums) return view(nameDatums(d, answers.datums, who()));
     if ("quantity" in answers) {
       const q = answers.quantity;
       if (typeof q !== "number" || !Number.isInteger(q) || q < 1) throw err(422, "quantity must be a positive integer");
     }
     const user = who();
     editable(d, user);
+    if (answers.datums) return view(nameDatums(d, answers.datums, user));
     const at = now();
     for (const [k, v] of Object.entries(answers)) {
       if (isPrintSpecField(k)) {
@@ -1191,10 +1217,17 @@ export const mockApi: Api = {
     }
     const at = now();
     for (const a of accepted) log(d.id, user, "accept", a.ref, null, a.confirmed ? "confirmed as drafted" : "accepted as drafted", at, a.reason);
+    const contentSha256 = canonicalSha256({
+      part: d.part,
+      routing: d.routing,
+      inspection: d.inspection,
+      drawing: d.drawing,
+      accepted,
+    });
     d.status = "approved";
     d.approved_by = user;
     d.approved_at = at;
-    d.approval = { approved_by: user, approved_at: at, content_sha256: "3f9c2b7e41d0a85c6e2f1b94d7a03c58e6b1f2a9d4c7e0b3a5f8d2c1e4b7a690", accepted };
+    d.approval = { approved_by: user, approved_at: at, content_sha256: contentSha256, accepted };
     log(d.id, user, "approve", "status", "in_review", "approved", at, shared);
     log(d.id, user, "sign", "content_sha256", null, d.approval.content_sha256, at);
     withheld.set(d.id, unmet);
@@ -1222,70 +1255,105 @@ export const mockApi: Api = {
     if (!j) throw err(404, `not found: ${jobId}`);
     const d = get(j.draftId);
     const total = RELEASE_STEPS.length;
+    if (j.finished && j.settledResult) {
+      return normalizeJob(jobId, {
+        state: j.settledResult.ok ? "done" : "failed",
+        step: total,
+        total,
+        message: j.settledResult.ok ? "Released" : (j.settledResult.error ?? "Release refused"),
+        step_labels: RELEASE_STEPS,
+        result: j.settledResult,
+      });
+    }
     const step = Math.min(total, Math.floor((Date.now() - j.started) / STEP_MS) + 1);
     const done = Date.now() - j.started >= STEP_MS * total;
     if (!done) return normalizeJob(jobId, { state: "running", step, total, message: RELEASE_STEPS[step - 1], step_labels: RELEASE_STEPS });
+    j.finished = true;
+    const pn = String(d.part?.part_number ?? "").trim();
+    const rev = String(d.part?.revision ?? "A").trim() || "A";
+    if (!pn) throw err(422, "part_number is required for release");
+    if (d.status !== "releasing" || !d.approved_by || !d.approval?.content_sha256) {
+      const error = `release refused: draft ${d.id} is '${d.status}' or missing active signed approval`;
+      const refusedResult = {
+        draft_id: d.id, ok: false,
+        carbon_item_id: null, carbon_make_method_id: null, carbon_operation_ids: [] as string[], carbon_inspection_plan_id: null,
+        calls: 0, error, readback_diff: [] as string[], warnings: [] as string[],
+      };
+      j.settledResult = refusedResult;
+      const at = now();
+      recordMockRelease({
+        id: jobId, job_id: jobId, draft_id: d.id, part_number: pn, part_revision: rev,
+        description: d.part.description ?? "", project: d.part.project ?? null, draft_revision: 1,
+        requested_by: j.by, requested_at: at, approved_by: d.approved_by ?? null, approved_at: d.approved_at ?? null,
+        approval_auth: me().mode, content_sha256: d.approval?.content_sha256 ?? null,
+        released_at: null, finished_at: at,
+        target: { backend: "mock", instance: "mock-carbon", app_url: null, recorded: true },
+        carbon: { item_id: null, make_method_id: null, inspection_plan_id: null, operations: d.routing.operations.length },
+        links: { part: null, make_method: null, inspection_plan: null },
+        result: "refused", reason: error, state: "refused", readback_diff: [], warnings: [],
+        attachments: { files: [], drawing: "none", drawing_withheld: null, notes: [] },
+      });
+      return normalizeJob(jobId, { state: "failed", step: total, total, message: error, step_labels: RELEASE_STEPS, result: refusedResult });
+    }
     const n = d.routing.operations.length;
-    const hex = (seed: number, len = 6) => ((seed * 2654435761) >>> 0).toString(16).padStart(8, "0").slice(0, len);
-    const base = [...d.part.part_number].reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7);
+    const hex = (seed: string, len = 6) => hash32(seed).toString(16).padStart(8, "0").slice(0, len);
     // the in-page mock Carbon: its ids exist only in this browser tab
     const result = {
       draft_id: d.id, ok: true,
-      carbon_item_id: `itm_${d.part.part_number.replace(/\W/g, "").toLowerCase()}_${d.part.revision.toLowerCase()}`,
-      carbon_make_method_id: `mm_${hex(base + 1)}`,
-      carbon_operation_ids: Array.from({ length: n }, (_, i) => `op_${hex(base + 100 + i, 5)}`),
-      carbon_inspection_plan_id: `ip_${hex(base + 2)}`,
+      carbon_item_id: `itm_${pn.replace(/\W/g, "").toLowerCase()}_${rev.toLowerCase()}`,
+      carbon_make_method_id: `mm_${hex(`${pn}|mm`)}`,
+      carbon_operation_ids: Array.from({ length: n }, (_, i) => `op_${hex(`${pn}|op|${i}`, 5)}`),
+      carbon_inspection_plan_id: `ip_${hex(`${pn}|ip`)}`,
       calls: 9 + n + d.inspection.characteristics.length,
       error: null, readback_diff: [] as string[],
       warnings: withheld.get(d.id) ? [DRAWING_WITHHELD] : [],
     };
-    if (d.status !== "released") {
-      const at = now();
-      d.status = "released";
-      releases.set(d.id, {
-        backend: "mock", requested_by: j.by, at, carbon_item_id: result.carbon_item_id,
-        carbon_make_method_id: result.carbon_make_method_id, carbon_operation_ids: result.carbon_operation_ids,
-        carbon_inspection_plan_id: result.carbon_inspection_plan_id, warnings: result.warnings, part_url: null,
-      });
-      recordMockRelease({
-        id: jobId,
-        job_id: jobId,
-        draft_id: d.id,
-        part_number: d.part.part_number,
-        part_revision: d.part.revision,
-        description: d.part.description,
-        project: d.part.project ?? null,
-        draft_revision: 1,
-        requested_by: j.by,
-        requested_at: at,
-        approved_by: d.approved_by ?? j.by,
-        approved_at: d.approved_at ?? at,
-        approval_auth: me().mode,
-        content_sha256: d.approval?.content_sha256 ?? null,
-        released_at: at,
-        finished_at: at,
-        target: { backend: "mock", instance: "mock-carbon", app_url: null, recorded: true },
-        carbon: {
-          item_id: result.carbon_item_id,
-          make_method_id: result.carbon_make_method_id,
-          inspection_plan_id: result.carbon_inspection_plan_id,
-          operations: n,
-        },
-        links: { part: null, make_method: null, inspection_plan: null },
-        result: "released",
-        reason: null,
-        state: "done",
-        readback_diff: [],
-        warnings: result.warnings,
-        attachments: {
-          files: [],
-          drawing: withheld.get(d.id) ? "withheld" : "attached",
-          drawing_withheld: withheld.get(d.id) ? DRAWING_WITHHELD : null,
-          notes: [],
-        },
-      });
-      log(d.id, "system", "released", "status", "releasing", "released", at);
-    }
+    j.settledResult = result;
+    const at = now();
+    d.status = "released";
+    releases.set(d.id, {
+      backend: "mock", requested_by: j.by, at, carbon_item_id: result.carbon_item_id,
+      carbon_make_method_id: result.carbon_make_method_id, carbon_operation_ids: result.carbon_operation_ids,
+      carbon_inspection_plan_id: result.carbon_inspection_plan_id, warnings: result.warnings, part_url: null,
+    });
+    recordMockRelease({
+      id: jobId,
+      job_id: jobId,
+      draft_id: d.id,
+      part_number: pn,
+      part_revision: rev,
+      description: d.part.description,
+      project: d.part.project ?? null,
+      draft_revision: 1,
+      requested_by: j.by,
+      requested_at: at,
+      approved_by: d.approved_by,
+      approved_at: d.approved_at ?? at,
+      approval_auth: me().mode,
+      content_sha256: d.approval.content_sha256,
+      released_at: at,
+      finished_at: at,
+      target: { backend: "mock", instance: "mock-carbon", app_url: null, recorded: true },
+      carbon: {
+        item_id: result.carbon_item_id,
+        make_method_id: result.carbon_make_method_id,
+        inspection_plan_id: result.carbon_inspection_plan_id,
+        operations: n,
+      },
+      links: { part: null, make_method: null, inspection_plan: null },
+      result: "released",
+      reason: null,
+      state: "done",
+      readback_diff: [],
+      warnings: result.warnings,
+      attachments: {
+        files: [],
+        drawing: withheld.get(d.id) ? "withheld" : "attached",
+        drawing_withheld: withheld.get(d.id) ? DRAWING_WITHHELD : null,
+        notes: [],
+      },
+    });
+    log(d.id, "system", "released", "status", "releasing", "released", at);
     return normalizeJob(jobId, { state: "done", step: total, total, message: "Released", step_labels: RELEASE_STEPS, result });
   },
 
@@ -1295,12 +1363,17 @@ export const mockApi: Api = {
     return clone(audit.get(id) ?? []);
   },
 
-  async getFile(id: string, name: string, kind: "binary" | "text") {
+  async getFile(id: string, name: string, kind: "binary" | "text", signal?: AbortSignal) {
     await wait(100);
+    aborted(signal);
     get(id);
     const f = heroFiles[folder.get(id) ?? HERO];
-    if (name.endsWith(".glb")) return (await (await fetch(f.glb)).arrayBuffer()) as never;
-    if (name.endsWith(".svg")) return (await f.svg()) as never;
+    if (name.endsWith(".glb")) return (await (await fetch(f.glb, { signal })).arrayBuffer()) as never;
+    if (name.endsWith(".svg")) {
+      const text = await f.svg();
+      aborted(signal);
+      return text as never;
+    }
     throw err(404, `${name} not found (${kind})`);
   },
 };

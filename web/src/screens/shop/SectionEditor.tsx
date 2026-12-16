@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../api";
 import { problemsOf, shopApi } from "../../shopApi";
 import type { Affected, Problem, SaveResult, Section, ShopView } from "../../shopTypes";
 import type { ShopSort, ShopUsage } from "../../projects";
-import { pkey } from "./RowTable";
+import type { ProblemMap } from "./RowTable";
 
 export interface ShopFilterCtx {
   project: string;
@@ -23,11 +23,16 @@ export interface SectionCtx {
   filter: ShopFilterCtx;
 }
 
-export function problemMap(probs: Problem[]): Map<string, Problem[]> {
-  const m = new Map<string, Problem[]>();
+export function problemMap(probs: Problem[]): ProblemMap {
+  const m: ProblemMap = new Map();
   for (const p of probs) {
-    const k = pkey(p.row, p.field);
-    m.set(k, [...(m.get(k) ?? []), p]);
+    const rKey = p.row ?? "";
+    const fKey = p.field ?? "";
+    let byField = m.get(rKey);
+    if (!byField) { byField = new Map(); m.set(rKey, byField); }
+    const prev = byField.get(fKey);
+    if (prev) prev.push(p);
+    else byField.set(fKey, [p]);
   }
   return m;
 }
@@ -35,35 +40,91 @@ export function problemMap(probs: Problem[]): Map<string, Problem[]> {
 /** Working copy of one section: edits, Save (with the loaded version), Discard, the
  * server's problems and a 409 when the shop changed underneath. */
 export function useSection<V>(ctx: SectionCtx, section: Section, current: V) {
-  const [value, setValue] = useState<V>(current);
+  const origJson = JSON.stringify(current ?? null) ?? "null";
+  const [value, setValue] = useState<V>(() => JSON.parse(origJson) as V);
   const [serverProbs, setServerProbs] = useState<Problem[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
-  const origJson = JSON.stringify(current);
-  // a reload (after any save) resets the working copy to the server's
-  useEffect(() => { setValue(JSON.parse(origJson) as V); setServerProbs(null); setStale(false); }, [origJson]);
+  const [savedVersion, setSavedVersion] = useState<string | null>(null);
+  const lastOrigRef = useRef(origJson);
+  const forceResetRef = useRef(false);
+  const savingRef = useRef(false);
+
+  // Sync working copy when server data changes unless local unsaved edits exist.
+  useEffect(() => {
+    if (origJson === lastOrigRef.current && !forceResetRef.current) return;
+    const force = forceResetRef.current;
+    forceResetRef.current = false;
+    const prevOrig = lastOrigRef.current;
+    lastOrigRef.current = origJson;
+    setValue((prevVal) => {
+      const wasDirty = JSON.stringify(prevVal) !== prevOrig;
+      if (wasDirty && !force) {
+        setStale(true);
+        return prevVal;
+      }
+      setServerProbs(null);
+      setStale(false);
+      return JSON.parse(origJson) as V;
+    });
+  }, [origJson]);
+
+  useEffect(() => {
+    if (savedVersion != null && ctx.view.version !== savedVersion) {
+      setSavedVersion(null);
+    }
+  }, [ctx.view.version, savedVersion]);
+
   const dirty = JSON.stringify(value) !== origJson;
   const { setDirty } = ctx;
   useEffect(() => { setDirty(section, dirty); }, [dirty, section, setDirty]);
+  useEffect(() => () => { setDirty(section, false); }, [section, setDirty]);
 
   const save = useCallback(async (reason?: string) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setBusy(true);
     try {
       const r = await (await shopApi()).saveSection(section, value, ctx.view.version, reason);
       setServerProbs(null);
+      setStale(false);
+      if (r.changed) {
+        forceResetRef.current = true;
+        setSavedVersion(ctx.view.version);
+      }
       ctx.onSaved(r, section);
     } catch (e) {
       const probs = problemsOf(e);
       if (probs.length) { setServerProbs(probs); ctx.toast(`${probs.length} problem${probs.length > 1 ? "s" : ""}: nothing was saved`, true); }
       else if (e instanceof ApiError && e.status === 409) { setStale(true); ctx.toast("The shop changed since this page loaded it", true); }
       else ctx.toast(e instanceof Error ? e.message : String(e), true);
-    } finally { setBusy(false); }
+    } finally {
+      savingRef.current = false;
+      setBusy(false);
+    }
   }, [ctx, section, value]);
 
-  const discard = useCallback(() => { setValue(JSON.parse(origJson) as V); setServerProbs(null); }, [origJson]);
-  // problems: the server's answer to the last save, else what the shop has now in this section
-  const problems = useMemo(() => serverProbs ?? ctx.view.problems.filter((p) => p.section === section), [serverProbs, ctx.view.problems, section]);
-  return { value, setValue, dirty, save, discard, busy, problems, stale };
+  const discard = useCallback(() => {
+    setValue(JSON.parse(origJson) as V);
+    setServerProbs(null);
+    setStale(false);
+    setSavedVersion(null);
+  }, [origJson]);
+
+  const reload = useCallback(() => {
+    forceResetRef.current = true;
+    setStale(false);
+    ctx.reload();
+  }, [ctx]);
+
+  // problems: server's last validation answer, else shop problems (suppressed while waiting for version bump after save)
+  const problems = useMemo(() => {
+    if (serverProbs) return serverProbs;
+    if (savedVersion != null && ctx.view.version === savedVersion) return [];
+    return (ctx.view.problems ?? []).filter((p) => p.section === section);
+  }, [serverProbs, savedVersion, ctx.view.version, ctx.view.problems, section]);
+
+  return { value, setValue, dirty, save, discard, reload, busy, problems, stale };
 }
 
 /** The sticky Save / Discard bar of a section, and the problems list under its table. */
@@ -77,8 +138,8 @@ export function SaveBar(props: {
       <div className="savebar stale" role="status">
         <span>The shop was changed by someone else since this page loaded. Your edits are kept here; reload to see theirs, then make your change again.</span>
         <span className="spacer" />
-        <button className="btn small" onClick={props.onDiscard}>Discard mine</button>
-        <button className="btn small primary" onClick={props.onReload}>Reload</button>
+        <button type="button" className="btn small" disabled={props.busy} onClick={props.onDiscard}>Discard mine</button>
+        <button type="button" className="btn small primary" disabled={props.busy} onClick={props.onReload}>Reload</button>
       </div>
     );
   }
@@ -87,11 +148,12 @@ export function SaveBar(props: {
     <div className="savebar" role="status">
       <span className="dot" />
       <b>Unsaved changes</b><span className="muted">in {props.what}</span>
-      <input className="sf-in" placeholder="Why (optional, kept in the change history)" value={reason}
-        onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") props.onSave(reason || undefined); }} />
+      <input className="sf-in" placeholder="Why (optional, kept in the change history)" value={reason} disabled={props.busy}
+        onChange={(e) => setReason(e.target.value)}
+        onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && !props.busy) props.onSave(reason || undefined); }} />
       <span className="spacer" />
-      <button className="btn small" disabled={props.busy} onClick={props.onDiscard}>Discard</button>
-      <button className="btn small primary" disabled={props.busy} onClick={() => props.onSave(reason || undefined)}>
+      <button type="button" className="btn small" disabled={props.busy} onClick={props.onDiscard}>Discard</button>
+      <button type="button" className="btn small primary" disabled={props.busy} onClick={() => props.onSave(reason || undefined)}>
         {props.busy ? "Saving…" : "Save"}
       </button>
     </div>
@@ -106,7 +168,7 @@ export function ProblemList(props: { problems: Problem[]; onPick?: (p: Problem) 
       <ul>
         {props.problems.map((p, i) => (
           <li key={i}>
-            {p.row && <button className="linkish num" onClick={() => props.onPick?.(p)}>{p.row}</button>}
+            {p.row && <button type="button" className="linkish num" onClick={() => props.onPick?.(p)}>{p.row}</button>}
             {p.row && " · "}{p.message}
           </li>
         ))}
@@ -132,31 +194,73 @@ export function SectionHead(props: { title: string; sub?: ReactNode; children?: 
 export function AffectedBanner(props: { affected: Affected[]; onClose: () => void; toast: (m: string, err?: boolean) => void; auto?: boolean }) {
   const [state, setState] = useState<Record<string, { busy?: boolean; cleared?: string[]; after?: number; err?: string }>>({});
   const [running, setRunning] = useState(false);
-  const done = props.affected.every((a) => state[a.draft_id]?.cleared || state[a.draft_id]?.err);
-  const run = async () => {
+  const runningRef = useRef(false);
+  const unmountedRef = useRef(false);
+  useEffect(() => () => { unmountedRef.current = true; }, []);
+
+  const done = props.affected.every((a) => !!state[a.draft_id]?.cleared);
+
+  const run = useCallback(async () => {
+    if (runningRef.current) return;
+    runningRef.current = true;
     setRunning(true);
-    const api = await shopApi();
-    let cleared = 0;
-    for (const a of props.affected) {
-      if (state[a.draft_id]?.cleared) continue;
-      setState((s) => ({ ...s, [a.draft_id]: { busy: true } }));
-      try {
-        const r = await api.redraft(a.draft_id);
-        cleared += r.cleared.length;
-        setState((s) => ({ ...s, [a.draft_id]: { cleared: r.cleared, after: r.flags_after } }));
-      } catch (e) {
-        setState((s) => ({ ...s, [a.draft_id]: { err: e instanceof Error ? e.message : String(e) } }));
+    let clearedFlags = 0;
+    let redraftedCount = 0;
+    let failedCount = 0;
+    try {
+      const api = await shopApi();
+      for (const a of props.affected) {
+        if (unmountedRef.current) return;
+        if (state[a.draft_id]?.cleared) continue;
+        setState((s) => ({ ...s, [a.draft_id]: { busy: true } }));
+        try {
+          const r = await api.redraft(a.draft_id);
+          if (unmountedRef.current) return;
+          clearedFlags += r.cleared.length;
+          redraftedCount += 1;
+          setState((s) => ({ ...s, [a.draft_id]: { cleared: r.cleared, after: r.flags_after } }));
+        } catch (e) {
+          if (unmountedRef.current) return;
+          failedCount += 1;
+          setState((s) => ({ ...s, [a.draft_id]: { err: e instanceof Error ? e.message : String(e) } }));
+        }
       }
+      if (!unmountedRef.current) {
+        window.dispatchEvent(new Event("mfgr:decisions"));
+        props.toast(
+          failedCount > 0
+            ? `Re-drafted ${redraftedCount} part${redraftedCount === 1 ? "" : "s"} (${clearedFlags} flag${clearedFlags === 1 ? "" : "s"} cleared); ${failedCount} failed`
+            : `Re-drafted ${redraftedCount} part${redraftedCount === 1 ? "" : "s"}; ${clearedFlags} flag${clearedFlags === 1 ? "" : "s"} cleared`,
+          failedCount > 0,
+        );
+      }
+    } catch (e) {
+      if (!unmountedRef.current) {
+        const msg = e instanceof Error ? e.message : String(e);
+        setState((s) => {
+          const next = { ...s };
+          for (const a of props.affected) {
+            if (!next[a.draft_id]?.cleared) next[a.draft_id] = { err: msg };
+          }
+          return next;
+        });
+        props.toast(msg, true);
+      }
+    } finally {
+      runningRef.current = false;
+      if (!unmountedRef.current) setRunning(false);
     }
-    setRunning(false);
-    window.dispatchEvent(new Event("mfgr:decisions")); // the header's Decisions count
-    props.toast(`Re-drafted ${props.affected.length} part${props.affected.length > 1 ? "s" : ""}; ${cleared} flag${cleared === 1 ? "" : "s"} cleared`);
-  };
+  }, [props, state]);
+
   // from the Decisions queue ("Set in Shop"), saving re-drafts the affected parts straight away
-  const [autoRan, setAutoRan] = useState(false);
+  const autoRanRef = useRef(false);
   useEffect(() => {
-    if (props.auto && !autoRan && props.affected.length) { setAutoRan(true); void run(); }
-  });
+    if (props.auto && !autoRanRef.current && props.affected.length) {
+      autoRanRef.current = true;
+      void run();
+    }
+  }, [props.auto, props.affected.length, run]);
+
   if (!props.affected.length) return null;
   return (
     <div className="affected" role="status">
@@ -164,8 +268,8 @@ export function AffectedBanner(props: { affected: Affected[]; onClose: () => voi
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 0 1 9.6-3.7M13.5 8a5.5 5.5 0 0 1-9.6 3.7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /><path d="M12.4 1.8v2.8H9.6M3.6 14.2v-2.8h2.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
         <b>{props.affected.length} part{props.affected.length > 1 ? "s have" : " has"} flags this change addresses</b>
         <span className="spacer" />
-        {!done && <button className="btn small primary" disabled={running} onClick={run}>{running ? "Re-drafting…" : "Re-draft affected parts"}</button>}
-        <button className="btn small icon ghost" aria-label="Close" title="Close" onClick={props.onClose}>
+        {!done && <button type="button" className="btn small primary" disabled={running} onClick={() => void run()}>{running ? "Re-drafting…" : "Re-draft affected parts"}</button>}
+        <button type="button" className="btn small icon ghost" aria-label="Close" title="Close" onClick={props.onClose}>
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
         </button>
       </div>

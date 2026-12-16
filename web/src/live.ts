@@ -9,41 +9,87 @@ type Listener = (q: QueueState) => void;
 
 const listeners = new Set<Listener>();
 let last: QueueState | null = null;
+let lastAt = 0;
+let consecutiveErrors = 0;
+let lastError: string | null = null;
 let timer: number | undefined;
 let inflight: AbortController | null = null;
 
 export const BUSY_MS = 2000;
 export const IDLE_MS = 15000;
+const STALE_MS = 60_000;
 
-/** Poll interval for a queue state: fast while anything is queued or running. */
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/** Poll interval for a queue state: fast while anything is queued or running, backed off on errors. */
 export function pollMs(q: QueueState | null): number {
-  return q && q.queue.queued + q.queue.running + (q.releasing ?? 0) > 0 ? BUSY_MS : IDLE_MS;
+  if (consecutiveErrors > 0) {
+    return Math.min(IDLE_MS * 4, IDLE_MS * Math.pow(2, Math.min(consecutiveErrors - 1, 2)));
+  }
+  if (!q || !q.queue || typeof q.queue !== "object") return IDLE_MS;
+  return num(q.queue.queued) + num(q.queue.running) + num(q.releasing) > 0 ? BUSY_MS : IDLE_MS;
+}
+
+export function queueStatus(): { lastAt: number; error: string | null; stale: boolean } {
+  return {
+    lastAt,
+    error: lastError,
+    stale: !last || Date.now() - lastAt > STALE_MS,
+  };
 }
 
 async function tick() {
   timer = undefined;
   if (!listeners.size) return;
-  if (document.hidden) return; // resumes on visibilitychange
+  if (typeof document !== "undefined" && document.hidden) return; // resumes on visibilitychange
   inflight?.abort();
   const ctl = new AbortController();
   inflight = ctl;
+  let aborted = false;
   try {
     const q = await (await api()).queue(ctl.signal);
-    if (ctl.signal.aborted) return;
+    if (ctl.signal.aborted) { aborted = true; return; }
     last = q;
-    for (const l of [...listeners]) l(q);
-  } catch { /* older API without /queue, or offline: try again later */ }
-  finally { if (inflight === ctl) inflight = null; }
-  schedule();
+    lastAt = Date.now();
+    consecutiveErrors = 0;
+    lastError = null;
+    for (const l of [...listeners]) {
+      try { l(q); } catch { /* isolate per-subscriber failure */ }
+    }
+  } catch (err) {
+    if (ctl.signal.aborted || (err as Error)?.name === "AbortError") {
+      aborted = true;
+      return;
+    }
+    consecutiveErrors++;
+    lastError = err instanceof Error ? err.message : String(err);
+    if (consecutiveErrors >= 3) last = null;
+  } finally {
+    if (inflight === ctl) inflight = null;
+  }
+  if (!aborted && !ctl.signal.aborted) schedule();
 }
 
 function schedule(ms = pollMs(last)) {
+  if (typeof window === "undefined") return;
   window.clearTimeout(timer);
   if (listeners.size) timer = window.setTimeout(() => void tick(), ms);
 }
 
+const onVisibility = () => {
+  if (typeof document !== "undefined" && !document.hidden && listeners.size) schedule(0);
+};
 if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && listeners.size) schedule(0); });
+  document.addEventListener("visibilitychange", onVisibility);
+}
+
+/** Uninstall the module-level visibilitychange listener (HMR / test cleanup). */
+export function stopQueuePoller() {
+  if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+  if (typeof window !== "undefined") window.clearTimeout(timer);
+  timer = undefined;
+  inflight?.abort();
+  inflight = null;
 }
 
 /** Ask for a poll now (after an upload, say). */
@@ -51,11 +97,20 @@ export function pokeQueue() { schedule(0); }
 
 export function subscribeQueue(l: Listener): () => void {
   listeners.add(l);
-  if (last) l(last);
+  if (last && Date.now() - lastAt <= STALE_MS) {
+    try { l(last); } catch { /* isolate initial subscriber replay */ }
+  }
   if (listeners.size === 1) schedule(0);
   return () => {
     listeners.delete(l);
-    if (!listeners.size) { window.clearTimeout(timer); timer = undefined; inflight?.abort(); }
+    if (!listeners.size) {
+      if (typeof window !== "undefined") window.clearTimeout(timer);
+      timer = undefined;
+      inflight?.abort();
+      inflight = null;
+      last = null;
+      lastAt = 0;
+    }
   };
 }
 

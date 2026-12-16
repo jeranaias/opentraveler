@@ -5,6 +5,7 @@
 import type { Draft } from "./types";
 import { decisionCards, type Card } from "./resolve";
 import { needsConfirm } from "./flags";
+import { withProjectHash } from "./projects";
 import type { ReviewRule, ShopConfig, ShopFix } from "./shopTypes";
 
 export interface QItem {
@@ -58,7 +59,8 @@ function causeOf(c: Card): Cause {
       return { key: "weld", title: "Weld procedure: confirm the cut, fit-up and weld route",
         why: "Check the WPS, welder qualification and weld sizes against the print.", suggest: "Route matches our weld procedure" };
     case "purchasing": {
-      const proc = c.detail.map((r) => BUY.exec(r)?.[1]).find(Boolean) ?? "outside process";
+      const rawProc = c.detail.map((r) => BUY.exec(r)?.[1]).find(Boolean) ?? "";
+      const proc = rawProc.trim().replace(/\s+/g, " ").replace(/[.,;:!?]+$/, "") || "outside process";
       return { key: `purchasing:${proc.toLowerCase()}`, title: `Outside processing: ${proc} supplier and lead time`, shopFirst: true,
         why: "Set the supplier, price and lead time once in Shop; re-drafting then fills every part that uses it.", suggest: "Supplier terms confirmed with purchasing" };
     }
@@ -100,26 +102,38 @@ function causeOf(c: Card): Cause {
     case "drawing":
       return { key: "drawing", title: "Drawing not ready (generator issue)", bulk: false,
         why: "Ours to fix. On each part choose: release without drawing, attach your own PDF, or wait." };
+    default:
+      return { key: "other", title: "Other items to review", bulk: false, unit: "line",
+        why: "Review this item on the part." };
   }
 }
 
+function scopedFix(fix: ShopFix | null, project?: string): ShopFix | null {
+  if (!fix || !project?.trim()) return fix;
+  return { ...fix, href: withProjectHash(fix.href, project) };
+}
+
 /** The Shop row for an outside process: the finish on that work center, when the shop has one. */
-function outsideFix(c: Card, shop: ShopConfig | null): ShopFix | null {
-  if (c.shop?.row) return c.shop;
+function outsideFix(c: Card, shop: ShopConfig | null, project?: string): ShopFix | null {
+  if (c.shop?.row) return scopedFix(c.shop, project);
   const f = shop?.finishes.find((x) => x.work_center_id === c.op?.work_center_id);
-  if (f) return { section: "finishes", row: f.id, action: "edit", field: "supplier", label: `Set in Shop: ${f.name}`, href: `#/shop/finishes?row=${encodeURIComponent(f.id)}&field=supplier`, prefill: null };
-  return c.shop ?? null;
+  if (f) {
+    const href = withProjectHash(`#/shop/finishes?row=${encodeURIComponent(f.id)}&field=supplier`, project ?? "");
+    return { section: "finishes", row: f.id, action: "edit", field: "supplier", label: `Set in Shop: ${f.name}`, href, prefill: null };
+  }
+  return scopedFix(c.shop ?? null, project);
 }
 
 const ORDER = ["general", "purchasing", "workholding", "times:gap", "times:history", "times:lot", "locations", "weld", "gauge",
-  "profile", "char", "op", "confirmation", "print", "question", "merge", "missing_op", "drawing"];
+  "profile", "char", "op", "confirmation", "print", "question", "merge", "missing_op", "drawing", "other"];
 const rank = (k: string) => { const i = ORDER.indexOf(k.split(":")[0] === "purchasing" ? "purchasing" : k); return i < 0 ? 99 : i; };
 
 /** Every open decision on the open drafts, grouped by cause, biggest groups first within each kind. */
-export function buildQueue(drafts: Draft[], shop: ShopConfig | null): QGroup[] {
+export function buildQueue(drafts: Draft[], shop: ShopConfig | null, project?: string): QGroup[] {
   const groups = new Map<string, QGroup>();
   for (const d of drafts) {
-    const part = `${d.part.part_number}${d.part.revision ? ` rev ${d.part.revision}` : ""}`;
+    const pn = d.part?.part_number?.trim() || d.id || "(unknown part)";
+    const part = `${pn}${d.part?.revision ? ` rev ${d.part.revision}` : ""}`;
     for (const card of decisionCards(d)) {
       const cause = causeOf(card);
       const kindOk = cause.bulk !== false;
@@ -127,14 +141,18 @@ export function buildQueue(drafts: Draft[], shop: ShopConfig | null): QGroup[] {
       const own = line && needsConfirm(d, card.ref);
       const oneByOne = !kindOk ? "on the part" : own ? (card.char?.critical ? "critical line: confirm on the part" : "print line: confirm on the part") : null;
       const gapM = card.detail.map((r) => GAP.exec(r)).find(Boolean);
+      const candidateShopAlso = !cause.shopFirst && card.shop && card.kind !== "question" ? scopedFix(card.shop, project) : null;
       let g = groups.get(cause.key);
       if (!g) {
-        const fix = cause.shopFirst ? outsideFix(card, shop) : null;
+        const fix = cause.shopFirst ? outsideFix(card, shop, project) : null;
         g = { key: cause.key, title: cause.title, why: cause.why, items: [], shop: fix,
-          shopAlso: !cause.shopFirst && card.shop && card.kind !== "question" ? card.shop : null,
+          shopAlso: candidateShopAlso,
           rule: cause.rule ?? null, suggest: cause.suggest ?? "", unit: cause.unit ?? "part" };
         groups.set(cause.key, g);
-      } else if (cause.shopFirst && !g.shop?.row) g.shop = outsideFix(card, shop) ?? g.shop;
+      } else {
+        if (cause.shopFirst && !g.shop?.row) g.shop = outsideFix(card, shop, project) ?? g.shop;
+        if (!cause.shopFirst && !g.shopAlso && candidateShopAlso) g.shopAlso = candidateShopAlso;
+      }
       g.items.push({ key: `${d.id}|${card.ref}`, draft: d, card, part, bulk: kindOk && !own, oneByOne, gap: gapM ? Number(gapM[1]) : null });
     }
   }
@@ -152,6 +170,11 @@ export const queueCount = (gs: QGroup[]) => gs.reduce((a, g) => a + g.items.leng
 
 /** The smallest whole % that covers every gap in the group. */
 export function gapCeiling(g: QGroup): number | null {
-  const gaps = g.items.map((i) => i.gap).filter((x): x is number => x != null);
-  return gaps.length ? Math.min(100, Math.ceil(Math.max(...gaps))) : null;
+  let max: number | null = null;
+  for (const item of g.items) {
+    if (item.gap != null && Number.isFinite(item.gap)) {
+      max = max == null ? item.gap : Math.max(max, item.gap);
+    }
+  }
+  return max == null ? null : Math.ceil(max);
 }
