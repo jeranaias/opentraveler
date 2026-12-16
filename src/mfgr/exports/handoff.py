@@ -27,7 +27,15 @@ from typing import Annotated, Any, Literal, Mapping, Sequence
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from mfgr.exports import units as U
-from mfgr.model import Characteristic, Draft, DraftStatus, Requirement, ShopConfig, approval_hash
+from mfgr.model import (
+    Characteristic,
+    Draft,
+    DraftStatus,
+    Requirement,
+    ShopConfig,
+    approval_hash,
+    approval_hash_matches,
+)
 
 log = logging.getLogger(__name__)
 
@@ -795,8 +803,7 @@ def build_manufacturing_handoff(
     if draft.status not in (DraftStatus.approved, DraftStatus.releasing, DraftStatus.released):
         raise ValueError(f"cannot build ManufacturingHandoffV1 from unapproved draft status={draft.status.value!r}")
 
-    computed_draft_hash = approval_hash(draft)
-    if draft.approval_sha256 and draft.approval_sha256 != computed_draft_hash:
+    if draft.approval_sha256 and not approval_hash_matches(draft, draft.approval_sha256):
         raise ValueError("draft approval_sha256 does not match current draft content hash")
 
     qty = draft.part.quantity
@@ -815,7 +822,7 @@ def build_manufacturing_handoff(
     eff_issue_name = datum_issue_name if datum_issue_name is not None else _sanitize_token(
         draft.part.project or draft.id, fallback="issue-1"
     )
-    eff_manifest_sha = datum_manifest_sha256 or draft.approval_sha256 or computed_draft_hash
+    eff_manifest_sha = datum_manifest_sha256 or draft.approval_sha256 or approval_hash(draft)
 
     eff_shop_sha = shop_config_sha256
     if eff_shop_sha is None and shop is not None:

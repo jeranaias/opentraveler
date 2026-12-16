@@ -11,13 +11,15 @@ from the outside of the wall on a 16 flange.
 
 from __future__ import annotations
 
+import json
 import math
 import sys
+from pathlib import Path
 
 from build123d import (Box, BuildPart, BuildSketch, Circle, Locations, Mode, Plane, Pos,
                        RectangleRounded, SlotCenterToCenter, add, extrude, fillet)
 
-from _common import gtype, near, save, try_op
+from _common import gtype, near, save as _save_step, try_op
 
 NAME = "sheet_enclosure"
 VIEW = (1.0, -1.25, 2.1)
@@ -28,6 +30,44 @@ L, W, H = 200.0, 120.0, 50.0
 FL = 16.0        # top flange width
 # holes keep 2T + R (4.5) from the bend tangent and PEM edge distance (4.8) from the flange edge
 BEND_CLEAR = 2 * T + RI
+
+# REM-OT-2228: unit / coordinate-frame / material metadata emitted next to the STEP file.
+META = {"units": "mm", "frame": "Z-up", "material": "5052-H32", "thickness": T}
+
+
+def save(part, name: str, out_dir) -> Path:
+    """Export the STEP file and write its companion ``<name>.meta.json``.
+
+    The metadata file (units, coordinate frame, material, sheet thickness) sits
+    next to the geometry export and never enters the geometry pipeline itself.
+    """
+    step_path = Path(_save_step(part, name, out_dir))
+    meta_path = step_path.with_suffix(".meta.json")
+    meta_path.write_text(json.dumps(META, indent=2) + "\n", encoding="utf-8")
+    return step_path
+
+
+def _resolve_out_dir(arg: str | None) -> Path:
+    """Confine the CLI output directory to the current working directory.
+
+    REM-OT-2230: the argument is operator input and must never be used as an
+    arbitrary filesystem path. Absolute paths and anything that resolves
+    outside the working directory (``..`` traversal) are rejected.
+    """
+    base = Path.cwd().resolve()
+    raw = Path(arg) if arg else Path("out")
+    if raw.is_absolute():
+        raise SystemExit(
+            f"output path rejected: {arg!r} is absolute; "
+            "pass a directory relative to the working directory"
+        )
+    target = (base / raw).resolve()
+    if target != base and base not in target.parents:
+        raise SystemExit(
+            f"output path rejected: {arg!r} resolves outside the "
+            f"working directory {base}"
+        )
+    return target
 
 
 def _bend_edges(s):
@@ -56,8 +96,15 @@ def build():
     part = p.part
 
     def bends_seq(s):
+        # REM-OT-2229: topology changes after the first fillet pass, so every
+        # pass must prove it still found the edges it expects instead of
+        # silently filleting nothing (or the wrong edges).
         for r in (RI + T, RI):
             edges = _bend_edges(s).get(r, [])
+            assert edges, (
+                f"no bend edges found for radius {r} — edge identity shifted "
+                "on the already-filleted shape"
+            )
             s = fillet(edges, r)
         return s
     part = try_op(bends_seq, part, "bend radii")
@@ -85,10 +132,19 @@ def build():
                 y = j * pitch * math.sqrt(3) / 2
                 if math.hypot(x, y) <= 16.5:
                     grille.append((cx + x, y))
+        # REM-OT-2227: every cut must stay inside the base plate footprint,
+        # hole radius included, before anything is subtracted.
+        assert all(abs(px) + 2.0 <= L / 2 and abs(py) + 2.0 <= W / 2 for px, py in grille), (
+            "fan grille holes exceed the base plate footprint"
+        )
+        fan_holes = [(cx + sx * 16, sy * 16) for sx in (1, -1) for sy in (1, -1)]
+        assert all(abs(px) + 1.7 <= L / 2 and abs(py) + 1.7 <= W / 2 for px, py in fan_holes), (
+            "fan mounting holes exceed the base plate footprint"
+        )
         with BuildSketch(Pos(0, 0, T)):
             with Locations(*grille):
                 Circle(2.0)
-            with Locations(*[(cx + sx * 16, sy * 16) for sx in (1, -1) for sy in (1, -1)]):
+            with Locations(*fan_holes):
                 Circle(1.7)
             # SO-M3 standoff holes for a 92 x 72 board pattern
             with Locations(*[(-40 + sx * 46, sy * 36) for sx in (1, -1) for sy in (1, -1)]):
@@ -105,4 +161,6 @@ def build():
 
 
 if __name__ == "__main__":
-    print(save(build(), NAME, sys.argv[1] if len(sys.argv) > 1 else "out"))
+    # REM-OT-2230: never hand the raw argv string to the filesystem.
+    out_dir = _resolve_out_dir(sys.argv[1] if len(sys.argv) > 1 else None)
+    print(save(build(), NAME, out_dir))

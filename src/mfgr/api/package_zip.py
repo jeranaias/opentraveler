@@ -35,7 +35,8 @@ _SAFE_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def _safe_token(text: str) -> str:
-    return _SAFE_RE.sub("_", (text or "item").strip()) or "item"
+    tok = _SAFE_RE.sub("_", (text or "item").strip()).lstrip(".")
+    return tok or "item"
 
 
 def _release_label(status: str) -> str:
@@ -337,29 +338,47 @@ def _quote_csv(drafts: list[Draft], shop: ShopConfig | None) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
+def _load_shop_or_none(svc: Service) -> ShopConfig | None:
+    """Load the active shop configuration via public Service interfaces without raising."""
+    stages = getattr(svc, "stages", None)
+    shop_loader = getattr(stages, "shop", None)
+    shop_file = getattr(svc, "shop_file", None)
+    try:
+        if callable(shop_loader):
+            return shop_loader()
+        if shop_file is not None and callable(getattr(shop_file, "load", None)):
+            return shop_file.load()
+    except (OSError, ValueError, FileNotFoundError) as exc:
+        log.warning("package_zip: failed to load shop config (%s: %s)", type(exc).__name__, exc)
+    return None
+
+
 def _project_drafts(svc: Service, project: str) -> list[Draft]:
-    rows = svc.store._q(
-        "SELECT id, updated_at FROM drafts WHERE status != ? ORDER BY updated_at ASC, id ASC",
-        (DraftStatus.withdrawn.value,),
-    )
-    latest: dict[str, Draft] = {}
+    rows = [
+        r for r in svc.store.list_drafts()
+        if r.get("status") != DraftStatus.withdrawn.value
+        and (r.get("project") or "") == project
+        and r.get("part_number")
+    ]
+    rows.sort(key=lambda r: (r.get("updated_at") or "", r["id"]))
+    latest_ids: dict[str, str] = {}
     for r in rows:
-        d = svc.store.get_draft(r["id"])
-        if (d.part.project or "") == project:
-            latest[d.part.part_number] = d
-    return [latest[k] for k in sorted(latest)]
+        latest_ids[r["part_number"]] = r["id"]
+    return [svc.store.get_draft(latest_ids[k]) for k in sorted(latest_ids)]
 
 
 def _project_assemblies(asm_svc: Any, project: str) -> list[Any]:
     if asm_svc is None:
         return []
-    if not asm_svc.store._q("SELECT name FROM sqlite_master WHERE type='table' AND name='assemblies'"):
+    listed = asm_svc.list(project=project or None)
+    cand_ids = [r["id"] for r in listed if (r.get("project") or "") == project and r.get("root")]
+    if not cand_ids:
         return []
+    hydrated = [asm_svc.get(aid) for aid in cand_ids]
+    hydrated.sort(key=lambda a: (getattr(a, "created_at", "") or "", a.id))
     latest: dict[str, Any] = {}
-    for r in asm_svc.store._q("SELECT id FROM assemblies ORDER BY created_at ASC, id ASC"):
-        d = asm_svc.get(r["id"])
-        if (d.project or "") == project:
-            latest[d.root] = d
+    for a in hydrated:
+        latest[a.root] = a
     return [latest[k] for k in sorted(latest)]
 
 
@@ -383,18 +402,30 @@ def build_project_package_zip(
     if not drafts and not assemblies:
         raise NotFound(f"project {project!r}")
 
-    shop = svc._shop_or_none()
+    shop = _load_shop_or_none(svc)
     at = now()
     entries: list[tuple[str, bytes, dict[str, Any]]] = []
+    seen_arcs: set[str] = set()
     notes: list[str] = []
 
     def add(arcname: str, data: bytes, *, part_number: str | None = None,
             revision: str | None = None, status: str = "DRAFT") -> None:
+        final_arc = arcname
+        if final_arc in seen_arcs:
+            p_arc = Path(arcname)
+            idx = 2
+            while True:
+                cand = f"{p_arc.with_suffix('')}_{idx}{p_arc.suffix}"
+                if cand not in seen_arcs:
+                    final_arc = cand
+                    break
+                idx += 1
+        seen_arcs.add(final_arc)
         entries.append((
-            arcname,
+            final_arc,
             data,
             {
-                "path": arcname,
+                "path": final_arc,
                 "bytes": len(data),
                 "sha256": hashlib.sha256(data).hexdigest(),
                 "part_number": part_number,
@@ -467,11 +498,21 @@ def build_project_package_zip(
             rel = _release_label(a.status)
             asm_tmp = tmp_dir / f"asm_{a.id}"
             asm_tmp.mkdir(parents=True, exist_ok=True)
-            meshes_dir = asm_svc.dir(a.id) / "meshes"
-            loaded_meshes = asm_tasks.load_meshes(a, meshes_dir)
+            asm_dir = asm_svc.dir(a.id).resolve()
+            meshes_dir = asm_dir / "meshes"
+            try:
+                loaded_meshes = asm_tasks.load_meshes(a, meshes_dir)
+            except (OSError, ValueError, RuntimeError) as exc:
+                log.warning("package_zip: mesh load failed for %s: %s", a.id, exc)
+                notes.append(f"{a.root}: meshes skipped ({type(exc).__name__})")
+                loaded_meshes = {}
 
             # Assembly drawing PDF (prefer existing generated drawing if present, else render into temp dir)
-            existing_dwg = sorted((asm_svc.dir(a.id) / "outputs").glob("drawing_*/assembly_drawing.pdf"))
+            outputs_dir = (asm_dir / "outputs").resolve()
+            existing_dwg = [
+                p for p in sorted(outputs_dir.glob("drawing_*/assembly_drawing.pdf"))
+                if p.is_file() and not p.is_symlink() and p.resolve().is_relative_to(outputs_dir)
+            ] if outputs_dir.is_dir() else []
             if existing_dwg:
                 add(f"05_assemblies/{asm_tok}_drawing.pdf", existing_dwg[-1].read_bytes(),
                     part_number=a.root, revision=a.revision, status=rel)
@@ -480,7 +521,7 @@ def build_project_package_zip(
                     dwg_dir = asm_tmp / "dwg"
                     mark = None if rel in ("APPROVED", "RELEASED") else "DRAFT"
                     asm_dwg.write_drawings(a, loaded_meshes, dwg_dir, shop, exploded=True,
-                                           date=(a.approved_at or a.created_at)[:10], watermark=mark)
+                                           date=(a.approved_at or a.created_at or at)[:10], watermark=mark)
                     dwg_pdf = dwg_dir / "assembly_drawing.pdf"
                     if dwg_pdf.is_file():
                         add(f"05_assemblies/{asm_tok}_drawing.pdf", dwg_pdf.read_bytes(),
@@ -511,9 +552,10 @@ def build_project_package_zip(
 
             # Traveler PDF (latest serial if approved with serials, else DRAFT preview traveler)
             try:
-                if rel in ("APPROVED", "RELEASED") and a.serials:
+                serials = list(getattr(a, "serials", None) or ())
+                if rel in ("APPROVED", "RELEASED") and len(serials) > 0:
                     tp = asm_tmp / "traveler.pdf"
-                    docs_mod.traveler_pdf(a, a.serials[-1], tp, shop=shop)
+                    docs_mod.traveler_pdf(a, serials[-1], tp, shop=shop)
                     tbytes = tp.read_bytes()
                 else:
                     tbytes = render_assembly_preview_traveler_pdf(a, shop)

@@ -72,9 +72,36 @@ ALONG_LAYERS_DEG = 15.0
 
 AXIS_VEC = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 
+#: powder-bed additive processes (no nozzle, no walls/infill in the FDM sense)
+POWDER_BED_PROCESSES: frozenset[str] = frozenset({"SLS", "MJF"})
+
 
 def _norm(text: str | None) -> str:
     return " " + re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip() + " "
+
+
+def _precompute_default_keys(defaults: list[PrintDefault]) -> list[tuple[str, str, PrintDefault]]:
+    """Precompute (norm_material, compact_key, default) for each entry."""
+    out: list[tuple[str, str, PrintDefault]] = []
+    for d in defaults:
+        nm = _norm(d.material).strip()
+        compact = "".join(nm.split())
+        out.append((nm, compact, d))
+    return out
+
+
+_DEFAULT_KEYS_CACHE: dict[int, list[tuple[str, str, PrintDefault]]] = {}
+
+
+def _get_default_keys(defaults: list[PrintDefault]) -> list[tuple[str, str, PrintDefault]]:
+    """Return cached precomputed keys for the given defaults list (keyed by id)."""
+    key = id(defaults)
+    cached = _DEFAULT_KEYS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    computed = _precompute_default_keys(defaults)
+    _DEFAULT_KEYS_CACHE[key] = computed
+    return computed
 
 
 def match_default(material: str | None, defaults: list[PrintDefault]) -> PrintDefault | None:
@@ -85,8 +112,9 @@ def match_default(material: str | None, defaults: list[PrintDefault]) -> PrintDe
     # a material written without its separator ("pa12cf", "cfnylon") matches too: compare the
     # compact key with single words and with runs of two or three words joined
     runs = {"".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, min(len(words), i + 3) + 1)}
-    hits = [d for d in defaults if _norm(d.material).strip()
-            and (_norm(d.material) in t or "".join(_norm(d.material).split()) in runs)]
+    precomputed = _get_default_keys(defaults)
+    hits = [d for nm, compact, d in precomputed
+            if nm and (nm in t or compact in runs)]
     return max(hits, key=lambda d: len(_norm(d.material))) if hits else None
 
 
@@ -98,7 +126,10 @@ def axis_vec(axis: str) -> tuple[float, float, float]:
     """'+z' / '-x' / 'y' as a unit vector."""
     a = axis.strip().lower()
     sign = -1.0 if a.startswith("-") else 1.0
-    v = AXIS_VEC[a.lstrip("+-")]
+    key = a.lstrip("+-")
+    if key not in AXIS_VEC:
+        raise ValueError(f"Unknown orientation axis: {axis!r}")
+    v = AXIS_VEC[key]
     return (sign * v[0], sign * v[1], sign * v[2])
 
 
@@ -265,7 +296,7 @@ def resolve(part: PartInput, geo: PartGeometry, shop: ShopConfig | None,
             and abs(printer.nozzle_mm - float(vals.get("nozzle_mm") or 0)) > 1e-6:
         vals["nozzle_mm"] = printer.nozzle_mm
         src["nozzle_mm"] = f"printer {printer.id}"
-    if vals.get("process") in ("SLS", "MJF"):
+    if vals.get("process") in POWDER_BED_PROCESSES:
         for f in ("nozzle_mm", "walls", "top_layers", "bottom_layers", "infill_pct", "infill_pattern"):
             if src.get(f, "").startswith(("shop default", "built-in")):
                 vals.pop(f, None)
@@ -343,7 +374,10 @@ def resolve(part: PartInput, geo: PartGeometry, shop: ShopConfig | None,
                              "direction vector: restate it.")
         else:
             ang = out_of_layer_deg(own.load_direction, orient)
-            assert ang is not None
+            if ang is None:
+                questions.append(f"Load direction '{own.load_direction}' could not be resolved to an angle "
+                                 f"against build orientation {orient.upper()}: restate it.")
+                ang = -1.0
             lname = load_name(own.load_direction)
             if ang >= Z_TENSION_DEG:
                 questions.append(f"Z-tension: the main load ({lname}) runs across the layers ({ang:.0f} deg out of "

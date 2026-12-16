@@ -12,6 +12,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from mfgr.model import Feature, FeatureKind
 
@@ -49,8 +50,18 @@ def _vec(v) -> np.ndarray:
     return np.array([v.x, v.y, v.z], dtype=float)
 
 
+def _sig_val(v):
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return round(float(v), 3)
+    try:
+        hash(v)
+        return v
+    except TypeError:
+        return repr(v)
+
+
 def _signature(f: Feature, ax: np.ndarray) -> tuple:
-    keep = {k: round(v, 3) for k, v in f.params.items() if k not in ("length",) or f.kind != K.chamfer}
+    keep = {k: _sig_val(v) for k, v in (f.params or {}).items() if k not in ("length",) or f.kind != K.chamfer}
     i = int(np.argmax(np.abs(ax)))
     tol = (f.tolerance.plus, f.tolerance.minus) if f.tolerance is not None else None
     return (f.kind, i, tuple(sorted(keep.items())), tol)
@@ -119,9 +130,12 @@ def _centres(features: list[Feature]) -> list[tuple[np.ndarray, np.ndarray]]:
     for f in features:
         if f.axis is None or f.location is None:
             continue
-        if f.kind in (K.turned_diameter, K.through_hole, K.blind_hole, K.counterbore) or f.params.get("groove"):
+        if f.kind in (K.turned_diameter, K.through_hole, K.blind_hole, K.counterbore) or (f.params or {}).get("groove"):
             ax = _vec(f.axis)
-            out.append((_vec(f.location), ax / (np.linalg.norm(ax) or 1.0)))
+            n = float(np.linalg.norm(ax))
+            if n < 1e-9:
+                continue
+            out.append((_vec(f.location), ax / n))
     return out
 
 
@@ -164,8 +178,21 @@ def _circles_about(fs, pts, ax, u, v, level, c, real: bool, taken: set) -> list[
             continue
         mean_r = float(np.mean(r[idx]))
         sub = pts[idx]
-        if np.hypot(*(sub.mean(axis=0) - c)) > TOL and not (real and len(idx) >= 3):
+        if np.hypot(*(sub.mean(axis=0) - c)) > TOL:
             continue  # this subset alone is not centred: not a circle pattern
+        if len(idx) >= 3:
+            # Least-squares algebraic circle fit (sub - c_fit)^2 = R^2; verify centre matches c
+            # and all points lie within TOL of the fitted circle.
+            d_sub = sub - c
+            A = np.column_stack([2.0 * d_sub[:, 0], 2.0 * d_sub[:, 1], np.ones(len(idx))])
+            b_vec = d_sub[:, 0] ** 2 + d_sub[:, 1] ** 2
+            sol, _, rank, _ = np.linalg.lstsq(A, b_vec, rcond=None)
+            if rank < 3:
+                continue
+            dc = np.array([sol[0], sol[1]])
+            r_fit = float(math.sqrt(max(0.0, sol[2] + dc @ dc)))
+            if np.hypot(*dc) > TOL or float(np.max(np.abs(np.hypot(*(d_sub - dc).T) - r_fit))) > TOL:
+                continue
         ang = np.degrees(np.arctan2(sub[:, 1] - c[1], sub[:, 0] - c[0])) % 360.0
         order = np.argsort(ang)
         ang = ang[order]
@@ -258,24 +285,37 @@ def _grid(fs, pts, ax, min_n: int = 7) -> Pattern | None:
         return rect
     if n < min_n:
         return None
-    d = np.hypot(pts[:, None, 0] - pts[None, :, 0], pts[:, None, 1] - pts[None, :, 1])
-    np.fill_diagonal(d, np.inf)
-    nn = d.min(axis=1)
+    tree = cKDTree(pts)
+    dists, _ = tree.query(pts, k=2)
+    nn = dists[:, 1]
     pitch = float(np.median(nn))
-    if pitch < 1.0 or np.max(np.abs(nn - pitch)) > TOL:
+    if pitch < 1.0:
         return None
+    inlier_idx = np.where(np.abs(nn - pitch) <= TOL)[0]
+    if len(inlier_idx) < min_n or len(inlier_idx) / n < 0.8:
+        return None
+    sub_fs = [fs[i] for i in inlier_idx]
+    sub_pts = pts[inlier_idx]
+    sub_tree = tree if len(inlier_idx) == n else cKDTree(sub_pts)
+    if len(inlier_idx) != n:
+        sub_dists, _ = sub_tree.query(sub_pts, k=2)
+        sub_nn = sub_dists[:, 1]
+        pitch = float(np.median(sub_nn))
+        if pitch < 1.0 or float(np.max(np.abs(sub_nn - pitch))) > TOL:
+            return None
     # every member has at least two neighbours at the pitch (a field, not a scatter)
-    if np.min(np.sum(np.abs(d - pitch) < TOL, axis=1)) < 2:
-        return None
+    nbrs = sub_tree.query_ball_point(sub_pts, r=pitch + TOL)
     hexa = False
-    for i in range(n):
-        js = np.where(np.abs(d[i] - pitch) < TOL)[0]
-        for a_ in js:
-            for b_ in js:
-                if a_ < b_:
-                    va, vb = pts[a_] - pts[i], pts[b_] - pts[i]
-                    cosang = float(va @ vb) / (pitch * pitch)
-                    if abs(cosang - 0.5) < 0.01:
-                        hexa = True
-    order = np.lexsort((pts[:, 0], pts[:, 1]))
-    return Pattern("grid", [fs[i] for i in order], ax, pitch=round(pitch, 3), hexagonal=hexa)
+    for i, cand in enumerate(nbrs):
+        js = [j for j in cand if j != i and abs(float(np.hypot(*(sub_pts[j] - sub_pts[i]))) - pitch) < TOL]
+        if len(js) < 2:
+            return None
+        for a_pos in range(len(js)):
+            va = sub_pts[js[a_pos]] - sub_pts[i]
+            for b_pos in range(a_pos + 1, len(js)):
+                vb = sub_pts[js[b_pos]] - sub_pts[i]
+                cosang = float(va @ vb) / (pitch * pitch)
+                if abs(cosang - 0.5) < 0.01:
+                    hexa = True
+    order = np.lexsort((sub_pts[:, 0], sub_pts[:, 1]))
+    return Pattern("grid", [sub_fs[i] for i in order], ax, pitch=round(pitch, 3), hexagonal=hexa)

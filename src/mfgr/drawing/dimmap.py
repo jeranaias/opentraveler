@@ -14,13 +14,42 @@ model: reported, never bound. A printed value no row measures becomes a referenc
 
 from __future__ import annotations
 
+import functools
 import re
 
 import numpy as np
 
 from .annotate import DEPTH, DIA, Ann, Val, _vec, bind, is_weld
 
-_COUNT = re.compile(r"^\s*\d+\s*[xX]\s")
+_COUNT = re.compile(r"^\s*\d+\s*[xX](?![A-Za-z0-9_])")
+_UNIT_ALIASES = {
+    "mm": "mm",
+    "millimeter": "mm",
+    "millimeters": "mm",
+    "millimetre": "mm",
+    "millimetres": "mm",
+    "in": "in",
+    "inch": "in",
+    "inches": "in",
+    "\"": "in",
+    "deg": "deg",
+    "degree": "deg",
+    "degrees": "deg",
+    "°": "deg",
+    "rad": "rad",
+    "radian": "rad",
+    "radians": "rad",
+}
+
+
+def _norm_unit(u: str | None) -> str:
+    s = (u or "").strip().lower()
+    return _UNIT_ALIASES.get(s, s)
+
+
+@functools.lru_cache(maxsize=256)
+def _role_pattern(role: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<!\w){re.escape(role.lower())}s?(?!\w)")
 _ROLE = {"pitch": ("pitch", "pitch"), "pcd": ("pitch", "pcd"), "pattern": ("pitch", "pattern"),
          "fin": ("size", "fin"), "floor": ("size", "thickness"), "angle": ("angle", "angle")}
 _AFTER = (("WIDE", "width"), ("LONG", "length"), ("THK", "thickness"), ("A/F", "across_flats"),
@@ -88,7 +117,10 @@ def _view_axis(a: Ann, v: Val, views) -> str | None:
         return None
     vw = views[a.view]
     d = vw.xdir if a.orient == "h" else vw.ydir
-    return "xyz"[int(np.argmax(np.abs(np.asarray(d, dtype=float))))]
+    arr = np.asarray(d, dtype=float)
+    if arr.size != 3 or not np.all(np.isfinite(arr)) or float(np.linalg.norm(arr)) < 1e-12:
+        return None
+    return "xyz"[int(np.argmax(np.abs(arr)))]
 
 
 def _face_names(geo, datums) -> dict[str, set[str]]:
@@ -131,24 +163,65 @@ def bind_by_measure(anns: list[Ann], chars: list, features=None, datums=None, vi
     reasons: list[str] = []
     unbound = []
     names = _face_names(geo, datums)
-    vals = []  # (ann, val, quantity, what, axis, zero names, nX callout)
+    vals = []  # (ann, val, unit, quantity, what, axis, zero names, nX callout)
+    kinds: dict[tuple[int, int], tuple[str, str]] = {}
+    by_unit_fid: dict[tuple[str, str], list] = {}
+    by_unit_part: dict[str, list] = {}
     for a in anns:
-        counted = bool(a.lines and a.lines[0] and _COUNT.match(_s(a.lines[0][0])))
+        lead_parts: list[str] = []
+        if a.lines and a.lines[0]:
+            for item in a.lines[0]:
+                if isinstance(item, str):
+                    lead_parts.append(item)
+                else:
+                    break
+        counted = bool(lead_parts and _COUNT.match(" ".join(lead_parts)))
         for ln in a.lines:
             for i, v in enumerate(ln):
                 if not isinstance(v, Val):
                     continue
                 q, w = val_kind(a, ln, i, v)
+                kinds[(id(ln), i)] = (q, w)
+                vu = _norm_unit(v.unit)
                 refs = names.get(v.from_ref, {v.from_ref}) if v.from_ref else set()
-                vals.append((a, v, q, w, _view_axis(a, v, views), refs, counted))
+                entry = (a, v, vu, q, w, _view_axis(a, v, views), refs, counted)
+                vals.append(entry)
+                if v.feature_ids:
+                    for fid in v.feature_ids:
+                        by_unit_fid.setdefault((vu, fid), []).append(entry)
+                if v.generic or v.role:
+                    by_unit_part.setdefault(vu, []).append(entry)
 
-    def candidates(c, m) -> list[tuple[int, Ann, Val]]:
+    def candidates(c, m, *, ignore_unit: bool = False, ignore_location_ref: bool = False) -> list[tuple[int, Ann, Val]]:
         fids = set(m.feature_ids)
         ax = _axis_of(m)
         want_ref = m.from_ref or m.from_face
+        cu = _norm_unit(c.unit)
+        if ignore_unit:
+            pool = vals
+        elif not fids:
+            pool = by_unit_part.get(cu, ())
+        elif m.quantity == "location" and m.what == "distance":
+            seen_ids: set[int] = set()
+            pool = []
+            for fid in fids:
+                for entry in by_unit_fid.get((cu, fid), ()):
+                    if id(entry[1]) not in seen_ids:
+                        seen_ids.add(id(entry[1]))
+                        pool.append(entry)
+            if not pool:
+                pool = [entry for entry in vals if entry[2] == cu and entry[3] == "pitch" and entry[4] == "pcd"]
+        else:
+            seen_ids = set()
+            pool = []
+            for fid in fids:
+                for entry in by_unit_fid.get((cu, fid), ()):
+                    if id(entry[1]) not in seen_ids:
+                        seen_ids.add(id(entry[1]))
+                        pool.append(entry)
         out = []
-        for a, v, q, w, vax, refs, counted in vals:
-            if v.unit != c.unit:
+        for a, v, vu, q, w, vax, refs, counted in pool:
+            if not ignore_unit and vu != cu:
                 continue
             vf = set(v.feature_ids)
             score = 0
@@ -170,7 +243,7 @@ def bind_by_measure(anns: list[Ann], chars: list, features=None, datums=None, vi
                     continue
                 score += 2 if (m.what and w == m.what) else 1 if not w else 0
             if m.quantity == "location":
-                if not want_ref or want_ref not in refs:
+                if not ignore_location_ref and (not want_ref or want_ref not in refs):
                     continue  # a location is read from its own zero, never another chain's
                 if not fids & vf:
                     continue
@@ -179,7 +252,7 @@ def bind_by_measure(anns: list[Ann], chars: list, features=None, datums=None, vi
                     score += 1  # the first of the field
             elif not fids:
                 # a part-level size is the body's own value: an overall, or a named pattern value
-                if not (v.generic or (v.role and re.search(rf"\b{v.role}s?\b", c.description.lower()))):
+                if not (v.generic or (v.role and _role_pattern(v.role).search(c.description.lower()))):
                     continue
             elif vf == fids:
                 score += 3
@@ -207,10 +280,25 @@ def bind_by_measure(anns: list[Ann], chars: list, features=None, datums=None, vi
             continue
         cs = candidates(c, m)
         if not cs:
+            if m.quantity == "location":
+                no_ref_cs = candidates(c, m, ignore_location_ref=True)
+                if no_ref_cs and not any(x[2].from_ref for x in no_ref_cs):
+                    reasons.append(
+                        f"{c.id} '{c.description}': location value for "
+                        f"{', '.join(m.feature_ids) or 'the part'} has no datum reference matching "
+                        f"{(m.from_ref or m.from_face)!r}"
+                    )
+            unit_cs = candidates(c, m, ignore_unit=True)
+            if unit_cs:
+                other_units = ", ".join(sorted({x[2].unit for x in unit_cs}))
+                reasons.append(
+                    f"{c.id} '{c.description}': unit mismatch ({c.unit!r} vs drawing {other_units!r}); not bound"
+                )
             unbound.append(c)
             continue
         best = max(s for s, _, _ in cs)
         _, a, v = next(x for x in cs if x[0] == best)  # ties: the first built (nearest the zero)
+        split_parts: list[tuple[int, Ann, Val]] | None = None
         if best < 0:
             # the row's features split over several nX callouts (4X on one bolt circle, 6X
             # on another): the first carries the row; the others print the same requirement
@@ -218,12 +306,7 @@ def bind_by_measure(anns: list[Ann], chars: list, features=None, datums=None, vi
             if not set().union(*(set(x[2].feature_ids) for x in parts)) >= set(m.feature_ids):
                 unbound.append(c)
                 continue
-            covered.update(id(x[2]) for x in parts[1:])
-            for x in parts[1:]:
-                x[2].shares = c.id
-            if len(parts) > 1:
-                reasons.append(f"{c.id} '{c.description}' spans {len(parts)} callouts; the plan should give "
-                               "each its own row")
+            split_parts = parts
         if m.quantity != "thread" and abs(c.nominal) > 1e-9 and abs(v.nominal - c.nominal) > 0.005:
             if m.quantity == "location" and not set(v.feature_ids) >= set(m.feature_ids):
                 # an ordinate shared with only some of the field: it locates another member,
@@ -235,6 +318,13 @@ def bind_by_measure(anns: list[Ann], chars: list, features=None, datums=None, vi
                            f"{c.nominal:g}; not bound")
             unbound.append(c)
             continue
+        if split_parts is not None:
+            covered.update(id(x[2]) for x in split_parts[1:])
+            for x in split_parts[1:]:
+                x[2].shares = c.id
+            if len(split_parts) > 1:
+                reasons.append(f"{c.id} '{c.description}' spans {len(split_parts)} callouts; the plan should give "
+                               "each its own row")
         if v.chars and (abs(v.chars[0].plus - c.plus) > 1e-9 or abs(v.chars[0].minus - c.minus) > 1e-9):
             reasons.append(f"{c.id} and {v.chars[0].id} measure the same value with different tolerances")
         if v.chars and c.requirement and not v.chars[0].requirement:
@@ -245,7 +335,7 @@ def bind_by_measure(anns: list[Ann], chars: list, features=None, datums=None, vi
         lu, lr = bind(anns, legacy, features, datums=datums, views=views)
         unbound += lu
         reasons += lr
-    mark_unplanned(anns, covered)
+    mark_unplanned(anns, covered, kinds=kinds)
     return unbound, reasons
 
 
@@ -254,7 +344,12 @@ def designation_part(q: str, w: str) -> bool:
     return q in ("angle", "thread") or w in ("radius", "chamfer")
 
 
-def mark_unplanned(anns: list[Ann], covered: set | None = None) -> None:
+def mark_unplanned(
+    anns: list[Ann],
+    covered: set | None = None,
+    *,
+    kinds: dict[tuple[int, int], tuple[str, str]] | None = None,
+) -> None:
     """A printed size or location no plan row measures is a reference, never a silent
     requirement. Shown '(x)' at render time unless a frame has made it basic by then."""
     for a in anns:
@@ -264,6 +359,9 @@ def mark_unplanned(anns: list[Ann], covered: set | None = None) -> None:
             for i, v in enumerate(ln):
                 if not isinstance(v, Val) or v.chars or v.ref or v.no_tol or v.basic or id(v) in (covered or ()):
                     continue
-                if designation_part(*val_kind(a, ln, i, v)):
+                qw = kinds.get((id(ln), i)) if kinds is not None else None
+                if qw is None:
+                    qw = val_kind(a, ln, i, v)
+                if designation_part(*qw):
                     continue
                 v.unplanned = True

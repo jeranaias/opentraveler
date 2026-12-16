@@ -52,6 +52,8 @@ def test_an_assembly_waits_for_its_fixtures(asm_ctx, tmp_path):
     client, files = asm_ctx
     up = [("bom", ("bom.csv", files["bom"].read_bytes(), "text/csv")),
           ("sequence", ("sequence.json", files["sequence"].read_bytes(), "application/json"))]
+    for p in sorted(files["meshes"].glob("*.glb")):
+        up.append(("meshes", (p.name, p.read_bytes(), "model/gltf-binary")))
     r = client.post("/assemblies", files=up, data={"project": "Example", "user": "j.engineer",
                                                    "release_after": "fixtures"})
     assert r.status_code == 201, r.text

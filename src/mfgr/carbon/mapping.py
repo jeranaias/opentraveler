@@ -46,11 +46,22 @@ import hashlib
 import json
 import math
 import os
+import re
+import threading
+from collections import OrderedDict
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from mfgr.model import Draft, ShopConfig, StockKind
+
+MAX_MAPPING_BYTES = 1024 * 1024
+
+
+class MappingConfigError(ValueError):
+    """Raised when the Carbon mapping file cannot be read or fails validation."""
 
 
 class OutsideProcess(BaseModel):
@@ -80,7 +91,16 @@ def load_mapping(path: str | os.PathLike | None = None) -> CarbonMapping:
     p = path or os.environ.get("MFGR_CARBON_MAPPING")
     if not p:
         return CarbonMapping()
-    return CarbonMapping.model_validate_json(Path(p).read_text(encoding="utf-8"))
+    fp = Path(p)
+    try:
+        with fp.open("rb") as fh:
+            raw = fh.read(MAX_MAPPING_BYTES + 1)
+        if len(raw) > MAX_MAPPING_BYTES:
+            raise ValueError(f"mapping file exceeds {MAX_MAPPING_BYTES} bytes")
+        text = raw.decode("utf-8")
+        return CarbonMapping.model_validate_json(text)
+    except (OSError, UnicodeDecodeError, ValidationError, ValueError) as exc:
+        raise MappingConfigError(f"cannot load Carbon mapping from {p}: {exc}") from exc
 
 
 def with_shop(mapping: CarbonMapping, shop: ShopConfig | None) -> CarbonMapping:
@@ -101,22 +121,37 @@ def with_shop(mapping: CarbonMapping, shop: ShopConfig | None) -> CarbonMapping:
     m.tools.update({t.id: t.carbon_item for t in shop.tools if t.carbon_item})
     for f in shop.finishes:
         terms = {"supplier_process_id": f.carbon_supplier_process_id, "lead_days": f.lead_days,
-                 "minimum_cost": f.minimum_cost,
-                 "unit_cost": f.unit_cost if f.cost_basis == "per_part" else None}
+                 "minimum_cost": f.minimum_cost}
         terms = {k: v for k, v in terms.items() if v is not None}
+        base = m.outside.get(f.work_center_id)
+        if f.cost_basis == "per_part":
+            if f.unit_cost is not None:
+                terms["unit_cost"] = f.unit_cost
+        elif terms or (base is not None and base.unit_cost is not None):
+            # REM-OT-0558: a finish priced per lot / kg / m2 has no per-part cost, so the
+            # explicit None clears a stale per-part unit_cost the mapping file carries for
+            # the same work center instead of leaving it on the released outside process.
+            terms["unit_cost"] = None
         if terms:
-            base = m.outside.get(f.work_center_id) or OutsideProcess()
-            m.outside[f.work_center_id] = base.model_copy(update=terms)
+            m.outside[f.work_center_id] = (base or OutsideProcess()).model_copy(update=terms)
     return m
+
+
+def _coerce_overhead_rate(v: Any) -> float | None:
+    """Coerce an overhead rate: numeric (never bool or str), finite, and non-negative."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, Decimal)):
+        return None
+    val = float(v)
+    if not math.isfinite(val) or val < 0.0:
+        return None
+    return val
 
 
 def overhead_rate(wc) -> float:
     """The overhead rate a work center created in Carbon gets: the shop's
     ``physics.overhead_rate_per_hr``, 0 when its rates already include overhead or none is set."""
-    if getattr(wc, "rates_include_overhead", False):
-        return 0.0
-    v = (wc.physics or {}).get("overhead_rate_per_hr")
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+    rate = shop_overhead(wc)
+    return 0.0 if rate is None else rate
 
 
 # ---------------------------------------------------------------- stock line
@@ -130,6 +165,26 @@ QTY_DP = 4
 STOCK_FLAG = "stock line:"  # every stock-line flag starts with this
 
 
+def _parse_stock_dims(raw_dims: Any) -> tuple[float, float, float] | None:
+    if raw_dims is None:
+        return None
+    try:
+        items = list(raw_dims)
+    except TypeError:
+        return None
+    if len(items) != 3:
+        return None
+    parsed: list[float] = []
+    for item in items:
+        if isinstance(item, bool) or not isinstance(item, (int, float, Decimal)):
+            return None
+        val = float(item)
+        if not math.isfinite(val) or val <= 0.0:
+            return None
+        parsed.append(val)
+    return (parsed[0], parsed[1], parsed[2])
+
+
 def stock_spec(draft: Draft, shop: ShopConfig | None) -> tuple[dict | None, str | None]:
     """What the part is cut from: (spec, None) or (None, flag)."""
     from mfgr.routing.shop import resolve_material
@@ -141,7 +196,12 @@ def stock_spec(draft: Draft, shop: ShopConfig | None) -> tuple[dict | None, str 
     if mat is None:
         return None, (f"{STOCK_FLAG} material {draft.part.material!r} is not in the shop material list; "
                       "no stock line written")
-    length, a, b = (float(x) for x in geo.stock_size_mm)
+    dims = _parse_stock_dims(getattr(geo, "stock_size_mm", None))
+    if dims is None:
+        return None, f"{STOCK_FLAG} invalid stock_size_mm {getattr(geo, 'stock_size_mm', None)!r}"
+    length, a, b = dims
+    if not (math.isfinite(mat.density_g_cm3) and mat.density_g_cm3 > 0.0):
+        return None, f"{STOCK_FLAG} invalid density {mat.density_g_cm3!r} for material {mat.code!r}"
     if geo.stock == StockKind.bar_round:
         volume = math.pi / 4.0 * a * a * length
     else:
@@ -199,10 +259,7 @@ def shop_overhead(wc) -> float | None:
     if getattr(wc, "rates_include_overhead", False):
         return None
     v = (wc.physics or {}).get("overhead_rate_per_hr")
-    try:
-        return None if v is None else float(v)
-    except (TypeError, ValueError):
-        return None
+    return _coerce_overhead_rate(v)
 
 
 def rates_include_overhead(shop) -> bool:
@@ -240,11 +297,16 @@ def overhead_warning(wc, carbon_rate, burdened: bool = False) -> str | None:
 
 # ---------------------------------------------------------------- approval record
 
+#: PartInput fields that name a file on the machine a draft was made on. They never enter the
+#: content hash, so the same logical draft hashes the same on every machine (REM-OT-0557).
+PART_PATH_FIELDS = {"step_path", "drawing_pdf", "cut_dxf_path", "dxf_file"}
+
+
 def content_hash(draft: Draft) -> str:
     """sha256 over what a release puts into Carbon: part identity, operations, characteristics,
     stock. Machine-local paths are left out so the same draft hashes the same everywhere."""
     body = {
-        "part": draft.part.model_dump(mode="json", exclude={"step_path"}),
+        "part": draft.part.model_dump(mode="json", exclude=PART_PATH_FIELDS),
         "stock": {"kind": draft.geometry.stock.value, "size_mm": list(draft.geometry.stock_size_mm)},
         "operations": [o.model_dump(mode="json", exclude={"confidence"})
                        for o in sorted(draft.routing.operations, key=lambda o: o.seq)],
@@ -276,7 +338,37 @@ def drawing_withheld(on: bool = True):
     finally:
         _DRAWING_WITHHELD.reset(token)
 
-_REVIEWS: dict[tuple, tuple[bool, str]] = {}
+_REVIEWS_MAXSIZE = 256
+_REVIEWS_LOCK = threading.Lock()
+_REVIEWS: OrderedDict[tuple, tuple[bool, str]] = OrderedDict()
+_DOC_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _sanitize_doc_token(raw: str | None, field: str, *, allow_empty: bool = False) -> str:
+    s = "" if raw is None else str(raw).strip()
+    if not s:
+        if allow_empty:
+            return ""
+        raise ValueError(f"invalid {field} {raw!r} for published document name")
+    if ".." in s or "\x00" in s or "\\" in s:
+        raise ValueError(f"unsafe {field} {raw!r} for published document name")
+    if _DOC_TOKEN_RE.fullmatch(s) is None:
+        s = re.sub(r"[^A-Za-z0-9_-]+", "-", s).strip("-")
+        if not s or _DOC_TOKEN_RE.fullmatch(s) is None:
+            raise ValueError(f"invalid {field} {raw!r} for published document name")
+    return s
+
+
+def _cache_review(key: tuple, value: tuple[bool, str]) -> None:
+    with _REVIEWS_LOCK:
+        _REVIEWS[key] = value
+        if isinstance(_REVIEWS, OrderedDict):
+            _REVIEWS.move_to_end(key)
+        while len(_REVIEWS) > _REVIEWS_MAXSIZE:
+            if isinstance(_REVIEWS, OrderedDict):
+                _REVIEWS.popitem(last=False)
+            else:
+                _REVIEWS.pop(next(iter(_REVIEWS)))
 
 
 def drawing_review(draft: Draft) -> tuple[bool, str]:
@@ -293,25 +385,37 @@ def drawing_review(draft: Draft) -> tuple[bool, str]:
         why = "; ".join(d.confidence.reasons[:2]) or "not marked ready"
         return False, f"the drawing generator's checks did not pass ({why})"
     svg = Path(d.svg_path) if d.svg_path else None
-    if svg is None or not svg.is_file():
+    if svg is None:
+        return False, "no drawing SVG on this machine to review"
+    try:
+        if not svg.is_file():
+            return False, "no drawing SVG on this machine to review"
+        st = svg.stat()
+        resolved = str(svg.resolve())
+    except OSError:
         return False, "no drawing SVG on this machine to review"
     try:
         from mfgr.drawing_lint import lint, verdict
     except ImportError:  # pragma: no cover - the checker ships with the package
         return False, "drawing checker not available"
-    st = svg.stat()
-    key = (str(svg.resolve()), st.st_mtime_ns, st.st_size,
+    key = (resolved, st.st_mtime_ns, st.st_size,
            hashlib.sha256(json.dumps([d.model_dump(mode="json"), draft.inspection.model_dump(mode="json"),
                                       draft.geometry.model_dump(mode="json")], sort_keys=True).encode()).hexdigest())
-    if key not in _REVIEWS:
-        try:
-            ok, n = verdict(lint(str(svg), plan=draft.inspection, drawing=d, geometry=draft.geometry))
-        except Exception as e:  # noqa: BLE001 - an unreadable sheet is not a pass
-            _REVIEWS[key] = (False, f"drawing checker could not read the sheet ({type(e).__name__}: {e})")
-        else:
-            found = f"{n['critical']} critical, {n['major']} major, {n['minor']} minor"
-            _REVIEWS[key] = (ok, f"drawing checker {'passed' if ok else 'failed'}: {found}")
-    return _REVIEWS[key]
+    with _REVIEWS_LOCK:
+        cached = _REVIEWS.get(key)
+        if cached is not None:
+            if isinstance(_REVIEWS, OrderedDict):
+                _REVIEWS.move_to_end(key)
+            return cached
+    try:
+        ok, n = verdict(lint(str(svg), plan=draft.inspection, drawing=d, geometry=draft.geometry))
+    except Exception as e:  # noqa: BLE001 - an unreadable sheet is not a pass
+        res = (False, f"drawing checker could not read the sheet ({type(e).__name__}: {e})")
+    else:
+        found = f"{n['critical']} critical, {n['major']} major, {n['minor']} minor"
+        res = (ok, f"drawing checker {'passed' if ok else 'failed'}: {found}")
+    _cache_review(key, res)
+    return res
 
 
 def attached_drawing(draft: Draft) -> str | None:
@@ -334,7 +438,8 @@ def document_names(draft: Draft, drawing_ok: bool | None = None) -> dict[str, st
     PDF/DXF only when the drawing passed review (:func:`drawing_review`)."""
     if drawing_ok is None:
         drawing_ok = drawing_review(draft)[0]
-    pn, rev = draft.part.part_number, draft.part.revision
+    pn = _sanitize_doc_token(draft.part.part_number, "part_number")
+    rev = _sanitize_doc_token(draft.part.revision, "revision", allow_empty=True)
     out: dict[str, str] = {}
     files = [("model.step", draft.part.step_path)]
     own = attached_drawing(draft)
@@ -344,5 +449,5 @@ def document_names(draft: Draft, drawing_ok: bool | None = None) -> dict[str, st
         files = [("drawing.pdf", draft.drawing.pdf_path), ("drawing.dxf", draft.drawing.dxf_path), *files]
     for suffix, path in files:
         if path and Path(path).is_file():
-            out[f"{pn}_rev{rev}_{suffix}".replace("/", "-")] = path
+            out[f"{pn}_rev{rev}_{suffix}"] = path
     return out

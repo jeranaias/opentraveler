@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from mfgr.inspection.tolerances import design_value
 
+import logging
 import math
 import re
 from dataclasses import dataclass, field
@@ -23,6 +24,8 @@ from mfgr.model import Feature, FeatureKind, PartGeometry
 
 from .fmt import num, tol_suffix, value_text
 from .views import View, ViewCircle, find_circle, is_diameter_sweep, obb_axes, planar_face_alignment
+
+_log = logging.getLogger(__name__)
 
 DIA = "Ø"
 CBORE = "⌴"
@@ -77,7 +80,8 @@ class Val:
             if self.chars and not self.ref:
                 c = self.chars[0]
                 # depth +a/-b from the surface is -a/+b on the remaining size
-                t += tol_suffix(self.remain - self.nominal, c.minus, c.plus, self.unit, "explicit")
+                remain_plus, remain_minus = c.minus, c.plus
+                t += tol_suffix(self.remain - self.nominal, remain_plus, remain_minus, self.unit, "explicit")
             return t
         if (not self.chars and not self.ref and self.unit == "mm"
                 and abs(self.nominal * 100 - round(self.nominal * 100)) > 1e-6):
@@ -101,8 +105,15 @@ class Val:
         return t
 
 
-FIT_RE = re.compile(r"\b([A-Za-z]{1,2}\d{1,2})\]?$")  # "... H7" or "... [Shaft bore dia H7]"
-THREAD_RE = re.compile(r"\bthread (M\d+(?:\.\d+)?(?:\s*[xX]\s*\d+(?:\.\d+)?)?(?:-\w+)?)")
+_ISO_FIT_LETTERS = frozenset({
+    "A", "B", "C", "CD", "D", "E", "EF", "F", "FG", "G", "H", "J", "JS",
+    "K", "M", "N", "P", "R", "S", "T", "U", "V", "X", "Y", "Z", "ZA", "ZB", "ZC",
+    "a", "b", "c", "cd", "d", "e", "ef", "f", "fg", "g", "h", "j", "js",
+    "k", "m", "n", "p", "r", "s", "t", "u", "v", "x", "y", "z", "za", "zb", "zc",
+})
+_FIT_NON_FIT_CONTEXT = re.compile(r"\b(?:radius|radii|fillet|chamfer|edge|temper|tap|tool)\b", re.I)
+FIT_RE = re.compile(r"(?:^|[\s\[])([A-Za-z]{1,2}\d{1,2})\]?$")  # "... H7" or "... [Shaft bore dia H7]"
+THREAD_RE = re.compile(r"\bthread (M\d+(?:\.\d+)?(?:\s*[xX]\s*\d+(?:\.\d+)?)?(?:-\w+)?)", re.IGNORECASE)
 
 
 def thread_of(c) -> str | None:
@@ -117,14 +128,26 @@ def thread_of(c) -> str | None:
 
 def fit_of(c) -> str | None:
     """The ISO fit designation the plan carries at the end of the description ('... H7')."""
-    m = FIT_RE.search(c.description.strip())
+    desc = c.description.strip()
+    m = FIT_RE.search(desc)
     if not m:
         return None
     code = m.group(1)
-    # not a feature id / thread size / plain word
-    if code[0] in "FCM" and code[1:].isdigit() and len(code) > 2:
+    parts = re.match(r"^([A-Za-z]{1,2})(\d{1,2})$", code)
+    if not parts:
         return None
-    if code.upper().startswith("M") and code[1:].isdigit():
+    letters, grade_str = parts.group(1), parts.group(2)
+    if grade_str.startswith("0") or letters not in _ISO_FIT_LETTERS:
+        return None
+    grade = int(grade_str)
+    # not a feature id / thread size / radius / chamfer / temper token (e.g. M6, R3, C2, T4)
+    if letters.upper() == "M" or not (4 <= grade <= 13):
+        return None
+    if letters in ("F", "C", "R", "T") and grade < 6:
+        return None
+    if letters in ("F", "C") and grade >= 10:
+        return None
+    if _FIT_NON_FIT_CONTEXT.search(desc) and letters in ("R", "r", "C", "c", "T", "t", "F", "f"):
         return None
     return code
 
@@ -160,6 +183,7 @@ class Ann:
     notes: list[str] = field(default_factory=list)  # reasons attached to this annotation
     extra_chars: list = field(default_factory=list)  # characteristics shown by a note line
     extra_targets: list = field(default_factory=list)  # callout: more leaders from the elbow (same view)
+    overall_linear: Ann | None = None  # original overall linear dim when promoted to ordinate
 
     def values(self) -> list[Val]:
         return [p for ln in self.lines for p in ln if isinstance(p, Val)]
@@ -174,21 +198,29 @@ class Ann:
         return t
 
     def text_lines(self) -> list[str]:
-        if self.basic:
-            # basic (boxed) and reference (parenthesised) never together: a frame controls it
-            self.ref = False
-            for v in self.values():
-                v.ref = False
-        out = []
-        for ln in self.lines:
-            s = "".join(self._part(p) for p in ln)
-            out.append(s)
-        if self.ref and out:
-            for v in self.values():
-                v.ref = True
-            out = ["".join(self._part(p) for p in ln) for ln in self.lines]
-            out[0] = f"({out[0]})"
-        return out
+        vals = self.values()
+        orig_self_ref = self.ref
+        orig_val_refs = [v.ref for v in vals]
+        try:
+            if self.basic:
+                # basic (boxed) and reference (parenthesised) never together: a frame controls it
+                self.ref = False
+                for v in vals:
+                    v.ref = False
+            out = []
+            for ln in self.lines:
+                s = "".join(self._part(p) for p in ln)
+                out.append(s)
+            if self.ref and out:
+                for v in vals:
+                    v.ref = True
+                out = ["".join(self._part(p) for p in ln) for ln in self.lines]
+                out[0] = f"({out[0]})"
+            return out
+        finally:
+            self.ref = orig_self_ref
+            for v, was_ref in zip(vals, orig_val_refs):
+                v.ref = was_ref
 
     def text(self) -> str:
         return " ".join(self.text_lines())
@@ -220,7 +252,10 @@ def principal(v) -> int:
 AXES = [np.array([1.0, 0, 0]), np.array([0, 1.0, 0]), np.array([0, 0, 1.0])]
 
 
-HOLE_KINDS_ALL = ("through_hole", "blind_hole", "threaded_hole", "counterbore")
+HOLE_KINDS: tuple[FeatureKind, ...] = tuple(
+    k for k in FeatureKind if "hole" in k.value or k.value in ("counterbore", "countersink", "tapped_hole")
+)
+HOLE_KINDS_ALL: tuple[str, ...] = tuple(k.value for k in HOLE_KINDS)
 
 
 @dataclass
@@ -309,9 +344,6 @@ def choose_orientation(geo: PartGeometry, shape=None) -> Orientation:
     v = int(np.argmax(counts)) if max(counts) > 0 else int(np.argmin(size))
     others = sorted([i for i in range(3) if i != v], key=lambda i: -size[i])
     return Orientation(AXES[others[0]], AXES[v], "sheet" if geo.is_sheet_metal else "prismatic")
-
-
-HOLE_KINDS = (FeatureKind.through_hole, FeatureKind.blind_hole, FeatureKind.threaded_hole, FeatureKind.counterbore)
 
 
 def _vec(v) -> np.ndarray | None:
@@ -451,7 +483,17 @@ class Builder:
         return self.add(Ann(self.nid("D"), "linear", view.name, [[Val(design_value(n), generic=generic, waxis="XYZ"[jw])]],
                             orient=orient, side=side, p1=p1, p2=p2, rank=rank))
 
+    def set_plan(self, chars: list) -> None:
+        """Attach inspection plan characteristics and validate label/description presence."""
+        for c in chars:
+            if not (getattr(c, "label", None) or getattr(c, "description", None)):
+                _log.warning("plan characteristic %r has empty label and description", getattr(c, "id", c))
+        self.plan_chars = list(chars)
+
     def build(self) -> None:
+        for c in self.plan_chars:
+            if not (getattr(c, "label", None) or getattr(c, "description", None)):
+                _log.warning("plan characteristic %r has empty label and description", getattr(c, "id", c))
         fam = self.o.family
         if fam == "rotational":
             self.turned()
@@ -460,8 +502,11 @@ class Builder:
             self.overall(f, "x", "bottom")
             self.overall(f, "y", "left")
             self.overall(t, "y", "left")
-            if self.geo.sheet_thickness_mm and not any("thickness" in (c.label or c.description).lower()
-                                                       and c.feature_id is None for c in self.plan_chars):
+            if self.geo.sheet_thickness_mm and not any(
+                "thickness" in (getattr(c, "label", None) or getattr(c, "description", None) or "").lower()
+                and c.feature_id is None
+                for c in self.plan_chars
+            ):
                 # with a plan row the thickness is dimensioned where a wall is seen edge-on
                 # (engineer.py); a note only when nothing asks for it
                 self.add(Ann(self.nid("N"), "note", None,
@@ -608,9 +653,18 @@ class Builder:
             matched_ft = [x for x in turned_feats if x.id in fids]
             sweeps = [P(x.params, "sweep_deg", "arc_deg", "angle_deg") for x in matched_ft]
             sweeps = [sw for sw in sweeps if sw is not None]
-            has_bottom = any(abs(y1 - y2) < 1e-4 and abs((ya - r) - y1) < 0.05
-                             and min(max(x1, x2), x1) <= max(min(x1, x2), x0) + 1e9
-                             for _, y1, _, y2 in f.lines_v)
+            bot_ivs = sorted(
+                (min(lx1, lx2), max(lx1, lx2))
+                for lx1, ly1, lx2, ly2 in f.lines_v
+                if abs(ly1 - ly2) < 1e-4 and abs((ya - r) - ly1) < 0.05
+            )
+            merged_bot: list[list[float]] = []
+            for a_x, c_x in bot_ivs:
+                if merged_bot and a_x <= merged_bot[-1][1] + 1e-3:
+                    merged_bot[-1][1] = max(merged_bot[-1][1], c_x)
+                else:
+                    merged_bot.append([a_x, c_x])
+            has_bottom = any(bx0 <= x0 + 0.05 and bx1 >= x1 - 0.05 for bx0, bx1 in merged_bot)
             rv = self.views.get("right")
             has_end_circle = bool(rv and any(c.visible and abs(c.r - r) < 0.1 for c in rv.circles))
             if len(getattr(self.geo, "members", []) or []) > 1 and not matched_ft and not has_end_circle:
@@ -713,7 +767,11 @@ class Builder:
             if not m:
                 continue
             major, pitch = float(m.group(1)), float(m.group(2))
+            # Standard ISO 6410 metric thread minor radius approximation
             rmin = (major - 1.226869 * pitch) / 2
+            if pitch <= 0.0 or rmin <= 0.0:
+                _log.warning("skipping thread minor line for %s: invalid pitch/minor radius", des)
+                continue
             tx = f.project(_vec(t.location))[0]
             for r, x0, x1 in sections:
                 if abs(2 * r - major) > 0.05 or not (x0 - 0.5 <= tx <= x1 + 0.5):
@@ -862,12 +920,16 @@ class Builder:
         return self.geo.bbox.size[i]
 
     def _hole_lines(self, ft: Feature, count: int) -> list[list]:
+        """Build callout lines for a hole group. Extractor guarantees depth=None means through-hole."""
         p = ft.params
         fid = (ft.id,)
         pre = f"{count}X " if count > 1 else ""
         d = P(p, "diameter", "dia", "drill_diameter")
         depth = P(p, "depth")
-        thru = (ft.kind == FeatureKind.through_hole or (P(p, "through") or 0) > 0.5 or depth is None
+        through_param = (P(p, "through") or 0) > 0.5
+        if ft.kind == FeatureKind.blind_hole and (depth is None or through_param):
+            _log.warning("blind_hole %s has through-hole semantics (depth=%r, through=%r)", ft.id, depth, through_param)
+        thru = (ft.kind == FeatureKind.through_hole or through_param or depth is None
                 or depth >= self._hole_extent(ft) - 1e-3)
         lines: list[list] = []
         if ft.kind == FeatureKind.threaded_hole:
@@ -945,26 +1007,40 @@ class Builder:
                 self.lug_axes.setdefault(view.name, set()).add("xy"[k])
                 self.datum_faces.append((view.name, "xy"[k], float(blo[j] * d[j])))
         # patterns (bolt circles, rows) are one group each; then identical features
+        def _group_key(feat: Feature) -> tuple:
+            return (
+                feat.kind,
+                tuple(
+                    sorted(
+                        (k, round(float(v), 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
+                        for k, v in (feat.params or {}).items()
+                    )
+                ),
+            )
+
         groups: list[list[Feature]] = []
         group_pat: dict[int, object] = {}
+        group_map: dict[tuple, list[Feature]] = {}
         in_view = {ft.id for ft in fs}
         taken: set[str] = set()
         for p in self.patterns:
             if set(p.ids) <= in_view and not (set(p.ids) & taken):
                 group_pat[len(groups)] = p
-                groups.append(list(p.members))  # in pattern order: the first member is located
+                mem = list(p.members)
+                groups.append(mem)  # in pattern order: the first member is located
+                if mem:
+                    group_map.setdefault(_group_key(mem[0]), mem)
                 taken |= set(p.ids)
         for ft in fs:
             if ft.id in taken:
                 continue
-            key = (ft.kind, tuple(sorted((k, round(v, 3)) for k, v in ft.params.items())))
-            for g in groups:
-                g0 = g[0]
-                if (g0.kind, tuple(sorted((k, round(v, 3)) for k, v in g0.params.items()))) == key:
-                    g.append(ft)
-                    break
-            else:
-                groups.append([ft])
+            key = _group_key(ft)
+            bucket = group_map.get(key)
+            if bucket is None:
+                bucket = []
+                groups.append(bucket)
+                group_map[key] = bucket
+            bucket.append(ft)
         pos_pts: list[tuple[float, float, float, tuple[str, ...]]] = []  # x, y, r, fids
         for gi, g in enumerate(groups):
             g0 = g[0]
@@ -1065,6 +1141,8 @@ class Builder:
                 W = P(pp, "width")
                 dep = P(pp, "depth") if g0.kind != FeatureKind.step else P(pp, "height", "depth")
                 rad = P(pp, "corner_radius", "radius")
+                if rad is None and g0.kind == FeatureKind.slot and P(pp, "full_radius") and W is not None:
+                    rad = W / 2
                 fid = tuple(ft.id for ft in g)
                 pre = f"{len(g)}X " if len(g) > 1 else ""
                 word = {FeatureKind.pocket: "POCKET", FeatureKind.slot: "SLOT"}.get(g0.kind, "STEP")
@@ -1118,12 +1196,14 @@ class Builder:
                 # the leader meets the bore's arc, not the gap its keyway cuts
                 kw = next((x for x in self.geo.features if x.kind == FeatureKind.slot and P(x.params, "keyway")
                            and P(x.params, "internal") and x.location is not None), None)
-                if kw is not None and tgt[2] > 0:
+                if kw is not None and tgt[2] is not None and tgt[2] > 1e-6:
                     kx, ky = view.project(_vec(kw.location))
                     gx, gy = kx - tgt[0], ky - tgt[1]
                     gn = math.hypot(gx, gy)
-                    if gn > 1e-6:
-                        half = math.degrees(math.asin(min(1.0, (P(kw.params, "width") or 0) / 2 / tgt[2]))) + 8.0
+                    kw_w = P(kw.params, "width") or 0.0
+                    if gn > 1e-6 and kw_w > 0.0:
+                        ratio = kw_w / (2.0 * tgt[2])
+                        half = (math.degrees(math.asin(ratio)) if ratio < 1.0 else 90.0) + 8.0
                         ann.gap = (gx / gn, gy / gn, half)
             self.add(ann)
         # positions from the datum corner; the plan locates features from its datum planes
@@ -1337,28 +1417,57 @@ class Builder:
 
     def _groove_geom(self, ft: Feature):
         """(face x, floor x, inner y, outer y) of a face groove in the front view."""
+        inner_d = P(ft.params, "inner_diameter") or 0.0
+        outer_d = P(ft.params, "outer_diameter") or 0.0
+        dep = P(ft.params, "depth") or 0.0
+        if (inner_d <= 0.0 and outer_d <= 0.0) or dep <= 0.0:
+            return None
         f = self.views["front"]
         b = f.bbox
         ya = (b[1] + b[3]) / 2
-        yi = ya + (P(ft.params, "inner_diameter") or 0) / 2
-        yo = ya + (P(ft.params, "outer_diameter") or 0) / 2
-        dep = P(ft.params, "depth") or 0
+        yi = ya + inner_d / 2
+        yo = ya + outer_d / 2
         px, _ = f.project(_vec(ft.location))
         segs = list(f.lines_v) + [(a[0], a[1], c[0], c[1]) for pl in f.hidden for a, c in zip(pl, pl[1:])]
-        # the groove's circular edges seen edge-on: lines reaching yi and yo at the face
-        # and at the floor, a depth apart; the face also carries the face line beyond yo
-        def reach(x, y):
-            return any(abs(x1 - x2) < 1e-6 and abs(x1 - x) < 0.02 and abs(max(y1, y2) - y) < 0.05
-                       for x1, y1, x2, y2 in segs)
+        # Pre-index vertical segments by rounded x so reach/beyond lookups are O(1).
+        vert_by_x: dict[int, list[tuple[float, float]]] = {}
+        xs_set: set[float] = set()
+        for x1, y1, x2, y2 in segs:
+            if abs(x1 - x2) < 1e-6:
+                y_hi = max(y1, y2)
+                bx = round(x1 * 100)
+                vert_by_x.setdefault(bx, []).append((x1, y_hi))
+                if abs(x1 - px) <= dep + 0.5:
+                    xs_set.add(round(x1, 3))
+        xs = sorted(xs_set)
+        if not xs:
+            return None
 
-        def beyond(x):
-            return any(abs(x1 - x2) < 1e-6 and abs(x1 - x) < 0.02 and max(y1, y2) > yo + 0.5
-                       for x1, y1, x2, y2 in segs)
+        reach_i: dict[float, bool] = {}
+        reach_o: dict[float, bool] = {}
+        beyond_o: dict[float, bool] = {}
+        for x in xs:
+            bx = round(x * 100)
+            r_i = r_o = b_o = False
+            for bk in range(bx - 3, bx + 4):
+                for x1, y_hi in vert_by_x.get(bk, ()):
+                    if abs(x1 - x) >= 0.02:
+                        continue
+                    if abs(y_hi - yi) < 0.05:
+                        r_i = True
+                    if abs(y_hi - yo) < 0.05:
+                        r_o = True
+                    if y_hi > yo + 0.5:
+                        b_o = True
+            reach_i[x] = r_i
+            reach_o[x] = r_o
+            beyond_o[x] = b_o
 
-        xs = sorted({round(x1, 3) for x1, y1, x2, y2 in segs if abs(x1 - x2) < 1e-6 and abs(x1 - px) <= dep + 0.5})
         for a in xs:
+            if not (reach_i[a] and reach_o[a] and beyond_o[a]):
+                continue
             for c in xs:
-                if abs(abs(a - c) - dep) < 0.02 and reach(a, yi) and reach(a, yo) and reach(c, yi)                         and reach(c, yo) and beyond(a) and not beyond(c):
+                if abs(abs(a - c) - dep) < 0.02 and reach_i[c] and reach_o[c] and not beyond_o[c]:
                     return (a, c, yi, yo)
         return None
 
@@ -1436,6 +1545,13 @@ class Builder:
                            keyseat: bool) -> None:
         """In a removed section: a keyseat's depth as the size left from its floor to the
         far side of the shaft (t1), or the size across a pair of flats."""
+        if shaft_d <= 1e-6 or size <= 0.0:
+            _log.warning("skipping across-section for %s: invalid shaft_d=%r size=%r", ft.id, shaft_d, size)
+            return
+        r = shaft_d / 2
+        if not keyseat and r * r - (size / 2) ** 2 <= 1e-9:
+            _log.warning("skipping across-flats for %s: size=%r >= shaft_d=%r", ft.id, size, shaft_d)
+            return
         c3 = np.array(self.geo.bbox.center) if hasattr(self.geo.bbox, "center") else np.array(
             [(self.geo.bbox.min.x + self.geo.bbox.max.x) / 2, (self.geo.bbox.min.y + self.geo.bbox.max.y) / 2,
              (self.geo.bbox.min.z + self.geo.bbox.max.z) / 2])
@@ -1451,7 +1567,6 @@ class Builder:
         q = np.array([-n[1], n[0]])  # along the cut face
         if (q[1] if horiz else q[0]) < 0:
             q = -q
-        r = shaft_d / 2
         fid = (ft.id,)
         if keyseat:
             wants_t1 = any(

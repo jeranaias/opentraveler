@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from dataclasses import dataclass, field
 
+from OCP.BRep import BRep_Builder
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_Reader
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS_Compound
-from OCP.BRep import BRep_Builder
 
-from ._occ import face_list, sub_shapes
+from ._occ import TopTools_IndexedMapOfShape, face_list, sub_shapes
 
 log = logging.getLogger(__name__)
 
@@ -103,7 +105,7 @@ def _xcaf_read(path: str):
     stool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
     labels = TDF_LabelSequence()
     stool.GetFreeShapes(labels)
-    shapes = [_get_shape(stool, labels.Value(i)) for i in range(1, labels.Length() + 1)]
+    shapes = [_get_shape(stool, labels.Value(i), issues, f"free shape {i}") for i in range(1, labels.Length() + 1)]
     shapes = [s for s in shapes if s is not None and not s.IsNull()]
     if not shapes:
         raise StepLoadError("STEP file contains no shape")
@@ -119,13 +121,23 @@ def _xcaf_read(path: str):
     return doc, stool, shape, issues
 
 
-def _get_shape(stool, label):
+def _get_shape(stool, label, issues: list[str] | None = None, what: str = "shape"):
     from OCP.XCAFDoc import XCAFDoc_ShapeTool
 
+    fn = getattr(XCAFDoc_ShapeTool, "GetShape_s", None)
+    if fn is not None and callable(fn):
+        try:
+            return fn(label)
+        except OCC_ERRORS as exc:
+            if issues is not None:
+                issues.append(f"{what}: shape lookup failed ({type(exc).__name__}: {exc})")
+            return None
     try:
-        return XCAFDoc_ShapeTool.GetShape_s(label)
-    except Exception:
         return stool.GetShape(label)
+    except OCC_ERRORS as exc:
+        if issues is not None:
+            issues.append(f"{what}: shape lookup failed ({type(exc).__name__}: {exc})")
+        return None
 
 
 def load_step(path: str, with_pmi: bool = True) -> LoadedStep:
@@ -143,8 +155,6 @@ def load_step(path: str, with_pmi: bool = True) -> LoadedStep:
             pmi = _read_pmi(doc, stool, shape, issues)
         except Exception as exc:  # best effort only
             pmi, err = [], f"pmi: {exc}"
-    if not with_pmi:
-        return LoadedStep(shape=shape, pmi=pmi, pmi_error=err)
     for s in issues:
         log.warning("%s: PMI partly read: %s", path, s)
     return LoadedStep(shape=shape, pmi=pmi, pmi_error=err, pmi_issues=issues)
@@ -157,23 +167,28 @@ def load_shape(path: str):
 
 # ---------------------------------------------------------------- PMI
 
-def _ref_faces(dtool, stool, label, fmap_index) -> list[int]:
+def _ref_faces(dtool, stool, label, fmap_index, issues: list[str] | None = None, what: str = "PMI") -> list[int]:
     TDF_LabelSequence = _label_sequence()
     from OCP.XCAFDoc import XCAFDoc_DimTolTool
 
     first, second = TDF_LabelSequence(), TDF_LabelSequence()
-    try:
-        XCAFDoc_DimTolTool.GetRefShapeLabel_s(label, first, second)
-    except Exception:
+    fn = getattr(XCAFDoc_DimTolTool, "GetRefShapeLabel_s", None)
+    if fn is not None and callable(fn):
+        fn(label, first, second)
+    else:
         dtool.GetRefShapeLabel(label, first, second)
     ids: list[int] = []
+    seen: set[int] = set()
     for seq in (first, second):
         for i in range(1, seq.Length() + 1):
-            s = _get_shape(stool, seq.Value(i))
+            s = _get_shape(stool, seq.Value(i), issues, f"{what}: ref shape {i}")
             if s is None or s.IsNull():
+                if issues is not None:
+                    issues.append(f"{what}: referenced label {i} resolved to no shape")
                 continue
             for fid in fmap_index(s):
-                if fid not in ids:
+                if fid not in seen:
+                    seen.add(fid)
                     ids.append(fid)
     return ids
 
@@ -219,11 +234,88 @@ def _hstr(h) -> str:
         return ""
 
 
+def _doc_length_scale_to_mm(doc, issues: list[str]) -> float:
+    """Query XCAF document length unit (meters -> mm) for normalizing linear PMI values."""
+    try:
+        from OCP.TDF import TDF_AttributeIterator
+        from OCP.XCAFDoc import XCAFDoc_LengthUnit
+
+        it = TDF_AttributeIterator(doc.Main().Root())
+        while it.More():
+            att = it.Value()
+            if isinstance(att, XCAFDoc_LengthUnit):
+                unit_m = float(att.GetUnitValue())
+                if math.isfinite(unit_m) and unit_m > 0:
+                    return unit_m * 1000.0
+                issues.append(f"document length unit is invalid ({unit_m!r}); assuming mm")
+                return 1.0
+            it.Next()
+        issues.append("document length unit attribute missing; assuming mm")
+    except (ImportError, *OCC_ERRORS) as exc:
+        issues.append(f"document length unit could not be queried ({type(exc).__name__}: {exc}); assuming mm")
+    return 1.0
+
+
+def _finite_float(raw, what: str, issues: list[str]) -> float | None:
+    val = float(raw)
+    if not math.isfinite(val):
+        issues.append(f"{what}: non-finite value {val!r}")
+        return None
+    return val
+
+
+def _datum_name(attr, where: str, issues: list[str]) -> str:
+    try:
+        return _hstr(attr.GetObject().GetName())
+    except OCC_ERRORS as exc:
+        issues.append(f"{where}: name ({type(exc).__name__}: {exc})")
+        return ""
+
+
+def _build_face_indexer(shape):
+    """Build O(1) sub-face and edge-to-face lookup tables for ``shape``."""
+    faces = face_list(shape)
+    fmap = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(shape, TopAbs_FACE, fmap)
+    emap = TopTools_IndexedMapOfShape()
+    edge_to_faces: dict[int, list[int]] = {}
+    for fi, f in enumerate(faces):
+        seen_edges: set[int] = set()
+        for fe in sub_shapes(f, TopAbs_EDGE):
+            ek = emap.Add(fe)
+            if ek not in seen_edges:
+                seen_edges.add(ek)
+                edge_to_faces.setdefault(ek, []).append(fi)
+
+    def index_of(s) -> list[int]:
+        out: list[int] = []
+        seen: set[int] = set()
+        sub_faces = sub_shapes(s, TopAbs_FACE)
+        if sub_faces:
+            for sf in sub_faces:
+                fi = fmap.FindIndex(sf) - 1
+                if fi >= 0 and fi not in seen:
+                    seen.add(fi)
+                    out.append(fi)
+            return out
+        for se in sub_shapes(s, TopAbs_EDGE):  # edge reference: adjacent faces
+            ek = emap.FindIndex(se)
+            if not ek:
+                continue
+            for fi in edge_to_faces.get(ek, ()):
+                if fi not in seen:
+                    seen.add(fi)
+                    out.append(fi)
+        return out
+
+    return index_of
+
+
 def _read_pmi(doc, stool, shape, issues: list[str] | None = None) -> list[PmiItem]:
     """Semantic PMI through XCAF (XCAFDoc_DimTolTool): dimensions with their +/- or
     limit tolerances, geometric tolerances with their datum letters, and datums.
-    STEPCAFControl gives values in the document unit (mm) and angles in degrees. A value
-    that cannot be read leaves the item without it and is listed in ``issues``."""
+    Linear values are normalized to millimetres using the document length unit; angles stay degrees.
+    A value that cannot be read leaves the item without it and is listed in ``issues``."""
     issues = [] if issues is None else issues
 
     def miss(what: str, exc: BaseException) -> None:
@@ -231,20 +323,8 @@ def _read_pmi(doc, stool, shape, issues: list[str] | None = None) -> list[PmiIte
     TDF_LabelSequence = _label_sequence()
     from OCP.XCAFDoc import XCAFDoc_Datum, XCAFDoc_Dimension, XCAFDoc_DocumentTool, XCAFDoc_GeomTolerance
 
-    faces = face_list(shape)
-
-    def index_of(s) -> list[int]:
-        out = []
-        sub_faces = sub_shapes(s, TopAbs_FACE)
-        if sub_faces:
-            for sf in sub_faces:
-                out += [i for i, f in enumerate(faces) if f.IsSame(sf)]
-            return out
-        for se in sub_shapes(s, TopAbs_EDGE):  # edge reference: both adjacent faces
-            for i, f in enumerate(faces):
-                if any(e.IsSame(se) for e in sub_shapes(f, TopAbs_EDGE)) and i not in out:
-                    out.append(i)
-        return out
+    scale = _doc_length_scale_to_mm(doc, issues)
+    index_of = _build_face_indexer(shape)
 
     dtool = XCAFDoc_DocumentTool.DimTolTool_s(doc.Main())
     items: list[PmiItem] = []
@@ -265,24 +345,44 @@ def _read_pmi(doc, stool, shape, issues: list[str] | None = None) -> list[PmiIte
             miss(f"{where}: type", exc)
         if "Angular" in item.type_name:
             item.unit = "deg"
+        lin_scale = 1.0 if item.unit == "deg" else scale
         try:
-            item.value = float(obj.GetValue())
+            v = _finite_float(obj.GetValue(), f"{where}: value", issues)
+            if v is not None:
+                item.value = v * lin_scale
         except OCC_ERRORS as exc:
             miss(f"{where}: value", exc)
         try:
             if obj.IsDimWithPlusMinusTolerance():
-                item.plus = abs(float(obj.GetUpperTolValue()))
-                item.minus = abs(float(obj.GetLowerTolValue()))
+                up = _finite_float(obj.GetUpperTolValue(), f"{where}: upper tolerance", issues)
+                lo = _finite_float(obj.GetLowerTolValue(), f"{where}: lower tolerance", issues)
+                if up is not None:
+                    item.plus = abs(up * lin_scale)
+                if lo is not None:
+                    item.minus = abs(lo * lin_scale)
             elif obj.IsDimWithRange():
-                lo, hi = float(obj.GetLowerBound()), float(obj.GetUpperBound())
-                if item.value is None or not (lo < item.value < hi):
-                    item.value = (lo + hi) / 2.0  # limits only: nominal is the mid-limit
-                item.plus = hi - item.value
-                item.minus = item.value - lo
+                lo = _finite_float(obj.GetLowerBound(), f"{where}: lower bound", issues)
+                hi = _finite_float(obj.GetUpperBound(), f"{where}: upper bound", issues)
+                if lo is not None and hi is not None:
+                    lo *= lin_scale
+                    hi *= lin_scale
+                    if hi < lo:
+                        lo, hi = hi, lo
+                        issues.append(f"{where}: range bounds reversed: swapped lo/hi")
+                    elif hi == lo:
+                        issues.append(f"{where}: range bounds zero-width: lo == hi")
+                    if item.value is None or not (lo <= item.value <= hi):
+                        item.value = (lo + hi) / 2.0  # limits only: nominal is the mid-limit
+                    item.plus = hi - item.value
+                    item.minus = item.value - lo
+                    if item.plus is not None and item.plus < 0:
+                        issues.append(f"{where}: negative plus tolerance: {item.plus}")
+                    if item.minus is not None and item.minus < 0:
+                        issues.append(f"{where}: negative minus tolerance: {item.minus}")
         except OCC_ERRORS as exc:
             miss(f"{where}: tolerance", exc)
         try:
-            item.face_ids = _ref_faces(dtool, stool, lab, index_of)
+            item.face_ids = _ref_faces(dtool, stool, lab, index_of, issues, where)
         except OCC_ERRORS as exc:
             miss(f"{where}: faces", exc)
         items.append(item)
@@ -298,7 +398,9 @@ def _read_pmi(doc, stool, shape, issues: list[str] | None = None) -> list[PmiIte
         where = f"geometric tolerance {i}"
         item = PmiItem(kind="geom_tolerance", value=None, name=_label_name(lab, issues, where))
         try:
-            item.value = float(obj.GetValue())
+            v = _finite_float(obj.GetValue(), f"{where}: value", issues)
+            if v is not None:
+                item.value = v * scale
         except OCC_ERRORS as exc:
             miss(f"{where}: value", exc)
         try:
@@ -315,13 +417,13 @@ def _read_pmi(doc, stool, shape, issues: list[str] | None = None) -> list[PmiIte
             dtool.GetDatumOfTolerLabels(lab, dl)
             for k in range(1, dl.Length() + 1):
                 da = _attr(XCAFDoc_Datum, dl.Value(k))
-                letter = _hstr(da.GetObject().GetName()) if da is not None else ""
+                letter = _datum_name(da, f"{where}: datum {k}", issues) if da is not None else ""
                 if letter and letter not in item.datums:
                     item.datums.append(letter)
         except OCC_ERRORS as exc:
             miss(f"{where}: datums", exc)
         try:
-            item.face_ids = _ref_faces(dtool, stool, lab, index_of)
+            item.face_ids = _ref_faces(dtool, stool, lab, index_of, issues, where)
         except OCC_ERRORS as exc:
             miss(f"{where}: faces", exc)
         items.append(item)
@@ -333,9 +435,9 @@ def _read_pmi(doc, stool, shape, issues: list[str] | None = None) -> list[PmiIte
         attr = _attr(XCAFDoc_Datum, lab)
         if attr is None:
             continue
-        item = PmiItem(kind="datum", value=None, name=_hstr(attr.GetObject().GetName()))
+        item = PmiItem(kind="datum", value=None, name=_datum_name(attr, f"datum {i}", issues))
         try:
-            item.face_ids = _ref_faces(dtool, stool, lab, index_of)
+            item.face_ids = _ref_faces(dtool, stool, lab, index_of, issues, f"datum {item.name or i}")
         except OCC_ERRORS as exc:
             miss(f"datum {item.name or i}: faces", exc)
         if item.name and not any(d.kind == "datum" and d.name == item.name and d.face_ids == item.face_ids
@@ -344,7 +446,7 @@ def _read_pmi(doc, stool, shape, issues: list[str] | None = None) -> list[PmiIte
     return items
 
 
-_THREAD_RE = re.compile(r"\b(M\d+(?:[.,]\d+)?(?:\s*[xX]\s*\d+(?:[.,]\d+)?)?|\d+/\d+-\d+|#\d+-\d+)\b")
+_THREAD_RE = re.compile(r"(?<![\w#])(M\d+(?:[.,]\d+)?(?:\s*[xX]\s*\d+(?:[.,]\d+)?){0,2}|\d+/\d+-\d+|#\d+-\d+)\b")
 
 
 def thread_callout(text: str) -> str | None:

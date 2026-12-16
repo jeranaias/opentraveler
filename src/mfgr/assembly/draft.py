@@ -9,6 +9,8 @@ covers) and a final inspection with the weigh-and-CG check on the product.
 
 from __future__ import annotations
 
+import hashlib
+import math
 import re
 from datetime import datetime, timezone
 
@@ -43,10 +45,10 @@ _OUTSIDE = {"paint": ("paint", "primer", "coat"), "cure": ("cure", "oven")}
 
 
 def asm_kinds(shop: ShopConfig | None) -> dict[str, WorkCenterKind]:
+    """Shop work-centre kinds replace built-ins of the same id (see ASSEMBLY_KINDS)."""
     out = dict(ASSEMBLY_KINDS)
     for k in (shop.work_center_kinds if shop else []):
-        if k.id in out or k.id not in ("bench", "cure"):
-            out[k.id] = k
+        out[k.id] = k
     return out
 
 
@@ -56,22 +58,26 @@ def _wc_partner_affinity(wc, partner: str | None, other_partners: set[str] | Non
         return 0
     p_low = partner.strip().lower()
     p_tokens = [t for t in re.split(r"[^a-z0-9]+", p_low) if len(t) >= 3 and t not in ("partner", "shop", "cell", "the", "and")]
+    p_re = re.compile(rf"(?<![a-z0-9]){re.escape(p_low)}(?![a-z0-9])")
     fac = (getattr(wc, "facility", None) or "").strip().lower()
     if fac:
-        if fac == p_low or p_low in fac or fac in p_low:
+        fac_tokens = set(re.split(r"[^a-z0-9]+", fac))
+        if fac == p_low or p_re.search(fac):
             return 0
-        if p_tokens and all(t in fac for t in p_tokens):
+        if p_tokens and all(t in fac_tokens for t in p_tokens):
             return 0
         return 2
     hay = f"{wc.name} {wc.process_name}".lower()
-    if p_low in hay or (p_tokens and all(t in hay for t in p_tokens)):
+    hay_tokens = set(re.split(r"[^a-z0-9]+", hay))
+    if p_re.search(hay) or (p_tokens and all(t in hay_tokens for t in p_tokens)):
         return 0
     for op_name in other_partners or ():
         o_low = op_name.strip().lower()
         if not o_low or o_low == p_low:
             continue
         o_tokens = [t for t in re.split(r"[^a-z0-9]+", o_low) if len(t) >= 3 and t not in ("partner", "shop", "cell", "the", "and")]
-        if o_low in hay or (o_tokens and all(t in hay for t in o_tokens)):
+        o_re = re.compile(rf"(?<![a-z0-9]){re.escape(o_low)}(?![a-z0-9])")
+        if o_re.search(hay) or (o_tokens and all(t in hay_tokens for t in o_tokens)):
             return 2
     return 1
 
@@ -223,7 +229,8 @@ def apply_times(
             op.fixed_min = k.base_min
     if not keep or ("setup_min" not in exp and op.setup_min == 0.0):
         op.setup_min = k.setup_min
-    op.labour_share = k.labour_share
+    if not keep or ("labour_share" not in exp and op.labour_share == 1.0):
+        op.labour_share = k.labour_share
 
 
 def cure_time(op: AsmOp, bom: Bom) -> float | None:
@@ -261,9 +268,10 @@ def _centre_dist(bom: Bom, bounds: scene_mod.Bounds) -> dict[str, float]:
     return out
 
 
-def _approach(bom: Bom, bounds: scene_mod.Bounds, lid: str, size: float) -> list[float]:
+def _approach(bom: Bom, bounds: scene_mod.Bounds, lid: str, size: float,
+              *, boxes: dict | None = None) -> list[float]:
     """Explode offset for a line: out from its parent's centre (up when it sits at the centre)."""
-    boxes = scene_mod.line_boxes(bom, bounds)
+    boxes = boxes if boxes is not None else scene_mod.line_boxes(bom, bounds)
     ln = bom.line(lid)
     if ln is None or lid not in boxes:
         return [0.0, 0.0, 0.3 * size]
@@ -344,6 +352,7 @@ def propose_ops(bom: Bom, shop: ShopConfig | None, bounds: scene_mod.Bounds,
     guesses: list[dict] = []
     seq = 10
     fixtures = {pn: it for pn, it in bom.items.items() if it.kind == "fixture"}
+    lboxes = scene_mod.line_boxes(bom, bounds)
     for asm in bom.built_assemblies():
         lines = bom.direct_lines(asm)
         cats: dict[str, str] = {}
@@ -421,7 +430,7 @@ def propose_ops(bom: Bom, shop: ShopConfig | None, bounds: scene_mod.Bounds,
                        reasons=[f"{phase} ({how})" if g is not None else
                                 f"{phase} ({'inner before outer' if phase == 'structure' else 'rule order'})"])
             if g is None:
-                op.approach = {x: _approach(bom, bounds, x, size) for x in chunk}
+                op.approach = {x: _approach(bom, bounds, x, size, boxes=lboxes) for x in chunk}
             if seq == first_seq and orientation:
                 op.orientation = orientation
                 op.reasons.append(f"built {orientation}: fewer parts need holding")
@@ -475,6 +484,7 @@ def fill_approach(d: AssemblyDraft, bounds: scene_mod.Bounds) -> None:
     size = float(np.max(pb[1] - pb[0])) if pb is not None else 1000.0
     g = sup._graph(d)
     rep = sup.analyse(d) if g is not None else None
+    lboxes = scene_mod.line_boxes(d.mbom, bounds)
     for op in d.operations:
         r = rep.ops.get(op.seq) if rep else None
         for c in op.consumes:
@@ -485,7 +495,7 @@ def fill_approach(d: AssemblyDraft, bounds: scene_mod.Bounds) -> None:
                 by = [k for k in keys if k != c.line and g.touch(c.line, k) is not None]
                 op.approach[c.line] = sup.approach_vector(g, c.line, by, sup.orientation_matrix(r.orientation), size)
             else:
-                op.approach[c.line] = _approach(d.mbom, bounds, c.line, size)
+                op.approach[c.line] = _approach(d.mbom, bounds, c.line, size, boxes=lboxes)
 
 
 def _consumable_target(it: AsmItem, ops: list[AsmOp]) -> AsmOp:
@@ -551,6 +561,31 @@ def _fixture_index(bom: Bom) -> dict[str, str]:
     return out
 
 
+def _parse_nonneg_minutes(
+    raw: object,
+    field_name: str,
+    step_no: int,
+    seq: int,
+    notes: list[str],
+    seeds: list[dict],
+) -> float | None:
+    if isinstance(raw, bool):
+        notes.append(f"step {step_no}: invalid {field_name}={raw!r} (expected non-negative number)")
+        seeds.append({"code": "invalid_step_time", "op": seq, "ref": f"op:{seq}:{field_name}"})
+        return None
+    try:
+        val = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        notes.append(f"step {step_no}: invalid {field_name}={raw!r} (expected non-negative number)")
+        seeds.append({"code": "invalid_step_time", "op": seq, "ref": f"op:{seq}:{field_name}"})
+        return None
+    if not math.isfinite(val) or val < 0:
+        notes.append(f"step {step_no}: negative/non-finite {field_name}={raw!r}; ignored")
+        seeds.append({"code": "invalid_step_time", "op": seq, "ref": f"op:{seq}:{field_name}"})
+        return None
+    return val
+
+
 def _step_contexts(bom: Bom, steps: list[dict], idx: dict[str, list[str]]) -> list[str]:
     """Pre-resolve sub-assembly owner per step (mirroring support.op_owners) so orientation
     tracking stays isolated per sub-assembly."""
@@ -561,6 +596,9 @@ def _step_contexts(bom: Bom, steps: list[dict], idx: dict[str, list[str]]) -> li
     seq = 10
     step_to_seq: list[int | None] = []
     for s in steps:
+        if not isinstance(s, dict):
+            step_to_seq.append(None)
+            continue
         skind = str(s.get("kind", "place")).strip().lower()
         if skind in FABRICATION_KINDS:
             step_to_seq.append(None)
@@ -605,25 +643,51 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
     orient_by_asm: dict[str, str] = {}
     for step_i, s in enumerate(steps):
         n = step_i + 1
+        if not isinstance(s, dict):
+            notes.append(f"step {n}: expected sequence step object, got {type(s).__name__}; skipped")
+            continue
+        title = str(s.get("title") or f"Step {n}").strip() or f"Step {n}"
         skind = str(s.get("kind", "place")).strip().lower()
         if skind in FABRICATION_KINDS:
-            notes.append(f"step {n} '{s['title']}' is part fabrication; it stays in the parts' own routings")
+            notes.append(f"step {n} '{title}' is part fabrication; it stays in the parts' own routings")
             continue
         ctx = step_ctxs[step_i]
         kind = s.get("work_center_kind") or STEP_KINDS.get(skind, "bench")
-        op = AsmOp(seq=seq, title=str(s["title"]).strip(), text=str(s.get("text") or s.get("sub") or "").strip(),
+        raw_callouts = s.get("callouts")
+        callouts = [str(c) for c in raw_callouts] if isinstance(raw_callouts, (list, tuple)) else []
+        op = AsmOp(seq=seq, title=title, text=str(s.get("text") or s.get("sub") or "").strip(),
                    kind=kind, partner=s.get("partner") or s.get("who"), source="sequence",
                    assembly=str(s.get("assembly") or "").strip(),
-                   callouts=[str(c) for c in s.get("callouts", [])])
-        qtys = s.get("qty") or {}
-        app = s.get("approach") or {}
+                   callouts=callouts)
+        raw_qtys = s.get("qty")
+        qtys = {str(k).strip().lower(): v for k, v in raw_qtys.items()} if isinstance(raw_qtys, dict) else {}
+        raw_app = s.get("approach")
+        app = {str(k).strip().lower(): v for k, v in raw_app.items()} if isinstance(raw_app, dict) else {}
         lines_of: dict[str, list[str]] = {}
-        for ref in s["parts"]:
-            cands = idx.get(ref.strip().lower(), [])
+        raw_parts = s.get("parts") or []
+        if not isinstance(raw_parts, (list, tuple)):
+            raw_parts = [raw_parts]
+        for raw_ref in raw_parts:
+            ref = str(raw_ref).strip()
+            ref_key = ref.lower()
+            if not ref_key:
+                continue
+            cands = idx.get(ref_key, [])
             if not cands:
                 seeds.append({"code": "unknown_part", "op": seq, "ref": ref})
                 continue
-            want = qtys.get(ref)
+            want_raw = qtys.get(ref_key)
+            want: float | None = None
+            if want_raw is not None:
+                try:
+                    want_val = float(want_raw)
+                except (TypeError, ValueError):
+                    notes.append(f"step {n} {ref}: invalid qty {want_raw!r}; ignored")
+                    want_val = math.nan
+                if math.isfinite(want_val) and want_val > 0.0:
+                    want = want_val
+                elif want_raw is not None and not math.isnan(want_val):
+                    notes.append(f"step {n} {ref}: non-positive qty {want_raw!r}; ignored")
             took = False
             if want is None:
                 # no quantity: every open line of the ref inside the assembly of the first open one
@@ -636,16 +700,34 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
                 left = ln.qty - used.get(lid, 0.0)
                 if left <= 1e-9:
                     continue
-                q = min(left, float(want)) if want is not None else left
+                q = min(left, want) if want is not None else left
                 op.consumes.append(Consume(line=lid, qty=q))
-                lines_of.setdefault(ref, []).append(lid)
+                lines_of.setdefault(ref_key, []).append(lid)
                 used[lid] = used.get(lid, 0.0) + q
-                vec = app.get(ref)
+                vec = app.get(ref_key)
                 if vec is not None:
-                    v = [float(x) for x in vec]
-                    op.approach[lid] = [round(x * size, 1) for x in v] if max(abs(x) for x in v) <= 2 else v
+                    app_units = str(s.get("approach_units") or "").strip().lower()
+                    if isinstance(vec, dict):
+                        app_units = str(vec.get("units") or app_units).strip().lower()
+                        vec = vec.get("vector")
+                    if vec is None or (isinstance(vec, (list, tuple)) and len(vec) == 0):
+                        pass
+                    else:
+                        try:
+                            v = [float(x) for x in vec]
+                        except (TypeError, ValueError):
+                            v = []
+                        if len(v) == 3 and all(math.isfinite(x) for x in v):
+                            if app_units == "mm":
+                                op.approach[lid] = v
+                            elif app_units == "normalized" or (not app_units and max(abs(x) for x in v) <= 2):
+                                op.approach[lid] = [round(x * size, 1) for x in v]
+                            else:
+                                op.approach[lid] = v
+                        else:
+                            notes.append(f"step {n} {ref}: invalid approach vector {vec!r}; ignored")
                 took = True
-                if want is not None and used[lid] >= float(want):
+                if want is not None and used[lid] >= want:
                     break
             if not took:
                 # every line of this ref is already in: this step works on it again (bend, trim, rig)
@@ -668,11 +750,13 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
         explicit_times: set[str] = set()
         for k in ("fit_min_per_part", "fixed_min", "setup_min", "unattended_cure_min"):
             if s.get(k) is not None:
-                setattr(op, k, float(s[k]))
-                explicit_times.add(k)
+                v = _parse_nonneg_minutes(s[k], k, n, seq, notes, seeds)
+                if v is not None:
+                    setattr(op, k, v)
+                    explicit_times.add(k)
         if s.get("cure_min") is not None:
-            cm = float(s["cure_min"])
-            if cm > 0:
+            cm = _parse_nonneg_minutes(s["cure_min"], "cure_min", n, seq, notes, seeds)
+            if cm is not None and cm > 0:
                 op.unattended_cure_min = max(op.unattended_cure_min, cm)
                 if not any(c.lower().startswith("cure ") for c in op.callouts):
                     op.callouts.append(f"Cure {cm:g} min")
@@ -718,7 +802,8 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
             raise ValueError(f"step {n}: place is an object keyed by the parts of the step")
         orient_ctx = orient_by_asm.get(ctx)
         for ref, spec in place.items():
-            lids = lines_of.get(ref) or [x for x in idx.get(str(ref).strip().lower(), []) if x in mine]
+            ref_key = str(ref).strip().lower()
+            lids = lines_of.get(ref_key) or [x for x in idx.get(ref_key, []) if x in mine]
             if not lids:
                 notes.append(f"step {n}: place names {ref}, which this step does not add")
                 continue
@@ -727,6 +812,9 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
             if len(specs) != len(lids):
                 notes.append(f"step {n} {ref}: {len(specs)} place specs for {len(lids)} lines; matched in order")
             for lid, sp in zip(lids, specs):
+                if not isinstance(sp, dict):
+                    notes.append(f"step {n} {ref}: place entry must be an object, got {type(sp).__name__}")
+                    continue
                 path, why = _path(sp, orient_ctx)
                 if why:
                     notes.append(f"step {n} {ref}: {why}")
@@ -734,12 +822,17 @@ def ops_from_sequence(bom: Bom, steps: list[dict], shop: ShopConfig | None,
                     op.paths[lid] = path
                 if sp.get("formed_in_place") and lid not in op.formed_in_place:
                     op.formed_in_place.append(lid)
-                if sp.get("locate"):
-                    op.locate[lid] = _locate(sp["locate"], idx, n, ref, notes, fx_idx=fx_idx, seeds=seeds, seq=seq)
-            spec = specs[0] if specs else {}
-            lead = spec.get("with")
+                if sp.get("locate") is not None:
+                    if isinstance(sp["locate"], dict):
+                        op.locate[lid] = _locate(sp["locate"], idx, n, str(ref), notes, fx_idx=fx_idx,
+                                                 seeds=seeds, seq=seq)
+                    else:
+                        notes.append(f"step {n} {ref}: locate must be an object")
+            first_spec = specs[0] if specs and isinstance(specs[0], dict) else {}
+            lead = first_spec.get("with")
             if lead:
-                leads = lines_of.get(lead) or [x for x in idx.get(str(lead).strip().lower(), []) if x in mine]
+                lead_key = str(lead).strip().lower()
+                leads = lines_of.get(lead_key) or [x for x in idx.get(lead_key, []) if x in mine]
                 for lid in lids:
                     if leads and leads[0] != lid:
                         op.move_with[lid] = leads[0]
@@ -810,8 +903,18 @@ def complete_inspection(d: AssemblyDraft, rolled_mass: float | None) -> None:
                     ip.unit = "kg"
                     if d.declared_mass_kg is None:
                         ip.characteristic = "Product mass (against the roll-up) and CG"
-        for i, ip in enumerate(op.inspection, start=1):
-            ip.id = f"IP{op.seq:03d}-{i}"
+        used_ids = {ip.id for ip in op.inspection if (ip.id or "").strip()}
+        for ip in op.inspection:
+            if (ip.id or "").strip():
+                continue
+            digest = hashlib.sha1(f"{op.seq}:{ip.kind}:{ip.characteristic}".encode("utf-8")).hexdigest()[:6]
+            cand = f"IP{op.seq:03d}-{digest}"
+            n_dup = 2
+            while cand in used_ids:
+                cand = f"IP{op.seq:03d}-{digest}-{n_dup}"
+                n_dup += 1
+            ip.id = cand
+            used_ids.add(cand)
 
 
 # ---------------------------------------------------------------- questions
@@ -949,14 +1052,30 @@ def questions(d: AssemblyDraft, shop: ShopConfig | None, seeds: list[dict] | Non
                           "Map it to an existing fixture item in the MBOM or add the fixture item.", "fixture",
                           fixtures))
         elif s["code"] == "unclassified":
-            names = ", ".join(bom.items[bom.line(x).child].description or bom.line(x).child for x in s["lines"])
-            out.append(_q("unclassified", f"asm:{s['asm']}", f"Could not tell where these go in "
-                          f"{bom.items[s['asm']].description or s['asm']}: {names}. Drafted with the mechanical "
+            resolved_names: list[str] = []
+            for x in s.get("lines") or ():
+                ln = bom.line(x)
+                it = bom.items.get(ln.child) if ln else None
+                if it is not None:
+                    resolved_names.append(it.description or ln.child)
+                else:
+                    resolved_names.append(str(x))
+            if not resolved_names:
+                continue
+            names = ", ".join(resolved_names)
+            asm_pn = s.get("asm", "")
+            asm_it = bom.items.get(asm_pn)
+            asm_label = (asm_it.description if asm_it else None) or asm_pn
+            out.append(_q("unclassified", f"asm:{asm_pn}", f"Could not tell where these go in "
+                          f"{asm_label}: {names}. Drafted with the mechanical "
                           "parts", "Tag them (structure, closure, electrical ...), move them to another op, or "
                           "confirm.", "confirm"))
         elif s["code"] == "sequence_guess":
-            out.append(_q("sequence_guess", f"asm:{s['asm']}", f"Build order for "
-                          f"{bom.items[s['asm']].description or s['asm']} was proposed (built up from its fixture "
+            asm_pn = s.get("asm", "")
+            asm_it = bom.items.get(asm_pn)
+            asm_label = (asm_it.description if asm_it else None) or asm_pn
+            out.append(_q("sequence_guess", f"asm:{asm_pn}", f"Build order for "
+                          f"{asm_label} was proposed (built up from its fixture "
                           "through what touches what; structure, bonded, mechanical, electrical, closure, heavy "
                           "equipment, moving parts): confirm or reorder",
                           "Import a build sequence to replace the guess.", "confirm"))
@@ -1020,7 +1139,7 @@ def assign_work_centres(d: AssemblyDraft, shop: ShopConfig | None, bounds: scene
     envs = _assembly_envelopes(d, bounds)
     all_partners = {o.partner for o in d.operations if o.partner}
     for op in d.operations:
-        if op.work_center_id and shop and any(w.id == op.work_center_id for w in shop.work_centers):
+        if op.work_center_id and (shop is None or any(w.id == op.work_center_id for w in shop.work_centers)):
             continue
         ctx = owners.get(op.seq, d.root)
         others = {p for p in all_partners if p != op.partner}
@@ -1056,26 +1175,59 @@ def assign_partners(d: AssemblyDraft) -> None:
 
 
 
-def _path(spec: dict, orientation: str | None) -> tuple[list[list[float]], str | None]:
+def _valid_vec3(p: object) -> list[float] | None:
+    if not isinstance(p, (list, tuple)) or len(p) != 3:
+        return None
+    try:
+        vals = [float(x) for x in p]
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(x) for x in vals):
+        return None
+    return vals
+
+
+def _path(spec: object, orientation: str | None) -> tuple[list[list[float]], str | None]:
     """A place spec's insertion path as world-frame offsets from the final position, staging
     first, ending at the origin. ``approach: {dir, distance_mm}`` (the direction the part moves)
     or ``path: [[x, y, z], ...]``; ``frame: "product"`` turns them by the orientation."""
+    if not isinstance(spec, dict):
+        return [], f"place entry must be an object, got {type(spec).__name__}"
     pts: list[list[float]] = []
-    if spec.get("path"):
-        pts = [[float(x) for x in p] for p in spec["path"]]
-        if any(len(p) != 3 for p in pts):
-            return [], "path waypoints are [x, y, z] in mm"
-    elif spec.get("approach"):
+    if spec.get("path") is not None:
+        raw_path = spec.get("path")
+        if not isinstance(raw_path, (list, tuple)):
+            return [], "path waypoints must be a list of [x, y, z] in mm"
+        for p in raw_path:
+            vec = _valid_vec3(p)
+            if vec is None:
+                return [], "path waypoints are [x, y, z] finite numbers in mm"
+            pts.append(vec)
+        if not pts:
+            return [], None
+    elif spec.get("approach") is not None:
         a = spec["approach"]
-        v = np.asarray([float(x) for x in a.get("dir", [0, 0, -1])])
+        if not isinstance(a, dict):
+            return [], "approach specification must be an object"
+        raw_dir = a.get("dir", [0, 0, -1])
+        dvec = _valid_vec3(raw_dir)
+        if dvec is None:
+            return [], "approach dir must be [x, y, z] finite numbers"
+        v = np.asarray(dvec, dtype=float)
         n = float(np.linalg.norm(v))
         if n == 0:
             return [], "approach dir is a non-zero vector"
-        dist = float(a.get("distance_mm", 100.0))
+        try:
+            dist = float(a.get("distance_mm", 100.0))
+        except (TypeError, ValueError):
+            return [], "approach distance_mm must be numeric"
+        if not math.isfinite(dist):
+            return [], "approach distance_mm must be finite"
         pts = [list(-v / n * dist)]
     else:
         return [], None
-    frame = (spec.get("frame") or (spec.get("approach") or {}).get("frame") or "world").lower()
+    app_dict = spec.get("approach") if isinstance(spec.get("approach"), dict) else {}
+    frame = str(spec.get("frame") or app_dict.get("frame") or "world").lower()
     if frame == "product":
         from .support import normal_orientation, orientation_matrix
 
@@ -1099,11 +1251,17 @@ def _locate(
 ):
     from .model import LOCATE_METHODS, Locate
 
+    if not isinstance(loc, dict):
+        notes.append(f"step {n} {ref}: locate specification must be an object")
+        return Locate(method="mark", features="")
     m = str(loc.get("method", "")).strip().lower()
     if m not in LOCATE_METHODS:
         notes.append(f"step {n} {ref}: locate method {m or '(none)'} is not one of {', '.join(LOCATE_METHODS)}")
     by: list[str] = []
-    for r in loc.get("by") or []:
+    raw_by = loc.get("by") or []
+    if not isinstance(raw_by, (list, tuple)):
+        raw_by = [raw_by]
+    for r in raw_by:
         raw = str(r).strip()
         if not raw:
             continue
@@ -1125,8 +1283,19 @@ def _locate(
                 by.append(raw)
             else:
                 notes.append(f"step {n} {ref}: locate.by references unknown fixture/part '{raw}'")
+    at_mm: list[list[float]] = []
+    raw_at = loc.get("at_mm")
+    if isinstance(raw_at, (list, tuple)):
+        for p in raw_at:
+            vec = _valid_vec3(p)
+            if vec is None:
+                notes.append(f"step {n} {ref}: invalid locate.at_mm coordinate {p!r}; skipped")
+            else:
+                at_mm.append(vec)
+    elif raw_at is not None:
+        notes.append(f"step {n} {ref}: locate.at_mm must be a list of [x, y, z] coordinates")
     return Locate(method=m, features=str(loc.get("features") or ""), by=by,
-                  at_mm=[[float(x) for x in p] for p in (loc.get("at_mm") or [])], text=str(loc.get("text") or ""),
+                  at_mm=at_mm, text=str(loc.get("text") or ""),
                   datum=loc.get("datum"), distance_mm=loc.get("distance_mm"))
 
 
@@ -1201,7 +1370,9 @@ def kits(d: AssemblyDraft) -> list[dict]:
             ln = bom.line(c.line)
             if ln is None:
                 continue
-            it = bom.items[ln.child]
+            it = bom.items.get(ln.child)
+            if it is None:
+                continue
             rows.append({"line": ln.id, "find": ln.find, "part_number": it.part_number, "revision": it.revision,
                          "description": it.description, "qty": c.qty, "unit": ln.unit, "kind": it.kind,
                          "location": it.location or ("sub-assembly (built at op "
@@ -1212,6 +1383,7 @@ def kits(d: AssemblyDraft) -> list[dict]:
         prev = active_by_ctx.get(ctx, [])
         listed = list(dict.fromkeys(list(op.fixtures) + list(op.fixtures_after_insert)))
         cur = listed if listed else list(prev)
+        inherited = bool(cur and not listed)
         stage = [f for f in cur if f not in prev]
         returned = [f for f in prev if f not in cur]
         carried = [f for f in cur if f in prev]
@@ -1226,7 +1398,8 @@ def kits(d: AssemblyDraft) -> list[dict]:
         out.append({
             "seq": op.seq, "title": op.title, "kind": op.kind, "work_center_id": op.work_center_id,
             "partner": op.partner, "assembly": ctx, "rows": rows,
-            "fixtures": [_fx_entry(bom, f) for f in listed],
+            "fixtures": [_fx_entry(bom, f) for f in cur],
+            "fixtures_inherited": inherited,
             "fixtures_stage": [_fx_entry(bom, f) for f in stage],
             "fixtures_return": [_fx_entry(bom, f) for f in returned],
             "fixtures_carried": [_fx_entry(bom, f) for f in carried],

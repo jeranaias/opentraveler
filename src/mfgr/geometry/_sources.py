@@ -8,6 +8,7 @@ without denying drawings to mesh, faceted-STEP, DXF or SVG parts.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -18,6 +19,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -49,6 +51,91 @@ def _up(x: float) -> float:
 
 # ---------------------------------------------------------------- CAD-space GLB I/O
 
+_CAD_GLB_GENERATOR = "mfgr.geometry"
+_CAD_RX_NEG90_QUAT = [-0.7071067811865476, 0.0, 0.0, 0.7071067811865476]
+_MAX_3MF_MEMBER_BYTES = 50 * 1024 * 1024
+_MAX_3MF_TOTAL_BYTES = 100 * 1024 * 1024
+_MAX_SVG_BYTES = 20 * 1024 * 1024
+
+
+def _is_rx_neg90(rot: Any) -> bool:
+    if not isinstance(rot, (list, tuple)) or len(rot) != 4:
+        return False
+    try:
+        q = [float(x) for x in rot]
+    except (TypeError, ValueError):
+        return False
+    s = math.sqrt(0.5)
+    return (abs(q[1]) < 1e-3 and abs(q[2]) < 1e-3
+            and ((abs(q[0] + s) < 1e-3 and abs(q[3] - s) < 1e-3)
+                 or (abs(q[0] - s) < 1e-3 and abs(q[3] + s) < 1e-3)))
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_glb_meta(glb_path: str | Path, source_path: str | Path | None) -> None:
+    """Record source digest/mtime sidecar alongside cached model.glb for staleness checks."""
+    if not source_path:
+        return
+    sp = Path(source_path)
+    if not sp.is_file():
+        return
+    try:
+        st = sp.stat()
+        meta = {
+            "source_file": sp.name,
+            "source_sha256": _file_sha256(sp),
+            "source_size": st.st_size,
+            "source_mtime_ns": st.st_mtime_ns,
+        }
+        Path(str(glb_path) + ".meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    except OSError as exc:
+        log.debug("could not write GLB metadata sidecar for %s: %s", glb_path, exc)
+
+
+def _is_cached_glb_fresh(glb_path: str | Path, step_path: str | None, geo: PartGeometry | None) -> bool:
+    gp = Path(glb_path)
+    if not gp.is_file():
+        return False
+    if not step_path or not os.path.isfile(step_path):
+        return True
+    sp = Path(step_path)
+    if geo is not None and geo.source_file and sp.name != geo.source_file:
+        return False
+    meta_path = Path(str(gp) + ".meta.json")
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            st = sp.stat()
+            if (meta.get("source_size") != st.st_size
+                    or meta.get("source_mtime_ns") != st.st_mtime_ns
+                    or meta.get("source_sha256") != _file_sha256(sp)):
+                return False
+            return True
+        except (OSError, ValueError, TypeError) as exc:
+            log.debug("could not read GLB metadata sidecar %s: %s", meta_path, exc)
+    return sp.stat().st_mtime_ns <= gp.stat().st_mtime_ns
+
+
+def _safe_xml_fromstring(raw: bytes | str, label: str) -> ET.Element:
+    text = raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else raw
+    head = text[:8192].upper()
+    if "<!DOCTYPE" in head or "<!ENTITY" in head:
+        raise ValueError(f"{label}: XML DTD/ENTITY declarations are not permitted")
+    try:
+        from defusedxml import ElementTree as DET  # type: ignore[import-not-found]
+
+        return DET.fromstring(raw)
+    except ImportError:
+        return ET.fromstring(raw)
+
+
 def read_cad_glb(path: str | Path) -> Mesh:
     """Read a GLB into CAD part-space coordinates (mm).
 
@@ -70,9 +157,9 @@ def read_cad_glb(path: str | Path) -> Mesh:
             break
         off += 8 + clen
     m = read_glb(p)
-    if gltf and (gltf.get("asset") or {}).get("generator") == "mfgr.geometry":
+    if gltf and (gltf.get("asset") or {}).get("generator") == _CAD_GLB_GENERATOR:
         nodes = gltf.get("nodes") or []
-        if nodes and nodes[0].get("name") == "part" and nodes[0].get("rotation"):
+        if nodes and nodes[0].get("name") == "part" and _is_rx_neg90(nodes[0].get("rotation")):
             # export_glb applies R_x(-90 deg): (x, y, z) -> (x, z, -y); inverse is (x, -z, y)
             v = m.v
             m = Mesh(np.column_stack([v[:, 0], -v[:, 2], v[:, 1]]).astype(float), m.f)
@@ -102,11 +189,11 @@ def write_cad_glb(mesh: Mesh, path: str | Path) -> None:
     blob = pos_b + nrm_b + idx_b
     blob += b"\0" * ((4 - len(blob) % 4) % 4)
     doc = {
-        "asset": {"version": "2.0", "generator": "mfgr.geometry", "extras": {"units": "mm"}},
+        "asset": {"version": "2.0", "generator": _CAD_GLB_GENERATOR, "extras": {"units": "mm"}},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": [
-            {"name": "part", "rotation": [-0.7071067811865476, 0.0, 0.0, 0.7071067811865476], "children": [1]},
+            {"name": "part", "rotation": list(_CAD_RX_NEG90_QUAT), "children": [1]},
             {"name": "face_0", "extras": {"face_id": 0}, "mesh": 0},
         ],
         "meshes": [{"name": "face_0", "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2, "mode": 4}]}],
@@ -135,7 +222,7 @@ def read_obj(path: str | Path) -> Mesh:
     """Read a Wavefront OBJ file (polygon faces fan-triangulated)."""
     verts: list[tuple[float, float, float]] = []
     tris: list[tuple[int, int, int]] = []
-    for raw in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+    for lineno, raw in enumerate(Path(path).read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -146,7 +233,14 @@ def read_obj(path: str | Path) -> Mesh:
             idx: list[int] = []
             for tok in parts[1:]:
                 vi = int(tok.split("/")[0])
-                idx.append(vi - 1 if vi > 0 else len(verts) + vi)
+                if vi == 0:
+                    raise ValueError(f"{path}:{lineno}: OBJ vertex index 0 is invalid")
+                v_idx = vi - 1 if vi > 0 else len(verts) + vi
+                if not (0 <= v_idx < len(verts)):
+                    raise ValueError(
+                        f"{path}:{lineno}: OBJ vertex index {vi} out of range (have {len(verts)} vertices)"
+                    )
+                idx.append(v_idx)
             for k in range(1, len(idx) - 1):
                 tris.append((idx[0], idx[k], idx[k + 1]))
     if not verts or not tris:
@@ -169,12 +263,25 @@ def read_3mf(path: str | Path) -> Mesh:
     all_v: list[np.ndarray] = []
     all_f: list[np.ndarray] = []
     offset = 0
+    total_read = 0
     with zipfile.ZipFile(path, "r") as zf:
         models = [n for n in zf.namelist() if n.lower().endswith(".model")]
         if not models:
             raise ValueError(f"{path}: 3MF archive has no .model XML")
         for mname in models:
-            root = ET.fromstring(zf.read(mname))
+            info = zf.getinfo(mname)
+            if info.file_size > _MAX_3MF_MEMBER_BYTES:
+                raise ValueError(
+                    f"{path}: 3MF member {mname!r} exceeds max size ({info.file_size} > {_MAX_3MF_MEMBER_BYTES})"
+                )
+            with zf.open(info, "r") as mf:
+                member_bytes = mf.read(_MAX_3MF_MEMBER_BYTES + 1)
+            if len(member_bytes) > _MAX_3MF_MEMBER_BYTES:
+                raise ValueError(f"{path}: 3MF member {mname!r} decompressed payload exceeds limit")
+            total_read += len(member_bytes)
+            if total_read > _MAX_3MF_TOTAL_BYTES:
+                raise ValueError(f"{path}: 3MF archive decompressed payload exceeds {_MAX_3MF_TOTAL_BYTES} bytes")
+            root = _safe_xml_fromstring(member_bytes, f"{path}:{mname}")
             scale = _3MF_UNIT_MM.get((root.attrib.get("unit") or "millimeter").lower(), 1.0)
             for mesh_el in root.iter():
                 if not mesh_el.tag.endswith("mesh"):
@@ -275,15 +382,17 @@ def mesh_from_geo(step_path: str | None, geo: PartGeometry | None = None) -> Mes
     """Fastest CAD-space triangle Mesh for ``step_path`` / ``geo``.
 
     Prefers the already-tessellated ``geo.glb_path`` (0.05-0.5 s even for 50k-face
-    faceted solids), falls back to direct mesh files or OCCT tessellation.
+    faceted solids), falls back to direct mesh files or OCCT tessellation when stale.
     """
-    if geo is not None and geo.glb_path and os.path.isfile(geo.glb_path):
+    if geo is not None and geo.glb_path and _is_cached_glb_fresh(geo.glb_path, step_path, geo):
         try:
             m = read_cad_glb(geo.glb_path)
             if len(m.v) > 0 and len(m.f) > 0:
                 return m
         except Exception as exc:
             log.debug("cached GLB read failed for %s (%s); falling back to source geometry", geo.glb_path, exc)
+    elif geo is not None and geo.glb_path and os.path.isfile(geo.glb_path):
+        log.debug("cached GLB %s is stale relative to %s; re-tessellating from source", geo.glb_path, step_path)
     if step_path and os.path.isfile(step_path):
         ext = Path(step_path).suffix.lower()
         if ext in MESH_SUFFIXES:
@@ -347,14 +456,20 @@ def _fit_circle_2d(pts: np.ndarray) -> tuple[float, float, float, float] | None:
     return cx, cy, r, err
 
 
-def extract_mesh_holes(mesh: Mesh, max_holes: int = 40) -> list[Feature]:
+def extract_mesh_holes(mesh: Mesh, max_holes: int = 40, warnings: list[str] | None = None) -> list[Feature]:
     """Detect circular through/mounting hole loops on the principal planar faces of a mesh.
 
     Fast (< 0.1 s for 10k triangles) and works cleanly on faceted plates, routed panels and
     buy-part mounting flanges without running full B-rep feature recognition.
     """
     V, F, N = _weld_mesh(mesh, decimals=3)
-    if len(F) == 0 or len(F) > 35000:
+    if len(F) == 0:
+        return []
+    if len(F) > 35000:
+        msg = f"hole detection skipped: mesh has {len(F)} welded triangles (> 35000 limit)"
+        log.warning(msg)
+        if warnings is not None:
+            warnings.append(msg)
         return []
     lo, hi = V.min(axis=0), V.max(axis=0)
     span = hi - lo
@@ -442,6 +557,12 @@ def extract_mesh_holes(mesh: Mesh, max_holes: int = 40) -> list[Feature]:
                 if any(s[0] == ax and math.hypot(s[1] - cx, s[2] - cy) < max(0.5, 0.1 * r) and abs(s[3] - dia) < 0.2
                        for s in seen_centers):
                     continue
+                if len(out) >= max_holes:
+                    msg = f"hole detection truncated at max_holes={max_holes} (additional circular loops exist)"
+                    log.warning(msg)
+                    if warnings is not None:
+                        warnings.append(msg)
+                    return out
                 seen_centers.append((ax, cx, cy, dia))
                 loc = [0.0, 0.0, 0.0]
                 loc[other[0]], loc[other[1]], loc[ax] = cx, cy, float((lo[ax] + hi[ax]) / 2.0)
@@ -455,22 +576,64 @@ def extract_mesh_holes(mesh: Mesh, max_holes: int = 40) -> list[Feature]:
                     axis=_vr(axis_v),
                     location=_vr(loc),
                 ))
-                if len(out) >= max_holes:
-                    return out
     return out
+
+
+def _check_mesh_watertight(m: Mesh) -> tuple[bool, float]:
+    """Return (is_closed_manifold, signed_volume_mm3)."""
+    if len(m.f) == 0 or len(m.v) == 0:
+        return False, 0.0
+    f = m.f
+    valid = (f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])
+    f = f[valid]
+    if len(f) == 0:
+        return False, 0.0
+    a, b, c = m.v[f[:, 0]], m.v[f[:, 1]], m.v[f[:, 2]]
+    signed_vol = float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)
+    # Count undirected and opposing directed edges across all non-degenerate triangles
+    edges: dict[tuple[int, int], int] = {}
+    for tri in f.tolist():
+        for u, v in ((tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])):
+            key = (u, v) if u < v else (v, u)
+            edges[key] = edges.get(key, 0) + (1 if u < v else -1)
+    edge_totals: dict[tuple[int, int], int] = {}
+    for tri in f.tolist():
+        for u, v in ((tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])):
+            key = (u, v) if u < v else (v, u)
+            edge_totals[key] = edge_totals.get(key, 0) + 1
+    closed = bool(edge_totals) and all(cnt == 2 for cnt in edge_totals.values()) and all(
+        net == 0 for net in edges.values()
+    )
+    return closed, signed_vol
 
 
 def analyze_mesh(path: str, out_dir: str, write_glb: bool = True) -> PartGeometry:
     """Analyze a mesh file (.stl, .obj, .glb, .3mf) into a canonical ``PartGeometry``."""
     m = load_mesh_file(path)
     lo, hi = m.bounds
+    ext = Path(path).suffix.lower().lstrip(".")
+    warnings = [f"mesh model ({ext}, {len(m.f)} triangles): orthographic views projected from crease and silhouette edges"]
+    is_watertight, signed_vol = _check_mesh_watertight(m)
+    if signed_vol < -1e-6 and is_watertight:
+        m = Mesh(m.v, m.f[:, [0, 2, 1]])
+        signed_vol = -signed_vol
+        warnings.append("mesh triangles had inverted inward winding; orientation was flipped outward")
     vol, _ = m.volume_centroid()
+    if not is_watertight or vol <= 1e-9 or signed_vol <= 0.0:
+        warnings.append(
+            "mesh is open/non-watertight or zero-volume; enclosed volume is unreliable (set to 0.0)"
+            if not is_watertight
+            else "mesh volume is non-positive/degenerate; confirm solid body on the print"
+        )
+        if not is_watertight:
+            vol = 0.0
     tri = m.v[m.f]
     area = float(0.5 * np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1).sum())
     a, b, c = sorted((float(x) for x in hi - lo), reverse=True)
     if c <= 0.15 * b and c <= 25.0:
         stock = StockKind.sheet
         stock_size = (_up(a + 10.0), _up(b + 10.0), round(c, 3))
+        warnings.append("sheet_thickness_mm is bbox-derived, not directly measured; confirm gauge on the print")
     elif c <= 0.5 * b:
         stock = StockKind.plate
         stock_size = (_up(a + 6.0), _up(b + 6.0), _up(c + 2.0))
@@ -483,9 +646,8 @@ def analyze_mesh(path: str, out_dir: str, write_glb: bool = True) -> PartGeometr
         os.makedirs(out_dir, exist_ok=True)
         glb_path = os.path.join(out_dir, "model.glb")
         write_cad_glb(m, glb_path)
-    holes = extract_mesh_holes(m)
-    ext = Path(path).suffix.lower().lstrip(".")
-    warnings = [f"mesh model ({ext}, {len(m.f)} triangles): orthographic views projected from crease and silhouette edges"]
+        write_glb_meta(glb_path, path)
+    holes = extract_mesh_holes(m, warnings=warnings)
     from ._analyze import compute_obb_from_points
 
     obb_size = compute_obb_from_points(m.v, (a, b, c)) if len(m.v) >= 4 else (round(a, 4), round(b, 4), round(c, 4))
@@ -496,7 +658,7 @@ def analyze_mesh(path: str, out_dir: str, write_glb: bool = True) -> PartGeometr
         surface_area_mm2=round(area, 3),
         face_count=len(m.f),
         is_rotational=False,
-        is_sheet_metal=False,
+        is_sheet_metal=(stock == StockKind.sheet),
         sheet_thickness_mm=round(c, 4) if stock == StockKind.sheet else None,
         stock=stock,
         stock_size_mm=tuple(float(x) for x in stock_size),
@@ -531,6 +693,7 @@ class Profile2D:
     inner_loops: list[list[tuple[float, float]]] = field(default_factory=list)
     open_polylines: list[list[tuple[float, float]]] = field(default_factory=list)
     circles: list[Circle2D] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -546,6 +709,7 @@ class Profile2D:
             inner_loops=[[tuple(p) for p in lp] for lp in d.get("inner_loops", [])],
             open_polylines=[[tuple(p) for p in lp] for lp in d.get("open_polylines", [])],
             circles=[Circle2D(float(c["cx"]), float(c["cy"]), float(c["r"])) for c in d.get("circles", [])],
+            warnings=[str(w) for w in d.get("warnings", [])],
         )
 
     def bbox_2d(self) -> tuple[float, float, float, float]:
@@ -585,40 +749,76 @@ def _point_in_poly(x: float, y: float, poly: list[tuple[float, float]]) -> bool:
     return inside
 
 
+def _loop_bbox(poly: list[tuple[float, float]]) -> tuple[float, float, float, float]:
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 def _chain_segments(segs: list[list[tuple[float, float]]], tol: float = 0.05
                     ) -> tuple[list[list[tuple[float, float]]], list[list[tuple[float, float]]]]:
     """Stitch open polylines end-to-end into closed loops and remaining open chains."""
-    remaining = [list(s) for s in segs if len(s) >= 2]
+    active: list[list[tuple[float, float]] | None] = [list(s) for s in segs if len(s) >= 2]
     closed: list[list[tuple[float, float]]] = []
     open_out: list[list[tuple[float, float]]] = []
-    while remaining:
-        cur = remaining.pop(0)
-        changed = True
-        while changed:
-            changed = False
+    if not active:
+        return closed, open_out
+    cell_scale = 1.0 / max(tol, 1e-6)
+
+    def cell_of(pt: tuple[float, float]) -> tuple[int, int]:
+        return (int(math.floor(pt[0] * cell_scale)), int(math.floor(pt[1] * cell_scale)))
+
+    buckets: dict[tuple[int, int], list[tuple[int, bool]]] = {}
+    for idx, seg in enumerate(active):
+        assert seg is not None
+        buckets.setdefault(cell_of(seg[0]), []).append((idx, True))
+        buckets.setdefault(cell_of(seg[-1]), []).append((idx, False))
+
+    def find_match(pt: tuple[float, float]) -> tuple[int, bool] | None:
+        cx, cy = cell_of(pt)
+        px, py = pt
+        best: tuple[int, bool] | None = None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for idx, is_start in buckets.get((cx + dx, cy + dy), ()):
+                    seg = active[idx]
+                    if seg is None:
+                        continue
+                    end_pt = seg[0] if is_start else seg[-1]
+                    if math.hypot(px - end_pt[0], py - end_pt[1]) <= tol:
+                        if best is None or idx < best[0]:
+                            best = (idx, is_start)
+        return best
+
+    max_merges = len(active) + 1
+    for head_idx in range(len(active)):
+        cur = active[head_idx]
+        if cur is None:
+            continue
+        active[head_idx] = None
+        merges = 0
+        while merges < max_merges:
             if len(cur) >= 3 and math.hypot(cur[0][0] - cur[-1][0], cur[0][1] - cur[-1][1]) <= tol:
                 break
-            for i, cand in enumerate(remaining):
-                if math.hypot(cur[-1][0] - cand[0][0], cur[-1][1] - cand[0][1]) <= tol:
-                    cur.extend(cand[1:])
-                    remaining.pop(i)
-                    changed = True
-                    break
-                if math.hypot(cur[-1][0] - cand[-1][0], cur[-1][1] - cand[-1][1]) <= tol:
-                    cur.extend(list(reversed(cand))[1:])
-                    remaining.pop(i)
-                    changed = True
-                    break
-                if math.hypot(cur[0][0] - cand[-1][0], cur[0][1] - cand[-1][1]) <= tol:
-                    cur = cand[:-1] + cur
-                    remaining.pop(i)
-                    changed = True
-                    break
-                if math.hypot(cur[0][0] - cand[0][0], cur[0][1] - cand[0][1]) <= tol:
-                    cur = list(reversed(cand))[:-1] + cur
-                    remaining.pop(i)
-                    changed = True
-                    break
+            hit = find_match(cur[-1])
+            if hit is not None:
+                cidx, is_start = hit
+                cand = active[cidx]
+                active[cidx] = None
+                assert cand is not None
+                cur.extend(cand[1:] if is_start else list(reversed(cand))[1:])
+                merges += 1
+                continue
+            hit = find_match(cur[0])
+            if hit is not None:
+                cidx, is_start = hit
+                cand = active[cidx]
+                active[cidx] = None
+                assert cand is not None
+                cur = (list(reversed(cand))[:-1] + cur) if is_start else (cand[:-1] + cur)
+                merges += 1
+                continue
+            break
         if len(cur) >= 3 and math.hypot(cur[0][0] - cur[-1][0], cur[0][1] - cur[-1][1]) <= tol:
             if math.hypot(cur[0][0] - cur[-1][0], cur[0][1] - cur[-1][1]) <= 1e-6:
                 cur = cur[:-1]
@@ -634,41 +834,47 @@ def _classify_loops(loops: list[list[tuple[float, float]]], circles: list[Circle
     """Split closed loops into outer boundaries, inner cutouts and detected circular holes."""
     if not loops and not circles:
         return [], [], []
-    # Check if any large circle is the outer boundary itself (e.g. a circular disc)
     all_loops = list(loops)
     out_circles: list[Circle2D] = []
     if not all_loops and circles:
-        # Largest circle becomes the outer boundary loop
         big = max(circles, key=lambda c: c.r)
         ang = np.linspace(0.0, 2.0 * math.pi, 64, endpoint=False)
         all_loops.append([(big.cx + big.r * math.cos(t), big.cy + big.r * math.sin(t)) for t in ang])
         out_circles = [c for c in circles if c is not big]
     else:
-        # Sort loops by absolute area descending
         sorted_loops = sorted(all_loops, key=lambda lp: -abs(_poly_area(lp)))
         outer: list[list[tuple[float, float]]] = []
+        outer_bboxes: list[tuple[float, float, float, float]] = []
         inner: list[list[tuple[float, float]]] = []
         for lp in sorted_loops:
-            # Test centroid / first vertex containment inside existing outer loops
             pt = lp[0]
-            depth = sum(1 for o in outer if _point_in_poly(pt[0], pt[1], o))
+            depth = sum(
+                1 for o, (bx0, by0, bx1, by1) in zip(outer, outer_bboxes)
+                if bx0 <= pt[0] <= bx1 and by0 <= pt[1] <= by1 and _point_in_poly(pt[0], pt[1], o)
+            )
             if depth % 2 == 0:
                 outer.append(lp)
+                outer_bboxes.append(_loop_bbox(lp))
             else:
-                # Check if an inner polygonized loop is actually a circle
                 fit = _fit_circle_2d(np.asarray(lp, dtype=float)) if len(lp) >= 8 else None
                 if fit is not None and fit[3] <= max(0.08, 0.015 * fit[2]):
                     out_circles.append(Circle2D(fit[0], fit[1], fit[2]))
                 else:
                     inner.append(lp)
-        # Keep circles inside outer loops as holes; circles outside become outer discs
+        # Precomputed outer bounding boxes eliminate expensive ray-casts on dense outer curves.
         for c in circles:
-            if any(_point_in_poly(c.cx, c.cy, o) for o in outer):
+            contained = any(
+                bx0 <= c.cx <= bx1 and by0 <= c.cy <= by1 and _point_in_poly(c.cx, c.cy, o)
+                for o, (bx0, by0, bx1, by1) in zip(outer, outer_bboxes)
+            )
+            if contained:
                 if not any(math.hypot(c.cx - x.cx, c.cy - x.cy) < 0.1 and abs(c.r - x.r) < 0.1 for x in out_circles):
                     out_circles.append(c)
             else:
                 ang = np.linspace(0.0, 2.0 * math.pi, 64, endpoint=False)
-                outer.append([(c.cx + c.r * math.cos(t), c.cy + c.r * math.sin(t)) for t in ang])
+                disc = [(c.cx + c.r * math.cos(t), c.cy + c.r * math.sin(t)) for t in ang]
+                outer.append(disc)
+                outer_bboxes.append(_loop_bbox(disc))
         return outer, inner, out_circles
     return all_loops, [], out_circles
 
@@ -682,28 +888,70 @@ def _bulge_arc(p0: tuple[float, float], p1: tuple[float, float], bulge: float, n
     chord = math.hypot(dx, dy)
     if chord < 1e-9:
         return [p0, p1]
-    r = chord / (2.0 * abs(math.sin(theta / 2.0)))
-    # Center via perpendicular offset from midpoint
+    sin_half = math.sin(theta / 2.0)
+    if abs(sin_half) < 0.05:
+        # Guard against small |sin(theta/2)| near 0 or +/-2pi: use sagitta interpolation for gentle arcs.
+        if abs(bulge) >= 1.0:
+            return [p0, p1]
+        sagitta = 0.5 * chord * bulge
+        nx, ny = -dy / chord, dx / chord
+        steps = 4
+        pts = [
+            (
+                p0[0] + dx * (i / steps) + nx * sagitta * 4.0 * (i / steps) * (1.0 - i / steps),
+                p0[1] + dy * (i / steps) + ny * sagitta * 4.0 * (i / steps) * (1.0 - i / steps),
+            )
+            for i in range(steps + 1)
+        ]
+        pts[0], pts[-1] = p0, p1
+        return pts
+    r = chord / (2.0 * abs(sin_half))
     mx, my = (p0[0] + p1[0]) / 2.0, (p0[1] + p1[1]) / 2.0
     d = r * math.cos(theta / 2.0) * (1.0 if bulge > 0 else -1.0)
     nx, ny = -dy / chord, dx / chord
     cx, cy = mx + nx * d, my + ny * d
     a0 = math.atan2(p0[1] - cy, p0[0] - cx)
     steps = max(4, int(math.ceil(abs(theta) / (math.pi / 16.0))))
-    return [(cx + r * math.cos(a0 + theta * i / steps), cy + r * math.sin(a0 + theta * i / steps))
-            for i in range(steps + 1)]
+    pts = [(cx + r * math.cos(a0 + theta * i / steps), cy + r * math.sin(a0 + theta * i / steps))
+           for i in range(steps + 1)]
+    pts[0], pts[-1] = p0, p1
+    return pts
 
 
 _DXF_UNIT_MM = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0, 6: 1000.0}
 
 
+def _dxf_scale_from_header(doc, source_name: str, warnings: list[str]) -> float:
+    raw = doc.header.get("$INSUNITS", 4)
+    if raw is None or raw == "":
+        return 1.0
+    try:
+        code = int(float(raw))
+    except (TypeError, ValueError):
+        msg = f"DXF {source_name}: invalid $INSUNITS {raw!r}; assuming millimetres"
+        log.warning(msg)
+        warnings.append(msg)
+        return 1.0
+    if code not in _DXF_UNIT_MM:
+        msg = f"DXF {source_name}: unsupported/unitless $INSUNITS={code}; assuming millimetres"
+        log.warning(msg)
+        warnings.append(msg)
+        return 1.0
+    return _DXF_UNIT_MM[code]
+
+
 def parse_dxf_profile(path: str | Path, thickness_mm: float | None = None) -> Profile2D:
     """Parse a 2D flat-cut DXF file into loops and circular holes (mm)."""
     import ezdxf
+    from ezdxf import DXFError
 
     p = Path(path)
-    doc = ezdxf.readfile(str(p))
-    scale = _DXF_UNIT_MM.get(int(doc.header.get("$INSUNITS", 4) or 4), 1.0)
+    try:
+        doc = ezdxf.readfile(str(p))
+    except (DXFError, OSError, ValueError) as exc:
+        raise ValueError(f"{p.name}: could not parse DXF profile ({exc})") from exc
+    dxf_warnings: list[str] = []
+    scale = _dxf_scale_from_header(doc, p.name, dxf_warnings)
     msp = doc.modelspace()
 
     closed_loops: list[list[tuple[float, float]]] = []
@@ -779,6 +1027,7 @@ def parse_dxf_profile(path: str | Path, thickness_mm: float | None = None) -> Pr
         inner_loops=inner,
         open_polylines=open_left,
         circles=holes,
+        warnings=dxf_warnings,
     )
 
 
@@ -1005,7 +1254,11 @@ def _sample_svg_path(d: str) -> tuple[list[list[tuple[float, float]]], list[list
 def parse_svg_profile(path: str | Path, thickness_mm: float | None = None) -> Profile2D:
     """Parse a 2D flat-cut SVG profile into loops and circular holes (mm, Y-up)."""
     p = Path(path)
-    root = ET.fromstring(p.read_text(encoding="utf-8", errors="replace"))
+    st = p.stat()
+    if st.st_size > _MAX_SVG_BYTES:
+        raise ValueError(f"{p.name}: SVG file exceeds max size ({st.st_size} > {_MAX_SVG_BYTES} bytes)")
+    raw_bytes = p.read_bytes()
+    root = _safe_xml_fromstring(raw_bytes, p.name)
     # Determine user-unit -> mm scale from width/height + viewBox
     scale_x = scale_y = 1.0
     w_len = _parse_svg_len(root.attrib.get("width"))
@@ -1135,6 +1388,10 @@ def _earclip_triangulate(poly: list[tuple[float, float]]) -> list[tuple[int, int
                 if j in (a, b, c):
                     continue
                 px, py = pts[j]
+                if (abs(px - ax) < 1e-9 and abs(py - ay) < 1e-9) or (
+                    abs(px - bx) < 1e-9 and abs(py - by) < 1e-9
+                ) or (abs(px - cx) < 1e-9 and abs(py - cy) < 1e-9):
+                    continue
                 c1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
                 c2 = (cx - bx) * (py - by) - (cy - by) * (px - bx)
                 c3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx)
@@ -1154,6 +1411,64 @@ def _earclip_triangulate(poly: list[tuple[float, float]]) -> list[tuple[int, int
     if len(idx) == 3:
         tris.append((idx[0], idx[1], idx[2]))
     return tris
+
+
+def _bridge_holes(outer: list[tuple[float, float]], holes: list[list[tuple[float, float]]]) -> list[tuple[float, float]]:
+    """Connect CW inner hole loops to a CCW outer loop using zero-width mutually visible bridges."""
+    poly = list(outer) if _poly_area(outer) > 0 else list(reversed(outer))
+    cw_holes = [list(h) if _poly_area(h) < 0 else list(reversed(h)) for h in holes if len(h) >= 3]
+    cw_holes.sort(key=lambda h: -max(p[0] for p in h))
+    for hole in cw_holes:
+        m_idx = max(range(len(hole)), key=lambda i: hole[i][0])
+        mx, my = hole[m_idx]
+        n = len(poly)
+        best_x = float("inf")
+        best_edge_v = -1
+        for i in range(n):
+            x1, y1 = poly[i]
+            x2, y2 = poly[(i + 1) % n]
+            if (y1 <= my < y2) or (y2 <= my < y1):
+                ix = x1 + (my - y1) * (x2 - x1) / (y2 - y1)
+                if ix > mx + 1e-9 and ix < best_x:
+                    best_x = ix
+                    best_edge_v = i if x1 >= x2 else (i + 1) % n
+            elif abs(y1 - my) < 1e-9 and x1 > mx + 1e-9 and x1 < best_x:
+                best_x = x1
+                best_edge_v = i
+        if best_edge_v < 0:
+            continue
+        p_idx = best_edge_v
+        px, py = poly[p_idx]
+        # Check whether any reflex vertex of poly lies strictly inside triangle (M, I=(best_x, my), P)
+        ix = best_x
+        best_score = float("inf")
+        for j in range(n):
+            if j == p_idx:
+                continue
+            vx, vy = poly[j]
+            if vx <= mx - 1e-9:
+                continue
+            prev_x, prev_y = poly[(j - 1) % n]
+            next_x, next_y = poly[(j + 1) % n]
+            cross_v = (vx - prev_x) * (next_y - prev_y) - (vy - prev_y) * (next_x - prev_x)
+            if cross_v > 1e-9:
+                continue  # convex vertex cannot block visibility
+            # Barycentric / half-plane test in triangle (M=(mx,my), I=(ix,my), P=(px,py))
+            d1 = (ix - mx) * (vy - my) - (my - my) * (vx - mx)
+            d2 = (px - ix) * (vy - my) - (py - my) * (vx - ix)
+            d3 = (mx - px) * (vy - py) - (my - py) * (vx - px)
+            has_pos = (d1 >= -1e-9) and (d2 >= -1e-9) and (d3 >= -1e-9)
+            has_neg = (d1 <= 1e-9) and (d2 <= 1e-9) and (d3 <= 1e-9)
+            if has_pos or has_neg:
+                ang = abs(math.atan2(vy - my, max(vx - mx, 1e-12)))
+                dist = math.hypot(vx - mx, vy - my)
+                if ang < best_score - 1e-9 or (abs(ang - best_score) <= 1e-9 and dist < math.hypot(px - mx, py - my)):
+                    best_score = ang
+                    p_idx = j
+                    px, py = vx, vy
+        hole_ring = [hole[(m_idx + k) % len(hole)] for k in range(len(hole))]
+        poly = poly[: p_idx + 1] + hole_ring + [hole[m_idx], poly[p_idx]] + poly[p_idx + 1 :]
+    return poly
 
 
 def extrude_profile_mesh(profile: Profile2D) -> Mesh:
@@ -1181,25 +1496,40 @@ def extrude_profile_mesh(profile: Profile2D) -> Mesh:
             tris.append((b0, b1, t1))
             tris.append((b0, t1, t0))
 
-    for lp in profile.outer_loops:
+    outer_bboxes = [_loop_bbox(lp) for lp in profile.outer_loops]
+    circle_rings = [
+        (c, [(c.cx + c.r * math.cos(a), c.cy + c.r * math.sin(a)) for a in np.linspace(0.0, 2.0 * math.pi, 32, endpoint=False)])
+        for c in profile.circles
+    ]
+
+    for oi, lp in enumerate(profile.outer_loops):
         add_wall(lp, reverse_normal=False)
-        # Top & bottom caps for the outer loop
+        bx0, by0, bx1, by1 = outer_bboxes[oi]
+        holes_for_outer: list[list[tuple[float, float]]] = [
+            ilp for ilp in profile.inner_loops
+            if len(ilp) >= 3 and bx0 <= ilp[0][0] <= bx1 and by0 <= ilp[0][1] <= by1
+            and _point_in_poly(ilp[0][0], ilp[0][1], lp)
+        ]
+        holes_for_outer.extend(
+            ring for c, ring in circle_rings
+            if bx0 <= c.cx <= bx1 and by0 <= c.cy <= by1 and _point_in_poly(c.cx, c.cy, lp)
+        )
+        cap_poly = _bridge_holes(lp, holes_for_outer) if holes_for_outer else lp
+        # Top & bottom hole-aware caps for the outer loop
         base = len(verts)
-        for x, y in lp:
+        for x, y in cap_poly:
             verts.append((x, y, 0.0))
-        for x, y in lp:
+        for x, y in cap_poly:
             verts.append((x, y, t))
-        n = len(lp)
-        for a, b, c in _earclip_triangulate(lp):
+        n = len(cap_poly)
+        for a, b, c in _earclip_triangulate(cap_poly):
             tris.append((base + a, base + c, base + b))  # bottom (-Z)
             tris.append((base + n + a, base + n + b, base + n + c))  # top (+Z)
 
     for lp in profile.inner_loops:
         add_wall(lp, reverse_normal=True)
 
-    for c in profile.circles:
-        ang = np.linspace(0.0, 2.0 * math.pi, 32, endpoint=False)
-        ring = [(c.cx + c.r * math.cos(a), c.cy + c.r * math.sin(a)) for a in ang]
+    for _, ring in circle_rings:
         add_wall(ring, reverse_normal=True)
 
     if not verts or not tris:
@@ -1232,19 +1562,57 @@ def analyze_profile(path: str, out_dir: str, thickness_mm: float | None = None,
     os.makedirs(out_dir, exist_ok=True)
     Path(out_dir, PROFILE_JSON_NAME).write_text(json.dumps(prof.to_dict(), indent=2), encoding="utf-8")
 
+    warnings: list[str] = list(prof.warnings)
     x0, y0, x1, y1 = prof.bbox_2d()
     W, H, T = max(0.1, x1 - x0), max(0.1, y1 - y0), prof.thickness_mm
-    outer_area = sum(abs(_poly_area(lp)) for lp in prof.outer_loops) or (W * H)
-    cut_area = sum(abs(_poly_area(lp)) for lp in prof.inner_loops) + sum(math.pi * c.r * c.r for c in prof.circles)
-    net_area = max(0.01, outer_area - cut_area)
+    if prof.outer_loops:
+        outer_area = sum(abs(_poly_area(lp)) for lp in prof.outer_loops)
+        outer_bboxes = [_loop_bbox(lp) for lp in prof.outer_loops]
+        cut_inner = sum(
+            abs(_poly_area(ilp)) for ilp in prof.inner_loops
+            if len(ilp) >= 3 and any(
+                bx0 <= ilp[0][0] <= bx1 and by0 <= ilp[0][1] <= by1 and _point_in_poly(ilp[0][0], ilp[0][1], o)
+                for o, (bx0, by0, bx1, by1) in zip(prof.outer_loops, outer_bboxes)
+            )
+        )
+        cut_circles = sum(
+            math.pi * c.r * c.r for c in prof.circles
+            if any(
+                bx0 <= c.cx <= bx1 and by0 <= c.cy <= by1 and _point_in_poly(c.cx, c.cy, o)
+                for o, (bx0, by0, bx1, by1) in zip(prof.outer_loops, outer_bboxes)
+            )
+        )
+        cut_area = cut_inner + cut_circles
+    else:
+        outer_area = W * H
+        cut_area = sum(abs(_poly_area(lp)) for lp in prof.inner_loops) + sum(math.pi * c.r * c.r for c in prof.circles)
+        warnings.append("2D profile has no closed outer loop; derived enclosed area from bounding box")
+
+    raw_net = outer_area - cut_area
+    if raw_net < 0.01:
+        warnings.append(
+            f"2D profile cut area ({cut_area:.2f} mm2) meets or exceeds outer area ({outer_area:.2f} mm2); "
+            "clamped net area to 0.01 mm2"
+        )
+    net_area = max(0.01, raw_net)
     vol = net_area * T
 
-    def loop_perim(lp: list[tuple[float, float]]) -> float:
+    def loop_perim(lp: list[tuple[float, float]], closed: bool = True) -> float:
+        if len(lp) < 2:
+            return 0.0
+        end = len(lp) if closed else len(lp) - 1
         return sum(math.hypot(lp[(i + 1) % len(lp)][0] - lp[i][0], lp[(i + 1) % len(lp)][1] - lp[i][1])
-                   for i in range(len(lp)))
+                   for i in range(end))
 
+    open_perim = sum(loop_perim(lp, closed=False) for lp in prof.open_polylines)
+    if prof.open_polylines:
+        warnings.append(
+            f"2D profile contains {len(prof.open_polylines)} open polyline(s) ({open_perim:.2f} mm total); "
+            "included in perimeter only, excluded from enclosed area"
+        )
     perim = (sum(loop_perim(lp) for lp in prof.outer_loops)
              + sum(loop_perim(lp) for lp in prof.inner_loops)
+             + open_perim
              + sum(2.0 * math.pi * c.r for c in prof.circles))
     surf_area = 2.0 * net_area + perim * T
 
@@ -1273,10 +1641,10 @@ def analyze_profile(path: str, out_dir: str, thickness_mm: float | None = None,
     if write_glb:
         glb_path = os.path.join(out_dir, "model.glb")
         write_cad_glb(mesh, glb_path)
+        write_glb_meta(glb_path, path)
 
     stock_size = (_up(max(W, H) + 10.0), _up(min(W, H) + 10.0), round(T, 3))
     stock_vol = stock_size[0] * stock_size[1] * T
-    warnings: list[str] = []
     if prof.thickness_assumed:
         warnings.append(f"2D {prof.source_kind.upper()} profile has no thickness: assumed {T:g} mm stock thickness; "
                         "confirm sheet thickness on the print")

@@ -16,6 +16,8 @@ Each builder returns ``{"root", "bom_csv", "meshes", "pass_sequence", "fail_sequ
 
 from __future__ import annotations
 
+import copy
+
 from . import mesh as M
 
 
@@ -43,13 +45,13 @@ def slotted_rib_box(stringer_z: float = 0.0) -> dict:
         "SYN-STR-101": M.box(600, 20, 20, (0, 0, 90)),
     }
     bom_csv = "\n".join([
-        "level,part_number,description,qty,unit,kind,family,mass_kg,tags,mesh,box_mm,x,y,z",
-        f"0,{root},Synthetic slotted-rib box,1,ea,assembly,,,,,,,,",
-        "1,SYN-RIB-N,Notched rib,1,ea,part,routed_panel,0.30,structure,SYN-RIB-N.glb,,-200,0,0",
-        "1,SYN-RIB-N,Notched rib,1,ea,part,routed_panel,0.30,structure,SYN-RIB-N.glb,,0,0,0",
-        "1,SYN-RIB-C,Closing rib,1,ea,part,routed_panel,0.35,closure,SYN-RIB-C.glb,,200,0,0",
-        f"1,SYN-STR-101,Longitudinal stringer,1,ea,part,routed_panel,0.55,structure,SYN-STR-101.glb,,0,0,{stringer_z}",
-        "1,SYN-JIG-B,Flat-cut build board,1,ea,fixture,,,, ,600 240 20,0,0,-20".replace(", ,", ",,"),
+        "level,part_number,description,qty,unit,kind,family,mass_kg,torque_nm,tags,fixture_for,mesh,box_mm,x,y,z",
+        f"0,{root},Synthetic slotted-rib box,1,ea,assembly,,,,,,,,,,",
+        "1,SYN-RIB-N,Notched rib,1,ea,part,routed_panel,0.30,,structure,,SYN-RIB-N.glb,,-200,0,0",
+        "1,SYN-RIB-N,Notched rib,1,ea,part,routed_panel,0.30,,structure,,SYN-RIB-N.glb,,0,0,0",
+        "1,SYN-RIB-C,Closing rib,1,ea,part,routed_panel,0.35,,closure,,SYN-RIB-C.glb,,200,0,0",
+        f"1,SYN-STR-101,Longitudinal stringer,1,ea,part,routed_panel,0.55,,structure,,SYN-STR-101.glb,,0,0,{stringer_z}",
+        f"1,SYN-JIG-B,Flat-cut build board,1,ea,fixture,,,,,{root},,600 240 20,0,0,-20",
     ]) + "\n"
     down = {"dir": [0, 0, -1], "distance_mm": 120}
     loc_rib = {"method": "jig_stop", "features": "slots in the build board", "by": ["SYN-JIG-B"]}
@@ -133,14 +135,14 @@ def sheet_metal_enclosure() -> dict:
         "SYN-ENC-LID": lid,
     }
     bom_csv = "\n".join([
-        "level,part_number,description,qty,unit,kind,family,mass_kg,torque_nm,tags,mesh,box_mm,x,y,z",
-        f"0,{root},Synthetic sheet-metal enclosure,1,ea,assembly,,,,,,,,,",
-        "1,SYN-ENC-BASE,Enclosure base,1,ea,part,sheet_metal,0.60,,structure,SYN-ENC-BASE.glb,,0,0,0",
-        "1,SYN-ENC-NUT,Captive clinch nutplate,2,ea,buy,,0.04,,mount;captive,SYN-ENC-NUT.glb,,0,0,0",
-        "1,SYN-ENC-PCB,Controller board,1,ea,buy,,0.12,,electrical,SYN-ENC-PCB.glb,,0,0,0",
-        "1,SYN-ENC-SCR,Captive screw M5,2,ea,buy,,0.02,1.8,fastener,SYN-ENC-SCR.glb,,0,0,0",
-        "1,SYN-ENC-LID,Top cover lid,1,ea,part,sheet_metal,0.22,,closure,SYN-ENC-LID.glb,,0,0,0",
-        "1,SYN-ENC-MAT,Assembly bench mat,1,ea,fixture,,,,surface,,320 240 10,0,0,-10",
+        "level,part_number,description,qty,unit,kind,family,mass_kg,torque_nm,tags,fixture_for,mesh,box_mm,x,y,z",
+        f"0,{root},Synthetic sheet-metal enclosure,1,ea,assembly,,,,,,,,,,",
+        "1,SYN-ENC-BASE,Enclosure base,1,ea,part,sheet_metal,0.60,,structure,,SYN-ENC-BASE.glb,,0,0,0",
+        "1,SYN-ENC-NUT,Captive clinch nutplate,2,ea,buy,,0.04,,mount;captive,,SYN-ENC-NUT.glb,,0,0,0",
+        "1,SYN-ENC-PCB,Controller board,1,ea,buy,,0.12,,electrical,,SYN-ENC-PCB.glb,,0,0,0",
+        "1,SYN-ENC-SCR,Captive screw M5,2,ea,buy,,0.02,1.8,fastener,,SYN-ENC-SCR.glb,,0,0,0",
+        "1,SYN-ENC-LID,Top cover lid,1,ea,part,sheet_metal,0.22,,closure,,SYN-ENC-LID.glb,,0,0,0",
+        f"1,SYN-ENC-MAT,Assembly bench mat,1,ea,fixture,,,,surface,{root},,320 240 10,0,0,-10",
     ]) + "\n"
     down = {"dir": [0, 0, -1], "distance_mm": 120}
     pass_seq = {
@@ -230,14 +232,14 @@ def harness_through_grommets() -> dict:
         "SYN-HRN-CBL": cable,
     }
     bom_csv = "\n".join([
-        "level,part_number,description,qty,unit,kind,mass_kg,tags,mesh,box_mm,x,y,z",
-        f"0,{root},Synthetic harness through grommets,1,ea,assembly,,,,,,,",
-        "1,SYN-HRN-BH,Front bulkhead,1,ea,part,0.25,structure,SYN-HRN-BH.glb,,-80,0,0",
-        "1,SYN-HRN-BH,Rear bulkhead,1,ea,part,0.25,structure,SYN-HRN-BH.glb,,80,0,0",
-        "1,SYN-HRN-GRM,Rubber grommet,1,ea,buy,0.02,grommet,SYN-HRN-GRM.glb,,-80,0,0",
-        "1,SYN-HRN-GRM,Rubber grommet,1,ea,buy,0.02,grommet,SYN-HRN-GRM.glb,,80,0,0",
-        "1,SYN-HRN-CBL,Wiring harness bundle,1,ea,buy,0.16,electrical,SYN-HRN-CBL.glb,,0,0,0",
-        "1,SYN-HRN-JIG,Harness assembly board,1,ea,fixture,,surface,,400 260 20,0,0,-20",
+        "level,part_number,description,qty,unit,kind,family,mass_kg,torque_nm,tags,fixture_for,mesh,box_mm,x,y,z",
+        f"0,{root},Synthetic harness through grommets,1,ea,assembly,,,,,,,,,,",
+        "1,SYN-HRN-BH,Front bulkhead,1,ea,part,routed_panel,0.25,,structure,,SYN-HRN-BH.glb,,-80,0,0",
+        "1,SYN-HRN-BH,Rear bulkhead,1,ea,part,routed_panel,0.25,,structure,,SYN-HRN-BH.glb,,80,0,0",
+        "1,SYN-HRN-GRM,Rubber grommet,1,ea,buy,,0.02,,grommet,,SYN-HRN-GRM.glb,,-80,0,0",
+        "1,SYN-HRN-GRM,Rubber grommet,1,ea,buy,,0.02,,grommet,,SYN-HRN-GRM.glb,,80,0,0",
+        "1,SYN-HRN-CBL,Wiring harness bundle,1,ea,buy,,0.16,,electrical,,SYN-HRN-CBL.glb,,0,0,0",
+        f"1,SYN-HRN-JIG,Harness assembly board,1,ea,fixture,,,,surface,{root},,400 260 20,0,0,-20",
     ]) + "\n"
     down = {"dir": [0, 0, -1], "distance_mm": 120}
     pass_seq = {
@@ -273,7 +275,7 @@ def harness_through_grommets() -> dict:
         "process_pack": "wiring_harness",
         "tolerances": {"interference_mm": 0.2, "path_step_mm": 5},
         "steps": [
-            *pass_seq["steps"][:2],
+            *copy.deepcopy(pass_seq["steps"][:2]),
             {"title": "Lower harness straight down (hits grommets)", "kind": "install", "parts": ["SYN-HRN-CBL"],
              "place": {"SYN-HRN-CBL": {"approach": down,
                                        "locate": {"method": "hole", "features": "2 coaxial grommet bores",
@@ -299,13 +301,13 @@ def inverted_build_with_flip() -> dict:
         "SYN-INV-FOOT": M.merge([M.cylinder(15, 10, "z", (x, y, 5), n=16) for x, y in corners]),
     }
     bom_csv = "\n".join([
-        "level,part_number,description,qty,unit,kind,mass_kg,tags,fixture_for,mesh,box_mm,x,y,z",
-        f"0,{root},Synthetic inverted frame,1,ea,assembly,,,,,,,,",
-        "1,SYN-INV-DECK,Frame deck,1,ea,part,3.00,structure,,SYN-INV-DECK.glb,,0,0,0",
-        "1,SYN-INV-LEG,Corner leg set,4,ea,part,0.40,structure,,SYN-INV-LEG.glb,,0,0,0",
-        "1,SYN-INV-FOOT,Leveling foot set,4,ea,buy,0.05,mechanical,,SYN-INV-FOOT.glb,,0,0,0",
-        f"1,SYN-INV-BOARD,Padded build board,1,ea,fixture,,,{root},,520 360 20,0,0,216",
-        "1,SYN-INV-FLOOR,Shop floor,1,ea,fixture,,surface,,,640 460 20,0,0,-20",
+        "level,part_number,description,qty,unit,kind,family,mass_kg,torque_nm,tags,fixture_for,mesh,box_mm,x,y,z",
+        f"0,{root},Synthetic inverted frame,1,ea,assembly,,,,,,,,,,",
+        "1,SYN-INV-DECK,Frame deck,1,ea,part,machined,3.00,,structure,,SYN-INV-DECK.glb,,0,0,0",
+        "1,SYN-INV-LEG,Corner leg set,4,ea,part,machined,0.40,,structure,,SYN-INV-LEG.glb,,0,0,0",
+        "1,SYN-INV-FOOT,Leveling foot set,4,ea,buy,,0.05,,mechanical,,SYN-INV-FOOT.glb,,0,0,0",
+        f"1,SYN-INV-BOARD,Padded build board,1,ea,fixture,,,,,{root},,520 360 20,0,0,216",
+        "1,SYN-INV-FLOOR,Shop floor,1,ea,fixture,,,,surface,,,640 460 20,0,0,-20",
     ]) + "\n"
     down = {"dir": [0, 0, -1], "distance_mm": 120}
     pass_seq = {

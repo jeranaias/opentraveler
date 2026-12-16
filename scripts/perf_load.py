@@ -14,16 +14,21 @@ that hangs while projecting views. Everything is made up; part numbers are PERF-
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
+import os
+import re
+import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 for p in (ROOT, ROOT / "src"):
     if str(p) not in sys.path:
-        sys.path.insert(0, str(p))
+        sys.path.append(str(p))
 
 
 # ---------- a closed triangle mesh as a STEP B-rep (one planar face per triangle) ----------
@@ -125,14 +130,43 @@ def write_mesh_step(path: Path, verts, tris, name: str = "MESH") -> None:
 def _synth(index: int, seed: int, out: str) -> dict:
     from testbench.synth import generate_one
 
-    t = generate_one(index, seed, out)
-    return {"index": index, "truth": t}
+    task_out = str(Path(out) / f"task-{index:04d}")
+    t = generate_one(index, seed, task_out)
+    return {"index": index, "truth": t, "synth_dir": task_out}
+
+
+_HOOK_ACTION_RE = re.compile(r"^[A-Za-z0-9_:-]+$")
 
 
 def hooked_copy(src: Path, dest: Path, action: str) -> None:
     """A copy of a STEP file that asks the worker to crash / hang (MFGR_TEST_HOOKS=1 only)."""
+    if not _HOOK_ACTION_RE.fullmatch(action):
+        raise ValueError(f"invalid MFGR_TEST_HOOK token {action!r}")
     text = src.read_text(encoding="utf-8", errors="replace")
-    dest.write_text(text.replace("HEADER;", f"HEADER;\n/* MFGR_TEST_HOOK={action} */", 1), encoding="utf-8")
+    if "HEADER;" not in text:
+        raise ValueError(f"cannot inject MFGR_TEST_HOOK into {src}: 'HEADER;' not found")
+    replaced = text.replace("HEADER;", f"HEADER;\n/* MFGR_TEST_HOOK={action} */", 1)
+    if replaced == text:
+        raise ValueError(f"hook replacement made no change in {src}")
+    dest.write_text(replaced, encoding="utf-8")
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as fh:
+            tmp_name = fh.name
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, path)
+        tmp_name = None
+    finally:
+        if tmp_name is not None:
+            Path(tmp_name).unlink(missing_ok=True)
 
 
 def main(argv=None) -> int:
@@ -144,54 +178,117 @@ def main(argv=None) -> int:
     ap.add_argument("--no-hooks", action="store_true", help="leave out the crash and hang fixtures")
     ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args(argv)
-    out = Path(a.out)
-    parts_dir = out / "parts"
-    parts_dir.mkdir(parents=True, exist_ok=True)
+    if a.n < 0:
+        ap.error("--n must be >= 0")
+    if a.faceted < 0:
+        ap.error("--faceted must be >= 0")
+    if a.workers < 1:
+        ap.error("--workers must be >= 1")
     hooks = [] if a.no_hooks else ["crash:sectioning", "hang:projecting views"]
     n_synth = a.n - a.faceted - len(hooks)
-    t0 = time.time()
+    if n_synth < 0:
+        ap.error(f"--n ({a.n}) must be >= --faceted ({a.faceted}) + hooks ({len(hooks)})")
+    if hooks and n_synth + a.faceted == 0:
+        ap.error("--n must leave at least 1 base part for hook fixtures (or pass --no-hooks)")
+
+    out = Path(a.out)
+    parts_dir = out / "parts"
+    synth_dir = out / "synth"
+    if parts_dir.exists():
+        shutil.rmtree(parts_dir)
+    if synth_dir.exists():
+        shutil.rmtree(synth_dir)
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.monotonic()
     from testbench.pool import run_all
 
-    manifest = []
+    manifest: list[dict] = []
+    errors: list[str] = []
     done = 0
-    for r in run_all(_synth, [(i, a.seed, str(out / "synth")) for i in range(n_synth)], a.workers):
-        t = r["truth"]
-        pi = t["part_input"]
-        src = out / "synth" / "parts" / t["step_file"]
-        pn = f"PERF-{r['index']:04d}"
-        dest = parts_dir / f"{pn}.step"
-        dest.write_bytes(src.read_bytes())
-        manifest.append({"file": str(dest), "part_number": pn, "description": pi["description"],
-                         "material": pi["material"], "quantity": pi["quantity"], "finish": pi.get("finish"),
-                         "kind": t["family"], "project": ["ALPHA", "BETA", "GAMMA", "DELTA"][r["index"] % 4]})
-        done += 1
-        if done % 100 == 0:
-            print(f"{done}/{n_synth} synthetic parts", flush=True)
-    manifest.sort(key=lambda m: m["part_number"])
-    for k in range(a.faceted):
-        facets = 10000 + (10000 * k) // max(1, a.faceted - 1) if a.faceted > 1 else 15000
-        nu = 100
-        nv = max(10, facets // (2 * nu))
-        verts, tris = torus_mesh(40.0 + 5 * k, 12.0 + k, nu, nv)
-        pn = f"PERF-MESH-{k:02d}"
-        dest = parts_dir / f"{pn}.step"
-        write_mesh_step(dest, verts, tris, pn)
-        manifest.append({"file": str(dest), "part_number": pn, "description": f"Faceted mesh {len(tris)} facets",
-                         "material": "AL6061-T6", "quantity": 5, "finish": None, "kind": "faceted",
-                         "project": "MESH"})
-        print(f"{pn}: {len(tris)} facets", flush=True)
-    if hooks and manifest:
-        src = Path(manifest[0]["file"])
-        for h in hooks:
-            pn = f"PERF-HOOK-{h.split(':')[0].upper()}"
+    try:
+        for r in run_all(_synth, [(i, a.seed, str(synth_dir)) for i in range(n_synth)], a.workers):
+            try:
+                t = r["truth"]
+                pi = t["part_input"]
+                task_dir = Path(r.get("synth_dir") or (synth_dir / f"task-{r['index']:04d}"))
+                src = task_dir / "parts" / t["step_file"]
+                pn = f"PERF-{r['index']:04d}"
+                dest = parts_dir / f"{pn}.step"
+                raw = src.read_bytes()
+                dest.write_bytes(raw)
+                manifest.append({
+                    "file": f"parts/{pn}.step",
+                    "step_file": dest.name,
+                    "part_number": pn,
+                    "description": pi["description"],
+                    "material": pi["material"],
+                    "quantity": pi["quantity"],
+                    "finish": pi.get("finish"),
+                    "kind": t["family"],
+                    "project": ["ALPHA", "BETA", "GAMMA", "DELTA"][r["index"] % 4],
+                    "units": "mm",
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                })
+                done += 1
+                if done % 100 == 0:
+                    print(f"{done}/{n_synth} synthetic parts", flush=True)
+            except (KeyError, TypeError, OSError, ValueError) as exc:
+                msg = f"synth item {r.get('index', '?')}: {type(exc).__name__}: {exc}"
+                errors.append(msg)
+                print(f"warning: skipping failed synth item ({msg})", file=sys.stderr)
+
+        for k in range(a.faceted):
+            facets = 10000 + (10000 * k) // max(1, a.faceted - 1) if a.faceted > 1 else 15000
+            nu = 100
+            nv = max(10, facets // (2 * nu))
+            verts, tris = torus_mesh(40.0 + 5 * k, 12.0 + k, nu, nv)
+            pn = f"PERF-MESH-{k:02d}"
             dest = parts_dir / f"{pn}.step"
-            hooked_copy(src, dest, h.split(" ")[0])  # "hang:projecting" matches the stage "projecting views"
-            manifest.append({"file": str(dest), "part_number": pn, "description": f"Test hook: {h}",
-                             "material": "AL6061-T6", "quantity": 1, "finish": None, "kind": "hook",
-                             "project": "HOOK", "hook": h})
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
-    print(f"{len(manifest)} parts in {time.time() - t0:.0f} s -> {out}")
-    return 0
+            write_mesh_step(dest, verts, tris, pn)
+            manifest.append({
+                "file": f"parts/{pn}.step",
+                "step_file": dest.name,
+                "part_number": pn,
+                "description": f"Faceted mesh {len(tris)} facets",
+                "material": "AL6061-T6",
+                "quantity": 5,
+                "finish": None,
+                "kind": "faceted",
+                "project": "MESH",
+                "units": "mm",
+                "sha256": hashlib.sha256(dest.read_bytes()).hexdigest(),
+            })
+            print(f"{pn}: {len(tris)} facets", flush=True)
+
+        if hooks and manifest:
+            src_hook = out / manifest[0]["file"]
+            for h in hooks:
+                pn = f"PERF-HOOK-{h.split(':')[0].upper()}"
+                dest = parts_dir / f"{pn}.step"
+                hooked_copy(src_hook, dest, h.split(" ")[0])  # "hang:projecting" matches the stage "projecting views"
+                manifest.append({
+                    "file": f"parts/{pn}.step",
+                    "step_file": dest.name,
+                    "part_number": pn,
+                    "description": f"Test hook: {h}",
+                    "material": "AL6061-T6",
+                    "quantity": 1,
+                    "finish": None,
+                    "kind": "hook",
+                    "project": "HOOK",
+                    "hook": h,
+                    "units": "mm",
+                    "sha256": hashlib.sha256(dest.read_bytes()).hexdigest(),
+                })
+    finally:
+        expected_names = {Path(m["file"]).name for m in manifest}
+        for stray in sorted(parts_dir.glob("PERF-*.step")):
+            if stray.name not in expected_names:
+                stray.unlink(missing_ok=True)
+        manifest.sort(key=lambda m: m["part_number"])
+        _atomic_write_text(out / "manifest.json", json.dumps(manifest, indent=1) + "\n")
+    print(f"{len(manifest)} parts in {time.monotonic() - t0:.0f} s -> {out}")
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 {
  "change_requests": {
+  "access_evaluated": true,
   "assembly": {
    "id": "asm_dfa_all",
    "process_pack": "flat_cut_composite",
@@ -19,9 +20,12 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "overlap",
+    "content_hash": "11f3b78573bcd580",
     "description": "Interfering bracket and Enclosure housing overlap by 13.77 mm after op 50",
     "finding_id": "DFA-001",
     "gate": "ASM-09",
+    "generated_from_revision": "A",
+    "global_id": "CR-asm_dfa_all-A-DFA-001",
     "id": "CR-DFA-001",
     "issue_type": "design_for_assembly",
     "labels": [
@@ -72,9 +76,12 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "blocked_path",
+    "content_hash": "37a70bbafcc0a486",
     "description": "Captive screw M4 can't be lowered in at op 30: it hits Top lid at 37 % of the move (3.98 mm overlap); insert it before Top lid (op 20), or bring it in another way (another direction or waypoints)",
     "finding_id": "DFA-002",
     "gate": "ASM-10",
+    "generated_from_revision": "A",
+    "global_id": "CR-asm_dfa_all-A-DFA-002",
     "id": "CR-DFA-002",
     "issue_type": "design_for_assembly",
     "labels": [
@@ -132,9 +139,12 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "no_access",
+    "content_hash": "a0e122f153ae4acf",
     "description": "Op 30: no clear fastener access to Captive screw M4 (22 mm tool / 70x50 mm hand blocked by Enclosure housing, Top lid)",
     "finding_id": "DFA-003",
     "gate": "ACCESS",
+    "generated_from_revision": "A",
+    "global_id": "CR-asm_dfa_all-A-DFA-003",
     "id": "CR-DFA-003",
     "issue_type": "design_for_assembly",
     "labels": [
@@ -192,9 +202,12 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "blocked_path",
+    "content_hash": "61a8b6f23ceac531",
     "description": "Longitudinal stringer can't be lowered in at op 40: it hits Closed window rib at 71 % of the move (3.98 mm overlap); insert it before Closed window rib (op 10), or bring it in another way (another direction or waypoints)",
     "finding_id": "DFA-004",
     "gate": "ASM-10",
+    "generated_from_revision": "A",
+    "global_id": "CR-asm_dfa_all-A-DFA-004",
     "id": "CR-DFA-004",
     "issue_type": "design_for_assembly",
     "labels": [
@@ -252,9 +265,12 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "blocked_path",
+    "content_hash": "2060fbc86988af40",
     "description": "Interfering bracket can't be lowered in at op 50: it hits Enclosure housing at 0 % of the move (3.99 mm overlap); the sequence gives no approach, so it was lowered straight down: give its approach (another direction or waypoints) or insert it before Enclosure housing (op 10)",
     "finding_id": "DFA-005",
     "gate": "ASM-10",
+    "generated_from_revision": "A",
+    "global_id": "CR-asm_dfa_all-A-DFA-005",
     "id": "CR-DFA-005",
     "issue_type": "design_for_assembly",
     "labels": [
@@ -311,9 +327,12 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "no_locator",
+    "content_hash": "ec92c04d3e1f5f82",
     "description": "Op 50 (Bond routed panel and bracket without fixture or locator) adds Interfering bracket with no locating method; add a positive feature or cut-file reference so the builder knows exactly where it seats.",
     "finding_id": "DFA-006",
     "gate": "ASM-11",
+    "generated_from_revision": "A",
+    "global_id": "CR-asm_dfa_all-A-DFA-006",
     "id": "CR-DFA-006",
     "issue_type": "design_for_assembly",
     "labels": [
@@ -384,9 +403,12 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "no_locator",
+    "content_hash": "61015672bd065d8e",
     "description": "Op 50 (Bond routed panel and bracket without fixture or locator) adds Routed deck panel with no locating method; add a positive feature or cut-file reference so the builder knows exactly where it seats.",
     "finding_id": "DFA-007",
     "gate": "ASM-11",
+    "generated_from_revision": "A",
+    "global_id": "CR-asm_dfa_all-A-DFA-007",
     "id": "CR-DFA-007",
     "issue_type": "design_for_assembly",
     "labels": [
@@ -457,9 +479,12 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "no_fixture_hold",
+    "content_hash": "301091ec49b9a7ae",
     "description": "Op 50 (Bond routed panel and bracket without fixture or locator): Routed deck panel — bonded without a fixture.",
     "finding_id": "DFA-008",
     "gate": "ASM-12",
+    "generated_from_revision": "A",
+    "global_id": "CR-asm_dfa_all-A-DFA-008",
     "id": "CR-DFA-008",
     "issue_type": "design_for_assembly",
     "labels": [
@@ -516,9 +541,12 @@
      "root": "SYN-DFA-ROOT"
     },
     "category": "no_fixture_hold",
+    "content_hash": "aad9df440b20d468",
     "description": "Op 50 (Bond routed panel and bracket without fixture or locator): Interfering bracket is marked held by hand/clamp with no active holding fixture; consider self-locating tabs, pin holes or a flat-cut jig.",
     "finding_id": "DFA-009",
     "gate": "ASM-08",
+    "generated_from_revision": "A",
+    "global_id": "CR-asm_dfa_all-A-DFA-009",
     "id": "CR-DFA-009",
     "issue_type": "design_for_assembly",
     "labels": [
@@ -565,6 +593,7 @@
     "title": "[Needs hold / fixture] Interfering bracket relies on manual hold/clamp with no fixture at op 50"
    }
   ],
+  "content_hash": "7f8790c4303e343d",
   "counts": {
    "blocked_path": 3,
    "no_access": 1,
@@ -573,10 +602,13 @@
    "overlap": 1,
    "total": 9
   },
+  "generated_from_revision": "A",
   "schema": "opentraveler.change_request_bundle/1",
-  "source": "opentraveler"
+  "source": "opentraveler",
+  "warnings": []
  },
  "report": {
+  "access_evaluated": true,
   "assembly_id": "asm_dfa_all",
   "counts": {
    "blocked_path": 3,
@@ -981,6 +1013,7 @@
   "process_pack": "flat_cut_composite",
   "revision": "A",
   "root": "SYN-DFA-ROOT",
-  "schema_version": "opentraveler.dfa/1"
+  "schema_version": "opentraveler.dfa/1",
+  "warnings": []
  }
 }

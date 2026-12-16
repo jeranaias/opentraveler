@@ -16,6 +16,7 @@ import shutil
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,14 +31,26 @@ def main(argv=None) -> int:
     ap.add_argument("--to", dest="dst", required=True)
     ap.add_argument("--n", type=int, default=1000)
     a = ap.parse_args(argv)
+    if a.n < 1 or a.n > 1_000_000:
+        ap.error("--n must be in [1, 1000000]")
     src, dst = Path(a.src).resolve(), Path(a.dst).resolve()
+    # Guard: refuse to rmtree root, home, or non-empty dirs without marker
     if dst.exists():
+        if dst == dst.parent or dst == Path.home():
+            ap.error("refusing to delete root or home directory")
+        marker = dst / ".perf-seed"
+        if not marker.exists() and any(dst.iterdir()):
+            ap.error("destination is non-empty and lacks .perf-seed marker")
         shutil.rmtree(dst)
     (dst / "drafts").mkdir(parents=True)
     if (src / "shop.json").is_file():
         shutil.copyfile(src / "shop.json", dst / "shop.json")
-    rows = sqlite3.connect(src / "mfgr.sqlite3").execute(
-        "SELECT id, data FROM drafts ORDER BY created_at").fetchall()
+    src_db = src / "mfgr.sqlite3"
+    if not src_db.is_file():
+        raise SystemExit("source database not found")
+    with closing(sqlite3.connect(f"file:{src_db}?mode=ro", uri=True)) as conn:
+        rows = conn.execute(
+            "SELECT id, data FROM drafts ORDER BY created_at").fetchall()
     if not rows:
         raise SystemExit("no drafts in the source")
     from mfgr.api.store import Store, now
@@ -45,26 +58,53 @@ def main(argv=None) -> int:
 
     store = Store(dst / "mfgr.sqlite3")
     t0 = time.time()
-    for i in range(a.n):
-        old_id, data = rows[i % len(rows)]
-        new_id = f"s{i:05d}{old_id[:6]}"
-        sd, dd = src / "drafts" / old_id, dst / "drafts" / new_id
-        if sd.is_dir():
-            shutil.copytree(sd, dd)
-        text = data.replace(str(sd), str(dd)).replace(str(sd).replace("\\", "\\\\"), str(dd).replace("\\", "\\\\"))
-        d = Draft.model_validate_json(text)
-        pn = f"PERF-S{i:04d}"
-        part = d.part.model_copy(update={"part_number": pn, "project": PROJECTS[i % len(PROJECTS)]})
-        d = d.model_copy(update={"id": new_id, "part": part})
-        store.insert_draft(d)
-        store.audit(new_id, "seed", "drafted", None, None, {"copied_from": old_id})
-        for f in ("draft.json",):
-            p = dd / f
+    try:
+        for i in range(a.n):
+            old_id, data = rows[i % len(rows)]
+            new_id = f"s{i + 1:05d}{old_id[:6]}"
+            sd, dd = src / "drafts" / old_id, dst / "drafts" / new_id
+            if sd.is_dir():
+                shutil.copytree(sd, dd, symlinks=True)
+            # Rewrite all text files in the copied tree
+            src_str = str(sd)
+            dd_str = str(dd)
+            for fpath in dd.rglob("*"):
+                if not fpath.is_file():
+                    continue
+                try:
+                    content = fpath.read_text(encoding="utf-8")
+                except (UnicodeDecodeError, OSError):
+                    continue
+                if src_str in content:
+                    fpath.write_text(content.replace(src_str, dd_str), encoding="utf-8")
+            text = data.replace(src_str, dd_str)
+            d = Draft.model_validate_json(text)
+            pn = f"PERF-S{i + 1:04d}"
+            part = d.part.model_copy(update={"part_number": pn, "project": PROJECTS[i % len(PROJECTS)]})
+            d = d.model_copy(update={"id": new_id, "part": part})
+            conn = store._conn if hasattr(store, '_conn') else None
+            if conn is not None:
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    store.insert_draft(d)
+                    store.audit(new_id, "seed", "drafted", None, None, {"copied_from": old_id})
+                    conn.execute("COMMIT")
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
+            else:
+                store.insert_draft(d)
+                store.audit(new_id, "seed", "drafted", None, None, {"copied_from": old_id})
+            p = dd / "draft.json"
             if p.is_file():
                 p.write_text(d.model_dump_json(indent=2), encoding="utf-8")
-        if (i + 1) % 200 == 0:
-            print(f"{i + 1}/{a.n}", flush=True)
-    store.close()
+            if (i + 1) % 200 == 0:
+                print(f"{i + 1}/{a.n}", flush=True)
+    except Exception:
+        shutil.rmtree(dst, ignore_errors=True)
+        raise
+    finally:
+        store.close()
     print(json.dumps({"drafts": a.n, "from": len(rows), "seconds": round(time.time() - t0, 1), "at": now()}))
     return 0
 

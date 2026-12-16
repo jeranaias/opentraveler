@@ -63,9 +63,14 @@ def access_envelope(d: AssemblyDraft, shop: ShopConfig | None = None) -> AccessE
                                  pol.tool_diameter_mm if pol and pol.tool_diameter_mm else DEFAULT_TOOL_DIA_MM))
     reach = float(d.tolerances.get("tool_reach_mm",
                                    pol.tool_reach_mm if pol and pol.tool_reach_mm else DEFAULT_TOOL_REACH_MM))
-    hand = tuple(pol.hand_envelope_mm) if pol and pol.hand_envelope_mm else DEFAULT_HAND_MM
+    hand_raw = tuple(pol.hand_envelope_mm) if pol and pol.hand_envelope_mm else DEFAULT_HAND_MM
+    if len(hand_raw) != 3 or not all(math.isfinite(float(x)) and float(x) > 0.0 for x in hand_raw):
+        raise ValueError(f"hand_envelope_mm must be 3 positive finite dimensions, got {hand_raw!r}")
+    hand = (float(hand_raw[0]), float(hand_raw[1]), float(hand_raw[2]))
     if "hand_clearance_mm" in d.tolerances:
         hc = float(d.tolerances["hand_clearance_mm"])
+        if not math.isfinite(hc) or hc <= 0.0:
+            raise ValueError(f"hand_clearance_mm must be positive and finite, got {hc!r}")
         hand = (hc, hc, hc)
     return AccessEnvelope(tool_diameter_mm=dia, tool_reach_mm=reach, hand_mm=hand)
 
@@ -287,11 +292,14 @@ def _segment_clear(keys: list[str], bodies: dict[str, collide.Body], obstacles: 
     if L < 1e-6:
         return True, None
     # pre-filter obstacles whose AABB overlaps the swept volume of keys
+    valid_obs = [o for o in obstacles if o in bodies and o not in keys]
+    if not valid_obs:
+        return True, None
     klo = np.min([bodies[k].lo for k in keys], axis=0)
     khi = np.max([bodies[k].hi for k in keys], axis=0)
     s_lo = klo + np.minimum(start_prod, end_prod) - (tol + clear)
     s_hi = khi + np.maximum(start_prod, end_prod) + (tol + clear)
-    near_obs = [o for o in obstacles
+    near_obs = [o for o in valid_obs
                 if not (np.any(bodies[o].hi < s_lo) or np.any(bodies[o].lo > s_hi))]
     if not near_obs:
         return True, None
@@ -308,6 +316,15 @@ def _segment_clear(keys: list[str], bodies: dict[str, collide.Body], obstacles: 
     ks_all = list(range(n, 0, -1)) if include_end else list(range(n - 1, 0, -1))
     stride = max(1, n // 8)
     ordered = ks_all[::stride] + [i for idx, i in enumerate(ks_all) if idx % stride != 0]
+    if not ordered:
+        mid_off = start_prod + 0.5 * delta
+        for k in keys:
+            for o in near_obs:
+                if collide._allowed(d, k, o):
+                    continue
+                dep, _ = collide.overlap(bodies[k], bodies[o], tol + clear, shift=mid_off)
+                if dep > 0:
+                    return False, o
     for i in ordered:
         off = start_prod + (i / n) * delta
         for k in keys:
@@ -330,6 +347,10 @@ def _dir_label(u_world: np.ndarray) -> str:
     return f"along [{u_world[0]:+.2f}, {u_world[1]:+.2f}, {u_world[2]:+.2f}]"
 
 
+def _path_length_mm(pts: list[list[float]]) -> float:
+    return sum(math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1))
+
+
 def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstacles: list[str],
                         R: np.ndarray, d: AssemblyDraft, contacts=None, *,
                         tol: float | None = None, step: float | None = None, clear: float | None = None,
@@ -348,14 +369,37 @@ def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstac
     fcache = features_cache if features_cache is not None else {}
     obs = [o for o in obstacles if o in bodies and o not in keys]
     if not keys or not all(k in bodies for k in keys):
-        return {"clear": True, "path": [[0.0, 0.0, 80.0], [0.0, 0.0, 0.0]], "kind": "straight",
-                "length_mm": 80.0, "reason": "no mesh; default straight-down approach", "blocked_by": None}
+        missing = [k for k in keys if k not in bodies] or ["(none)"]
+        return {
+            "clear": False,
+            "path": [[0.0, 0.0, 80.0], [0.0, 0.0, 0.0]],
+            "kind": "unverified",
+            "length_mm": 80.0,
+            "reason": f"no mesh for {', '.join(missing)}; unverified insertion path",
+            "blocked_by": "missing_mesh",
+            "unverified": True,
+        }
     if not obs:
         blo = np.min([bodies[k].lo for k in keys], axis=0)
         bhi = np.max([bodies[k].hi for k in keys], axis=0)
         p = collide.default_path(blo, bhi, R)
-        return {"clear": True, "path": p, "kind": "straight", "length_mm": float(p[0][2]),
+        return {"clear": True, "path": p, "kind": "straight", "length_mm": round(_path_length_mm(p), 1),
                 "reason": "no obstacles; lowered straight down", "blocked_by": None}
+
+    seg_cache: dict[tuple[tuple[float, ...], tuple[float, ...], float, bool], tuple[bool, str | None]] = {}
+
+    def _cached_seg(s_vec: np.ndarray, e_vec: np.ndarray, s_step: float, *, include_end: bool = False) -> tuple[bool, str | None]:
+        ck = (
+            tuple(round(float(x), 4) for x in s_vec),
+            tuple(round(float(x), 4) for x in e_vec),
+            round(float(s_step), 4),
+            include_end,
+        )
+        got = seg_cache.get(ck)
+        if got is None:
+            got = _segment_clear(keys, bodies, obs, s_vec, e_vec, d, tol, s_step, clear, include_end=include_end)
+            seg_cache[ck] = got
+        return got
 
     # 1. Gather candidate escape directions (product frame: final -> staging)
     cands: list[tuple[np.ndarray, str]] = []
@@ -412,28 +456,27 @@ def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstac
     best_straight = None  # (score_tuple, dist, u, src)
     first_blocker: str | None = None
     for score, dist, u, src in ranked:
-        if best_straight is not None and score >= best_straight[0]:
-            break  # every remaining candidate is strictly worse than our best clear path
-        ok, blk = _segment_clear(keys, bodies, obs, dist * u, np.zeros(3), d, tol, step, clear)
+        ok, blk = _cached_seg(dist * u, np.zeros(3), step)
         if not ok:
             first_blocker = first_blocker or blk
             continue
         best_straight = (score, dist, u, src)
-        break  # sorted in exact score order -> first clear candidate IS the optimal shortest clear path!
+        break  # ranked ascending by score -> first clear candidate wins
 
     if best_straight is not None:
         _, dist, u, src = best_straight
         uw = R @ (dist * u)
         pts = [[round(float(x), 1) for x in uw], [0.0, 0.0, 0.0]]
-        return {"clear": True, "path": pts, "kind": "straight", "length_mm": round(dist, 1),
-                "reason": f"shortest clear straight path ({src}, {_dir_label(R @ u)}, {dist:g} mm)",
+        plen = round(_path_length_mm(pts), 1)
+        return {"clear": True, "path": pts, "kind": "straight", "length_mm": plen,
+                "reason": f"clear straight path ({src}, {_dir_label(R @ u)}, {plen:g} mm)",
                 "blocked_by": None}
 
     if not allow_waypoints:
         blo = np.min([bodies[k].lo for k in keys], axis=0)
         bhi = np.max([bodies[k].hi for k in keys], axis=0)
         fallback = collide.default_path(blo, bhi, R)
-        return {"clear": False, "path": fallback, "kind": "blocked", "length_mm": float(fallback[0][2]),
+        return {"clear": False, "path": fallback, "kind": "blocked", "length_mm": round(_path_length_mm(fallback), 1),
                 "reason": "no clear straight path found", "blocked_by": first_blocker}
 
     # 2. Fallback: 2-waypoint path search [stage, mid, [0, 0, 0]] (screen coarsely, verify at full step)
@@ -448,7 +491,7 @@ def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstac
     for d1 in local_dirs:
         for s1 in local_steps:
             mid1 = s1 * d1
-            ok, _ = _segment_clear(keys, bodies, obs, mid1, np.zeros(3), d, tol, wstep, clear)
+            ok, _ = _cached_seg(mid1, np.zeros(3), wstep)
             if ok:
                 clear_mids.append((s1, mid1, d1))
             else:
@@ -462,15 +505,15 @@ def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstac
                 continue
             d_esc = _staging_distance(keys, bodies, obs, d2, shift=mid1)
             stage = mid1 + d_esc * d2
-            ok, _ = _segment_clear(keys, bodies, obs, stage, mid1, d, tol, wstep, clear, include_end=False)
+            ok, _ = _cached_seg(stage, mid1, wstep, include_end=False)
             if ok:
                 total = s1 + d_esc
                 uw = R @ d2
                 score = (1 if uw[2] < -0.25 else 0, total)
                 if best_2wp is None or score < best_2wp[0]:
                     # verify winner at exact path step
-                    ok1, _ = _segment_clear(keys, bodies, obs, mid1, np.zeros(3), d, tol, step, clear)
-                    ok2, _ = _segment_clear(keys, bodies, obs, stage, mid1, d, tol, step, clear) if ok1 else (False, None)
+                    ok1, _ = _cached_seg(mid1, np.zeros(3), step)
+                    ok2, _ = _cached_seg(stage, mid1, step) if ok1 else (False, None)
                     if ok1 and ok2:
                         best_2wp = (score, total, stage, mid1)
 
@@ -479,8 +522,9 @@ def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstac
         pts = [[round(float(x), 1) for x in (R @ stage)],
                [round(float(x), 1) for x in (R @ mid1)],
                [0.0, 0.0, 0.0]]
-        return {"clear": True, "path": pts, "kind": "2_waypoint", "length_mm": round(total, 1),
-                "reason": f"clear 2-waypoint path ({total:.0f} mm)", "blocked_by": None}
+        plen = round(_path_length_mm(pts), 1)
+        return {"clear": True, "path": pts, "kind": "2_waypoint", "length_mm": plen,
+                "reason": f"clear 2-waypoint path ({plen:.0f} mm)", "blocked_by": None}
 
     # 3. Fallback: 3-waypoint path search [stage, mid2, mid1, [0, 0, 0]]
     best_3wp = None
@@ -498,7 +542,7 @@ def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstac
                 continue
             for s2 in local_steps[:2]:
                 mid2 = mid1 + s2 * d2
-                ok2, _ = _segment_clear(keys, bodies, obs, mid2, mid1, d, tol, wstep, clear)
+                ok2, _ = _cached_seg(mid2, mid1, wstep)
                 if not ok2:
                     break
                 for d3 in escape_dirs[:5]:
@@ -506,15 +550,15 @@ def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstac
                         continue
                     d_esc = _staging_distance(keys, bodies, obs, d3, shift=mid2)
                     stage = mid2 + d_esc * d3
-                    ok3, _ = _segment_clear(keys, bodies, obs, stage, mid2, d, tol, wstep, clear)
+                    ok3, _ = _cached_seg(stage, mid2, wstep)
                     if ok3:
                         total = s1 + s2 + d_esc
                         uw = R @ d3
                         score = (1 if uw[2] < -0.25 else 0, total)
                         if best_3wp is None or score < best_3wp[0]:
-                            v1, _ = _segment_clear(keys, bodies, obs, mid1, np.zeros(3), d, tol, step, clear)
-                            v2, _ = _segment_clear(keys, bodies, obs, mid2, mid1, d, tol, step, clear) if v1 else (False, None)
-                            v3, _ = _segment_clear(keys, bodies, obs, stage, mid2, d, tol, step, clear) if v2 else (False, None)
+                            v1, _ = _cached_seg(mid1, np.zeros(3), step)
+                            v2, _ = _cached_seg(mid2, mid1, step) if v1 else (False, None)
+                            v3, _ = _cached_seg(stage, mid2, step) if v2 else (False, None)
                             if v1 and v2 and v3:
                                 best_3wp = (score, total, stage, mid2, mid1)
 
@@ -524,14 +568,15 @@ def find_insertion_path(keys: list[str], bodies: dict[str, collide.Body], obstac
                [round(float(x), 1) for x in (R @ mid2)],
                [round(float(x), 1) for x in (R @ mid1)],
                [0.0, 0.0, 0.0]]
-        return {"clear": True, "path": pts, "kind": "3_waypoint", "length_mm": round(total, 1),
-                "reason": f"clear 3-waypoint path ({total:.0f} mm)", "blocked_by": None}
+        plen = round(_path_length_mm(pts), 1)
+        return {"clear": True, "path": pts, "kind": "3_waypoint", "length_mm": plen,
+                "reason": f"clear 3-waypoint path ({plen:.0f} mm)", "blocked_by": None}
 
     # Blocked from every searched path
     blo = np.min([bodies[k].lo for k in keys], axis=0)
     bhi = np.max([bodies[k].hi for k in keys], axis=0)
     fallback = collide.default_path(blo, bhi, R)
-    return {"clear": False, "path": fallback, "kind": "blocked", "length_mm": float(fallback[0][2]),
+    return {"clear": False, "path": fallback, "kind": "blocked", "length_mm": round(_path_length_mm(fallback), 1),
             "reason": "no clear straight or 2-3 waypoint path found", "blocked_by": first_blocker}
 
 
@@ -544,7 +589,8 @@ def _coaxial(a: dict, b: dict) -> bool:
     ca, cb = np.asarray(a["center"], float), np.asarray(b["center"], float)
     diff = ca - cb
     perp = diff - float(diff @ ua) * ua
-    tol = max(3.5, 0.45 * max(float(a["radius_mm"]), float(b["radius_mm"])))
+    r_min = min(float(a["radius_mm"]), float(b["radius_mm"]))
+    tol = min(2.0, max(0.5, 0.2 * r_min))
     return float(np.linalg.norm(perp)) <= tol
 
 
@@ -626,7 +672,8 @@ def detect_locators(line_id: str, keys: list[str], bodies: dict[str, collide.Bod
         # hole on part <-> hole on obstacle (matched fastener / dowel holes)
         for ha in part_holes:
             for hb in ft_o["holes"]:
-                if _coaxial(ha, hb):
+                r_tol = max(1.5, 0.25 * max(float(ha["radius_mm"]), float(hb["radius_mm"])))
+                if _coaxial(ha, hb) and abs(float(ha["radius_mm"]) - float(hb["radius_mm"])) <= r_tol:
                     matched_holes_by.append(o)
                     matched_hole_pts.append(ha["center"])
                     break
@@ -999,7 +1046,7 @@ def _access_dir_blocker(
         t_start = stand_off_mated if is_mated else stand_off_clear
         tmins = tool_tmin_mated if is_mated else tool_tmin_clear
         ht = _nearest_ray_bundle_hit(tool_orig_arr, u, tmins, tool_tmax_arr, ob)
-        vt = _verts_in_tool_cylinder(ctr, u, t_start, stand_off_mated + env.tool_reach_mm, 0.85 * r_tool, ob)
+        vt = _verts_in_tool_cylinder(ctr, u, t_start, t_start + env.tool_reach_mm, 0.85 * r_tool, ob)
         d_hit = min(ht if ht is not None else math.inf, vt if vt is not None else math.inf)
         if d_hit < best_dist - 1e-6 or (abs(d_hit - best_dist) <= 1e-6 and (best_blk is None or o < best_blk)):
             best_dist = d_hit
@@ -1010,8 +1057,10 @@ def _access_dir_blocker(
     # 2. Hand clearance envelope behind tool reach: test BOTH 0 deg and 90 deg wrist orientations
     #    so L/R mirrored parts produce strictly identical verdicts even when hand_w != hand_d.
     h_w, h_d, _h_l = env.hand_mm
-    t_hand = stand_off_mated + env.tool_reach_mm
+    t_hand_mated = stand_off_mated + env.tool_reach_mm
+    t_hand_clear = stand_off_clear + env.tool_reach_mm
     wrist_opts = [(h_w, h_d)] if abs(h_w - h_d) < 1e-6 else [(h_w, h_d), (h_d, h_w)]
+    hand_clear = True
     hand_fail_blk: str | None = None
     hand_fail_dist = math.inf
     for ww, dd in wrist_opts:
@@ -1021,21 +1070,30 @@ def _access_dir_blocker(
             for fy in (-1.0, 0.0, 1.0)
         ]
         h_orig_arr = np.asarray(h_origins, dtype=float)
-        h_tmin_arr = np.full(len(h_origins), t_hand, dtype=float)
+        h_tmin_mated = np.full(len(h_origins), t_hand_mated, dtype=float)
+        h_tmin_clear = np.full(len(h_origins), t_hand_clear, dtype=float)
         h_tmax_arr = np.full(len(h_origins), math.inf, dtype=float)
         w_blk: str | None = None
         w_dist = math.inf
         for o in other_obs:
             ob = bodies[o]
-            ht = _nearest_ray_bundle_hit(h_orig_arr, u, h_tmin_arr, h_tmax_arr, ob)
+            is_mated = (
+                kind == "fastener"
+                and bool(np.all(ob.hi >= tb_lo - 0.5) and np.all(ob.lo <= tb_hi + 0.5))
+            )
+            ht = _nearest_ray_bundle_hit(
+                h_orig_arr, u, h_tmin_mated if is_mated else h_tmin_clear, h_tmax_arr, ob
+            )
             if ht is not None and (ht < w_dist - 1e-6 or (abs(ht - w_dist) <= 1e-6 and (w_blk is None or o < w_blk))):
                 w_dist = ht
                 w_blk = o
-        if w_blk is None:
-            return None, math.inf
-        if w_dist < hand_fail_dist - 1e-6 or (abs(w_dist - hand_fail_dist) <= 1e-6 and (hand_fail_blk is None or w_blk < hand_fail_blk)):
-            hand_fail_dist = w_dist
-            hand_fail_blk = w_blk
+        if w_blk is not None:
+            hand_clear = False
+            if w_dist < hand_fail_dist - 1e-6 or (abs(w_dist - hand_fail_dist) <= 1e-6 and (hand_fail_blk is None or w_blk < hand_fail_blk)):
+                hand_fail_dist = w_dist
+                hand_fail_blk = w_blk
+    if hand_clear:
+        return None, math.inf
     return hand_fail_blk, hand_fail_dist
 
 
@@ -1248,6 +1306,20 @@ def _blocks_remaining(cand: str, remaining: list[str], installed_keys: list[str]
         return False
     obs_with = installed_keys + cand_keys
     fast_step = max(step * 2.5, 15.0)
+    pmemo: dict[tuple, dict] = fcache.setdefault("_path_memo", {})
+    orient_k = tuple(round(float(x), 4) for x in R.ravel())
+
+    def _fast_path(okeys: list[str], obs: list[str]) -> dict:
+        mk = (tuple(okeys), tuple(sorted(obs)), orient_k, round(fast_step, 3))
+        got = pmemo.get(mk)
+        if got is None:
+            got = find_insertion_path(
+                okeys, bodies, obs, R, d, d.contacts,
+                tol=tol, step=fast_step, features_cache=fcache, allow_waypoints=False,
+            )
+            pmemo[mk] = got
+        return got
+
     for other in remaining:
         if other == cand:
             continue
@@ -1256,11 +1328,9 @@ def _blocks_remaining(cand: str, remaining: list[str], installed_keys: list[str]
         okeys = under.get(other, [])
         if not okeys:
             continue
-        res_after = find_insertion_path(okeys, bodies, obs_with, R, d, d.contacts,
-                                        tol=tol, step=fast_step, features_cache=fcache, allow_waypoints=False)
+        res_after = _fast_path(okeys, obs_with)
         if not res_after["clear"]:
-            res_before = find_insertion_path(okeys, bodies, installed_keys, R, d, d.contacts,
-                                             tol=tol, step=fast_step, features_cache=fcache, allow_waypoints=False)
+            res_before = _fast_path(okeys, installed_keys)
             if res_before["clear"]:
                 return True
     return False
@@ -1274,6 +1344,12 @@ def _search_asm_sequence(asm: str, geo: list[str], rank: dict[str, tuple], bucke
     """Deterministic sequence search for one assembly.
     Returns (initial_orientation, initial_fixtures, segments, unsupported_set) where each segment
     is (orientation, reason, [line_ids]) — multiple segments occur when a mid-build flip is needed."""
+    def _fx_keys(base: list[str]) -> list[str]:
+        return [
+            sup.fixture_key(f) for f in base
+            if sup.fixture_key(f) in g.boxes and (not bodies or sup.fixture_key(f) in bodies)
+        ]
+
     # Pick best initial (base_fixtures, orientation) minimizing unsupported parts (upright preferred)
     best_init = None
     for base in base_options:
@@ -1295,13 +1371,16 @@ def _search_asm_sequence(asm: str, geo: list[str], rank: dict[str, tuple], bucke
                 if score < best_init[0]:
                     best_init = (score, orient, base)
 
+    if best_init is None:
+        return "upright", [], [("upright", "no candidate base fixture", list(geo))], set(geo)
+
     init_orient, init_base = best_init[1], list(best_init[2])
     cur_orient = init_orient
     cur_base = list(init_base)
     R = sup.orientation_matrix(cur_orient)
     left = list(geo)
     installed_lids: list[str] = []
-    support_set = [sup.fixture_key(f) for f in cur_base if sup.fixture_key(f) in g.boxes]
+    support_set = _fx_keys(cur_base)
     installed_keys = list(support_set)
     segments: list[tuple[str, str, list[str]]] = [(cur_orient, "initial orientation", [])]
     lost_all: set[str] = set()
@@ -1318,7 +1397,7 @@ def _search_asm_sequence(asm: str, geo: list[str], rank: dict[str, tuple], bucke
                 # find a fixture/surface the installed work rests on in alt_o (or keep active)
                 onto = [pn for pn, f in fixtures.items()
                         if f.placement is not None and sup.rests_on(g, installed_lids, [pn], R_alt, tol)]
-                sup_alt = [sup.fixture_key(f) for f in onto if sup.fixture_key(f) in g.boxes] + installed_lids
+                sup_alt = _fx_keys(onto) + installed_lids
                 ready_alt = [b for b in left if any(sup.rests_on_pair(g, b, x, R_alt, tol) for x in sup_alt)]
                 if ready_alt:
                     score_f = (not bool(onto), -len(ready_alt), alt_o != "upright")
@@ -1327,13 +1406,13 @@ def _search_asm_sequence(asm: str, geo: list[str], rank: dict[str, tuple], bucke
             if flipped is not None:
                 _, cur_orient, cur_base, support_set, ready = flipped
                 R = sup.orientation_matrix(cur_orient)
-                installed_keys = [sup.fixture_key(f) for f in cur_base if sup.fixture_key(f) in bodies] + [
+                installed_keys = _fx_keys(cur_base) + [
                     k for lid in installed_lids for k in under.get(lid, [])
                 ]
                 segments.append((cur_orient, f"flipped to {cur_orient} to support remaining parts", []))
 
         pool = ready if ready else left
-        base_fx = [sup.fixture_key(f) for f in cur_base if sup.fixture_key(f) in g.boxes]
+        base_fx = _fx_keys(cur_base)
         # Prefer parts resting directly on the base fixture/surface before parts stacked on top of them
         # within the same priority bucket (so e.g. both floor axles go down before the chassis sits across them).
         pool_sorted = sorted(
@@ -1360,6 +1439,8 @@ def _search_asm_sequence(asm: str, geo: list[str], rank: dict[str, tuple], bucke
                 pick = cand
                 break
         if pick is None:
+            if not pool_sorted:
+                break
             pick = pool_sorted[0]
             if not ready:
                 lost_all.add(pick)
@@ -1377,7 +1458,8 @@ def _draft_method_for_op(op: AsmOp, d: AssemblyDraft, geom_locates: dict[str, Lo
     bom = d.mbom
     fx_desc = ", ".join(bom.items[f].description or f for f in op.fixtures if f in bom.items)
     added = [c.line for c in op.consumes
-             if (ln := bom.line(c.line)) is not None and bom.items[ln.child].kind in ("part", "buy", "assembly")]
+             if (ln := bom.line(c.line)) is not None and (it := bom.items.get(ln.child)) is not None
+             and it.kind in ("part", "buy", "assembly")]
     loc_bits = [f"{sup._label(bom, lid)}: {loc.features}" for lid, loc in geom_locates.items() if loc.features]
     self_held = bool(added) and all((geom_locates.get(x) and geom_locates[x].method in ("pin", "hole")) for x in added)
     if op.kind == "flip":
@@ -1418,7 +1500,8 @@ def _draft_method_for_op(op: AsmOp, d: AssemblyDraft, geom_locates: dict[str, Lo
         tools = ["abrasive pad", "solvent wipe", "dispensing gun", "clamps"]
     elif op.kind == "kit_out":
         tools = ["hand tools", "cable-tie gun"]
-    elif any((ln := bom.line(c.line)) and bom.items[ln.child].torque_nm for c in op.consumes):
+    elif any((ln := bom.line(c.line)) is not None and (it := bom.items.get(ln.child)) is not None
+             and it.torque_nm for c in op.consumes):
         tools = ["torque driver / wrench"]
     return MethodStatement(
         tools=tools, fixture=fx_desc, locate="; ".join(loc_bits[:4]), hold=hold,
@@ -1441,13 +1524,21 @@ def propose_assembly(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = N
     bounds = {pn: m.bounds for pn, m in meshes.items() if len(m.v)}
     if contacts is None and meshes:
         contacts = sup.compute_contacts(d, meshes)
-    probe = AssemblyDraft(id=d.id, root=bom.root, ebom=d.ebom, mbom=bom, contacts=contacts,
-                          tolerances=dict(d.tolerances), allow_overlap=list(d.allow_overlap),
-                          process_pack=d.process_pack)
+    probe = d.model_copy(update={
+        "root": bom.root,
+        "contacts": contacts,
+        "tolerances": dict(d.tolerances),
+        "allow_overlap": list(d.allow_overlap),
+    })
     g = sup._graph(probe) if contacts is not None else None
-    tol = float(d.tolerances.get("interference_mm", collide.INTERFERENCE_MM))
-    step = float(d.tolerances.get("path_step_mm", collide.PATH_STEP_MM))
-    clear = float(d.tolerances.get("path_clearance_mm", 0.0))
+    raw_tol = float(d.tolerances.get("interference_mm", collide.INTERFERENCE_MM))
+    raw_step = float(d.tolerances.get("path_step_mm", collide.PATH_STEP_MM))
+    raw_clear = float(d.tolerances.get("path_clearance_mm", 0.0))
+    if not (math.isfinite(raw_tol) and math.isfinite(raw_step) and math.isfinite(raw_clear)):
+        raise ValueError("draft tolerances must be finite floats")
+    tol = max(raw_tol, 0.0)
+    step = max(raw_step, 1e-6)
+    clear = max(raw_clear, 0.0)
     sup_tol = contacts.tol_mm if contacts is not None else sup.TOL_MM
 
     bodies: dict[str, collide.Body] = {}
@@ -1605,6 +1696,14 @@ def propose_assembly(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = N
                     ops.append(AsmOp(seq=seq, title=f"Cure the bond: {desc}", kind="cure", source="proposed",
                                      fixtures=list(asm_fix), reasons=["a bond is followed by its cure"]))
                     seq += 10
+            if not electrical_done and any(bucket[x] == 4 for x in cats) and not any(b == 5 for b, _ in runs):
+                ops.append(AsmOp(seq=seq, title=f"Function test before closing: {desc}", kind="test",
+                                 source="proposed", reasons=["test points before closure"],
+                                 inspection=[InspectionPoint(id="", characteristic="Function check of the installed "
+                                                                                  "equipment", kind="function",
+                                                             method="test procedure", limit_text="pass")]))
+                seq += 10
+                electrical_done = True
             final_orient = cur_orient
 
         own_ops = [o for o in ops if o.seq >= first_seq]
@@ -1656,6 +1755,7 @@ def propose_assembly(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = N
     probe_ops = probe.model_copy(update={"operations": ops})
     owners = sup.op_owners(probe_ops)
     installed: dict[str, list[str]] = {}
+    lid_to_keys: dict[str, dict[str, list[str]]] = {}  # sub_ctx -> {lid: [keys]}
     active: dict[str, list[str]] = {}
     orient_ctx: dict[str, str] = {}
 
@@ -1671,6 +1771,7 @@ def propose_assembly(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = N
             active[ctx] = list(op.fixtures)
         fx = [sup.fixture_key(f) for f in active.get(ctx, []) if sup.fixture_key(f) in bodies]
         have = installed.setdefault(ctx, [])
+        ctx_lids = lid_to_keys.setdefault(ctx, {})
         placed_now: list[str] = []
         geom_locates: dict[str, Locate] = {}
 
@@ -1724,10 +1825,13 @@ def propose_assembly(d: AssemblyDraft, meshes: dict, shop: ShopConfig | None = N
                 ))
 
         have.extend(placed_now)
+        for pk in placed_now:
+            for seg in pk.split("/"):
+                ctx_lids.setdefault(seg, []).append(pk)
         for c in op.consumes:
-            for sub_ctx, keys_sub in list(installed.items()):
-                if sub_ctx != ctx and any(c.line in k.split("/") for k in keys_sub):
-                    have.extend(k for k in keys_sub if k not in have)
+            for sub_ctx, sub_map in lid_to_keys.items():
+                if sub_ctx != ctx and c.line in sub_map:
+                    have.extend(k for k in sub_map[c.line] if k not in have)
 
     probe_ops = probe.model_copy(update={"operations": ops})
     acc = check_access(probe_ops, meshes, shop, bodies=bodies) if bodies else []

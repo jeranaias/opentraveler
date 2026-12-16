@@ -9,9 +9,16 @@ DXF) obeying the >= 40% sheet-width view-scale rule.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
 import math
+import os
 import re
+import threading
+import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -42,7 +49,63 @@ from mfgr.drawing.sheet import (
 )
 from mfgr.model import ShopConfig
 
+_log = logging.getLogger(__name__)
+
 Pt = tuple[float, float]
+
+
+class NestDxfWriteError(OSError):
+    """Raised when writing a manufacturing nest DXF fails atomically."""
+
+
+class NestPathError(ValueError):
+    """Raised when a nest DXF path fails containment or traversal checks."""
+
+
+_NEST_WRITE_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_NEST_LOCKS_GUARD = threading.Lock()
+
+
+def _nest_lock(nest_id: str, revision: str) -> threading.Lock:
+    """Return a per-(nest_id, revision) lock protecting concurrent artifact writes."""
+    key = (nest_id, revision)
+    with _NEST_LOCKS_GUARD:
+        lock = _NEST_WRITE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _NEST_WRITE_LOCKS[key] = lock
+        return lock
+
+
+def _contain_dxf_path(raw: str | Path, upload_root: str | Path | None = None) -> Path:
+    """Validate and resolve a DXF path against traversal escapes, symlinks, and optional upload root."""
+    s = str(raw).strip()
+    if not s:
+        raise NestPathError("DXF path cannot be empty")
+    if "\x00" in s:
+        raise NestPathError("DXF path must not contain null bytes")
+    norm = s.replace("\\", "/")
+    if ".." in Path(norm).parts:
+        raise NestPathError(f"DXF path must not contain parent traversal: {s!r}")
+    p = Path(s)
+    if p.is_symlink():
+        raise NestPathError(f"DXF path must not be a symlink: {s!r}")
+    if upload_root is not None:
+        root = Path(upload_root).resolve()
+        if not root.is_dir():
+            raise NestPathError(f"upload_root does not exist or is not a directory: {upload_root!r}")
+        cand = p if p.is_absolute() else (root / p)
+        if not p.is_absolute():
+            cur = root
+            for part in p.parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    raise NestPathError(f"DXF path traverses symlink component {cur!r}")
+        resolved = cand.resolve()
+        if not resolved.is_relative_to(root):
+            raise NestPathError(f"DXF path {s!r} escapes upload root {str(root)!r}")
+        return resolved
+    return p.resolve()
 
 
 # ---------------------------------------------------------------- Data model (own document type)
@@ -144,6 +207,54 @@ class NestInput(BaseModel):
     status: str | None = None
     checked_by: str = ""
     approved_by: str = ""
+    content_hash: str = ""
+    signer_record: dict | None = None
+
+
+def compute_nest_content_hash(nest: NestInput) -> str:
+    """Compute a deterministic SHA-256 content hash over the nest specification and part geometry."""
+    payload = {
+        "nest_id": nest.nest_id,
+        "revision": nest.revision,
+        "description": nest.description,
+        "material_code": nest.material_code,
+        "stock": (nest.stock_length_mm, nest.stock_width_mm, nest.stock_thickness_mm),
+        "margin_mm": nest.margin_mm,
+        "kerf_mm": nest.kerf_mm,
+        "process": nest.process,
+        "part_map": {
+            k: v.model_dump(mode="json")
+            for k, v in sorted(nest.part_map.items())
+        },
+        "parts": [
+            p.model_dump(mode="json")
+            for p in nest.parts
+        ],
+        "notes": list(nest.notes),
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _is_verified_nest_release(nest: NestInput) -> bool:
+    """Verify independent checker/approver identities, revision match, and SHA-256 integrity."""
+    chk = nest.checked_by.strip()
+    app = nest.approved_by.strip()
+    if not chk or not app or chk.lower() == app.lower():
+        return False
+    rec = nest.signer_record
+    if not isinstance(rec, dict):
+        return False
+    if str(rec.get("rev") or nest.revision).strip() != nest.revision.strip():
+        return False
+    if str(rec.get("checked_by") or "").strip() != chk or str(rec.get("approved_by") or "").strip() != app:
+        return False
+    expected = compute_nest_content_hash(nest)
+    if str(rec.get("content_hash") or "").strip() != expected:
+        return False
+    if nest.content_hash.strip() and nest.content_hash.strip() != expected:
+        return False
+    return True
 
 
 class NestDocument(BaseModel):
@@ -167,6 +278,7 @@ class NestDocument(BaseModel):
     svg_path: str = ""
     pdf_path: str = ""
     dxf_path: str = ""
+    master_dxf_path: str = ""
 
 
 @dataclass
@@ -175,6 +287,8 @@ class NestSheetOut:
     sheet: Sheet
     choice: ScaleChoice
     summary: dict
+    date: str = ""
+    date_source: str = ""
 
 
 # ---------------------------------------------------------------- 2D Polygon geometry helpers
@@ -200,6 +314,8 @@ def _poly_perimeter(pts: list[Pt], closed: bool = True) -> float:
 
 
 def _poly_bbox(pts: list[Pt]) -> Rect:
+    if not pts:
+        raise ValueError("cannot compute bounding box of an empty polygon")
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
     return (min(xs), min(ys), max(xs), max(ys))
@@ -239,7 +355,48 @@ def _poly_edges(poly: list[Pt]) -> list[tuple[Pt, Pt]]:
     if len(poly) < 2:
         return []
     pts = poly[:-1] if len(poly) > 2 and poly[0] == poly[-1] else poly
-    return [(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
+    out: list[tuple[Pt, Pt]] = []
+    n = len(pts)
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        if math.hypot(b[0] - a[0], b[1] - a[1]) >= 1e-9:
+            out.append((a, b))
+    return out
+
+
+class _SegGrid:
+    """Uniform spatial grid indexing 2D line segments for O(1)-expected rect hit queries."""
+
+    def __init__(self, segs: list[tuple[float, float, float, float]], cell_size: float = 20.0) -> None:
+        self.cell_size = max(1.0, float(cell_size))
+        self.segs = segs
+        self.cells: dict[tuple[int, int], list[int]] = {}
+        cs = self.cell_size
+        for idx, (x1, y1, x2, y2) in enumerate(segs):
+            gx0 = math.floor(min(x1, x2) / cs)
+            gx1 = math.floor(max(x1, x2) / cs)
+            gy0 = math.floor(min(y1, y2) / cs)
+            gy1 = math.floor(max(y1, y2) / cs)
+            for gx in range(gx0, gx1 + 1):
+                for gy in range(gy0, gy1 + 1):
+                    self.cells.setdefault((gx, gy), []).append(idx)
+
+    def hits_rect(self, bb: Rect) -> bool:
+        cs = self.cell_size
+        gx0 = math.floor(bb[0] / cs)
+        gx1 = math.floor(bb[2] / cs)
+        gy0 = math.floor(bb[1] / cs)
+        gy1 = math.floor(bb[3] / cs)
+        seen: set[int] = set()
+        for gx in range(gx0, gx1 + 1):
+            for gy in range(gy0, gy1 + 1):
+                for idx in self.cells.get((gx, gy), ()):
+                    if idx in seen:
+                        continue
+                    seen.add(idx)
+                    if seg_hits_rect(*self.segs[idx], bb):
+                        return True
+        return False
 
 
 def _bbox_gap(b1: Rect, b2: Rect) -> float:
@@ -308,6 +465,33 @@ def _best_interior_point(part: NestPart) -> tuple[Pt, float]:
     return best_pt, max(best_d, 0.0)
 
 
+def _fast_dxf_label_point(part: NestPart) -> Pt:
+    """Fast O(edges) interior label point for DXF export; falls back to 15x15 grid only when needed."""
+    if not part.outer:
+        return (0.0, 0.0)
+    x0, y0, x1, y1 = _poly_bbox(part.outer)
+    cands = [((x0 + x1) * 0.5, (y0 + y1) * 0.5)]
+    if len(part.outer) >= 3:
+        n = len(part.outer)
+        cands.append((sum(pt[0] for pt in part.outer) / n, sum(pt[1] for pt in part.outer) / n))
+    edges = _poly_edges(part.outer)
+    for h in part.holes:
+        edges.extend(_poly_edges(h))
+    min_clear = min(5.0, max(1.5, 0.12 * min(x1 - x0, y1 - y0)))
+    for pt in cands:
+        if not _point_in_poly(pt, part.outer):
+            continue
+        if any(_point_in_poly(pt, h) for h in part.holes):
+            continue
+        d = min((_pt_seg_dist(pt, a, b) for a, b in edges), default=0.0)
+        for dx, dy, dia in part.drills:
+            d = min(d, math.hypot(pt[0] - dx, pt[1] - dy) - dia / 2.0)
+        if d >= min_clear:
+            return pt
+    cxy, _ = _best_interior_point(part)
+    return cxy
+
+
 # ---------------------------------------------------------------- Multi-layer DXF I/O (ezdxf)
 
 
@@ -316,6 +500,7 @@ def write_nest_dxf(
     path: str | Path,
     *,
     saved_by: str = "OpenTraveler",
+    watermark: str | None = None,
 ) -> Path:
     """Write a multi-layer CNC nest DXF with SHEET, CUT, SCRIBE, DRILL, USED and LABELS layers.
 
@@ -332,6 +517,8 @@ def write_nest_dxf(
     layer_defs = [
         ("SHEET", 8), ("CUT", 7), ("SCRIBE", 3), ("DRILL", 1), ("USED", 4), ("LABELS", 5),
     ]
+    if watermark:
+        layer_defs.append(("WATERMARK", 9))
     for lname, col in layer_defs:
         doc.layers.add(lname, color=col)
     msp = doc.modelspace()
@@ -351,11 +538,18 @@ def write_nest_dxf(
         for sc in p.scribes:
             if len(sc) >= 2:
                 msp.add_lwpolyline(sc, close=False, dxfattribs={"layer": "SCRIBE"})
-        cxy, _ = _best_interior_point(p)
+        cxy = _fast_dxf_label_point(p)
         msp.add_text(p.nest_id, height=8.0, dxfattribs={"layer": "LABELS", "insert": cxy})
 
     used_x = min(L, max_x + nest.margin_mm)
     msp.add_line((used_x, 0), (used_x, W), dxfattribs={"layer": "USED"})
+    if watermark:
+        wm_h = max(12.0, min(L, W) * 0.06)
+        msp.add_text(
+            str(watermark).strip(),
+            height=wm_h,
+            dxfattribs={"layer": "WATERMARK", "insert": (L * 0.25, W * 0.45), "rotation": 25.0},
+        )
 
     doc.commit_pending_changes()
     doc.update_all()
@@ -375,9 +569,17 @@ def write_nest_dxf(
 
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "wt", encoding=doc.output_encoding, errors="dxfreplace") as fp:
-        tw = TagWriter(fp, write_handles=True, dxfversion=doc.dxfversion)
-        doc.export_sections(tw)
+    tmp = out.parent / f".{out.stem}.{uuid.uuid4().hex}.tmp.dxf"
+    try:
+        with open(tmp, "wt", encoding=doc.output_encoding, errors="dxfreplace") as fp:
+            tw = TagWriter(fp, write_handles=True, dxfversion=doc.dxfversion)
+            doc.export_sections(tw)
+            fp.flush()
+            os.fsync(fp.fileno())
+        os.replace(tmp, out)
+    except Exception as exc:
+        tmp.unlink(missing_ok=True)
+        raise NestDxfWriteError(f"failed to write nest DXF {out}: {exc}") from exc
     return out
 
 
@@ -388,7 +590,11 @@ def _entity_poly(e) -> list[Pt]:
     if etype == "POLYLINE":
         return [(float(v.dxf.location.x), float(v.dxf.location.y)) for v in e.vertices]
     if etype == "LINE":
-        return [(float(e.dxf.start.x), float(e.dxf.start.y)), (float(e.dxf.end.x), float(e.dxf.end.y))]
+        p1 = (float(e.dxf.start.x), float(e.dxf.start.y))
+        p2 = (float(e.dxf.end.x), float(e.dxf.end.y))
+        if math.hypot(p2[0] - p1[0], p2[1] - p1[1]) < 1e-9:
+            return []
+        return [p1, p2]
     if etype == "CIRCLE":
         cx, cy, r = float(e.dxf.center.x), float(e.dxf.center.y), float(e.dxf.radius)
         return [(cx + r * math.cos(2 * math.pi * k / 32), cy + r * math.sin(2 * math.pi * k / 32)) for k in range(32)]
@@ -407,11 +613,13 @@ def load_nest_dxf(
     kerf_mm: float = 3.175,
     process: Literal["cnc_router", "laser", "waterjet", "plasma", "knife"] = "cnc_router",
     part_map: dict[str, NestPartRef] | None = None,
+    upload_root: str | Path | None = None,
 ) -> NestInput:
     """Parse a multi-layer master nest DXF (SHEET, CUT, SCRIBE, DRILL, USED, LABELS) into NestInput."""
     import ezdxf
 
-    doc = ezdxf.readfile(str(dxf_path))
+    safe_path = _contain_dxf_path(dxf_path, upload_root=upload_root)
+    doc = ezdxf.readfile(str(safe_path))
     msp = doc.modelspace()
     sheet_polys: list[list[Pt]] = []
     cut_polys: list[list[Pt]] = []
@@ -445,7 +653,7 @@ def load_nest_dxf(
             if txt:
                 labels.append((txt, (float(ins.x), float(ins.y))))
 
-    # Stock outline dimensions
+    # Stock outline dimensions (fail closed on empty/geometry-less DXFs)
     if sheet_polys:
         sx0, sy0, sx1, sy1 = _poly_bbox([p for pl in sheet_polys for p in pl])
         stock_L, stock_W = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
@@ -453,7 +661,7 @@ def load_nest_dxf(
         sx0, sy0, sx1, sy1 = _poly_bbox([p for pl in cut_polys for p in pl])
         stock_L, stock_W = round(sx1 + margin_mm, 2), round(sy1 + margin_mm, 2)
     else:
-        stock_L, stock_W = 1000.0, 500.0
+        raise ValueError(f"DXF {safe_path} contains no SHEET or CUT contour geometry")
 
     # Separate outer part contours from interior cutouts by polygon containment (largest area first)
     ordered = sorted(cut_polys, key=_poly_area, reverse=True)
@@ -501,11 +709,36 @@ def _pt_poly_dist(pt: Pt, poly: list[Pt]) -> float:
     return min((_pt_seg_dist(pt, a, b) for a, b in _poly_edges(poly)), default=math.inf)
 
 
+def _parse_dxf_label(txt: str, used_codes: set[str]) -> tuple[str, str, str]:
+    """Parse ``CODE [PLY (m/n)] [desc]`` cleanly, only extracting ply suffixes with explicit PLY/LAYUP markers."""
+    toks = txt.split(None, 1)
+    base_code = toks[0]
+    rest = toks[1].strip() if len(toks) > 1 else ""
+    code = base_code
+    m_ply = re.match(r"^(?:PLY|LAYUP)\s*:?\s*\((\d+)/(\d+)\)\s*(.*)$", rest, re.I)
+    if m_ply:
+        code = f"{base_code}-P{m_ply.group(1)}"
+        tail = m_ply.group(3).strip()
+        rest = f"ply {m_ply.group(1)}/{m_ply.group(2)}" + (f" {tail}" if tail else "")
+    elif code in used_codes:
+        suf = 2
+        while f"{base_code}-P{suf}" in used_codes:
+            suf += 1
+        code = f"{base_code}-P{suf}"
+    if code in used_codes:
+        suf = 2
+        while f"{code}-{suf}" in used_codes:
+            suf += 1
+        code = f"{code}-{suf}"
+    return code, base_code, rest
+
+
 def parse_nest_dxf(
     dxf_path: str | Path,
     *,
     prefix: str = "P",
     split_partner_tol_mm: float = 4.0,
+    upload_root: str | Path | None = None,
 ) -> tuple[float, float, list[dict]]:
     """Parse a multi-layer nest DXF (tolerant of varied layer names) with exact two-pass
     spatial point-in-polygon label matching and collinear split-strip pairing.
@@ -521,7 +754,8 @@ def parse_nest_dxf(
     """
     import ezdxf
 
-    doc = ezdxf.readfile(str(dxf_path))
+    safe_path = _contain_dxf_path(dxf_path, upload_root=upload_root)
+    doc = ezdxf.readfile(str(safe_path))
     msp = doc.modelspace()
     sheet_pts: list[Pt] = []
     cut_polys: list[list[Pt]] = []
@@ -543,25 +777,37 @@ def parse_nest_dxf(
             if lay == "SHEET" or "STOCK" in lay or "BORDER" in lay:
                 sheet_pts.extend(pts)
             elif "SCRIBE" in lay or "ENGRAVE" in lay or "GRID" in lay:
-                scribes.append(pts)
+                if _poly_perimeter(pts, closed=False) >= 1e-9:
+                    scribes.append(pts)
             elif any(tok in lay for tok in ("REMNANT", "USED", "NOTE", "DIM", "LABEL", "TEXT", "LEGEND", "TITLE")):
                 continue
             elif len(pts) >= 3:
                 cut_polys.append(pts)
         elif et == "CIRCLE":
             cx, cy, r = float(e.dxf.center.x), float(e.dxf.center.y), float(e.dxf.radius)
-            if "DRILL" in lay or r <= 12.0:
+            if r <= 1e-6:
+                continue
+            if "DRILL" in lay:
                 drills.append((cx, cy, 2.0 * r))
-            else:
+            elif any(tok in lay for tok in ("CUT", "CONTOUR", "PROFILE")):
                 pts = [
                     (cx + r * math.cos(2.0 * math.pi * k / 32), cy + r * math.sin(2.0 * math.pi * k / 32))
                     for k in range(32)
                 ]
                 cut_polys.append(pts)
+            elif "SCRIBE" in lay or "ENGRAVE" in lay:
+                pts = [
+                    (cx + r * math.cos(2.0 * math.pi * k / 32), cy + r * math.sin(2.0 * math.pi * k / 32))
+                    for k in range(33)
+                ]
+                scribes.append(pts)
+            else:
+                _log.warning("Skipping ambiguous CIRCLE (r=%.3f, layer=%r) in %s", r, lay, safe_path)
         elif et == "LINE":
             p1 = (float(e.dxf.start.x), float(e.dxf.start.y))
             p2 = (float(e.dxf.end.x), float(e.dxf.end.y))
-            scribes.append([p1, p2])
+            if math.hypot(p2[0] - p1[0], p2[1] - p1[1]) >= 1e-9:
+                scribes.append([p1, p2])
         elif et in ("TEXT", "MTEXT"):
             txt = (e.dxf.text if et == "TEXT" else e.text).strip()
             ins = e.dxf.insert
@@ -641,26 +887,14 @@ def parse_nest_dxf(
             cands.sort()
             _, best_li, txt = cands[0]
             used_lbl[best_li] = True
-            toks = txt.split(None, 1)
-            base_code = toks[0]
-            rest = toks[1].strip() if len(toks) > 1 else ""
-            code = base_code
-            m_ply = re.match(r"^\((\d+)/(\d+)\)\s*(.*)$", rest)
-            if m_ply:
-                code = f"{base_code}-P{m_ply.group(1)}"
-                tail = m_ply.group(3).strip()
-                rest = f"ply {m_ply.group(1)}/{m_ply.group(2)}" + (f" {tail}" if tail else "")
-            elif code in used_codes:
-                suf = 2
-                while f"{base_code}-P{suf}" in used_codes:
-                    suf += 1
-                code = f"{base_code}-P{suf}"
+            code, base_code, rest = _parse_dxf_label(txt, used_codes)
             p["nest_id"] = code
             p["base_code"] = base_code
             p["label_desc"] = rest
             used_codes.add(code)
 
     # Pass 2: Collinear split-strip pairing for remaining unlabeled contours, then strict edge-distance fallback
+    split_paired: set[int] = set()
     for p in parts:
         if p["nest_id"]:
             continue
@@ -672,7 +906,7 @@ def parse_nest_dxf(
         best_gap = math.inf
         if is_horiz or is_vert:
             for q in parts:
-                if q is p or not q["nest_id"] or q["nest_id"].endswith(("A", "B")):
+                if q is p or not q["nest_id"] or id(q) in split_paired:
                     continue
                 qbb = q["bbox"]
                 qw, qh = qbb[2] - qbb[0], qbb[3] - qbb[1]
@@ -702,6 +936,8 @@ def parse_nest_dxf(
                 p["label_desc"] = f"{bdesc} (aft seg)".strip()
             p["base_code"] = base
             partner["base_code"] = base
+            split_paired.add(id(p))
+            split_paired.add(id(partner))
             used_codes.update({p["nest_id"], partner["nest_id"]})
             continue
 
@@ -715,20 +951,7 @@ def parse_nest_dxf(
                 best_d, best_li = d, li
         if best_li is not None:
             used_lbl[best_li] = True
-            toks = labels[best_li][2].split(None, 1)
-            base_code = toks[0]
-            rest = toks[1].strip() if len(toks) > 1 else ""
-            code = base_code
-            m_ply = re.match(r"^\((\d+)/(\d+)\)\s*(.*)$", rest)
-            if m_ply:
-                code = f"{base_code}-P{m_ply.group(1)}"
-                tail = m_ply.group(3).strip()
-                rest = f"ply {m_ply.group(1)}/{m_ply.group(2)}" + (f" {tail}" if tail else "")
-            if code in used_codes:
-                suf = 2
-                while f"{base_code}-P{suf}" in used_codes:
-                    suf += 1
-                code = f"{base_code}-P{suf}"
+            code, base_code, rest = _parse_dxf_label(labels[best_li][2], used_codes)
             p["nest_id"] = code
             p["base_code"] = base_code
             p["label_desc"] = rest
@@ -747,26 +970,32 @@ def parse_nest_dxf(
 
 def _rotate_part_dict(p: dict, deg: float) -> dict:
     """Rotate all geometry of a parsed nest part dict by ``deg`` CCW and normalize bbox to (0, 0)."""
+    outer_in = p.get("outer")
+    if not outer_in or len(outer_in) < 3:
+        raise ValueError(f"nest part {p.get('nest_id', '<unknown>')!r} has missing or degenerate outer contour")
     rad = math.radians(deg)
     ca, sa = math.cos(rad), math.sin(rad)
 
     def _rot(pt: Pt) -> Pt:
         return (pt[0] * ca - pt[1] * sa, pt[0] * sa + pt[1] * ca)
 
-    outer = [_rot(pt) for pt in p["outer"]]
-    holes = [[_rot(pt) for pt in hl] for hl in p.get("holes", [])]
-    drills = [(*_rot((x, y)), d) for x, y, d in p.get("drills", [])]
-    scribes = [[_rot(pt) for pt in sc] for sc in p.get("scribes", [])]
+    outer = [_rot(pt) for pt in outer_in]
+    holes = [[_rot(pt) for pt in hl] for hl in (p.get("holes") or [])]
+    drills = [(*_rot((x, y)), d) for x, y, d in (p.get("drills") or [])]
+    scribes = [[_rot(pt) for pt in sc] for sc in (p.get("scribes") or [])]
     x0, y0, x1, y1 = _poly_bbox(outer)
+    pw, ph = x1 - x0, y1 - y0
+    prior_deg = float(p.get("rotated_deg", 0.0) or 0.0)
     return {
         **p,
         "outer": [(x - x0, y - y0) for x, y in outer],
         "holes": [[(x - x0, y - y0) for x, y in hl] for hl in holes],
         "drills": [(x - x0, y - y0, d) for x, y, d in drills],
         "scribes": [[(x - x0, y - y0) for x, y in sc] for sc in scribes],
-        "w": x1 - x0,
-        "h": y1 - y0,
-        "rotated_deg": round(deg, 2),
+        "w": pw,
+        "h": ph,
+        "bbox": (0.0, 0.0, pw, ph),
+        "rotated_deg": round((prior_deg + deg) % 360.0, 2),
     }
 
 
@@ -783,7 +1012,9 @@ def repack_nest_to_bed(
     """Repack parsed nest parts onto standard-size router bed sheets with optional spar-scribe
     ``0° WARP`` alignment and L/R twin orientation consistency."""
     norm: list[dict] = []
-    for p in raw_parts:
+    for idx_p, p in enumerate(raw_parts):
+        if not isinstance(p, dict) or not p.get("outer") or len(p["outer"]) < 3:
+            raise ValueError(f"raw_parts[{idx_p}] missing valid outer polygon (>= 3 points)")
         bb = p.get("bbox") or _poly_bbox(p["outer"])
         w, h = bb[2] - bb[0], bb[3] - bb[1]
         deg = 0.0
@@ -808,15 +1039,20 @@ def repack_nest_to_bed(
         norm.append(_rotate_part_dict(p, deg))
 
     if align_symmetric_twins:
-        # Align L/R twin panels whose W/H are swapped by 90° (e.g. G35 328.5x330 vs G33/G34/G36 330x328.5)
-        for i, a in enumerate(norm):
+        # Align L/R twin panels using an immutable pre-pass snapshot so rotation is order-independent
+        snapshot = list(norm)
+        aligned: list[dict] = []
+        for i, a in enumerate(snapshot):
             if a["w"] > 100.0 and a["h"] > 100.0 and a["h"] > a["w"]:
                 twins = [
-                    b for b in norm
-                    if abs(b["w"] - a["h"]) < 1.5 and abs(b["h"] - a["w"]) < 1.5 and b["w"] > b["h"]
+                    b for j, b in enumerate(snapshot)
+                    if j != i and abs(b["w"] - a["h"]) < 1.5 and abs(b["h"] - a["w"]) < 1.5 and b["w"] > b["h"]
                 ]
                 if twins:
-                    norm[i] = _rotate_part_dict(a, 90.0)
+                    aligned.append(_rotate_part_dict(a, 90.0))
+                    continue
+            aligned.append(a)
+        norm = aligned
 
     # Shelf-pack tallest-first onto stock_length_mm x stock_width_mm beds
     norm.sort(key=lambda d: (-d["h"], -d["w"], d.get("nest_id", "")))
@@ -844,12 +1080,14 @@ def repack_nest_to_bed(
                     shelves.append([y_new, ph, margin_mm + pw + gap_mm])
                     ok = True
             if ok:
+                shifted_outer = [(x + ox, y + oy) for x, y in p["outer"]]
                 placed.append({
                     **p,
-                    "outer": [(x + ox, y + oy) for x, y in p["outer"]],
-                    "holes": [[(x + ox, y + oy) for x, y in hl] for hl in p["holes"]],
-                    "drills": [(x + ox, y + oy, d) for x, y, d in p["drills"]],
-                    "scribes": [[(x + ox, y + oy) for x, y in sc] for sc in p["scribes"]],
+                    "outer": shifted_outer,
+                    "holes": [[(x + ox, y + oy) for x, y in hl] for hl in (p.get("holes") or [])],
+                    "drills": [(x + ox, y + oy, d) for x, y, d in (p.get("drills") or [])],
+                    "scribes": [[(x + ox, y + oy) for x, y in sc] for sc in (p.get("scribes") or [])],
+                    "bbox": _poly_bbox(shifted_outer),
                 })
             else:
                 next_rem.append(p)
@@ -863,10 +1101,11 @@ def repack_nest_to_bed(
 # ---------------------------------------------------------------- Cut order, Metrics, and Checks
 
 
-def _resolve_parts(nest: NestInput) -> list[NestPart]:
+def _resolve_parts(nest: NestInput, parts_override: list[NestPart] | None = None) -> list[NestPart]:
     """Ensure parts carry part_number / revision / description / thickness / warp populated from ``part_map``."""
+    src_parts = nest.parts if parts_override is None else parts_override
     out: list[NestPart] = []
-    for p in nest.parts:
+    for p in src_parts:
         ref = nest.part_map.get(p.nest_id)
         if ref is not None:
             upd = {}
@@ -884,6 +1123,13 @@ def _resolve_parts(nest: NestInput) -> list[NestPart]:
         else:
             out.append(p)
     return out
+
+
+def _net_poly_area_mm2(p: NestPart) -> float:
+    """Unsigned net polygon area (outer minus unsigned holes, clamped >= 0)."""
+    outer_a = abs(_poly_area(p.outer))
+    holes_a = sum(abs(_poly_area(h)) for h in p.holes)
+    return max(0.0, outer_a - holes_a)
 
 
 def plan_cut_order(parts: list[NestPart]) -> tuple[list[CutStep], dict[str, int]]:
@@ -976,8 +1222,7 @@ def compute_nest_metrics(nest: NestInput, parts: list[NestPart]) -> NestMetrics:
     max_x = 0.0
     total_cut = 0.0
     for p in parts:
-        a = _poly_area(p.outer) - sum(_poly_area(h) for h in p.holes)
-        net_area += max(a, 0.0)
+        net_area += _net_poly_area_mm2(p)
         if p.outer:
             max_x = max(max_x, max(pt[0] for pt in p.outer))
             total_cut += _poly_perimeter(p.outer, closed=True)
@@ -1132,25 +1377,51 @@ def check_nest(
     expected_cut_list: list[str] | tuple[str, ...] | dict[str, int] | None = None,
     all_sheets: list[NestInput] | tuple[NestInput, ...] | None = None,
     include_extended: bool = True,
+    seg_grid: _SegGrid | None = None,
 ) -> list[NestCheck]:
     """Run automated manufacturing nest checks NST-01..NST-08."""
+    parts = _resolve_parts(nest, parts_override=parts)
     out: list[NestCheck] = []
     L, W, m = nest.stock_length_mm, nest.stock_width_mm, nest.margin_mm
 
-    # NST-01: All nested contours lie inside stock margin
+    def _in_margin(x: float, y: float) -> bool:
+        return (m - 1e-3) <= x <= (L - m + 1e-3) and (m - 1e-3) <= y <= (W - m + 1e-3)
+
+    # NST-01: All nested contours, holes, drills (+/- r) and scribes lie inside stock margin
     f01: list[str] = []
     for p in parts:
+        if len(p.outer) < 3:
+            f01.append(f"{p.nest_id}: missing or degenerate outer contour (< 3 vertices)")
+            continue
         x0, y0, x1, y1 = _poly_bbox(p.outer)
         if x0 < m - 1e-3 or y0 < m - 1e-3 or x1 > L - m + 1e-3 or y1 > W - m + 1e-3:
             f01.append(f"{p.nest_id} ({x0:.1f},{y0:.1f})-({x1:.1f},{y1:.1f}) violates {m:g} mm stock margin "
                        f"on {L:g}x{W:g} mm sheet")
+        for hi, h in enumerate(p.holes, start=1):
+            if any(not _in_margin(hx, hy) for hx, hy in h):
+                hx0, hy0, hx1, hy1 = _poly_bbox(h)
+                f01.append(f"{p.nest_id} hole #{hi} ({hx0:.1f},{hy0:.1f})-({hx1:.1f},{hy1:.1f}) violates "
+                           f"{m:g} mm stock margin on {L:g}x{W:g} mm sheet")
+        for di, (dx, dy, dia) in enumerate(p.drills, start=1):
+            r = max(0.0, float(dia)) * 0.5
+            if (dx - r < m - 1e-3 or dx + r > L - m + 1e-3
+                    or dy - r < m - 1e-3 or dy + r > W - m + 1e-3):
+                f01.append(f"{p.nest_id} drill #{di} ({dx:.1f},{dy:.1f}, Ø{dia:g}) violates "
+                           f"{m:g} mm stock margin on {L:g}x{W:g} mm sheet")
+        for si, sc in enumerate(p.scribes, start=1):
+            if any(not _in_margin(sx, sy) for sx, sy in sc):
+                f01.append(f"{p.nest_id} scribe #{si} violates {m:g} mm stock margin on {L:g}x{W:g} mm sheet")
     out.append(NestCheck(id="NST-01", name="Contours inside stock margin", ok=not f01,
                          severity="critical", findings=f01))
 
     # NST-02: Minimum part-to-part gap exceeds tool/kerf diameter
     f02: list[str] = []
     for i, a in enumerate(parts):
+        if len(a.outer) < 3:
+            continue
         for b in parts[i + 1:]:
+            if len(b.outer) < 3:
+                continue
             d = _poly_poly_dist(a.outer, b.outer, cutoff=nest.kerf_mm)
             if d < nest.kerf_mm - 1e-3:
                 f02.append(f"{a.nest_id} and {b.nest_id} clearance {d:.2f} mm < kerf/bit {nest.kerf_mm:g} mm")
@@ -1172,10 +1443,11 @@ def check_nest(
             for nb, bb in label_boxes[i + 1:]:
                 if rects_overlap(rect_inflate(ba, -0.1), rect_inflate(bb, -0.1)):
                     f04.append(f"label '{na}' overlaps label '{nb}'")
-        if contour_segs_sheet:
+        grid = seg_grid if seg_grid is not None else (_SegGrid(contour_segs_sheet) if contour_segs_sheet else None)
+        if grid is not None:
             for na, ba in label_boxes:
                 inner = rect_inflate(ba, -0.15)
-                if any(seg_hits_rect(*sg, inner) for sg in contour_segs_sheet):
+                if grid.hits_rect(inner):
                     f04.append(f"label '{na}' overlaps a cut contour")
     out.append(NestCheck(id="NST-04", name="Label clearance from contours and labels", ok=not f04,
                          severity="major", findings=f04[:20]))
@@ -1225,7 +1497,7 @@ def _resolve_material(material_code: str, shop: ShopConfig | None) -> str:
 def _format_material_with_thk(mat_label: str, thk_mm: float) -> str:
     """Append thickness '(T mm)' only when not already stated in ``mat_label``."""
     thk_s = f"{thk_mm:g}"
-    if re.search(rf"(?<!\d){re.escape(thk_s)}\s*mm\b", mat_label, re.I):
+    if re.search(rf"(?<![\d.]){re.escape(thk_s)}\s*mm\b", mat_label, re.I):
         return mat_label
     return f"{mat_label} ({thk_s} mm)"
 
@@ -1332,33 +1604,48 @@ def _draw_toolpath_legend(
             items.append(("drill", f"DRILL — {d_txt}PILOT HOLE (CUT BEFORE PROFILE)"))
     items.append(("margin", "MARGIN / USED — STOCK KEEP-IN BORDER & USED-LENGTH LINE"))
 
-    body_h = height - hdr_h - 2.0
-    row_h = body_h / max(len(items), 1)
-    y_cur = y1 - hdr_h - 1.0 - row_h / 2.0
+    body_h = max(4.0, height - hdr_h - 2.0)
+    min_item_fs = fs if fs >= 2.5 else min(fs, 2.0)
     sw_x0, sw_x1 = x0 + 3.5, x0 + 16.5
     txt_x = sw_x1 + 3.5
-    max_tw = x1 - txt_x - 2.0
-
+    max_tw = max(12.0, x1 - txt_x - 2.0)
+    rendered_items: list[tuple[str, list[str], float]] = []
     for kind, desc in items:
+        ds, dfs = _fit_text(desc, fs, max_tw, floor=min_item_fs)
+        if text_width(ds, dfs) > max_tw:
+            lines = wrap_text(desc, fs, max_tw) or [desc]
+            rendered_items.append((kind, lines, fs))
+        else:
+            rendered_items.append((kind, [ds], dfs))
+
+    total_lines = sum(len(lns) for _, lns, _ in rendered_items)
+    n_items = max(len(rendered_items), 1)
+    max_dfs = max((dfs for _, _, dfs in rendered_items), default=fs)
+    raw_pitch = max(max_dfs * 1.25, body_h / max(total_lines + 0.35 * max(0, n_items - 1), 1.0))
+    scale_y = min(1.0, body_h / max(total_lines * raw_pitch, 1e-6))
+    line_pitch = raw_pitch * scale_y
+    extra_gap = max(0.0, (body_h - total_lines * line_pitch) / max(n_items, 1))
+
+    y_cur = y1 - hdr_h - 1.0 - 0.5 * line_pitch
+
+    for kind, lines, dfs in rendered_items:
+        sw_y = y_cur - 0.5 * (len(lines) - 1) * line_pitch
         if kind == "cut":
-            sh.add(Line(sw_x0, y_cur, sw_x1, y_cur, layer=VISIBLE, style="visible", owner=own))
+            sh.add(Line(sw_x0, sw_y, sw_x1, sw_y, layer=VISIBLE, style="visible", owner=own))
         elif kind == "scribe":
-            sh.add(Line(sw_x0, y_cur, sw_x1, y_cur, layer=DIMS, style="hidden_thin",
+            sh.add(Line(sw_x0, sw_y, sw_x1, sw_y, layer=DIMS, style="hidden_thin",
                         stroke_rgb=_SCRIBE_RGB, owner=own))
         elif kind == "drill":
-            cx, cy = 0.5 * (sw_x0 + sw_x1), y_cur
+            cx, cy = 0.5 * (sw_x0 + sw_x1), sw_y
             sh.add(Circle(cx, cy, 1.35, layer=VISIBLE, style="medium", stroke_rgb=_DRILL_RGB, owner=own))
             sh.add(Line(cx - 2.4, cy, cx + 2.4, cy, layer=CENTER, style="thin", stroke_rgb=_DRILL_RGB, owner=own))
             sh.add(Line(cx, cy - 2.4, cx, cy + 2.4, layer=CENTER, style="thin", stroke_rgb=_DRILL_RGB, owner=own))
         else:
-            sh.add(Line(sw_x0, y_cur, sw_x1, y_cur, layer=HIDDEN, style="hidden", owner=own))
-        ds, dfs = _fit_text(desc, fs, max_tw, floor=min(fs, 2.0))
-        if text_width(ds, dfs) > max_tw:
-            lines = wrap_text(desc, dfs, max_tw)
-            sh.add(Text(txt_x, y_cur, lines[0], dfs, anchor="start", layer=TEXT, owner=own, kind="label"))
-        else:
-            sh.add(Text(txt_x, y_cur, ds, dfs, anchor="start", layer=TEXT, owner=own, kind="label"))
-        y_cur -= row_h
+            sh.add(Line(sw_x0, sw_y, sw_x1, sw_y, layer=HIDDEN, style="hidden", owner=own))
+        for ln in lines:
+            sh.add(Text(txt_x, y_cur, ln, dfs, anchor="start", layer=TEXT, owner=own, kind="label"))
+            y_cur -= line_pitch
+        y_cur -= extra_gap
     return (x0, y0, x1, y1)
 
 
@@ -1372,10 +1659,24 @@ def _draw_notes_block(
     *,
     fs: float = 2.5,
     owner: str = "notes",
+    dropped_out: list[str] | None = None,
 ) -> Rect:
     """Render numbered ASME Y14.100 general & specific notes wrapped cleanly with zero ellipsis."""
     cur_fs = fs
-    avail_h = max(12.0, y_top - y_bot_min)
+    avail_h = y_top - y_bot_min
+    min_fs = 2.0
+    if avail_h < cur_fs * 2.5:
+        for idx, raw in enumerate(notes, start=1):
+            txt = re.sub(r"\s+", " ", str(raw or "")).strip()
+            if txt:
+                msg = f"{idx}. {txt}"
+                if dropped_out is not None:
+                    dropped_out.append(msg)
+        if dropped_out:
+            _log.warning("Notes block omitted %d line(s): available height %.1f mm below floor",
+                         len(dropped_out), avail_h)
+        return (x0, max(y_bot_min, y_top), x0 + width, y_top)
+
     lines: list[str] = []
     while True:
         lh = cur_fs * 1.42
@@ -1390,17 +1691,21 @@ def _draw_notes_block(
             sub = wrap_text(txt, cur_fs, max(20.0, width - p_w - 2.0))
             for si, sl in enumerate(sub):
                 wrapped.append((prefix if si == 0 else "   ") + sl)
-        if hdr_h + len(wrapped) * lh <= avail_h or cur_fs <= 2.0:
+        if hdr_h + len(wrapped) * lh <= avail_h or cur_fs <= min_fs:
             lines = wrapped
             break
-        cur_fs = max(2.0, round(cur_fs - 0.1, 2))
+        cur_fs = max(min_fs, round(cur_fs - 0.1, 2))
 
     lh = cur_fs * 1.42
     sh.add(Text(x0, y_top - cur_fs * 0.6, "NOTES:", max(cur_fs, 2.5 if fs >= 2.5 else 2.2),
                 bold=True, anchor="start", layer=TEXT, owner=owner, kind="note"))
     y = y_top - cur_fs * 1.8 - 1.5
-    for ln in lines:
+    for idx, ln in enumerate(lines):
         if y - cur_fs * 0.5 < y_bot_min:
+            rem = lines[idx:]
+            if dropped_out is not None:
+                dropped_out.extend(rem)
+            _log.warning("Notes block truncated %d line(s) at bottom floor %.1f mm", len(rem), y_bot_min)
             break
         sh.add(Text(x0, y, ln, cur_fs, anchor="start", layer=TEXT, owner=owner, kind="note"))
         y -= lh
@@ -1433,26 +1738,57 @@ def _build_nest_notes(nest: NestInput) -> list[str]:
     return out
 
 
+_PLACEHOLDER_DATE = "2026-01-01"
+
+
+def _resolve_nest_date(nest: NestInput, date: str | None) -> tuple[str, str]:
+    """Resolve drawing date (UTC today when None) and reject placeholder dates on released nests."""
+    if date is None:
+        resolved = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        source = "utc_now"
+    else:
+        resolved = str(date).strip()
+        if not resolved:
+            raise ValueError("drawing date cannot be empty")
+        source = "caller"
+    verified_release = _is_verified_nest_release(nest)
+    has_placeholder_rev = any(
+        len(row) >= 4 and str(row[3]).strip() == _PLACEHOLDER_DATE
+        for row in (nest.revisions or [])
+    )
+    if verified_release and (resolved == _PLACEHOLDER_DATE or has_placeholder_rev):
+        raise ValueError(
+            f"verified released nest {nest.nest_id} rev {nest.revision} cannot carry "
+            f"placeholder date {_PLACEHOLDER_DATE!r}"
+        )
+    if resolved == _PLACEHOLDER_DATE:
+        _log.warning("Nest %s rev %s rendered with placeholder date %s", nest.nest_id, nest.revision, _PLACEHOLDER_DATE)
+    return resolved, source
+
+
 def nest_sheet(
     nest: NestInput,
     shop: ShopConfig | None = None,
     *,
     requested_sheet: str = "A3",
-    date: str = "2026-01-01",
+    date: str | None = None,
     show_cut_path: bool = True,
     expected_cut_list: list[str] | tuple[str, ...] | dict[str, int] | None = None,
     all_sheets: list[NestInput] | tuple[NestInput, ...] | None = None,
     include_all_checks: bool = False,
+    upload_root: str | Path | None = None,
 ) -> NestSheetOut:
     """Generate a standalone manufacturing nest layout sheet (separate from part drawings)."""
     if nest.dxf_path and not nest.parts:
+        safe_in = _contain_dxf_path(nest.dxf_path, upload_root=upload_root)
         nest = load_nest_dxf(
-            nest.dxf_path, nest_id=nest.nest_id, material_code=nest.material_code,
+            safe_in, nest_id=nest.nest_id, material_code=nest.material_code,
             stock_thickness_mm=nest.stock_thickness_mm, revision=nest.revision,
             description=nest.description, margin_mm=nest.margin_mm, kerf_mm=nest.kerf_mm,
-            process=nest.process, part_map=nest.part_map,
+            process=nest.process, part_map=nest.part_map, upload_root=upload_root,
         )
 
+    resolved_date, date_source = _resolve_nest_date(nest, date)
     parts = _resolve_parts(nest)
     cut_order, prof_rank = plan_cut_order(parts)
     metrics = compute_nest_metrics(nest, parts)
@@ -1492,8 +1828,8 @@ def nest_sheet(
     rev_rect: Rect | None = None
     if use_asme:
         fx0, fy0, fx1, fy1 = tb.draw_zoned_border(sh)
-        rev_rows = nest.revisions or [(nest.revision, "ALL", f"Rev {nest.revision} CNC nest layout (pending sign-off)", date, "")]
-        rev_rect = tb.draw_revision_block(sh, rows=rev_rows, rev=nest.revision, date=date, width=col_w)
+        rev_rows = nest.revisions or [(nest.revision, "ALL", f"Rev {nest.revision} CNC nest layout (pending sign-off)", resolved_date, "")]
+        rev_rect = tb.draw_revision_block(sh, rows=rev_rows, rev=nest.revision, date=resolved_date, width=col_w)
         tbr = tb.draw_asme_title_block(
             sh,
             part_number=nest.nest_id,
@@ -1503,16 +1839,16 @@ def nest_sheet(
             finish=f"{nest.process.replace('_', ' ').upper()} | KERF Ø{nest.kerf_mm:g} mm",
             scale=choice.scale_text,
             sheet_no="1 OF 1",
-            date=date,
+            date=resolved_date,
             owner=owner_name,
             project=nest.project or "",
             variant="CNC Nest",
             mass="-",
             drawing_type="NEST LAYOUT",
-            drawn_by=f"{owner_name} {date}".strip(),
+            drawn_by=f"{owner_name} {resolved_date}".strip(),
             checked_by=nest.checked_by,
             approved_by=nest.approved_by,
-            status=nest.status or ("RELEASED" if (nest.checked_by and nest.approved_by) else "CHECK PRINT"),
+            status=_resolve_nest_status(nest),
         )
     else:
         extra: list[tuple[str, str]] = [("DOC TYPE", "NEST LAYOUT")]
@@ -1533,7 +1869,7 @@ def nest_sheet(
                 finish=f"{nest.process.replace('_', ' ').upper()} | KERF {nest.kerf_mm:g} MM",
                 scale=choice.scale_text,
                 sheet_no="1 OF 1",
-                date=date,
+                date=resolved_date,
                 size=choice.sheet_size,
             )
         finally:
@@ -1553,11 +1889,13 @@ def nest_sheet(
         ox = fx0 + 24.0 + max(0.0, ((fx1 - fx0 - right_panel_w) - 36.0 - nest_w_s) / 2.0)
         oy = tbr[3] + 28.0 + max(0.0, (fy1 - (tbr[3] + 28.0) - 24.0 - nest_h_s) / 2.0)
     elif use_asme:
+        right_panel_w = col_w
         # Upper-left zone above Legend/Warp/Notes; leave leader bay to right & below stock outline
         left_zone_w = right_col_x0 - fx0 - 8.0
         ox = fx0 + 24.0 + max(0.0, min(14.0, (left_zone_w - 30.0 - nest_w_s) * 0.25))
         oy = fy1 - 28.0 - nest_h_s
     else:
+        right_panel_w = col_w
         ox = fx0 + 24.0 + max(0.0, (tbr[0] - fx0 - 34.0 - nest_w_s) / 2.0)
         oy = fy0 + 52.0 + max(0.0, (fy1 - fy0 - 74.0 - nest_h_s) / 2.0)
 
@@ -1678,11 +2016,18 @@ def nest_sheet(
     placed_labels: list[tuple[Text, Pt | None, bool]] = []  # (Text, leader_anchor_or_None, is_inside)
     stock_edges_sheet = [(a[0], a[1], b[0], b[1]) for a, b in _poly_edges(stk_pts)]
 
-    # Open region bounds for external leader callouts
+    # Open region bounds for external leader callouts derived from the computed right_panel_w
     ext_x_min = fx0 + 4.0
-    ext_x_max = (right_col_x0 - 4.0) if not nest_above_tb else (fx1 - 122.0)
+    if not nest_above_tb:
+        ext_x_max = right_col_x0 - 4.0
+    elif right_panel_w > 0:
+        ext_x_max = fx1 - right_panel_w - 6.0
+    else:
+        ext_x_max = fx1 - 4.0
     ext_y_min = (y_s0 - 34.0) if use_asme else (tbr[3] + 6.0)
     ext_y_max = y_s1 + 2.0
+    contour_grid = _SegGrid(contour_segs_sheet)
+    all_edges_grid = _SegGrid(contour_segs_sheet + stock_edges_sheet)
 
     # Place larger parts first so their interior labels claim interior whitespace cleanly
     parts_by_area = sorted(parts, key=lambda p: -_poly_area(p.outer))
@@ -1704,7 +2049,7 @@ def nest_sheet(
                 safe_bb = (bb_c[0] - pad_x, bb_c[1] - pad_y, bb_c[2] + pad_x, bb_c[3] + pad_y)
             else:
                 safe_bb = rect_inflate(bb_c, 0.15)
-            if any(seg_hits_rect(*sg, safe_bb) for sg in contour_segs_sheet):
+            if contour_grid.hits_rect(safe_bb):
                 return False
             if any(rects_overlap(rect_inflate(bb_c, 0.35), ob) for _, ob in label_boxes):
                 return False
@@ -1756,7 +2101,6 @@ def nest_sheet(
         # Stage 2: Collision-free external leader callout in open sheet/margin whitespace
         if chosen_t is None:
             chosen_inside = False
-            all_edges = contour_segs_sheet + stock_edges_sheet
             ext_lbl = compact_txt if is_long_id else tag_txt
             if ext_lbl == compact_txt:
                 used_compact_ord = True
@@ -1767,7 +2111,7 @@ def nest_sheet(
                 # Avoid overlapping left vertical dimension band
                 if bb_c[0] < x_s0 - 1.5 and bb_c[3] > y_s0 - 2.0:
                     return False
-                if any(seg_hits_rect(*sg, rect_inflate(bb_c, 0.3)) for sg in all_edges):
+                if all_edges_grid.hits_rect(rect_inflate(bb_c, 0.3)):
                     return False
                 # Must not sit inside another part polygon
                 cx_b, cy_b = 0.5 * (bb_c[0] + bb_c[2]), 0.5 * (bb_c[1] + bb_c[3])
@@ -1843,26 +2187,28 @@ def nest_sheet(
                     stroke_rgb=(0.65, 0.68, 0.72) if not is_inside else None, owner=t_lbl.owner))
         sh.add(t_lbl)
 
-    # ---- Run NST-01..NST-08 checks (including NST-04 label clearance & R3 NST-06..08!)
-    all_checks = check_nest(
-        nest, parts, cut_order, label_boxes=label_boxes, contour_segs_sheet=contour_segs_sheet,
-        expected_cut_list=expected_cut_list, all_sheets=all_sheets, include_extended=True,
-    )
+    # ---- Run NST-01..NST-08 checks (only compute extended NST-06..08 when active!)
+    inst_keys = [(p.instance_id or p.nest_id).strip() for p in parts]
+    has_dup_cuts = len(set(inst_keys)) < len(inst_keys)
     ext_active = (
         include_all_checks
         or expected_cut_list is not None
         or all_sheets is not None
+        or has_dup_cuts
         or any(p.thickness_mm is not None or p.warp_angle_deg is not None or p.placed_angle_deg is not None
                for p in parts)
-        or any(not c.ok for c in all_checks if c.id in ("NST-06", "NST-07", "NST-08"))
     )
-    checks = all_checks if ext_active else [c for c in all_checks if c.id not in ("NST-06", "NST-07", "NST-08")]
+    checks = check_nest(
+        nest, parts, cut_order, label_boxes=label_boxes, contour_segs_sheet=contour_segs_sheet,
+        expected_cut_list=expected_cut_list, all_sheets=all_sheets,
+        include_extended=ext_active, seg_grid=contour_grid,
+    )
 
     # ---- Build Nested Parts Index table data
     parts_index: list[dict] = []
     for p in sorted(parts, key=lambda x: (prof_rank.get(x.nest_id, 999), x.nest_id)):
         x0, y0, x1, y1 = _poly_bbox(p.outer)
-        area_cm2 = round((_poly_area(p.outer) - sum(_poly_area(h) for h in p.holes)) / 100.0, 1)
+        area_cm2 = round(_net_poly_area_mm2(p) / 100.0, 1)
         parts_index.append({
             "cut_order": prof_rank.get(p.nest_id, 0),
             "nest_id": p.nest_id,
@@ -1990,20 +2336,105 @@ def nest_sheet(
         sheet_notes[0] = f"{sheet_notes[0]} COMPACT '#ORD' TAGS KEY TO ORD COLUMN IN NESTED PARTS INDEX."
     dom_drill = round(sum(drill_dias) / len(drill_dias), 2) if drill_dias else None
 
+    dropped_notes: list[str] = []
+    idx_overflow_rows = 0
+
+    def _fit_idx_cols(
+        total_w: float,
+        fixed_specs: list[tuple[str, float, str]],
+        desc_idx: int,
+        min_desc: float = 24.0,
+    ) -> list[tuple[str, float, str]]:
+        fixed_sum = sum(w for i, (_, w, _) in enumerate(fixed_specs) if i != desc_idx)
+        rem = total_w - fixed_sum
+        if rem >= min_desc:
+            out_c: list[tuple[str, float, str]] = []
+            for i, (nm, w, al) in enumerate(fixed_specs):
+                out_c.append((nm, rem, al) if i == desc_idx else (nm, w, al))
+            return out_c
+        avail_fixed = max(total_w - min_desc, 20.0)
+        scale_f = avail_fixed / max(fixed_sum, 1.0)
+        out_c = []
+        used_w = 0.0
+        for i, (nm, w, al) in enumerate(fixed_specs):
+            if i != desc_idx:
+                sw = round(w * scale_f, 1)
+                used_w += sw
+                out_c.append((nm, sw, al))
+            else:
+                out_c.append((nm, 0.0, al))
+        nm, _, al = out_c[desc_idx]
+        out_c[desc_idx] = (nm, max(min_desc, round(total_w - used_w, 1)), al)
+        return out_c
+
+    def _fit_idx_rows_to_height(
+        cols: list[tuple[str, float, str]],
+        rows: list[list[str]],
+        avail_h: float,
+        cand_sizes: tuple[float, ...],
+        allow_wrap: bool,
+    ) -> tuple[float, float, list[list[str]], int]:
+        chosen_fs = cand_sizes[-1]
+        chosen_rh = 4.2
+        rows_draw = list(rows)
+        for cand_fs in cand_sizes:
+            hdr_est = max(5.6, cand_fs + 3.2) + max(5.4, cand_fs + 3.0)
+            rh_est = max(3.6, cand_fs * 1.25 + 1.6)
+            tot_est = hdr_est
+            for row in rows:
+                ml = max(
+                    (len(wrap_text(str(val), cand_fs, max(4.0, cw - 2.0))) if allow_wrap else 1)
+                    for (_, cw, _), val in zip(cols, row)
+                )
+                tot_est += max(rh_est, ml * (cand_fs * 1.25) + 1.6)
+            chosen_fs = cand_fs
+            chosen_rh = min(6.0, max(3.6, (avail_h - hdr_est) / max(len(rows), 1)))
+            if tot_est <= avail_h:
+                return chosen_fs, chosen_rh, rows_draw, 0
+        # Even smallest font overflows avail_h: trim rows safely so table stays strictly above title block
+        hdr_est = max(5.6, chosen_fs + 3.2) + max(5.4, chosen_fs + 3.0)
+        rh_est = max(3.6, chosen_fs * 1.25 + 1.6)
+        tot_est = hdr_est
+        kept: list[list[str]] = []
+        for row in rows:
+            ml = max(
+                (len(wrap_text(str(val), chosen_fs, max(4.0, cw - 2.0))) if allow_wrap else 1)
+                for (_, cw, _), val in zip(cols, row)
+            )
+            step_h = max(rh_est, ml * (chosen_fs * 1.25) + 1.6)
+            if tot_est + step_h > avail_h:
+                break
+            tot_est += step_h
+            kept.append(row)
+        overflow = len(rows) - len(kept)
+        if overflow > 0:
+            _log.warning("Nested parts index overflow: omitted %d row(s) to clear title block (avail=%.1f mm)",
+                         overflow, avail_h)
+        chosen_rh = min(6.0, max(3.6, (avail_h - hdr_est) / max(len(kept), 1)))
+        return chosen_fs, chosen_rh, kept, overflow
+
     if nest_above_tb:
-        idx_w = tbr[0] - fx0 - 10.0
-        idx_cols = [
-            ("ORD", 11.0, "middle"),
-            ("CODE", 15.0, "middle"),
-            ("PART NUMBER", 36.0, "start"),
-            ("REV", 11.0, "middle"),
-            ("DESCRIPTION", idx_w - 115.0, "start"),
-            ("SIZE (mm)", 24.0, "middle"),
-            ("CM2", 18.0, "end"),
-        ]
-        idx_row_h = min(5.2, max(4.0, (tbr[3] - fy0 - 16.0) / max(len(idx_rows), 1)))
-        _draw_tbl(fx0 + 4.0, tbr[3] + 10.0 if (tbr[3] + 10.0 < oy - 6.0) else tbr[3],
-                  "NESTED PARTS INDEX & CUT ORDER", idx_cols, idx_rows, row_h=idx_row_h, fs=2.0, owner="partsindex")
+        idx_w = max(80.0, tbr[0] - fx0 - 10.0)
+        idx_cols = _fit_idx_cols(
+            idx_w,
+            [
+                ("ORD", 11.0, "middle"),
+                ("CODE", 15.0, "middle"),
+                ("PART NUMBER", 36.0, "start"),
+                ("REV", 11.0, "middle"),
+                ("DESCRIPTION", 0.0, "start"),
+                ("SIZE (mm)", 24.0, "middle"),
+                ("CM2", 18.0, "end"),
+            ],
+            desc_idx=4,
+        )
+        idx_top_y = tbr[3] + 10.0 if (tbr[3] + 10.0 < oy - 6.0) else tbr[3]
+        idx_avail_h = max(12.0, idx_top_y - fy0 - 4.0)
+        _, idx_row_h, idx_rows_draw, idx_overflow_rows = _fit_idx_rows_to_height(
+            idx_cols, idx_rows, idx_avail_h, (2.0, 1.8), allow_wrap=False,
+        )
+        _draw_tbl(fx0 + 4.0, idx_top_y,
+                  "NESTED PARTS INDEX & CUT ORDER", idx_cols, idx_rows_draw, row_h=idx_row_h, fs=2.0, owner="partsindex")
         sum_w = min(116.0, fx1 - (ox + nest_w_s + 8.0))
         if sum_w >= 86.0:
             s_cols = [("METRIC", 38.0, "start"), ("VALUE", sum_w - 38.0, "start")]
@@ -2019,7 +2450,8 @@ def nest_sheet(
                                       drill_dia_mm=dom_drill, drill_dias_mm=drill_dias, fs=2.0)
                 cur_y_top = cur_y_top - leg_h - 4.0
             if cur_y_top > tbr[3] + 14.0:
-                _draw_notes_block(sh, panel_x0, cur_y_top, sum_w, tbr[3] + 3.0, sheet_notes, fs=2.0)
+                _draw_notes_block(sh, panel_x0, cur_y_top, sum_w, tbr[3] + 3.0, sheet_notes,
+                                  fs=2.0, dropped_out=dropped_notes)
         else:
             s_w = tb.TB_W
             s_cols = [("METRIC", 54.0, "start"), ("VALUE", s_w - 54.0, "start")]
@@ -2035,51 +2467,44 @@ def nest_sheet(
                                 allow_wrap=True, min_fs=2.5)
         dup_code_pn = bool(parts_index) and all(r["nest_id"] == r["part_number"] for r in parts_index)
         if dup_code_pn:
-            w_ord, w_pn, w_rev, w_sz, w_cm2 = 12.0, 42.0, 11.0, 26.0, 18.0
-            idx_cols = [
-                ("ORD", w_ord, "middle"),
-                ("PART NUMBER", w_pn, "start"),
-                ("REV", w_rev, "middle"),
-                ("DESCRIPTION", col_w - (w_ord + w_pn + w_rev + w_sz + w_cm2), "start"),
-                ("SIZE", w_sz, "middle"),
-                ("CM2", w_cm2, "end"),
-            ]
+            idx_cols = _fit_idx_cols(
+                col_w,
+                [
+                    ("ORD", 12.0, "middle"),
+                    ("PART NUMBER", 42.0, "start"),
+                    ("REV", 11.0, "middle"),
+                    ("DESCRIPTION", 0.0, "start"),
+                    ("SIZE", 26.0, "middle"),
+                    ("CM2", 18.0, "end"),
+                ],
+                desc_idx=3,
+            )
             asme_idx_rows = [
                 [f"#{r['cut_order']}", r["part_number"], r["revision"],
                  r["description"], r["size_mm"], f"{r['area_cm2']:g}"]
                 for r in parts_index
             ]
         else:
-            w_ord, w_code, w_pn, w_rev, w_sz, w_cm2 = 12.0, 15.0, 38.0, 12.0, 26.0, 16.0
-            idx_cols = [
-                ("ORD", w_ord, "middle"),
-                ("CODE", w_code, "middle"),
-                ("PART NUMBER", w_pn, "start"),
-                ("REV", w_rev, "middle"),
-                ("DESCRIPTION", col_w - (w_ord + w_code + w_pn + w_rev + w_sz + w_cm2), "start"),
-                ("SIZE", w_sz, "middle"),
-                ("CM2", w_cm2, "end"),
-            ]
+            idx_cols = _fit_idx_cols(
+                col_w,
+                [
+                    ("ORD", 12.0, "middle"),
+                    ("CODE", 15.0, "middle"),
+                    ("PART NUMBER", 38.0, "start"),
+                    ("REV", 12.0, "middle"),
+                    ("DESCRIPTION", 0.0, "start"),
+                    ("SIZE", 26.0, "middle"),
+                    ("CM2", 16.0, "end"),
+                ],
+                desc_idx=4,
+            )
             asme_idx_rows = idx_rows
-        avail_h = (y_after_sum - 4.0) - (tbr[3] + 4.0)
-        # Choose largest table font (2.5 -> 2.0 mm) so wrapped Parts Index never collides with Title Block
-        idx_fs = tbl_fs
-        for cand_fs in (2.5, 2.3, 2.1, 2.0):
-            hdr_est = max(5.6, cand_fs + 3.2) + max(5.4, cand_fs + 3.0)
-            rh_est = max(4.2, cand_fs * 1.25 + 1.6)
-            tot_est = hdr_est
-            for row in asme_idx_rows:
-                ml = max(
-                    len(wrap_text(str(val), cand_fs, cw - 2.0))
-                    for (_, cw, _), val in zip(idx_cols, row)
-                )
-                tot_est += max(rh_est, ml * (cand_fs * 1.25) + 1.6)
-            idx_fs = cand_fs
-            if tot_est <= avail_h:
-                break
-        base_rh = min(6.0, max(4.2, (avail_h - 14.0) / max(len(asme_idx_rows), 1)))
+        avail_h = max(12.0, (y_after_sum - 4.0) - (tbr[3] + 4.0))
+        idx_fs, base_rh, asme_rows_draw, idx_overflow_rows = _fit_idx_rows_to_height(
+            idx_cols, asme_idx_rows, avail_h, (2.5, 2.3, 2.1, 2.0), allow_wrap=True,
+        )
         _draw_tbl(right_col_x0, y_after_sum - 4.0, "NESTED PARTS INDEX & CUT ORDER",
-                  idx_cols, asme_idx_rows, row_h=base_rh, fs=idx_fs, owner="partsindex",
+                  idx_cols, asme_rows_draw, row_h=base_rh, fs=idx_fs, owner="partsindex",
                   allow_wrap=True, min_fs=idx_fs)
 
         # Left lower zone below nest + external leader bay: Warp Arrow + Toolpath Legend + Numbered Notes
@@ -2106,29 +2531,62 @@ def nest_sheet(
         else:
             strip_bot = strip_top + 4.0
 
-        _draw_notes_block(sh, left_x0, strip_bot - 5.0, left_w, fy0 + 4.0, sheet_notes, fs=n_fs)
+        asme_notes_top = strip_bot - 5.0
+        if asme_notes_top > fy0 + 16.0:
+            _draw_notes_block(sh, left_x0, asme_notes_top, left_w, fy0 + 4.0, sheet_notes,
+                              fs=n_fs, dropped_out=dropped_notes)
+        elif sheet_notes:
+            dropped_notes.extend(sheet_notes)
+            _log.warning("ASME notes block omitted: notes_top %.1f mm at or below frame floor %.1f mm",
+                         asme_notes_top, fy0 + 16.0)
     else:
         s_cols = [("METRIC", 52.0, "start"), ("VALUE", col_w - 52.0, "start")]
         y_after_sum = _draw_tbl(tbr[0], fy1 - 6.0, "NEST UTILISATION & CUT DATA",
                                 s_cols, sum_rows, row_h=5.0, fs=2.1, owner="summary")
-        idx_cols = [
-            ("ORD", 11.0, "middle"),
-            ("CODE", 15.0, "middle"),
-            ("PART NUMBER", 36.0, "start"),
-            ("REV", 11.0, "middle"),
-            ("DESCRIPTION", col_w - 113.0, "start"),
-            ("SIZE", 24.0, "middle"),
-            ("CM2", 16.0, "end"),
-        ]
-        avail_h = (y_after_sum - 6.0) - (tbr[3] + 4.0)
-        rh = min(5.0, max(3.6, (avail_h - 11.0) / max(len(idx_rows), 1)))
+        idx_cols = _fit_idx_cols(
+            col_w,
+            [
+                ("ORD", 11.0, "middle"),
+                ("CODE", 15.0, "middle"),
+                ("PART NUMBER", 36.0, "start"),
+                ("REV", 11.0, "middle"),
+                ("DESCRIPTION", 0.0, "start"),
+                ("SIZE", 24.0, "middle"),
+                ("CM2", 16.0, "end"),
+            ],
+            desc_idx=4,
+        )
+        avail_h = max(12.0, (y_after_sum - 6.0) - (tbr[3] + 4.0))
+        iso_fs, rh, idx_rows_draw, idx_overflow_rows = _fit_idx_rows_to_height(
+            idx_cols, idx_rows, avail_h, (2.0, 1.8), allow_wrap=True,
+        )
         _draw_tbl(tbr[0], y_after_sum - 6.0, "NESTED PARTS INDEX & CUT ORDER",
-                  idx_cols, idx_rows, row_h=rh, fs=2.0, owner="partsindex", allow_wrap=True, min_fs=2.0)
+                  idx_cols, idx_rows_draw, row_h=rh, fs=iso_fs, owner="partsindex", allow_wrap=True, min_fs=iso_fs)
         left_x0 = fx0 + 4.0
         left_w = tbr[0] - left_x0 - 8.0
         notes_top = min(y_s0 - 8.0, min((b[1] for _, b in label_boxes), default=y_s0) - 4.0)
         if notes_top > fy0 + 20.0:
-            _draw_notes_block(sh, left_x0, notes_top, left_w, fy0 + 4.0, sheet_notes, fs=2.0)
+            _draw_notes_block(sh, left_x0, notes_top, left_w, fy0 + 4.0, sheet_notes,
+                              fs=2.0, dropped_out=dropped_notes)
+        elif sheet_notes:
+            dropped_notes.extend(sheet_notes)
+
+    if dropped_notes:
+        checks.append(NestCheck(
+            id="NST-09",
+            name="Notes block completeness",
+            ok=False,
+            severity="major",
+            findings=[f"{len(dropped_notes)} note line(s) truncated/omitted due to frame space"],
+        ))
+    if idx_overflow_rows > 0:
+        checks.append(NestCheck(
+            id="NST-10",
+            name="Nested parts index fits above title block",
+            ok=False,
+            severity="major",
+            findings=[f"{idx_overflow_rows} parts-index row(s) omitted to avoid title-block overlap"],
+        ))
 
     actual_share = nest_w_s / SW
     doc = NestDocument(
@@ -2151,7 +2609,32 @@ def nest_sheet(
         **doc.model_dump(),
         "texts": sorted({t.s for t in sh.texts()}),
     }
-    return NestSheetOut(document=doc, sheet=sh, choice=choice, summary=summary)
+    return NestSheetOut(
+        document=doc, sheet=sh, choice=choice, summary=summary,
+        date=resolved_date, date_source=date_source,
+    )
+
+
+def _resolve_nest_status(nest: NestInput) -> str:
+    """Gate RELEASED title-block stamp behind verified independent signers + SHA-256 content integrity."""
+    verified = _is_verified_nest_release(nest)
+    raw_status = (nest.status or "").strip()
+    if verified:
+        return raw_status or "RELEASED"
+    if raw_status:
+        up = raw_status.upper()
+        if "RELEASE" in up and "PRE-RELEASE" not in up and "CHECK PRINT" not in up:
+            _log.warning("Unverified RELEASED status %r on nest %s downgraded to CHECK PRINT", raw_status, nest.nest_id)
+            return "CHECK PRINT"
+        return raw_status
+    return "CHECK PRINT"
+
+
+def _safe_nest_slug(raw: str, fallback: str) -> str:
+    """Sanitize a filename component and strip traversal segments."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip())
+    cleaned = cleaned.replace("..", "_").strip("._-")
+    return cleaned or fallback
 
 
 def write_nest_layout(
@@ -2160,41 +2643,91 @@ def write_nest_layout(
     shop: ShopConfig | None = None,
     *,
     requested_sheet: str = "A3",
-    date: str = "2026-01-01",
+    date: str | None = None,
     watermark: str | None = None,
     write_master_dxf: bool = True,
+    upload_root: str | Path | None = None,
 ) -> tuple[NestSheetOut, dict[str, Path]]:
-    """Render and write SVG, PDF, drawing DXF, and optionally master cut DXF + JSON manifest."""
-    out = Path(out_dir)
+    """Render and atomically write SVG, PDF, drawing DXF, optional watermarked master DXF, and JSON manifest."""
+    out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    res = nest_sheet(nest, shop=shop, requested_sheet=requested_sheet, date=date)
-    safe_id = re.sub(r"[^A-Za-z0-9._-]+", "_", nest.nest_id)
-    stem = f"{safe_id}_{nest.revision}"
+    safe_id = _safe_nest_slug(nest.nest_id, "nest")
+    safe_rev = _safe_nest_slug(nest.revision, "0")
+    stem = f"{safe_id}_{safe_rev}"
     meta = None
     if shop and shop.title_block:
         t = shop.title_block
         meta = {"creator": t.pdf_creator, "producer": t.pdf_producer, "author": t.pdf_author}
-    p_svg = out / f"{stem}_nest.svg"
-    p_pdf = out / f"{stem}_nest.pdf"
-    p_dxf = out / f"{stem}_sheet.dxf"
-    p_json = out / f"{stem}_nest.json"
-    write_svg(res.sheet, str(p_svg), watermark=watermark)
-    write_pdf(res.sheet, str(p_pdf), title=f"{nest.nest_id} rev {nest.revision} nest layout",
-              metadata=meta, watermark=watermark)
-    write_dxf(res.sheet, str(p_dxf), metadata=meta)
-    paths: dict[str, Path] = {"svg": p_svg, "pdf": p_pdf, "dxf": p_dxf, "json": p_json}
-    if write_master_dxf:
-        p_master = out / f"{stem}_master.dxf"
-        saved_by = (
-            (meta or {}).get("author")
-            or (meta or {}).get("creator")
-            or (shop.title_block.owner if shop and shop.title_block and shop.title_block.owner else "")
-            or "OpenTraveler"
-        )
-        write_nest_dxf(nest, p_master, saved_by=saved_by)
-        paths["master_dxf"] = p_master
-    res.document.svg_path = str(p_svg)
-    res.document.pdf_path = str(p_pdf)
-    res.document.dxf_path = str(p_dxf)
-    p_json.write_text(res.document.model_dump_json(indent=1) + "\n", encoding="utf-8")
+    p_svg = (out / f"{stem}_nest.svg").resolve()
+    p_pdf = (out / f"{stem}_nest.pdf").resolve()
+    p_dxf = (out / f"{stem}_sheet.dxf").resolve()
+    p_json = (out / f"{stem}_nest.json").resolve()
+    p_master = (out / f"{stem}_master.dxf").resolve() if write_master_dxf else None
+    check_targets = [p_svg, p_pdf, p_dxf, p_json] + ([p_master] if p_master is not None else [])
+    for path_obj in check_targets:
+        if not path_obj.is_relative_to(out):
+            raise ValueError(f"refusing to write outside output directory {out}: {path_obj}")
+
+    with _nest_lock(safe_id, safe_rev):
+        res = nest_sheet(nest, shop=shop, requested_sheet=requested_sheet, date=date, upload_root=upload_root)
+        run_tag = uuid.uuid4().hex
+        staged: list[tuple[Path, Path]] = []
+        replaced_targets: list[Path] = []
+        try:
+            tmp_svg = out / f".{stem}.{run_tag}.tmp.svg"
+            staged.append((tmp_svg, p_svg))
+            write_svg(res.sheet, str(tmp_svg), watermark=watermark)
+
+            tmp_pdf = out / f".{stem}.{run_tag}.tmp.pdf"
+            staged.append((tmp_pdf, p_pdf))
+            write_pdf(res.sheet, str(tmp_pdf), title=f"{nest.nest_id} rev {nest.revision} nest layout",
+                      metadata=meta, watermark=watermark)
+
+            tmp_dxf = out / f".{stem}.{run_tag}.tmp.sheet.dxf"
+            staged.append((tmp_dxf, p_dxf))
+            write_dxf(res.sheet, str(tmp_dxf), metadata=meta)
+
+            paths: dict[str, Path] = {"svg": p_svg, "pdf": p_pdf, "dxf": p_dxf, "json": p_json}
+            if write_master_dxf and p_master is not None:
+                saved_by = (
+                    (meta or {}).get("author")
+                    or (meta or {}).get("creator")
+                    or (shop.title_block.owner if shop and shop.title_block and shop.title_block.owner else "")
+                    or "OpenTraveler"
+                )
+                tmp_master = out / f".{stem}.{run_tag}.tmp.master.dxf"
+                staged.append((tmp_master, p_master))
+                write_nest_dxf(nest, tmp_master, saved_by=saved_by, watermark=watermark)
+                res.document.master_dxf_path = str(p_master)
+                paths["master_dxf"] = p_master
+
+            res.document.svg_path = str(p_svg)
+            res.document.pdf_path = str(p_pdf)
+            res.document.dxf_path = str(p_dxf)
+            res.summary = {
+                **res.document.model_dump(),
+                "texts": sorted({t.s for t in res.sheet.texts()}),
+            }
+
+            manifest_payload = {
+                **res.document.model_dump(),
+                "date": res.date,
+                "date_source": res.date_source,
+            }
+            tmp_json = out / f".{stem}.{run_tag}.tmp.json"
+            staged.append((tmp_json, p_json))
+            with open(tmp_json, "wt", encoding="utf-8") as fp:
+                fp.write(json.dumps(manifest_payload, indent=1, ensure_ascii=False) + "\n")
+                fp.flush()
+                os.fsync(fp.fileno())
+
+            for tmp_p, dst_p in staged:
+                os.replace(tmp_p, dst_p)
+                replaced_targets.append(dst_p)
+        except Exception:
+            for tmp_p, _ in staged:
+                tmp_p.unlink(missing_ok=True)
+            for dst_p in replaced_targets:
+                dst_p.unlink(missing_ok=True)
+            raise
     return res, paths

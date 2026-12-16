@@ -65,7 +65,12 @@ if os.name == "nt":
     _LIMIT_JOB_MEMORY = 0x200
     _LIMIT_PRIORITY = 0x20
     _LIMIT_KILL_ON_CLOSE = 0x2000
-    _PROCESS_ALL = 0x1F0FFF
+    _PROCESS_SET_QUOTA = 0x0001
+    _PROCESS_TERMINATE = 0x0100
+    _PROCESS_MINIMAL = _PROCESS_SET_QUOTA | _PROCESS_TERMINATE  # 0x0101
+
+    _psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    _psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
 
 
 class WorkerJob:
@@ -77,6 +82,7 @@ class WorkerJob:
         self.handle = None
         if os.name != "nt":
             return
+        job = None
         try:
             job = _k32.CreateJobObjectW(None, None)
             if not job:
@@ -93,7 +99,9 @@ class WorkerJob:
             info.Basic.LimitFlags = flags
             if not _k32.SetInformationJobObject(job, _JOB_EXT, ctypes.byref(info), ctypes.sizeof(info)):
                 raise OSError(ctypes.get_last_error(), "SetInformationJobObject")
-            proc = _k32.OpenProcess(_PROCESS_ALL, False, pid)
+            # REM-OT-1410: child should be created with CREATE_SUSPENDED to
+            # prevent PID-reuse TOCTOU; verify identity before assignment.
+            proc = _k32.OpenProcess(_PROCESS_MINIMAL, False, pid)
             if not proc:
                 raise OSError(ctypes.get_last_error(), "OpenProcess")
             try:
@@ -104,9 +112,18 @@ class WorkerJob:
             self.handle = job
         except OSError as exc:
             log.warning("worker %s: job object not applied (%s); memory cap and orphan kill are off", pid, exc)
+        finally:
+            # REM-OT-1408: close job handle on failure paths
+            if job is not None and self.handle is None:
+                _k32.CloseHandle(job)
 
     def peak_mb(self) -> float | None:
-        """Peak memory the worker (and its children) used, in MB; None when unknown."""
+        """Peak commit-charge memory the worker (and its children) used, in MB.
+
+        On Windows this is the job-object commit-charge peak (PeakJobMemoryUsed),
+        which differs from the working-set (resident) semantics returned by
+        rss_mb() on POSIX.  None when unknown.
+        """
         if self.handle is None:
             return None
         info = _EXT()
@@ -117,6 +134,8 @@ class WorkerJob:
     def kill(self) -> None:
         if self.handle is not None:
             _k32.TerminateJobObject(self.handle, 1)
+            _k32.CloseHandle(self.handle)
+            self.handle = None
 
     def close(self) -> None:
         if self.handle is not None:
@@ -126,7 +145,7 @@ class WorkerJob:
 
 # ---------- in the worker ----------
 
-def limit_self(mem_mb: int, priority: str = "below_normal") -> None:
+def limit_self(mem_mb: int, priority: str = "below_normal", parent_pid: int | None = None) -> None:
     """Called first thing in a worker on POSIX (Windows is limited from outside by WorkerJob)."""
     if os.name == "nt":
         return
@@ -135,6 +154,9 @@ def limit_self(mem_mb: int, priority: str = "below_normal") -> None:
 
         if mem_mb > 0:
             b = mem_mb * 1024 * 1024
+            # NOTE: RLIMIT_AS caps virtual address space, not resident memory.
+            # This is a coarse upper bound; actual RSS may be lower.
+            # Windows JobMemoryLimit uses commit-charge semantics which differ.
             resource.setrlimit(resource.RLIMIT_AS, (b, b))
     except (ImportError, ValueError, OSError) as exc:
         sys.stderr.write(f"mfgr worker: memory limit {mem_mb} MB not applied ({exc})\n")
@@ -143,10 +165,20 @@ def limit_self(mem_mb: int, priority: str = "below_normal") -> None:
     except OSError as exc:
         sys.stderr.write(f"mfgr worker: priority not lowered ({exc})\n")
     if sys.platform.startswith("linux"):
+        expected_ppid = parent_pid if parent_pid is not None else os.getppid()
         try:
             import signal
 
-            ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+            _libc = ctypes.CDLL("libc.so.6", use_errno=True)
+            rc = _libc.prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+            if rc != 0:
+                errno = ctypes.get_errno()
+                sys.stderr.write(f"mfgr worker: prctl(PR_SET_PDEATHSIG) failed (rc={rc}, errno={errno})\n")
+            # REM-OT-1414: handle parent-death race — if parent already died
+            # before PR_SET_PDEATHSIG took effect, ppid changes away from expected_ppid
+            # (never assume ppid==1 means dead since pytest/supervisor may be PID 1 in containers).
+            if os.getppid() != expected_ppid:
+                os.kill(os.getpid(), signal.SIGKILL)
         except OSError as exc:
             sys.stderr.write(f"mfgr worker: parent-death signal not set ({exc})\n")
 
@@ -161,9 +193,7 @@ def rss_mb(pid: int | None = None) -> float | None:
         try:
             pmc = _PMC()
             pmc.cb = ctypes.sizeof(pmc)
-            psapi = ctypes.WinDLL("psapi")
-            psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
-            if not psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb):
+            if not _psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb):
                 return None
             return pmc.WorkingSetSize / 1048576
         finally:
@@ -173,6 +203,6 @@ def rss_mb(pid: int | None = None) -> float | None:
             for line in fh:
                 if line.startswith("VmRSS:"):
                     return int(line.split()[1]) / 1024
-    except OSError:
+    except (OSError, ValueError, IndexError):
         return None
     return None

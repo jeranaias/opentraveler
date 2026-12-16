@@ -17,18 +17,40 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import statistics
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 # ---------------------------------------------------------------- STEP Part 21 PMI reader
 
 _ENT = re.compile(r"#(\d+)\s*=\s*(.*?);\s*(?=#\d+\s*=|ENDSEC)", re.S)
-_MEAS = re.compile(r"(LENGTH_MEASURE|POSITIVE_LENGTH_MEASURE|PLANE_ANGLE_MEASURE|POSITIVE_PLANE_ANGLE_MEASURE)"
-                   r"\(\s*([-+0-9.Ee]+)\s*\)")
+_MEAS = re.compile(
+    r"(LENGTH_MEASURE|POSITIVE_LENGTH_MEASURE|PLANE_ANGLE_MEASURE|POSITIVE_PLANE_ANGLE_MEASURE)"
+    r"\(\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[Ee][-+]?\d+)?)\s*\)"
+)
+_GDT_TYPES = frozenset({
+    "GEOMETRIC_TOLERANCE",
+    "ANGULARITY_TOLERANCE",
+    "CIRCULAR_RUNOUT_TOLERANCE",
+    "CONCENTRICITY_TOLERANCE",
+    "CYLINDRICITY_TOLERANCE",
+    "FLATNESS_TOLERANCE",
+    "LINE_PROFILE_TOLERANCE",
+    "PARALLELISM_TOLERANCE",
+    "PERPENDICULARITY_TOLERANCE",
+    "POSITION_TOLERANCE",
+    "PROFILE_TOLERANCE",
+    "ROUNDNESS_TOLERANCE",
+    "STRAIGHTNESS_TOLERANCE",
+    "SURFACE_PROFILE_TOLERANCE",
+    "SYMMETRY_TOLERANCE",
+    "TOTAL_RUNOUT_TOLERANCE",
+})
 
 
 def read_p21(path: Path) -> dict[str, str]:
@@ -79,6 +101,12 @@ def _measure(ents: dict, ref: str):
     m = _MEAS.search(t)
     if not m:
         return None
+    try:
+        raw_val = float(m.group(2))
+    except ValueError:
+        return None
+    if not math.isfinite(raw_val):
+        return None
     angle = "ANGLE" in m.group(1)
     unit = None
     tail = t[m.end():]
@@ -86,7 +114,7 @@ def _measure(ents: dict, ref: str):
     if r:
         unit = r.group(1)
     name = re.search(r"REPRESENTATION_ITEM\('([^']*)'\)", t)
-    return float(m.group(2)) * _scale(ents, unit, angle), angle, (name.group(1) if name else "")
+    return raw_val * _scale(ents, unit, angle), angle, (name.group(1) if name else "")
 
 
 def pmi_dimensions(path: Path) -> dict:
@@ -129,7 +157,7 @@ def pmi_dimensions(path: Path) -> dict:
     gdt = []
     for k, t in ents.items():
         et = _etype(t)
-        if et.endswith("_TOLERANCE") and et not in ("PLUS_MINUS_TOLERANCE",) or et == "GEOMETRIC_TOLERANCE":
+        if et in _GDT_TYPES:
             mag = None
             for x in _refs(t)[:2]:
                 m = _measure(ents, x)
@@ -138,7 +166,7 @@ def pmi_dimensions(path: Path) -> dict:
                     break
             gdt.append({"id": f"#{k}", "type": et, "magnitude": mag})
         elif t.startswith("(") and "GEOMETRIC_TOLERANCE" in t:
-            kinds = [w for w in re.findall(r"([A-Z_]+_TOLERANCE)\(", t) if w not in ("GEOMETRIC_TOLERANCE",)]
+            kinds = [w for w in re.findall(r"([A-Z_]+_TOLERANCE)\(", t) if w in _GDT_TYPES and w != "GEOMETRIC_TOLERANCE"]
             gdt.append({"id": f"#{k}", "type": "+".join(kinds) or "GEOMETRIC_TOLERANCE", "magnitude": None})
     return {"dimensions": dims, "gdt": gdt}
 
@@ -191,29 +219,53 @@ def score_pmi(data: Path, work: Path) -> dict:
         chars = _chars(plan)
         cov = tol_n = tol_ok = esc = 0
         missed = []
+        valid_chars = []
+        for c in chars:
+            nom = c.get("nominal")
+            plus = c.get("plus")
+            minus = c.get("minus")
+            if isinstance(nom, (int, float)) and isinstance(plus, (int, float)) and isinstance(minus, (int, float)):
+                valid_chars.append({
+                    **c,
+                    "nominal": float(nom),
+                    "plus": float(plus),
+                    "minus": float(minus),
+                    "unit": c.get("unit") or "mm",
+                    "ready": bool((c.get("confidence") or {}).get("ready")),
+                })
         for d in pmi["dimensions"]:
             tl = 0.1 if d["unit"] == "deg" else 0.01
-            hits = [c for c in chars if c.get("unit", "mm") == d["unit"] and abs(c["nominal"] - d["nominal"]) <= tl]
+            hits = [c for c in valid_chars if c["unit"] == d["unit"] and abs(c["nominal"] - d["nominal"]) <= tl]
             if hits:
                 cov += 1
             else:
                 missed.append(f"{d['name'] or d['type']} {d['nominal']:g}{' deg' if d['unit'] == 'deg' else ''}")
-            if d["upper"] is not None and hits:
+            if d["upper"] is not None and d["lower"] is not None and hits:
                 tol_n += 1
-                good = [c for c in hits if abs(c["plus"] - d["upper"]) <= 1e-4 and abs(c["minus"] + d["lower"]) <= 1e-4]
+                # STEP stores signed lower limit (e.g. -0.2); drafted minus is non-negative magnitude (0.2).
+                good = [
+                    c for c in hits
+                    if c["minus"] >= 0
+                    and abs(c["plus"] - float(d["upper"])) <= 1e-4
+                    and abs((-c["minus"]) - float(d["lower"])) <= 1e-4
+                ]
                 if good:
                     tol_ok += 1
         # escaped: a ready characteristic whose tolerance is none of the PMI tolerances
         # given for its value (two PMI dimensions can share a nominal with different
         # tolerances; a ready row matching either one is not an escape)
-        for c in chars:
-            if not c["confidence"]["ready"]:
+        for c in valid_chars:
+            if not c["ready"]:
                 continue
-            tl = 0.1 if c.get("unit", "mm") == "deg" else 0.01
-            same = [d for d in pmi["dimensions"] if d["upper"] is not None and d["unit"] == c.get("unit", "mm")
-                    and abs(c["nominal"] - d["nominal"]) <= tl]
-            if same and not any(abs(c["plus"] - d["upper"]) <= 1e-4 and abs(c["minus"] + d["lower"]) <= 1e-4
-                                for d in same):
+            tl = 0.1 if c["unit"] == "deg" else 0.01
+            same = [d for d in pmi["dimensions"] if d["upper"] is not None and d["lower"] is not None
+                    and d["unit"] == c["unit"] and abs(c["nominal"] - d["nominal"]) <= tl]
+            if same and not (
+                c["minus"] >= 0
+                and any(abs(c["plus"] - float(d["upper"])) <= 1e-4
+                        and abs((-c["minus"]) - float(d["lower"])) <= 1e-4
+                        for d in same)
+            ):
                 esc += 1
         n = len(pmi["dimensions"])
         tot_dims += n
@@ -223,7 +275,7 @@ def score_pmi(data: Path, work: Path) -> dict:
         tot_esc += esc
         tot_gdt += len(pmi["gdt"])
         rows.append([name, n, f"{cov}/{n}", f"{tol_ok}/{tol_n}", len(pmi["gdt"]), len(chars),
-                     sum(c["confidence"]["ready"] for c in chars), esc, "yes" if (geo or {}).get("has_pmi") else "no",
+                     sum(c["ready"] for c in valid_chars), esc, "yes" if (geo or {}).get("has_pmi") else "no",
                      err or ""])
         details.append({"file": f.name, "pmi": pmi, "missed": missed[:30], "error": err,
                         "has_pmi": (geo or {}).get("has_pmi")})
@@ -253,10 +305,12 @@ def score_pmi(data: Path, work: Path) -> dict:
 def program_blocks(path: Path) -> list[dict]:
     """ACTIVE -> PROGRAM_COMPLETED blocks in one MTConnect part-data file, with the
     program runtime (max Program_Runtime_Seconds in the block) and wall time."""
-    from datetime import datetime
-
-    def ts(s):
-        return datetime.fromisoformat(s[:26].rstrip("Z"))
+    def ts(s: str) -> datetime:
+        norm = s.strip()
+        if norm.endswith("Z"):
+            norm = norm[:-1] + "+00:00"
+        dt = datetime.fromisoformat(norm)
+        return dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
     blocks, cur, prog = [], None, None
     for line in path.read_text(encoding="latin-1").splitlines():
@@ -276,7 +330,7 @@ def program_blocks(path: Path) -> list[dict]:
                 cur["end"] = t
                 try:
                     cur["wall_s"] = (ts(t) - ts(cur["start"])).total_seconds()
-                except ValueError:
+                except (ValueError, TypeError):
                     cur["wall_s"] = None
                 blocks.append(cur)
                 cur = None
@@ -359,7 +413,9 @@ def score_mtc(data: Path, work: Path) -> dict:
     rows, parts = [], {}
     for part, prefix, nc_prefix in (("Box", "Box-", "NIST_MTC_CRADA_BOX"), ("Cover", "Cover-", "NIST_MTC_CRADA_COVER"),
                                     ("Plate", "Plate-", "NIST_MTC_CRADA_PLATE-1.")):
-        inst = sorted(pd.glob(f"{prefix}*of20.txt"))
+        inst = sorted(pd.glob(f"{prefix}*of*.txt"))
+        if not inst:
+            raise FileNotFoundError(f"no PartData files matching {prefix}*of*.txt in {pd}")
         parts[part] = summarize_part(inst, nc_programs(nc, nc_prefix))
         P = parts[part]
         for i, m in enumerate(P["per_setup_median_min"], 1):
@@ -370,10 +426,24 @@ def score_mtc(data: Path, work: Path) -> dict:
                      "", f"range {P['total_min_range'][0]}-{P['total_min_range'][1]} min"])
     # our draft for parts with a neutral model
     ours = []
-    step = next(iter(sorted((root / "CAD").rglob("*.STEP"))), None) or next(iter(sorted((root / "CAD").rglob("*.stp"))), None)
+    cad_root = root / "CAD"
+    cad_steps = sorted(
+        p for p in cad_root.rglob("*")
+        if p.is_file() and p.suffix.lower() in (".step", ".stp")
+    )
+    plate_steps = [
+        p for p in cad_steps
+        if re.search(r"(?:^|[^a-z0-9])plate(?:$|[^a-z0-9])", p.stem.lower())
+    ]
+    if plate_steps:
+        step = plate_steps[0]
+    elif len(cad_steps) == 1 and "box" not in cad_steps[0].stem.lower() and "cover" not in cad_steps[0].stem.lower():
+        step = cad_steps[0]
+    else:
+        step = None
     cad_note = []
     for part in ("box", "cover"):
-        if not list((root / "CAD").rglob(f"*{part}*.ST*P")):
+        if not any(part in p.stem.lower() for p in cad_steps):
             cad_note.append(part)
     kpis = [{"label": "box operations (NC programs)", "value": len(parts["Box"]["nc"])},
             {"label": "box actual cutting time, median min", "value": parts["Box"]["total_median_min"]}]

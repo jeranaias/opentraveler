@@ -50,14 +50,18 @@ Acceleration pipeline (identical verdicts to the exact reference method ``analys
 
 from __future__ import annotations
 
+import atexit
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from concurrent.futures.process import BrokenProcessPool
+from dataclasses import dataclass, field
+import gc
 import hashlib
 import json
 import logging
 import math
 import multiprocessing
 import os
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from dataclasses import dataclass, field
+import threading
 
 import numpy as np
 
@@ -65,7 +69,7 @@ from . import bvh as bvh_mod
 from . import mesh as mesh_mod
 from . import scene as scene_mod
 from .model import AssemblyDraft, Clash, Collisions
-from .support import fixture_key, normal_orientation, op_owners, orientation_matrix
+from .support import _fixture_pn, fixture_key, normal_orientation, op_owners, orientation_matrix
 
 log = logging.getLogger(__name__)
 
@@ -326,6 +330,7 @@ class Body:
     _planes_checked: bool = field(default=False, init=False, repr=False)
     _tri_bvh: bvh_mod.TriBVH | None = field(default=None, init=False, repr=False)
     _env_bvh: bvh_mod.TriBVH | None = field(default=None, init=False, repr=False)
+    _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False, compare=False)
     pieces: list = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -339,20 +344,25 @@ class Body:
         self.pieces = [self]
 
     def __getstate__(self) -> dict:
-        # Omit large lazily-built acceleration structures when sending bodies to worker processes;
-        # keep the compact conservative envelope BVH (small) and rebuild exact trees lazily per worker.
+        # Omit large lazily-built acceleration structures and unpicklable locks when sending
+        # bodies to worker processes; workers rebuild trees and envelope BVHs lazily on demand.
         state = self.__dict__.copy()
         state["_tree"] = None
         state["_tri_bvh"] = None
+        state["_env_bvh"] = None
+        state["_lock"] = None
         return state
 
     def __setstate__(self, state: dict) -> None:
         self.__dict__.update(state)
+        self._lock = threading.RLock()
 
     def convex_planes(self) -> tuple[np.ndarray, np.ndarray] | None:
         if not self._planes_checked:
-            self._planes = _convex_planes(self.v, self.f)
-            self._planes_checked = True
+            with self._lock:
+                if not self._planes_checked:
+                    self._planes = _convex_planes(self.v, self.f)
+                    self._planes_checked = True
         return self._planes
 
     def sample(self, spacing: float | None = None, seed: int = 1) -> None:
@@ -438,21 +448,33 @@ class Body:
     @property
     def tree(self):
         if self._tree is None:
-            from scipy.spatial import cKDTree
+            with self._lock:
+                if self._tree is None:
+                    from scipy.spatial import cKDTree
 
-            self._tree = cKDTree(self.pts)
+                    self._tree = cKDTree(self.pts)
         return self._tree
 
     @property
     def tri_bvh(self) -> bvh_mod.TriBVH:
         if self._tri_bvh is None:
-            self._tri_bvh = bvh_mod.TriBVH.build(self.v, self.f, leaf_size=16, pad=0.0, drop_degenerate=True)
+            with self._lock:
+                if self._tri_bvh is None:
+                    self._tri_bvh = bvh_mod.TriBVH.build(
+                        self.v, self.f, leaf_size=16, pad=0.0, drop_degenerate=True
+                    )
         return self._tri_bvh
 
     @property
     def env_bvh(self) -> bvh_mod.TriBVH:
         if self._env_bvh is None:
-            self.build_envelope()
+            with self._lock:
+                if self._env_bvh is None:
+                    self.build_envelope()
+                    if self._env_bvh is None:
+                        self._env_bvh = bvh_mod.TriBVH.build(
+                            self.v, self.f, leaf_size=16, pad=self.decimation_error_mm, drop_degenerate=False
+                        )
         assert self._env_bvh is not None
         return self._env_bvh
 
@@ -493,17 +515,23 @@ def _convex_planes(v: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray
     d = np.einsum("ij,ij->i", fn, v0)
     if float((v @ fn.T - d[None, :]).max()) > 5e-4:
         return None
+    # Quantized spatial hash deduplication in O(N log N) before exact cosine/offset confirmation
+    qkey = np.round(np.column_stack([fn * 1e4, d * 2e3])).astype(np.int64)
+    _, cand_idx = np.unique(qkey, axis=0, return_index=True)
+    cand_idx.sort()
     keep_n: list[np.ndarray] = []
     keep_d: list[float] = []
-    for n_i, d_i in zip(fn, d):
+    for idx in cand_idx.tolist():
+        n_i = fn[idx]
+        d_i = float(d[idx])
         dup = False
         for kn, kd in zip(keep_n, keep_d):
-            if float(n_i @ kn) > 0.9999 and abs(float(d_i) - kd) < 5e-4:
+            if float(n_i @ kn) > 0.9999 and abs(d_i - kd) < 5e-4:
                 dup = True
                 break
         if not dup:
             keep_n.append(n_i)
-            keep_d.append(float(d_i))
+            keep_d.append(d_i)
     return np.asarray(keep_n, dtype=float), np.asarray(keep_d, dtype=float)
 
 
@@ -567,7 +595,7 @@ def _inside_depth(
     exact_winding: bool = False,
 ) -> tuple[float, np.ndarray | None]:
     """The deepest of the points p inside body b (deeper than tol), and where."""
-    m = np.all((p > b.lo + tol) & (p < b.hi - tol), axis=1)
+    m = np.all((p >= b.lo - 1e-9) & (p <= b.hi + 1e-9), axis=1)
     if not m.any():
         return 0.0, None
     q = p[m]
@@ -732,19 +760,21 @@ class _OpObstacleCache:
     def __init__(self, bodies: dict[str, Body]) -> None:
         self._bodies = bodies
         self._trees: dict[tuple[str, ...], bvh_mod.AABBTree] = {}
+        self._lock = threading.RLock()
 
     def get(self, obs_keys: tuple[str, ...]) -> bvh_mod.AABBTree:
-        tree = self._trees.get(obs_keys)
-        if tree is None:
-            if obs_keys:
-                lo = np.array([self._bodies[k].lo for k in obs_keys], dtype=np.float64)
-                hi = np.array([self._bodies[k].hi for k in obs_keys], dtype=np.float64)
-            else:
-                lo = np.zeros((0, 3), dtype=np.float64)
-                hi = np.zeros((0, 3), dtype=np.float64)
-            tree = bvh_mod.AABBTree.build(lo, hi, leaf_size=8)
-            self._trees[obs_keys] = tree
-        return tree
+        with self._lock:
+            tree = self._trees.get(obs_keys)
+            if tree is None:
+                if obs_keys:
+                    lo = np.array([self._bodies[k].lo for k in obs_keys], dtype=np.float64)
+                    hi = np.array([self._bodies[k].hi for k in obs_keys], dtype=np.float64)
+                else:
+                    lo = np.zeros((0, 3), dtype=np.float64)
+                    hi = np.zeros((0, 3), dtype=np.float64)
+                tree = bvh_mod.AABBTree.build(lo, hi, leaf_size=8)
+                self._trees[obs_keys] = tree
+            return tree
 
 
 # ---------------------------------------------------------------- schedule & worker tasks
@@ -771,8 +801,6 @@ def _thin_wall_bisect_hit(
     while stack:
         a_off, b_off, fa, fb, depth = stack.pop()
         seg_len = float(np.linalg.norm(b_off - a_off))
-        if seg_len <= sub_step or depth >= max_depth:
-            continue
         seg_lo = np.minimum(a_off, b_off)
         seg_hi = np.maximum(a_off, b_off)
         if not _pair_swept_may_overlap(bk, bo, seg_lo, seg_hi, tol):
@@ -780,6 +808,10 @@ def _thin_wall_bisect_hit(
         mid_off = 0.5 * (a_off + b_off)
         mid_frac = 0.5 * (fa + fb)
         dep, at = overlap(bk, bo, tol, shift=mid_off, early_exit=True)
+        if seg_len <= sub_step or depth >= max_depth:
+            if dep > 0.0:
+                return dep, at, mid_frac
+            continue
         if dep > 0.0:
             # Check if an even earlier hit exists in the left half before returning midpoint
             l_dep, l_at, l_frac = _thin_wall_bisect_hit(
@@ -861,9 +893,9 @@ def _eval_path_task(
         obs_list = [task.obstacles[int(i)] for i in cand_idx if (k, task.obstacles[int(i)]) not in task.allowed_pairs]
         if not obs_list:
             continue
-        obs_lo = np.array([bodies[o].lo for o in obs_list], dtype=np.float64)
-        obs_hi = np.array([bodies[o].hi for o in obs_list], dtype=np.float64)
-        key_obs.append((k, obs_list, obs_lo, obs_hi))
+        obs_lo_tol = np.array([bodies[o].lo for o in obs_list], dtype=np.float64) + tol
+        obs_hi_tol = np.array([bodies[o].hi for o in obs_list], dtype=np.float64) - tol
+        key_obs.append((k, obs_list, obs_lo_tol, obs_hi_tol))
 
     if not key_obs:
         return task.order_idx, task.station_start, None
@@ -885,13 +917,13 @@ def _eval_path_task(
             c_hi = np.maximum(c_hi, task.prev_off)
 
         flagged: list[tuple[str, list[str]]] = []
-        for k, obs_list, obs_lo, obs_hi in key_obs:
+        for k, obs_list, obs_lo_tol, obs_hi_tol in key_obs:
             bk = bodies[k]
             k_clo = bk.lo + c_lo
             k_chi = bk.hi + c_hi
             ov = (
-                np.all(k_clo[None, :] <= obs_hi - tol, axis=1)
-                & np.all(obs_lo <= k_chi[None, :] - tol, axis=1)
+                np.all(k_clo[None, :] <= obs_hi_tol, axis=1)
+                & np.all(obs_lo_tol <= k_chi[None, :], axis=1)
             )
             if not ov.any():
                 continue
@@ -1006,8 +1038,19 @@ def _cap_worker_blas_threads() -> None:
         log.debug("threadpoolctl not installed; relying on BLAS env vars for worker thread cap")
 
 
+def _clear_worker_globals() -> None:
+    global _WORKER_BODIES, _WORKER_OBS_CACHE
+    _WORKER_BODIES = None
+    _WORKER_OBS_CACHE = None
+    gc.collect()
+
+
+atexit.register(_clear_worker_globals)
+
+
 def _worker_init(bodies: dict[str, Body]) -> None:
     global _WORKER_BODIES, _WORKER_OBS_CACHE
+    _clear_worker_globals()
     _cap_worker_blas_threads()
     _WORKER_BODIES = bodies
     _WORKER_OBS_CACHE = _OpObstacleCache(bodies)
@@ -1033,14 +1076,47 @@ def _is_daemon_process() -> bool:
 # ---------------------------------------------------------------- keys, bodies, paths
 
 
+def _canon_key_value(val: object) -> object:
+    if val is None or isinstance(val, (bool, int, float, str)):
+        if isinstance(val, float) and not math.isfinite(val):
+            raise TypeError(f"non-finite float in cache key: {val!r}")
+        return val
+    if isinstance(val, np.integer):
+        return int(val)
+    if isinstance(val, np.floating):
+        fval = float(val)
+        if not math.isfinite(fval):
+            raise TypeError(f"non-finite numpy float in cache key: {val!r}")
+        return fval
+    if isinstance(val, np.ndarray):
+        return [_canon_key_value(x) for x in val.tolist()]
+    if isinstance(val, (list, tuple)):
+        return [_canon_key_value(x) for x in val]
+    if isinstance(val, dict):
+        return {str(k): _canon_key_value(v) for k, v in sorted(val.items(), key=lambda kv: str(kv[0]))}
+    raise TypeError(f"unsupported type in collisions_key: {type(val).__name__}")
+
+
 def collisions_key(d: AssemblyDraft, contacts_key: str) -> str:
-    body = {"c": contacts_key, "t": d.tolerances, "w": d.allow_overlap,
-            "o": [(o.seq, [c.line for c in o.consumes], o.fixtures,
-                   list(getattr(o, "fixtures_after_insert", ()) or ()),
-                   o.orientation, o.paths, o.move_with)
-                  for o in d.ordered_ops()],
-            "v": 4}
-    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    body = {
+        "c": contacts_key,
+        "t": _canon_key_value(d.tolerances),
+        "w": _canon_key_value(d.allow_overlap),
+        "o": [
+            (
+                o.seq,
+                [c.line for c in o.consumes],
+                list(o.fixtures),
+                list(getattr(o, "fixtures_after_insert", ()) or ()),
+                o.orientation,
+                _canon_key_value(o.paths),
+                _canon_key_value(o.move_with),
+            )
+            for o in d.ordered_ops()
+        ],
+        "v": 4,
+    }
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _bodies(d: AssemblyDraft, meshes: dict) -> tuple[dict[str, Body], list[str]]:
@@ -1178,6 +1254,10 @@ def _stations(
         for k in range(n):
             t = k / n
             raw.append(((done + t * L) / total, pts[i] + t * (pts[i + 1] - pts[i])))
+        if L > 1e-9 and n == 1:
+            raw.append(((done + 0.5 * L) / total, pts[i] + 0.5 * (pts[i + 1] - pts[i])))
+        if i + 1 < len(seg):
+            raw.append(((done + L) / total, pts[i + 1]))
         done += L
     if include_player_frames and player_frames >= 2:
         raw.extend(player_frame_stations(path_world, R, n_frames=player_frames, include_end=False))
@@ -1294,12 +1374,23 @@ def _plan_tasks(
         orient[ctx] = name
         R = orientation_matrix(name)
         if op.fixtures:
-            active[ctx] = list(op.fixtures)
+            norm_fx: list[str] = []
+            for f in op.fixtures:
+                if f is None or not str(f).strip():
+                    log.warning("ignoring invalid fixture reference %r on op %s", f, op.seq)
+                    continue
+                norm_fx.append(_fixture_pn(f))
+            active[ctx] = norm_fx
         fx = [fixture_key(f) for f in active.get(ctx, []) if fixture_key(f) in bodies]
         # Optional fixtures_after_insert (clamps/cauls placed after the part is seated):
         # excluded from this op's insertion sweep, then activated for static seating & subsequent ops.
         raw_after = getattr(op, "fixtures_after_insert", None) or ()
-        after_pns = [str(f)[3:] if str(f).startswith("fx:") else str(f) for f in raw_after]
+        after_pns: list[str] = []
+        for f in raw_after:
+            if f is None or not str(f).strip():
+                log.warning("ignoring invalid fixtures_after_insert reference %r on op %s", f, op.seq)
+                continue
+            after_pns.append(_fixture_pn(f))
         after_keys = {fixture_key(f) for f in after_pns if fixture_key(f) in bodies}
         fx_sweep = [f for f in fx if f not in after_keys]
 
@@ -1465,6 +1556,10 @@ def analyse(
         b = bodies[k]
         b.sample(None, seed=i + 1)
         err = b.build_envelope(max_faces=DECIMATE_TARGET_FACES, max_error_mm=max_err)
+        # Materialize envelope BVHs outside the hot path before any threaded or swept query
+        _ = b.env_bvh
+        for p in b.pieces:
+            _ = p.env_bvh
         if err > 0.0:
             dec_errors[k] = round(err, 4)
             if err > worst_err:
@@ -1502,7 +1597,7 @@ def analyse(
         for b in bodies.values():
             if len(b.f) > 0:
                 _ = b.tri_bvh
-            b.build_envelope()
+            _ = b.env_bvh
             b.convex_planes()
             for p in b.pieces:
                 if len(p.f) > 0:
@@ -1548,63 +1643,79 @@ def analyse(
         n_pool = min(n_workers, max(len(path_tasks) + (1 if inter_tasks else 0), min(n_workers, max_stations // 4)))
         cap = 4 if os.environ.get("MFGR_IN_WORKER") == "1" else DEFAULT_MAX_WORKERS
         n_pool = max(1, min(n_pool, cap))
+        timeout_env = os.environ.get("MFGR_COLLIDE_WORKER_TIMEOUT_S", "").strip()
+        try:
+            worker_timeout = float(timeout_env) if timeout_env else 120.0
+        except ValueError:
+            worker_timeout = 120.0
         ctx = multiprocessing.get_context("spawn")
-        with ProcessPoolExecutor(
-            max_workers=n_pool,
-            mp_context=ctx,
-            initializer=_worker_init,
-            initargs=(bodies,),
-        ) as pool:
-            # When few ops have long paths, parallelize across stations in ordered waves (early exit!)
-            if len(path_tasks) < n_pool * 2 and any(len(t.offs) >= 16 for t in path_tasks):
-                for pt in path_tasks:
-                    if len(pt.offs) < 16:
-                        oidx, _, clash = pool.submit(_worker_run_path, pt).result()
+        try:
+            with ProcessPoolExecutor(
+                max_workers=n_pool,
+                mp_context=ctx,
+                initializer=_worker_init,
+                initargs=(bodies,),
+            ) as pool:
+                # When few ops have long paths, parallelize across stations in ordered waves (early exit!)
+                if len(path_tasks) < n_pool * 2 and any(len(t.offs) >= 16 for t in path_tasks):
+                    for pt in path_tasks:
+                        if len(pt.offs) < 16:
+                            oidx, _, clash = pool.submit(_worker_run_path, pt).result(timeout=worker_timeout)
+                            if clash is not None:
+                                ordered_clashes.append((oidx, clash))
+                        else:
+                            best_hit: tuple[int, Clash] | None = None
+                            for wave in _split_station_waves(pt, n_pool):
+                                futs = [pool.submit(_worker_run_path, sl) for sl in wave]
+                                for fut in futs:
+                                    _, st_idx, clash = fut.result(timeout=worker_timeout)
+                                    if clash is not None and (best_hit is None or st_idx < best_hit[0]):
+                                        best_hit = (st_idx, clash)
+                                if best_hit is not None:
+                                    break
+                            if best_hit is not None:
+                                ordered_clashes.append((pt.order_idx, best_hit[1]))
+                else:
+                    # Many ops: submit heaviest path tasks and round-robin balanced interference batches
+                    sorted_paths = sorted(path_tasks, key=lambda t: len(t.offs) * len(t.keys), reverse=True)
+                    path_futs = [pool.submit(_worker_run_path, pt) for pt in sorted_paths]
+                    inter_futs = []
+                    if inter_tasks:
+                        sorted_inter = sorted(
+                            inter_tasks,
+                            key=lambda t: len(bodies[t.a].f) + len(bodies[t.b].f),
+                            reverse=True,
+                        )
+                        n_buckets = min(len(sorted_inter), n_pool * 4)
+                        buckets: list[list[_InterTask]] = [[] for _ in range(n_buckets)]
+                        for idx_i, it in enumerate(sorted_inter):
+                            buckets[idx_i % n_buckets].append(it)
+                        for bucket in buckets:
+                            inter_futs.append(pool.submit(_worker_run_inter_batch, bucket))
+                    for fut in path_futs:
+                        oidx, _, clash = fut.result(timeout=worker_timeout)
                         if clash is not None:
                             ordered_clashes.append((oidx, clash))
-                    else:
-                        best_hit: tuple[int, Clash] | None = None
-                        for wave in _split_station_waves(pt, n_pool):
-                            futs = [pool.submit(_worker_run_path, sl) for sl in wave]
-                            for fut in futs:
-                                _, st_idx, clash = fut.result()
-                                if clash is not None and (best_hit is None or st_idx < best_hit[0]):
-                                    best_hit = (st_idx, clash)
-                            if best_hit is not None:
-                                break
-                        if best_hit is not None:
-                            ordered_clashes.append((pt.order_idx, best_hit[1]))
-            else:
-                # Many ops: submit heaviest path tasks and round-robin balanced interference batches
-                sorted_paths = sorted(path_tasks, key=lambda t: len(t.offs) * len(t.keys), reverse=True)
-                path_futs = [pool.submit(_worker_run_path, pt) for pt in sorted_paths]
-                inter_futs = []
-                if inter_tasks:
-                    sorted_inter = sorted(
-                        inter_tasks,
-                        key=lambda t: len(bodies[t.a].f) + len(bodies[t.b].f),
-                        reverse=True,
-                    )
-                    n_buckets = min(len(sorted_inter), n_pool * 4)
-                    buckets: list[list[_InterTask]] = [[] for _ in range(n_buckets)]
-                    for idx_i, it in enumerate(sorted_inter):
-                        buckets[idx_i % n_buckets].append(it)
-                    for bucket in buckets:
-                        inter_futs.append(pool.submit(_worker_run_inter_batch, bucket))
-                for fut in path_futs:
-                    oidx, _, clash = fut.result()
-                    if clash is not None:
-                        ordered_clashes.append((oidx, clash))
-                for fut in inter_futs:
-                    ordered_clashes.extend(fut.result())
+                    for fut in inter_futs:
+                        ordered_clashes.extend(fut.result(timeout=worker_timeout))
 
-            # Run any remaining interference tasks if the station-wave branch ran above
-            if inter_tasks and len(path_tasks) < n_pool * 2 and any(len(t.offs) >= 16 for t in path_tasks):
-                batch_sz = max(1, (len(inter_tasks) + n_pool - 1) // n_pool)
-                inter_futs = [pool.submit(_worker_run_inter_batch, inter_tasks[s:s + batch_sz])
-                              for s in range(0, len(inter_tasks), batch_sz)]
-                for fut in inter_futs:
-                    ordered_clashes.extend(fut.result())
+                # Run any remaining interference tasks if the station-wave branch ran above
+                if inter_tasks and len(path_tasks) < n_pool * 2 and any(len(t.offs) >= 16 for t in path_tasks):
+                    batch_sz = max(1, (len(inter_tasks) + n_pool - 1) // n_pool)
+                    inter_futs = [pool.submit(_worker_run_inter_batch, inter_tasks[s:s + batch_sz])
+                                  for s in range(0, len(inter_tasks), batch_sz)]
+                    for fut in inter_futs:
+                        ordered_clashes.extend(fut.result(timeout=worker_timeout))
+        except (BrokenProcessPool, FuturesTimeoutError) as exc:
+            log.warning("collision process pool failed (%s); falling back to single-process execution", exc)
+            ordered_clashes.clear()
+            obs_cache = _OpObstacleCache(bodies)
+            for pt in path_tasks:
+                oidx, _, clash = _eval_path_task(pt, bodies, obs_cache)
+                if clash is not None:
+                    ordered_clashes.append((oidx, clash))
+            if inter_tasks:
+                ordered_clashes.extend(_eval_inter_batch(inter_tasks, bodies))
 
     ordered_clashes.sort(key=lambda item: item[0])
     out.clashes = [cl for _, cl in ordered_clashes]
@@ -1724,8 +1835,20 @@ def scene_steps(d: AssemblyDraft, bounds: scene_mod.Bounds | None = None) -> dic
 
     Always populates canonical insertion paths (using ``resolve_op_paths`` when ``d.collisions``
     has not been computed yet) so the player never diverges from the ASM-10 checked path."""
+    from .support import contacts_key as compute_contacts_key
+
     out: dict[str, dict] = {}
-    used = d.collisions.paths if d.collisions else {}
+    collisions_stale = False
+    if d.collisions is not None:
+        ck_now = compute_contacts_key(d)
+        valid_keys = {collisions_key(d, ck_now)}
+        if d.contacts is None:
+            valid_keys.add(collisions_key(d, ""))
+        elif d.contacts.key == ck_now:
+            valid_keys.add(collisions_key(d, d.contacts.key))
+        collisions_stale = d.collisions.key not in valid_keys
+    active_col = None if collisions_stale else d.collisions
+    used = active_col.paths if active_col else {}
     fallback = resolve_op_paths(d, bounds=bounds) if bounds is not None else {}
     for op in d.ordered_ops():
         s = str(op.seq)
@@ -1741,18 +1864,21 @@ def scene_steps(d: AssemblyDraft, bounds: scene_mod.Bounds | None = None) -> dic
             side = op.camera.get("side")
             cam = SIDES.get(str(side).lower()) if side else op.camera.get("from")
         clashes = []
-        for c in (d.collisions.clashes if d.collisions else []):
+        for c in (active_col.clashes if active_col else []):
             if c.op != op.seq:
                 continue
             text = path_question(d, c) if c.kind == "path" else interference_text(d, c)
             clashes.append({"kind": c.kind, "a": c.a, "b": c.b, "depth_mm": c.depth_mm, "fraction": c.fraction,
                             "at": c.at, "allowed": c.allowed, "text": text})
-        out[s] = {"paths": paths, "given": sorted(op.paths), "suggested_paths": sug_paths,
-                  "suggested_locates": sug_locs,
-                  "locate": {k: {"method": v.method, "text": v.sentence(), "by": v.by, "at_mm": v.at_mm}
-                             for k, v in op.locate.items()},
-                  "method": [list(r) for r in (op.method.rows() if op.method else [])],
-                  "camera": cam, "clashes": clashes}
+        step_entry = {"paths": paths, "given": sorted(op.paths), "suggested_paths": sug_paths,
+                      "suggested_locates": sug_locs,
+                      "locate": {k: {"method": v.method, "text": v.sentence(), "by": v.by, "at_mm": v.at_mm}
+                                 for k, v in op.locate.items()},
+                      "method": [list(r) for r in (op.method.rows() if op.method else [])],
+                      "camera": cam, "clashes": clashes}
+        if collisions_stale:
+            step_entry["collisions_stale"] = True
+        out[s] = step_entry
     return out
 
 
@@ -1763,6 +1889,8 @@ def check_player_frames(
     n_frames: int = PLAYER_EASE_FRAMES,
     tol_mm: float | None = None,
     include_allowed: bool = False,
+    unchecked_out: list[str] | None = None,
+    strict_meshes: bool = False,
 ) -> list[dict]:
     """Sample every animated frame of ``StepPlayer.tsx`` across all ops (exact quadratic ease-out
     ``e = 1 - (1 - k)^2``, shared ``resolve_op_paths`` waypoints, ``fixtures_during_insert`` vs
@@ -1773,12 +1901,22 @@ def check_player_frames(
     Empty list means the web player renders zero interpenetrations across the full sequence.
     """
     tol = float(d.tolerances.get("interference_mm", INTERFERENCE_MM)) if tol_mm is None else float(tol_mm)
+    clear = 0.0 if tol_mm is not None else float(d.tolerances.get("path_clearance_mm", 0.0))
+    path_tol = max(0.0, tol - clear)
     bodies, _unchecked = _bodies(d, meshes)
+    if _unchecked:
+        if unchecked_out is not None:
+            unchecked_out.extend(_unchecked)
+        log.warning("check_player_frames skipped %d item(s) without valid meshes: %s",
+                    len(_unchecked), ", ".join(_unchecked))
+        if strict_meshes:
+            raise ValueError(f"missing meshes for check_player_frames: {', '.join(_unchecked)}")
     if not bodies:
         return []
     for i, k in enumerate(sorted(bodies)):
         bodies[k].sample(None, seed=i + 1)
         bodies[k].build_envelope()
+        _ = bodies[k].env_bvh
 
     under: dict[str, list[str]] = {}
     for k in bodies:
@@ -1803,10 +1941,10 @@ def check_player_frames(
         R = orientation_matrix(name)
 
         if op.fixtures:
-            active[ctx] = list(op.fixtures)
-        act_before = list(active.get(ctx, []))
+            active[ctx] = [_fixture_pn(f) for f in op.fixtures if f is not None and str(f).strip()]
+        act_before = [_fixture_pn(f) for f in active.get(ctx, []) if f is not None and str(f).strip()]
         raw_after = getattr(op, "fixtures_after_insert", None) or ()
-        after_pns = [str(f)[3:] if str(f).startswith("fx:") else str(f) for f in raw_after]
+        after_pns = [_fixture_pn(f) for f in raw_after if f is not None and str(f).strip()]
         after_set = set(after_pns)
         fx_during = [fixture_key(f) for f in act_before if f not in after_set and fixture_key(f) in bodies]
 
@@ -1841,7 +1979,8 @@ def check_player_frames(
                 cand_obs = [
                     (obs_key, _allowed(d, k_body, obs_key))
                     for obs_key in obstacles
-                    if not (np.any(sw_lo > bodies[obs_key].hi - tol) or np.any(bodies[obs_key].lo > sw_hi - tol))
+                    if not (np.any(sw_lo > bodies[obs_key].hi - path_tol) or np.any(bodies[obs_key].lo > sw_hi - path_tol))
+                    and _pair_swept_may_overlap(bk, bodies[obs_key], min_off, max_off, path_tol)
                 ]
                 cand_obs = [(ok, al) for ok, al in cand_obs if include_allowed or not al]
                 if not cand_obs:
@@ -1852,10 +1991,10 @@ def check_player_frames(
                     k_hi = bk.hi + off
                     for obs_key, allowed in cand_obs:
                         bo = bodies[obs_key]
-                        if np.any(k_lo > bo.hi - tol) or np.any(bo.lo > k_hi - tol):
+                        if np.any(k_lo > bo.hi - path_tol) or np.any(bo.lo > k_hi - path_tol):
                             continue
-                        dep, at = overlap(bk, bo, tol, shift=off, early_exit=False)
-                        if dep > tol:
+                        dep, at = overlap(bk, bo, path_tol, shift=off, early_exit=False, exact_winding=True)
+                        if dep > 0.0:
                             hits.append({
                                 "op": op.seq,
                                 "op_title": op.title,
@@ -1867,6 +2006,7 @@ def check_player_frames(
                                 "k": round(k_frac, 4),
                                 "e": round(e_frac, 4),
                                 "depth_mm": round(float(dep), 3),
+                                "tol_mm": round(float(path_tol), 4),
                                 "at": [round(float(x), 1) for x in at] if at is not None else None,
                                 "is_fixture": obs_key.startswith("fx:"),
                                 "allowed": allowed,
@@ -1891,8 +2031,8 @@ def check_player_frames(
                     bp = bodies[pk]
                     if np.any(bp.lo > bf.hi - tol) or np.any(bf.lo > bp.hi - tol):
                         continue
-                    dep, at = overlap(bp, bf, tol, early_exit=False)
-                    if dep > tol:
+                    dep, at = overlap(bp, bf, tol, early_exit=False, exact_winding=True)
+                    if dep > 0.0:
                         hits.append({
                             "op": op.seq,
                             "op_title": op.title,
@@ -1904,6 +2044,7 @@ def check_player_frames(
                             "k": 1.0,
                             "e": 1.0,
                             "depth_mm": round(float(dep), 3),
+                            "tol_mm": round(float(tol), 4),
                             "at": [round(float(x), 1) for x in at] if at is not None else None,
                             "is_fixture": True,
                             "allowed": allowed,

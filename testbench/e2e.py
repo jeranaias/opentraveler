@@ -14,11 +14,13 @@ rest of the chain still runs where it can.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import random
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -31,6 +33,7 @@ from testbench.stages import NOT_MERGED, probe
 ROOT = Path(__file__).resolve().parents[1]
 MOCK_WINDOW_S = 0.05
 WEBHOOK_SECRET = "whsec_testbench_only"
+_CALIBRATOR_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------- per part (runs in a worker process)
@@ -73,9 +76,24 @@ def fit_history(cfg: dict, run_dir: Path) -> str | None:
     from mfgr.routing.synthetic import synthetic_history
 
     path = run_dir / "calibrator.pkl"
-    if not path.exists():
-        cal = Calibrator(synthetic_history(load_shop(), n_parts=cfg.get("history_parts", 200), seed=0))
-        path.write_bytes(pickle.dumps(cal))
+    with _CALIBRATOR_LOCK:
+        if not path.exists():
+            cal = Calibrator(synthetic_history(load_shop(), n_parts=cfg.get("history_parts", 200), seed=0))
+            payload = pickle.dumps(cal)
+            tmp_p: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    dir=run_dir, delete=False, prefix=".calibrator.", suffix=".pkl.tmp"
+                ) as f:
+                    tmp_p = Path(f.name)
+                    f.write(payload)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_p, path)
+                tmp_p = None
+            finally:
+                if tmp_p is not None:
+                    tmp_p.unlink(missing_ok=True)
     return str(path)
 
 
@@ -111,29 +129,33 @@ def _release_killed(cfg, q_path, draft, shop, out: Path, k: int) -> tuple[object
     dp, sp = out / "release_draft.json", out / "release_shop.json"
     dp.write_text(draft.model_dump_json(), encoding="utf-8")
     sp.write_text(shop.model_dump_json(), encoding="utf-8")
-    cmd = [sys.executable, "-m", "testbench.carbon_mock.worker", "--url", cfg["mock_url"], "--key", cfg["mock_key"],
+    cmd = [sys.executable, "-m", "testbench.carbon_mock.worker", "--url", cfg["mock_url"],
            "--queue", q_path, "--draft", str(dp), "--shop", str(sp), "--window-s", str(cfg["mock_window_s"]),
            "--lease-s", "1.0", "--die-after-response", str(k)]
-    p = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=180)
+    env = {**os.environ, "CARBON_API_KEY": cfg["mock_key"]}
+    p = subprocess.run(cmd, cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=180)
     killed = p.returncode == 9
     q = ReleaseQueue(q_path, lease_s=1.0)
-    st = q.latest_for_draft(draft.id)
-    if st is None:
-        with _backend(cfg) as be:
-            return release_via_queue(q, be, draft, shop), killed
-    if st.state == "done":
-        return st.result, killed
-    if st.state == "failed":
-        q.retry(st.release_id)
-    deadline = time.monotonic() + 60
-    while True:
-        try:
+    try:
+        st = q.latest_for_draft(draft.id)
+        if st is None:
             with _backend(cfg) as be:
-                return release_via_queue(q, be, release_id=st.release_id), killed
-        except ReleaseBusy:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(0.2)
+                return release_via_queue(q, be, draft, shop), killed
+        if st.state == "done":
+            return st.result, killed
+        if st.state == "failed":
+            q.retry(st.release_id)
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                with _backend(cfg) as be:
+                    return release_via_queue(q, be, release_id=st.release_id), killed
+            except ReleaseBusy:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.2)
+    finally:
+        q.close()
 
 
 def _dup_webhooks(out: Path, truth: dict) -> dict:
@@ -192,7 +214,8 @@ def run_part(truth: dict, parts_dir: str, run_dir: str, cfg: dict) -> dict:
     part = PartInput(**truth["part_input"], step_path=step)
     stages = Stages(history=lambda: _history(cfg))
     for s in ("geometry", "routing", "inspection", "drawing"):
-        st[s] = {"status": "missing", "detail": probe(s)[1]} if probe(s)[1] else {"status": "pending"}
+        _fn, why_stage = probe(s)
+        st[s] = {"status": "missing", "detail": why_stage} if why_stage else {"status": "pending"}
     shop = load_shop()
     kw = {"analyze": _timed("geometry", stages.analyze, st),
           "draft_routing": _timed("routing", stages.draft_routing, st),
@@ -228,8 +251,10 @@ def run_part(truth: dict, parts_dir: str, run_dir: str, cfg: dict) -> dict:
         m["routing"] = M.score_routing(truth, rows, rout.get("questions", []))
         ref = M.reference_minutes(truth)
         got = M.routing_minutes(rows, ref["quantity"])
-        m["time"] = {"reference_min": round(ref["per_part_min"], 2), "routing_min": round(got, 2),
-                     "rel_error": round((got - ref["per_part_min"]) / ref["per_part_min"], 4)}
+        ref_min = ref["per_part_min"]
+        rel_err = 0.0 if not ref_min else round((got - ref_min) / ref_min, 4)
+        m["time"] = {"reference_min": round(ref_min, 2), "routing_min": round(got, 2),
+                     "rel_error": rel_err}
         res["questions"] = rout.get("questions", [])
         res["escapes"] += m["routing"]["escapes"]
     if plan:
@@ -252,7 +277,7 @@ def run_part(truth: dict, parts_dir: str, run_dir: str, cfg: dict) -> dict:
     for f in res["flags"]:
         f["expected"] = M.expected_flag(truth, f)  # a question the truth part was built to ask
     res["lines"] = line_count(draft)
-    draft = approve(draft)
+    draft = approve(draft, testbench_context=True)
 
     # ---- release, read back, release again (duplicate check)
     if cfg.get("backend") == "mock":
@@ -267,17 +292,33 @@ def run_part(truth: dict, parts_dir: str, run_dir: str, cfg: dict) -> dict:
                 r1, killed = _release_killed(cfg, q_path, draft, shop, out, k)
                 rel["kill"] = {"after_response": k, "killed": killed}
             else:
-                with _backend(cfg) as be:
-                    r1 = release_via_queue(ReleaseQueue(q_path), be, draft, shop)
+                q1 = ReleaseQueue(q_path)
+                try:
+                    with _backend(cfg) as be:
+                        r1 = release_via_queue(q1, be, draft, shop)
+                finally:
+                    q1.close()
             rel.update(ok=r1.ok, error=r1.error, calls=r1.calls, readback_diff=r1.readback_diff,
                        item_id=r1.carbon_item_id, make_method_id=r1.carbon_make_method_id,
                        plan_id=r1.carbon_inspection_plan_id, operation_ids=r1.carbon_operation_ids)
             if r1.ok:
-                with _backend(cfg) as be:
-                    rb = be.read_back(r1.carbon_item_id)
-                    r2 = release_via_queue(ReleaseQueue(q_path), be, draft, shop)
+                q2 = ReleaseQueue(q_path)
+                try:
+                    with _backend(cfg) as be:
+                        rb = be.read_back(r1.carbon_item_id)
+                        r2 = release_via_queue(q2, be, draft, shop)
+                finally:
+                    q2.close()
                 ops_back = rb.get("operations") if isinstance(rb, dict) else None
-                chars_back = rb.get("characteristics", rb.get("features")) if isinstance(rb, dict) else None
+                chars_back = None
+                if isinstance(rb, dict):
+                    if "characteristics" in rb:
+                        chars_back = rb["characteristics"]
+                    elif "features" in rb:
+                        chars_back = rb["features"]
+                        rel["readback_chars_source"] = "features"
+                    else:
+                        rel["readback_chars_missing"] = True
                 rel["readback_ops"] = len(ops_back) if ops_back is not None else None
                 rel["readback_chars"] = len(chars_back) if chars_back is not None else None
                 rel["second"] = {"ok": r2.ok, "same_item": r2.carbon_item_id == r1.carbon_item_id,
@@ -462,54 +503,59 @@ def main(argv=None) -> int:
            "workers": a.workers, "carbon_url": a.carbon_url, "history": a.history, "history_parts": a.history_parts, "parts_dir": str(parts_dir), "seed": a.seed}
     print(f"{len(truths)} parts, {a.workers} workers, backend={a.backend}", flush=True)
 
+    calibrator_path: str | None = None
     if a.history == "synthetic":
         t_fit = time.time()
-        cfg["calibrator"] = fit_history(cfg, run_dir)
+        calibrator_path = fit_history(cfg, run_dir)
+        cfg["calibrator"] = calibrator_path
         print(f"routing calibrator ready ({time.time() - t_fit:.0f} s)", flush=True)
-    srv_cm = None
     srv = None
-    if a.backend == "mock":
-        serve, why = probe("carbon_mock")
-        if serve is None or probe("release")[0] is None:
-            print(f"release skipped: {why or probe('release')[1]}", flush=True)
-            cfg["backend"] = "none"
-        else:
-            from testbench.carbon_mock.app import MockConfig
-
-            srv_cm = serve(MockConfig(window_s=MOCK_WINDOW_S), seed_shop=False)
-            srv = srv_cm.__enter__()
-            cfg.update(mock_url=srv.url, mock_key=srv.key, mock_window_s=MOCK_WINDOW_S)
-            # create the shop once, before workers race to do it
-            from mfgr.pipeline import load_shop
-
-            with _backend(cfg, allow_create_resources=True) as be:
-                be.ensure_shop(load_shop())
-
     results = []
     t0 = time.time()
     (run_dir / "results").mkdir(exist_ok=True)
     try:
-        import testbench.e2e as mod  # submit by importable name (spawn-safe under python -m)
+        with contextlib.ExitStack() as stack:
+            if a.backend == "mock":
+                serve, why = probe("carbon_mock")
+                if serve is None or probe("release")[0] is None:
+                    print(f"release skipped: {why or probe('release')[1]}", flush=True)
+                    cfg["backend"] = "none"
+                else:
+                    from testbench.carbon_mock.app import MockConfig
 
-        from testbench.pool import deadline_from_env, run_all
+                    srv = stack.enter_context(serve(MockConfig(window_s=MOCK_WINDOW_S), seed_shop=False))
+                    cfg.update(mock_url=srv.url, mock_key=srv.key, mock_window_s=MOCK_WINDOW_S)
+                    # create the shop once, before workers race to do it
+                    from mfgr.pipeline import load_shop
 
-        jobs = [(t, str(parts_dir), str(run_dir), cfg) for t in truths]
-        for k, res in enumerate(run_all(mod._run_part_safe, jobs, a.workers, a.deadline_s or deadline_from_env()), 1):
-            counts = None
-            if srv is not None and res.get("release"):
-                counts = dict(srv.state.counts(srv.company, res["part_id"]))
-                counts["problems"] = [p for p in srv.state.problems(srv.company) if res["part_id"] in p]
-                res["release"]["carbon_counts"] = counts
-                if a.carbon_url and res["release"].get("item_id"):
-                    res["release"]["carbon_link"] = f"{a.carbon_url.rstrip('/')}/x/part/{res['release']['item_id']}"
-            res["verdict"] = verdict(res, counts)
-            (run_dir / "results" / f"{res['part_id']}.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
-            results.append(res)
-            if k % 10 == 0 or k == len(truths):
-                print(f"{k}/{len(truths)} parts, {time.time() - t0:.0f} s", flush=True)
+                    with _backend(cfg, allow_create_resources=True) as be:
+                        be.ensure_shop(load_shop())
+
+            import testbench.e2e as mod  # submit by importable name (spawn-safe under python -m)
+
+            from testbench.pool import deadline_from_env, run_all
+
+            jobs = [(t, str(parts_dir), str(run_dir), cfg) for t in truths]
+            for k, res in enumerate(
+                run_all(mod._run_part_safe, jobs, a.workers, a.deadline_s or deadline_from_env()), 1
+            ):
+                counts = None
+                if srv is not None and res.get("release"):
+                    counts = dict(srv.state.counts(srv.company, res["part_id"]))
+                    counts["problems"] = [p for p in srv.state.problems(srv.company) if res["part_id"] in p]
+                    res["release"]["carbon_counts"] = counts
+                    if a.carbon_url and res["release"].get("item_id"):
+                        res["release"]["carbon_link"] = f"{a.carbon_url.rstrip('/')}/x/part/{res['release']['item_id']}"
+                res["verdict"] = verdict(res, counts)
+                (run_dir / "results" / f"{res['part_id']}.json").write_text(
+                    json.dumps(res, indent=1), encoding="utf-8"
+                )
+                results.append(res)
+                if k % 10 == 0 or k == len(truths):
+                    print(f"{k}/{len(truths)} parts, {time.time() - t0:.0f} s", flush=True)
     finally:
-        if srv_cm is not None:
-            srv_cm.__exit__(None, None, None)
+        if calibrator_path:
+            Path(calibrator_path).unlink(missing_ok=True)
     results.sort(key=lambda r: r["part_id"])
     summ = summarize(results, cfg)
     summ["seconds"] = round(time.time() - t0, 1)

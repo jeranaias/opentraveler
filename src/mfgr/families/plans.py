@@ -262,57 +262,74 @@ def draft_family_plan(part: PartInput, geo: PartGeometry, routing: Routing, fami
     # with real per-piece span/chord/height + surface profile characteristics.
     from mfgr.drawing.kit import analyze_kit_solids, is_disconnected_kit
 
+    kit_notes: list[str] = []
     if is_disconnected_kit(geo) and part.step_path and os.path.isfile(part.step_path) \
             and os.path.splitext(part.step_path)[1].lower() in (".step", ".stp"):
         try:
             kit = analyze_kit_solids(part.step_path, geo, declared_mass_kg=part.mass_kg)
-            chars = [c for c in chars if not (c.measure and c.measure.what in ("overall", "body"))]
-            fdm_tol = 0.30 if (family == "printed" or routing.print_spec is not None) else 0.25
-            for p in kit.pieces:
-                if kit.is_z_stacked_plate:
-                    chars.append(_row("X", f"Item {p.code} ({p.label}) span/length {p.span_mm:.2f} mm",
-                                      nominal=round(p.span_mm, 2), plus=fdm_tol, minus=fdm_tol,
-                                      unit="mm", gauge="caliper", seq=insp, what="kit_span", quantity="size"))
-                    chars.append(_row("X", f"Item {p.code} ({p.label}) forward width {p.chord_inb:.2f} mm",
-                                      nominal=round(p.chord_inb, 2), plus=fdm_tol, minus=fdm_tol,
-                                      unit="mm", gauge="caliper", seq=insp, what="kit_chord", quantity="size"))
-                    chars.append(_row("X", f"Item {p.code} ({p.label}) thickness {p.height_inb:.2f} mm",
-                                      nominal=round(p.height_inb, 2), plus=fdm_tol, minus=fdm_tol,
-                                      unit="mm", gauge="caliper", seq=insp, what="kit_height", quantity="size"))
-                else:
-                    chars.append(_row("X", f"Item {p.code} ({p.label}) span {p.span_mm:.2f} mm",
-                                      nominal=round(p.span_mm, 2), plus=fdm_tol, minus=fdm_tol,
-                                      unit="mm", gauge="caliper", seq=insp, what="kit_span", quantity="size"))
-                    chars.append(_row("X", f"Item {p.code} ({p.label}) inboard chord {p.chord_inb:.2f} mm",
-                                      nominal=round(p.chord_inb, 2), plus=fdm_tol, minus=fdm_tol,
-                                      unit="mm", gauge="caliper", seq=insp, what="kit_chord", quantity="size"))
-                    chars.append(_row("X", f"Item {p.code} ({p.label}) base height {p.height_inb:.2f} mm",
-                                      nominal=round(p.height_inb, 2), plus=fdm_tol, minus=fdm_tol,
-                                      unit="mm", gauge="caliper", seq=insp, what="kit_height", quantity="size"))
-            if kit.is_z_stacked_plate:
-                chars.append(_row("X", "Broad planar face flatness 0.25 (each piece individually)",
-                                  nominal=0.0, plus=0.25, minus=0.0, unit="mm", gauge="surface plate / feeler",
-                                  seq=insp, what="flatness", quantity="form"))
-                chars.append(_row("X", "Routed perimeter profile 0.40 A|B (each piece individually)",
-                                  nominal=0.0, plus=0.40, minus=0.0, unit="mm", gauge="CMM / template",
-                                  seq=insp, what="profile", quantity="form"))
+            expected_bodies = len(geo.members) if geo.members else geo.bodies
+            step_name_ok = not geo.source_file or (
+                os.path.basename(part.step_path) == os.path.basename(geo.source_file)
+            )
+            vol_ok = geo.volume_mm3 <= 0 or abs(kit.total_vol_mm3 - geo.volume_mm3) <= 0.02 * geo.volume_mm3
+            if not step_name_ok or len(kit.pieces) != expected_bodies or not vol_ok:
+                logging.getLogger(__name__).warning(
+                    "kit STEP geometry mismatch for %s (pieces=%s expected=%s vol=%s vs %s); keeping overall rows",
+                    part.part_number, len(kit.pieces), expected_bodies, kit.total_vol_mm3, geo.volume_mm3,
+                )
+                kit_notes.append(
+                    "Kit STEP does not match analyzed geometry; retained overall/body rows."
+                )
             else:
-                chars.append(_row("X", "Forward bonding face flatness 0.25 (each piece individually)",
-                                  nominal=0.0, plus=0.25, minus=0.0, unit="mm", gauge="surface plate / feeler",
-                                  seq=insp, what="flatness", quantity="form"))
-                if any(p.wedge_angle_deg is not None for p in kit.pieces):
-                    chars.append(_row("X", "Lower airfoil face surface profile 0.25 (form only, each piece individually)",
-                                      nominal=0.0, plus=0.25, minus=0.0, unit="mm", gauge="CMM / template",
-                                      seq=insp, what="lower_profile", quantity="form"))
-                    chars.append(_row("X", "Upper airfoil face surface profile 0.40 A|B|C (each piece individually)",
-                                      nominal=0.0, plus=0.40, minus=0.0, unit="mm", gauge="CMM / template",
-                                      seq=insp, what="profile", quantity="form"))
+                fdm_tol = 0.30 if (family == "printed" or routing.print_spec is not None) else 0.25
+                kit_chars: list[Characteristic] = []
+                for p in kit.pieces:
+                    if kit.is_z_stacked_plate:
+                        kit_chars.append(_row("X", f"Item {p.code} ({p.label}) span/length {p.span_mm:.2f} mm",
+                                              nominal=round(p.span_mm, 2), plus=fdm_tol, minus=fdm_tol,
+                                              unit="mm", gauge="caliper", seq=insp, what="kit_span", quantity="size"))
+                        kit_chars.append(_row("X", f"Item {p.code} ({p.label}) forward width {p.chord_inb:.2f} mm",
+                                              nominal=round(p.chord_inb, 2), plus=fdm_tol, minus=fdm_tol,
+                                              unit="mm", gauge="caliper", seq=insp, what="kit_chord", quantity="size"))
+                        kit_chars.append(_row("X", f"Item {p.code} ({p.label}) thickness {p.height_inb:.2f} mm",
+                                              nominal=round(p.height_inb, 2), plus=fdm_tol, minus=fdm_tol,
+                                              unit="mm", gauge="caliper", seq=insp, what="kit_height", quantity="size"))
+                    else:
+                        kit_chars.append(_row("X", f"Item {p.code} ({p.label}) span {p.span_mm:.2f} mm",
+                                              nominal=round(p.span_mm, 2), plus=fdm_tol, minus=fdm_tol,
+                                              unit="mm", gauge="caliper", seq=insp, what="kit_span", quantity="size"))
+                        kit_chars.append(_row("X", f"Item {p.code} ({p.label}) inboard chord {p.chord_inb:.2f} mm",
+                                              nominal=round(p.chord_inb, 2), plus=fdm_tol, minus=fdm_tol,
+                                              unit="mm", gauge="caliper", seq=insp, what="kit_chord", quantity="size"))
+                        kit_chars.append(_row("X", f"Item {p.code} ({p.label}) base height {p.height_inb:.2f} mm",
+                                              nominal=round(p.height_inb, 2), plus=fdm_tol, minus=fdm_tol,
+                                              unit="mm", gauge="caliper", seq=insp, what="kit_height", quantity="size"))
+                if kit.is_z_stacked_plate:
+                    kit_chars.append(_row("X", "Broad planar face flatness 0.25 (each piece individually)",
+                                          nominal=0.0, plus=0.25, minus=0.0, unit="mm", gauge="surface plate / feeler",
+                                          seq=insp, what="flatness", quantity="form"))
+                    kit_chars.append(_row("X", "Routed perimeter profile 0.40 A|B (each piece individually)",
+                                          nominal=0.0, plus=0.40, minus=0.0, unit="mm", gauge="CMM / template",
+                                          seq=insp, what="profile", quantity="form"))
                 else:
-                    chars.append(_row("X", "Top surface profile 0.40 A|B|C (each piece individually)",
-                                      nominal=0.0, plus=0.40, minus=0.0, unit="mm", gauge="CMM / template",
-                                      seq=insp, what="profile", quantity="form"))
-        except Exception as exc:
-            logging.getLogger(__name__).debug("kit inspection characteristic extraction skipped: %s", exc)
+                    kit_chars.append(_row("X", "Forward bonding face flatness 0.25 (each piece individually)",
+                                          nominal=0.0, plus=0.25, minus=0.0, unit="mm", gauge="surface plate / feeler",
+                                          seq=insp, what="flatness", quantity="form"))
+                    if any(p.wedge_angle_deg is not None for p in kit.pieces):
+                        kit_chars.append(_row("X", "Lower airfoil face surface profile 0.25 (form only, each piece individually)",
+                                              nominal=0.0, plus=0.25, minus=0.0, unit="mm", gauge="CMM / template",
+                                              seq=insp, what="lower_profile", quantity="form"))
+                        kit_chars.append(_row("X", "Upper airfoil face surface profile 0.40 A|B|C (each piece individually)",
+                                              nominal=0.0, plus=0.40, minus=0.0, unit="mm", gauge="CMM / template",
+                                              seq=insp, what="profile", quantity="form"))
+                    else:
+                        kit_chars.append(_row("X", "Top surface profile 0.40 A|B|C (each piece individually)",
+                                              nominal=0.0, plus=0.40, minus=0.0, unit="mm", gauge="CMM / template",
+                                              seq=insp, what="profile", quantity="form"))
+                chars = [c for c in chars if not (c.measure and c.measure.what in ("overall", "body"))] + kit_chars
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, IndexError, AttributeError) as exc:
+            logging.getLogger(__name__).warning("kit inspection characteristic extraction failed: %s", exc)
+            kit_notes.append(f"Kit solid inspection skipped ({type(exc).__name__}: {exc}); retained overall/body rows.")
     if routing.print_spec is not None:
         extra += _print_rows(part, routing, insp, shop, every=every)
     # rows no feature ties to an operation (overall size of a laminate whose shape is the
@@ -324,6 +341,8 @@ def draft_family_plan(part: PartInput, geo: PartGeometry, routing: Routing, fami
     if shaping is not None:
         chars = [c if c.operation_seq is not None else _without(c.model_copy(update={"operation_seq": shaping}), NO_OP)
                  for c in chars]
+        extra = [c if c.operation_seq is not None else _without(c.model_copy(update={"operation_seq": shaping}), NO_OP)
+                 for c in extra]
     if family == "routed_panel" and part.material:
         # the panel thickness is the qualified sheet's: search both material code and resolved mat.name
         t_panel = panel_thickness(geo)
@@ -333,7 +352,7 @@ def draft_family_plan(part: PartInput, geo: PartGeometry, routing: Routing, fami
         if any(abs(x - t_panel) <= 0.02 for x in named):
             chars = [_without(c, ROUND_VALUE) if c.measure and c.measure.what == "overall"
                      and abs(c.nominal - t_panel) <= 0.02 else c for c in chars]
-    notes = list(plan.notes)
+    notes = list(plan.notes) + kit_notes
     if routing.print_spec is not None and routing.print_spec.structural:
         from mfgr.families.printing import printing
 
@@ -369,6 +388,7 @@ def _print_rows(part: PartInput, routing: Routing, insp: int | None, shop: ShopC
             desc = sp.proof_note
         else:
             desc = "Coupon across the layers (Z): break load recorded"
+        # Structural proof-load checks stay critical while sampling every N parts (test_printed_parts.py:197).
         c = _row("X", desc, gauge="load frame" if (m or sp.proof_note) else "tensile tester", seq=seq, critical=True)
         rows.append(c if every else c.model_copy(update={"sampling": SamplingRule(kind="every_n", n=n)}))
     return rows
@@ -376,17 +396,11 @@ def _print_rows(part: PartInput, routing: Routing, insp: int | None, shop: ShopC
 
 # ---------------------------------------------------------------- bought items
 
-KIT_GAP_MM = 0.05  # bodies whose envelopes touch or overlap are assembled, not laid apart
 KIT_CONGRUENCE_TOL = 0.02  # 2% volume & thickness match for congruent kit instances
 _MONOLITHIC_RE = re.compile(
     r"\b(?:assembly|assembled|monolithic|propeller|engine|motor|servo|retract|gear|"
     r"actuator|pump|valve|receiver|controller|sensor|battery|tank)\b", re.I
 )
-
-
-def _touch(a, b, gap: float = KIT_GAP_MM) -> bool:
-    return all(getattr(a.min, k) <= getattr(b.max, k) + gap and getattr(b.min, k) <= getattr(a.max, k) + gap
-               for k in "xyz")
 
 
 def _kit_size(geo: PartGeometry | None, part: PartInput | None = None) -> int:
@@ -409,7 +423,9 @@ def _kit_size(geo: PartGeometry | None, part: PartInput | None = None) -> int:
     v_ref = sum(vols) / len(vols)
     if not all(abs(v - v_ref) <= KIT_CONGRUENCE_TOL * v_ref for v in vols):
         return 1
-    ts = [m.thickness_mm for m in ms]
+    ts = [m.thickness_mm for m in ms if m.thickness_mm is not None]
+    if not ts or len(ts) < len(ms):
+        return 1
     t_ref = sum(ts) / len(ts)
     if t_ref > 0 and not all(abs(t - t_ref) <= KIT_CONGRUENCE_TOL * t_ref for t in ts):
         return 1
@@ -459,7 +475,7 @@ def receiving_checks(part: PartInput, shop: ShopConfig | None,
     over generic shop defaults on the same topic while suppressing redundant composite repeats."""
     base = list(shop.receiving_checks) if shop is not None and shop.receiving_checks is not None \
         else list(DEFAULT_RECEIVING_CHECKS)
-    extras = [c for c in part.receiving_checks if not _is_redundant_receiving_check(c)]
+    extras = [c for c in (part.receiving_checks or []) if not _is_redundant_receiving_check(c)]
     # Prefer part-specific wording when both shop default and part supply the same topic
     ordered = [*extras, *base]
     seen_keys: set[str] = set()
@@ -493,7 +509,7 @@ def _pick_receiving_wc(part: PartInput, shop: ShopConfig) -> WorkCenter | None:
             fac_cands = [w for w in cands if (w.facility or "").strip().lower() == fac]
             if fac_cands:
                 cands = fac_cands
-        return min(cands, key=lambda w: (w.machine_rate_per_hr, w.id))
+        return min(cands, key=lambda w: (w.machine_rate_per_hr if w.machine_rate_per_hr is not None else float("inf"), w.id))
     return None
 
 
@@ -624,6 +640,3 @@ def draft_consumable(part: PartInput, geo: PartGeometry | None, shop: ShopConfig
                       confidence=Confidence(score=1.0, ready=True, reasons=[],
                                             estimates={}))
     return routing, plan, drawing
-
-
-_WS = re.compile(r"\s+")

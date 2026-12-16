@@ -34,6 +34,10 @@ THUMB_TRIANGLES = 8000
 THUMB_SIZE = (520, 390)
 #: the camera direction of the web viewer's thumbnails (Y-up)
 VIEW_DIR = np.array([1.0, 0.8, 1.2])
+MAX_GLB_BYTES = 128 * 1024 * 1024
+MAX_GLB_JSON_BYTES = 16 * 1024 * 1024
+MAX_GLB_NODE_DEPTH = 64
+ALLOWED_ASSET_EXTS = frozenset({".glb", ".svg", ".pdf", ".dxf", ".webp", ".png"})
 
 
 # ---------- GLB in and out ----------
@@ -62,49 +66,103 @@ def _node_mat(n: dict) -> np.ndarray:
 
 def read_glb(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
     """All triangles of a GLB in world (scene) space: (positions Nx3 float64, indices Mx3)."""
-    data = Path(path).read_bytes()
+    p_in = Path(path)
+    st = p_in.stat()
+    if st.st_size > MAX_GLB_BYTES:
+        raise ValueError(f"GLB exceeds max size ({st.st_size} > {MAX_GLB_BYTES} bytes)")
+    data = p_in.read_bytes()
     if len(data) < 20 or data[:4] != b"glTF":
         raise ValueError("not a GLB file")
-    jlen, _ = struct.unpack_from("<II", data, 12)
+    jlen, jtype = struct.unpack_from("<II", data, 12)
+    if jtype != 0x4E4F534A or jlen > MAX_GLB_JSON_BYTES or 20 + jlen > len(data):
+        raise ValueError("invalid GLB JSON chunk")
     doc = json.loads(data[20:20 + jlen])
+    if not isinstance(doc, dict):
+        raise ValueError("invalid GLB JSON root")
     off = 20 + jlen
     blob = b""
     if off + 8 <= len(data):
         blen, _ = struct.unpack_from("<II", data, off)
+        if off + 8 + blen > len(data):
+            raise ValueError("GLB BIN chunk truncated")
         blob = data[off + 8:off + 8 + blen]
 
+    accessors = doc.get("accessors") or []
+    buffer_views = doc.get("bufferViews") or []
+    meshes = doc.get("meshes") or []
+
     def acc(i: int) -> np.ndarray:
-        a = doc["accessors"][i]
-        v = doc["bufferViews"][a["bufferView"]]
-        dt = _COMP[a["componentType"]]
-        n = _NCOMP[a["type"]]
-        start = v.get("byteOffset", 0) + a.get("byteOffset", 0)
-        arr = np.frombuffer(blob, dtype=dt, count=a["count"] * n, offset=start)
-        return arr.reshape(a["count"], n) if n > 1 else arr
+        if not isinstance(i, int) or not 0 <= i < len(accessors):
+            raise ValueError(f"invalid GLB accessor index {i!r}")
+        a = accessors[i]
+        bv_idx = a.get("bufferView")
+        if not isinstance(bv_idx, int) or not 0 <= bv_idx < len(buffer_views):
+            raise ValueError(f"invalid GLB bufferView index {bv_idx!r}")
+        v = buffer_views[bv_idx]
+        comp = a.get("componentType")
+        if comp not in _COMP:
+            raise ValueError(f"unsupported GLB componentType {comp!r}")
+        dt = _COMP[comp]
+        atype = a.get("type")
+        if atype not in _NCOMP:
+            raise ValueError(f"unsupported GLB accessor type {atype!r}")
+        n = _NCOMP[atype]
+        count = int(a.get("count", 0))
+        start = int(v.get("byteOffset", 0)) + int(a.get("byteOffset", 0))
+        nbytes = np.dtype(dt).itemsize * count * n
+        if count < 0 or start < 0 or start + nbytes > len(blob):
+            raise ValueError("GLB accessor out of BIN buffer bounds")
+        arr = np.frombuffer(blob, dtype=dt, count=count * n, offset=start)
+        return arr.reshape(count, n) if n > 1 else arr
 
     pos_all, idx_all, base = [], [], 0
-    nodes = doc.get("nodes", [])
+    nodes = doc.get("nodes") or []
 
-    def visit(i: int, parent: np.ndarray) -> None:
+    def visit(i: int, parent: np.ndarray, depth: int, ancestors: set[int]) -> None:
         nonlocal base
-        n = nodes[i]
-        m = parent @ _node_mat(n)
-        if "mesh" in n:
-            for prim in doc["meshes"][n["mesh"]].get("primitives", []):
-                if prim.get("mode", 4) != 4 or "POSITION" not in prim.get("attributes", {}):
-                    continue
-                p = acc(prim["attributes"]["POSITION"]).astype(np.float64)
-                p = p @ m[:3, :3].T + m[:3, 3]
-                ix = acc(prim["indices"]).astype(np.int64) if "indices" in prim else np.arange(len(p))
-                pos_all.append(p)
-                idx_all.append(ix.reshape(-1, 3) + base)
-                base += len(p)
-        for c in n.get("children", []):
-            visit(c, m)
+        if not isinstance(i, int) or not 0 <= i < len(nodes):
+            raise ValueError(f"invalid GLB node index {i!r}")
+        if depth > MAX_GLB_NODE_DEPTH:
+            raise ValueError(f"GLB node hierarchy exceeds max depth ({MAX_GLB_NODE_DEPTH})")
+        if i in ancestors:
+            raise ValueError(f"cycle detected in GLB node hierarchy at node {i}")
+        ancestors.add(i)
+        try:
+            n = nodes[i]
+            m = parent @ _node_mat(n)
+            if "mesh" in n:
+                mesh_idx = n["mesh"]
+                if not isinstance(mesh_idx, int) or not 0 <= mesh_idx < len(meshes):
+                    raise ValueError(f"invalid GLB mesh index {mesh_idx!r}")
+                for prim in meshes[mesh_idx].get("primitives", []):
+                    if prim.get("mode", 4) != 4 or "POSITION" not in prim.get("attributes", {}):
+                        continue
+                    p = acc(prim["attributes"]["POSITION"]).astype(np.float64)
+                    if len(p) == 0:
+                        continue
+                    p = p @ m[:3, :3].T + m[:3, 3]
+                    ix = acc(prim["indices"]).astype(np.int64) if "indices" in prim else np.arange(len(p))
+                    if ix.size:
+                        if ix.size % 3 != 0 or int(ix.min()) < 0 or int(ix.max()) >= len(p):
+                            raise ValueError("GLB primitive triangle indices out of bounds")
+                        pos_all.append(p)
+                        idx_all.append(ix.reshape(-1, 3) + base)
+                        base += len(p)
+            for c in n.get("children", []):
+                visit(c, m, depth + 1, ancestors)
+        finally:
+            ancestors.remove(i)
 
-    scene = doc.get("scenes", [{"nodes": list(range(len(nodes)))}])[doc.get("scene", 0)]
+    scenes = doc.get("scenes")
+    if scenes is None:
+        scene = {"nodes": list(range(len(nodes)))}
+    else:
+        scene_idx = doc.get("scene", 0)
+        if not isinstance(scene_idx, int) or not 0 <= scene_idx < len(scenes):
+            raise ValueError(f"invalid GLB scene index {scene_idx!r}")
+        scene = scenes[scene_idx]
     for r in scene.get("nodes", []):
-        visit(r, np.eye(4))
+        visit(r, np.eye(4), 0, set())
     if not pos_all:
         return np.zeros((0, 3)), np.zeros((0, 3), dtype=np.int64)
     return np.vstack(pos_all), np.vstack(idx_all)
@@ -156,6 +214,18 @@ def _vertex_normals(pos: np.ndarray, idx: np.ndarray) -> np.ndarray:
         for k in range(3):
             np.add.at(n, idx[:, k], fn)
     ln = np.linalg.norm(n, axis=1, keepdims=True)
+    zero = ln[:, 0] == 0
+    if np.any(zero):
+        if len(pos):
+            outward = pos[zero] - pos.mean(axis=0)
+            on = np.linalg.norm(outward, axis=1, keepdims=True)
+            valid = on[:, 0] > 0
+            outward[valid] /= on[valid]
+            outward[~valid] = np.array([0.0, 0.0, 1.0])
+            n[zero] = outward
+        else:
+            n[zero] = np.array([0.0, 0.0, 1.0])
+        ln = np.linalg.norm(n, axis=1, keepdims=True)
     ln[ln == 0] = 1.0
     return n / ln
 
@@ -216,7 +286,9 @@ def render_thumb(pos: np.ndarray, idx: np.ndarray, dark: bool, size: tuple[int, 
     w, h = size
     ss = 2
     img = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
-    if len(idx):
+    if len(idx) > THUMB_TRIANGLES:
+        pos, idx = decimate(pos, idx, THUMB_TRIANGLES)
+    if len(idx) and len(pos):
         d = VIEW_DIR / np.linalg.norm(VIEW_DIR)
         up = np.array([0.0, 1.0, 0.0])
         right = np.cross(up, d)
@@ -232,31 +304,45 @@ def render_thumb(pos: np.ndarray, idx: np.ndarray, dark: bool, size: tuple[int, 
         tri = pos[idx]
         fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
         ln = np.linalg.norm(fn, axis=1)
-        ok = ln > 0
-        fn[ok] /= ln[ok][:, None]
-        # two-sided: a face turned away is lit as if it faced the camera
-        facing = fn @ d
-        fn[facing < 0] *= -1
-        key = np.array([0.45, 0.85, 0.55])
-        key /= np.linalg.norm(key)
-        lam = np.clip(fn @ key, 0, 1)
-        hemi = 0.5 + 0.5 * fn[:, 1]
-        if dark:
-            # the dark card (the web theme's --panel): the least-lit face stays at 3:1 or more
-            # against it (WCAG non-text contrast), so a thin part never reads as a black shape
-            base = np.array(DARK_THUMB_BASE)
-            shade = DARK_SHADE_FLOOR + 0.30 * lam + 0.17 * hemi
-        else:
-            base = np.array([196, 204, 214])
-            shade = 0.38 + 0.42 * lam + 0.22 * hemi
-        col = np.clip(base[None, :] * shade[:, None], 0, 255).astype(int)
-        depth = z[idx].mean(axis=1)
-        order = np.argsort(-depth)  # far first (z grows toward the camera)
-        draw = ImageDraw.Draw(img)
-        for i in order:
-            a, b, cc = idx[i]
-            r, g, bl = col[i]
-            draw.polygon([(px[a], py[a]), (px[b], py[b]), (px[cc], py[cc])], fill=(r, g, bl, 255))
+        tx = px[idx]
+        ty = py[idx]
+        subpixel_ok = ((tx.max(axis=1) - tx.min(axis=1)) >= 0.2) | ((ty.max(axis=1) - ty.min(axis=1)) >= 0.2)
+        keep = (ln > 0) & subpixel_ok
+        if np.any(keep):
+            idx_k = idx[keep]
+            fn_k = fn[keep] / ln[keep][:, None]
+            # two-sided: a face turned away is lit as if it faced the camera
+            facing = fn_k @ d
+            fn_k[facing < 0] *= -1
+            key = np.array([0.45, 0.85, 0.55])
+            key /= np.linalg.norm(key)
+            lam = np.clip(fn_k @ key, 0, 1)
+            hemi = 0.5 + 0.5 * fn_k[:, 1]
+            if dark:
+                # the dark card (the web theme's --panel): the least-lit face stays at 3:1 or more
+                # against it (WCAG non-text contrast), so a thin part never reads as a black shape
+                base = np.array(DARK_THUMB_BASE)
+                shade = DARK_SHADE_FLOOR + 0.30 * lam + 0.17 * hemi
+            else:
+                base = np.array([196, 204, 214])
+                shade = 0.38 + 0.42 * lam + 0.22 * hemi
+            col = np.clip(base[None, :] * shade[:, None], 0, 255).astype(int)
+            depth = z[idx_k].mean(axis=1)
+            order = np.argsort(-depth)  # far first (z grows toward the camera)
+            ordered_idx = idx_k[order]
+            poly_coords = np.stack(
+                [
+                    px[ordered_idx[:, 0]], py[ordered_idx[:, 0]],
+                    px[ordered_idx[:, 1]], py[ordered_idx[:, 1]],
+                    px[ordered_idx[:, 2]], py[ordered_idx[:, 2]],
+                ],
+                axis=1,
+            ).tolist()
+            fills = col[order].tolist()
+            draw = ImageDraw.Draw(img)
+            polygon = draw.polygon
+            for pts, rgb in zip(poly_coords, fills):
+                polygon(pts, fill=(rgb[0], rgb[1], rgb[2], 255))
     img = img.resize((w, h), Image.LANCZOS)
     buf = io.BytesIO()
     img.save(buf, "WEBP", quality=82, method=4)
@@ -264,6 +350,13 @@ def render_thumb(pos: np.ndarray, idx: np.ndarray, dark: bool, size: tuple[int, 
 
 
 # ---------- content-addressed store ----------
+
+def _validate_ext(ext: str) -> str:
+    cleaned = (ext or "").strip().lower()
+    if cleaned not in ALLOWED_ASSET_EXTS:
+        raise ValueError(f"unsupported CAS asset extension {ext!r}")
+    return cleaned
+
 
 def sha256_file(path: str | Path) -> str:
     h = hashlib.sha256()
@@ -275,7 +368,13 @@ def sha256_file(path: str | Path) -> str:
 
 def cas_path(assets_dir: str | Path, name: str) -> Path:
     """Where ``<sha256>.<ext>`` lives under the store."""
-    return Path(assets_dir) / name[:2] / name
+    if not name or "/" in name or "\\" in name or ".." in name:
+        raise ValueError(f"invalid CAS asset name {name!r}")
+    base = Path(assets_dir).resolve()
+    dest = (base / name[:2] / name).resolve()
+    if not dest.is_relative_to(base):
+        raise ValueError(f"CAS asset escapes root: {name!r}")
+    return dest
 
 
 def publish(src: str | Path, assets_dir: str | Path) -> str:
@@ -283,7 +382,9 @@ def publish(src: str | Path, assets_dir: str | Path) -> str:
     ``<sha256>.<ext>``. A copy, not a hard link: the drafting code rewrites its files in
     place, and a stored name must keep its bytes."""
     src = Path(src)
-    name = f"{sha256_file(src)}{src.suffix.lower()}"
+    ext = _validate_ext(src.suffix)
+    digest = sha256_file(src)
+    name = f"{digest}{ext}"
     dest = cas_path(assets_dir, name)
     if not dest.is_file():
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -293,11 +394,15 @@ def publish(src: str | Path, assets_dir: str | Path) -> str:
             os.replace(tmp, dest)
         except OSError:
             tmp.unlink(missing_ok=True)
+            if not dest.is_file() or sha256_file(dest) != digest:
+                raise
     return name
 
 
 def publish_bytes(data: bytes, ext: str, assets_dir: str | Path) -> str:
-    name = f"{hashlib.sha256(data).hexdigest()}{ext}"
+    clean_ext = _validate_ext(ext)
+    digest = hashlib.sha256(data).hexdigest()
+    name = f"{digest}{clean_ext}"
     dest = cas_path(assets_dir, name)
     if not dest.is_file():
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -307,7 +412,7 @@ def publish_bytes(data: bytes, ext: str, assets_dir: str | Path) -> str:
             os.replace(tmp, dest)
         except OSError:  # another worker published the same bytes at the same moment (Windows: access denied)
             tmp.unlink(missing_ok=True)
-            if not dest.is_file():
+            if not dest.is_file() or sha256_file(dest) != digest:
                 raise
     return name
 
@@ -530,14 +635,16 @@ def build_assets(d, out_dir: str | Path, assets_dir: str | Path) -> dict[str, st
             pos, idx = read_glb(glb)
             if len(idx):
                 lp, li = decimate(pos, idx, LOD_TRIANGLES)
-                lod = out_dir / "model.lod.glb"
-                write_glb(lod, lp, li)
-                manifest["glb_lod"] = publish(lod, assets_dir)
+                if len(li):
+                    lod = out_dir / "model.lod.glb"
+                    write_glb(lod, lp, li)
+                    manifest["glb_lod"] = publish(lod, assets_dir)
                 tp, ti = decimate(pos, idx, THUMB_TRIANGLES)
-                for dark in (False, True):
-                    data = render_thumb(tp, ti, dark)
-                    (out_dir / f"thumb-{'dark' if dark else 'light'}.webp").write_bytes(data)
-                    manifest["thumb_dark" if dark else "thumb_light"] = publish_bytes(data, ".webp", assets_dir)
+                if len(ti):
+                    for dark in (False, True):
+                        data = render_thumb(tp, ti, dark)
+                        (out_dir / f"thumb-{'dark' if dark else 'light'}.webp").write_bytes(data)
+                        manifest["thumb_dark" if dark else "thumb_light"] = publish_bytes(data, ".webp", assets_dir)
         except Exception as exc:  # noqa: BLE001 - a part without a thumbnail still shows; retried later
             log.warning("assets for %s: model not rendered (%s: %s)", d.id, type(exc).__name__, exc)
             manifest[THUMB_ERROR] = type(exc).__name__

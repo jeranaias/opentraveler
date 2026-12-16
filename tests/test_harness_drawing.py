@@ -76,7 +76,7 @@ def test_harness_3_sheet_drawing_outputs_and_golden(tmp_path):
         assert tok in s1_txt, tok
 
     s2_txt = " ".join(res.summary["sheets"][1]["texts"])
-    for tok in ("FORMBOARD ASSEMBLY VIEW", "BR1: 265 mm", "BR3: 300 mm", "CL1 (P CLAMP) STA 140",
+    for tok in ("FORMBOARD ASSEMBLY VIEW", "BR1 SEG: 180 mm", "BR1=265 mm", "BR3: 300 mm", "CL1 (P CLAMP) STA 140",
                 "CL5 (GROMMET) STA 390", "OVERALL 560 mm", "KEEP-OUT: DRIVE MOTOR HEAT SINK"):
         assert tok in s2_txt, tok
 

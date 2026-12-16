@@ -18,14 +18,16 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal, localcontext
 from typing import Literal
 
 from mfgr.model import Characteristic
 
 Units = Literal["mm", "in"]
 MM_PER_IN = 25.4
+_DEC_MM_PER_IN = Decimal("25.4")
 DECIMALS = {"mm": 3, "in": 4, "deg": 2, "kg": 4, "ea": 0}
+LENGTH_INCH_DECIMALS = 3
 
 
 class UnitsError(ValueError):
@@ -44,9 +46,15 @@ class Requirement:
     minus: float  # nominal - lower
     decimals: int
     attribute: bool = False  # go/no-go (thread): no variable limits
+    nominal_clamped: bool = False
 
     def fmt(self, v: float) -> str:
-        return f"{v:.{self.decimals}f}"
+        if not math.isfinite(v):
+            return f"{v:.{self.decimals}f}"
+        q = Decimal(str(v)).quantize(Decimal(10) ** -self.decimals, rounding=ROUND_HALF_UP)
+        if q == 0:
+            q = Decimal(0).quantize(Decimal(10) ** -self.decimals)
+        return f"{q:.{self.decimals}f}"
 
     def text(self) -> str:
         """``30.000 +0.021/-0.000 mm`` or ``30.000 +/-0.150 mm``."""
@@ -66,49 +74,84 @@ class Requirement:
 
 def _floor(v: float, d: int) -> float:
     f = 10 ** d
-    return math.floor(v * f + 1e-9) / f
+    scaled = v * f
+    tol = 1e-12 * max(1.0, abs(scaled))
+    return math.floor(scaled + tol) / f
 
 
 def _ceil(v: float, d: int) -> float:
     f = 10 ** d
-    return math.ceil(v * f - 1e-9) / f
+    scaled = v * f
+    tol = 1e-12 * max(1.0, abs(scaled))
+    return math.ceil(scaled - tol) / f
 
 
 def is_attribute(c: Characteristic) -> bool:
     """A pass/fail check: a thread gauge, or a count / visual check with no tolerance (unit "ea")."""
     if c.unit == "ea" and c.plus == 0 and c.minus == 0:
         return True
-    return c.gauge == "thread gauge" or (c.plus == 0 and c.minus == 0 and "thread" in c.description.lower())
+    gauge = (getattr(c, "gauge", None) or "").strip().lower()
+    if gauge == "thread gauge":
+        return True
+    desc = (getattr(c, "description", None) or "").strip().lower()
+    return c.plus == 0 and c.minus == 0 and "thread" in desc and "depth" not in desc and "length" not in desc
 
 
 def requirement(c: Characteristic, units: Units = "mm") -> Requirement:
+    if not (math.isfinite(c.nominal) and math.isfinite(c.plus) and math.isfinite(c.minus)):
+        raise UnitsError(f"{c.id}: non-finite nominal or tolerance")
+    if c.plus < 0 or c.minus < 0:
+        raise UnitsError(f"{c.id}: negative tolerance bounds (+{c.plus}/-{c.minus})")
     if is_attribute(c):
         unit = c.unit if c.unit in ("deg", "kg", "ea") else units
+        if unit not in DECIMALS:
+            raise UnitsError(f"{c.id}: unsupported display units {units!r}")
         k = 1.0 if unit in ("mm", "deg", "kg", "ea") else 1 / MM_PER_IN
         d = DECIMALS[unit]
         n = round(c.nominal * k, d)
         return Requirement(unit, n, n, n, 0.0, 0.0, d, attribute=True)
-    if c.unit in ("kg", "ea"):  # mass and counts are never converted to inches
+    if c.unit in ("kg", "ea", "deg"):  # mass, counts, and angles are never converted to inches
         d = DECIMALS[c.unit]
-        return Requirement(c.unit, round(c.nominal, d), round(c.nominal + c.plus, d), round(c.nominal - c.minus, d),
-                           round(c.plus, d), round(c.minus, d), d)
-    if c.unit == "deg":
-        d = DECIMALS["deg"]
-        return Requirement("deg", round(c.nominal, d), round(c.nominal + c.plus, d), round(c.nominal - c.minus, d),
-                           round(c.plus, d), round(c.minus, d), d)
-    if units == "mm":
-        d = DECIMALS["mm"]
-        up, lo = c.nominal + c.plus, c.nominal - c.minus
-        return Requirement("mm", round(c.nominal, d), _floor(up, d), _ceil(lo, d),
-                           round(c.plus, d), round(c.minus, d), d)
-    d = DECIMALS["in"]
-    up_in, lo_in = (c.nominal + c.plus) / MM_PER_IN, (c.nominal - c.minus) / MM_PER_IN
-    upper, lower = _floor(up_in, d), _ceil(lo_in, d)
-    if upper < lower:
-        raise UnitsError(f"{c.id}: zone {c.plus + c.minus:g} mm closes when rounded to {d} decimals in inches")
-    nominal = round(c.nominal / MM_PER_IN, d)
-    nominal = min(max(nominal, lower), upper)
-    return Requirement("in", nominal, upper, lower, round(upper - nominal, d), round(nominal - lower, d), d)
+        return Requirement(
+            c.unit,
+            round(c.nominal, d),
+            round(c.nominal + c.plus, d),
+            round(c.nominal - c.minus, d),
+            round(c.plus, d),
+            round(c.minus, d),
+            d,
+        )
+    if units not in ("mm", "in"):
+        raise UnitsError(f"{c.id}: unsupported display units {units!r}")
+    d = DECIMALS[units]
+    q_step = Decimal(10) ** -d
+    with localcontext() as ctx:
+        ctx.prec = 50
+        nom_dec = Decimal(str(c.nominal))
+        up_dec = nom_dec + Decimal(str(c.plus))
+        lo_dec = nom_dec - Decimal(str(c.minus))
+        if units == "in":
+            nom_dec = nom_dec / _DEC_MM_PER_IN
+            up_dec = up_dec / _DEC_MM_PER_IN
+            lo_dec = lo_dec / _DEC_MM_PER_IN
+        upper_d = up_dec.quantize(q_step, rounding=ROUND_FLOOR)
+        lower_d = lo_dec.quantize(q_step, rounding=ROUND_CEILING)
+        if upper_d < lower_d:
+            unit_label = "millimetres" if units == "mm" else "inches"
+            raise UnitsError(f"{c.id}: zone {c.plus + c.minus:g} mm closes when rounded to {d} decimals in {unit_label}")
+        raw_nom_d = nom_dec.quantize(q_step, rounding=ROUND_HALF_UP)
+        clamped_nom_d = min(max(raw_nom_d, lower_d), upper_d)
+        clamped = clamped_nom_d != raw_nom_d
+        return Requirement(
+            units,
+            float(clamped_nom_d),
+            float(upper_d),
+            float(lower_d),
+            float(upper_d - clamped_nom_d),
+            float(clamped_nom_d - lower_d),
+            d,
+            nominal_clamped=clamped,
+        )
 
 
 def length(mm: float, units: Units = "mm", decimals: int | None = None) -> str:
@@ -116,16 +159,54 @@ def length(mm: float, units: Units = "mm", decimals: int | None = None) -> str:
 
     Metric values preserve 2 decimal places when the hundredths digit is non-zero
     (e.g. ``6.35`` stays ``6.35``, ``3.175`` rounds half-up to ``3.18``), while
-    exact tenths render with 1 decimal (``6.0``, ``105.0``).
+    exact tenths render with 1 decimal (``6.0``, ``105.0``). Inch lengths default
+    to ``LENGTH_INCH_DECIMALS`` (3) decimals while toleranced inspection limits
+    use ``DECIMALS['in']`` (4).
     """
+    if units not in ("mm", "in"):
+        raise UnitsError(f"unsupported length units {units!r}")
     if units == "in":
-        return f"{mm / MM_PER_IN:.{3 if decimals is None else decimals}f}"
+        d = LENGTH_INCH_DECIMALS if decimals is None else decimals
+        if not math.isfinite(mm):
+            return f"{mm:.{d}f}"
+        if decimals is not None:
+            return f"{mm / MM_PER_IN:.{d}f}"
+        with localcontext() as ctx:
+            ctx.prec = 50
+            q = (Decimal(str(mm)) / _DEC_MM_PER_IN).quantize(Decimal(10) ** -d, rounding=ROUND_HALF_UP)
+        if q == 0:
+            q = Decimal(0).quantize(Decimal(10) ** -d)
+        return f"{q:.{d}f}"
+    if not math.isfinite(mm):
+        return f"{mm:.{1 if decimals is None else decimals}f}"
     if decimals is not None:
         return f"{mm:.{decimals}f}"
-    if not math.isfinite(mm):
-        return f"{mm:.1f}"
     q = Decimal(str(mm)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     if q == 0:
         return "0.0"
     s = f"{q:.2f}"
     return s[:-1] if s.endswith("0") else s
+
+
+def requirement_with_mm_fallback(c: Characteristic, units: Units = "mm") -> tuple[Requirement, str | None]:
+    """Convert ``c`` in ``units``; on UnitsError fall back to mm (constructing unrounded
+    mm limits when a sub-micron zone closes at 3 decimals) and return the original error."""
+    try:
+        return requirement(c, units), None
+    except UnitsError as exc:
+        try:
+            return requirement(c, "mm"), str(exc)
+        except UnitsError:
+            d_mm = DECIMALS["mm"]
+            return (
+                Requirement(
+                    "mm",
+                    round(c.nominal, d_mm),
+                    c.nominal + c.plus,
+                    c.nominal - c.minus,
+                    c.plus,
+                    c.minus,
+                    d_mm,
+                ),
+                str(exc),
+            )

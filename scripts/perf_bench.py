@@ -71,7 +71,9 @@ class Server:
     def start(self) -> None:
         env = dict(os.environ)
         env.update({"MFGR_DATA_DIR": str(Path(self.a.data).resolve()), "PYTHONPATH": str(Path(self.a.src).resolve()),
-                    "MFGR_WORKERS": str(self.a.workers), "MFGR_TEST_HOOKS": "1", "MFGR_AUTH_HEADER": ""})
+                    "MFGR_WORKERS": str(self.a.workers), "MFGR_TEST_HOOKS": "1"})
+        if self.a.insecure:
+            env["MFGR_AUTH_HEADER"] = ""
         if self.a.job_timeout:
             env["MFGR_JOB_TIMEOUT_S"] = str(self.a.job_timeout)
         log = open(Path(self.a.data) / f"server-{self.restarts}.log", "wb")
@@ -81,6 +83,7 @@ class Server:
         t0 = time.time()
         while time.time() - t0 < 180:
             if self.proc.poll() is not None:
+                self.proc.terminate()
                 raise RuntimeError(f"server exited at start (code {self.proc.returncode}); see {log.name}")
             try:
                 if httpx.get(self.base + "/health", timeout=2).status_code == 200:
@@ -88,6 +91,7 @@ class Server:
             except httpx.HTTPError:
                 pass
             time.sleep(0.5)
+        self.proc.terminate()
         raise RuntimeError("server did not come up")
 
     def alive(self) -> bool:
@@ -168,11 +172,12 @@ def wait_drafted(srv: Server, subs: dict[str, dict], timeout_s: float, sample) -
                 print(f"[{time.time() - t0:6.0f}s] server died: restarted ({srv.restarts})", flush=True)
             sample()
             try:
-                if has_queue is None:
-                    has_queue = c.get("/queue").status_code == 200
+                q_resp = c.get("/queue")
+                if q_resp.status_code == 200:
+                    has_queue = True
+                    q = q_resp.json()["queue"]
                 open_ids = [s for s in subs if state.get(s, {}).get("state") not in ("done", "failed")]
                 if has_queue:
-                    q = c.get("/queue").json()["queue"]
                     if q["queued"] == 0 and q["running"] == 0:
                         for s in open_ids:
                             state[s] = c.get(f"/parts/{s}").json()
@@ -249,8 +254,12 @@ def main(argv=None) -> int:
     ap.add_argument("--job-timeout", type=float, default=0)
     ap.add_argument("--no-upload", action="store_true")
     ap.add_argument("--fresh", action="store_true", help="empty the data dir first")
+    ap.add_argument("--insecure", action="store_true", help="allow running without auth (disables MFGR_AUTH_HEADER)")
     ap.add_argument("--report", required=True)
     a = ap.parse_args(argv)
+    if not a.insecure and not os.environ.get("MFGR_AUTH_TOKEN"):
+        print("ERROR: set --insecure or MFGR_AUTH_TOKEN to run the benchmark", file=sys.stderr)
+        return 1
     data = Path(a.data)
     if a.fresh and data.exists():
         import shutil
@@ -258,7 +267,6 @@ def main(argv=None) -> int:
         shutil.rmtree(data)
     data.mkdir(parents=True, exist_ok=True)
     srv = Server(a)
-    srv.start()
     report: dict = {"src": str(Path(a.src).resolve()), "workers": a.workers}
     peak = {"api_mb": 0.0, "tree_mb": 0.0}
 
@@ -272,13 +280,17 @@ def main(argv=None) -> int:
                 peak["tree_mb"] = max(peak["tree_mb"], t)
 
     try:
+        srv.start()
         if not a.no_upload:
             parts = json.loads(Path(a.manifest).read_text())
+            parts = [m for m in parts if m.get("part_number")]
             if a.limit:
                 want = {p for p in a.include.split(",") if p}
                 pick = [m for m in parts if m["part_number"] in want]
                 rest = [m for m in parts if m["part_number"] not in want]
                 parts = pick + rest[:max(0, a.limit - len(pick))]
+                if len(parts) < a.limit:
+                    print(f"WARNING: --limit {a.limit} but only {len(parts)} parts available", flush=True)
             t0 = time.time()
             subs = upload_all(srv, parts)
             report["upload_s"] = round(time.time() - t0, 1)
@@ -292,11 +304,15 @@ def main(argv=None) -> int:
                     while not live.get("stop"):
                         t = time.perf_counter()
                         try:
-                            c.get("/drafts", params={"limit": 60}, timeout=900)
+                            c.get("/drafts", params={"limit": 60}, timeout=60)
                         except httpx.HTTPError:
                             pass
                         ms.append((time.perf_counter() - t) * 1000)
+                        if live.get("stop"):
+                            break
                         time.sleep(1.0)
+                        if live.get("stop"):
+                            break
                     live["ms"] = ms
 
             th = threading.Thread(target=probe, daemon=True)
@@ -304,9 +320,11 @@ def main(argv=None) -> int:
             w = wait_drafted(srv, subs, a.timeout, sample)
             live["stop"] = True
             th.join(1000)
+            if th.is_alive():
+                report["probe_corrupted"] = True
             st = w["state"]
-            failed = {s: (subs[s]["part_number"], (st[s].get("error") or "")[:160]) for s in subs
-                      if st[s].get("state") != "done"}
+            failed = {s: (subs[s]["part_number"], (st.get(s, {}).get("error") or "")[:160]) for s in subs
+                      if st.get(s, {}).get("state") != "done"}
             report["draft_all_s"] = w["seconds"]
             report["parts"] = len(subs)
             report["drafted"] = len(subs) - len(failed)

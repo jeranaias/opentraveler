@@ -65,8 +65,13 @@ def measures(part: PartInput, geo: PartGeometry, family: str, density: float) ->
         t = max(panel_thickness(geo), 1e-6)
         plan = geo.volume_mm3 / t if geo.volume_mm3 > 0 else a * b
         out["area"] = plan / 1e6
-        cut = (geo.surface_area_mm2 - 2.0 * plan) / t if geo.surface_area_mm2 > 0 else 0.0
-        out["length"] = max(cut, 2.0 * (a + b)) / 1000.0  # outline plus hole and cut-out walls
+        cut = max((geo.surface_area_mm2 - 2.0 * plan) / t, 0.0) if geo.surface_area_mm2 > 0 else 0.0
+        hole_walls = sum(
+            math.pi * float(f.params["diameter"]) * max(1, int(f.params.get("count", 1) or 1))
+            for f in geo.features
+            if f.kind in HOLE_KINDS and (f.params.get("diameter") or 0.0) > 0
+        )
+        out["length"] = max(cut, 2.0 * (a + b) + hole_walls) / 1000.0  # outline plus hole and cut-out walls
     else:
         side = geo.surface_area_mm2 / 2.0 if geo.surface_area_mm2 > 0 else 2.0 * (a * b + b * c + a * c) / 2.0
         out["area"] = side / 1e6
@@ -79,20 +84,24 @@ _UNIT = {"per_area": ("area", "m2"), "per_mass": ("mass", "kg"), "per_volume": (
 
 
 def step_time(kind: WorkCenterKind, wc: WorkCenter, m: dict[str, float],
-              quantity: int | None = None) -> tuple[float, float, float, dict]:
+              quantity: int | None = None, *, run_override: float | None = None) -> tuple[float, float, float, dict]:
     """(setup, labour run per part, machine run per part) minutes and the estimate breakdown.
 
     Thermal / cure steps with ``batch_mode`` or ``cure_batch_capacity`` amortize each batch
     cycle across the lot: ``batches = ceil(qty / batch_capacity)``, plus optional per-part
     load/unload handling time.
     """
-    est: dict[str, float] = {"base_min": kind.base_min}
-    run = kind.base_min
-    if kind.time_model in _UNIT:
-        key, _ = _UNIT[kind.time_model]
-        run += kind.rate * m[key]
-        est[f"measure_{key}"] = round(m[key], 4)
-        est["rate"] = kind.rate
+    if run_override is not None:
+        run = float(run_override)
+        est: dict[str, float] = {"slicer_min": round(run, 2)}
+    else:
+        est = {"base_min": kind.base_min}
+        run = kind.base_min
+        if kind.time_model in _UNIT:
+            key, _ = _UNIT[kind.time_model]
+            run += kind.rate * m[key]
+            est[f"measure_{key}"] = round(m[key], 4)
+            est["rate"] = kind.rate
     setup = kind.setup_min if kind.setup_min > 0 else wc.default_setup_min
     share = max(0.0, min(1.0, kind.labour_share))
     cap = wc.cure_batch_capacity if (wc.cure_batch_capacity and wc.cure_batch_capacity > 0) else kind.cure_batch_capacity
@@ -127,16 +136,25 @@ def _fits_envelope(wc: WorkCenter, dims: tuple[float, float, float] | None) -> b
 
 def _target_facility(part: PartInput, shop: ShopConfig) -> str:
     """Resolve the part's target facility from part.facility, or from part.supplier if it
-    matches a facility tag configured on any shop work center."""
+    unambiguously matches a facility tag configured on shop work centers."""
     fac = (part.facility or "").strip()
     if fac:
         return fac
     sup = (part.supplier or "").strip().lower()
-    if sup:
-        for w in shop.work_centers:
-            wf = (w.facility or "").strip()
-            if wf and (wf.lower() == sup or wf.lower() in sup or sup in wf.lower()):
-                return wf
+    if not sup:
+        return ""
+    facilities = [(w.facility or "").strip() for w in shop.work_centers if (w.facility or "").strip()]
+    for wf in facilities:
+        if wf.lower() == sup:
+            return wf
+    if len(sup) >= 3:
+        matches = {
+            wf for wf in facilities
+            if re.search(rf"\b{re.escape(wf.lower())}\b", sup)
+            or re.search(rf"\b{re.escape(sup)}\b", wf.lower())
+        }
+        if len(matches) == 1:
+            return next(iter(matches))
     return ""
 
 
@@ -238,7 +256,7 @@ def verified_cut_dxf_name(part: PartInput) -> str | None:
     """Basename of an attached 1:1 CNC cut profile DXF/SVG, or None when no dedicated cut
     profile is attached (never falls back to the scaled drawing-sheet DXF)."""
     raw = (part.cut_dxf_path or "").strip()
-    if raw:
+    if raw and Path(raw).suffix.lower() in (".dxf", ".svg"):
         return os.path.basename(raw)
     if part.step_path and Path(part.step_path).suffix.lower() in (".dxf", ".svg"):
         return os.path.basename(part.step_path)
@@ -247,8 +265,8 @@ def verified_cut_dxf_name(part: PartInput) -> str | None:
 
 def mass_mismatch_warning(part: PartInput, geo: PartGeometry, family: str, density: float,
                           has_shop_mat: bool, print_spec=None) -> str | None:
-    """Sanity-check declared mass against CAD geometry volume * density (> 15% discrepancy
-    raises a review question rather than silently overriding a major CAD error)."""
+    """Sanity-check declared mass against CAD geometry volume * density (15% with shop
+    material density, 85% tolerance when falling back to default family density)."""
     if not part.mass_kg or part.mass_kg <= 0 or geo.volume_mm3 <= 0 or density <= 0:
         return None
     cad_mass = geo.volume_mm3 / 1e6 * density
@@ -269,40 +287,44 @@ def mass_mismatch_warning(part: PartInput, geo: PartGeometry, family: str, densi
     limit = 0.15 if has_shop_mat else 0.85
     if rel <= limit:
         return None
+    basis = "shop material density" if has_shop_mat else "default family density"
     return (f"Mass mismatch (needs_review): declared mass {part.mass_kg:.3f} kg differs from CAD-computed mass "
-            f"{cad_mass:.3f} kg by {rel * 100:.0f}% (> 15%); verify 3D model geometry and material density.")
+            f"{cad_mass:.3f} kg by {rel * 100:.0f}% (> {limit * 100:.0f}%, {basis}); "
+            "verify 3D model geometry and material density.")
 
 
-def _fmt_desc(text: str, part: PartInput, geo: PartGeometry, family: str, m: dict[str, float],
-              pr=None, mat: Material | None = None, shop: ShopConfig | None = None) -> str:
+def _desc_values(part: PartInput, geo: PartGeometry, family: str, m: dict[str, float],
+                 pr=None, mat: Material | None = None, shop: ShopConfig | None = None) -> dict[str, object]:
     t = wall_thickness(part, geo, family)
     holes = int(m["count"])
     # the sheet by its thickness: the material itself is the part's material field (a long
     # laminate description makes an unreadable operation line)
     sheet = f" ({t:g} mm)" if t else ""
     cut_dxf = verified_cut_dxf_name(part)
-    if cut_dxf:
-        per_dxf = f" per 1:1 cut DXF {cut_dxf}"
-    elif "{per_dxf}" in text:
-        per_dxf = " — Generate 1:1 CNC cut profile from approved STEP model (no cut DXF attached)"
-    else:
-        per_dxf = ""
+    dxf_phrase = (f" per 1:1 cut DXF {cut_dxf}" if cut_dxf
+                  else " — Generate 1:1 CNC cut profile from approved STEP model (no cut DXF attached)")
     core = " (exposed core)" if is_cored_material(part, geo, mat) else ""
     mass_g = int(round_half_up(m["mass"] * 1000.0, 0)) if m["mass"] > 0 else 0
-    vals = {"sheet": sheet, "per_dxf": per_dxf, "core": core, "holes": holes,
-            "inserts": insert_count(part, geo, shop),
-            "material": f" in {part.material}" if part.material else "",
-            "mass": f", about {mass_g} g" if mass_g > 0 else "",
-            "thickness": f"{t:.2f} mm " if t else "",
-            "area": f"{m['area']:.3f} m2"}
+    vals: dict[str, object] = {
+        "sheet": sheet,
+        "per_dxf": f" per 1:1 cut DXF {cut_dxf}" if cut_dxf else "",
+        "_dxf_fallback": dxf_phrase,
+        "core": core,
+        "holes": holes,
+        "inserts": insert_count(part, geo, shop),
+        "material": f" in {part.material}" if part.material else "",
+        "mass": f", about {mass_g} g" if mass_g > 0 else "",
+        "thickness": f"{t:.2f} mm " if t else "",
+        "area": f"{m['area']:.3f} m2",
+    }
     if pr is not None:  # a printed part: the resolved print spec (mfgr.families.printing)
         from .printing import anneal_text, proof_text, settings_text
 
         sp = pr.spec
         st = settings_text(sp)
-        mat = sp.material or part.material
+        pmat = sp.material or part.material
         vals.update(process=sp.process or "FDM", settings=f": {st}" if st else "",
-                    material=f" in {mat}" + (f" ({sp.grade})" if sp.grade else "") if mat else "",
+                    material=f" in {pmat}" + (f" ({sp.grade})" if sp.grade else "") if pmat else "",
                     proof=proof_text(pr), anneal=anneal_text(sp) or "Anneal",
                     cleanup=("Depowder and bead-blast" if sp.process in ("SLS", "MJF") else
                              "Remove the brim and clean up (no supports)" if (sp.supports or "").startswith("none")
@@ -312,8 +334,17 @@ def _fmt_desc(text: str, part: PartInput, geo: PartGeometry, family: str, m: dic
     else:
         vals.update(process="FDM", settings="", proof="Proof-load test", anneal="Anneal",
                     cleanup="Remove supports and clean up")
+    return vals
+
+
+def _fmt_desc(text: str, part: PartInput, geo: PartGeometry, family: str, m: dict[str, float],
+              pr=None, mat: Material | None = None, shop: ShopConfig | None = None,
+              vals: dict[str, object] | None = None) -> str:
+    v = dict(_desc_values(part, geo, family, m, pr, mat, shop) if vals is None else vals)
+    if "{per_dxf}" in text and not v.get("per_dxf"):
+        v["per_dxf"] = v.get("_dxf_fallback", "")
     try:
-        return text.format(**vals)
+        return text.format(**v)
     except (KeyError, IndexError, ValueError):
         return text
 
@@ -339,6 +370,13 @@ def draft_family_routing(part: PartInput, geo: PartGeometry, shop: ShopConfig, f
         from .slicer_times import lookup
 
         pr = resolve(part, geo, shop, slicer_min=lookup(print_times, part))
+        if shop is not None and shop.printing is not None and shop.printing.sample_every <= 0:
+            questions.append(
+                f"Print shop sample_every={shop.printing.sample_every} is invalid (must be >= 1); "
+                "clamped to 1 (100% lot proof-load testing)."
+            )
+            if pr.sample_every <= 0:
+                pr.sample_every = 1
     if not (part.material or "").strip() and not (pr is not None and pr.spec.material):
         questions.append("Material not given: name the material (qualified sheet, laminate or print material).")
         density = DEFAULT_DENSITY.get(family, 1.5)
@@ -389,6 +427,7 @@ def draft_family_routing(part: PartInput, geo: PartGeometry, shop: ShopConfig, f
     dims = obb_dims(geo)
     active_facility = _target_facility(part, shop)
     holes = [f.id for f in geo.features if f.kind in HOLE_KINDS]
+    base_desc_vals = _desc_values(part, geo, family, m, pr, mat=mat, shop=shop)
     ops: list[Operation] = []
     models: list[str] = []
     n_model = 0
@@ -420,11 +459,11 @@ def draft_family_routing(part: PartInput, geo: PartGeometry, shop: ShopConfig, f
             active_facility = wc.facility.strip()
         if via is not None:
             notes.append(f"{kname} is drafted at {wc.id} ({wc.kind}): the shop has no '{step.kind}' work center")
-        desc = _fmt_desc(step.description, part, geo, family, m, pr, mat=mat, shop=shop)
+        desc = _fmt_desc(step.description, part, geo, family, m, pr, mat=mat, shop=shop, vals=base_desc_vals)
         fids = [f.id for f in geo.features] if step.makes == "all" else holes if step.makes == "holes" else []
         sm = m
         if step.when == "inserts":
-            sm = dict(m, count=float(insert_count(part, geo, shop)))
+            sm = dict(m, count=float(base_desc_vals["inserts"]))
         reasons = list(gblock)
         if env_exceeded:
             msg = (f"envelope_exceeded: part OBB ({dims[0]:.1f} x {dims[1]:.1f} x {dims[2]:.1f} mm) exceeds "
@@ -434,24 +473,41 @@ def draft_family_routing(part: PartInput, geo: PartGeometry, shop: ShopConfig, f
             reasons.append(msg)
         kind = kmap.get(step.kind)
         if pr is not None and pr.spec.slicer_min and step.kind.startswith("print"):
-            # the slicer's own time for the part: no estimate to confirm
-            machine = float(pr.spec.slicer_min)
-            k = kind or kmap.get("print_fdm")
-            share = max(0.0, min(1.0, k.labour_share)) if k else 0.05
-            setup = (k.setup_min if k and k.setup_min > 0 else wc.default_setup_min)
-            labour, est = machine * share, {"slicer_min": round(machine, 2)}
+            # the slicer's own time for the part: route through step_time so batch amortization,
+            # load/unload handling, labour share, and setup rules match the time-model path.
+            k = kind or kmap.get("print_fdm") or WorkCenterKind(id=step.kind, labour_share=0.05)
+            setup, labour, machine, est = step_time(k, wc, sm, quantity=part.quantity,
+                                                    run_override=float(pr.spec.slicer_min))
         elif kind is not None and step.kind not in ("inspect", "pack"):
             setup, labour, machine, est = step_time(kind, wc, sm, quantity=part.quantity)
             if step.when == "structural" and pr is not None:
                 # tested parts only: the first of the lot and one in every sample_every after it
                 q = max(1, part.quantity or 1)
-                tests = 1 + (q - 1) // pr.sample_every
+                raw_every = getattr(pr, "sample_every", 1)
+                try:
+                    every_val = int(raw_every) if raw_every is not None and not isinstance(raw_every, bool) else 0
+                except (TypeError, ValueError):
+                    every_val = 0
+                if every_val <= 0:
+                    every = 1
+                    msg = (f"Invalid structural sample_every={raw_every!r} (must be >= 1); "
+                           "defaulted to 1 (100% lot proof-load testing).")
+                    questions.append(msg)
+                    reasons.append(msg)
+                else:
+                    every = every_val
+                tests = 1 + (q - 1) // every
                 f = tests / q
                 labour, machine = labour * f, machine * f
                 est = dict(est, tests_per_lot=float(tests), lot=float(q))
             n_model += 1
             models.append(f"{step.kind}: {kind.time_model.replace('_', ' ')}")
         else:
+            if kind is None and step.kind not in ("inspect", "pack"):
+                msg = f"no time model for {step.kind}; add a WorkCenterKind on the Shop page"
+                questions.append(msg)
+                reasons.append(msg)
+                log.warning("families.routing: %s", msg)
             setup, labour, machine, est = _builtin_time(step.kind, wc, part, geo, mat)
         conf = Confidence(score=0.5 if not reasons else 0.1, ready=not reasons, reasons=reasons, estimates=est)
         ops.append(Operation(seq=10 * (len(ops) + 1), work_center_id=wc.id, process_id=wc.process_id,

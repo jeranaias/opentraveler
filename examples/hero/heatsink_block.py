@@ -26,6 +26,11 @@ WID = NFIN * FIN_T + (NFIN - 1) * GAP   # 80
 LEN = 80.0
 LEDGE = GAP    # base runs one gap past the outer fins: the pitch carries to both edges
 LUG, LUG_R, LUG_Y, LUG_T = 6.0, 6.0, 28.0, 6.0
+# Hole sizes as documented in the module docstring; Hole() takes a radius, so
+# every call site below divides these diameters by 2.
+LUG_HOLE_D = 3.4        # mounting lug through-holes
+TAP_DRILL_D = 2.5       # M3 device tap drill on the flat underside
+TAP_DRILL_DEPTH = 6.0
 
 
 def build():
@@ -63,14 +68,14 @@ def build():
         extrude(amount=LEN, mode=Mode.SUBTRACT)
         # ear holes
         with Locations(*[Pos(sx * (LEN / 2 + LUG), sy * LUG_Y, LUG_T) for sx in (1, -1) for sy in (1, -1)]):
-            Hole(1.7, depth=LUG_T)
+            Hole(LUG_HOLE_D / 2, depth=LUG_T)
         # die-pad pocket and device holes on the underside
         with BuildSketch(Pos(0, 0, 0)):
             RectangleRounded(42, 30, 3)
         extrude(amount=0.5, mode=Mode.SUBTRACT)
         up = (180, 0, 0)
         with Locations(*[Location((sx * 27, sy * 20, 0), up) for sx in (1, -1) for sy in (1, -1)]):
-            Hole(1.25, depth=6)
+            Hole(TAP_DRILL_D / 2, depth=TAP_DRILL_DEPTH)
     return p.part
 
 

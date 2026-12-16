@@ -8,6 +8,8 @@ edge to a hidden one).
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
+import logging
 import re
 
 import numpy as np
@@ -16,6 +18,7 @@ from .annotate import (AXIS_RE, DIA, HOLE_KINDS, Ann, Builder, Val, _extreme_poi
                        is_note_characteristic, is_weld)
 from .views import View
 
+_log = logging.getLogger(__name__)
 TOL = 0.01
 
 
@@ -51,17 +54,32 @@ def _span_of(b: Builder, c) -> tuple[int, float, float, np.ndarray] | None:
     at = np.mean([_v3(f.location) for f in fs], axis=0)
     if kinds == {"plate"} and m.quantity == "size" and m.what == "thickness" and len(fs) == 1:
         p = fs[0].params
-        return k, float(p["face_lo"]), float(p["face_hi"]), at
+        if "face_lo" not in p or "face_hi" not in p:
+            return None
+        lo, hi = float(p["face_lo"]), float(p["face_hi"])
+        if lo >= hi:
+            _log.warning("Plate %s has degenerate thickness bounds face_lo=%s >= face_hi=%s", fs[0].id, lo, hi)
+            return None
+        return k, lo, hi, at
     if kinds == {"plate"} and m.quantity == "size" and m.what == "gap" and len(fs) == 2:
-        a, q = sorted(fs, key=lambda f: f.params["face_lo"])
-        return k, float(a.params["face_hi"]), float(q.params["face_lo"]), at
+        if any("face_lo" not in f.params or "face_hi" not in f.params for f in fs):
+            return None
+        a, q = sorted(fs, key=lambda f: float(f.params["face_lo"]))
+        a_lo, a_hi = float(a.params["face_lo"]), float(a.params["face_hi"])
+        q_lo, q_hi = float(q.params["face_lo"]), float(q.params["face_hi"])
+        if a_lo >= a_hi or q_lo >= q_hi or a_hi >= q_lo:
+            _log.warning("Plate gap plates %s/%s have invalid/overlapping bounds", a.id, q.id)
+            return None
+        return k, a_hi, q_lo, at
     if kinds == {"plate"} and m.quantity == "location" and m.from_ref and len(fs) == 1:
         dm = next((d for d in getattr(b, "plan_datums", []) or [] if d.letter == m.from_ref and d.kind == "plane"
                    and d.origin is not None), None)
         if dm is None:
             return None
-        o = float(_v3(dm.origin)[k])
         p = fs[0].params
+        if "face_lo" not in p or "face_hi" not in p:
+            return None
+        o = float(_v3(dm.origin)[k])
         face = min((float(p["face_lo"]), float(p["face_hi"])), key=lambda x: abs(x - o))
         return k, o, face, at
     if kinds == {"planar_face"} and m.quantity == "size" and m.what == "thickness" and m.from_ref:
@@ -88,10 +106,21 @@ def measure_dims(b: Builder, chars: list, names: list[str]) -> list:
     order = sorted(names, key=lambda n: n != sec)
     for c in chars:
         sp = _span_of(b, c)
-        if sp is None or c.unit != "mm":
+        if sp is None:
+            continue
+        unit = str(getattr(c, "unit", "") or "").strip().lower()
+        if unit == "mm":
+            nom_mm = float(c.nominal)
+        elif unit in ("in", "inch", "inches"):
+            nom_mm = float(c.nominal) * 25.4
+        else:
+            msg = f"{getattr(c, 'id', c.description)}: unsupported unit '{c.unit}' in measure_dims"
+            _log.warning(msg)
+            if hasattr(b, "reasons"):
+                b.reasons.append(msg)
             continue
         k, x0, x1, at = sp
-        if abs(abs(x1 - x0) - c.nominal) > TOL:
+        if abs(abs(x1 - x0) - nom_mm) > TOL:
             continue  # the model does not show the row's value: leave it to the reasons
         for vname in order:
             v = b.views.get(vname)
@@ -108,10 +137,10 @@ def measure_dims(b: Builder, chars: list, names: list[str]) -> list:
             bb = v.bbox
             if abs(d[0]) > 0.5:
                 side = "bottom" if q0[1] < (bb[1] + bb[3]) / 2 else "top"
-                a = _lin(b, vname, c.nominal, "h", side, q0, q1)
+                a = _lin(b, vname, nom_mm, "h", side, q0, q1)
             else:
                 side = "left" if q0[0] < (bb[0] + bb[2]) / 2 else "right"
-                a = _lin(b, vname, c.nominal, "v", side, q0, q1)
+                a = _lin(b, vname, nom_mm, "v", side, q0, q1)
             val = a.values()[0]
             val.chars.append(c)
             val.feature_ids = tuple(c.feature_ids)
@@ -243,6 +272,8 @@ def _from_min_face(b: Builder, c, names: list[str]) -> Ann | None:
     fids = set(c.feature_ids)
     fts = [f for f in b.geo.features if f.id in fids]
     order = sorted(names, key=lambda n: not all(hole_visible(b.views[n], f) for f in fts if f.kind in HOLE_KINDS))
+    saw_axis_match = False
+    datum_aligned = False
     for vname in order:
         v = b.views[vname]
         pts = [p for p in b.hole_pts.get(vname, []) if p[3] in fids]
@@ -251,10 +282,12 @@ def _from_min_face(b: Builder, c, names: list[str]) -> Ann | None:
         for k, d in ((0, v.xdir), (1, v.ydir)):
             if abs(abs(float(d[k_w])) - 1.0) > 1e-3:
                 continue
+            saw_axis_match = True
             sign = 1.0 if d[k_w] > 0 else -1.0
             if dm is not None:
                 if abs(abs(v.project_dir(_v3(dm.direction))[k]) - 1.0) > 1e-3:
                     continue
+                datum_aligned = True
                 edge = v.project(_v3(dm.origin))[k]  # the datum plane, seen edge-on
             else:
                 edge = v.bbox[k] if sign > 0 else v.bbox[k + 2]  # the world min face
@@ -282,6 +315,11 @@ def _from_min_face(b: Builder, c, names: list[str]) -> Ann | None:
                             and abs(o.datum - edge) > TOL and abs(o.p1[k] - p[k]) < 1e-3):
                         o.ref = True
             return a
+    if dm is not None and saw_axis_match and not datum_aligned:
+        msg = f"{getattr(c, 'id', c.description)}: datum {dm.letter} oblique to all views"
+        _log.warning(msg)
+        if hasattr(b, "reasons"):
+            b.reasons.append(msg)
     return None
 
 
@@ -464,9 +502,15 @@ def plate_dims(b: Builder, chars: list, names: list[str]) -> list:
         n = _v3(f0.axis)
         k_w = int(np.argmax(np.abs(n)))
         if m.quantity == "size" and m.what == "thickness" and len(fids) == 1:
+            if float(f0.params["face_lo"]) >= float(f0.params["face_hi"]):
+                continue
             pairs = [(f0, "face_lo"), (f0, "face_hi")]
         elif m.quantity == "size" and m.what == "gap" and len(fids) == 2:
             a, q = sorted((feats[x] for x in fids), key=lambda f: float(f.params["face_lo"]))
+            if (float(a.params["face_lo"]) >= float(a.params["face_hi"])
+                    or float(q.params["face_lo"]) >= float(q.params["face_hi"])
+                    or float(a.params["face_hi"]) >= float(q.params["face_lo"])):
+                continue
             pairs = [(a, "face_hi"), (q, "face_lo")]
         elif m.quantity == "location" and m.from_ref in datums and len(fids) == 1:
             d = datums[m.from_ref]
@@ -593,27 +637,44 @@ def _find(b: Builder, nom: float, names: list[str], rules=(1, 2, 3), fids: set |
                 if kind == "v" and abs(abs(p[0] - c0) - nom) < TOL and along_ok(v, "h"):
                     side = "bottom" if p[1] < midy else "top"
                     return _lin(b, vname, nom, "h", side, (c0, lo if side == "bottom" else hi), p[:2], 0.0, p[2])
-    # 3. two parallel edges
+    # 3. two parallel edges (indexed by kind and sorted coordinate for O(N log N) queries)
     for hidden in (False, True) if 3 in rules else ():
         for vname in names:
             v = b.views[vname]
             bb = v.bbox
             vis = _axis_lines(v)
             other = _axis_lines(v, hidden=True) if hidden else vis
+            other_by_kind: dict[str, tuple[list[tuple[str, float, float, float]], list[float]]] = {}
+            for kind in ("h", "v"):
+                items = sorted((ln for ln in other if ln[0] == kind), key=lambda ln: ln[1])
+                other_by_kind[kind] = (items, [ln[1] for ln in items])
+            ok_orient = {
+                "h": along_ok(v, "v"),
+                "v": along_ok(v, "h"),
+            }
             best = None
             for k1 in vis:
-                for k2 in other:
-                    if k1 is k2 or k1[0] != k2[0] or abs(abs(k1[1] - k2[1]) - nom) > TOL:
-                        continue
-                    if not along_ok(v, "v" if k1[0] == "h" else "h"):
-                        continue
-                    ov = min(k1[3], k2[3]) - max(k1[2], k2[2])
-                    if ov < -1e-6:
-                        continue
-                    # prefer long, overlapping edges near the outline
-                    score = ov + (k1[3] - k1[2]) + (k2[3] - k2[2])
-                    if best is None or score > best[0]:
-                        best = (score, k1, k2)
+                kind = k1[0]
+                if not ok_orient.get(kind):
+                    continue
+                items, coords = other_by_kind[kind]
+                if not items:
+                    continue
+                c1 = k1[1]
+                for target in (c1 + nom, c1 - nom):
+                    lo_idx = bisect_left(coords, target - TOL)
+                    hi_idx = bisect_right(coords, target + TOL)
+                    for idx in range(lo_idx, hi_idx):
+                        k2 = items[idx]
+                        if k1 is k2:
+                            continue
+                        ov = min(k1[3], k2[3]) - max(k1[2], k2[2])
+                        if ov < -1e-6:
+                            continue
+                        # prefer long, overlapping edges near the outline
+                        score = ov + (k1[3] - k1[2]) + (k2[3] - k2[2])
+                        if best is None or score > best[0]:
+                            best = (score, k1, k2)
             if best is None:
                 continue
             _, k1, k2 = best
