@@ -39,7 +39,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
+import warnings
 from dataclasses import dataclass, field
+from hmac import compare_digest
 from pathlib import Path
 from typing import Callable
 
@@ -95,8 +98,8 @@ class AuthConfig:
         e = os.environ if env is None else env
         return cls(header=(e.get("MFGR_AUTH_HEADER") or "").strip() or None,
                    roles_header=(e.get("MFGR_AUTH_ROLES_HEADER") or "").strip() or None,
-                   reviewer_group=e.get("MFGR_ROLE_REVIEWER_GROUP") or REVIEWER,
-                   approver_group=e.get("MFGR_ROLE_APPROVER_GROUP") or APPROVER,
+                   reviewer_group=(e.get("MFGR_ROLE_REVIEWER_GROUP") or "").strip() or REVIEWER,
+                   approver_group=(e.get("MFGR_ROLE_APPROVER_GROUP") or "").strip() or APPROVER,
                    static_roles=parse_roles(e.get("MFGR_AUTH_ROLES") or ""),
                    proxy_secret=(e.get("MFGR_AUTH_PROXY_SECRET") or "").strip() or None)
 
@@ -109,8 +112,22 @@ def parse_roles(spec: str) -> dict[str, frozenset[str]]:
     raw: dict[str, list[str]] = {}
     p = Path(spec)
     if spec.endswith(".json") or (p.suffix and p.is_file()):
-        data = json.loads(p.read_text(encoding="utf-8"))
-        raw = {k: ([v] if isinstance(v, str) else list(v)) for k, v in data.items()}
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
+            raise ValueError(f"cannot parse role file {spec!r}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError(f"role file {spec!r} must contain a JSON object, got {type(data).__name__}")
+        for k, v in data.items():
+            if isinstance(v, str):
+                raw[k] = [v]
+            elif isinstance(v, (list, tuple)) and all(isinstance(item, str) for item in v):
+                raw[k] = list(v)
+            else:
+                raise ValueError(
+                    f"role file {spec!r}: value for {k!r} must be a string or list of strings, "
+                    f"got {type(v).__name__}"
+                )
     else:
         for item in re.split(r"[,;\s]+", spec):
             if "=" in item:
@@ -121,8 +138,11 @@ def parse_roles(spec: str) -> dict[str, frozenset[str]]:
 
 def identity_from_headers(headers, cfg: AuthConfig) -> Identity:
     """Proxy mode: the verified identity in the headers, or 401."""
-    if cfg.proxy_secret and headers.get("x-proxy-secret") != cfg.proxy_secret:
-        raise HTTPException(401, "request did not come through the sign-in proxy")
+    if cfg.proxy_secret:
+        provided = (headers.get("x-proxy-secret") or "").encode("utf-8")
+        expected = cfg.proxy_secret.encode("utf-8")
+        if not compare_digest(provided, expected):
+            raise HTTPException(401, "request did not come through the sign-in proxy")
     user = (headers.get(cfg.header) or "").strip()
     if not user:
         raise HTTPException(401, f"not signed in (no {cfg.header} header from the proxy)")
@@ -133,30 +153,42 @@ def identity_from_headers(headers, cfg: AuthConfig) -> Identity:
             roles.add(REVIEWER)
         if cfg.approver_group in groups:
             roles.add(APPROVER)
-    elif user in cfg.static_roles:
-        roles |= cfg.static_roles[user]
     else:
-        roles.add(REVIEWER)
+        if user in cfg.static_roles:
+            roles |= cfg.static_roles[user]
+        else:
+            roles.add(REVIEWER)
     return Identity(user=user, roles=_with_implied(roles), mode="proxy")
 
 
 Authenticator = Callable[[Request], "Identity | str | None"]
 
 _config: AuthConfig | None = None
+_config_lock = threading.Lock()
 _authenticator: Authenticator | None = None
 
 
 def config() -> AuthConfig:
     global _config
     if _config is None:
-        _config = AuthConfig.from_env()
+        with _config_lock:
+            if _config is None:
+                _config = AuthConfig.from_env()
+                if _config.mode == "local":
+                    warnings.warn(
+                        "OpenTraveler auth is running in LOCAL MODE: no sign-in required, "
+                        "every caller receives all roles. Set MFGR_AUTH_HEADER to enable "
+                        "proxy-based authentication.",
+                        stacklevel=2,
+                    )
     return _config
 
 
 def configure(cfg: AuthConfig | None) -> None:
     """Replace the configuration (``None`` re-reads the environment on next use)."""
     global _config
-    _config = cfg
+    with _config_lock:
+        _config = cfg
 
 
 def set_authenticator(fn: Authenticator | None) -> None:
@@ -178,7 +210,11 @@ def current_identity(request: Request) -> Identity:
             return got
         if got:
             return Identity(user=got, roles=frozenset(ROLES), mode="custom")
-        return _local(request)
+        # An installed authenticator that returns nothing has NOT authenticated this
+        # request. Never fall through to local mode here: that would hand the caller
+        # every role (reviewer + approver) with no sign-in at all. The request is
+        # simply unauthenticated.
+        raise HTTPException(401, "the installed authenticator did not authenticate this request")
     cfg = config()
     if cfg.header:
         return identity_from_headers(request.headers, cfg)
@@ -237,4 +273,9 @@ def actor(authenticated: str | None, claimed: str | None) -> str | None:
     if authenticated:
         return authenticated
     claimed = (claimed or "").strip()
-    return claimed or None
+    if not claimed:
+        return None
+    problem = name_problem(claimed)
+    if problem:
+        return None
+    return claimed

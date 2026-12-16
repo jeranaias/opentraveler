@@ -213,11 +213,31 @@ def item_fields(meta: dict, **form) -> dict:
             spec = PrintSpec.model_validate(json.loads(ps) if isinstance(ps, str) else ps)
         except (ValueError, ValidationError) as e:
             raise HTTPException(422, f"print_spec: {str(e).splitlines()[0]}") from None
+        # Strip client-supplied sources to prevent provenance spoofing on untrusted ingest (test_printed_parts.py:248).
         out["print_spec"] = spec.model_copy(update={"sources": {}})
     return out
 
 
-MAX_UPLOAD_BYTES = int(os.environ.get("MFGR_MAX_UPLOAD_MB", "200")) * 1024 * 1024
+def max_upload_bytes(default_mb: int = 200) -> int:
+    """Parse MFGR_MAX_UPLOAD_MB safely; bad/non-positive values warn and fall back to >=1 MiB."""
+    raw = os.environ.get("MFGR_MAX_UPLOAD_MB")
+    if raw is None or not raw.strip():
+        mb = default_mb
+    else:
+        try:
+            mb = int(raw.strip())
+            if mb <= 0:
+                raise ValueError("must be positive")
+        except ValueError:
+            logging.getLogger(__name__).warning(
+                "invalid MFGR_MAX_UPLOAD_MB=%r; falling back to %d MiB", raw, default_mb
+            )
+            mb = default_mb
+    return max(1, mb) * 1024 * 1024
+
+
+_DEFAULT_UPLOAD_BYTES = max_upload_bytes()
+MAX_UPLOAD_BYTES = _DEFAULT_UPLOAD_BYTES
 MEDIA = {".glb": "model/gltf-binary", ".svg": "image/svg+xml", ".pdf": "application/pdf",
          ".dxf": "image/vnd.dxf", ".json": "application/json", ".webp": "image/webp", ".png": "image/png",
          ".step": "application/step", ".stp": "application/step", ".stl": "model/stl",
@@ -333,6 +353,10 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     app = FastAPI(title="OpenTraveler", version="0.1.0", lifespan=lifespan)
     app.state.service = svc
     app.state.assembly_jobs = asm_jobs
+    from mfgr.plugins import discover_plugins, mount_plugin_routers
+
+    plugin_registry = discover_plugins(service=svc)
+    app.state.plugins = plugin_registry
     open_r = APIRouter()
     # every other route needs an identity in proxy mode (no-op in local mode)
     r = APIRouter(dependencies=[Depends(auth.current_identity)])
@@ -422,6 +446,11 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     def me(ident: Identity = Depends(auth.current_identity)):
         """Who the API thinks is acting, their roles, and the auth mode."""
         return ident.public()
+
+    @r.get("/plugins")
+    def list_plugins():
+        """Registered Open-Core plugin status, mounted routers, and validation diagnostics."""
+        return sanitize_payload(plugin_registry.status_summary())
 
     # ---------- upload + drafting ----------
 
@@ -522,19 +551,22 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                 raise HTTPException(422, "quantity must be positive")
         sub_id = uuid.uuid4().hex[:12]
         step_path = ""
+        limit = MAX_UPLOAD_BYTES if MAX_UPLOAD_BYTES != _DEFAULT_UPLOAD_BYTES else max_upload_bytes()
         if has_file:
             dest = svc.upload_path(sub_id, name)
             size = 0
-            with dest.open("wb") as fh:
-                while chunk := await file.read(1 << 20):
-                    size += len(chunk)
-                    if size > MAX_UPLOAD_BYTES:
-                        fh.close()
-                        dest.unlink(missing_ok=True)
-                        raise HTTPException(413, "model file too large")
-                    fh.write(chunk)
-            if size == 0:
-                raise HTTPException(422, "empty file")
+            try:
+                with dest.open("wb") as fh:
+                    while chunk := await file.read(1 << 20):
+                        size += len(chunk)
+                        if size > limit:
+                            raise HTTPException(413, "model file too large")
+                        fh.write(chunk)
+                if size == 0:
+                    raise HTTPException(422, "empty file")
+            except BaseException:
+                dest.unlink(missing_ok=True)
+                raise
             step_path = str(dest.resolve())
         elif not (part_number or "").strip():
             raise HTTPException(422, "part_number is required when no model file is uploaded")
@@ -542,13 +574,22 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
             cut_name = Path(cut_dxf.filename).name
             if Path(cut_name).suffix.lower() != ".dxf":
                 raise HTTPException(422, "cut_dxf must be a .dxf file")
-            cut_bytes = await cut_dxf.read(MAX_UPLOAD_BYTES + 1)
-            if len(cut_bytes) > MAX_UPLOAD_BYTES:
-                raise HTTPException(413, "cut_dxf file too large")
-            if not cut_bytes:
-                raise HTTPException(422, "empty cut_dxf file")
             cut_dest = svc.upload_path(sub_id, cut_name)
-            cut_dest.write_bytes(cut_bytes)
+            cut_size = 0
+            try:
+                with cut_dest.open("wb") as cfh:
+                    while chunk := await cut_dxf.read(1 << 20):
+                        cut_size += len(chunk)
+                        if cut_size > limit:
+                            raise HTTPException(413, "cut_dxf file too large")
+                        cfh.write(chunk)
+                if cut_size == 0:
+                    raise HTTPException(422, "empty cut_dxf file")
+            except BaseException:
+                cut_dest.unlink(missing_ok=True)
+                if has_file:
+                    Path(step_path).unlink(missing_ok=True)
+                raise
             item["cut_dxf_path"] = cut_dest.name
             item.setdefault("dxf_file", cut_dest.name)
         allowed_item = {k: v for k, v in item.items() if k in PartInput.model_fields}
@@ -680,13 +721,17 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         flight, drawing checker failure counts, project names, and the change ``version``."""
         out = svc.index.summary(project)
         _, out["pending"] = pending_rows(project, None, 0)
-        page = svc.index.page(project=project)
+        page = svc.index.page(project=project, limit=None)
         dwg_failed_drafts = 0
         dwg_crit_total = 0
         dwg_maj_total = 0
         for r_row in page["rows"]:
             if r_row.get("version", 1) == 0:
                 continue
+            failed_n = r_row.get("drawing_checks_failed")
+            if failed_n is None or int(failed_n) <= 0:
+                continue
+            dwg_failed_drafts += 1
             try:
                 d_obj = svc.store.get_draft(r_row["id"])
             except NotFound:
@@ -694,8 +739,6 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
             counts = svc.draft_drawing_counts(d_obj, wait=None)
             dwg_crit_total += counts["drawing_checks_critical"]
             dwg_maj_total += counts["drawing_checks_major"]
-            if counts["drawing_checks_failed"] > 0:
-                dwg_failed_drafts += 1
         out["drawing_checks_failed"] = dwg_failed_drafts
         out["drawing_checks_critical"] = dwg_crit_total
         out["drawing_checks_major"] = dwg_maj_total
@@ -831,14 +874,22 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
 
     # ---------- assets (content-addressed, immutable) ----------
 
+    _public_asset_exts = {".webp", ".png"}
+
     @open_r.get("/blobs/{name}")
     def get_asset(name: str, request: Request):
-        """A thumbnail, preview mesh, model or sheet by the SHA-256 of its bytes: the bytes behind
-        a name never change, so it is cached for a year (no auth: the name is unguessable)."""
+        """A thumbnail, preview mesh, model or sheet by the SHA-256 of its bytes: thumbnails are
+        public, while proprietary model/mesh/drawing bytes require an authenticated session and use
+        private cache headers."""
         if not ASSET_NAME.fullmatch(name):
             raise HTTPException(404, "not an asset name")
+        is_thumb = Path(name).suffix.lower() in _public_asset_exts
+        if not is_thumb:
+            ident = auth.current_identity(request)
+            _acting_or_local_anon(ident, None, "a model or drawing asset", REVIEWER)
         etag = f'"{name.split(".")[0]}"'
-        headers = {"ETag": etag, "Cache-Control": "public, max-age=31536000, immutable"}
+        cache_scope = "public" if is_thumb else "private"
+        headers = {"ETag": etag, "Cache-Control": f"{cache_scope}, max-age=31536000, immutable"}
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=headers)
         p = cas_path(svc.data_dir / "assets", name)
@@ -848,10 +899,18 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
 
     # ---------- files ----------
 
+    def _acting_or_local_anon(ident: Identity, user: str | None, what: str, role: str,
+                              *, require_named: bool = False) -> Identity:
+        if not require_named and ident.mode == "local" and not ident.user and not (user or "").strip():
+            ident = Identity(user="anonymous", roles=ident.roles, mode="local")
+        return auth.acting(ident, user, what, role)
+
     @r.get("/drafts/{draft_id}/files/{kind:path}")
-    def get_draft_file(draft_id: str, kind: str, request: Request):
+    def get_draft_file(draft_id: str, kind: str, request: Request,
+                       ident: Identity = Depends(auth.current_identity)):
         """Read-only download of a draft's source or generated artifact (step, dxf, svg, cut_dxf,
         drawing_pdf, drawing_svg, drawing_dxf, glb) with strict workspace containment."""
+        _acting_or_local_anon(ident, None, "a draft file", REVIEWER)
         if not kind or ".." in kind or "/" in kind or "\\" in kind:
             raise HTTPException(400, "invalid file kind")
         k = kind.strip().lower()
@@ -894,7 +953,9 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         return view(d.id)
 
     @r.get("/files/{draft_id}/{name}")
-    def get_file(draft_id: str, name: str, request: Request):
+    def get_file(draft_id: str, name: str, request: Request,
+                 ident: Identity = Depends(auth.current_identity)):
+        _acting_or_local_anon(ident, None, "a draft file", REVIEWER)
         if not name or ".." in name or "/" in name or "\\" in name:
             raise HTTPException(404, "invalid file name")
         d = svc.store.get_draft(draft_id)
@@ -954,25 +1015,44 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         "packet": "shop_packet",
         "shop_packet": "shop_packet",
         "print": "print",
+        "handoff": "handoff_json",
+        "evidence": "evidence_json",
     }
 
-    def _render_inspection_csv(d) -> tuple[bytes, str]:
+    def _render_inspection_csv(d, units: str = "mm") -> tuple[bytes, str]:
+        from mfgr.exports import units as U
+
         buf = io.StringIO()
         cols = ["id", "feature_id", "description", "nominal", "plus", "minus", "unit", "gauge",
                 "sampling", "operation_seq", "critical", "ready"]
         w = csv.DictWriter(buf, fieldnames=cols, lineterminator="\n")
         w.writeheader()
         for c in d.inspection.characteristics:
+            try:
+                req = U.requirement(c, units)  # type: ignore[arg-type]
+                nom_s, plus_s, minus_s, unit_s = req.fmt(req.nominal), req.fmt(req.plus), req.fmt(req.minus), req.unit
+            except U.UnitsError:
+                try:
+                    req = U.requirement(c, "mm")
+                    nom_s, plus_s, minus_s, unit_s = req.fmt(req.nominal), req.fmt(req.plus), req.fmt(req.minus), req.unit
+                except U.UnitsError:
+                    d_mm = U.DECIMALS["mm"]
+                    nom_s = f"{c.nominal:.{d_mm}f}"
+                    plus_s = f"{c.plus:.{d_mm}f}"
+                    minus_s = f"{c.minus:.{d_mm}f}"
+                    unit_s = c.unit
             w.writerow({
                 "id": c.id, "feature_id": c.feature_id or "", "description": c.label or c.description,
-                "nominal": c.nominal, "plus": c.plus, "minus": c.minus, "unit": c.unit,
-                "gauge": c.gauge, "sampling": c.sampling.kind, "operation_seq": c.operation_seq or "",
-                "critical": c.critical, "ready": c.confidence.ready,
+                "nominal": nom_s, "plus": plus_s, "minus": minus_s,
+                "unit": unit_s, "gauge": c.gauge, "sampling": c.sampling.kind,
+                "operation_seq": c.operation_seq or "", "critical": c.critical, "ready": c.confidence.ready,
             })
         base = f"{d.part.part_number}_rev{d.part.revision}"
         return buf.getvalue().encode("utf-8"), f"{base}_inspection.csv"
 
     def _render_erp_csv(d) -> tuple[bytes, str]:
+        """Render routing bill-of-operations CSV (setup/run/machine minutes and part counts are
+        invariant across mm and inch display units)."""
         buf = io.StringIO()
         cols = ["part_number", "revision", "make_buy", "material", "quantity", "seq", "work_center_id",
                 "process_id", "description", "setup_min", "run_min_per_part", "machine_min_per_part", "status"]
@@ -1004,22 +1084,96 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
 
         internal = _EXPORT_KINDS[kind]
         if internal == "inspection_csv":
-            data, fname = _render_inspection_csv(d)
+            data, fname = _render_inspection_csv(d, units)
             return data, fname, "text/csv"
         if internal == "erp_csv":
             data, fname = _render_erp_csv(d)
             return data, fname, "text/csv"
+        if internal in ("handoff_json", "evidence_json"):
+            from mfgr.exports.handoff import (
+                artifact_digest,
+                build_evidence_envelope,
+                build_manufacturing_handoff,
+            )
+
+            base = f"{d.part.part_number}_rev{d.part.revision}"
+            arts = []
+            seen_rel: set[str] = set()
+            for art_kind, role in (
+                ("step", "step"),
+                ("drawing_pdf", "drawing"),
+                ("drawing_svg", "drawing"),
+                ("drawing_dxf", "drawing"),
+            ):
+                p = resolve_draft_artifact(svc, d, art_kind)
+                if p is not None and p.name not in seen_rel:
+                    seen_rel.add(p.name)
+                    arts.append(artifact_digest(p, role=role))
+            src_p = resolve_draft_artifact(svc, d, "source")
+            if src_p is not None and src_p.suffix.lower() == ".3mf" and src_p.name not in seen_rel:
+                seen_rel.add(src_p.name)
+                arts.append(artifact_digest(src_p, role="3mf"))
+            draft_dir = svc.draft_dir(d.id)
+            if draft_dir.is_dir():
+                for p in sorted(draft_dir.glob("*.3mf")):
+                    if p.is_file() and p.name not in seen_rel:
+                        seen_rel.add(p.name)
+                        arts.append(artifact_digest(p, role="3mf"))
+
+            if internal == "handoff_json":
+                if d.status.value not in ("approved", "releasing", "released"):
+                    raise Conflict(f"handoff requires an approved draft (current status={d.status.value})")
+                appr = svc.store.get_approval(d.id) or {}
+                auth_mode = (appr.get("auth") or {}).get("mode", "local")
+                verified_via, auth_context = {
+                    "proxy": ("proxy_header", "proxy_sso"),
+                    "custom": ("explicit_api_token", "proxy_sso"),
+                }.get(auth_mode, ("cli_os_user", "interactive_tty"))
+                try:
+                    handoff = build_manufacturing_handoff(
+                        d,
+                        shop=shop,
+                        canonical_unit=units,  # type: ignore[arg-type]
+                        artifacts=arts,
+                        verified_via=verified_via,  # type: ignore[arg-type]
+                        auth_context=auth_context,  # type: ignore[arg-type]
+                    )
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from None
+                payload = (handoff.model_dump_json(indent=2, exclude_none=True) + "\n").encode("utf-8")
+                return payload, f"{base}_handoff.json", "application/json"
+
+            rs = svc.review_state(d, wait=False)
+            try:
+                env = build_evidence_envelope(
+                    draft=d,
+                    drawing_gate=rs["gate"],
+                    artifacts=arts,
+                )
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            payload = (env.model_dump_json(indent=2, exclude_none=True) + "\n").encode("utf-8")
+            return payload, f"{base}_evidence.json", "application/json"
         if internal == "shop_packet":
+            from mfgr.exports import units as U
+
             base = f"{d.part.part_number}_rev{d.part.revision}"
             zbuf = io.BytesIO()
             with tempfile.TemporaryDirectory(prefix="ot_pkt_") as tmp:
-                pkt_kinds = ("traveler", "fai_xlsx", "qif") + (("quote",) if shop is not None else ())
+                pkt_kinds = ("traveler", "fai_xlsx") + (("quote",) if shop is not None else ())
                 res = export_all(d, Path(tmp), shop, units, sha, kinds=pkt_kinds, printed=printed)
+                for qif_units in ((units, "mm") if units != "mm" else ("mm",)):
+                    try:
+                        q_res = export_all(d, Path(tmp), shop, qif_units, sha, kinds=("qif",), printed=printed)
+                        res["qif"] = q_res["qif"]
+                        break
+                    except U.UnitsError:
+                        continue
                 with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     for paths in res.values():
                         for fp in paths:
                             zf.write(fp, fp.name)
-                    insp_b, insp_n = _render_inspection_csv(d)
+                    insp_b, insp_n = _render_inspection_csv(d, units)
                     zf.writestr(insp_n, insp_b)
                     erp_b, erp_n = _render_erp_csv(d)
                     zf.writestr(erp_n, erp_b)
@@ -1040,13 +1194,18 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
                     zf.write(p, p.name)
             return zbuf.getvalue(), f"{d.part.part_number}_rev{d.part.revision}_{kind}.zip", "application/zip"
 
-    def _prepare_export(draft_id: str, kind: str, units: str, user: str | None, ident: Identity):
+    _APPROVER_EXPORTS = frozenset({"quote", "erp", "erp_csv", "packet", "shop_packet"})
+
+    def _prepare_export(draft_id: str, kind: str, units: str, user: str | None, ident: Identity,
+                        *, require_named: bool = False):
         from mfgr.exports import PrintInfo
 
         if kind not in _EXPORT_KINDS:
             raise HTTPException(404, f"exports are {', '.join(sorted(_EXPORT_KINDS))}")
         if units not in ("mm", "in"):
             raise HTTPException(422, "units is mm or in")
+        need_role = APPROVER if kind in _APPROVER_EXPORTS else REVIEWER
+        actor = _acting_or_local_anon(ident, user, "an export", need_role, require_named=require_named)
         d = svc.store.get_draft(draft_id)
         appr = svc.store.get_approval(draft_id)
         shop = svc._shop_or_none()
@@ -1054,12 +1213,11 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
             raise HTTPException(409, "quote needs a shop config")
         if kind == "print" and d.routing.print_spec is None:
             raise HTTPException(409, "print files are for printed parts")
-        who = ident.user or ((user or "").strip() if ident.mode == "local" else "") or "unnamed (local mode)"
         sup = svc.store.draft_meta(draft_id)["superseded_by"]
         at = now()
-        printed = PrintInfo(printed_by=who, printed_at=at, superseded_by=sup[-1] if sup else None)
+        printed = PrintInfo(printed_by=actor.user, printed_at=at, superseded_by=sup[-1] if sup else None)
         sha = appr["content_sha256"] if appr else None
-        return d, shop, sha, who, at, printed
+        return d, shop, sha, actor, at, printed
 
     @r.get("/drafts/{draft_id}/exports/{kind}")
     def get_export(draft_id: str, kind: str, units: str = "mm", user: str | None = None,
@@ -1067,29 +1225,54 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         """Read-only, idempotent export download (fai, traveler, qif, quote, print, inspection,
         erp, packet). Never writes files to disk in the workspace or mutates SQLite. Use
         ``POST /drafts/{id}/exports/{kind}`` to persist and audit an export bundle."""
-        d, shop, sha, _who, _at, printed = _prepare_export(draft_id, kind, units, user, ident)
+        d, shop, sha, _actor, _at, printed = _prepare_export(draft_id, kind, units, user, ident)
         data, fname, media_type = _render_export(d, kind, units, shop, sha, printed)
         return Response(content=data, media_type=media_type,
                         headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+    _SAFE_EXPORT_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+    def _safe_export_dest(out_dir: Path, raw_fname: str) -> Path:
+        name = str(raw_fname or "")
+        if not _SAFE_EXPORT_NAME_RE.fullmatch(name) or ".." in Path(name).parts or "/" in name or "\\" in name:
+            raise HTTPException(400, "invalid export filename")
+        dest = (out_dir / sanitize_path_value(name)).resolve()
+        if not dest.is_relative_to(out_dir.resolve()):
+            raise HTTPException(400, "invalid export filename")
+        return dest
+
+    def _atomic_write_export(dest: Path, data: bytes) -> None:
+        fd, tmp_name = tempfile.mkstemp(dir=str(dest.parent), prefix=f".{dest.stem}.", suffix=".tmp")
+        os.close(fd)
+        tmp_p = Path(tmp_name)
+        try:
+            tmp_p.write_bytes(data)
+            os.replace(tmp_p, dest)
+        except BaseException:
+            tmp_p.unlink(missing_ok=True)
+            raise
 
     @r.post("/drafts/{draft_id}/exports/{kind}")
     def post_export(draft_id: str, kind: str, units: str = "mm", user: str | None = None,
                     ident: Identity = Depends(auth.current_identity)):
         """Persist a generated export artifact under the draft directory, record an append-only
         audit entry (who, units, SHA-256), and return the file."""
-        d, shop, sha, who, at, printed = _prepare_export(draft_id, kind, units, user, ident)
+        d, shop, sha, actor, at, printed = _prepare_export(draft_id, kind, units, user, ident, require_named=True)
         data, fname, media_type = _render_export(d, kind, units, shop, sha, printed)
         out_dir = svc.draft_dir(draft_id) / "exports" / units
+        dest = _safe_export_dest(out_dir, fname)
         out_dir.mkdir(parents=True, exist_ok=True)
-        dest = (out_dir / sanitize_path_value(fname)).resolve()
-        if not dest.is_relative_to(out_dir.resolve()):
-            raise HTTPException(400, "invalid export filename")
-        dest.write_bytes(data)
         digest = hashlib.sha256(data).hexdigest()
-        svc.store.audit(draft_id, who, "export", kind, None,
-                        {"units": units, "file": dest.name, "sha256": digest, "approval_sha256": sha,
-                         "status": d.status.value, "superseded_by": printed.superseded_by},
-                        at=at, auth=ident.stamp())
+        with svc.store.tx():
+            _atomic_write_export(dest, data)
+            try:
+                svc.store.audit(draft_id, actor.user, "export", kind, None,
+                                {"units": units, "file": dest.name, "sha256": digest, "approval_sha256": sha,
+                                 "status": d.status.value, "superseded_by": printed.superseded_by},
+                                at=at, auth=actor.stamp())
+            except BaseException:
+                dest.unlink(missing_ok=True)
+                raise
         return Response(content=data, media_type=media_type,
                         headers={"Content-Disposition": f'attachment; filename="{dest.name}"'})
 
@@ -1106,21 +1289,32 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
         req_kinds = b.get("kinds") or (["traveler", "fai", "qif"] + (["quote"] if shop is not None else []))
         if not isinstance(req_kinds, list) or not req_kinds:
             raise HTTPException(422, "kinds must be a non-empty list of export kinds")
-        files_meta = []
+        out_dir = svc.draft_dir(draft_id) / "exports" / units
+        staged = []
         for k in req_kinds:
             ks = str(k).strip().lower()
-            d, s_obj, sha, who, at, printed = _prepare_export(draft_id, ks, units, user, ident)
+            d, s_obj, sha, actor, at, printed = _prepare_export(draft_id, ks, units, user, ident, require_named=True)
             data, fname, _media = _render_export(d, ks, units, s_obj, sha, printed)
-            out_dir = svc.draft_dir(draft_id) / "exports" / units
-            out_dir.mkdir(parents=True, exist_ok=True)
-            dest = (out_dir / sanitize_path_value(fname)).resolve()
-            dest.write_bytes(data)
+            dest = _safe_export_dest(out_dir, fname)
             digest = hashlib.sha256(data).hexdigest()
-            svc.store.audit(draft_id, who, "export", ks, None,
-                            {"units": units, "file": dest.name, "sha256": digest, "approval_sha256": sha,
-                             "status": d.status.value, "superseded_by": printed.superseded_by},
-                            at=at, auth=ident.stamp())
-            files_meta.append({"kind": ks, "filename": dest.name, "bytes": len(data), "sha256": digest})
+            staged.append((ks, d, sha, actor, at, printed, dest, data, digest))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        files_meta = []
+        written: list[Path] = []
+        try:
+            with svc.store.tx():
+                for ks, d, sha, actor, at, printed, dest, data, digest in staged:
+                    _atomic_write_export(dest, data)
+                    written.append(dest)
+                    svc.store.audit(draft_id, actor.user, "export", ks, None,
+                                    {"units": units, "file": dest.name, "sha256": digest, "approval_sha256": sha,
+                                     "status": d.status.value, "superseded_by": printed.superseded_by},
+                                    at=at, auth=actor.stamp())
+                    files_meta.append({"kind": ks, "filename": dest.name, "bytes": len(data), "sha256": digest})
+        except BaseException:
+            for written_path in written:
+                written_path.unlink(missing_ok=True)
+            raise
         return {"draft_id": draft_id, "units": units, "files": files_meta}
 
     # ---------- shop validation shortcut ----------
@@ -1167,45 +1361,75 @@ def create_app(service: Service | None = None, web_dist: Path | str | None | boo
     def compare_revisions(base_project: str | None = None, target_project: str | None = None,
                           base_rev: str | None = None, target_rev: str | None = None,
                           base_draft: str | None = None, target_draft: str | None = None,
-                          project: str | None = None, base: str | None = None, target: str | None = None):
+                          project: str | None = None, base: str | None = None, target: str | None = None,
+                          ident: Identity = Depends(auth.current_identity)):
         """Deterministic JSON diff between two projects, revisions, or drafts."""
+        actor = _acting_or_local_anon(ident, None, "compare", REVIEWER)
         return compare_scopes(
             svc, asm_svc,
             base_project=base_project, target_project=target_project,
             base_rev=base_rev, target_rev=target_rev,
             base_draft=base_draft, target_draft=target_draft,
             project=project, base=base, target=target,
+            identity=actor,
+        )
+
+    def _tdp_zip_response(
+        project: str,
+        units: str,
+        user: str | None,
+        ident: Identity,
+        *,
+        require_named: bool,
+        record_audit: bool,
+    ) -> Response:
+        if units not in ("mm", "in"):
+            raise HTTPException(422, "units is mm or in")
+        if projects_api.projects_overview(svc, asm_svc, project=project)["selected"] is None:
+            raise HTTPException(404, f"project {project!r} not found")
+        need_role = APPROVER if svc._shop_or_none() is not None else REVIEWER
+        actor = _acting_or_local_anon(ident, user, "a project package", need_role, require_named=require_named)
+        zip_bytes, manifest = build_project_package_zip(svc, project, asm_svc, printed_by=actor.user, units=units)
+        if record_audit:
+            digest = hashlib.sha256(zip_bytes).hexdigest()
+            drafts_in_proj = svc.index.page(project=project, limit=1)["rows"]
+            if drafts_in_proj:
+                svc.store.audit(
+                    drafts_in_proj[0]["id"],
+                    actor.user,
+                    "project_package",
+                    "project",
+                    None,
+                    {"project": project, "units": units, "sha256": digest, "entries": len(manifest)},
+                    auth=actor.stamp(),
+                )
+        safe_proj = re.sub(r"[^A-Za-z0-9._-]+", "_", project).strip("_") or "project"
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{safe_proj}_TDP.zip"'},
         )
 
     @r.get("/projects/{project}/package.zip")
     def get_project_package_zip(project: str, units: str = "mm", user: str | None = None,
                                 ident: Identity = Depends(auth.current_identity)):
         """Read-only in-memory Technical Data Package (TDP) ZIP with MANIFEST_SHA256.json."""
-        if units not in ("mm", "in"):
-            raise HTTPException(422, "units is mm or in")
-        who = ident.user or ((user or "").strip() if ident.mode == "local" else "") or "unnamed (local mode)"
-        zip_bytes, _manifest = build_project_package_zip(svc, project, asm_svc, printed_by=who, units=units)
-        safe_proj = re.sub(r"[^A-Za-z0-9._-]+", "_", project).strip("_") or "project"
-        return Response(content=zip_bytes, media_type="application/zip",
-                        headers={"Content-Disposition": f'attachment; filename="{safe_proj}_TDP.zip"'})
+        return _tdp_zip_response(project, units, user, ident, require_named=False, record_audit=False)
 
     @r.post("/projects/{project}/package.zip")
     def post_project_package_zip(project: str, units: str = "mm", user: str | None = None,
                                  ident: Identity = Depends(auth.current_identity)):
-        """Build and stream the project Technical Data Package (TDP) ZIP with MANIFEST_SHA256.json."""
-        if units not in ("mm", "in"):
-            raise HTTPException(422, "units is mm or in")
-        who = ident.user or ((user or "").strip() if ident.mode == "local" else "") or "unnamed (local mode)"
-        zip_bytes, _manifest = build_project_package_zip(svc, project, asm_svc, printed_by=who, units=units)
-        safe_proj = re.sub(r"[^A-Za-z0-9._-]+", "_", project).strip("_") or "project"
-        return Response(content=zip_bytes, media_type="application/zip",
-                        headers={"Content-Disposition": f'attachment; filename="{safe_proj}_TDP.zip"'})
+        """Build, audit, and stream the project Technical Data Package (TDP) ZIP with MANIFEST_SHA256.json."""
+        return _tdp_zip_response(project, units, user, ident, require_named=True, record_audit=True)
 
     asm_r = assembly_api.router(asm_svc, lambda: svc.backend_factory(svc.carbon), svc.carbon.backend,
                                 jobs=asm_jobs)
     for router in (open_r, r, decisions_api.router(svc), shop_api.router(svc, asm_svc=asm_svc), ops.ops_router(svc), asm_r):
         app.include_router(router)
         app.include_router(router, prefix="/api", include_in_schema=False)
+
+    # plugin routes get the same sign-in dependency as the core routes (r above)
+    mount_plugin_routers(app, plugin_registry, service=svc, dependencies=[Depends(auth.current_identity)])
 
     # ---------- errors ----------
 

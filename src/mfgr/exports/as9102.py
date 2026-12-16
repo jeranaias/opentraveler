@@ -20,7 +20,11 @@ and rounded inward, never loosened).
 from __future__ import annotations
 
 import csv
+import logging
+import math
+import os
 import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,11 +33,13 @@ from mfgr.model import Draft, ShopConfig
 from . import units as U
 from ._common import PrintInfo, approval_stamp, balloons, char_number, outside_ops
 
+_LOG = logging.getLogger(__name__)
+
 FORM3_COLUMNS = (
     "5. Char. No.", "6. Reference Location", "7. Characteristic Designator", "8. Requirement",
     "9. Results", "10. Designed / Qualified Tooling", "11. Nonconformance Number", "Notes",
     # supplementary columns (not part of the standard form; useful for the inspector and for import)
-    "Lower Limit", "Upper Limit", "Unit", "Gauge", "Sampling", "Op Seq", "Char Id", "Status",
+    "Lower Limit", "Upper Limit", "Unit", "Gauge", "Sampling", "Op Seq", "Char Id", "Status", "Confidence",
 )
 FORM2_COLUMNS = (
     "5. Material or Process Name", "6. Specification Number", "7. Code", "8. Special Process Supplier Code",
@@ -87,13 +93,21 @@ def _sampling(s) -> str:
 
 
 def _judge(req: U.Requirement, value) -> str:
-    if value is None or value == "":
+    if value is None or (isinstance(value, str) and not value.strip()):
         return ""
     if req.attribute:
         v = str(value).strip().lower()
         return "accept" if v in ("ok", "pass", "accept", "go", "yes", "true") else "REJECT"
-    v = float(value)
-    eps = 10 ** -(req.decimals + 2)
+    if isinstance(value, bool):
+        return "INVALID"
+    try:
+        v = float(str(value).strip())
+    except (ValueError, TypeError):
+        return "INVALID"
+    if not math.isfinite(v):
+        return "INVALID"
+    dec = 3 if req.decimals is None else max(0, min(int(req.decimals), 12))
+    eps = 10 ** -(dec + 2)
     return "accept" if req.lower - eps <= v <= req.upper + eps else "REJECT"
 
 
@@ -116,7 +130,7 @@ def build_forms(d: Draft, shop: ShopConfig | None = None, units: U.Units = "mm",
     part = d.part
     proc_ref = f"{part.part_number} rev {part.revision} routing ({len(d.routing.operations)} ops)"
     if content_sha256:
-        proc_ref += f", sha256 {content_sha256[:12]}"
+        proc_ref += f", sha256 {content_sha256}"
     form1 = [
         ("1. Part Number", part.part_number),
         ("2. Part Name", part.description),
@@ -160,59 +174,124 @@ def build_forms(d: Draft, shop: ShopConfig | None = None, units: U.Units = "mm",
 
     nums = char_number(d)
     bl = balloons(d)
+    norm_results: dict[str, tuple[str, object]] = {}
+    for rk, rv in results.items():
+        nkey = str(rk).strip().upper()
+        if nkey in norm_results:
+            warnings.append(f"duplicate result key {rk!r} collides with {norm_results[nkey][0]!r}")
+        else:
+            norm_results[nkey] = (str(rk), rv)
+    matched_keys: set[str] = set()
     form3: list[list[str]] = []
     for c in d.inspection.characteristics:
-        try:
-            req = U.requirement(c, units)
-        except U.UnitsError as e:
-            warnings.append(str(e) + "; shown in mm")
-            req = U.requirement(c, "mm")
+        req, warn = U.requirement_with_mm_fallback(c, units)
+        if warn is not None:
+            warnings.append(warn + "; shown in mm")
         loc = bl.get(c.id)
         ref = f"{loc[1]} view, balloon {loc[0]}" if loc and loc[0] is not None else (
             f"{loc[1]} view" if loc else "not on the drawing")
         if not loc:
             warnings.append(f"{c.id} is not dimensioned on the drawing (no reference location)")
-        value = results.get(c.id, "")
+        ckey = c.id.strip().upper()
+        if c.id in results:
+            value = results[c.id]
+            matched_keys.add(ckey)
+        elif ckey in norm_results:
+            value = norm_results[ckey][1]
+            matched_keys.add(ckey)
+        else:
+            value = ""
+        raw_val = "" if value is None or (isinstance(value, str) and not value.strip()) else str(value)
         status = "ready" if c.confidence.ready else "flagged: " + "; ".join(c.confidence.reasons)
+        judged = _judge(req, value)
+        if judged == "INVALID":
+            warnings.append(f"{c.id}: invalid measured result {value!r}")
+        elif judged and not c.confidence.ready:
+            warnings.append(f"{c.id}: measured result judged while characteristic is {status}")
+        c_num = nums.get(c.id)
+        if c_num is None:
+            warnings.append(f"{c.id} has no assigned characteristic number; using {c.id}")
+            c_num = c.id
         form3.append([
-            nums[c.id], ref, "Key" if c.critical else "", req.text(),
-            "" if value == "" else str(value), "", "", c.description,
+            c_num, ref, "Key" if c.critical else "", req.text(),
+            raw_val, "", "", c.description,
             "" if req.attribute else req.fmt(req.lower), "" if req.attribute else req.fmt(req.upper), req.unit,
             c.gauge, _sampling(c.sampling), "" if c.operation_seq is None else str(c.operation_seq), c.id,
-            _judge(req, value) or status,
+            judged or status, status,
         ])
+    for nkey, (orig_k, _val) in norm_results.items():
+        if nkey not in matched_keys:
+            warnings.append(f"unmatched measured result key {orig_k!r}: no matching characteristic")
     return FaiForms(form1, form2, form2_tests, form3, warnings, approved, stamp)
 
 
-def write_csv(forms: FaiForms, out_dir: str | Path) -> list[Path]:
-    out = Path(out_dir)
+def _checked_output_path(path: str | Path, out_root: str | Path | None = None) -> Path:
+    raw_p = Path(path)
+    if ".." in raw_p.parts or "\x00" in str(path):
+        raise ValueError(f"AS9102 output path must not contain '..': {path}")
+    p = raw_p.resolve()
+    if out_root is not None:
+        if not p.is_relative_to(Path(out_root).resolve()):
+            raise ValueError(f"AS9102 output path {path!r} escapes output root {out_root!r}")
+    elif not raw_p.is_absolute() and not p.is_relative_to(Path.cwd().resolve()):
+        raise ValueError(f"AS9102 output path {path!r} escapes working directory")
+    return p
+
+
+def write_csv(forms: FaiForms, out_dir: str | Path, out_root: str | Path | None = None) -> list[Path]:
+    out = _checked_output_path(out_dir, out_root)
+    if out.exists() and not out.is_dir():
+        raise ValueError(f"AS9102 CSV output path is not a directory: {out_dir}")
     out.mkdir(parents=True, exist_ok=True)
-    paths = []
-    p = out / "form1.csv"
-    with p.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(["Field", "Value"])
-        w.writerows(forms.form1)
-    paths.append(p)
-    p = out / "form2.csv"
-    with p.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(FORM2_COLUMNS)
-        w.writerows(forms.form2)
-        w.writerow([])
-        w.writerow(FORM2_TEST_COLUMNS)
-        w.writerows(forms.form2_tests)
-    paths.append(p)
-    p = out / "form3.csv"
-    with p.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(FORM3_COLUMNS)
-        w.writerows(forms.form3)
-    paths.append(p)
-    return paths
+    token = uuid.uuid4().hex
+    specs = [
+        ("form1.csv", [
+            ["Field", "Value"],
+            *[list(r) for r in forms.form1],
+            ["Approval Verdict", "APPROVED" if forms.approved else "NOT-APPROVED"],
+            ["Approval Stamp", forms.stamp],
+            *(
+                [["Warnings", str(len(forms.warnings))], *[[f"Warning {i}", w] for i, w in enumerate(forms.warnings, start=1)]]
+                if forms.warnings else []
+            ),
+        ]),
+        ("form2.csv", [
+            list(FORM2_COLUMNS),
+            *forms.form2,
+            [],
+            list(FORM2_TEST_COLUMNS),
+            *forms.form2_tests,
+        ]),
+        ("form3.csv", [
+            list(FORM3_COLUMNS),
+            *forms.form3,
+        ]),
+    ]
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for fname, rows in specs:
+            dst = _checked_output_path(out / fname, out)
+            tmp = out / f".{fname}.{token}.tmp"
+            with tmp.open("w", newline="", encoding="utf-8") as f:
+                csv.writer(f).writerows(rows)
+                f.flush()
+                os.fsync(f.fileno())
+            staged.append((tmp, dst))
+        paths: list[Path] = []
+        for tmp, dst in staged:
+            os.replace(tmp, dst)
+            paths.append(dst)
+        return paths
+    except BaseException:
+        for tmp, _dst in staged:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError as exc:
+                _LOG.debug("failed to unlink temp CSV %s: %s", tmp, exc)
+        raise
 
 
-def write_xlsx(forms: FaiForms, path: str | Path) -> Path:
+def write_xlsx(forms: FaiForms, path: str | Path, out_root: str | Path | None = None) -> Path:
     from openpyxl import Workbook  # MIT
     from openpyxl.styles import Alignment, Font, PatternFill
 
@@ -271,10 +350,12 @@ def write_xlsx(forms: FaiForms, path: str | Path) -> Path:
     first = ws.max_row + 1
     for row in forms.form3:
         ws.append(row)
-        if row[-1] == "REJECT" or row[-1].startswith("flagged"):
+        if row[15] in ("REJECT", "INVALID") or row[15].startswith("flagged"):
+            ws.cell(row=ws.max_row, column=16).fill = warn_fill
+        if row[-1].startswith("flagged"):
             ws.cell(row=ws.max_row, column=len(FORM3_COLUMNS)).fill = warn_fill
     ws.freeze_panes = ws.cell(row=first, column=2)
-    widths = (8, 24, 10, 28, 12, 14, 14, 40, 11, 11, 6, 16, 13, 7, 8, 40)
+    widths = (8, 24, 10, 28, 12, 14, 14, 40, 11, 11, 6, 16, 13, 7, 8, 40, 40)
     for i, wd in enumerate(widths, start=1):
         ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = wd
 
@@ -285,7 +366,20 @@ def write_xlsx(forms: FaiForms, path: str | Path) -> Path:
             ws.append([w])
         ws.column_dimensions["A"].width = 120
 
-    p = Path(path)
+    p = _checked_output_path(path, out_root)
+    if p.exists() and p.is_dir():
+        raise ValueError(f"AS9102 XLSX output path is a directory: {path}")
     p.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(p)
-    return p
+    tmp = p.parent / f".{p.stem}.{uuid.uuid4().hex}.xlsx"
+    try:
+        wb.save(tmp)
+        with tmp.open("rb") as fh:
+            os.fsync(fh.fileno())
+        os.replace(tmp, p)
+        return p
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError as exc:
+            _LOG.debug("failed to unlink temp XLSX %s: %s", tmp, exc)
+        raise

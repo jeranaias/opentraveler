@@ -20,6 +20,7 @@ import json
 import logging
 import threading
 import uuid
+from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
@@ -48,24 +49,17 @@ def _strip_conf(x: Any) -> Any:
     return x
 
 
-_svg_memo: dict[tuple, str] = {}
-
-
 def _file_sha(path: str | None) -> str:
+    """Content SHA-256 of ``path``, or a path-bound missing sentinel on OSError."""
     if not path:
         return ""
     p = Path(path)
+    resolved = str(p.resolve(strict=False))
     try:
-        st = p.stat()
+        with p.open("rb") as fh:
+            return hashlib.file_digest(fh, "sha256").hexdigest()
     except OSError:
-        return "<missing>"
-    key = (str(p), st.st_mtime_ns, st.st_size)
-    got = _svg_memo.get(key)
-    if got is None:
-        if len(_svg_memo) > 4096:
-            _svg_memo.clear()
-        got = _svg_memo[key] = hashlib.sha256(p.read_bytes()).hexdigest()
-    return got
+        return "missing:" + hashlib.sha256(resolved.encode("utf-8")).hexdigest()
 
 
 def gate_key(d: Draft) -> str:
@@ -77,6 +71,22 @@ def gate_key(d: Draft) -> str:
     for part in (d.inspection, d.drawing, d.geometry):
         h.update(json.dumps(_strip_conf(part.model_dump(mode="json")), sort_keys=True, default=str).encode())
     return "g1:" + h.hexdigest()
+
+
+def _validated_job_auth(raw_auth: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_auth, dict):
+        return None
+    from mfgr.api import auth
+
+    cfg = auth.config()
+    mode = str(raw_auth.get("mode") or "").strip()
+    if not mode:
+        return None
+    if cfg.mode != "local" and mode == "local":
+        return None
+    allowed_roles = {auth.REVIEWER, auth.APPROVER}
+    roles = sorted({str(r) for r in (raw_auth.get("roles") or ()) if r in allowed_roles})
+    return {"mode": mode, "roles": roles}
 
 
 class JobRunner:
@@ -91,6 +101,7 @@ class JobRunner:
         self._fresh: dict[str, dict] = {}
         self._gates_running: set[str] = set()
         self._lock = threading.Lock()
+        self._stopping = False
         # results and progress are written to the store here, never on the supervisor thread:
         # the supervisor must keep serving workers while a request holds the store lock
         self._io = ThreadPoolExecutor(1, thread_name_prefix="mfgr-results")
@@ -108,21 +119,32 @@ class JobRunner:
     # ----- lifecycle -----
 
     def start(self) -> dict:
+        self._stopping = False
         res = self.queue.resume()
         st = self.svc.store
-        with st._lock:
-            active = {r["ref"] for r in st._q("SELECT ref FROM work_queue WHERE kind='draft' AND state='queued'")}
-            failed = {r["ref"]: r["error"] for r in st._q(
-                "SELECT ref, error FROM work_queue WHERE kind='draft' AND state='failed'")}
-            for r in st._q("SELECT id FROM submissions WHERE state IN ('pending','running')"):
-                if r["id"] in active:
-                    st.set_submission(r["id"], "pending")
+        with st.tx():
+            active = {
+                r["ref"]
+                for r in st._db.execute("SELECT ref FROM work_queue WHERE kind='draft' AND state='queued'")
+            }
+            failed = {
+                r["ref"]: r["error"]
+                for r in st._db.execute("SELECT ref, error FROM work_queue WHERE kind='draft' AND state='failed'")
+            }
+            pending = [
+                r["id"]
+                for r in st._db.execute("SELECT id FROM submissions WHERE state IN ('pending','running')")
+            ]
+            for sid in pending:
+                if sid in active:
+                    st.set_submission(sid, "pending")
                 else:
-                    st.set_submission(r["id"], "failed", failed.get(r["id"]) or "server restarted while drafting")
+                    st.set_submission(sid, "failed", failed.get(sid) or "server restarted while drafting")
         self.pool.start()
         return res
 
     def stop(self) -> None:
+        self._stopping = True
         self.pool.stop()
         self._io.shutdown(wait=True)
 
@@ -134,10 +156,11 @@ class JobRunner:
     def submit_draft(self, sub_id: str, part: PartInput, actor) -> str:
         from mfgr.api.auth import Identity
 
-        who = actor.user if isinstance(actor, Identity) else actor
+        who = (actor.user if isinstance(actor, Identity) else str(actor or "")).strip()
+        if not who:
+            raise ValueError("submit_draft requires a non-empty actor")
         stamp = actor.stamp() if isinstance(actor, Identity) else None
-        job = self.queue.enqueue("draft", sub_id, {"part": part.model_dump(mode="json"), "who": who or "",
-                                                    "auth": stamp})
+        job = self.queue.enqueue("draft", sub_id, {"part": part.model_dump(mode="json"), "who": who, "auth": stamp})
         self.pool.poke()
         return job
 
@@ -158,23 +181,35 @@ class JobRunner:
         return {"shop": shop.model_dump(mode="json") if shop is not None else None, "history": history,
                 "assets_dir": str(self.assets_dir)}
 
-    def _feed(self) -> Task | None:
-        # never wait for the store lock here (a request may hold it while it waits for the pool)
+    def _claim_next(self) -> tuple[dict, Draft | None] | None:
+        # Hold store._lock only for queue.claim() (and optional derive Draft lookup), never across slow disk I/O.
         lock = self.svc.store._lock
         if not lock.acquire(blocking=False):
             return None
         try:
-            return self._feed_locked()
+            while True:
+                job = self.queue.claim()
+                if job is None:
+                    return None
+                if job["kind"] == "derive":
+                    try:
+                        d = self.svc.store.get_draft(job["ref"])
+                    except NotFound:
+                        self._finish_simple(job, True)
+                        continue
+                    return job, d
+                return job, None
         finally:
             lock.release()
 
-    def _feed_locked(self) -> Task | None:
+    def _feed(self) -> Task | None:
         while True:
-            job = self.queue.claim()
-            if job is None:
+            claimed = self._claim_next()
+            if claimed is None:
                 return None
+            job, prefetched_draft = claimed
             try:
-                task = self._task_for(job)
+                task = self._task_for(job, prefetched_draft=prefetched_draft)
             except Exception as exc:  # noqa: BLE001 - a job that cannot be prepared fails, the queue goes on
                 log.warning("job %s (%s) not started: %s", job["id"], job["kind"], exc)
                 self._fail(job, f"could not start: {type(exc).__name__}: {exc}")
@@ -183,7 +218,7 @@ class JobRunner:
                 continue
             return task
 
-    def _task_for(self, job: dict) -> Task | None:
+    def _task_for(self, job: dict, *, prefetched_draft: Draft | None = None) -> Task | None:
         kind, payload = job["kind"], job["payload"]
         if kind == "draft":
             part = PartInput.model_validate(payload["part"])
@@ -208,11 +243,13 @@ class JobRunner:
             label = f"drafting {part.part_number}"
             timeout = job_timeout(_PC(pc), self.cfg.timeout_s)
         elif kind == "derive":
-            try:
-                d = self.svc.store.get_draft(job["ref"])
-            except NotFound:
-                self._finish_simple(job, True)
-                return None
+            d = prefetched_draft
+            if d is None:
+                try:
+                    d = self.svc.store.get_draft(job["ref"])
+                except NotFound:
+                    self._finish_simple(job, True)
+                    return None
             args = {**self._common(), "draft": d.model_dump_json(), "out_dir": str(self.svc.draft_dir(d.id)),
                     "step_path": d.part.step_path}
             label = f"thumbnails and checks of {d.part.part_number}"
@@ -242,6 +279,9 @@ class JobRunner:
         try:
             exc = fut.exception()
             if exc is not None:
+                if self._stopping and isinstance(exc, TaskFailed) and str(exc) == "the job runner stopped":
+                    # Interrupted by clean server shutdown: leave DB state 'running' for WorkQueue.resume().
+                    return
                 msg = str(exc) if isinstance(exc, TaskFailed) else f"{type(exc).__name__}: {exc}"
                 if isinstance(exc, TaskFailed) and exc.kind == "error" and job["kind"] == "draft":
                     msg = msg if "stage failed" in msg else f"{exc.stage}: {msg}"
@@ -279,16 +319,20 @@ class JobRunner:
 
         d = Draft.model_validate_json(res["draft"])
         payload = job["payload"]
+        who = str(payload.get("who") or "").strip()
+        if not who:
+            raise ValueError(f"draft job {job['id']} missing actor in payload")
+        auth_stamp = _validated_job_auth(payload.get("auth"))
         part = PartInput.model_validate(payload["part"])
         st = self.svc.store
         self._remember(d, res)
-        token = ACTING_AUTH.set(payload.get("auth"))
+        token = ACTING_AUTH.set(auth_stamp)
         try:
             with st.tx():
                 exists = st._db.execute("SELECT 1 FROM drafts WHERE id=?", (d.id,)).fetchone()
                 if exists is None:
                     st.insert_draft(d)
-                    st.audit(d.id, payload.get("who") or "anonymous", "drafted", None, None,
+                    st.audit(d.id, who, "drafted", None, None,
                              {"part": part.model_dump(mode="json"), "flags": len(flags(d))})
                 st.set_submission(job["ref"], "done")
                 self.queue.finish(job["id"], True)
@@ -340,10 +384,6 @@ class JobRunner:
             if key in self._gates_running:
                 return
             self._gates_running.add(key)
-        fut = self.pool.submit(Task(self.handler("gate"), {"draft": d.model_dump_json(),
-                                                           "step_path": d.part.step_path},
-                                    timeout_s=INTERACTIVE_TIMEOUT_S, interactive=True,
-                                    label=f"checking the sheet of {d.part.part_number}"))
 
         def done(f, _id=d.id):
             with self._lock:
@@ -355,15 +395,38 @@ class JobRunner:
             self.svc.index.gate_put(key, gate)
             self.svc.index.refresh_id(_id)
 
-        fut.add_done_callback(lambda f: self._io.submit(done, f))
+        try:
+            fut = self.pool.submit(
+                Task(self.handler("gate"), {"draft": d.model_dump_json(), "step_path": d.part.step_path},
+                     timeout_s=INTERACTIVE_TIMEOUT_S, interactive=True,
+                     label=f"checking the sheet of {d.part.part_number}")
+            )
+            fut.add_done_callback(lambda f: self._io.submit(done, f))
+        except Exception:
+            with self._lock:
+                self._gates_running.discard(key)
+            raise
 
-    def derive_missing(self) -> int:
-        """Queue ``derive`` jobs for drafts with no assets, failed or missing thumbnails, or no
-        checker verdict yet."""
+    def derive_missing(self, limit: int = 200) -> int:
+        """Queue a bounded batch of ``derive`` jobs for drafts with missing assets or gate verdict."""
+        cap = max(0, int(limit))
+        if cap == 0:
+            return 0
+        active = {
+            r["ref"]
+            for r in self.svc.store._q("SELECT ref FROM work_queue WHERE kind='derive' AND state IN ('queued','running')")
+        }
         n = 0
         for did in missing_derive_ids(self.svc.store):
-            self.enqueue_derive(did)
+            if did in active:
+                continue
+            self.queue.enqueue("derive", did, {}, priority=-1)
+            active.add(did)
             n += 1
+            if n >= cap:
+                break
+        if n > 0:
+            self.pool.poke()
         return n
 
 
@@ -395,11 +458,20 @@ class AssemblyJobManager:
     other endpoints stay responsive while assembly imports run.
     """
 
-    def __init__(self, max_workers: int = 4):
+    def __init__(self, max_workers: int = 4, *, max_jobs: int = 200):
         self.max_workers = max(1, min(4, int(max_workers)))
+        self._max_jobs = max(1, int(max_jobs))
         self._pool = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="mfgr-asm")
         self._lock = threading.Lock()
-        self._jobs: dict[str, dict[str, Any]] = {}
+        self._jobs: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
+    def _evict_if_full(self) -> None:
+        while len(self._jobs) > self._max_jobs:
+            victim = next((jid for jid, rec in self._jobs.items() if rec.get("status") != "running"), None)
+            if victim is None:
+                self._jobs.popitem(last=False)
+            else:
+                self._jobs.pop(victim, None)
 
     def submit(self, fn: Callable[[], tuple[str, dict[str, Any]]]) -> dict[str, Any]:
         """Dispatch an assembly creation job asynchronously and return its initial job record."""
@@ -416,6 +488,7 @@ class AssemblyJobManager:
         }
         with self._lock:
             self._jobs[job_id] = rec
+            self._evict_if_full()
 
         def _run() -> None:
             try:
@@ -447,7 +520,12 @@ class AssemblyJobManager:
 
     def list_jobs(self) -> list[dict[str, Any]]:
         with self._lock:
-            return sorted((dict(r) for r in self._jobs.values()), key=lambda x: x["created_at"], reverse=True)
+            rows = []
+            for r in self._jobs.values():
+                summary = {k: v for k, v in r.items() if k != "result"}
+                summary["has_result"] = r.get("result") is not None
+                rows.append(summary)
+            return sorted(rows, key=lambda x: x["created_at"], reverse=True)
 
     def shutdown(self) -> None:
         self._pool.shutdown(wait=True)

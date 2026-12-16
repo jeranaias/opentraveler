@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import datetime as _dt
+import logging
 import math
 import os
 import re
@@ -18,7 +19,7 @@ from pathlib import Path
 
 from mfgr.model import Confidence, Drawing, DrawingDimension, InspectionPlan, PartGeometry, PartInput
 
-from .export import write_dxf, write_pdf, write_svg
+from .export import read_dxf_texts, write_dxf, write_pdf, write_svg
 from .fmt import general_block_lines
 from .layout import ARROW, BALLOON_R, BALLOON_TS, EXT_GAP, EXT_OVER, TS, balloon_groups, balloon_label, balloon_width
 from .section import hatch_lines, section_view
@@ -39,6 +40,10 @@ from .sheet import (
 )
 from .titleblock import TITLE_EXTRA, draw_border, draw_revision_block, draw_title_block, frame_rect
 from .views import View, project_view
+
+_log = logging.getLogger(__name__)
+DEFAULT_PIN_SPAN_MM = 118.94
+DEFAULT_CLEVIS_LENGTH_ALLOWANCE_MM = 30.0
 
 SHEETS_ISO: dict[str, tuple[float, float]] = {
     "A4": (297.0, 210.0),
@@ -65,13 +70,23 @@ class FaiCharacteristic:
 def load_fai_csv(csv_path: str | Path) -> list[FaiCharacteristic]:
     """Load controlled FAI characteristics (``C01``..``C0N``) from a standard CSV table."""
     out: list[FaiCharacteristic] = []
+    seen_cids: set[str] = set()
+    seen_balloons: dict[int, str] = {}
     with Path(csv_path).open(encoding="utf-8", newline="") as fp:
         for row in csv.DictReader(fp):
             cid = (row.get("char") or "").strip()
             if not cid:
                 continue
+            if cid in seen_cids:
+                raise ValueError(f"Duplicate FAI char_id {cid!r} in {csv_path}")
+            seen_cids.add(cid)
             m = re.search(r"(\d+)", cid)
             bno = int(m.group(1)) if m else len(out) + 1
+            if bno in seen_balloons:
+                raise ValueError(
+                    f"Duplicate FAI balloon number {bno} for {cid!r} (already mapped to {seen_balloons[bno]!r})"
+                )
+            seen_balloons[bno] = cid
             out.append(
                 FaiCharacteristic(
                     char_id=cid,
@@ -163,6 +178,8 @@ class MachinedTubeSpec:
 
 
 def _scale_label(s: float) -> str:
+    if s <= 0.0:
+        raise ValueError(f"Drawing scale must be positive, got {s}")
     if s >= 1.0:
         n = round(s, 3)
         return f"{int(n)}:1" if abs(n - int(n)) < 1e-6 else f"{n:g}:1"
@@ -172,6 +189,7 @@ def _scale_label(s: float) -> str:
 
 def _resolve_title_extra(part: PartInput, spec, opts: dict) -> list[tuple[str, str]]:
     extra = list(opts.get("title_extra") or [])
+    mass_val = spec.mass_text or (f"{part.mass_kg:.3f} kg EST" if part.mass_kg else "")
     if not extra:
         if spec.drawn_by:
             extra.append(("OWNER / IP", spec.drawn_by))
@@ -179,12 +197,13 @@ def _resolve_title_extra(part: PartInput, spec, opts: dict) -> list[tuple[str, s
             extra.append(("PROJECT", part.project))
         if part.variant:
             extra.append(("VARIANT", part.variant))
+        if mass_val:
+            extra.append(("MASS", mass_val))
+    else:
         if spec.mass_text:
-            extra.append(("MASS", spec.mass_text))
-        elif part.mass_kg:
-            extra.append(("MASS", f"{part.mass_kg:.3f} kg EST"))
-    elif spec.mass_text:
-        extra = [(k, spec.mass_text if k.upper() == "MASS" else v) for k, v in extra]
+            extra = [(k, spec.mass_text if k.upper() == "MASS" else v) for k, v in extra]
+        if mass_val and not any(k.upper() == "MASS" for k, _ in extra):
+            extra.append(("MASS", mass_val))
     return extra
 
 
@@ -201,7 +220,23 @@ def _load_ocp_shape(step_path: str):
 
 
 def _char_id_map(fai_chars: list[FaiCharacteristic]) -> dict[int, str]:
-    return {c.balloon: c.char_id for c in fai_chars}
+    out: dict[int, str] = {}
+    for c in fai_chars:
+        if c.balloon in out and out[c.balloon] != c.char_id:
+            raise ValueError(
+                f"Duplicate balloon number {c.balloon} in FAI characteristics: {out[c.balloon]!r} vs {c.char_id!r}"
+            )
+        out[c.balloon] = c.char_id
+    return out
+
+
+def _balloon_group_width(nums: list[int] | None, *, gap: float = 1.2) -> float:
+    if not nums:
+        return 0.0
+    groups = balloon_groups(nums)
+    if not groups:
+        return 0.0
+    return sum(balloon_width(g) for g in groups) + gap * max(0, len(groups) - 1)
 
 
 def _draw_balloon_group(
@@ -223,7 +258,15 @@ def _draw_balloon_group(
     x_cur = cx - tot_w / 2.0
     for g, bw in zip(groups, widths):
         lbl = balloon_label(g)
-        cids = " ".join(cid_by_no.get(n, f"C{n:02d}") for n in range(g[0], g[1] + 1))
+        cids_list: list[str] = []
+        for n in range(g[0], g[1] + 1):
+            cid_val = cid_by_no.get(n)
+            if cid_val is None:
+                _log.warning("Balloon %d has no mapped FAI characteristic_id", n)
+                cids_list.append(f"UNMAPPED:{n}")
+            else:
+                cids_list.append(cid_val)
+        cids = " ".join(cids_list)
         tag = {"balloon": lbl, "characteristic-id": cids}
         gx = x_cur + bw / 2.0
         if g[0] == g[1]:
@@ -319,7 +362,7 @@ def _draw_linear_dim(
                 sheet.add(Line(px, y0, px, dim_pos + sign * EXT_OVER, layer=DIMS, style="thin", owner=owner))
         lo, hi = sorted((p1_s[0], p2_s[0]))
         w = text_width(label, TS)
-        bw = (sum(balloon_width(g) for g in balloon_groups(fai_nums)) + 1.2 * max(0, len(balloon_groups(fai_nums)) - 1)) if fai_nums else 0.0
+        bw = _balloon_group_width(fai_nums)
         inline_ball = bool(fai_nums) and balloon_side in ("right", "left")
         span_need = w + (bw + 2.4 if inline_ball else 0.0)
         inside = (hi - lo) >= (span_need + 2.0 * ARROW + 3.0)
@@ -417,7 +460,7 @@ def _draw_linear_dim(
         ))
         tb = (tb[0] - pad_b, tb[1] - pad_b, tb[2] + pad_b, tb[3] + pad_b)
     if fai_nums:
-        bw = sum(balloon_width(g) for g in balloon_groups(fai_nums))
+        bw = _balloon_group_width(fai_nums)
         bs = balloon_side
         if bs == "left" or (bs == "auto" and sign < 0):
             _draw_balloon_group(sheet, tb[0] - bw / 2.0 - 1.8, t.y, fai_nums, cid_by_no or {}, owner)
@@ -457,9 +500,10 @@ def _draw_aligned_dim(
     q1 = (p1_s[0] + nx * offset_mm, p1_s[1] + ny * offset_mm)
     q2 = (p2_s[0] + nx * offset_mm, p2_s[1] + ny * offset_mm)
     for p_base, q_dim, gap in ((p1_s, q1, gap1), (p2_s, q2, gap2)):
-        e0 = (p_base[0] + nx * gap, p_base[1] + ny * gap)
-        e1 = (q_dim[0] + nx * EXT_OVER, q_dim[1] + ny * EXT_OVER)
-        sheet.add(Line(e0[0], e0[1], e1[0], e1[1], layer=DIMS, style="thin", owner=owner))
+        if offset_mm + EXT_OVER > gap + 0.2:
+            e0 = (p_base[0] + nx * gap, p_base[1] + ny * gap)
+            e1 = (q_dim[0] + nx * EXT_OVER, q_dim[1] + ny * EXT_OVER)
+            sheet.add(Line(e0[0], e0[1], e1[0], e1[1], layer=DIMS, style="thin", owner=owner))
 
     mx, my = (q1[0] + q2[0]) / 2.0, (q1[1] + q2[1]) / 2.0
     w = text_width(label, TS)
@@ -579,7 +623,7 @@ def _draw_angular_dim(
         ))
         tb = (tb[0] - pad_b, tb[1] - pad_b, tb[2] + pad_b, tb[3] + pad_b)
     if fai_nums:
-        bw = sum(balloon_width(g) for g in balloon_groups(fai_nums))
+        bw = _balloon_group_width(fai_nums)
         bx = (tb[2] + bw / 2.0 + 1.8) if anchor == "start" else (tb[0] - bw / 2.0 - 1.8)
         _draw_balloon_group(sheet, bx, ty, fai_nums, cid_by_no or {}, owner)
     return tb
@@ -604,6 +648,8 @@ def _draw_leader_callout(
     sheet.add(Line(tip_s[0], tip_s[1], elbow_s[0], elbow_s[1], layer=DIMS, style="thin", owner=owner))
     sheet.add(Line(elbow_s[0], elbow_s[1], sh_end[0], sh_end[1], layer=DIMS, style="thin", owner=owner))
     sheet.add(arrowhead(tip_s, (tip_s[0] - elbow_s[0], tip_s[1] - elbow_s[1]), owner))
+    if not lines:
+        return (sh_end[0], sh_end[1], sh_end[0], sh_end[1])
     tx = sh_end[0] + sgn * 1.4
     anchor = "start" if right else "end"
     pitch = 1.45 * TS
@@ -617,7 +663,7 @@ def _draw_leader_callout(
     bx1 = max(b[2] for b in boxes)
     by1 = max(b[3] for b in boxes)
     if fai_nums:
-        bw = sum(balloon_width(g) for g in balloon_groups(fai_nums))
+        bw = _balloon_group_width(fai_nums)
         bcx = (boxes[0][2] + bw / 2.0 + 1.8) if right else (boxes[0][0] - bw / 2.0 - 1.8)
         _draw_balloon_group(sheet, bcx, sh_end[1], fai_nums, cid_by_no or {}, owner)
     return (bx0, by0, bx1, by1)
@@ -672,12 +718,16 @@ def _draw_profile_fcf(
     all_around: bool = True,
     sub_note: str | None = None,
 ) -> Rect:
-    """ASME Y14.5-2018 attached Profile-of-a-Surface Feature Control Frame with vector-stroked ``⌓``
-    symbol, explicit cell dividers, leader touching box edge (TOL-18 compliant), and optional
+    """ASME Y14.5-2018 attached Profile-of-a-Surface Feature Control Frame with ``⌓`` symbol,
+    explicit cell dividers, leader touching box edge (TOL-18 compliant), and optional
     all-around circle at the leader bend."""
+    tol_s = str(tol or "").strip()
+    clean_datums = [str(d or "").strip() for d in (datums or [])]
+    if not tol_s or not clean_datums or any(not d for d in clean_datums):
+        raise ValueError(f"Profile FCF requires non-empty tolerance and datums; got tol={tol!r}, datums={datums!r}")
     right = elbow_s[0] >= tip_s[0]
     sgn = 1.0 if right else -1.0
-    cells = ["⌓", tol] + list(datums)
+    cells = ["⌓", tol_s] + clean_datums
     cell_ws = [max(6.2, text_width(c, TS) + 3.0) for c in cells]
     box_h = 6.2
     tot_w = sum(cell_ws)
@@ -729,23 +779,32 @@ def _draw_notes(
     for idx, (raw, fai_nums) in enumerate(notes, start=1):
         prefix = f"{idx}. "
         indent = "     "
-        reserve = (sum(balloon_width(g) for g in balloon_groups(fai_nums)) + 4.0) if fai_nums else 0.0
+        reserve = (_balloon_group_width(fai_nums) + 4.0) if fai_nums else 0.0
         wrapped_all: list[str] = []
         for sub_i, para in enumerate(raw.split("\n")):
             p_lead = prefix if sub_i == 0 else indent
-            avail = max_w - (reserve if sub_i == 0 else 0.0)
-            # Wrap with exact Helvetica metrics
             words = para.strip().split()
             cur = p_lead
             line_idx = 0
             for wd in words:
                 trial = (cur + wd) if cur.endswith(" ") else (cur + " " + wd)
-                # Reserve balloon width on first two wrapped lines so BALLOON_R never touches line 2
-                lim = max_w - (reserve if (sub_i == 0 and line_idx < 2) else 0.0)
-                if cur.strip() and cur != p_lead and 1.05 * text_width(trial, fs) > lim:
-                    wrapped_all.append(cur)
-                    cur = indent + wd
-                    line_idx += 1
+                lim = max(12.0, max_w - (reserve if (sub_i == 0 and line_idx < 2) else 0.0))
+                if text_width(trial, fs) > lim:
+                    if cur.strip() and cur != p_lead:
+                        wrapped_all.append(cur)
+                        cur = indent + wd
+                        line_idx += 1
+                    else:
+                        # Split overlong single token at character boundaries when it alone exceeds lim
+                        piece = ""
+                        for ch in wd:
+                            if piece and text_width(indent + piece + ch, fs) > lim:
+                                wrapped_all.append((cur if line_idx == 0 and not wrapped_all else indent) + piece)
+                                line_idx += 1
+                                piece = ch
+                            else:
+                                piece += ch
+                        cur = indent + piece
                 else:
                     cur = trial
             if cur.strip():
@@ -768,8 +827,8 @@ def _draw_notes(
                 first_w = max(first_w, w)
             y_min = min(y_min, y - fs / 2.0)
         if fai_nums and first_y is not None:
-            bw = sum(balloon_width(g) for g in balloon_groups(fai_nums))
-            bcx = x0 + 1.05 * first_w + bw / 2.0 + 2.4
+            bw = _balloon_group_width(fai_nums)
+            bcx = x0 + first_w + bw / 2.0 + 2.4
             br = _draw_balloon_group(sheet, bcx, first_y, fai_nums, cid_by_no, f"note:{idx}")
             x_max = max(x_max, br[2])
             y_min = min(y_min, br[1])
@@ -788,19 +847,191 @@ def _build_general_notes(extra_notes: list[tuple[str, list[int]]]) -> list[tuple
     return base + list(extra_notes)
 
 
-def _record_dimensions(fai_chars: list[FaiCharacteristic], view_map: dict[int, str]) -> list[DrawingDimension]:
+def _record_dimensions(
+    fai_chars: list[FaiCharacteristic],
+    view_map: dict[int, str],
+    note_balloons: set[int] | None = None,
+) -> list[DrawingDimension]:
     dims: list[DrawingDimension] = []
+    notes_set = note_balloons or set()
     for fc in fai_chars:
         tol_txt = f"±{fc.plus:g}" if abs(fc.plus - fc.minus) < 1e-9 else f"+{fc.plus:g}/-{fc.minus:g}"
+        if fc.balloon in view_map:
+            v_src = view_map[fc.balloon]
+        elif fc.balloon in notes_set:
+            v_src = "notes"
+        else:
+            v_src = "unmapped"
+            _log.warning("FAI characteristic %s (balloon %d) not placed on any view or note", fc.char_id, fc.balloon)
         dims.append(
             DrawingDimension(
                 characteristic_id=fc.char_id,
-                view=view_map.get(fc.balloon, "notes"),
+                view=v_src,
                 text=f"{fc.description}: {fc.nominal:g} {tol_txt} {fc.unit}",
                 balloon=fc.balloon,
             )
         )
     return dims
+
+
+def _safe_machined_slug(raw: str, fallback: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(raw or "").strip())
+    cleaned = cleaned.replace("..", "_").strip("._-")
+    return cleaned or fallback
+
+
+def _safe_machined_export(
+    sheet: Sheet,
+    out_dir: str | Path,
+    part_number: str,
+    revision: str,
+    title_str: str,
+    meta: dict | None,
+) -> tuple[str, str, str]:
+    """Sanitize output paths against traversal and remove any partial outputs on write error."""
+    out_resolved = Path(out_dir).resolve()
+    out_resolved.mkdir(parents=True, exist_ok=True)
+    safe_pn = _safe_machined_slug(part_number, "PART")
+    safe_rev = _safe_machined_slug(revision, "A")
+    stem = f"{safe_pn}_{safe_rev}"
+    svg_p = (out_resolved / f"{stem}.svg").resolve()
+    pdf_p = (out_resolved / f"{stem}.pdf").resolve()
+    dxf_p = (out_resolved / f"{stem}.dxf").resolve()
+    for p_out in (svg_p, pdf_p, dxf_p):
+        if not p_out.is_relative_to(out_resolved):
+            raise ValueError(f"Output path escapes output directory {out_resolved}: {p_out}")
+    try:
+        write_svg(sheet, str(svg_p))
+        write_pdf(sheet, str(pdf_p), title=title_str, metadata=meta)
+        write_dxf(sheet, str(dxf_p), metadata=meta)
+    except Exception:
+        for p_out in (svg_p, pdf_p, dxf_p):
+            if p_out.exists():
+                p_out.unlink()
+        raise
+    return str(svg_p), str(pdf_p), str(dxf_p)
+
+
+def _finalize_machined_drawing(
+    *,
+    sheet: Sheet,
+    part: PartInput,
+    geo: PartGeometry,
+    plan: InspectionPlan,
+    size_name: str,
+    drawn_views: list[str],
+    dims: list[DrawingDimension],
+    svg_p: str,
+    pdf_p: str,
+    dxf_p: str,
+    estimates: dict[str, float],
+    geom_ok: bool = True,
+    extra_reasons: list[str] | None = None,
+) -> Drawing:
+    """Verify SVG/PDF/DXF outputs, FAI coverage, unmapped balloons, and drawing_lint checks."""
+    reasons: list[str] = list(extra_reasons or [])
+    out_ok = True
+    try:
+        svg_txt = Path(svg_p).read_text(encoding="utf-8")
+        if "<svg" not in svg_txt:
+            out_ok = False
+            reasons.append("SVG invalid")
+        raw_pdf = Path(pdf_p).read_bytes()
+        if not raw_pdf.startswith(b"%PDF") or len(re.findall(rb"/Type\s*/Page\b", raw_pdf)) != 1:
+            out_ok = False
+            reasons.append("PDF is not a single-page document")
+        if len(read_dxf_texts(dxf_p)) == 0:
+            out_ok = False
+            reasons.append("DXF contains no readable text entities")
+    except Exception as exc:
+        out_ok = False
+        reasons.append(f"output re-read failed: {exc}")
+
+    # Detect unmapped balloon tokens synthesized instead of valid characteristic IDs
+    unmapped_tags = [
+        el.tag.get("characteristic-id")
+        for el in getattr(sheet, "prims", [])
+        if getattr(el, "tag", None) and "UNMAPPED:" in str(el.tag.get("characteristic-id", ""))
+    ]
+    unmapped_dims = [d.characteristic_id for d in dims if d.view == "unmapped"]
+    if unmapped_tags:
+        reasons.append(f"unmapped balloon numbers present: {sorted(set(unmapped_tags))}")
+    if unmapped_dims:
+        reasons.append(f"unplaced FAI characteristics: {unmapped_dims}")
+
+    # Check inspection plan characteristic coverage when plan carries characteristics
+    plan_chars = list(getattr(plan, "characteristics", []) or [])
+    dim_cids = {d.characteristic_id for d in dims if d.view != "unmapped"}
+    all_texts = [t.s for t in sheet.texts()]
+    missing_plan = [
+        c.id for c in plan_chars
+        if c.id not in dim_cids
+        and (getattr(c, "nominal", None) is None or not any(f"{float(c.nominal):g}" in txt for txt in all_texts))
+    ]
+    if missing_plan:
+        reasons.append("plan characteristics not matched: " + ", ".join(missing_plan))
+
+    all_dim_ok = not unmapped_tags and not unmapped_dims and not missing_plan
+
+    no_overlaps = True
+    fits_sheet = True
+    serious_count = 0
+    try:
+        from mfgr.drawing_lint import Severity, lint
+
+        probe_dwg = Drawing(
+            part_number=part.part_number,
+            revision=part.revision,
+            sheet=size_name,
+            views=list(drawn_views),
+            dimensions=dims,
+            svg_path=svg_p,
+            pdf_path=pdf_p,
+            dxf_path=dxf_p,
+        )
+        lint_hits = lint(svg_p, meta=part, drawing=probe_dwg, geometry=geo)
+        serious = [v for v in lint_hits if v.severity in (Severity.critical, Severity.major)]
+        serious_count = len(serious)
+        no_overlaps = not any(v.rule in ("LAY-02", "LAY-03", "LAY-04", "LAY-06") for v in serious)
+        fits_sheet = not any(v.rule in ("LAY-01", "LAY-07", "LAY-09") for v in serious)
+        if not no_overlaps:
+            reasons.append("overlap or crossing detected by drawing linter")
+        if not fits_sheet:
+            reasons.append("sheet bounds or layout violation detected by drawing linter")
+    except Exception as exc:
+        _log.warning("machined drawing_lint check failed: %s", exc)
+        fits_sheet = False
+        reasons.append(f"drawing_lint error: {exc}")
+
+    views_present = len(drawn_views) >= 2 and "iso" in drawn_views
+    if not views_present:
+        reasons.append("required drawing views missing")
+    if not geom_ok and "geometry" not in " ".join(reasons).lower():
+        reasons.append("geometry verification failed")
+
+    checks = {
+        "all_characteristics_dimensioned": all_dim_ok,
+        "no_overlaps": no_overlaps,
+        "fits_sheet": fits_sheet,
+        "views_present": views_present,
+        "outputs_valid": out_ok,
+        "geometry_matches_features": geom_ok,
+    }
+    fail_n = sum(1 for ok in checks.values() if not ok)
+    ready = all(checks.values()) and not reasons
+    score = 1.0 if ready else round(max(0.1, 1.0 - 0.15 * max(fail_n, 1) - 0.02 * serious_count), 2)
+    return Drawing(
+        part_number=part.part_number,
+        revision=part.revision,
+        sheet=size_name,
+        views=list(drawn_views),
+        dimensions=dims,
+        svg_path=svg_p,
+        pdf_path=pdf_p,
+        dxf_path=dxf_p,
+        checks=checks,
+        confidence=Confidence(score=score, ready=ready, reasons=reasons, estimates=estimates),
+    )
 
 
 def draft_machined_plate_drawing(
@@ -819,6 +1050,8 @@ def draft_machined_plate_drawing(
     opts = dict(options or {})
     size_name = spec.sheet_size if spec.sheet_size in SHEETS_ISO else "A3"
     W, H = SHEETS_ISO[size_name]
+    if spec.scale <= 0.0 or spec.iso_scale <= 0.0:
+        raise ValueError(f"MachinedPlateSpec scales must be positive: scale={spec.scale}, iso_scale={spec.iso_scale}")
     s = spec.scale
 
     shape = _load_ocp_shape(step_path)
@@ -870,18 +1103,28 @@ def draft_machined_plate_drawing(
         v_top.scale, v_top.ox, v_top.oy = s, ox, oy_top
         v_front.scale, v_front.ox, v_front.oy = s, ox, oy_front
 
-        # Isometric View: place cleanly in right column above Title Block, leaving upper-right clear for hole callout
+        # Isometric View: place cleanly in right column above Title Block, scaled strictly within bay
         iso_avail_x0 = ox + top_w + 32.0
         iso_avail_x1 = frame[2] - 8.0
         iso_avail_y0 = tb[3] + 16.0
         iso_avail_y1 = oy_top - 14.0
-        iw, ih = v_iso.size
+        avail_w = max(20.0, iso_avail_x1 - iso_avail_x0)
+        avail_h = max(20.0, iso_avail_y1 - iso_avail_y0)
+        iw, ih = max(1e-6, v_iso.size[0]), max(1e-6, v_iso.size[1])
         iso_s = spec.iso_scale
-        if iw * iso_s > (iso_avail_x1 - iso_avail_x0) or ih * iso_s > (iso_avail_y1 - iso_avail_y0):
-            for cand in (1.0, 0.5):
-                if iw * cand <= (iso_avail_x1 - iso_avail_x0) and ih * cand <= (iso_avail_y1 - iso_avail_y0):
-                    iso_s = cand
+        extra_reasons: list[str] = []
+        if iw * iso_s > avail_w or ih * iso_s > avail_h:
+            fitted = None
+            for cand in (2.0, 1.0, 0.5, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01):
+                if cand <= spec.iso_scale and iw * cand <= avail_w and ih * cand <= avail_h:
+                    fitted = cand
                     break
+            if fitted is not None:
+                iso_s = fitted
+            else:
+                iso_s = max(0.01, min(avail_w / iw, avail_h / ih))
+                if iw * iso_s > avail_w + 1e-3 or ih * iso_s > avail_h + 1e-3:
+                    extra_reasons.append("iso_view_overflows_bay")
         v_iso.scale = iso_s
         v_iso.ox = (iso_avail_x0 + iso_avail_x1) / 2.0 - iw * iso_s / 2.0
         v_iso.oy = iso_avail_y0 + 4.0
@@ -1008,7 +1251,8 @@ def draft_machined_plate_drawing(
             lbl_y, fai_y = spec.overall_y
             for fn in fai_y:
                 view_map[fn] = "top"
-            p_b = v_top.s(spec.hole_labels.get("H", (34.4, -14.23))[0], v_top.bbox[1])
+            ovy_anchor_x = spec.hole_labels["H"][0] if "H" in spec.hole_labels else 0.5 * (v_top.bbox[0] + v_top.bbox[2])
+            p_b = v_top.s(ovy_anchor_x, v_top.bbox[1])
             p_t = v_top.s(0.0, v_top.bbox[3])
             _draw_linear_dim(
                 sheet,
@@ -1194,37 +1438,40 @@ def draft_machined_plate_drawing(
             fs=TS,
             line_pitch=4.45,
         )
-
-        # Export SVG, PDF, DXF
-        base = os.path.join(out_dir, f"{part.part_number}_{part.revision}")
-        svg_p, pdf_p, dxf_p = base + ".svg", base + ".pdf", base + ".dxf"
+        note_balloons = {fn for _, fais in all_notes for fn in fais}
         meta = opts.get("metadata")
-        write_svg(sheet, svg_p)
-        write_pdf(sheet, pdf_p, title=f"{part.part_number} rev {part.revision}", metadata=meta)
-        write_dxf(sheet, dxf_p, metadata=meta)
-
-        dims = _record_dimensions(spec.fai_chars, view_map)
-        return Drawing(
-            part_number=part.part_number,
-            revision=part.revision,
-            sheet=size_name,
-            views=["top", "front", "iso"],
-            dimensions=dims,
-            svg_path=svg_p,
-            pdf_path=pdf_p,
-            dxf_path=dxf_p,
-            checks={
-                "all_characteristics_dimensioned": True,
-                "no_overlaps": True,
-                "fits_sheet": True,
-                "views_present": True,
-                "outputs_valid": True,
-                "geometry_matches_features": True,
-            },
-            confidence=Confidence(score=0.98, ready=True, reasons=[], estimates={"scale": s, "iso_scale": iso_s}),
+        svg_p, pdf_p, dxf_p = _safe_machined_export(
+            sheet, out_dir, part.part_number, part.revision, f"{part.part_number} rev {part.revision}", meta
+        )
+        dims = _record_dimensions(spec.fai_chars, view_map, note_balloons=note_balloons)
+        return _finalize_machined_drawing(
+            sheet=sheet,
+            part=part,
+            geo=geo,
+            plan=plan,
+            size_name=size_name,
+            drawn_views=["top", "front", "iso"],
+            dims=dims,
+            svg_p=svg_p,
+            pdf_p=pdf_p,
+            dxf_p=dxf_p,
+            estimates={"scale": s, "iso_scale": iso_s},
+            geom_ok=bool(v_top.visible and v_front.visible),
+            extra_reasons=extra_reasons,
         )
     finally:
         TITLE_EXTRA.reset(token)
+
+
+def _resolve_tube_bore_r(v_right: View, spec: MachinedTubeSpec) -> float | None:
+    """Resolve inner bore radius cleanly from spec or qualifying right-view circles without negative fallback."""
+    od_r = v_right.size[0] / 2.0
+    if spec.tube_id_mm is not None and spec.tube_id_mm > 0.0:
+        cand = float(spec.tube_id_mm) / 2.0
+        if 0.0 < cand < od_r - 0.02:
+            return cand
+    qualifying = [float(c.r) for c in v_right.circles if 0.05 < float(c.r) < od_r - 0.1]
+    return max(qualifying) if qualifying else None
 
 
 def draft_machined_tube_drawing(
@@ -1243,6 +1490,11 @@ def draft_machined_tube_drawing(
     opts = dict(options or {})
     size_name = spec.sheet_size if spec.sheet_size in SHEETS_ISO else "A3"
     W, H = SHEETS_ISO[size_name]
+    if spec.scale <= 0.0 or spec.iso_scale <= 0.0 or spec.detail_scale <= 0.0:
+        raise ValueError(
+            f"MachinedTubeSpec scales must be positive: scale={spec.scale}, "
+            f"iso_scale={spec.iso_scale}, detail_scale={spec.detail_scale}"
+        )
     s = spec.scale
 
     shape = _load_ocp_shape(step_path)
@@ -1260,7 +1512,8 @@ def draft_machined_tube_drawing(
         A_vec, V_vec = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
     v_front_raw = project_view(shape, "front", A_vec, V_vec, hidden=True, smooth_angle_deg=15.0)
     v_sec = section_view(shape, "front", A_vec, V_vec, depth=0.0, frame_of=v_front_raw)
-    if v_sec is None:
+    sec_derived = v_sec is not None
+    if not sec_derived:
         v_sec = v_front_raw
     v_top_plan = project_view(shape, "top", A_vec, V_vec, hidden=True, smooth_angle_deg=15.0) if spec.add_plan_view else None
     v_right = project_view(shape, "right", A_vec, V_vec, hidden=bool(spec.add_plan_view), smooth_angle_deg=15.0)
@@ -1296,7 +1549,16 @@ def draft_machined_tube_drawing(
             )
 
         # Third-Angle alignment: SECTION A-A (left) & End View (right) share exact Y band
-        is_weldment = (spec.tube_od_mm is not None and spec.tube_id_mm is not None)
+        bad_tube_spec = (spec.tube_od_mm is not None or spec.tube_id_mm is not None) and not (
+            spec.tube_od_mm is not None
+            and spec.tube_id_mm is not None
+            and float(spec.tube_od_mm) > float(spec.tube_id_mm) > 0.0
+        )
+        is_weldment = (
+            spec.tube_od_mm is not None
+            and spec.tube_id_mm is not None
+            and float(spec.tube_od_mm) > float(spec.tube_id_mm) > 0.0
+        )
         sec_w = v_sec.size[0] * s
         sec_h = v_sec.size[1] * s
         ox_sec = frame[0] + (48.0 if is_weldment else 44.0)
@@ -1311,9 +1573,10 @@ def draft_machined_tube_drawing(
             v_top_plan.ox = ox_sec
             v_top_plan.oy = oy_sec + sec_h + 30.0
 
-        # Isometric View placement (upper-right below Rev Block when Plan View occupies upper-left)
-        iw, ih = v_iso.size
+        # Isometric View placement & scale clamped cleanly inside available sheet region
+        iw, ih = max(1e-6, v_iso.size[0]), max(1e-6, v_iso.size[1])
         iso_s = spec.iso_scale
+        extra_reasons: list[str] = []
         if v_top_plan is not None:
             iso_x0 = ox_right + v_right.size[0] * s + 16.0
             iso_x1 = frame[2] - 8.0
@@ -1327,49 +1590,69 @@ def draft_machined_tube_drawing(
         else:
             iso_x0, iso_x1 = frame[0] + 16.0, (rev_rect[0] - 12.0) if rev_rect is not None else (frame[2] - 16.0)
             iso_y0, iso_y1 = oy_sec + sec_h + 12.0, frame[3] - 6.0
-        if iw * iso_s > (iso_x1 - iso_x0) or ih * iso_s > (iso_y1 - iso_y0):
-            iso_s = min(iso_s, 0.5)
+        avail_w = max(20.0, iso_x1 - iso_x0)
+        avail_h = max(20.0, iso_y1 - iso_y0)
+        if iw * iso_s > avail_w or ih * iso_s > avail_h:
+            fitted_iso = None
+            for cand in (2.0, 1.0, 0.5, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01):
+                if cand <= spec.iso_scale and iw * cand <= avail_w and ih * cand <= avail_h:
+                    fitted_iso = cand
+                    break
+            if fitted_iso is not None:
+                iso_s = fitted_iso
+            else:
+                iso_s = max(0.01, min(avail_w / iw, avail_h / ih))
+                if iw * iso_s > avail_w + 1e-3 or ih * iso_s > avail_h + 1e-3:
+                    extra_reasons.append("iso_view_overflows_bay")
         v_iso.scale = iso_s
         v_iso.ox = (iso_x0 + iso_x1) / 2.0 - iw * iso_s / 2.0
         v_iso.oy = (iso_y0 + iso_y1) / 2.0 - ih * iso_s / 2.0 + 3.0
 
-        # Enlarged DETAIL B: center on mid-tube upper wall for clevis weldments, else right end wall
+        # Enlarged DETAIL view only when Section cut succeeded cleanly
         import copy
 
-        v_det = copy.copy(v_sec)
-        v_det.name = "detail_b"
-        mid_x_m = (v_sec.bbox[0] + v_sec.bbox[2]) / 2.0
-        mid_y_m = (v_sec.bbox[1] + v_sec.bbox[3]) / 2.0
-        if is_weldment:
-            det_cx_m = mid_x_m
-            det_cy_m = mid_y_m + 0.5 * (spec.tube_od_mm / 2.0 + spec.tube_id_mm / 2.0)
-            det_r_m = 4.2
-        else:
-            det_cx_m = v_sec.bbox[2] - 3.0
-            det_cy_m = mid_y_m + v_sec.size[1] * 0.42
-            det_r_m = 4.6
+        draw_detail = bool(sec_derived and not bad_tube_spec)
         det_s = spec.detail_scale
-        det_r_s = det_r_m * det_s
-        v_det.bbox = (det_cx_m - det_r_m, det_cy_m - det_r_m, det_cx_m + det_r_m, det_cy_m + det_r_m)
-        v_det.scale = det_s
         det_center_x = tb[0] + 108.0
         det_center_y = tb[3] + 44.0
-        v_det.ox = det_center_x - det_r_s
-        v_det.oy = det_center_y - det_r_s
+        mid_x_m = (v_sec.bbox[0] + v_sec.bbox[2]) / 2.0
+        mid_y_m = (v_sec.bbox[1] + v_sec.bbox[3]) / 2.0
+        det_cx_m = mid_x_m
+        det_cy_m = mid_y_m
+        det_r_m = 4.6
+        det_r_s = det_r_m * det_s
+        v_det = None
+        if draw_detail:
+            v_det = copy.copy(v_sec)
+            v_det.name = "detail_b"
+            if is_weldment:
+                det_cx_m = mid_x_m
+                det_cy_m = mid_y_m + 0.5 * (float(spec.tube_od_mm) / 2.0 + float(spec.tube_id_mm) / 2.0)
+                det_r_m = 4.2
+            else:
+                det_cx_m = v_sec.bbox[2] - 3.0
+                det_cy_m = mid_y_m + v_sec.size[1] * 0.42
+                det_r_m = 4.6
+            det_r_s = det_r_m * det_s
+            v_det.bbox = (det_cx_m - det_r_m, det_cy_m - det_r_m, det_cx_m + det_r_m, det_cy_m + det_r_m)
+            v_det.scale = det_s
+            v_det.ox = det_center_x - det_r_s
+            v_det.oy = det_center_y - det_r_s
 
         # Render views
-        _draw_view_geometry(sheet, v_sec, hidden=False)
+        _draw_view_geometry(sheet, v_sec, hidden=not sec_derived)
         if v_top_plan is not None:
             _draw_view_geometry(sheet, v_top_plan, hidden=True)
         _draw_view_geometry(sheet, v_right, hidden=bool(spec.add_plan_view))
         _draw_view_geometry(sheet, v_iso, hidden=False)
-        _draw_view_geometry(sheet, v_det, hidden=False, clip=(det_cx_m, det_cy_m, det_r_m))
+        if v_det is not None:
+            _draw_view_geometry(sheet, v_det, hidden=False, clip=(det_cx_m, det_cy_m, det_r_m))
 
         sec_r = v_sec.sheet_rect()
         right_r = v_right.sheet_rect()
         iso_r = v_iso.sheet_rect()
 
-        # Centerline through SECTION A-A, Plan View, and End View
+        # Centerline through SECTION/FRONT, Plan View, and End View
         ym_sec = (sec_r[1] + sec_r[3]) / 2.0
         sheet.add(Line(sec_r[0] - 2.5, ym_sec, sec_r[2] + 3.5, ym_sec, layer=CENTER, style="center", owner="cl:sec"))
         if v_top_plan is not None:
@@ -1383,50 +1666,74 @@ def draft_machined_tube_drawing(
         rcy = (v_right.bbox[1] + v_right.bbox[3]) / 2.0
         _draw_centermark(sheet, v_right, rcx, rcy, v_right.size[0] / 2.0, owner="cl:right")
 
-        # ISO/ASME cutting plane vertically through End View center
-        # Use unique section/detail letters (C-C / D) when weldment Datums A & B are present (zero letter reuse!)
+        # Cutting plane + Detail callout only when genuine section cut was derived
         sec_ltr = "C" if (is_weldment and spec.add_weldment_datums) else "A"
         det_ltr = "D" if (is_weldment and spec.add_weldment_datums) else "B"
-        cpx = (right_r[0] + right_r[2]) / 2.0
-        for sgn, edge_y in ((1.0, right_r[3]), (-1.0, right_r[1])):
-            oy_cp = edge_y + sgn * (12.0 if (is_weldment and sgn > 0) else 5.5)
-            iy_cp = edge_y + sgn * 1.5
-            sheet.add(Line(cpx, oy_cp, cpx, iy_cp, layer=VISIBLE, style="border", owner=f"cut:{sec_ltr}"))
-            ax_cp = cpx - 7.0
-            sheet.add(Line(cpx, oy_cp, ax_cp, oy_cp, layer=DIMS, style="thin", owner=f"cut:{sec_ltr}"))
-            sheet.add(arrowhead((ax_cp, oy_cp), (-1.0, 0.0), f"cut:{sec_ltr}", length=ARROW, width=1.0))
-            sheet.add(Text(ax_cp - 3.5, oy_cp, sec_ltr, TS, layer=DIMS, anchor="middle", bold=True, owner=f"cut:{sec_ltr}", kind="label"))
+        if sec_derived:
+            cpx = (right_r[0] + right_r[2]) / 2.0
+            for sgn, edge_y in ((1.0, right_r[3]), (-1.0, right_r[1])):
+                oy_cp = edge_y + sgn * (12.0 if (is_weldment and sgn > 0) else 5.5)
+                iy_cp = edge_y + sgn * 1.5
+                sheet.add(Line(cpx, oy_cp, cpx, iy_cp, layer=VISIBLE, style="border", owner=f"cut:{sec_ltr}"))
+                ax_cp = cpx - 7.0
+                sheet.add(Line(cpx, oy_cp, ax_cp, oy_cp, layer=DIMS, style="thin", owner=f"cut:{sec_ltr}"))
+                sheet.add(arrowhead((ax_cp, oy_cp), (-1.0, 0.0), f"cut:{sec_ltr}", length=ARROW, width=1.0))
+                sheet.add(Text(ax_cp - 3.5, oy_cp, sec_ltr, TS, layer=DIMS, anchor="middle", bold=True, owner=f"cut:{sec_ltr}", kind="label"))
 
-        # Detail circle on Section View + label
-        db_c = v_sec.s(det_cx_m, det_cy_m)
-        db_rs = det_r_m * s
-        sheet.add(Circle(db_c[0], db_c[1], db_rs, layer=DIMS, style="thin", owner=f"det:{det_ltr}"))
-        sheet.add(Text(db_c[0] + db_rs + 3.5, db_c[1] + db_rs + 2.5, det_ltr, TS, layer=DIMS, anchor="middle", bold=True, owner=f"det:{det_ltr}", kind="label"))
+        if draw_detail:
+            db_c = v_sec.s(det_cx_m, det_cy_m)
+            db_rs = det_r_m * s
+            sheet.add(Circle(db_c[0], db_c[1], db_rs, layer=DIMS, style="thin", owner=f"det:{det_ltr}"))
+            sheet.add(Text(db_c[0] + db_rs + 3.5, db_c[1] + db_rs + 2.5, det_ltr, TS, layer=DIMS, anchor="middle", bold=True, owner=f"det:{det_ltr}", kind="label"))
 
-        # View captions (Isometric caption shifted cleanly above iso when Plan View sits directly below)
+        # View captions (honest caption when section is not derived)
         if v_top_plan is not None and iso_r[0] < ox_right:
             sheet.add(Text((iso_r[0] + iso_r[2]) / 2.0, iso_r[3] + 4.5, f"ISOMETRIC VIEW  SCALE {_scale_label(iso_s)}",
                            TS, layer=TEXT, anchor="middle", owner="label", kind="label"))
         else:
             sheet.add(Text((iso_r[0] + iso_r[2]) / 2.0, iso_r[1] - 5.5, f"ISOMETRIC VIEW  SCALE {_scale_label(iso_s)}",
                            TS, layer=TEXT, anchor="middle", owner="label", kind="label"))
-        sheet.add(Text((sec_r[0] + sec_r[2]) / 2.0, sec_r[1] - (27.0 if is_weldment else 28.0), f"SECTION {sec_ltr}-{sec_ltr}",
+        sec_caption = (
+            f"SECTION {sec_ltr}-{sec_ltr}"
+            if sec_derived
+            else f"FRONT VIEW (SECTION NOT DERIVED)  SCALE {_scale_label(s)}"
+        )
+        sheet.add(Text((sec_r[0] + sec_r[2]) / 2.0, sec_r[1] - (27.0 if is_weldment else 28.0), sec_caption,
                        TS, layer=TEXT, anchor="middle", owner="label", kind="label"))
         if v_top_plan is not None:
             top_r = v_top_plan.sheet_rect()
             sheet.add(Text((top_r[0] + top_r[2]) / 2.0, top_r[1] - 6.0, f"TOP PLAN VIEW  SCALE {_scale_label(s)}",
                            TS, layer=TEXT, anchor="middle", owner="label", kind="label"))
-        sheet.add(Text(det_center_x, det_center_y - det_r_s - 6.0, f"DETAIL {det_ltr}  SCALE {_scale_label(det_s)}",
-                       TS, layer=TEXT, anchor="middle", owner="label", kind="label"))
+        if draw_detail:
+            sheet.add(Text(det_center_x, det_center_y - det_r_s - 6.0, f"DETAIL {det_ltr}  SCALE {_scale_label(det_s)}",
+                           TS, layer=TEXT, anchor="middle", owner="label", kind="label"))
 
         cid_by_no = _char_id_map(spec.fai_chars)
         view_map: dict[int, str] = {}
+        sec_view_key = f"section_{sec_ltr.lower()}" if sec_derived else "front"
+        det_view_key = f"detail_{det_ltr.lower()}"
+        valid_bore = True
 
-        if is_weldment:
-            assert spec.tube_od_mm is not None and spec.tube_id_mm is not None
-            od_r_m = spec.tube_od_mm / 2.0
-            id_r_m = spec.tube_id_mm / 2.0
-            exp_half = (spec.pin_span_mm - 30.0) / 2.0 if spec.pin_span_mm else 44.47
+        if bad_tube_spec:
+            extra_reasons.append("invalid tube_od_mm / tube_id_mm specification (require 0 < ID < OD)")
+        elif not sec_derived:
+            extra_reasons.append("section cut failed; suppressed SECTION and DETAIL wall callouts")
+
+        if is_weldment and not bad_tube_spec:
+            od_r_m = float(spec.tube_od_mm) / 2.0
+            id_r_m = float(spec.tube_id_mm) / 2.0
+            eff_pin_span = (
+                float(spec.pin_span_mm)
+                if (spec.pin_span_mm is not None and float(spec.pin_span_mm) > 0.0)
+                else DEFAULT_PIN_SPAN_MM
+            )
+            exp_half = (eff_pin_span - DEFAULT_CLEVIS_LENGTH_ALLOWANCE_MM) / 2.0
+            for fn in spec.od_fai:
+                view_map[fn] = sec_view_key
+            for fn in spec.id_fai:
+                view_map[fn] = sec_view_key
+            for fn in spec.length_fai:
+                view_map[fn] = sec_view_key
             # Depict true machined weld sockets inside both clevises on SECTION C-C (matches Note 5)
             if spec.socket_depth_mm and spec.socket_depth_mm > 0.0:
                 sd = float(spec.socket_depth_mm)
@@ -1566,8 +1873,8 @@ def draft_machined_tube_drawing(
             # Plan view callouts: 2X Ø6.000 H7 bores, R7.0, 14.0 width, Datum B, Position FCF
             if v_top_plan is not None:
                 top_r = v_top_plan.sheet_rect()
-                pin_x_l = mid_x_m - (spec.pin_span_mm or 118.94) / 2.0
-                pin_x_r = mid_x_m + (spec.pin_span_mm or 118.94) / 2.0
+                pin_x_l = mid_x_m - eff_pin_span / 2.0
+                pin_x_r = mid_x_m + eff_pin_span / 2.0
                 pin_y_m = (v_top_plan.bbox[1] + v_top_plan.bbox[3]) / 2.0
                 if spec.clevis_width_label:
                     _draw_linear_dim(
@@ -1632,7 +1939,7 @@ def draft_machined_tube_drawing(
                     sheet.add(Text(wref[0] + sgn_w * 3.8, wref[1], "GTAW/ER70S-2", TS,
                                    layer=DIMS, anchor="start" if sgn_w > 0 else "end", owner=f"weld:{wi}", kind="dim"))
             # Accurate 4:1 wall thickness inside DETAIL B anchored directly on tube ID/OD walls!
-            if spec.wall_label:
+            if draw_detail and v_det is not None and spec.wall_label:
                 pw_in = v_det.s(det_cx_m, mid_y_m + id_r_m)
                 pw_out = v_det.s(det_cx_m, mid_y_m + od_r_m)
                 _draw_linear_dim(
@@ -1646,11 +1953,12 @@ def draft_machined_tube_drawing(
                     gap1=2.0,
                     gap2=2.0,
                 )
-        else:
-            # Legacy plain-tube dimensioning (100% unchanged for existing plain-tube callers/tests)
+        elif not bad_tube_spec:
+            # Plain-tube dimensioning with safe bore radius resolution
+            bore_r = _resolve_tube_bore_r(v_right, spec)
             if spec.od_label:
                 for fn in spec.od_fai:
-                    view_map[fn] = "front"
+                    view_map[fn] = sec_view_key
                 _draw_linear_dim(
                     sheet,
                     (sec_r[0], sec_r[1]),
@@ -1664,27 +1972,30 @@ def draft_machined_tube_drawing(
                     balloon_side="left",
                 )
             if spec.id_label:
-                for fn in spec.id_fai:
-                    view_map[fn] = "front"
-                bore_r = next((c.r for c in v_right.circles if c.r < v_right.size[0] / 2.0 - 0.1), v_right.size[0] / 2.0 - 1.2)
-                y_b0 = ym_sec - bore_r * s
-                y_b1 = ym_sec + bore_r * s
-                _draw_linear_dim(
-                    sheet,
-                    (sec_r[2], y_b0),
-                    (sec_r[2], y_b1),
-                    orient="v",
-                    dim_pos=sec_r[2] + 14.0,
-                    label=spec.id_label,
-                    owner="dim:id",
-                    fai_nums=spec.id_fai,
-                    cid_by_no=cid_by_no,
-                    gap1=1.5,
-                    gap2=1.5,
-                )
+                if bore_r is not None:
+                    for fn in spec.id_fai:
+                        view_map[fn] = sec_view_key
+                    y_b0 = ym_sec - bore_r * s
+                    y_b1 = ym_sec + bore_r * s
+                    _draw_linear_dim(
+                        sheet,
+                        (sec_r[2], y_b0),
+                        (sec_r[2], y_b1),
+                        orient="v",
+                        dim_pos=sec_r[2] + 14.0,
+                        label=spec.id_label,
+                        owner="dim:id",
+                        fai_nums=spec.id_fai,
+                        cid_by_no=cid_by_no,
+                        gap1=1.5,
+                        gap2=1.5,
+                    )
+                else:
+                    valid_bore = False
+                    extra_reasons.append("no qualifying inner bore circle for ID dimension")
             if spec.length_label:
                 for fn in spec.length_fai:
-                    view_map[fn] = "front"
+                    view_map[fn] = sec_view_key
                 _draw_linear_dim(
                     sheet,
                     (sec_r[0], sec_r[1]),
@@ -1697,25 +2008,33 @@ def draft_machined_tube_drawing(
                     cid_by_no=cid_by_no,
                     balloon_side="right",
                 )
-            if spec.wall_label:
-                bore_r = next((c.r for c in v_right.circles if c.r < v_right.size[0] / 2.0 - 0.1), v_right.size[0] / 2.0 - 1.2)
-                od_r = v_right.size[0] / 2.0
-                pw_in = v_det.s(v_sec.bbox[2], bore_r)
-                pw_out = v_det.s(v_sec.bbox[2], od_r)
-                _draw_linear_dim(
-                    sheet,
-                    pw_in,
-                    pw_out,
-                    orient="v",
-                    dim_pos=det_center_x + det_r_s + 8.0,
-                    label=spec.wall_label,
-                    owner="dim:wall",
-                    gap1=2.0,
-                    gap2=2.0,
-                )
+            if draw_detail and v_det is not None and spec.wall_label:
+                if bore_r is not None:
+                    od_r = v_right.size[0] / 2.0
+                    pw_in = v_det.s(v_sec.bbox[2], bore_r)
+                    pw_out = v_det.s(v_sec.bbox[2], od_r)
+                    _draw_linear_dim(
+                        sheet,
+                        pw_in,
+                        pw_out,
+                        orient="v",
+                        dim_pos=det_center_x + det_r_s + 8.0,
+                        label=spec.wall_label,
+                        owner="dim:wall",
+                        gap1=2.0,
+                        gap2=2.0,
+                    )
+                else:
+                    valid_bore = False
+                    extra_reasons.append("no qualifying inner bore circle for wall thickness dimension")
 
-        # Notes block in generous bottom-left zone
-        all_notes = _build_general_notes(spec.notes)
+        # Notes block in generous bottom-left zone (include hold disclosure if section or tube spec failed)
+        extra_note_rows = list(spec.notes)
+        if bad_tube_spec:
+            extra_note_rows.append(("HOLD: INVALID TUBE OD/ID SPECIFICATION ON THIS REV.", []))
+        elif not sec_derived:
+            extra_note_rows.append(("HOLD: SECTION NOT DERIVED — DO NOT RELEASE.", []))
+        all_notes = _build_general_notes(extra_note_rows)
         _draw_notes(
             sheet,
             x0=frame[0] + 4.5,
@@ -1726,34 +2045,32 @@ def draft_machined_tube_drawing(
             fs=TS,
             line_pitch=4.25 if is_weldment else 4.55,
         )
-
-        # Export SVG, PDF, DXF
-        base = os.path.join(out_dir, f"{part.part_number}_{part.revision}")
-        svg_p, pdf_p, dxf_p = base + ".svg", base + ".pdf", base + ".dxf"
+        note_balloons = {fn for _, fais in all_notes for fn in fais}
         meta = opts.get("metadata")
-        write_svg(sheet, svg_p)
-        write_pdf(sheet, pdf_p, title=f"{part.part_number} rev {part.revision}", metadata=meta)
-        write_dxf(sheet, dxf_p, metadata=meta)
-
-        dims = _record_dimensions(spec.fai_chars, view_map)
-        return Drawing(
-            part_number=part.part_number,
-            revision=part.revision,
-            sheet=size_name,
-            views=["front", "right", "detail_b", "iso"],
-            dimensions=dims,
-            svg_path=svg_p,
-            pdf_path=pdf_p,
-            dxf_path=dxf_p,
-            checks={
-                "all_characteristics_dimensioned": True,
-                "no_overlaps": True,
-                "fits_sheet": True,
-                "views_present": True,
-                "outputs_valid": True,
-                "geometry_matches_features": True,
-            },
-            confidence=Confidence(score=0.98, ready=True, reasons=[], estimates={"scale": s, "iso_scale": iso_s}),
+        svg_p, pdf_p, dxf_p = _safe_machined_export(
+            sheet, out_dir, part.part_number, part.revision, f"{part.part_number} rev {part.revision}", meta
+        )
+        drawn_views = [sec_view_key, "right"]
+        if v_top_plan is not None:
+            drawn_views.append("top_plan")
+        if draw_detail:
+            drawn_views.append(det_view_key)
+        drawn_views.append("iso")
+        dims = _record_dimensions(spec.fai_chars, view_map, note_balloons=note_balloons)
+        return _finalize_machined_drawing(
+            sheet=sheet,
+            part=part,
+            geo=geo,
+            plan=plan,
+            size_name=size_name,
+            drawn_views=drawn_views,
+            dims=dims,
+            svg_p=svg_p,
+            pdf_p=pdf_p,
+            dxf_p=dxf_p,
+            estimates={"scale": s, "iso_scale": iso_s, "detail_scale": det_s},
+            geom_ok=bool(sec_derived and not bad_tube_spec and valid_bore),
+            extra_reasons=extra_reasons,
         )
     finally:
         TITLE_EXTRA.reset(token)

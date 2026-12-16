@@ -18,9 +18,12 @@ questions the routing raised (a draft with open questions is not released).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
+import inspect
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -41,6 +44,8 @@ def dsn() -> str:
     if os.environ.get("CARBON_DSN"):
         return os.environ["CARBON_DSN"]
     env = Path(os.environ.get("MFGR_CARBON_STATE", Path.home() / ".mfgr-carbon")) / ".env"
+    if not env.exists():
+        raise SystemExit("no CARBON_DSN (run testbench/carbon/up.sh first)")
     for line in env.read_text().splitlines():
         if line.startswith("CARBON_DSN="):
             return line.split("=", 1)[1].strip()
@@ -68,48 +73,53 @@ def approve_via_api(draft, approver: str, accept_reason: str | None, store_path:
     from mfgr.model import DraftStatus
 
     store_path.parent.mkdir(parents=True, exist_ok=True)
-    svc = Service(store=Store(store_path), data_dir=store_path.parent / "api",
-                  stages=stages or pipeline.DEFAULT_STAGES, independent_approval=False)
-    # A new review record each run (the store keeps every approval: who, when, which lines, why).
-    fresh = draft.model_copy(update={"id": f"{draft.id}-{uuid.uuid4().hex[:6]}", "status": DraftStatus.in_review,
-                                     "approved_by": None, "approved_at": None, "approval_sha256": None})
-    svc.store.insert_draft(fresh)
-    if fresh.routing.questions and answers:
-        print("REVIEWER ANSWERS (not in the part meta; entered through the API's answer flow):")
-        for q in fresh.routing.questions:
-            print("  ?", q)
-        for k, v in answers.items():
-            print(f"  = part.{k}: {getattr(fresh.part, k)!r} -> {v!r}")
-        try:
-            fresh = svc.answer(fresh.id, answers, approver)
-        except (Conflict, Invalid) as e:
-            print(f"answer refused: {e}")
-            return None, list(fresh.routing.questions)
-        print(f"redrafted: {len(fresh.routing.operations)} operations, "
-              f"{len(fresh.inspection.characteristics)} characteristics")
-    if fresh.routing.questions:
-        print("OPEN QUESTIONS (not released):")
-        for q in fresh.routing.questions:
-            print("  -", q)
-        return None, list(fresh.routing.questions)
-    open_flags = flags(fresh)
-    for f in open_flags:
-        print(f"  flagged {f['ref']:<14} {f['label'][:60]}  ({'; '.join(f['reasons'])[:80]})")
-    accept = []
-    if open_flags:
-        if not accept_reason:
-            return None, open_flags
-        accept = [{"ref": f["ref"], "reason": accept_reason, "confirm": True} for f in open_flags]
+    unique_store_path = store_path.parent / f"approval-{uuid.uuid4().hex[:8]}.sqlite"
+    store = Store(unique_store_path)
     try:
-        approved = svc.approve(fresh.id, approver, accept=accept, reason=accept_reason,
-                               without_drawing=without_drawing)
-    except (Conflict, Invalid) as e:
-        print(f"approval refused: {e}")
-        return None, open_flags
-    print(f"approved by {approved.approved_by} at {approved.approved_at} "
-          f"(sha256 {approved.approval_sha256[:12]}, {len(accept)} flagged line(s) accepted; "
-          f"record in {store_path})")
-    return approved, None
+        svc = Service(store=store, data_dir=store_path.parent / "api",
+                      stages=stages or pipeline.DEFAULT_STAGES)
+        # A new review record each run (the store keeps every approval: who, when, which lines, why).
+        fresh = draft.model_copy(update={"id": f"{draft.id}-{uuid.uuid4().hex[:6]}", "status": DraftStatus.in_review,
+                                         "approved_by": None, "approved_at": None, "approval_sha256": None})
+        svc.store.insert_draft(fresh)
+        if fresh.routing.questions and answers:
+            print("REVIEWER ANSWERS (not in the part meta; entered through the API's answer flow):")
+            for q in fresh.routing.questions:
+                print("  ?", q)
+            for k, v in answers.items():
+                print(f"  = part.{k}: {getattr(fresh.part, k)!r} -> {v!r}")
+            try:
+                fresh = svc.answer(fresh.id, answers, approver)
+            except (Conflict, Invalid) as e:
+                print(f"answer refused: {e}")
+                return None, list(fresh.routing.questions)
+            print(f"redrafted: {len(fresh.routing.operations)} operations, "
+                  f"{len(fresh.inspection.characteristics)} characteristics")
+        if fresh.routing.questions:
+            print("OPEN QUESTIONS (not released):")
+            for q in fresh.routing.questions:
+                print("  -", q)
+            return None, list(fresh.routing.questions)
+        open_flags = flags(fresh)
+        for f in open_flags:
+            print(f"  flagged {f['ref']:<14} {f['label'][:60]}  ({'; '.join(f['reasons'])[:80]})")
+        accept = []
+        if open_flags:
+            if not accept_reason:
+                return None, open_flags
+            accept = [{"ref": f["ref"], "reason": accept_reason, "confirm": True} for f in open_flags]
+        try:
+            approved = svc.approve(fresh.id, approver, accept=accept, reason=accept_reason,
+                                   without_drawing=without_drawing)
+        except (Conflict, Invalid) as e:
+            print(f"approval refused: {e}")
+            return None, open_flags
+        print(f"approved by {approved.approved_by} at {approved.approved_at} "
+              f"(sha256 {approved.approval_sha256[:12]}, {len(accept)} flagged line(s) accepted; "
+              f"record in {unique_store_path})")
+        return approved, None
+    finally:
+        store.close()
 
 
 def provenance(name: str, shop) -> dict:
@@ -142,7 +152,7 @@ def stock_preview(draft, shop, be) -> str:
     if not readable:
         return f"no stock line: material {spec['material_code']} is not mapped in {mapping_path()}"
     with be.tx():
-        item, flag = be._material_item(readable)
+        item, flag = be.material_item(readable)
     if item is None:
         return f"no stock line: {flag}"
     qty = stock_quantity(spec, item["unitOfMeasureCode"])
@@ -150,6 +160,13 @@ def stock_preview(draft, shop, be) -> str:
         return f"no stock line: {readable} is counted in {item['unitOfMeasureCode']!r}"
     return (f"stock line: {qty} {item['unitOfMeasureCode']} of {readable} ({item['id']}) per part, "
             f"{spec['stock']} {' x '.join(f'{x:g}' for x in spec['size_mm'])} mm; no stock flag")
+
+
+def _source_hash(module_name: str) -> str:
+    """SHA-256 of the generator module source for staleness detection."""
+    mod = importlib.import_module(module_name)
+    src = inspect.getsource(mod)
+    return hashlib.sha256(src.encode()).hexdigest()
 
 
 def draft_hero(name: str):
@@ -162,13 +179,17 @@ def draft_hero(name: str):
     out = ROOT / "out" / "hero" / name
     out.mkdir(parents=True, exist_ok=True)
     step = out / f"{name}.step"
-    if not step.exists():
+    hash_file = out / f"{name}.step.hash"
+    current_hash = _source_hash(name)
+    stale = not step.exists() or not hash_file.exists() or hash_file.read_text().strip() != current_hash
+    if stale:
         from _common import save, valid
 
         shape = importlib.import_module(name).build()
         if not valid(shape):
             raise SystemExit(f"{name}: generated shape is not valid")
         step = save(shape, name, out)
+        hash_file.write_text(current_hash)
 
     part = pipeline.part_from_meta(meta, str(step))
     shop = pipeline.load_shop()
@@ -211,6 +232,9 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     name = a.name
 
+    if not re.fullmatch(r"[a-z0-9_]+", name):
+        raise SystemExit(f"invalid part name {name!r}: must match [a-z0-9_]+")
+
     from mfgr.carbon.db_backend import DbBackend
     from mfgr.carbon.mapping import load_mapping
     from mfgr.carbon.release import release
@@ -224,8 +248,18 @@ def main(argv: list[str] | None = None) -> int:
     key_file = Path(os.environ.get("MFGR_CARBON_STATE", Path.home() / ".mfgr-carbon")) / "secrets" / "service_role_key"
     key = key_file.read_text().strip() if key_file.exists() else None
 
+    storage_url = os.environ.get("MFGR_CARBON_STORAGE_URL") or None
+    if storage_url and storage_url.startswith("http://"):
+        from urllib.parse import urlparse
+        parsed = urlparse(storage_url)
+        if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+            raise SystemExit(
+                f"refusing plaintext (http://) storage URL to non-loopback host {parsed.hostname!r}; "
+                "use https:// or set MFGR_CARBON_STORAGE_URL to a loopback address"
+            )
+
     def backend():
-        return DbBackend(dsn(), storage_url="http://127.0.0.1:54321/storage/v1" if key else None,
+        return DbBackend(dsn(), storage_url=storage_url if key else None,
                          service_key=key, test_instance=True, mapping=mapping)
 
     drafted = draft_hero(name)
@@ -246,19 +280,21 @@ def main(argv: list[str] | None = None) -> int:
     part = approved.part
     with backend() as be:
         r = release(approved, be, shop=shop)
-        with be.tx():
-            scales = be._q("SELECT column_name, numeric_precision, numeric_scale FROM "
-                           "information_schema.columns WHERE table_name = 'methodOperation' AND "
-                           "column_name IN ('setupTime', 'laborTime', 'machineTime')")
-        print("Carbon time columns:", scales)
     print(json.dumps({"ok": r.ok, "part_number": part.part_number, "item_id": r.carbon_item_id,
                       "make_method_id": r.carbon_make_method_id,
                       "inspection_plan_id": r.carbon_inspection_plan_id,
                       "operations": len(r.carbon_operation_ids), "calls": r.calls,
-                      "error": r.error, "readback_diff": r.readback_diff[:10], "warnings": r.warnings},
+                      "error": r.error, "readback_diff_count": len(r.readback_diff),
+                      "readback_diff": r.readback_diff, "warnings": r.warnings},
                      indent=2))
     if r.ok:
         print(f"ERP path: /x/part/{r.carbon_item_id}")
+    if r.readback_diff:
+        print(f"read-back verification failed: {len(r.readback_diff)} difference(s)")
+        return 1
+    if r.warnings:
+        print(f"release completed with {len(r.warnings)} warning(s)")
+        return 1
     return 0 if r.ok else 1
 
 

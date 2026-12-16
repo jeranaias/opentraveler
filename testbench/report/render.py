@@ -7,11 +7,15 @@ dark lines so holes and pockets read clearly at thumbnail size.
 
 from __future__ import annotations
 
+import logging
 import math
 import struct
 import zlib
 
 import numpy as np
+
+log = logging.getLogger(__name__)
+LAST_TESSELLATE_WARNINGS: list[tuple[int, str]] = []
 
 VIEW = np.array([1.0, -1.0, 0.85])  # camera direction (towards the viewer): front-right-top iso
 LIGHT = np.array([0.35, -0.55, 1.0])
@@ -27,17 +31,24 @@ def _basis():
     return right, up, d
 
 
-def tessellate(shape, tol: float | None = None):
-    """(vertices (n,3), triangles (m,3), face id per triangle (m,))"""
+def tessellate_with_warnings(shape, tol: float | None = None):
+    """Return ((vertices (n,3), triangles (m,3), face id (m,)), skipped_face_warnings)."""
     bb = shape.bounding_box()
     diag = math.dist((bb.min.X, bb.min.Y, bb.min.Z), (bb.max.X, bb.max.Y, bb.max.Z)) or 1.0
-    tol = tol or diag / 400.0
+    if tol is None:
+        tol = diag / 400.0
+    elif not math.isfinite(tol) or tol <= 0:
+        raise ValueError(f"tessellation tolerance must be positive and finite, got {tol!r}")
     vs, ts, fid = [], [], []
+    warnings_out: list[tuple[int, str]] = []
     n = 0
     for i, f in enumerate(shape.faces()):
         try:
             v, t = f.tessellate(tol, 0.3)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - surface skipped faces rather than silently dropping
+            msg = f"{type(exc).__name__}: {exc}"
+            warnings_out.append((i, msg))
+            log.warning("face %d tessellation skipped: %s", i, msg)
             continue
         if not t:
             continue
@@ -45,11 +56,26 @@ def tessellate(shape, tol: float | None = None):
         ts.extend((a + n, b + n, c + n) for a, b, c in t)
         fid.extend([i] * len(t))
         n += len(v)
-    return np.asarray(vs, float), np.asarray(ts, int), np.asarray(fid, int)
+    LAST_TESSELLATE_WARNINGS[:] = warnings_out
+    if not vs or not ts:
+        return (
+            np.empty((0, 3), dtype=float),
+            np.empty((0, 3), dtype=int),
+            np.empty((0,), dtype=int),
+        ), warnings_out
+    return (np.asarray(vs, float), np.asarray(ts, int), np.asarray(fid, int)), warnings_out
+
+
+def tessellate(shape, tol: float | None = None):
+    """(vertices (n,3), triangles (m,3), face id per triangle (m,))"""
+    mesh, _warnings = tessellate_with_warnings(shape, tol=tol)
+    return mesh
 
 
 def rasterize(V, T, F, w: int = 320, h: int = 240, ss: int = 2) -> np.ndarray:
     """RGBA uint8 image (h, w, 4), transparent background."""
+    if len(T) == 0 or len(V) == 0:
+        return np.zeros((h, w, 4), dtype=np.uint8)
     W, H = w * ss, h * ss
     right, up, d = _basis()
     sx, sy, sz = V @ right, V @ up, V @ d
@@ -70,28 +96,37 @@ def rasterize(V, T, F, w: int = 320, h: int = 240, ss: int = 2) -> np.ndarray:
     facing = nrm @ d
     nrm[facing < 0] *= -1  # robust to winding; the z-buffer hides back faces anyway
     inten = 0.38 + 0.62 * np.clip(nrm @ L, 0, 1)
-    for k in range(len(T)):
-        i0, i1, i2 = T[k]
-        x = np.array([px[i0], px[i1], px[i2]])
-        y = np.array([py[i0], py[i1], py[i2]])
-        z = np.array([sz[i0], sz[i1], sz[i2]])
-        x0, x1 = max(int(math.floor(x.min())), 0), min(int(math.ceil(x.max())), W - 1)
-        y0, y1 = max(int(math.floor(y.min())), 0), min(int(math.ceil(y.max())), H - 1)
-        if x1 < x0 or y1 < y0:
-            continue
-        den = (y[1] - y[2]) * (x[0] - x[2]) + (x[2] - x[1]) * (y[0] - y[2])
-        if abs(den) < 1e-12:
-            continue
-        gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
-        w0 = ((y[1] - y[2]) * (gx - x[2]) + (x[2] - x[1]) * (gy - y[2])) / den
-        w1 = ((y[2] - y[0]) * (gx - x[2]) + (x[0] - x[2]) * (gy - y[2])) / den
-        w2 = 1 - w0 - w1
+
+    t0, t1, t2 = T[:, 0], T[:, 1], T[:, 2]
+    tx0 = px[t0]; tx1 = px[t1]; tx2 = px[t2]
+    ty0 = py[t0]; ty1 = py[t1]; ty2 = py[t2]
+    tz0 = sz[t0]; tz1 = sz[t1]; tz2 = sz[t2]
+    bx0 = np.maximum(np.floor(np.minimum(tx0, np.minimum(tx1, tx2))).astype(int), 0)
+    bx1 = np.minimum(np.ceil(np.maximum(tx0, np.maximum(tx1, tx2))).astype(int), W - 1)
+    by0 = np.maximum(np.floor(np.minimum(ty0, np.minimum(ty1, ty2))).astype(int), 0)
+    by1 = np.minimum(np.ceil(np.maximum(ty0, np.maximum(ty1, ty2))).astype(int), H - 1)
+    dens = (ty1 - ty2) * (tx0 - tx2) + (tx2 - tx1) * (ty0 - ty2)
+    valid = (bx1 >= bx0) & (by1 >= by0) & (np.abs(dens) >= 1e-12)
+    xs_centers = np.arange(W, dtype=float) + 0.5
+    ys_centers = np.arange(H, dtype=float) + 0.5
+
+    for k in np.flatnonzero(valid):
+        x0, x1 = int(bx0[k]), int(bx1[k])
+        y0, y1 = int(by0[k]), int(by1[k])
+        den = float(dens[k])
+        x_row = xs_centers[x0:x1 + 1][None, :]
+        y_col = ys_centers[y0:y1 + 1][:, None]
+        w0 = ((ty1[k] - ty2[k]) * (x_row - tx2[k]) + (tx2[k] - tx1[k]) * (y_col - ty2[k])) / den
+        w1 = ((ty2[k] - ty0[k]) * (x_row - tx2[k]) + (tx0[k] - tx2[k]) * (y_col - ty2[k])) / den
+        w2 = 1.0 - w0 - w1
         inside = (w0 >= -1e-6) & (w1 >= -1e-6) & (w2 >= -1e-6)
         if not inside.any():
             continue
-        zz = w0 * z[0] + w1 * z[1] + w2 * z[2]
+        zz = w0 * tz0[k] + w1 * tz1[k] + w2 * tz2[k]
         sub = zbuf[y0:y1 + 1, x0:x1 + 1]
         upd = inside & (zz > sub)
+        if not upd.any():
+            continue
         sub[upd] = zz[upd]
         shade[y0:y1 + 1, x0:x1 + 1][upd] = inten[k]
         fbuf[y0:y1 + 1, x0:x1 + 1][upd] = F[k]
@@ -114,8 +149,13 @@ def rasterize(V, T, F, w: int = 320, h: int = 240, ss: int = 2) -> np.ndarray:
 
 
 def write_png(path: str, img: np.ndarray) -> None:
-    h, w, c = img.shape
-    raw = b"".join(b"\x00" + img[y].tobytes() for y in range(h))
+    arr = np.asarray(img)
+    if arr.ndim != 3 or arr.shape[2] != 4 or arr.dtype != np.uint8:
+        raise ValueError(f"write_png requires (h, w, 4) uint8 RGBA array, got shape={arr.shape} dtype={arr.dtype}")
+    h, w, _c = arr.shape
+    if h <= 0 or w <= 0:
+        raise ValueError(f"write_png requires positive image dimensions, got {w}x{h}")
+    raw = b"".join(b"\x00" + arr[y].tobytes() for y in range(h))
 
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)

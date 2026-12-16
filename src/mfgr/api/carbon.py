@@ -18,12 +18,14 @@ so the demo always runs end to end.
 from __future__ import annotations
 
 import importlib
+import inspect
 import logging
 import os
 import re
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit, urlunsplit
 
 from mfgr.carbon.base import CarbonBackend
@@ -78,6 +80,43 @@ def redact_dsn(dsn: str | None) -> str | None:
     return f"postgresql://{kv['host']}{port}/{kv.get('dbname', '')}".rstrip("/")
 
 
+_URL_IN_TEXT_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s\"'<>]+)")
+_KV_SECRET_RE = re.compile(
+    r"(?i)\b(password|passwd|pwd|api[_-]?key|service[_-]?key|secret|token)\s*([:=])\s*('[^']*'|\"[^\"]*\"|[^\s,;)\]}]+)"
+)
+_KV_USER_RE = re.compile(r"(?i)\b(user)\s*(=)\s*('[^']*'|\"[^\"]*\"|[^\s,;)\]}]+)(?=\s+(?:password|host|dbname|port)\b)")
+_CRBN_KEY_RE = re.compile(r"\bcrbn_[A-Za-z0-9._-]+\b")
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+
+
+def redact_error(text: str | None, cfg: CarbonConfig | None = None) -> str:
+    """Scrub embedded credentials, DSN passwords, URL query strings, and API keys from error text."""
+    if not text:
+        return ""
+    out = str(text)
+    if cfg is not None:
+        for secret in (cfg.api_key, cfg.db_url):
+            if secret:
+                out = out.replace(secret, "[redacted]")
+        if cfg.api_url:
+            clean_api = redact_url(cfg.api_url)
+            if clean_api and cfg.api_url != clean_api:
+                out = out.replace(cfg.api_url, clean_api)
+    out = _BEARER_RE.sub("Bearer [redacted]", out)
+    out = _CRBN_KEY_RE.sub("[redacted]", out)
+
+    def _scrub_url(m: re.Match[str]) -> str:
+        raw = m.group(1)
+        trimmed = raw.rstrip(".,;)")
+        suffix = raw[len(trimmed):]
+        return (redact_url(trimmed) or "[redacted]") + suffix
+
+    out = _URL_IN_TEXT_RE.sub(_scrub_url, out)
+    out = _KV_SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[redacted]", out)
+    out = _KV_USER_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[redacted]", out)
+    return out
+
+
 @dataclass
 class CarbonConfig:
     backend: str = "mock"
@@ -125,15 +164,49 @@ class CarbonConfig:
 
 
 def _construct(cls, cfg: CarbonConfig):
-    kw = {"http": {"api_url": cfg.api_url, "api_key": cfg.api_key},
-          "db": {"dsn": cfg.db_url}}.get(cfg.backend, {})
-    for attempt in (kw, {k[4:] if k.startswith("api_") else k: v for k, v in kw.items()},
-                    tuple(kw.values()), {}):
-        try:
-            return cls(*attempt) if isinstance(attempt, tuple) else cls(**attempt)
-        except TypeError:
+    param_map: dict[str, Any] = {
+        "http": {
+            "base_url": cfg.api_url, "api_url": cfg.api_url, "url": cfg.api_url,
+            "api_key": cfg.api_key, "key": cfg.api_key, "token": cfg.api_key,
+        },
+        "db": {
+            "dsn": cfg.db_url, "db_url": cfg.db_url, "url": cfg.db_url,
+        },
+    }.get(cfg.backend, {})
+    sig = inspect.signature(cls)
+    kwargs: dict[str, Any] = {}
+    missing: list[str] = []
+    has_named = False
+    has_var_kw = False
+    for name, param in sig.parameters.items():
+        if param.kind == inspect.Parameter.VAR_POSITIONAL:
             continue
-    return cls()
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            has_var_kw = True
+            continue
+        has_named = True
+        if name in param_map:
+            val = param_map[name]
+            blank = val is None or (isinstance(val, str) and not val.strip())
+            if blank and param.default is inspect.Parameter.empty:
+                missing.append(name)
+            elif val is not None:
+                kwargs[name] = val
+        elif param.default is inspect.Parameter.empty:
+            missing.append(name)
+    if missing:
+        raise ValueError(
+            f"cannot construct {cls.__name__} for backend {cfg.backend!r}: "
+            f"missing required parameter(s) {', '.join(missing)}"
+        )
+    if not has_named and has_var_kw:
+        fallback_kw = {
+            "http": {"api_url": cfg.api_url, "api_key": cfg.api_key},
+            "db": {"dsn": cfg.db_url},
+        }.get(cfg.backend, {})
+        return cls(**{k: v for k, v in fallback_kw.items() if v is not None})
+    bound = sig.bind(**kwargs)
+    return cls(*bound.args, **bound.kwargs)
 
 
 def make_backend(cfg: CarbonConfig) -> CarbonBackend:
@@ -158,6 +231,18 @@ def make_backend(cfg: CarbonConfig) -> CarbonBackend:
     raise RuntimeError(f"Carbon backend {cfg.backend!r} is not available in this build")
 
 
+@contextmanager
+def open_backend(cfg: CarbonConfig, factory: Callable[[CarbonConfig], CarbonBackend] | None = None) -> Iterator[CarbonBackend]:
+    """Open a Carbon backend for one operation and always close it on exit if supported."""
+    backend = (factory or make_backend)(cfg)
+    try:
+        yield backend
+    finally:
+        close = getattr(backend, "close", None)
+        if callable(close):
+            close()
+
+
 def release_fn() -> Callable[[Draft, CarbonBackend], ReleaseResult]:
     """``mfgr.carbon.release`` if the Carbon module provides it, else the local sequence."""
     for mod_name in ("mfgr.carbon", "mfgr.carbon.release"):
@@ -171,21 +256,53 @@ def release_fn() -> Callable[[Draft, CarbonBackend], ReleaseResult]:
     return basic_release
 
 
+def _rollback_activation(backend: CarbonBackend, mm_id: str | None, plan_id: str | None) -> tuple[bool, int, list[str]]:
+    """Best-effort compensating deactivation when read-back mismatches or fails after activate()."""
+    if not mm_id and not plan_id:
+        return False, 0, []
+    for meth in ("deactivate", "rollback"):
+        fn = getattr(backend, meth, None)
+        if not callable(fn):
+            continue
+        try:
+            try:
+                fn(mm_id, plan_id)
+            except TypeError:
+                fn(mm_id)
+            return True, 1, [f"rollback_performed: {meth}({mm_id}, {plan_id}) after read-back failure"]
+        except Exception as exc:  # noqa: BLE001 - report rollback failure without masking primary error
+            log.exception("Carbon %s(%s, %s) failed during rollback", meth, mm_id, plan_id)
+            return False, 0, [f"rollback_failed: {redact_error(f'{type(exc).__name__}: {exc}')}"]
+    return False, 0, ["rollback_unavailable: backend has no deactivate/rollback method; verify Carbon active state"]
+
+
 def basic_release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None = None) -> ReleaseResult:
     """The release order from ``mfgr.carbon.base``: shop, item, draft method, operations,
-    inspection plan, activate last, then read back."""
+    inspection plan, activate last, then read back (deactivating on read-back mismatch)."""
     problems = approval_problems(draft)
     if problems:  # no write without a real approval, on any backend
         return ReleaseResult(draft_id=draft.id, ok=False, error="approval: " + "; ".join(problems))
     calls = 0
+    item_id: str | None = None
+    mm_id: str | None = None
+    plan_id: str | None = None
+    activated = False
+    warnings: list[str] = []
     try:
         if shop is None:
             from mfgr.pipeline import load_shop
 
             shop = load_shop()
         ctx = getattr(backend, "set_release_context", None)
-        if callable(ctx):  # labels (balloon numbers) and the floor view come from the draft
-            ctx(draft_id=draft.id, draft=draft, shop=shop)
+        has_custom_ctx = (
+            "set_release_context" in getattr(backend, "__dict__", {})
+            or getattr(type(backend), "set_release_context", None) is not CarbonBackend.set_release_context
+        )
+        if callable(ctx) and has_custom_ctx:  # labels (balloon numbers) and the floor view come from the draft
+            try:
+                ctx(draft_id=draft.id, draft=draft, shop=shop)
+            except NotImplementedError:
+                log.debug("backend %s does not implement set_release_context", type(backend).__name__)
         wc_map = backend.ensure_shop(shop); calls += 1
         item_id = backend.upsert_part(draft.part); calls += 1
         mm_id = backend.draft_make_method(item_id); calls += 1
@@ -193,14 +310,86 @@ def basic_release(draft: Draft, backend: CarbonBackend, shop: ShopConfig | None 
         op_ids = backend.replace_operations(mm_id, ops, wc_map); calls += 1
         plan_id = backend.replace_inspection_plan(item_id, draft.inspection.characteristics); calls += 1
         backend.activate(mm_id, plan_id); calls += 1
+        activated = True
         back = backend.read_back(item_id); calls += 1
         diff = readback_diff(draft, back, wc_map)
-        return ReleaseResult(draft_id=draft.id, ok=not diff, carbon_item_id=item_id,
+        if diff:
+            rolled_back, rb_calls, rb_notes = _rollback_activation(backend, mm_id, plan_id)
+            calls += rb_calls
+            warnings.extend(rb_notes)
+            return ReleaseResult(
+                draft_id=draft.id,
+                ok=False,
+                carbon_item_id=item_id,
+                carbon_make_method_id=None if rolled_back else mm_id,
+                carbon_operation_ids=[] if rolled_back else op_ids,
+                carbon_inspection_plan_id=None if rolled_back else plan_id,
+                calls=calls,
+                readback_diff=diff,
+                warnings=warnings,
+                error="read-back differs from the draft (rollback performed)"
+                if rolled_back
+                else "read-back differs from the draft",
+            )
+        return ReleaseResult(draft_id=draft.id, ok=True, carbon_item_id=item_id,
                              carbon_make_method_id=mm_id, carbon_operation_ids=op_ids,
-                             carbon_inspection_plan_id=plan_id, calls=calls, readback_diff=diff,
-                             error="read-back differs from the draft" if diff else None)
-    except Exception as e:  # noqa: BLE001 - reported in the job
-        return ReleaseResult(draft_id=draft.id, ok=False, calls=calls, error=f"{type(e).__name__}: {e}")
+                             carbon_inspection_plan_id=plan_id, calls=calls, readback_diff=[], warnings=warnings)
+    except Exception as e:  # noqa: BLE001 - reported in the job (redacted)
+        log.exception("Carbon release failed for draft %s", draft.id)
+        if activated:
+            _rb_ok, rb_calls, rb_notes = _rollback_activation(backend, mm_id, plan_id)
+            calls += rb_calls
+            warnings.extend(rb_notes)
+        return ReleaseResult(draft_id=draft.id, ok=False, carbon_item_id=item_id, calls=calls,
+                             warnings=warnings, error=redact_error(f"{type(e).__name__}: {e}"))
+
+
+def _num_or_none(row: dict, key: str, digits: int) -> Any:
+    val = row.get(key)
+    if val is None:
+        return None
+    try:
+        return round(float(val), digits)
+    except (TypeError, ValueError):
+        return val
+
+
+_KIND_TO_OPERATION_TYPE = {
+    "outside": "Outside Processing",
+    "inspect": "Inspection",
+    "cmm": "Inspection",
+}
+
+
+def _operation_type_for(kind: str) -> str:
+    return _KIND_TO_OPERATION_TYPE.get(kind, "Process")
+
+
+def _sampling_to_carbon(rule) -> dict[str, Any]:
+    """Map SamplingRule onto Carbon columns without importing HTTP/DB driver modules."""
+    blank: dict[str, Any] = {
+        "samplingPlanType": None, "samplingSampleSize": None, "samplingPercentage": None,
+        "samplingAql": None, "samplingInspectionLevel": None, "samplingSeverity": None,
+    }
+    if rule.kind == "all":
+        return {**blank, "samplingPlanType": "All"}
+    if rule.kind == "first_last":
+        return {**blank, "samplingPlanType": "First", "samplingSampleSize": rule.n or 2}
+    if rule.kind == "every_n":
+        n = rule.n or 1
+        return {**blank, "samplingPlanType": "Percentage", "samplingPercentage": round(100.0 / max(n, 1), 6)}
+    if rule.kind == "aql":
+        if not rule.aql:
+            raise ValueError("sampling rule 'aql' needs an aql value")
+        return {**blank, "samplingPlanType": "AQL", "samplingAql": rule.aql,
+                "samplingInspectionLevel": "II", "samplingSeverity": "Normal"}
+    raise ValueError(f"unknown sampling rule {rule.kind!r}")
+
+
+def _item_key(part_number: str, revision: Any) -> tuple[str, str]:
+    pn = str(part_number or "").strip()
+    rev = "" if revision is None else str(revision).strip()
+    return (pn, rev or "A")
 
 
 def readback_diff(draft: Draft, back: dict, wc_map: dict[str, str] | None = None) -> list[str]:
@@ -209,7 +398,7 @@ def readback_diff(draft: Draft, back: dict, wc_map: dict[str, str] | None = None
     The shared read-back shape (``make_method_id`` + Carbon ids, as HttpBackend, DbBackend
     and InMemoryBackend return it) is compared with the release diff in
     ``mfgr.carbon.release``. A bare ``{"operations": [...], "characteristics": [...]}`` in
-    our own ids (test fakes) gets the simple comparison below.
+    our own ids or mapped ``wc_map`` ids gets the comparison below.
     """
     if "make_method_id" in back:
         from mfgr.carbon.release import diff
@@ -218,19 +407,36 @@ def readback_diff(draft: Draft, back: dict, wc_map: dict[str, str] | None = None
     diff: list[str] = []
     ops = back.get("operations")
     if ops is not None:
-        want = [(o.seq, o.work_center_id, round(o.setup_min, 4), round(o.run_min_per_part, 4),
-                 round(o.machine_min_per_part, 4)) for o in sorted(draft.routing.operations, key=lambda o: o.seq)]
-        got = [(o.get("seq"), o.get("work_center_id"), round(float(o.get("setup_min", 0)), 4),
-                round(float(o.get("run_min_per_part", 0)), 4),
-                round(float(o.get("machine_min_per_part", 0)), 4)) for o in ops]
+        local_ids = {o.work_center_id for o in draft.routing.operations}
+        got_ids = {o.get("work_center_id") for o in ops}
+        mapped_vals = set((wc_map or {}).values())
+        use_mapped = bool(wc_map) and bool(got_ids & mapped_vals) and not (got_ids <= local_ids)
+        want = [
+            (
+                o.seq,
+                wc_map.get(o.work_center_id, o.work_center_id) if (wc_map and use_mapped) else o.work_center_id,
+                round(o.setup_min, 4),
+                round(o.run_min_per_part, 4),
+                round(o.machine_min_per_part, 4),
+            )
+            for o in sorted(draft.routing.operations, key=lambda o: o.seq)
+        ]
+        got = [
+            (o.get("seq"), o.get("work_center_id"), _num_or_none(o, "setup_min", 4),
+             _num_or_none(o, "run_min_per_part", 4), _num_or_none(o, "machine_min_per_part", 4))
+            for o in ops
+        ]
         if want != got:
             diff.append(f"operations differ: want {want} got {got}")
     chars = back.get("characteristics")
     if chars is not None:
         want_c = sorted((c.id, round(c.nominal, 6), round(c.plus, 6), round(c.minus, 6))
                         for c in draft.inspection.characteristics)
-        got_c = sorted((c.get("id"), round(float(c.get("nominal", 0)), 6), round(float(c.get("plus", 0)), 6),
-                        round(float(c.get("minus", 0)), 6)) for c in chars)
+        got_c = sorted(
+            (str(c.get("id") or ""), _num_or_none(c, "nominal", 6),
+             _num_or_none(c, "plus", 6), _num_or_none(c, "minus", 6))
+            for c in chars
+        )
         if want_c != got_c:
             diff.append(f"characteristics differ: want {want_c} got {got_c}")
     return diff
@@ -252,6 +458,15 @@ class InMemoryBackend(CarbonBackend):
     draft: Draft | None = None  # the draft being released (release context)
     item_rows: dict[str, dict] = field(default_factory=dict)  # item id -> type, replenishment, unit
 
+    def close(self) -> None:
+        """No-op close matching DbBackend and HttpBackend."""
+
+    def __enter__(self) -> InMemoryBackend:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
     def set_release_context(self, *, draft: Draft | None = None, **_: object) -> None:
         if draft is not None:
             self.draft = draft
@@ -265,10 +480,15 @@ class InMemoryBackend(CarbonBackend):
             self.kinds[out[wc.id]] = wc.kind
         return out
 
+    def _upsert_item_key(self, part_number: str, revision: Any) -> tuple[tuple[str, str], str]:
+        key = _item_key(part_number, revision)
+        iid = self.items.setdefault(key, "item_" + uuid.uuid5(uuid.NAMESPACE_URL, "|".join(key)).hex[:10])
+        return key, iid
+
     def upsert_part(self, part: PartInput) -> str:
         self.calls.append("upsert_part")
-        key = (part.part_number, part.revision)
-        return self.items.setdefault(key, "item_" + uuid.uuid5(uuid.NAMESPACE_URL, "|".join(key)).hex[:10])
+        _key, iid = self._upsert_item_key(part.part_number, part.revision)
+        return iid
 
     def draft_make_method(self, item_id: str) -> str:
         self.calls.append("draft_make_method")
@@ -277,8 +497,6 @@ class InMemoryBackend(CarbonBackend):
         return mm
 
     def replace_operations(self, make_method_id: str, ops: list[Operation], wc_map: dict[str, str]) -> list[str]:
-        from mfgr.carbon.db_backend import operation_type_for
-
         self.calls.append("replace_operations")
         rows = []
         for o in sorted(ops, key=lambda o: o.seq):
@@ -286,7 +504,7 @@ class InMemoryBackend(CarbonBackend):
             rows.append({
                 "id": f"{make_method_id}_op{o.seq}", "seq": o.seq, "work_center_id": wc,
                 "process_id": wc_map.get(f"process:{o.process_id}"), "description": o.description,
-                "operation_type": operation_type_for(self.kinds.get(wc or "", "")),
+                "operation_type": _operation_type_for(self.kinds.get(wc or "", "")),
                 "inspection_document_id": None, "setup_min": o.setup_min,
                 "run_min_per_part": o.run_min_per_part, "machine_min_per_part": o.machine_min_per_part,
             })
@@ -294,8 +512,6 @@ class InMemoryBackend(CarbonBackend):
         return [r["id"] for r in rows]
 
     def replace_inspection_plan(self, item_id: str, chars: list[Characteristic]) -> str:
-        from mfgr.carbon.http_backend import sampling_to_carbon
-
         self.calls.append("replace_inspection_plan")
         pid = f"ip_{item_id}"
         from mfgr.carbon.floor import char_labels, feature_description, feature_type
@@ -305,7 +521,7 @@ class InMemoryBackend(CarbonBackend):
             {"id": labels.get(c.id, c.id), "description": feature_description(c), "type": feature_type(c),
              "nominal": c.nominal, "plus": c.plus,
              "minus": c.minus, "unit": c.unit, "gauge_type_id": f"gauge_{c.gauge}",
-             "sampling": sampling_to_carbon(c.sampling)}
+             "sampling": _sampling_to_carbon(c.sampling)}
             for c in chars]}
         return pid
 
@@ -319,12 +535,22 @@ class InMemoryBackend(CarbonBackend):
             if r["operation_type"] == "Inspection":
                 r["inspection_document_id"] = inspection_plan_id
 
+    def deactivate(self, make_method_id: str, inspection_plan_id: str | None = None) -> None:
+        """Compensating deactivation for rollback after a failed read-back."""
+        self.calls.append("deactivate")
+        mm = self.methods.get(make_method_id)
+        if mm is not None:
+            mm["active"] = False
+            for r in mm.get("ops", []):
+                r["inspection_document_id"] = None
+        if inspection_plan_id is not None and inspection_plan_id in self.plans:
+            self.plans[inspection_plan_id]["active"] = False
+
     # ---- assemblies ----
 
     def upsert_item(self, item: dict) -> str:
         self.calls.append("upsert_item")
-        key = (item["part_number"], item.get("revision", "A"))
-        iid = self.items.setdefault(key, "item_" + uuid.uuid5(uuid.NAMESPACE_URL, "|".join(key)).hex[:10])
+        key, iid = self._upsert_item_key(item["part_number"], item.get("revision"))
         self.item_rows[iid] = {"part_number": key[0], "revision": key[1], "type": item.get("type", "Part"),
                                "replenishment": item.get("replenishment", "Make"), "unit": item.get("unit", "ea"),
                                "description": item.get("description", "")}

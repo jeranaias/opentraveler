@@ -24,8 +24,10 @@ log = logging.getLogger(__name__)
 
 #: bump when the row's meaning changes: rows of an older version are recomputed at startup
 INDEX_VERSION = 1
+MAX_PAGE_LIMIT = 1000
+MAX_GATE_CACHE = 2000
 
-SCHEMA = """
+_TABLE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS draft_index (
     id TEXT PRIMARY KEY,
     root_id TEXT, revision INTEGER, status TEXT NOT NULL, part_number TEXT NOT NULL,
@@ -39,21 +41,58 @@ CREATE TABLE IF NOT EXISTS draft_index (
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, indexed_at TEXT,
     version INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+INSERT OR IGNORE INTO kv (key, value) VALUES ('version', 0);
+CREATE TABLE IF NOT EXISTS gate_cache (key TEXT PRIMARY KEY, result TEXT NOT NULL, at TEXT NOT NULL);
+"""
+
+_INDEX_DDL = """
 CREATE INDEX IF NOT EXISTS di_updated ON draft_index (updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS di_part ON draft_index (part_number, id);
 CREATE INDEX IF NOT EXISTS di_work ON draft_index (work DESC, id DESC);
 CREATE INDEX IF NOT EXISTS di_status ON draft_index (status);
 CREATE INDEX IF NOT EXISTS di_project ON draft_index (project);
 CREATE INDEX IF NOT EXISTS di_root ON draft_index (root_id, revision);
-CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
-INSERT OR IGNORE INTO kv (key, value) VALUES ('version', 0);
-CREATE TABLE IF NOT EXISTS gate_cache (key TEXT PRIMARY KEY, result TEXT NOT NULL, at TEXT NOT NULL);
 """
 
-COLUMNS = ("id", "root_id", "revision", "status", "part_number", "part_revision", "description", "material",
-           "quantity", "finish", "project", "customer", "make_buy", "family", "decision_count", "flag_count",
-           "question_count", "drawing_checks_failed", "work", "ops", "chars", "setup_min", "run_min", "machine_min",
-           "gate_pending", "assets", "search", "created_at", "updated_at", "indexed_at", "version")
+SCHEMA = _TABLE_SCHEMA + _INDEX_DDL
+
+_COLUMN_DEFS = (
+    ("id", "TEXT"),
+    ("root_id", "TEXT"),
+    ("revision", "INTEGER"),
+    ("status", "TEXT NOT NULL DEFAULT 'drafted'"),
+    ("part_number", "TEXT NOT NULL DEFAULT ''"),
+    ("part_revision", "TEXT"),
+    ("description", "TEXT"),
+    ("material", "TEXT"),
+    ("quantity", "INTEGER"),
+    ("finish", "TEXT"),
+    ("project", "TEXT"),
+    ("customer", "TEXT"),
+    ("make_buy", "TEXT"),
+    ("family", "TEXT"),
+    ("decision_count", "INTEGER"),
+    ("flag_count", "INTEGER"),
+    ("question_count", "INTEGER"),
+    ("drawing_checks_failed", "INTEGER"),
+    ("work", "INTEGER NOT NULL DEFAULT -1"),
+    ("ops", "INTEGER"),
+    ("chars", "INTEGER"),
+    ("setup_min", "REAL"),
+    ("run_min", "REAL"),
+    ("machine_min", "REAL"),
+    ("gate_pending", "INTEGER NOT NULL DEFAULT 0"),
+    ("assets", "TEXT"),
+    ("search", "TEXT NOT NULL DEFAULT ''"),
+    ("created_at", "TEXT NOT NULL DEFAULT ''"),
+    ("updated_at", "TEXT NOT NULL DEFAULT ''"),
+    ("indexed_at", "TEXT"),
+    ("version", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+COLUMNS = tuple(name for name, _ in _COLUMN_DEFS)
+LIST_COLUMNS = tuple(name for name in COLUMNS if name not in ("search", "indexed_at"))
 
 STATUS_GROUPS = {"review": ("drafted", "in_review"), "approved": ("approved", "releasing"),
                  "released": ("released",), "failed": ("failed",), "withdrawn": ("withdrawn",)}
@@ -81,9 +120,16 @@ def _dec(c: str) -> list:
         v = json.loads(base64.urlsafe_b64decode(c + "=" * (-len(c) % 4)))
     except (ValueError, TypeError) as exc:
         raise ValueError("bad cursor") from exc
-    if isinstance(v, list) and len(v) == 3:
-        return v
-    raise ValueError("bad cursor")
+    if not isinstance(v, list) or len(v) != 3:
+        raise ValueError("bad cursor")
+    s, val, last_id = v
+    if not isinstance(s, str):
+        raise ValueError("bad cursor")
+    if val is not None and not isinstance(val, (str, int, float)):
+        raise ValueError("bad cursor")
+    if not isinstance(last_id, str):
+        raise ValueError("bad cursor")
+    return v
 
 
 def _like(q: str) -> str:
@@ -98,17 +144,30 @@ class DraftIndex:
         self.counts = counts
         self.assets = assets
         self._backfill: threading.Thread | None = None
+        self._backfill_lock = threading.Lock()
+        self._retry_lock = threading.Lock()
+        self._retry_ids: set[str] = set()
         with store._lock:
-            store._db.executescript(SCHEMA)
+            store._db.executescript(_TABLE_SCHEMA)
+            existing = {
+                r[1] if isinstance(r, tuple) else r["name"]
+                for r in store._db.execute("PRAGMA table_info(draft_index)")
+            }
+            for col, ddl in _COLUMN_DEFS:
+                if col != "id" and col not in existing:
+                    store._db.execute(f"ALTER TABLE draft_index ADD COLUMN {col} {ddl}")
+            store._db.executescript(_INDEX_DDL)
 
     # ----- writing -----
 
-    def row(self, d: Draft, meta: dict) -> dict:
-        c: dict = {}
+    def _safe_counts(self, d: Draft) -> dict:
         try:
-            c = self.counts(d)
+            return dict(self.counts(d) or {})
         except Exception as exc:  # noqa: BLE001 - a draft that cannot be counted still lists
             log.warning("index: counts of %s failed (%s: %s)", d.id, type(exc).__name__, exc)
+            return {}
+
+    def _build_row(self, d: Draft, meta: dict, c: dict, assets_obj: dict | None) -> dict:
         p = d.part
         ops = d.routing.operations
         dec = c.get("decision_count")
@@ -127,32 +186,49 @@ class DraftIndex:
             "run_min": round(sum(o.run_min_per_part for o in ops), 3),
             "machine_min": round(sum(o.machine_min_per_part for o in ops), 3),
             "gate_pending": 1 if c.get("gate_pending") else 0,
-            "assets": json.dumps(self.assets(d.id) or {}),
+            "assets": json.dumps(assets_obj or {}),
             "search": search_text(p.part_number, p.description, p.material, p.project, p.customer, p.revision),
             "created_at": meta.get("created_at") or now(), "updated_at": meta.get("updated_at") or now(),
             "indexed_at": now(), "version": INDEX_VERSION,
         }
 
+    def row(self, d: Draft, meta: dict) -> dict:
+        return self._build_row(d, meta, self._safe_counts(d), self.assets(d.id))
+
     def refresh(self, d: Draft, meta: dict | None = None) -> None:
         """Recompute and store the row of ``d`` (``meta``: its drafts-table row, read when None)."""
         try:
-            if meta is None:
-                rows = self.store._q("SELECT root_id, revision, created_at, updated_at FROM drafts WHERE id=?",
-                                     (d.id,))
-                meta = dict(rows[0]) if rows else {}
-            r = self.row(d, meta)
+            c = self._safe_counts(d)
             with self.store._lock:
+                cur_meta = meta
+                if cur_meta is None:
+                    rows = self.store._db.execute(
+                        "SELECT root_id, revision, created_at, updated_at FROM drafts WHERE id=?", (d.id,)
+                    ).fetchall()
+                    cur_meta = dict(rows[0]) if rows else {}
+                assets_obj = self.assets(d.id)
+                r = self._build_row(d, cur_meta, c, assets_obj)
                 self.store._db.execute(
                     f"INSERT OR REPLACE INTO draft_index ({','.join(COLUMNS)}) VALUES ({','.join('?' * len(COLUMNS))})",
                     tuple(r[k] for k in COLUMNS))
                 self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
-        except Exception as exc:  # noqa: BLE001 - the index never fails a write
+            with self._retry_lock:
+                self._retry_ids.discard(d.id)
+        except Exception as exc:  # noqa: BLE001 - the index never fails a write; queue retry
+            with self._retry_lock:
+                self._retry_ids.add(d.id)
             log.warning("index: row of %s not refreshed (%s: %s)", d.id, type(exc).__name__, exc)
+
+    def failed_ids(self) -> list[str]:
+        with self._retry_lock:
+            return sorted(self._retry_ids)
 
     def refresh_id(self, draft_id: str) -> None:
         try:
             d = self.store.get_draft(draft_id)
         except KeyError:
+            with self._retry_lock:
+                self._retry_ids.discard(draft_id)
             return
         self.refresh(d)
 
@@ -166,6 +242,14 @@ class DraftIndex:
         with self.store._lock:
             self.store._db.execute("UPDATE draft_index SET assets=? WHERE id=?", (json.dumps(manifest), draft_id))
             self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
+
+    def delete(self, draft_id: str) -> None:
+        """Remove the index row for *draft_id* (no-op if absent) and bump the version."""
+        with self.store._lock:
+            self.store._db.execute("DELETE FROM draft_index WHERE id=?", (draft_id,))
+            self.store._db.execute("UPDATE kv SET value = value + 1 WHERE key='version'")
+        with self._retry_lock:
+            self._retry_ids.discard(draft_id)
 
     # ----- backfill -----
 
@@ -200,7 +284,8 @@ class DraftIndex:
 
     def backfill_full(self, stop: threading.Event | None = None) -> int:
         n = 0
-        for draft_id in self.stale_ids():
+        todo = list(dict.fromkeys([*self.stale_ids(), *self.failed_ids()]))
+        for draft_id in todo:
             if stop is not None and stop.is_set():
                 break
             self.refresh_id(draft_id)
@@ -208,23 +293,28 @@ class DraftIndex:
         return n
 
     def start_backfill(self, stop: threading.Event | None = None, after: Callable[[], None] | None = None) -> None:
-        self.backfill_basic()
-        if not self.stale_ids():
-            if after:
-                after()
-            return
+        with self._backfill_lock:
+            if self._backfill is not None and self._backfill.is_alive():
+                return
+            self.backfill_basic()
+            if not self.stale_ids() and not self.failed_ids():
+                if after and (stop is None or not stop.is_set()):
+                    after()
+                return
 
-        def run():
-            try:
-                n = self.backfill_full(stop)
-                log.info("index: %d draft rows recomputed", n)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("index backfill stopped: %s", exc)
-            if after:
-                after()
+            def run():
+                completed = False
+                try:
+                    n = self.backfill_full(stop)
+                    completed = stop is None or not stop.is_set()
+                    log.info("index: %d draft rows recomputed", n)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("index backfill stopped: %s", exc)
+                if completed and after:
+                    after()
 
-        self._backfill = threading.Thread(target=run, name="mfgr-index-backfill", daemon=True)
-        self._backfill.start()
+            self._backfill = threading.Thread(target=run, name="mfgr-index-backfill", daemon=True)
+            self._backfill.start()
 
     # ----- reading -----
 
@@ -255,8 +345,16 @@ class DraftIndex:
     def page(self, *, limit: int | None = None, cursor: str | None = None, sort: str = "updated",
              status: str | None = None, project: str | None = None, q: str | None = None,
              make_buy: str | None = None, family: str | None = None) -> dict:
-        """One page of rows (``limit`` None = all), the cursor of the next page and the total
-        that matches the filters."""
+        """One page of rows (bounded to ``MAX_PAGE_LIMIT``), the cursor of the next page and
+        the total that matches the filters."""
+        if limit is None:
+            eff_limit = MAX_PAGE_LIMIT
+        else:
+            eff_limit = int(limit)
+            if eff_limit < 1:
+                raise ValueError("limit must be at least 1")
+            if eff_limit > MAX_PAGE_LIMIT:
+                eff_limit = MAX_PAGE_LIMIT
         col, direction = SORTS.get(sort, SORTS["updated"])
         col_sql = "COALESCE(project, '')" if col == "project" else col
         where, args = self._where(status, project, q, make_buy, family)
@@ -269,15 +367,14 @@ class DraftIndex:
             op = "<" if direction == "DESC" else ">"
             where.append(f"({col_sql} {op} ? OR ({col_sql} = ? AND id {op} ?))")
             args += [v, v, last_id]
-        sql = f"SELECT * FROM draft_index{' WHERE ' + ' AND '.join(where) if where else ''}" \
-              f" ORDER BY {col_sql} {direction}, id {direction}"
-        if limit is not None:
-            sql += " LIMIT ?"
-            args.append(int(limit) + 1)
+        cols_sql = ", ".join(LIST_COLUMNS)
+        sql = f"SELECT {cols_sql} FROM draft_index{' WHERE ' + ' AND '.join(where) if where else ''}" \
+              f" ORDER BY {col_sql} {direction}, id {direction} LIMIT ?"
+        args.append(eff_limit + 1)
         rows = [dict(r) for r in self.store._q(sql, tuple(args))]
         nxt = None
-        if limit is not None and len(rows) > limit:
-            rows = rows[:limit]
+        if len(rows) > eff_limit:
+            rows = rows[:eff_limit]
             last = rows[-1]
             cur_val = (last.get("project") or "") if col == "project" else last[col]
             nxt = _enc([sort, cur_val, last["id"]])
@@ -298,9 +395,12 @@ class DraftIndex:
             f" SUM(gate_pending) AS gate_pending FROM draft_index{open_w}", tuple(args))[0]
         total = sum(by.values())
         groups = {k: sum(by.get(s, 0) for s in v) for k, v in STATUS_GROUPS.items()}
+        with self._retry_lock:
+            degraded_count = len(self._retry_ids)
         return {"total": total, "by_status": by, "review": groups["review"], "approved": groups["approved"],
                 "releasing": by.get("releasing", 0), "released": groups["released"], "failed": groups["failed"],
-                "decisions": int(agg["work"] or 0), "exact": not agg["inexact"],
+                "decisions": int(agg["work"] or 0), "exact": not agg["inexact"] and degraded_count == 0,
+                "degraded": degraded_count > 0, "degraded_count": degraded_count,
                 "gate_pending": int(agg["gate_pending"] or 0), "projects": self.projects()}
 
     def projects(self) -> list[str]:
@@ -327,9 +427,22 @@ class DraftIndex:
 
     def gate_get(self, key: str) -> dict | None:
         rows = self.store._q("SELECT result FROM gate_cache WHERE key=?", (key,))
-        return json.loads(rows[0]["result"]) if rows else None
+        if not rows:
+            return None
+        try:
+            return json.loads(rows[0]["result"])
+        except (ValueError, TypeError) as exc:
+            log.warning("index: discarding corrupt gate_cache entry %s (%s: %s)", key, type(exc).__name__, exc)
+            with self.store._lock:
+                self.store._db.execute("DELETE FROM gate_cache WHERE key=?", (key,))
+            return None
 
     def gate_put(self, key: str, result: dict) -> None:
         with self.store._lock:
             self.store._db.execute("INSERT OR REPLACE INTO gate_cache (key, result, at) VALUES (?,?,?)",
                                    (key, json.dumps(result), now()))
+            self.store._db.execute(
+                "DELETE FROM gate_cache WHERE key NOT IN "
+                "(SELECT key FROM gate_cache ORDER BY at DESC, rowid DESC LIMIT ?)",
+                (MAX_GATE_CACHE,),
+            )

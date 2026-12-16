@@ -21,10 +21,20 @@ keeps its currency, pricing basis and confidence flag.
 from __future__ import annotations
 
 import csv
+import logging
 import math
 from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
 
-from mfgr.model import Draft, Material, ShopConfig, StockKind
+from mfgr.model import Draft, Material, Operation, ShopConfig, StockKind
+from mfgr.plugins import (
+    MfgrQuotePluginProtocol,
+    PluginError,
+    PluginValidationError,
+    get_quote_plugin,
+    validate_quote_estimate,
+    validate_quote_plugin,
+)
 
 from ._common import (
     batch_count,
@@ -34,6 +44,8 @@ from ._common import (
     lookup_material,
     shop_currency,
 )
+
+log = logging.getLogger(__name__)
 
 DEFAULT_QTYS = (1, 5, 25, 100)
 DEFAULT_SCRAP_FACTOR = 1.15
@@ -250,17 +262,20 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
                 totals[q] += unit_cost
             rows.append(buy_row)
 
+            mismatch = part_cur != shop_cur and bool(d.routing.operations)
             total_note = "buy unit price"
-            if part_cur != shop_cur and d.routing.operations:
-                total_note += f" (buy in {part_cur}, receiving in {shop_cur})"
+            if mismatch:
+                total_note += f" (buy in {part_cur}, receiving in {shop_cur}; currency mismatch — not converted)"
             if has_outside:
                 total_note += "; outside processing quoted separately"
+            if lot_qty is None:
+                total_note += "; extended cost unavailable: lot quantity unset"
             total_ext = round(max(0.0, lot_proc_total + unit_cost * lot_qty), 2) if lot_qty is not None else None
             total = {
                 "seq": "",
                 "work_center": "",
                 "description": "TOTAL (buy unit price + receiving)" if d.routing.operations else "TOTAL (buy unit price)",
-                "currency": part_cur,
+                "currency": f"MIXED ({part_cur}/{shop_cur})" if mismatch else part_cur,
                 "setup_min": total_setup,
                 "run_min": "",
                 "machine_min": "",
@@ -269,8 +284,10 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
                 "material_cost_per_part": round(unit_cost, 2),
                 "extended_cost": total_ext,
                 "pricing_basis": "buy unit price",
-                "ready": ops_ready,
+                "ready": bool(ops_ready and not mismatch and lot_qty is not None),
                 "note": total_note,
+                "extended_cost_unavailable": lot_qty is None,
+                "currency_mismatch": mismatch,
             }
         else:
             buy_row = {
@@ -292,12 +309,18 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
             for q in qtys:
                 buy_row[f"per_part_{q}"] = None
             rows.append(buy_row)
+            mismatch = part_cur != shop_cur and bool(d.routing.operations)
+            tbd_note = "unit price TBD"
+            if mismatch:
+                tbd_note += f" (buy in {part_cur}, receiving in {shop_cur}; currency mismatch)"
+            if lot_qty is None:
+                tbd_note += "; extended cost unavailable: lot quantity unset"
             total_ext = round(max(0.0, lot_proc_total), 2) if lot_qty is not None else None
             total = {
                 "seq": "",
                 "work_center": "",
                 "description": "TOTAL receiving only (unit price TBD)",
-                "currency": part_cur,
+                "currency": f"MIXED ({part_cur}/{shop_cur})" if mismatch else part_cur,
                 "setup_min": total_setup,
                 "run_min": "",
                 "machine_min": "",
@@ -307,7 +330,9 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
                 "extended_cost": total_ext,
                 "pricing_basis": "unit price TBD",
                 "ready": False,
-                "note": "unit price TBD",
+                "note": tbd_note,
+                "extended_cost_unavailable": lot_qty is None,
+                "currency_mismatch": mismatch,
             }
     else:
         mat = lookup_material(d.part, shop)
@@ -339,6 +364,8 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
             desc = "TOTAL (material + labour + machine"
             desc += ", excl. outside processing)" if has_outside else ")"
             total_note = "material priced" + ("; outside processing quoted separately" if has_outside else "")
+            if lot_qty is None:
+                total_note += "; extended cost unavailable: lot quantity unset"
             total_ext = round(max(0.0, lot_proc_total + mat_cost * lot_qty), 2) if lot_qty is not None else None
             total = {
                 "seq": "",
@@ -353,11 +380,15 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
                 "material_cost_per_part": round(mat_cost, 2),
                 "extended_cost": total_ext,
                 "pricing_basis": "material priced",
-                "ready": ops_ready,
+                "ready": bool(ops_ready and lot_qty is not None),
                 "note": total_note,
+                "extended_cost_unavailable": lot_qty is None,
             }
         else:
             total_ext = round(max(0.0, lot_proc_total), 2) if lot_qty is not None else None
+            mat_tbd_note = "material not priced: add the stock cost per part"
+            if lot_qty is None:
+                mat_tbd_note += "; extended cost unavailable: lot quantity unset"
             total = {
                 "seq": "",
                 "work_center": "",
@@ -371,12 +402,17 @@ def quote_rows(d: Draft, shop: ShopConfig, quantities=DEFAULT_QTYS) -> list[dict
                 "material_cost_per_part": None,
                 "extended_cost": total_ext,
                 "pricing_basis": "material not priced",
-                "ready": ops_ready,
-                "note": "material not priced: add the stock cost per part",
+                "ready": bool(ops_ready and lot_qty is not None),
+                "note": mat_tbd_note,
+                "extended_cost_unavailable": lot_qty is None,
             }
 
     for q in qtys:
-        total[f"per_part_{q}"] = round(_safe_nonneg(totals[q]), 2)
+        val = totals[q]
+        if val < 0:
+            logging.getLogger(__name__).warning("negative accumulated quote total for qty=%s: %r", q, val)
+            val = 0.0
+        total[f"per_part_{q}"] = round(val, 2)
     rows.append(total)
     return rows
 
@@ -409,3 +445,291 @@ def write_quote_csv(d: Draft, shop: ShopConfig, path: str | Path, quantities=DEF
                     out_row[k] = v
             w.writerow(out_row)
     return p
+
+
+def _assert_finite_input(obj: Any, *, path: str = "operation") -> None:
+    if isinstance(obj, bool):
+        return
+    if isinstance(obj, float) and not math.isfinite(obj):
+        raise ValueError(f"non-finite number forbidden at {path}: {obj!r}")
+    if isinstance(obj, Mapping):
+        for k, v in obj.items():
+            _assert_finite_input(v, path=f"{path}.{k}")
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            _assert_finite_input(v, path=f"{path}[{i}]")
+
+
+def _normalize_op_mapping(item: Operation | Mapping[str, Any]) -> dict[str, Any]:
+    if isinstance(item, Operation):
+        est = dict(item.confidence.estimates or {})
+        out: dict[str, Any] = {
+            "seq": item.seq,
+            "work_center_id": item.work_center_id,
+            "process_id": item.process_id,
+            "description": item.description,
+            "setup_min": float(item.setup_min),
+            "run_min_per_part": float(item.run_min_per_part),
+            "machine_min_per_part": float(item.machine_min_per_part),
+            "feature_ids": list(item.feature_ids),
+            "ready": bool(item.confidence.ready),
+            "confidence_score": float(item.confidence.score),
+            "estimates": est,
+        }
+        for k, v in est.items():
+            out.setdefault(k, v)
+    elif isinstance(item, Mapping):
+        out = dict(item)
+    else:
+        raise TypeError(f"expected Operation or Mapping, got {type(item).__name__}")
+    _assert_finite_input(out)
+    return out
+
+
+def _standalone_band(op: Mapping[str, Any]) -> dict[str, Any]:
+    est = op.get("estimates") if isinstance(op.get("estimates"), Mapping) else op
+
+    def _triple(prefix: str, fallback: float) -> tuple[float, float, float]:
+        p10 = _valid_price(est.get(f"p10_{prefix}"))
+        p50 = _valid_price(est.get(f"model_{prefix}"))
+        p90 = _valid_price(est.get(f"p90_{prefix}"))
+        if p10 is not None and p50 is not None and p90 is not None and p10 <= p50 <= p90:
+            return round(p10, 4), round(p50, 4), round(p90, 4)
+        v = round(max(0.0, fallback), 4)
+        return v, v, v
+
+    run_base = max(
+        _safe_nonneg(op.get("run_min_per_part")),
+        _safe_nonneg(op.get("machine_min_per_part")),
+        _safe_nonneg(op.get("physics_run_min")),
+    )
+    setup_base = max(
+        _safe_nonneg(op.get("setup_min")),
+        _safe_nonneg(op.get("physics_setup_min")),
+    )
+    r10, r50, r90 = _triple("run", run_base)
+    s10, s50, s90 = _triple("setup", setup_base)
+    return {
+        "p10": r10,
+        "p50": r50,
+        "p90": r90,
+        "run_p10": r10,
+        "run_p50": r50,
+        "run_p90": r90,
+        "setup_p10": s10,
+        "setup_p50": s50,
+        "setup_p90": s90,
+        "unit": "min",
+        "source": "opentraveler_standalone",
+    }
+
+
+def _run_fallback(
+    features_or_operations: Operation | Mapping[str, Any] | Sequence[Operation | Mapping[str, Any]],
+    is_batch: bool,
+    normalized: list[dict[str, Any]],
+    fallback_estimator: Callable[[Any], Any] | None,
+    plugin_error: str | None = None,
+) -> dict[str, Any] | list[dict[str, Any]]:
+    if fallback_estimator is not None:
+        raw = fallback_estimator(features_or_operations)
+        if is_batch:
+            if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes, Mapping)):
+                raise PluginValidationError("fallback_estimator must return a sequence for batch input")
+            if len(raw) != len(normalized):
+                raise PluginValidationError("fallback_estimator batch length mismatch")
+            items = [validate_quote_estimate(item, plugin_name="fallback_estimator") for item in raw]
+            if plugin_error:
+                for item in items:
+                    item.setdefault("plugin_error", plugin_error)
+            return items
+        res = validate_quote_estimate(raw, plugin_name="fallback_estimator")
+        if plugin_error:
+            res.setdefault("plugin_error", plugin_error)
+        return res
+
+    bands = [_standalone_band(op) for op in normalized]
+    if plugin_error:
+        for b in bands:
+            b["plugin_error"] = plugin_error
+    return bands if is_batch else bands[0]
+
+
+def predict_quote_band(
+    features_or_operations: Operation | Mapping[str, Any] | Sequence[Operation | Mapping[str, Any]],
+    *,
+    fallback_estimator: Callable[[Any], Any] | None = None,
+    plugin: MfgrQuotePluginProtocol | None = None,
+    strict: bool | None = None,
+) -> dict[str, Any] | list[dict[str, Any]]:
+    """Estimate P10/P50/P90 cycle/cost bands via an installed quote plugin or standalone fallback.
+
+    When no ``mfgr.plugins`` quote estimator is registered, falls back cleanly to
+    ``fallback_estimator`` (or OpenTraveler's deterministic standalone estimator).
+    Broken plugin outputs are always rejected fail-closed.
+    """
+    is_batch = isinstance(features_or_operations, Sequence) and not isinstance(
+        features_or_operations, (str, bytes, Mapping)
+    )
+    if is_batch:
+        seq = list(features_or_operations)  # type: ignore[arg-type]
+        if not seq:
+            return []
+        normalized = [_normalize_op_mapping(item) for item in seq]
+    else:
+        normalized = [_normalize_op_mapping(features_or_operations)]  # type: ignore[arg-type]
+
+    active = validate_quote_plugin(plugin, entry_point_name="explicit") if plugin is not None else get_quote_plugin(
+        strict=strict
+    )
+    if active is None:
+        return _run_fallback(features_or_operations, is_batch, normalized, fallback_estimator)
+
+    try:
+        if is_batch:
+            raw_batch = active.estimate_batch(normalized)
+            if not isinstance(raw_batch, Sequence) or isinstance(raw_batch, (str, bytes, Mapping)):
+                raise PluginValidationError(
+                    f"plugin {active.plugin_name!r}.estimate_batch() must return a sequence"
+                )
+            if len(raw_batch) != len(normalized):
+                raise PluginValidationError(
+                    f"plugin {active.plugin_name!r}.estimate_batch() returned {len(raw_batch)} items "
+                    f"for {len(normalized)} operations"
+                )
+            validated = [validate_quote_estimate(item, plugin_name=active.plugin_name) for item in raw_batch]
+            for item in validated:
+                item.setdefault("source", active.plugin_name)
+                item.setdefault("plugin_version", active.plugin_version)
+            return validated
+
+        raw_one = active.estimate_operation(normalized[0])
+        validated_one = validate_quote_estimate(raw_one, plugin_name=active.plugin_name)
+        validated_one.setdefault("source", active.plugin_name)
+        validated_one.setdefault("plugin_version", active.plugin_version)
+        return validated_one
+    except Exception as exc:  # noqa: BLE001 - reject bad plugin payload; raise in strict mode or fall back cleanly
+        if strict is True:
+            if isinstance(exc, PluginError):
+                raise
+            raise PluginError(f"quote plugin {active.plugin_name!r} failed: {exc}") from exc
+        log.warning("quote plugin %r failed (%s: %s); using standalone fallback", active.plugin_name, type(exc).__name__, exc)
+        return _run_fallback(
+            features_or_operations,
+            is_batch,
+            normalized,
+            fallback_estimator,
+            plugin_error=f"{type(exc).__name__}: {exc}",
+        )
+
+
+def quote_bands(
+    d: Draft,
+    shop: ShopConfig,
+    quantities=DEFAULT_QTYS,
+    *,
+    plugin: MfgrQuotePluginProtocol | None = None,
+    fallback_estimator: Callable[[Any], Any] | None = None,
+    strict: bool | None = None,
+) -> dict[str, Any]:
+    """Compute baseline ``quote_rows`` alongside P10/P50/P90 bands per operation and lot qty."""
+    qtys = tuple(int(q) for q in quantities if int(q) > 0) or DEFAULT_QTYS
+    rows = quote_rows(d, shop, qtys)
+    ops = sorted(d.routing.operations, key=lambda o: o.seq)
+    wcs = {w.id: w for w in shop.work_centers}
+    raw_bands = predict_quote_band(ops, plugin=plugin, fallback_estimator=fallback_estimator, strict=strict)
+    bands_list = list(raw_bands) if isinstance(raw_bands, list) else []
+
+    active = validate_quote_plugin(plugin, entry_point_name="explicit") if plugin is not None else get_quote_plugin(
+        strict=strict
+    )
+    row_by_seq = {r["seq"]: r for r in rows if isinstance(r.get("seq"), int)}
+    op_bands: list[dict[str, Any]] = []
+    tot_p10 = {q: 0.0 for q in qtys}
+    tot_p50 = {q: 0.0 for q in qtys}
+    tot_p90 = {q: 0.0 for q in qtys}
+
+    # Include non-processing lines (MAT / BUY) consistently across P10/P50/P90
+    fixed_per_part = {
+        q: sum(
+            float(r[f"per_part_{q}"])
+            for r in rows
+            if r.get("seq") in ("MAT", "BUY") and r.get(f"per_part_{q}") is not None
+        )
+        for q in qtys
+    }
+    for q in qtys:
+        tot_p10[q] += fixed_per_part[q]
+        tot_p50[q] += fixed_per_part[q]
+        tot_p90[q] += fixed_per_part[q]
+
+    for op, band in zip(ops, bands_list):
+        base_row = row_by_seq.get(op.seq, {})
+        wc = wcs.get(op.work_center_id)
+        entry: dict[str, Any] = {
+            "seq": op.seq,
+            "work_center": op.work_center_id,
+            "band": band,
+        }
+        if wc is not None and not is_outside(op, shop):
+            lab_rate = _safe_nonneg(wc.labor_rate_per_hr)
+            mach_rate = _safe_nonneg(wc.machine_rate_per_hr)
+            s_p10 = _safe_nonneg(band.get("setup_p10", op.setup_min))
+            s_p50 = _safe_nonneg(band.get("setup_p50", op.setup_min))
+            s_p90 = _safe_nonneg(band.get("setup_p90", op.setup_min))
+            r_p10 = _safe_nonneg(band.get("run_p10", band.get("p10", max(op.run_min_per_part, op.machine_min_per_part))))
+            r_p50 = _safe_nonneg(band.get("run_p50", band.get("p50", max(op.run_min_per_part, op.machine_min_per_part))))
+            r_p90 = _safe_nonneg(band.get("run_p90", band.get("p90", max(op.run_min_per_part, op.machine_min_per_part))))
+            base_run = max(_safe_nonneg(op.run_min_per_part), _safe_nonneg(op.machine_min_per_part))
+            cost_per_part_bands: dict[str, dict[str, float]] = {}
+            for q in qtys:
+                base_q = base_row.get(f"per_part_{q}")
+                if base_q is None:
+                    continue
+                if all(k in band for k in ("cost_p10", "cost_p50", "cost_p90")):
+                    c10 = float(band["cost_p10"])
+                    c50 = float(band["cost_p50"])
+                    c90 = float(band["cost_p90"])
+                elif base_run > 0 and op.setup_min >= 0:
+                    lab_share = _safe_nonneg(op.run_min_per_part) / base_run
+                    mach_share = _safe_nonneg(op.machine_min_per_part) / base_run
+                    c10 = (s_p10 / 60.0 * (lab_rate + mach_rate)) / q + (
+                        r_p10 / 60.0 * (lab_share * lab_rate + mach_share * mach_rate)
+                    )
+                    c50 = (s_p50 / 60.0 * (lab_rate + mach_rate)) / q + (
+                        r_p50 / 60.0 * (lab_share * lab_rate + mach_share * mach_rate)
+                    )
+                    c90 = (s_p90 / 60.0 * (lab_rate + mach_rate)) / q + (
+                        r_p90 / 60.0 * (lab_share * lab_rate + mach_share * mach_rate)
+                    )
+                else:
+                    c10 = c50 = c90 = float(base_q)
+                c10, c50, c90 = sorted((round(max(0.0, c10), 2), round(max(0.0, c50), 2), round(max(0.0, c90), 2)))
+                cost_per_part_bands[str(q)] = {"p10": c10, "p50": c50, "p90": c90}
+                tot_p10[q] += c10
+                tot_p50[q] += c50
+                tot_p90[q] += c90
+            entry["cost_per_part"] = cost_per_part_bands
+        op_bands.append(entry)
+
+    return {
+        "part_number": d.part.part_number,
+        "revision": d.part.revision,
+        "currency": shop_currency(shop, d.part),
+        "quantities": list(qtys),
+        "plugin": {
+            "active": active is not None and not any("plugin_error" in b for b in bands_list),
+            "name": active.plugin_name if active is not None else None,
+            "version": active.plugin_version if active is not None else None,
+        },
+        "rows": rows,
+        "operation_bands": op_bands,
+        "totals_per_part": {
+            str(q): {
+                "p10": round(tot_p10[q], 2),
+                "p50": round(tot_p50[q], 2),
+                "p90": round(tot_p90[q], 2),
+            }
+            for q in qtys
+        },
+    }

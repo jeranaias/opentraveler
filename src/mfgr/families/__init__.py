@@ -62,6 +62,10 @@ BUILTIN_KINDS: dict[str, WorkCenterKind] = {k.id: k for k in (
     WorkCenterKind(id="insert", name="Insert fitting", time_model="per_count", base_min=1.0, rate=1.5,
                    setup_min=5.0),
     WorkCenterKind(id="proof_test", name="Proof-load test", time_model="fixed", base_min=20.0, setup_min=15.0),
+    WorkCenterKind(id="bond", name="Bonding", time_model="fixed", base_min=10.0, setup_min=5.0),
+    WorkCenterKind(id="paint", name="Paint", time_model="per_area", base_min=5.0, rate=20.0, setup_min=10.0),
+    WorkCenterKind(id="kit_out", name="Kit out", time_model="fixed", base_min=5.0, setup_min=0.0),
+    WorkCenterKind(id="test", name="Test", time_model="fixed", base_min=10.0, setup_min=5.0),
 )}
 
 #: a family kind with no work center of its own may run at one of these (in order); an
@@ -250,14 +254,15 @@ def _resolve_shop_material(part: PartInput, shop: ShopConfig | None) -> Material
 def _material_family(part: PartInput, cat: dict[str, ProcessFamily],
                      mat: Material | None = None) -> str | None:
     """A family whose material words the part's material (or resolved shop material name) names."""
-    combined = " ".join(x for x in (part.material, mat.name if mat else None) if x)
+    combined = " ".join(x for x in (part.material, mat.name if mat else None,
+                                    *([*mat.aliases] if mat else [])) if x)
     t = _words(combined)
-    for fid in ("wound_tube", "printed", "cored_control_surface", "moulded_shell", "routed_panel",
-                *[k for k in cat if k not in BUILTIN_FAMILIES]):
+    for fid in (*[k for k in cat if k not in BUILTIN_FAMILIES],
+                "wound_tube", "printed", "cored_control_surface", "moulded_shell", "routed_panel"):
         fam = cat.get(fid)
         if fam is None or fam.machined:
             continue
-        if any(f" {w} " in t or (len(w) > 4 and w in t) for w in fam.material_keywords):
+        if any(f" {w} " in t for w in fam.material_keywords):
             return fid
     return None
 
@@ -280,10 +285,10 @@ def resolve_family(part: PartInput, geo: PartGeometry | None, shop: ShopConfig |
         return MACHINED, f"declared family '{hint}' is not known to this shop; routed as machined"
     if Path(part.step_path or "").suffix.lower() in (".dxf", ".svg"):
         return "routed_panel", "2D flat-cut profile (DXF/SVG)"
-    if part.shell_thickness_mm:
+    if part.shell_thickness_mm is not None and part.shell_thickness_mm > 0:
         return "moulded_shell", "a shell thickness was declared"
     by_mat = _material_family(part, cat, mat)
-    if by_mat == "routed_panel" and geo is not None and geo.is_planar_constant_thickness is False \
+    if by_mat == "routed_panel" and geo is not None and geo.is_planar_constant_thickness is not True \
             and not stacked_bodies(geo):
         if is_cored_material(part, geo, mat):
             return ("cored_control_surface",
@@ -303,4 +308,6 @@ def is_machined(family: str | None, shop: ShopConfig | None = None) -> bool:
     if family in (BUY, CONSUMABLE):
         return False
     f = catalogue(shop).get(family)
-    return bool(f and f.machined)
+    if f is None:
+        return True  # unknown family id: match resolve_family's MACHINED fallback
+    return bool(f.machined)

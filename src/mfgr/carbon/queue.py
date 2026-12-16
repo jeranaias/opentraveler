@@ -30,19 +30,22 @@ dict ``ensure_shop`` returned).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import math
 import os
 import socket
 import sqlite3
 import threading
 import time
 import uuid
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from mfgr.carbon.base import CarbonBackend
 from mfgr.model import Draft, ReleaseResult, ShopConfig, approval_problems
@@ -80,6 +83,7 @@ CREATE TABLE IF NOT EXISTS releases (
     result_json   TEXT,
     lease_owner   TEXT,
     lease_expires REAL,
+    lease_s       REAL,
     attempts      INTEGER NOT NULL DEFAULT 0,
     created_at    REAL NOT NULL,
     updated_at    REAL NOT NULL
@@ -133,15 +137,39 @@ def default_worker_id() -> str:
     return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
 
+def _drain_connections(conns: list[sqlite3.Connection], lock: threading.Lock, path: str) -> None:
+    with lock:
+        pending = list(conns)
+        conns.clear()
+    for c in pending:
+        try:
+            c.close()
+        except sqlite3.Error as exc:
+            log.warning("release queue %s: connection close failed: %s", path, exc)
+
+
 class ReleaseQueue:
     def __init__(self, path: str, *, lease_s: float = 900.0):
         self.path = path
         self.lease_s = lease_s
         self._local = threading.local()
+        self._conns_lock = threading.Lock()
+        self._conns: list[sqlite3.Connection] = []
+        self._conn_gen = 0
+        self._finalizer = weakref.finalize(self, _drain_connections, self._conns, self._conns_lock, path)
         with self._conn() as c:
             c.executescript(_SCHEMA)
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(releases)").fetchall()}
+            if "lease_s" not in cols:
+                c.execute("ALTER TABLE releases ADD COLUMN lease_s REAL")
 
     # ------------------------------------------------------------ plumbing
+
+    def __enter__(self) -> ReleaseQueue:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
 
     def _open(self) -> sqlite3.Connection:
         """Open with retries: opening can fail transiently (e.g. a scanner holding the WAL file)."""
@@ -165,24 +193,39 @@ class ReleaseQueue:
     def _conn(self) -> Iterator[sqlite3.Connection]:
         """This thread's connection, kept open between calls (one open per thread, not per call)."""
         c = getattr(self._local, "conn", None)
-        if c is None or getattr(self._local, "pid", None) != os.getpid():
-            c = self._local.conn = self._open()
-            self._local.pid = os.getpid()
+        pid = os.getpid()
+        if c is None or getattr(self._local, "pid", None) != pid or getattr(self._local, "gen", -1) != self._conn_gen:
+            c = self._open()
+            with self._conns_lock:
+                self._conns.append(c)
+                gen = self._conn_gen
+            self._local.conn = c
+            self._local.pid = pid
+            self._local.gen = gen
         try:
             yield c
         except sqlite3.DatabaseError as e:
             if not isinstance(e, sqlite3.OperationalError) or "locked" not in str(e):
-                self.close()  # a broken connection is reopened on next use
+                self._drop_thread_conn()  # a broken connection is reopened on next use
             raise
 
-    def close(self) -> None:
+    def _drop_thread_conn(self) -> None:
         c = getattr(self._local, "conn", None)
         self._local.conn = None
         if c is not None:
+            with self._conns_lock:
+                if c in self._conns:
+                    self._conns.remove(c)
             try:
                 c.close()
-            except sqlite3.Error as exc:  # a broken connection: dropped either way
+            except sqlite3.Error as exc:
                 log.warning("release queue %s: connection close failed: %s", getattr(self, "path", "?"), exc)
+
+    def close(self) -> None:
+        self._local.conn = None
+        with self._conns_lock:
+            self._conn_gen += 1
+        _drain_connections(self._conns, self._conns_lock, getattr(self, "path", "?"))
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -206,22 +249,34 @@ class ReleaseQueue:
     # ------------------------------------------------------------ enqueue / claim
 
     def enqueue(self, draft: Draft, shop: ShopConfig) -> int:
-        """Queue a release of ``draft``. If one is already queued or running, return its id."""
+        """Queue a release of ``draft``. If one with the same payload is already queued or running, return its id."""
         now = time.time()
+        draft_json = draft.model_dump_json()
+        draft_sha = hashlib.sha256(draft_json.encode()).hexdigest()
         with self._tx() as c:
-            row = c.execute("SELECT id FROM releases WHERE draft_id = ? AND state IN ('queued','running')",
+            row = c.execute("SELECT id, draft_json FROM releases WHERE draft_id = ? AND state IN ('queued','running')",
                             (draft.id,)).fetchone()
             if row is not None:
+                stored_json = row["draft_json"]
+                stored_sha = hashlib.sha256(stored_json.encode()).hexdigest()
+                try:
+                    stored_approval = json.loads(stored_json).get("approval_sha256")
+                except ValueError:
+                    stored_approval = None
+                if stored_sha != draft_sha or stored_approval != draft.approval_sha256:
+                    raise QueueError(
+                        f"draft {draft.id} already has an active release ({row['id']}) with a different payload or approval hash"
+                    )
                 return int(row["id"])
             cur = c.execute(
                 "INSERT INTO releases (draft_id, state, draft_json, shop_json, steps_total, created_at,"
                 " updated_at) VALUES (?, 'queued', ?, ?, ?, ?, ?)",
-                (draft.id, draft.model_dump_json(), shop.model_dump_json(), len(STEPS), now, now))
+                (draft.id, draft_json, shop.model_dump_json(), len(STEPS), now, now))
             return int(cur.lastrowid)
 
     def claim(self, release_id: int, worker_id: str, lease_s: float | None = None) -> None:
         """Take the lease on one release: queued, or running with an expired lease, or already ours."""
-        lease_s = self.lease_s if lease_s is None else lease_s
+        lease_s = float(self.lease_s if lease_s is None else lease_s)
         now = time.time()
         with self._tx() as c:
             row = self._row(c, release_id)
@@ -230,13 +285,13 @@ class ReleaseQueue:
             if (row["state"] == "running" and row["lease_owner"] not in (None, worker_id)
                     and (row["lease_expires"] or 0) > now):
                 raise ReleaseBusy(f"release {release_id} is being run by {row['lease_owner']}")
-            c.execute("UPDATE releases SET state='running', lease_owner=?, lease_expires=?,"
+            c.execute("UPDATE releases SET state='running', lease_owner=?, lease_expires=?, lease_s=?,"
                       " attempts=attempts+1, updated_at=? WHERE id=?",
-                      (worker_id, now + lease_s, now, release_id))
+                      (worker_id, now + lease_s, lease_s, now, release_id))
 
     def claim_next(self, worker_id: str, lease_s: float | None = None) -> int | None:
         """Take the oldest claimable release (queued, or abandoned by a dead worker)."""
-        lease_s = self.lease_s if lease_s is None else lease_s
+        lease_s = float(self.lease_s if lease_s is None else lease_s)
         now = time.time()
         with self._tx() as c:
             row = c.execute(
@@ -244,9 +299,9 @@ class ReleaseQueue:
                 " (lease_expires IS NULL OR lease_expires <= ?)) ORDER BY id LIMIT 1", (now,)).fetchone()
             if row is None:
                 return None
-            c.execute("UPDATE releases SET state='running', lease_owner=?, lease_expires=?,"
+            c.execute("UPDATE releases SET state='running', lease_owner=?, lease_expires=?, lease_s=?,"
                       " attempts=attempts+1, updated_at=? WHERE id=?",
-                      (worker_id, now + lease_s, now, row["id"]))
+                      (worker_id, now + lease_s, lease_s, now, row["id"]))
             return int(row["id"])
 
     def _check_lease(self, c: sqlite3.Connection, release_id: int, worker_id: str) -> sqlite3.Row:
@@ -257,12 +312,14 @@ class ReleaseQueue:
 
     def heartbeat(self, release_id: int, worker_id: str, current_step: str | None = None,
                   lease_s: float | None = None) -> None:
-        lease_s = self.lease_s if lease_s is None else lease_s
         now = time.time()
         with self._tx() as c:
-            self._check_lease(c, release_id, worker_id)
+            row = self._check_lease(c, release_id, worker_id)
+            effective = float(lease_s) if lease_s is not None else (
+                float(row["lease_s"]) if row["lease_s"] is not None else self.lease_s
+            )
             c.execute("UPDATE releases SET lease_expires=?, current_step=COALESCE(?, current_step),"
-                      " updated_at=? WHERE id=?", (now + lease_s, current_step, now, release_id))
+                      " updated_at=? WHERE id=?", (now + effective, current_step, now, release_id))
 
     def abandon(self, release_id: int, worker_id: str) -> None:
         """Give the lease up without finishing (e.g. on Ctrl-C) so another worker can resume now."""
@@ -273,10 +330,13 @@ class ReleaseQueue:
     # ------------------------------------------------------------ steps
 
     def record_step(self, release_id: int, worker_id: str, idx: int, name: str, output: Any,
-                    *, skipped: bool = False, calls: int = 0) -> None:
+                    *, skipped: bool = False, calls: int = 0, lease_s: float | None = None) -> None:
         now = time.time()
         with self._tx() as c:
-            self._check_lease(c, release_id, worker_id)
+            row = self._check_lease(c, release_id, worker_id)
+            effective = float(lease_s) if lease_s is not None else (
+                float(row["lease_s"]) if row["lease_s"] is not None else self.lease_s
+            )
             c.execute("INSERT INTO release_steps (release_id, idx, name, status, output_json, calls,"
                       " completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                       (release_id, idx, name, "skipped" if skipped else "done",
@@ -284,7 +344,7 @@ class ReleaseQueue:
             c.execute("UPDATE releases SET steps_done=?, current_step=?, lease_expires=?, updated_at=?"
                       " WHERE id=?",
                       (idx + 1, STEPS[idx + 1] if idx + 1 < len(STEPS) else None,
-                       now + self.lease_s, now, release_id))
+                       now + effective, now, release_id))
 
     def steps(self, release_id: int) -> list[dict[str, Any]]:
         with self._conn() as c:
@@ -338,7 +398,15 @@ class ReleaseQueue:
         state: State = row["state"]
         done, total = int(row["steps_done"]), int(row["steps_total"])
         name = row["current_step"] or (STEPS[done] if done < total else None)
-        result = ReleaseResult.model_validate_json(row["result_json"]) if row["result_json"] else None
+        error = row["error"]
+        result: ReleaseResult | None = None
+        if row["result_json"]:
+            try:
+                result = ReleaseResult.model_validate_json(row["result_json"])
+            except (ValidationError, ValueError) as exc:
+                log.warning("release %s: unreadable result_json: %s", release_id, exc)
+                note = f"result unreadable ({type(exc).__name__})"
+                error = f"{error}; {note}" if error else note
         if state == "queued":
             label = "queued" if done == 0 else f"queued (resumes at step {done + 1} of {total}: {name})"
         elif state == "running":
@@ -346,10 +414,10 @@ class ReleaseQueue:
         elif state == "done":
             label = "done (no changes)" if skipped else "done"
         else:
-            label = f"failed: {row['error']}"
+            label = f"failed: {error}"
         return ReleaseStatus(release_id=release_id, draft_id=row["draft_id"], state=state, step=done,
                              total=total, step_name=name if state in ("queued", "running") else None,
-                             label=label, error=row["error"], unchanged=bool(skipped) and state == "done",
+                             label=label, error=error, unchanged=bool(skipped) and state == "done",
                              result=result, attempts=int(row["attempts"]), updated_at=row["updated_at"])
 
     def latest_for_draft(self, draft_id: str) -> ReleaseStatus | None:
@@ -385,23 +453,67 @@ class ReleaseQueue:
 
 
 CARBON_TIME_DP = 2  # methodOperation setupTime/laborTime/machineTime are NUMERIC(.., 2)
+CARBON_CHAR_DP = 6  # inspection feature nominal/tolerances compared at 6 dp
+
+
+def _to_float(v: Any) -> float | None:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _to_int(v: Any) -> int | None:
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v
+    f = _to_float(v)
+    if f is None or not f.is_integer():
+        return None
+    return int(f)
 
 
 def _close(a: Any, b: Any, tol: float = 1e-6) -> bool:
     if a is None or b is None:
         return a is None and b is None
-    return abs(float(a) - float(b)) <= tol * max(1.0, abs(float(a)), abs(float(b)))
+    fa, fb = _to_float(a), _to_float(b)
+    if fa is None or fb is None:
+        return False
+    return abs(fa - fb) <= tol * max(1.0, abs(fa), abs(fb))
 
 
 def diff_readback(draft: Draft, readback: dict, wc_map: dict[str, str]) -> list[str]:
     """Human-readable differences between the draft and what Carbon has live. Empty = exact match."""
-    from mfgr.carbon.http_backend import sampling_to_carbon
+    from mfgr.carbon.http_backend import round_carbon_time, sampling_to_carbon
 
     out: list[str] = []
     if not readback.get("make_method_id"):
         out.append("no active make method")
-    got_ops = {int(o["seq"]): o for o in readback.get("operations", [])}
-    if len(got_ops) != len(readback.get("operations", [])):
+    raw_ops = readback.get("operations")
+    if raw_ops is None:
+        raw_ops = []
+    elif not isinstance(raw_ops, list):
+        out.append("malformed operations payload in Carbon")
+        raw_ops = []
+    got_ops: dict[int, dict[str, Any]] = {}
+    dup_ops = False
+    for idx, o in enumerate(raw_ops):
+        if not isinstance(o, dict):
+            out.append(f"malformed operation entry at index {idx} in Carbon")
+            continue
+        seq = _to_int(o.get("seq"))
+        if seq is None:
+            out.append(f"malformed operation seq {o.get('seq')!r} in Carbon")
+            continue
+        if seq in got_ops:
+            dup_ops = True
+        else:
+            got_ops[seq] = o
+    if dup_ops:
         out.append("duplicate operation numbers in Carbon")
     want_ops = {o.seq: o for o in draft.routing.operations}
     for seq in sorted(set(got_ops) - set(want_ops)):
@@ -425,15 +537,33 @@ def diff_readback(draft: Draft, readback: dict, wc_map: dict[str, str]) -> list[
             # Carbon stores operation times at 2 dp: compare at that precision on both sides,
             # so a 3-decimal estimate is not a difference (nor a needless new method version)
             have = g.get(field)
-            want_r = None if want is None else round(float(want), CARBON_TIME_DP)
-            have_r = None if have is None else round(float(have), CARBON_TIME_DP)
-            if not _close(want_r, have_r):
+            want_f = _to_float(want)
+            have_f = _to_float(have)
+            want_r = None if want_f is None else round_carbon_time(want_f)
+            have_r = None if have_f is None else round_carbon_time(have_f)
+            if (have is not None and have_f is None) or not _close(want_r, have_r):
                 out.append(f"op {seq}: {field} {have!r} != {want_r!r}")
 
     from mfgr.carbon.floor import char_labels, feature_description, feature_type
 
-    got_chars = {c["id"]: c for c in readback.get("characteristics", [])}
-    if len(got_chars) != len(readback.get("characteristics", [])):
+    raw_chars = readback.get("characteristics")
+    if raw_chars is None:
+        raw_chars = []
+    elif not isinstance(raw_chars, list):
+        out.append("malformed characteristics payload in Carbon")
+        raw_chars = []
+    got_chars: dict[str, dict[str, Any]] = {}
+    dup_chars = False
+    for idx, c in enumerate(raw_chars):
+        if not isinstance(c, dict) or not isinstance(c.get("id"), (str, int)) or isinstance(c.get("id"), bool):
+            out.append(f"malformed characteristic entry at index {idx} in Carbon")
+            continue
+        cid = str(c["id"])
+        if cid in got_chars:
+            dup_chars = True
+        else:
+            got_chars[cid] = c
+    if dup_chars:
         out.append("duplicate characteristic labels in Carbon")
     # Carbon labels a characteristic with the drawing's balloon number (the id without one)
     labels = char_labels(draft)
@@ -454,15 +584,24 @@ def diff_readback(draft: Draft, readback: dict, wc_map: dict[str, str]) -> list[
         if g.get("unit") != c.unit:
             out.append(f"characteristic {cid}: unit {g.get('unit')!r} != {c.unit!r}")
         for field, want in (("nominal", c.nominal), ("plus", c.plus), ("minus", c.minus)):
-            if not _close(want, g.get(field)):
-                out.append(f"characteristic {cid}: {field} {g.get(field)!r} != {want!r}")
+            have = g.get(field)
+            want_f = _to_float(want)
+            have_f = _to_float(have)
+            want_r = None if want_f is None else round(want_f, CARBON_CHAR_DP)
+            have_r = None if have_f is None else round(have_f, CARBON_CHAR_DP)
+            if (have is not None and have_f is None) or not _close(want_r, have_r):
+                out.append(f"characteristic {cid}: {field} {have!r} != {want_r!r}")
         if "sampling" in g:
-            want_s = sampling_to_carbon(c.sampling)
-            for k, v in want_s.items():
-                have = g["sampling"].get(k)
-                same = _close(v, have) if isinstance(v, float) else (v == have or (v is None and have is None))
-                if not same:
-                    out.append(f"characteristic {cid}: {k} {have!r} != {v!r}")
+            sampling = g.get("sampling")
+            if not isinstance(sampling, dict):
+                out.append(f"characteristic {cid}: sampling {sampling!r} is not a mapping")
+            else:
+                want_s = sampling_to_carbon(c.sampling)
+                for k, v in want_s.items():
+                    have = sampling.get(k)
+                    same = _close(v, have) if isinstance(v, float) else (v == have or (v is None and have is None))
+                    if not same:
+                        out.append(f"characteristic {cid}: {k} {have!r} != {v!r}")
     return out
 
 
@@ -524,13 +663,15 @@ def _run(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worker_id
 
 
 def _full_diff(draft: Draft, readback: dict, out: dict[str, Any], shop: ShopConfig,
-               backend: CarbonBackend) -> list[str]:
+               backend: CarbonBackend, mapping: Any = None) -> list[str]:
     """The same comparison as :func:`mfgr.carbon.release.diff`: operations, characteristics,
     and (where the backend reads them back) approval, stock line, outside terms, documents."""
     from mfgr.carbon.mapping import CarbonMapping
     from mfgr.carbon.release import diff
 
-    mapping = getattr(backend, "mapping", None)
+    if mapping is None:
+        raw = getattr(backend, "mapping", None)
+        mapping = raw if isinstance(raw, CarbonMapping) else None
     return diff(draft, readback, out["ensure_shop"], shop, out.get("attach_documents") or None,
                 mapping if isinstance(mapping, CarbonMapping) else None)
 
@@ -542,8 +683,8 @@ def _execute(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worke
         raise QueueError("draft has no valid approval: " + "; ".join(problems))
     from mfgr.carbon.mapping import CarbonMapping, with_shop
 
-    if isinstance(getattr(backend, "mapping", None), CarbonMapping):  # Carbon ids set on the Shop page
-        backend.mapping = with_shop(backend.mapping, shop)
+    raw_mapping = getattr(backend, "mapping", None)
+    mapping = with_shop(raw_mapping, shop) if isinstance(raw_mapping, CarbonMapping) else None
     done = {s["name"]: s for s in queue.steps(release_id)}
     out: dict[str, Any] = {name: s["output"] for name, s in done.items()}
     hook = getattr(backend, "set_release_context", None)
@@ -575,7 +716,7 @@ def _execute(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worke
                 value = attach(out["upsert_part"], draft)
         elif name == "check_current":
             live = backend.read_back(out["upsert_part"])
-            unchanged = bool(live.get("make_method_id")) and not _full_diff(draft, live, out, shop, backend)
+            unchanged = bool(live.get("make_method_id")) and not _full_diff(draft, live, out, shop, backend, mapping)
             value = {"unchanged": unchanged}
         elif name in ("draft_make_method", "replace_inspection_plan", "replace_operations", "activate") \
                 and unchanged:
@@ -599,7 +740,7 @@ def _execute(queue: ReleaseQueue, backend: CarbonBackend, release_id: int, worke
                           calls=_calls(backend) - before)
 
     readback = out["read_back"]
-    diff = _full_diff(draft, readback, out, shop, backend)
+    diff = _full_diff(draft, readback, out, shop, backend, mapping)
     calls = sum(s["calls"] for s in queue.steps(release_id))
     from mfgr.carbon.release import _warnings
 

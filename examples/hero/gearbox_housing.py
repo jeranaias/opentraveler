@@ -13,13 +13,22 @@ boss keeps 13.5 mm clear of the cavity end wall.
 
 from __future__ import annotations
 
+import logging
 import sys
+from pathlib import Path
 
 from build123d import (Align, Box, BuildPart, BuildSketch, Circle, Cylinder, Hole, Location, Locations, Mode,
                        PolarLocations, Pos, RectangleRounded, add, extrude, fillet)
 
-from _common import near, save, try_op
+try:
+    from _common import near, save, try_op, valid
+except ImportError:
+    _HERE = str(Path(__file__).resolve().parent)
+    if _HERE not in sys.path:
+        sys.path.append(_HERE)
+    from _common import near, save, try_op, valid
 
+LOG = logging.getLogger(__name__)
 NAME = "gearbox_housing"
 VIEW = (1.0, -1.25, 1.35)
 
@@ -30,6 +39,15 @@ IN_X, OUT_X = -62.5, 52.5   # 115 apart; bosses centred in the cavity
 BOSS_IN, BOSS_OUT, BOSS_H = 36.0, 46.0, 14.0
 RIB_W, RIB_H = 12.0, 10.0   # cast web between the bosses, 4 below their faces
 CROSS_Z = 34.0
+
+
+def _rib_ends(s):
+    edges = [e for e in s.edges() if abs(abs(e.center().Y) - RIB_W / 2) < 0.01
+             and abs(e.start_point().Z - e.end_point().Z) > RIB_H - 0.01 and abs(e.center().X) < 104]
+    if len(edges) != 4:
+        LOG.warning("rib_ends expected 4 vertical edges, found %d; skipping fillet", len(edges))
+        return None
+    return fillet(edges, 3.0)
 
 
 def build():
@@ -57,9 +75,9 @@ def build():
 
     with BuildPart() as p:
         add(part)
-        # cross-bore boss on the +X end wall
-        with Locations(Location((126, 0, CROSS_Z), (0, 90, 0))):
-            Cylinder(24, 12)
+        # cross-bore boss on the +X end wall (overlap 4 mm into X=112..120 end wall for solid union)
+        with Locations(Location((124, 0, CROSS_Z), (0, 90, 0))):
+            Cylinder(24, 16)
     part = p.part
 
     with BuildPart() as p:
@@ -78,11 +96,7 @@ def build():
             Box(x1 - x0, RIB_W, RIB_H, align=(Align.CENTER, Align.CENTER, Align.MIN))
     part = p.part
 
-    def rib_ends(s):
-        edges = [e for e in s.edges() if abs(abs(e.center().Y) - RIB_W / 2) < 0.01
-                 and abs(e.start_point().Z - e.end_point().Z) > RIB_H - 0.01 and abs(e.center().X) < 104]
-        return fillet(edges, 3.0) if len(edges) == 4 else None
-    part = try_op(rib_ends, part, "rib end fillets")
+    part = try_op(_rib_ends, part, "rib end fillets")
 
     def boss_roots(s):
         edges = [e for e in s.edges() if near(e.center().Z, FLOOR, 0.01) and near(e.start_point().Z, FLOOR, 0.01)
@@ -92,11 +106,11 @@ def build():
 
     with BuildPart() as p:
         add(part)
-        # bearing bores, through
-        with Locations(Pos(IN_X, 0, 0)):
-            Cylinder(26, 80, mode=Mode.SUBTRACT)
-        with Locations(Pos(OUT_X, 0, 0)):
-            Cylinder(36, 80, mode=Mode.SUBTRACT)
+        # bearing bores, through full housing height (Z=-8..H)
+        with Locations(Pos(IN_X, 0, H / 2)):
+            Cylinder(26, H + 2 * FLANGE_T, mode=Mode.SUBTRACT)
+        with Locations(Pos(OUT_X, 0, H / 2)):
+            Cylinder(36, H + 2 * FLANGE_T, mode=Mode.SUBTRACT)
         # M6 bearing cap holes from the bearing face (tap drill 5.0 x 14)
         up = (180, 0, 0)
         with Locations(Location((IN_X, 0, -8), up)):
@@ -118,8 +132,22 @@ def build():
             Hole(4.5, depth=FLANGE_T)
         with Locations(Pos(-132.5, 45, H), Pos(132.5, -45, H)):
             Hole(4.0, depth=FLANGE_T)
-    return p.part
+    out = p.part
+    if not valid(out) or out.volume <= 0 or len(out.solids()) != 1:
+        raise RuntimeError(f"{NAME}: invalid built solid")
+    return out
+
+
+def _resolve_out_dir(raw: str | None) -> Path:
+    base = Path.cwd().resolve()
+    raw_path = Path(raw or "out")
+    if raw_path.is_absolute() or ".." in raw_path.parts:
+        raise SystemExit(f"invalid output directory {raw!r}: must be relative without '..'")
+    resolved = (base / raw_path).resolve()
+    if not resolved.is_relative_to(base):
+        raise SystemExit(f"output directory escapes cwd: {raw!r}")
+    return resolved
 
 
 if __name__ == "__main__":
-    print(save(build(), NAME, sys.argv[1] if len(sys.argv) > 1 else "out"))
+    print(save(build(), NAME, _resolve_out_dir(sys.argv[1] if len(sys.argv) > 1 else None)))

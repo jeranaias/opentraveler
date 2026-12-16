@@ -22,15 +22,17 @@ The last line is "HTTP_HERO_SOAK_JSON {...}"; docs/status/carbon_http.json is wr
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import random
 import sys
 import time
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+if importlib.util.find_spec("testbench") is None and str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
 
 # The soak runs against the API mock; the hero's flagged lines are accepted as drafted under
 # the named test approver with this reason, so the soak exercises the release path.
@@ -40,15 +42,31 @@ FAULTS = {"429": 0.02, "500_before": 0.01, "500_after": 0.01, "503_before": 0.00
           "drop_after": 0.005}
 
 
-def _deref(spec: dict, node, depth: int = 0):
+def _resolve_ref(spec: dict, ref: str):
+    if not isinstance(ref, str) or not ref.startswith("#/"):
+        raise ValueError(f"unsupported OpenAPI $ref: {ref!r}")
+    cur = spec
+    for raw_part in ref[2:].split("/"):
+        part = raw_part.replace("~1", "/").replace("~0", "~")
+        if not isinstance(cur, dict) or part not in cur:
+            raise KeyError(f"unresolved OpenAPI $ref segment {part!r} in {ref!r}")
+        cur = cur[part]
+    return cur
+
+
+def _deref(spec: dict, node, depth: int = 0, seen: frozenset[str] = frozenset()):
     if depth > 40:
-        return node
+        raise ValueError("OpenAPI $ref dereference depth exceeded 40")
     if isinstance(node, dict):
         if "$ref" in node:
-            return _deref(spec, spec["components"]["schemas"][node["$ref"].split("/")[-1]], depth + 1)
-        return {k: _deref(spec, v, depth + 1) for k, v in node.items()}
+            ref = node["$ref"]
+            if ref in seen:
+                raise ValueError(f"cyclic OpenAPI $ref: {ref!r}")
+            target = _resolve_ref(spec, ref)
+            return _deref(spec, target, depth + 1, seen | {ref})
+        return {k: _deref(spec, v, depth + 1, seen) for k, v in node.items()}
     if isinstance(node, list):
-        return [_deref(spec, v, depth + 1) for v in node]
+        return [_deref(spec, v, depth + 1, seen) for v in node]
     return node
 
 
@@ -60,18 +78,36 @@ class LiveSpecCheck:
 
         self.validate = validate
         self.spec = spec
-        self.schemas: dict[str, dict] = {}
+        self.schemas: dict[str, dict | None] = {}
+        self.schema_errors: dict[str, str] = {}
         self.checked = 0
+        self.operations_seen: set[str] = set()
         self.problems: list[str] = []
 
     def _schema(self, op: str) -> dict | None:
         if op not in self.schemas:
-            item = self.spec["paths"].get(f"/{op}") or self.spec["paths"].get(f"/api/v1/{op}")
-            if item is None:
+            paths = self.spec.get("paths") or {}
+            item = paths.get(f"/{op}") or paths.get(f"/api/v1/{op}")
+            if not isinstance(item, dict):
                 self.schemas[op] = None
-            else:
-                body = _deref(self.spec, item["post"]["requestBody"]["content"]["application/json"]["schema"])
-                self.schemas[op] = (body.get("properties") or {}).get("args", body)
+                return None
+            post = item.get("post")
+            req_body = post.get("requestBody") if isinstance(post, dict) else None
+            content = req_body.get("content") if isinstance(req_body, dict) else None
+            app_json = content.get("application/json") if isinstance(content, dict) else None
+            raw_schema = app_json.get("schema") if isinstance(app_json, dict) else None
+            if not isinstance(raw_schema, dict):
+                self.schemas[op] = None
+                self.schema_errors[op] = f"{op}: live spec missing POST application/json schema"
+                return None
+            try:
+                body = _deref(self.spec, raw_schema)
+            except (KeyError, ValueError) as exc:
+                self.schemas[op] = None
+                self.schema_errors[op] = f"{op}: spec $ref resolution failed: {exc}"
+                return None
+            props = body.get("properties") if isinstance(body, dict) else None
+            self.schemas[op] = props.get("args", body) if isinstance(props, dict) else body
         return self.schemas[op]
 
     def __call__(self, request) -> None:
@@ -81,10 +117,22 @@ class LiveSpecCheck:
         op = path.split("/api/v1/", 1)[1]
         schema = self._schema(op)
         if schema is None:
-            self.problems.append(f"{op}: not in the live spec")
+            self.problems.append(self.schema_errors.get(op) or f"{op}: not in the live spec")
             return
-        args = json.loads(request.content or b"{}").get("args", {})
+        try:
+            payload = json.loads(request.content or b"{}")
+        except (UnicodeDecodeError, json.JSONDecodeError, TypeError) as exc:
+            self.problems.append(f"{op}: invalid JSON request body: {exc}")
+            return
+        if not isinstance(payload, dict):
+            self.problems.append(f"{op}: JSON request body must be an object, got {type(payload).__name__}")
+            return
+        args = payload.get("args", {})
+        if not isinstance(args, dict):
+            self.problems.append(f"{op}: 'args' field must be an object, got {type(args).__name__}")
+            return
         self.checked += 1
+        self.operations_seen.add(op)
         for issue in self.validate(schema, args):
             self.problems.append(f"{op}: {'.'.join(map(str, issue['path']))}: {issue['message']}")
 
@@ -109,9 +157,13 @@ def _mapping(srv, draft, shop):
     outside = {}
     kinds = {wc.id: wc for wc in shop.work_centers}
     for op in draft.routing.operations:
-        wc = kinds[op.work_center_id]
+        wc = kinds.get(op.work_center_id)
+        if wc is None:
+            raise SystemExit(f"missing work center {op.work_center_id!r} for operation seq {op.seq}")
         if wc.kind == "outside" and wc.id not in outside:
-            pid = next(p["id"] for p in co.processes.values() if p["name"] == wc.process_name)
+            pid = next((p["id"] for p in co.processes.values() if p.get("name") == wc.process_name), None)
+            if pid is None:
+                raise SystemExit(f"missing Carbon process {wc.process_name!r} for work center {wc.id!r}")
             sp = srv.state.seed_supplier_process(srv.company, pid, lead_time=5, minimum_cost=40)
             outside[wc.id] = OutsideProcess(supplier_process_id=sp, unit_cost=3.0)
     return CarbonMapping(materials={spec["material_code"]: readable}, outside=outside)
@@ -125,6 +177,16 @@ def _bumped(draft, k: int):
     return draft.model_copy(update={"routing": draft.routing.model_copy(update={"operations": ops})})
 
 
+def _spec_version(spec: dict) -> str:
+    info = spec.get("info") if isinstance(spec, dict) else None
+    if isinstance(info, dict):
+        for k in ("x-commit", "x-carbon-commit", "version"):
+            val = info.get(k)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return "unknown"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hero", default="robot_elbow_bracket")
@@ -135,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="reason recorded for flagged lines accepted as drafted (mock soak only)")
     a = ap.parse_args(argv)
 
-    from release_hero import approve_via_api, approver_name, hero_draft, provenance
+    from testbench.carbon.release_hero import approve_via_api, approver_name, hero_draft, provenance
 
     from mfgr.carbon.http_backend import REQUEST_MODELS
     from mfgr.carbon.queue import ReleaseQueue, release_via_queue
@@ -147,13 +209,17 @@ def main(argv: list[str] | None = None) -> int:
     spec_path = Path(a.spec).expanduser()
     if not spec_path.exists():
         raise SystemExit(f"no live OpenAPI document at {spec_path} (run testbench/carbon/up.sh)")
-    live = json.loads(spec_path.read_text())
-    import importlib.util
+    live = json.loads(spec_path.read_text(encoding="utf-8"))
+    spec_version = _spec_version(live)
 
     gs = importlib.util.spec_from_file_location("gen_carbon_ops", ROOT / "scripts" / "gen_carbon_ops.py")
+    if gs is None or gs.loader is None:
+        raise RuntimeError(f"cannot load {ROOT / 'scripts' / 'gen_carbon_ops.py'}")
     gen = importlib.util.module_from_spec(gs)
     gs.loader.exec_module(gen)
-    drift = gen.check(live)
+    drift = list(gen.check(live))
+    if spec_version == "unknown":
+        drift.append("OpenAPI document missing info.version / x-commit metadata")
 
     # Approved through the API's approve flow by a named test approver, like every revision below.
     draft, shop = hero_draft(a.hero, approver=approver_name(), accept_reason=a.accept_flags)
@@ -161,73 +227,97 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     rng = random.Random(a.seed)
     check = LiveSpecCheck(live)
-    out = ROOT / "out" / "http_hero_soak"
+    out = ROOT / "out" / "http_hero_soak" / f"run-{a.seed}-{uuid.uuid4().hex[:8]}"
     out.mkdir(parents=True, exist_ok=True)
     results = []
+    released_items: list[str] = []
     t0 = time.monotonic()
     with serve(MockConfig(window_s=1.0, seed=a.seed, timeout_sleep_s=0.4), seed_shop=False) as srv:
         _seed(srv, shop)
         mapping = _mapping(srv, draft, shop)
         q = ReleaseQueue(str(out / "queue.sqlite"))
         approval_db = out / "approval.sqlite"
+        try:
+            def approve(d, rid):
+                ok, left = approve_via_api(d.model_copy(update={"id": rid}), approver_name(), a.accept_flags,
+                                           approval_db)
+                if ok is None:
+                    raise SystemExit(f"{rid}: not approved ({len(left or [])} flagged lines open)")
+                return ok
 
-        def approve(d, rid):
-            ok, left = approve_via_api(d.model_copy(update={"id": rid}), approver_name(), a.accept_flags,
-                                       approval_db)
-            if ok is None:
-                raise SystemExit(f"{rid}: not approved ({len(left or [])} flagged lines open)")
-            return ok
-
-        plan = [("new", approve(draft, "hero-000"))]
-        cur = draft
-        for k in range(1, a.cycles + 1):
-            cur = approve(_bumped(cur, k), f"hero-{k:03d}")
-            plan += [("change", cur), ("identical", cur)]
-        srv.faults(rates=FAULTS)
-        uploads = 0
-        r = None
-        rb: dict = {}
-        for i, (kind, d) in enumerate(plan):
-            before_v = len(srv.state.company(srv.company).methods)
-            ts = time.monotonic()
-            with fast_backend(srv, mapping=mapping, timeout_s=2.0, seed=rng.randrange(1 << 30), max_attempts=16,
-                              event_hooks={"request": [check]}) as be:
-                r = release_via_queue(q, be, d, shop)
-                uploaded = be.uploads
-            srv.faults(rates={})  # read back without faults, from a fresh backend
-            with fast_backend(srv, mapping=mapping) as be2:
-                rb = be2.read_back(r.carbon_item_id) if r.carbon_item_id else {}
-                docs = {n: s for n, s in (rb.get("documents") or {}).items()}
-                independent = diff(d, rb, q.steps(q.latest_for_draft(d.id).release_id)[0]["output"], shop,
-                                   docs or None, mapping) if rb else ["no item"]
+            plan = [("new", approve(draft, "hero-000"))]
+            cur = draft
+            for k in range(1, a.cycles + 1):
+                cur = approve(_bumped(cur, k), f"hero-{k:03d}")
+                plan += [("change", cur), ("identical", cur)]
             srv.faults(rates=FAULTS)
-            new_versions = len(srv.state.company(srv.company).methods) - before_v
-            uploads += uploaded
-            st = q.latest_for_draft(d.id)
-            row = {"i": i, "kind": kind, "ok": r.ok, "diff": len(r.readback_diff), "independent_diff": independent[:3],
-                   "unchanged": bool(st.unchanged), "new_versions": new_versions, "uploads": uploaded,
-                   "calls": r.calls, "seconds": round(time.monotonic() - ts, 2), "error": r.error}
-            row["pass"] = bool(r.ok and not r.readback_diff and not independent and (
-                (kind == "identical" and st.unchanged and new_versions == 0 and uploaded == 0)
-                or (kind == "change" and new_versions == 1 and uploaded == 0)
-                or (kind == "new" and uploaded == len(docs) and docs)))
-            results.append(row)
-            print(json.dumps(row), flush=True)
-        problems = srv.state.problems(srv.company)
-        co = srv.state.company(srv.company)
-        item = r.carbon_item_id if r is not None else None
-        active = [m for m in co.methods.values() if m["itemId"] == item and m["status"] == "Active"]
-        stock = [m for m in co.materials.values() if active and m["makeMethodId"] == active[0]["id"]]
-        injected = {k: v for k, v in srv.mock.faults.injected.items() if v}
-        requests = srv.mock.requests
-    passed = sum(r["pass"] for r in results)
+            uploads = 0
+            r = None
+            rb: dict = {}
+            docs: dict = {}
+            for i, (kind, d) in enumerate(plan):
+                before_v = len(srv.state.company(srv.company).methods)
+                ts = time.monotonic()
+                with fast_backend(srv, mapping=mapping, timeout_s=2.0, seed=rng.randrange(1 << 30), max_attempts=16,
+                                  event_hooks={"request": [check]}) as be:
+                    r = release_via_queue(q, be, d, shop)
+                    uploaded = be.uploads
+                if r.carbon_item_id and r.carbon_item_id not in released_items:
+                    released_items.append(r.carbon_item_id)
+                srv.faults(rates={})  # read back without faults, from a fresh backend
+                with fast_backend(srv, mapping=mapping) as be2:
+                    rb = be2.read_back(r.carbon_item_id) if r.carbon_item_id else {}
+                    docs = {n: s for n, s in (rb.get("documents") or {}).items()}
+                    st = q.latest_for_draft(d.id)
+                    steps = q.steps(st.release_id) if st is not None else []
+                    first_out = steps[0].get("output") if steps and isinstance(steps[0], dict) else None
+                    if not rb:
+                        independent = ["no item"]
+                    elif st is None or first_out is None:
+                        independent = ["missing release queue state or initial step output"]
+                    else:
+                        independent = diff(d, rb, first_out, shop, docs or None, mapping)
+                srv.faults(rates=FAULTS)
+                new_versions = len(srv.state.company(srv.company).methods) - before_v
+                uploads += uploaded
+                unchanged = bool(st.unchanged) if st is not None else False
+                row = {"i": i, "kind": kind, "ok": r.ok, "diff": len(r.readback_diff),
+                       "independent_diff": independent[:3], "unchanged": unchanged,
+                       "new_versions": new_versions, "uploads": uploaded,
+                       "calls": r.calls, "seconds": round(time.monotonic() - ts, 2), "error": r.error}
+                row["pass"] = bool(
+                    st is not None and steps and r.ok and not r.readback_diff and not independent and (
+                        (kind == "identical" and unchanged and new_versions == 0 and uploaded == 0)
+                        or (kind == "change" and new_versions == 1 and uploaded == 0)
+                        or (kind == "new" and uploaded == len(docs) and docs)
+                    )
+                )
+                results.append(row)
+                print(json.dumps(row), flush=True)
+            problems = srv.state.problems(srv.company)
+            co = srv.state.company(srv.company)
+            if not released_items and r is not None and r.carbon_item_id:
+                released_items.append(r.carbon_item_id)
+            active_by_item = {
+                iid: [m for m in co.methods.values() if m["itemId"] == iid and m["status"] == "Active"]
+                for iid in released_items
+            }
+            bad_active_items = {iid: len(ms) for iid, ms in active_by_item.items() if len(ms) != 1}
+            active = [m for ms in active_by_item.values() for m in ms]
+            active_ids = {m["id"] for m in active}
+            stock = [m for m in co.materials.values() if m["makeMethodId"] in active_ids]
+            injected = {k: v for k, v in srv.mock.faults.injected.items() if v}
+            requests = srv.mock.requests
+        finally:
+            q.close()
+    passed = sum(row["pass"] for row in results)
     summary = {
         "suite": "http_hero_soak",
         "label": "HTTP backend, Carbon API mock",
         "backend": "HttpBackend (official API v1) via the durable queue",
-        "target": "Carbon API mock (testbench/carbon_mock); request bodies validated against the live "
-                  "OpenAPI of self-hosted Carbon 78c72afe1. Not a live Carbon instance: API keys are an "
-                  "enterprise entitlement on the community edition (docs/carbon.md)",
+        "target": f"Carbon API mock (testbench/carbon_mock); request bodies validated against the live "
+                  f"OpenAPI of self-hosted Carbon ({spec_version}). Not a live Carbon instance: API keys are an "
+                  f"enterprise entitlement on the community edition (docs/carbon.md)",
         "date": time.strftime("%Y-%m-%d"),
         "part_number": draft.part.part_number, "revision": draft.part.revision,
         "inputs": {**provenance(a.hero, shop), "approved_by": draft.approved_by,
@@ -236,15 +326,27 @@ def main(argv: list[str] | None = None) -> int:
         "releases": len(results), "passed": passed,
         "mix": f"1 new + {a.cycles} x (routing change, identical re-release), random HTTP faults",
         "faults_injected": injected, "http_requests": requests,
-        "live_spec": {"operations_checked": len(REQUEST_MODELS), "drift": drift,
+        "live_spec": {"operations_checked": len(REQUEST_MODELS),
+                      "operations_validated": sorted(check.operations_seen),
+                      "spec_version": spec_version, "drift": drift,
                       "request_bodies_validated": check.checked,
                       "invalid_bodies": check.problems[:10]},
-        "final": {"active_make_methods": len(active), "stock_lines": len(stock),
+        "final": {"released_items": len(released_items), "active_make_methods": len(active),
+                  "bad_active_items": bad_active_items, "stock_lines": len(stock),
                   "documents": sorted((rb.get("documents") or {}).keys()), "mock_problems": problems},
         "seconds_total": round(time.monotonic() - t0, 1),
     }
     print("HTTP_HERO_SOAK_JSON " + json.dumps(summary))
-    ok = passed == len(results) and not drift and not check.problems and not problems
+    ok = (
+        len(results) > 0
+        and passed == len(results)
+        and check.checked > 0
+        and bool(released_items)
+        and not bad_active_items
+        and not drift
+        and not check.problems
+        and not problems
+    )
     return 0 if ok else 1
 
 

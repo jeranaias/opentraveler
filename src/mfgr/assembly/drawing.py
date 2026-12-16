@@ -8,6 +8,7 @@ shop's title block. Not to scale: dimensions live on the part drawings.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +37,7 @@ FACE = (0.97, 0.97, 0.97)
 INK = (0.07, 0.07, 0.07)
 MIN_BALLOON_SEP_MM = 10.0
 MIN_ASM_FONT_MM = 2.5
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass
@@ -204,8 +206,17 @@ def _bodies(d: AssemblyDraft, asm: str, meshes: dict[str, Mesh], exploded: bool)
             if asm not in inst.path:
                 continue
             k = inst.path.index(asm)
+            if len(parts) != len(inst.path) or k >= len(parts):
+                _LOG.warning(
+                    "Skipping instance %r: path length %d does not match id segments %d",
+                    inst.id, len(inst.path), len(parts),
+                )
+                continue
             mine = parts[k]
         else:
+            if not parts or not parts[0]:
+                _LOG.warning("Skipping malformed root instance %r", inst.id)
+                continue
             mine = parts[0]
         if mine not in own_ids:
             continue
@@ -234,7 +245,7 @@ def _draw_parts_list_column(sh: Sheet, lx0: float, ly0: float, rows: list[dict],
                             row_h: float = ROW_H) -> float:
     cols = _list_cols()
     y = ly0
-    font_sz = MIN_ASM_FONT_MM if row_h >= 5.2 else 2.1
+    font_sz = MIN_ASM_FONT_MM
     for r in rows:
         x = lx0
         vals = [str(r["find"]), r["part_number"], r["description"], f"{r['qty']:g}", r["unit"]]
@@ -246,8 +257,16 @@ def _draw_parts_list_column(sh: Sheet, lx0: float, ly0: float, rows: list[dict],
                 sh.add(Text(tx, y + row_h / 2, wrapped[0] if wrapped else "", font_sz,
                             anchor=anchor, owner="partslist", kind="label"))
             else:
-                lines = wrapped[:2] if len(wrapped) <= 2 else [wrapped[0], " ".join(wrapped[1:])]
-                pitch = min(2.7, (row_h - 1.2) / max(len(lines), 1))
+                if len(wrapped) <= 2:
+                    lines = wrapped
+                else:
+                    re_tail = tb.wrap_title_lines(" ".join(wrapped[1:]), font_sz, maxw)
+                    lines = [wrapped[0], re_tail[0]] if len(re_tail) == 1 else (
+                        wrapped[:3] if row_h >= 6.5 else wrapped[:2]
+                    )
+                    if len(wrapped) > len(lines):
+                        _LOG.warning("Parts list cell %s wrapped %d lines; capped at %d", name, len(wrapped), len(lines))
+                pitch = min(2.7, max(2.2, (row_h - 0.8) / max(len(lines), 1)))
                 ymid = y + row_h / 2.0
                 span = pitch * (len(lines) - 1)
                 tx = x + w / 2 if anchor == "middle" else x + 1.2
@@ -598,8 +617,38 @@ def assembly_sheet(d: AssemblyDraft, asm: str, meshes: dict[str, Mesh], shop: Sh
         note_lines = _wrap_numbered_notes(numbered, notes_max_w, 2.6)
 
     ny = fy0 + 6.0
+    max_notes_top = fy1 - 8.0 - 20.0
+    max_note_lines = max(1, int((max_notes_top - ny) // 4.6))
+    if len(note_lines) > max_note_lines:
+        _LOG.warning("Truncating %d note lines to %d lines to preserve view region", len(note_lines), max_note_lines)
+        if max_note_lines >= 2:
+            note_lines = note_lines[:max_note_lines - 1] + ["ADDITIONAL NOTES CONTINUED ON NEXT SHEET"]
+        else:
+            note_lines = note_lines[:1]
     notes_top = ny + len(note_lines) * 4.6
-    vx0, vy0, vx1, vy1 = fx0 + 8.0, notes_top + 10.0, tbr_probe[0] - 8.0, fy1 - 8.0
+    vx0, vy0, vy1 = fx0 + 8.0, notes_top + 10.0, fy1 - 8.0
+
+    lx0_probe, ly0_probe = tbr_probe[0], tbr_probe[3]
+    avail_pl_h = (fy1 - 10.0) - ly0_probe - HEAD_H
+    multi_col = bool(max_rows is None and rows and len(rows) * ROW_H > avail_pl_h)
+    if multi_col:
+        pl_row_h = max(5.2, avail_pl_h / len(rows))
+        max_per_col = max(1, int(avail_pl_h // pl_row_h))
+        all_chunks = [rows[i:i + max_per_col] for i in range(0, len(rows), max_per_col)]
+        min_pl_x = max(fx0 + 8.0, vx0 + 48.0)
+        cols_fit = max(1, 1 + int(max(0.0, lx0_probe - min_pl_x) // (LIST_W + 4.0)))
+        if len(all_chunks) > cols_fit:
+            _LOG.warning("Parts list needs %d columns; clamping to %d columns inside border", len(all_chunks), cols_fit)
+        col_chunks = all_chunks[:cols_fit]
+        pl_left_x = lx0_probe - (len(col_chunks) - 1) * (LIST_W + 4.0)
+    else:
+        pl_row_h = ROW_H
+        col_chunks = [rows] if rows else []
+        pl_left_x = lx0_probe
+
+    vx1 = min(tbr_probe[0] - 8.0, pl_left_x - 8.0)
+    if not (vx0 < vx1 and vy0 < vy1):
+        raise ValueError(f"Invalid assembly sheet view box: ({vx0}, {vy0}, {vx1}, {vy1})")
     bodies, own = _bodies(d, asm, meshes, exploded=(exploded and not is_ortho))
 
     scale_str = "NTS"
@@ -622,19 +671,12 @@ def assembly_sheet(d: AssemblyDraft, asm: str, meshes: dict[str, Mesh], shop: Sh
 
     # ---- parts list, rows rising from the title block (find 1 at the bottom)
     lx0, ly0 = title[0], title[3]
-    avail_pl_h = (fy1 - 10.0) - ly0 - HEAD_H
-    if max_rows is None and rows and len(rows) * ROW_H > avail_pl_h:
-        row_h = max(3.9, avail_pl_h / len(rows))
-        max_per_col = max(1, int(avail_pl_h // row_h))
-        col_chunks = [rows[i:i + max_per_col] for i in range(0, len(rows), max_per_col)]
-        pl_left_x = lx0
+    if multi_col:
         for ci, chunk in enumerate(col_chunks):
             cx0 = lx0 - ci * (LIST_W + 4.0)
-            pl_left_x = min(pl_left_x, cx0)
             base_y = ly0 if ci == 0 else fy0 + 4.0
             _draw_parts_list_column(sh, cx0, base_y, chunk,
-                                    heading="PARTS LIST" if ci == 0 else "PARTS LIST (CONT.)", row_h=row_h)
-        vx1 = min(vx1, pl_left_x - 8.0)
+                                    heading="PARTS LIST" if ci == 0 else "PARTS LIST (CONT.)", row_h=pl_row_h)
     else:
         _draw_parts_list_column(sh, lx0, ly0, rows, heading="PARTS LIST")
     # ---- notes, bottom left
@@ -721,6 +763,8 @@ def assembly_sheet(d: AssemblyDraft, asm: str, meshes: dict[str, Mesh], shop: Sh
                     sh.add(Text(bx, by, str(find), 3.2, layer=TEXT, owner="balloon", kind="balloon", tag=tag))
             else:
                 for bi, b in enumerate(bodies):
+                    if b.key not in finds:
+                        continue
                     if bi in vis_anchor:  # a visible point of the body; else its centre
                         c = vis_anchor[bi]
                     else:
@@ -728,7 +772,10 @@ def assembly_sheet(d: AssemblyDraft, asm: str, meshes: dict[str, Mesh], shop: Sh
                         c = tuple(R.project_pts(((lo + hi) / 2)[None, :])[0])
                     if b.key not in anchors or bi in vis_anchor:
                         anchors.setdefault(b.key, []).append((c[0] * s + dx, c[1] * s + dy))
-                pts_by = sorted(((finds[k], v[0][0], v[0][1], k) for k, v in anchors.items()), key=lambda t: t[0])
+                pts_by = sorted(
+                    ((finds[k], v[0][0], v[0][1], k) for k, v in anchors.items() if k in finds),
+                    key=lambda t: t[0],
+                )
                 placed_bals = place_balloons(
                     pts_by, (ex0, ey0, ex1, ey1), (vx0, vy0, vx1, vy1), bal_r,
                     min_sep=MIN_BALLOON_SEP_MM if strict_balloons else 0.0,
@@ -743,7 +790,11 @@ def assembly_sheet(d: AssemblyDraft, asm: str, meshes: dict[str, Mesh], shop: Sh
                     tag = {"balloon": find, "characteristic-id": f"line-{lid}"}
                     sh.add(Circle(bx, by, bal_r, layer=DIMS, style="medium", owner="balloon", tag=tag))
                     sh.add(Text(bx, by, str(find), 3.2, layer=TEXT, owner="balloon", kind="balloon", tag=tag))
-            missing = [r for r in rows if r["line"] not in anchors and bom.items[r["part_number"]].kind != "consumable"]
+            missing = [
+                r for r in rows
+                if r["line"] not in anchors
+                and ((it_m := bom.items.get(r["part_number"])) is None or it_m.kind != "consumable")
+            ]
             if missing:
                 sh.add(Text(vx0, vy1 - 2.0, "Not shown (no model): find " + ", ".join(str(r["find"]) for r in missing),
                             2.5, anchor="start", owner="view", kind="note"))
@@ -763,11 +814,14 @@ def place_balloons(anchors: list[tuple], ext: tuple, box: tuple, r: float, *,
     if not anchors:
         return []
     cx, cy = (ext[0] + ext[2]) / 2, (ext[1] + ext[3]) / 2
-    rx = min((ext[2] - ext[0]) / 2 + 3 * r, (box[2] - box[0]) / 2 - r - 1)
-    ry = min((ext[3] - ext[1]) / 2 + 3 * r, (box[3] - box[1]) / 2 - r - 1)
-    rx, ry = max(rx, 4 * r), max(ry, 4 * r)
-    cx = min(max(cx, box[0] + rx + r), box[2] - rx - r)
-    cy = min(max(cy, box[1] + ry + r), box[3] - ry - r)
+    max_rx = max(1e-3, (box[2] - box[0]) / 2 - r - 1)
+    max_ry = max(1e-3, (box[3] - box[1]) / 2 - r - 1)
+    rx = min(max((ext[2] - ext[0]) / 2 + 3 * r, min(4 * r, max_rx)), max_rx)
+    ry = min(max((ext[3] - ext[1]) / 2 + 3 * r, min(4 * r, max_ry)), max_ry)
+    lo_cx, hi_cx = box[0] + rx + r, box[2] - rx - r
+    lo_cy, hi_cy = box[1] + ry + r, box[3] - ry - r
+    cx = (box[0] + box[2]) / 2 if lo_cx > hi_cx else min(max(cx, lo_cx), hi_cx)
+    cy = (box[1] + box[3]) / 2 if lo_cy > hi_cy else min(max(cy, lo_cy), hi_cy)
     ang = sorted(((math.atan2((a[2] - cy) / ry, (a[1] - cx) / rx), a) for a in anchors), key=lambda t: t[0])
     n = len(ang)
     per = math.pi * (rx + ry)  # ellipse perimeter (approximately)
@@ -803,14 +857,21 @@ def place_balloons(anchors: list[tuple], ext: tuple, box: tuple, r: float, *,
                         d_bot, d_top = p[1] - sil_y0, sil_y1 - p[1]
                         m_d = min(d_left, d_right, d_bot, d_top)
                         if m_d == d_left and sil_x0 >= lo_x:
-                            p[0] = sil_x0
+                            if p[0] != sil_x0:
+                                p[0] = sil_x0
+                                changed = True
                         elif m_d == d_right and sil_x1 <= hi_x:
-                            p[0] = sil_x1
+                            if p[0] != sil_x1:
+                                p[0] = sil_x1
+                                changed = True
                         elif m_d == d_bot and sil_y0 >= lo_y:
-                            p[1] = sil_y0
+                            if p[1] != sil_y0:
+                                p[1] = sil_y0
+                                changed = True
                         elif sil_y1 <= hi_y:
-                            p[1] = sil_y1
-                        changed = True
+                            if p[1] != sil_y1:
+                                p[1] = sil_y1
+                                changed = True
             if min_sep > 0 and n > 1:
                 for i in range(n):
                     for j in range(i + 1, n):
@@ -819,11 +880,14 @@ def place_balloons(anchors: list[tuple], ext: tuple, box: tuple, r: float, *,
                         if dist < min_sep - 1e-4:
                             ux, uy = (dx / dist, dy / dist) if dist > 1e-6 else (1.0, 0.0)
                             push = (min_sep - dist) / 2.0 + 0.05
+                            old_i = (pts[i][0], pts[i][1])
+                            old_j = (pts[j][0], pts[j][1])
                             pts[i][0] = min(max(pts[i][0] - ux * push, lo_x), hi_x)
                             pts[i][1] = min(max(pts[i][1] - uy * push, lo_y), hi_y)
                             pts[j][0] = min(max(pts[j][0] + ux * push, lo_x), hi_x)
                             pts[j][1] = min(max(pts[j][1] + uy * push, lo_y), hi_y)
-                            changed = True
+                            if (pts[i][0], pts[i][1]) != old_i or (pts[j][0], pts[j][1]) != old_j:
+                                changed = True
             if not changed:
                 break
     return [(a, (p[0], p[1])) for (_, a), p in zip(ang, pts)]
@@ -854,13 +918,13 @@ def write_drawings(d: AssemblyDraft, meshes: dict[str, Mesh], out_dir: str | Pat
         meta = {"creator": t.pdf_creator, "producer": t.pdf_producer, "author": t.pdf_author}
     for i, so in enumerate(sheets, start=1):
         stem = f"assembly_{i:02d}_{_safe(so.assembly)}"
-        p = out / f"{stem}.svg"
+        p = _contained_path(out, f"{stem}.svg")
         write_svg(so.sheet, str(p), watermark=eff_wm)
         svgs.append(p)
-        q = out / f"{stem}.dxf"
+        q = _contained_path(out, f"{stem}.dxf")
         write_dxf(so.sheet, str(q))
         dxfs.append(q)
-    book = out / "assembly_drawing.pdf"
+    book = _contained_path(out, "assembly_drawing.pdf")
     write_pdf_pages([so.sheet for so in sheets], str(book), title=f"{d.root} assembly drawings", metadata=meta,
                     watermark=eff_wm)
     return {"svg": svgs, "dxf": dxfs, "pdf": [book], "sheets": [so.assembly for so in sheets]}
@@ -918,7 +982,7 @@ def _render_standalone_consumable_sheet(
         y -= rh
     # Keep spec table clear above title block
     _ = tbr
-    stem = out_dir / f"{_safe(pn)}_{_safe(rev)}"
+    stem = _contained_path(out_dir, f"{_safe(pn)}_{_safe(rev)}")
     p_svg, p_pdf, p_dxf = str(stem) + ".svg", str(stem) + ".pdf", str(stem) + ".dxf"
     meta = None
     if tbo is not None:
@@ -926,7 +990,11 @@ def _render_standalone_consumable_sheet(
     write_svg(sh, p_svg, watermark=watermark)
     write_pdf(sh, p_pdf, title=f"{pn} rev {rev} consumable spec", metadata=meta, watermark=watermark)
     write_dxf(sh, p_dxf)
-    return {"part_number": pn, "svg": p_svg, "pdf": p_pdf, "dxf": p_dxf, "ready": True}
+    texts_out = list(sh.texts())
+    has_ellipsis = any("..." in el.s or "\u2026" in el.s for el in texts_out)
+    min_font_ok = min((el.size for el in texts_out), default=MIN_ASM_FONT_MM) >= MIN_ASM_FONT_MM - 1e-6
+    ready = bool(tbr) and min_font_ok and not has_ellipsis
+    return {"part_number": pn, "svg": p_svg, "pdf": p_pdf, "dxf": p_dxf, "ready": ready}
 
 
 def write_consumable_spec_sheets(d: AssemblyDraft, out_dir: str | Path, shop: ShopConfig | None = None,
@@ -956,17 +1024,16 @@ def write_consumable_spec_sheets(d: AssemblyDraft, out_dir: str | Path, shop: Sh
         from mfgr.families.plans import draft_consumable
         from mfgr.model import PartInput
         from mfgr.pipeline import drawing_options
-        from mfgr.routing.shop import demo_shop
-        special_renderer = (draft_consumable_drawing, draft_consumable, PartInput, drawing_options, demo_shop)
+        special_renderer = (draft_consumable_drawing, draft_consumable, PartInput, drawing_options)
     except ImportError:
         special_renderer = None
 
     for pn in sorted(k for k, v in d.mbom.items.items() if v.kind == "consumable"):
         it = d.mbom.items[pn]
         rev = (it.revision if it.revision and it.revision != "A" else d.revision) or "A"
-        if special_renderer is not None:
-            draft_cons_dwg, draft_cons_plan, PartInput_, drawing_opts_, demo_shop_ = special_renderer
-            shop_cfg = shop or demo_shop_()
+        if special_renderer is not None and shop is not None:
+            draft_cons_dwg, draft_cons_plan, PartInput_, drawing_opts_ = special_renderer
+            shop_cfg = shop
             notes = []
             if used_in.get(pn):
                 ops_txt = ", ".join(used_in[pn][:4])
@@ -983,7 +1050,7 @@ def write_consumable_spec_sheets(d: AssemblyDraft, out_dir: str | Path, shop: Sh
             opts = drawing_opts_(p, None, shop_cfg)
             if watermark is not None:
                 opts["watermark"] = watermark
-            dr = draft_cons_dwg(p, None, plan, str(out / _safe(pn)), notes=notes, options=opts)
+            dr = draft_cons_dwg(p, None, plan, str(_contained_path(out, _safe(pn))), notes=notes, options=opts)
             generated.append({"part_number": pn, "svg": dr.svg_path, "pdf": dr.pdf_path, "dxf": dr.dxf_path,
                               "ready": dr.confidence.ready})
         else:
@@ -991,7 +1058,7 @@ def write_consumable_spec_sheets(d: AssemblyDraft, out_dir: str | Path, shop: Sh
                 pn=it.part_number, rev=rev, description=it.description or it.part_number,
                 unit=unit_for.get(pn, "ea"), supplier=it.supplier, mpn=it.mpn,
                 cure_min=it.cure_min, used_ops=used_in.get(pn, []),
-                out_dir=out / _safe(pn), shop=shop, date=date, watermark=watermark,
+                out_dir=_contained_path(out, _safe(pn)), shop=shop, date=date, watermark=watermark,
             ))
     return generated
 
@@ -999,7 +1066,19 @@ def write_consumable_spec_sheets(d: AssemblyDraft, out_dir: str | Path, shop: Sh
 def _safe(s: str) -> str:
     import re
 
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", s)
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(s or "").strip())
+    while ".." in cleaned:
+        cleaned = cleaned.replace("..", "_")
+    cleaned = cleaned.strip(".").lstrip("-")
+    return cleaned or "item"
+
+
+def _contained_path(base_dir: Path, rel: str | Path) -> Path:
+    base_res = base_dir.resolve()
+    cand = (base_dir / rel).resolve()
+    if not cand.is_relative_to(base_res):
+        raise ValueError(f"path {rel!r} escapes output directory {base_dir}")
+    return cand
 
 
 from .ga import (  # noqa: E402

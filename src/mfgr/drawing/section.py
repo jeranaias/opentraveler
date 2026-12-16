@@ -41,7 +41,11 @@ def section_view(shape, name: str, A, V, depth: float, frame_of: View) -> View |
     if not v.visible:
         return None
     v.bbox = frame_of.bbox
-    v.hatch = _cut_faces(rest, x, y, z, depth)
+    v.hatch, dropped = _cut_faces(rest, x, y, z, depth)
+    if dropped:
+        import logging
+        logging.getLogger(__name__).debug(
+            "section_view: %d wire loop(s) dropped (< 3 chained points)", dropped)
     v.visible = _clear_of_cut(v.visible, v.hatch)
     v.section = "A"
     return v
@@ -106,8 +110,10 @@ def _clear_of_cut(polys, faces, inset: float = 0.25):
     return merged
 
 
-def _cut_faces(shape, x, y, z, depth) -> list[list[list[tuple[float, float]]]]:
-    """Faces lying in the cutting plane, each as a list of 2D loops (view coords)."""
+def _cut_faces(shape, x, y, z, depth) -> tuple[list[list[list[tuple[float, float]]]], int]:
+    """Faces lying in the cutting plane, each as a list of 2D loops (view coords).
+    Returns (loops, dropped_wires) where dropped_wires counts wire loops discarded
+    for having fewer than 3 chained points."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.GeomAbs import GeomAbs_Plane
     from OCP.TopAbs import TopAbs_FACE, TopAbs_WIRE
@@ -119,6 +125,7 @@ def _cut_faces(shape, x, y, z, depth) -> list[list[list[tuple[float, float]]]]:
         return f(s)
 
     out = []
+    dropped_wires = 0
     ex = TopExp_Explorer(shape, TopAbs_FACE)
     while ex.More():
         face = cast(ex.Current(), "Face")
@@ -143,9 +150,11 @@ def _cut_faces(shape, x, y, z, depth) -> list[list[list[tuple[float, float]]]]:
             pts = _chain(segs)
             if len(pts) >= 3:
                 loops.append(pts)
+            else:
+                dropped_wires += 1
         if loops:
             out.append(loops)
-    return out
+    return out, dropped_wires
 
 
 def _edge_pts(edge, x, y) -> list[tuple[float, float]]:
@@ -231,21 +240,30 @@ def hatch_lines(loops: list[list[tuple[float, float]]], pitch: float, angle_deg:
     if not pts:
         return []
     ts = [p[0] * nrm[0] + p[1] * nrm[1] for p in pts]
+    # Precompute per-edge (x1, y1, x2, y2, t_min, t_max) for scan-line pruning
+    edges = []
+    for lp in loops:
+        for (x1, y1), (x2, y2) in zip(lp, lp[1:] + lp[:1]):
+            ta = x1 * nrm[0] + y1 * nrm[1]
+            tb = x2 * nrm[0] + y2 * nrm[1]
+            edges.append((x1, y1, x2, y2, min(ta, tb), max(ta, tb)))
     out = []
     k0 = math.floor(min(ts) / pitch) + 1
     k1 = math.ceil(max(ts) / pitch)
     for k in range(k0, k1):
         c = k * pitch
         xs = []
-        for lp in loops:
-            for (x1, y1), (x2, y2) in zip(lp, lp[1:] + lp[:1]):
-                t1 = x1 * nrm[0] + y1 * nrm[1] - c
-                t2 = x2 * nrm[0] + y2 * nrm[1] - c
-                if (t1 > 0) == (t2 > 0) or t1 == t2:
-                    continue
-                u = t1 / (t1 - t2)
-                px, py = x1 + u * (x2 - x1), y1 + u * (y2 - y1)
-                xs.append(px * d[0] + py * d[1])
+        for x1, y1, x2, y2, t_lo, t_hi in edges:
+            # skip edges whose t-range does not straddle this scan line
+            if t_hi < c or t_lo > c:
+                continue
+            t1 = x1 * nrm[0] + y1 * nrm[1] - c
+            t2 = x2 * nrm[0] + y2 * nrm[1] - c
+            if (t1 > 0) == (t2 > 0) or t1 == t2:
+                continue
+            u = t1 / (t1 - t2)
+            px, py = x1 + u * (x2 - x1), y1 + u * (y2 - y1)
+            xs.append(px * d[0] + py * d[1])
         xs.sort()
         for s0, s1 in zip(xs[0::2], xs[1::2]):
             out.append((c * nrm[0] + s0 * d[0], c * nrm[1] + s0 * d[1],
@@ -478,9 +496,13 @@ def removed_section(shape, A, V, depth: float, letter: str) -> View | None:
         cut.Build()
         if not cut.IsDone():
             return None
-        faces = _cut_faces(cut.Shape(), x, y, z, depth)
+        faces, dropped = _cut_faces(cut.Shape(), x, y, z, depth)
     except Exception:
         return None
+    if dropped:
+        import logging
+        logging.getLogger(__name__).debug(
+            "removed_section: %d wire loop(s) dropped (< 3 chained points)", dropped)
     if not faces:
         return None
     v = View(f"sec{letter}", x, y, z)
@@ -543,4 +565,7 @@ def plan_removed_sections(shape, geo, views: dict, orient, first_letter: str, ta
         letter = chr(ord(letter) + 1)
         while letter in taken or letter in "IOQ":
             letter = chr(ord(letter) + 1)
+        # Guard against exceeding 'Z': stop if we would overflow
+        if ord(letter) > ord('Z'):
+            break
     return out

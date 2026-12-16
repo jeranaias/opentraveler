@@ -19,19 +19,47 @@ STAGES = {
 }
 
 NOT_MERGED = "module not merged yet"
+_PROBE_CACHE: dict[tuple[str, tuple[str, str]], tuple[object | None, str | None]] = {}
 
 
-def probe(name: str):
+def clear_probe_cache() -> None:
+    _PROBE_CACHE.clear()
+
+
+def probe(name: str, *, use_cache: bool = True):
     """Return (callable_or_class, None) or (None, human-readable reason)."""
-    mod, attr = STAGES[name]
+    entry = STAGES.get(name)
+    if entry is None:
+        return None, f"unknown stage: {name}"
+    cache_key = (name, entry)
+    if use_cache and cache_key in _PROBE_CACHE:
+        return _PROBE_CACHE[cache_key]
+    mod, attr = entry
     try:
         m = importlib.import_module(mod)
-    except ImportError as e:
-        return None, f"{NOT_MERGED}: {mod} ({e})"
-    fn = getattr(m, attr, None)
+        fn = getattr(m, attr, None)
+    except Exception as e:  # noqa: BLE001 - capture any import-time or lookup error as stage unavailability
+        res = (None, f"{NOT_MERGED}: {mod} ({type(e).__name__}: {e})")
+        if use_cache:
+            _PROBE_CACHE[cache_key] = res
+        return res
     if fn is None:
-        return None, f"{NOT_MERGED}: {mod}.{attr}"
-    return fn, None
+        res = (None, f"{NOT_MERGED}: {mod}.{attr}")
+    else:
+        res = (fn, None)
+    if use_cache:
+        _PROBE_CACHE[cache_key] = res
+    return res
+
+
+def verify_stages_contract() -> list[str]:
+    """Assert every registered (module, attr) pair in STAGES resolves cleanly."""
+    missing = []
+    for name in STAGES:
+        _fn, reason = probe(name, use_cache=False)
+        if reason is not None:
+            missing.append(f"{name}: {reason}")
+    return missing
 
 
 def available() -> dict[str, str | None]:

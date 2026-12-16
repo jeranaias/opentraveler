@@ -2091,7 +2091,11 @@ export const SHOP_META: ShopMeta = deepFreeze<ShopMeta>({
   "bench",
   "anneal",
   "insert",
-  "proof_test"
+  "proof_test",
+  "bond",
+  "paint",
+  "kit_out",
+  "test"
  ],
  "min_rows_model": 40,
  "min_rows_wc": 8,

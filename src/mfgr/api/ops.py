@@ -9,6 +9,10 @@ Routes (mounted by :func:`mfgr.api.app.create_app`, behind the same identity che
 ``POST /settings/connection/mapping``  shop work centers and materials against the mapping
 ``GET /settings/people``     auth mode, who may approve, names seen in the audit trail
 
+The four settings routes are admin routes: they need the ``approver`` role and answer
+403 to anyone else (a reviewer, or a request with no identity at all). Nothing is read,
+no Carbon call is made and no mapping or roster is disclosed before that check.
+
 Every release row is built from stored records only: the release job (who asked, when,
 the Carbon result), the append-only audit trail (who approved, when, the signed content
 hash) and refusals recorded when a release request was turned down. Nothing is sampled
@@ -17,18 +21,23 @@ or seeded; with no jobs and no refusals the register is empty.
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
+import json
 import logging
 import os
 import re
+from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote, unquote
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
+from mfgr.api.carbon import redact_error
 from mfgr.api.store import NotFound, now
 
 log = logging.getLogger(__name__)
@@ -37,6 +46,9 @@ log = logging.getLogger(__name__)
 REFUSED_ACTION = "release_refused"
 #: prefix of the release flag written when the approver released without the drawing
 WITHHELD_PREFIX = "drawing: not released"
+DEFAULT_RELEASES_LIMIT = 200
+MAX_RELEASES_LIMIT = 500
+MAX_TOOL_PAGES = 200
 
 
 # ---------------------------------------------------------------- release register
@@ -44,34 +56,92 @@ WITHHELD_PREFIX = "drawing: not released"
 #: an error text that reports an exception: "[step: ]SomeError: ..."
 _EXC = re.compile(r"^(?:\w+: )?[A-Z]\w*(?:Error|Exception|Exhausted|Timeout|Fault|Failure)")
 
+
+def _parse_ts(val: Any) -> datetime | None:
+    if not val or not isinstance(val, str):
+        return None
+    s = val.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _ts_gt(a: Any, b: Any) -> bool:
+    da, db = _parse_ts(a), _parse_ts(b)
+    if da is not None and db is not None:
+        return da > db
+    return str(a or "") > str(b or "")
+
+
+def _ts_eq(a: Any, b: Any) -> bool:
+    da, db = _parse_ts(a), _parse_ts(b)
+    if da is not None and db is not None:
+        return da == db
+    return (a or "") == (b or "")
+
+
 def record_refusal(svc, draft_id: str, actor: Identity | str, reason: str) -> None:
     """Write a refused release request to the audit trail (append-only)."""
-    user = actor.user if isinstance(actor, Identity) else actor
-    stamp = actor.stamp() if isinstance(actor, Identity) else None
     try:
         svc.store.get_draft(draft_id)
     except NotFound:
         return
-    svc.store.audit(draft_id, user or "unknown", REFUSED_ACTION, "status", None,
-                    {"target": svc.carbon.target()}, reason=reason, auth=stamp)
+    user = getattr(actor, "user", None) if isinstance(actor, Identity) else actor
+    stamp = None
+    stamp_fn = getattr(actor, "stamp", None)
+    if callable(stamp_fn):
+        try:
+            stamp = stamp_fn()
+        except Exception as exc:  # noqa: BLE001 - still record the refusal without auth metadata
+            log.warning("record_refusal: actor stamp failed (%s: %s)", type(exc).__name__, exc)
+    target: dict[str, Any] = {}
+    carbon = getattr(svc, "carbon", None)
+    target_fn = getattr(carbon, "target", None)
+    if callable(target_fn):
+        try:
+            target = dict(target_fn() or {})
+        except Exception as exc:  # noqa: BLE001 - still record the refusal without target metadata
+            log.warning("record_refusal: carbon target failed (%s: %s)", type(exc).__name__, exc)
+    svc.store.audit(draft_id, str(user or "unknown"), REFUSED_ACTION, "status", None,
+                    {"target": target}, reason=reason, auth=stamp)
 
 
 def _approval_before(trail: list[dict], at: str) -> dict:
     """The approval in force at ``at``: the last ``approve`` row at or before it, with the
     ``sign`` row (content hash) and any ``release_without_drawing`` row written with it."""
+    ordered = [
+        row
+        for _, row in sorted(
+            enumerate(trail or []),
+            key=lambda it: (
+                _parse_ts(it[1].get("at")) or datetime.min.replace(tzinfo=timezone.utc),
+                str(it[1].get("at") or ""),
+                it[0],
+            ),
+        )
+    ]
     appr: dict[str, Any] = {}
-    for row in trail:
-        if row["at"] > at:
+    for row in ordered:
+        row_at = row.get("at")
+        if _ts_gt(row_at, at):
             break
-        if row["action"] == "approve":
-            appr = {"approved_by": row["actor"], "approved_at": row["at"],
-                    "auth_mode": (row.get("auth") or {}).get("mode"), "content_sha256": None,
+        action = row.get("action")
+        if action == "approve":
+            auth_info = row.get("auth") if isinstance(row.get("auth"), dict) else {}
+            appr = {"approved_by": row.get("actor"), "approved_at": row_at,
+                    "auth_mode": auth_info.get("mode"), "content_sha256": None,
                     "without_drawing": None}
-        elif row["action"] == "sign" and appr and row["at"] == appr["approved_at"]:
-            appr["content_sha256"] = row["new"]
-        elif row["action"] == "release_without_drawing" and appr and row["at"] == appr["approved_at"]:
+        elif action == "sign" and appr and _ts_eq(row_at, appr.get("approved_at")):
+            appr["content_sha256"] = row.get("new")
+        elif action == "release_without_drawing" and appr and _ts_eq(row_at, appr.get("approved_at")):
             appr["without_drawing"] = row.get("reason") or "released without the drawing"
-        elif row["action"] == "approval_revoked":
+        elif action in ("approval_revoked", "approval_void"):
             appr = {}
     return appr
 
@@ -147,77 +217,187 @@ def _outcome(job: dict) -> tuple[str, str | None]:
     return "failed", err
 
 
-def _draft_info(svc, cache: dict, draft_id: str) -> dict:
+def _draft_info(svc, cache: dict, draft_id: str, *, include_trail: bool = True) -> dict:
     if draft_id not in cache:
         try:
             d = svc.store.get_draft(draft_id)
             meta = svc.store.draft_meta(draft_id)
             cache[draft_id] = {"part_number": d.part.part_number, "part_revision": d.part.revision,
                                "description": d.part.description, "project": d.part.project,
-                               "draft_revision": meta["revision"],
-                               "trail": svc.store.audit_trail(draft_id)}
+                               "draft_revision": meta["revision"], "trail": None}
         except NotFound:
             cache[draft_id] = {"part_number": None, "part_revision": None, "description": "",
                                "project": None, "draft_revision": None, "trail": []}
-    return cache[draft_id]
+    entry = cache[draft_id]
+    if include_trail and entry["trail"] is None:
+        entry["trail"] = svc.store.audit_trail(draft_id)
+    return entry
 
 
-def release_records(svc) -> list[dict]:
+def _build_job_record(svc, cache: dict, job: dict) -> dict:
+    info = _draft_info(svc, cache, job["draft_id"], include_trail=True)
+    appr = _approval_before(info["trail"], job["created_at"])
+    res = job.get("result") or {}
+    result, reason = _outcome(job)
+    target = job.get("target") or {}
+    carbon = {"item_id": res.get("carbon_item_id"), "make_method_id": res.get("carbon_make_method_id"),
+              "inspection_plan_id": res.get("carbon_inspection_plan_id"),
+              "operations": len(res.get("carbon_operation_ids") or [])}
+    return {
+        "id": job["id"], "job_id": job["id"], "draft_id": job["draft_id"],
+        "part_number": info["part_number"], "part_revision": info["part_revision"],
+        "description": info["description"], "project": info["project"],
+        "draft_revision": info["draft_revision"],
+        "requested_by": job["requested_by"], "requested_at": job["created_at"],
+        "approved_by": appr.get("approved_by"), "approved_at": appr.get("approved_at"),
+        "approval_auth": appr.get("auth_mode"), "content_sha256": appr.get("content_sha256"),
+        "released_at": job["updated_at"] if result == "released" else None,
+        "finished_at": None if result == "in_progress" else job["updated_at"],
+        "target": {"backend": target.get("backend") or job["backend"],
+                   "instance": target.get("instance"), "app_url": target.get("app_url"),
+                   "recorded": bool(target)},
+        "carbon": carbon, "links": _links(target.get("app_url"), carbon),
+        "result": result, "reason": reason, "state": job["state"],
+        "readback_diff": list(res.get("readback_diff") or []),
+        "warnings": [w for w in res.get("warnings") or [] if not str(w).startswith(WITHHELD_PREFIX)],
+        "attachments": _attachments(res, target.get("backend") or job["backend"], appr, job["state"]),
+    }
+
+
+def _build_refusal_record(svc, cache: dict, row: dict) -> dict:
+    info = _draft_info(svc, cache, row["draft_id"], include_trail=True)
+    appr = _approval_before(info["trail"], row["at"])
+    target = (row.get("new") or {}).get("target") or {}
+    carbon = {"item_id": None, "make_method_id": None, "inspection_plan_id": None, "operations": 0}
+    return {
+        "id": f"refused-{row['seq']}", "job_id": None, "draft_id": row["draft_id"],
+        "part_number": info["part_number"], "part_revision": info["part_revision"],
+        "description": info["description"], "project": info["project"],
+        "draft_revision": info["draft_revision"],
+        "requested_by": row["actor"], "requested_at": row["at"],
+        "approved_by": appr.get("approved_by"), "approved_at": appr.get("approved_at"),
+        "approval_auth": appr.get("auth_mode"), "content_sha256": appr.get("content_sha256"),
+        "released_at": None, "finished_at": row["at"],
+        "target": {"backend": target.get("backend"), "instance": target.get("instance"),
+                   "app_url": target.get("app_url"), "recorded": bool(target)},
+        "carbon": carbon, "links": _links(None, carbon),
+        "result": "refused", "reason": row.get("reason") or "release refused", "state": "refused",
+        "readback_diff": [], "warnings": [],
+        "attachments": {"files": [], "drawing": "not attached: the release was refused",
+                        "drawing_withheld": None, "notes": []},
+    }
+
+
+def _release_candidates(svc) -> list[tuple[str, str, str, dict]]:
+    cands: list[tuple[str, str, str, dict]] = []
+    for job in svc.store.list_jobs():
+        cands.append((job.get("created_at") or "", str(job["id"]), "job", job))
+    for row in svc.store.audit_rows((REFUSED_ACTION,)):
+        rid = f"refused-{row['seq']}"
+        cands.append((row.get("at") or "", rid, "refusal", row))
+    cands.sort(key=lambda c: (c[0], c[1]), reverse=True)
+    return cands
+
+
+def _encode_rel_cursor(offset: int) -> str:
+    raw = json.dumps({"offset": offset}, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_rel_cursor(cursor: str) -> int:
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+        data = json.loads(raw)
+        off = int(data["offset"])
+        if off < 0:
+            raise ValueError("negative offset")
+        return off
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError("invalid release cursor") from exc
+
+
+def release_records(svc, *, limit: int | None = None, offset: int = 0) -> list[dict]:
     """Every release attempt, newest first: release jobs plus refused requests."""
+    cands = _release_candidates(svc)
+    if offset:
+        cands = cands[offset:]
+    if limit is not None:
+        cands = cands[:limit]
     cache: dict[str, dict] = {}
     out: list[dict] = []
-    for job in svc.store.list_jobs():
-        info = _draft_info(svc, cache, job["draft_id"])
-        appr = _approval_before(info["trail"], job["created_at"])
-        res = job.get("result") or {}
-        result, reason = _outcome(job)
-        target = job.get("target") or {}
-        carbon = {"item_id": res.get("carbon_item_id"), "make_method_id": res.get("carbon_make_method_id"),
-                  "inspection_plan_id": res.get("carbon_inspection_plan_id"),
-                  "operations": len(res.get("carbon_operation_ids") or [])}
-        out.append({
-            "id": job["id"], "job_id": job["id"], "draft_id": job["draft_id"],
-            "part_number": info["part_number"], "part_revision": info["part_revision"],
-            "description": info["description"], "project": info["project"],
-            "draft_revision": info["draft_revision"],
-            "requested_by": job["requested_by"], "requested_at": job["created_at"],
-            "approved_by": appr.get("approved_by"), "approved_at": appr.get("approved_at"),
-            "approval_auth": appr.get("auth_mode"), "content_sha256": appr.get("content_sha256"),
-            "released_at": job["updated_at"] if result == "released" else None,
-            "finished_at": None if result == "in_progress" else job["updated_at"],
-            "target": {"backend": target.get("backend") or job["backend"],
-                       "instance": target.get("instance"), "app_url": target.get("app_url"),
-                       "recorded": bool(target)},
-            "carbon": carbon, "links": _links(target.get("app_url"), carbon),
-            "result": result, "reason": reason, "state": job["state"],
-            "readback_diff": list(res.get("readback_diff") or []),
-            "warnings": [w for w in res.get("warnings") or [] if not str(w).startswith(WITHHELD_PREFIX)],
-            "attachments": _attachments(res, target.get("backend") or job["backend"], appr, job["state"]),
-        })
-    for row in svc.store.audit_rows((REFUSED_ACTION,)):
-        info = _draft_info(svc, cache, row["draft_id"])
-        appr = _approval_before(info["trail"], row["at"])
-        target = (row.get("new") or {}).get("target") or {}
-        carbon = {"item_id": None, "make_method_id": None, "inspection_plan_id": None, "operations": 0}
-        out.append({
-            "id": f"refused-{row['seq']}", "job_id": None, "draft_id": row["draft_id"],
-            "part_number": info["part_number"], "part_revision": info["part_revision"],
-            "description": info["description"], "project": info["project"],
-            "draft_revision": info["draft_revision"],
-            "requested_by": row["actor"], "requested_at": row["at"],
-            "approved_by": appr.get("approved_by"), "approved_at": appr.get("approved_at"),
-            "approval_auth": appr.get("auth_mode"), "content_sha256": appr.get("content_sha256"),
-            "released_at": None, "finished_at": row["at"],
-            "target": {"backend": target.get("backend"), "instance": target.get("instance"),
-                       "app_url": target.get("app_url"), "recorded": bool(target)},
-            "carbon": carbon, "links": _links(None, carbon),
-            "result": "refused", "reason": row.get("reason") or "release refused", "state": "refused",
-            "readback_diff": [], "warnings": [],
-            "attachments": {"files": [], "drawing": "not attached: the release was refused",
-                            "drawing_withheld": None, "notes": []},
-        })
-    out.sort(key=lambda r: (r["requested_at"] or "", r["id"]), reverse=True)
+    for _, _, kind, payload in cands:
+        if kind == "job":
+            out.append(_build_job_record(svc, cache, payload))
+        else:
+            out.append(_build_refusal_record(svc, cache, payload))
     return out
+
+
+def release_page(
+    svc,
+    *,
+    part: str | None = None,
+    approver: str | None = None,
+    result: str | None = None,
+    project: str | None = None,
+    q: str | None = None,
+    sort: str = "requested",
+    limit: int | None = None,
+    cursor: str | None = None,
+) -> dict:
+    """Paginated release register view with lazy draft/audit hydration."""
+    eff_limit = DEFAULT_RELEASES_LIMIT if limit is None else int(limit)
+    if not 1 <= eff_limit <= MAX_RELEASES_LIMIT:
+        raise HTTPException(422, f"limit must be between 1 and {MAX_RELEASES_LIMIT}")
+    offset = 0
+    if cursor:
+        try:
+            offset = _decode_rel_cursor(cursor)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    cands = _release_candidates(svc)
+    total = len(cands)
+    has_filters = any((part, approver, result, project, q))
+    if not has_filters and sort == "requested":
+        window = cands[offset : offset + eff_limit]
+        cache: dict[str, dict] = {}
+        shown = [
+            _build_job_record(svc, cache, p) if k == "job" else _build_refusal_record(svc, cache, p)
+            for _, _, k, p in window
+        ]
+        nxt = _encode_rel_cursor(offset + eff_limit) if offset + eff_limit < total else None
+        return {"releases": shown, "total": total, "filtered_total": total, "next_cursor": nxt}
+
+    # Filtered path still skips hydrating records that obviously mismatch result filter.
+    cache = {}
+    filtered_cands = cands
+    if result and not any((part, approver, project, q)):
+        want_res = result.strip().casefold()
+        kept: list[tuple[str, str, str, dict]] = []
+        for c in cands:
+            kind, payload = c[2], c[3]
+            cand_res = "refused" if kind == "refusal" else _outcome(payload)[0]
+            if cand_res == want_res:
+                kept.append(c)
+        filtered_cands = kept
+    if not any((part, approver, project, q)) and sort == "requested":
+        window = filtered_cands[offset : offset + eff_limit]
+        shown = [
+            _build_job_record(svc, cache, p) if k == "job" else _build_refusal_record(svc, cache, p)
+            for _, _, k, p in window
+        ]
+        nxt = _encode_rel_cursor(offset + eff_limit) if offset + eff_limit < len(filtered_cands) else None
+        return {"releases": shown, "total": total, "filtered_total": len(filtered_cands), "next_cursor": nxt}
+
+    rows = [
+        _build_job_record(svc, cache, p) if k == "job" else _build_refusal_record(svc, cache, p)
+        for _, _, k, p in filtered_cands
+    ]
+    matched = filter_records(rows, part, approver, result, project=project, q=q, sort=sort)
+    shown = matched[offset : offset + eff_limit]
+    nxt = _encode_rel_cursor(offset + eff_limit) if offset + eff_limit < len(matched) else None
+    return {"releases": shown, "total": total, "filtered_total": len(matched), "next_cursor": nxt}
 
 
 def filter_records(rows: list[dict], part: str | None = None, approver: str | None = None,
@@ -304,11 +484,12 @@ def _shop_state(svc) -> dict:
         own_name = True
     explicit = bool((os.environ.get("MFGR_SHOP_CONFIG") or "").strip())
     edited = False
-    if own_loader:
+    store = getattr(svc, "store", None)
+    if store is not None:
         from mfgr.api.shop import SHOP_ID
 
         try:
-            edited = bool(svc.store.audit_trail(SHOP_ID))
+            edited = bool(store.audit_trail(SHOP_ID))
         except Exception:  # noqa: BLE001 - no audit table yet is "not edited"
             edited = False
     configured = explicit or edited or own_name
@@ -336,12 +517,15 @@ def connection_status(svc, last_test: dict | None) -> dict:
 
 
 def _redact(text: str, cfg) -> str:
-    for secret in (cfg.api_key, cfg.db_url):
+    if not text:
+        return ""
+    out = redact_error(text, cfg)
+    for secret in (getattr(cfg, "api_key", None), getattr(cfg, "db_url", None)):
         if secret:
-            text = text.replace(secret, "[redacted]")
-    if cfg.api_url and cfg.api_url != (cfg.instance() or ""):
-        text = text.replace(cfg.api_url, cfg.instance() or "[redacted]")
-    return text
+            for variant in {secret, unquote(secret), quote(secret, safe="")}:
+                if variant and variant in out:
+                    out = out.replace(variant, "[redacted]")
+    return out
 
 
 def carbon_work_centers(backend) -> list[dict] | None:
@@ -371,13 +555,23 @@ def carbon_tools(backend) -> set[str] | None:
 
         out: set[str] = set()
         offset, page = 0, 100
-        while True:
+        prev_sig: tuple[Any, ...] | None = None
+        for _ in range(MAX_TOOL_PAGES):
             got = _rows(call("items/getTools", GetToolsArgs(limit=page, offset=offset)))
+            if not got:
+                return out
+            sig = tuple((r.get("readableIdWithRevision"), r.get("readableId"), r.get("id")) for r in got)
+            if sig == prev_sig and offset > 0:
+                log.warning("carbon_tools: pagination stalled at offset=%d", offset)
+                return out
+            prev_sig = sig
             out |= {str(r[k]) for r in got if r.get("active") is not False
                     for k in ("readableIdWithRevision", "readableId") if r.get(k)}
             if len(got) < page:
                 return out
             offset += page
+        log.warning("carbon_tools: reached page cap (%d)", MAX_TOOL_PAGES)
+        return out
     q = getattr(backend, "_q", None)
     company = getattr(backend, "company_id", None)
     if callable(q) and company:  # DbBackend
@@ -527,16 +721,31 @@ def people(svc) -> dict:
 
 # ---------------------------------------------------------------- router
 
+def require_approver(ident: Identity = Depends(auth.current_identity)) -> Identity:
+    """Gate for the admin/settings routes: only an approver may read the Carbon connection,
+    probe Carbon, read the shop-to-Carbon mapping or the approver roster.
+
+    Anyone without the ``approver`` role - a plain reviewer, or a request that carries no
+    identity at all - gets 403 before any of that is read or any Carbon call is made.
+    """
+    if not ident.has(APPROVER):
+        raise HTTPException(403, f"settings need the {APPROVER} role; "
+                                 f"{ident.user or 'this request'} has "
+                                 f"{', '.join(sorted(ident.roles)) or 'no role'}")
+    return ident
+
+
 def ops_router(svc) -> APIRouter:
     r = APIRouter(dependencies=[Depends(auth.current_identity)])
     state: dict[str, Any] = {"last_test": None}
 
     @r.get("/releases")
     def list_releases(part: str | None = None, approver: str | None = None, result: str | None = None,
-                      project: str | None = None, q: str | None = None, sort: str = "requested"):
-        rows = release_records(svc)
-        shown = filter_records(rows, part, approver, result, project=project, q=q, sort=sort)
-        return {"releases": shown, "total": len(rows), "backend": svc.carbon.backend}
+                      project: str | None = None, q: str | None = None, sort: str = "requested",
+                      limit: int | None = None, cursor: str | None = None):
+        res = release_page(svc, part=part, approver=approver, result=result,
+                           project=project, q=q, sort=sort, limit=limit, cursor=cursor)
+        return {**res, "backend": svc.carbon.backend}
 
     @r.get("/releases.csv")
     def releases_csv(part: str | None = None, approver: str | None = None, result: str | None = None,
@@ -547,20 +756,22 @@ def ops_router(svc) -> APIRouter:
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @r.get("/settings/connection")
-    def get_connection():
+    def get_connection(ident: Identity = Depends(require_approver)):
         return connection_status(svc, state["last_test"])
 
     @r.post("/settings/connection/test")
-    def post_test():
+    def post_test(ident: Identity = Depends(require_approver)):
+        # the approver is recorded before Carbon is contacted
+        log.info("Carbon connection test requested by %s (%s)", ident.user, ident.mode)
         state["last_test"] = run_connection_test(svc)
         return state["last_test"]
 
     @r.post("/settings/connection/mapping")
-    def post_mapping():
+    def post_mapping(ident: Identity = Depends(require_approver)):
         return check_mapping(svc)
 
     @r.get("/settings/people")
-    def get_people():
+    def get_people(ident: Identity = Depends(require_approver)):
         return people(svc)
 
     return r

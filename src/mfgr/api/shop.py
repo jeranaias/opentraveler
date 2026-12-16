@@ -26,7 +26,13 @@ row, field, message}]}``; problems the shop already had before the save are retu
 from __future__ import annotations
 
 import io
-from typing import Any
+import json
+import logging
+import os
+import tempfile
+import types
+from pathlib import Path
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
@@ -34,14 +40,17 @@ from fastapi.responses import PlainTextResponse
 from mfgr.api import auth
 from mfgr.api.auth import APPROVER, REVIEWER, Identity
 from mfgr.api.service import Conflict, Invalid, Service, carry_review, clean_reason, flags
-from mfgr.api.store import NotFound, now
+from mfgr.api.store import NotFound, content_hash, now
 from mfgr.model import DraftStatus, ShopConfig
 from mfgr.shopconf import csvio, links
 from mfgr.shopconf.store import SECTIONS, changed_rows, diff_section, get_section, is_empty, normalize, version
 from mfgr.shopconf.validate import P, parse_section, problems, with_section
 
+log = logging.getLogger(__name__)
+
 SHOP_ID = "shop"  # the audit trail's key for shop changes
 OPEN = (DraftStatus.drafted, DraftStatus.in_review)
+OUTSIDE_KIND = "outside"
 
 
 def _carbon(svc: Service) -> bool:
@@ -61,18 +70,35 @@ def meta() -> dict:
     """Pick lists and field definitions for the Shop page."""
     import dataclasses
 
-    from typing import get_args
-
     from mfgr.model import StockKind, ToolKind
     from mfgr.routing.calibration import MIN_ROWS_MODEL, MIN_ROWS_WC
     from mfgr.routing.shop import CUTTING_DATA, WorkCenterData
     from mfgr.shopio.shop_csv import KINDS
 
+    hints = get_type_hints(WorkCenterData)
     phys = []
     for f in dataclasses.fields(WorkCenterData):
-        d = f.default if f.default is not dataclasses.MISSING else None
-        phys.append({"key": f.name, "default": d if not isinstance(d, dict) else None,
-                     "type": "bool" if "bool" in str(f.type) else "map" if "dict" in str(f.type) else "number"})
+        hint = hints.get(f.name, f.type)
+        origin = get_origin(hint)
+        if origin is Union or isinstance(hint, types.UnionType):
+            non_none = [a for a in get_args(hint) if a is not type(None)]
+            base_type = non_none[0] if len(non_none) == 1 else hint
+        else:
+            base_type = hint
+        base_origin = get_origin(base_type) or base_type
+        if base_origin is dict or base_type is dict:
+            ftype = "map"
+        elif base_type is bool:
+            ftype = "bool"
+        else:
+            ftype = "number"
+        if f.default is not dataclasses.MISSING:
+            d = f.default
+        elif f.default_factory is not dataclasses.MISSING:
+            d = f.default_factory()
+        else:
+            d = None
+        phys.append({"key": f.name, "default": None if isinstance(d, dict) else d, "type": ftype})
     from mfgr.families import BUILTIN_KINDS, catalogue
 
     return {"kinds": list(dict.fromkeys([*KINDS, *BUILTIN_KINDS])),
@@ -128,12 +154,28 @@ class ShopApi:
                 out["version"] = version(old) if not diffs else out["version"]
                 out["affected"] = []
                 return out
+            # Compute affected drafts before mutating shop_file or SQLite so exceptions leave no partial commit.
+            affected = self.affected({s: changed_rows(d) for s, d in diffs.items()}, old)
+            shop_path = svc.shop_file.path
+            had_file = shop_path.is_file()
+            old_bytes = shop_path.read_bytes() if had_file else None
             svc.shop_file.write(new)
             at, why = now(), clean_reason(reason)
-            for s, d in diffs.items():
-                svc.store.audit(SHOP_ID, who, action, s, {"version": version(old)},
-                                {"version": out["version"], "diff": d}, at=at, reason=why)
-            out["affected"] = self.affected({s: changed_rows(d) for s, d in diffs.items()}, old)
+            try:
+                with svc.store.tx():
+                    for s, d in diffs.items():
+                        svc.store.audit(SHOP_ID, who, action, s, {"version": version(old)},
+                                        {"version": out["version"], "diff": d}, at=at, reason=why)
+            except BaseException:
+                try:
+                    if had_file and old_bytes is not None:
+                        shop_path.write_bytes(old_bytes)
+                    elif not had_file and shop_path.exists():
+                        shop_path.unlink()
+                except Exception:
+                    log.exception("failed to restore shop_file %s after audit failure", shop_path)
+                raise
+            out["affected"] = affected
             out["shop"] = new.model_dump(mode="json")
             if section is not None:
                 out["section"] = section
@@ -171,10 +213,38 @@ class ShopApi:
 
     # ---------- drafts a change addresses ----------
 
-    def _open_drafts(self):
+    def _open_drafts(self, project: str | None = None):
         st = self.svc.store
+        q_fn = getattr(st, "_q", None)
+        proj_filter = (project or "").strip() if project else ""
+        if callable(q_fn):
+            from mfgr.model import Draft
+
+            where = ["status IN (?, ?)"]
+            args: list[Any] = [DraftStatus.drafted.value, DraftStatus.in_review.value]
+            if proj_filter:
+                where.append("COALESCE(CAST(json_extract(data, '$.part.project') AS TEXT), '') = ?")
+                args.append(proj_filter)
+            rows = q_fn(
+                f"SELECT id, root_id, revision, data FROM drafts WHERE {' AND '.join(where)} ORDER BY created_at DESC",
+                tuple(args),
+            )
+            max_rev = {
+                r["root_id"]: int(r["max_rev"] or 0)
+                for r in q_fn("SELECT root_id, MAX(revision) AS max_rev FROM drafts GROUP BY root_id")
+            }
+            for r in rows:
+                if int(r["revision"] or 0) < max_rev.get(r["root_id"], 0):
+                    continue
+                d_obj = Draft.model_validate_json(r["data"])
+                if proj_filter and (d_obj.part.project or "").strip() != proj_filter:
+                    continue
+                yield d_obj
+            return
         for row in st.list_drafts():
             if row["status"] not in {s.value for s in OPEN}:
+                continue
+            if proj_filter and (row.get("project") or "").strip() != proj_filter:
                 continue
             if st.draft_meta(row["id"])["superseded_by"]:
                 continue
@@ -187,7 +257,7 @@ class ShopApi:
         shop = shop or self.shop()
         proj_filter = (project or "").strip()
         out = []
-        for d in self._open_drafts():
+        for d in self._open_drafts(project=proj_filter or None):
             if proj_filter and (d.part.project or "").strip() != proj_filter:
                 continue
             view = links.annotate({"flags": flags(d)}, d, shop, _carbon(self.svc))
@@ -207,21 +277,38 @@ class ShopApi:
             if cur.status not in OPEN:
                 raise Conflict(f"only a drafted or in-review draft is re-drafted for a shop change "
                                f"(this one is {cur.status.value})")
+            prior_status = cur.status.value
+            prior_sha256 = content_hash(cur)
             d = svc._editable(draft_id, who)
             before = flags(d)
             prev = svc._pipeline_values(d)
             new = svc.redraft_draft(d)  # in a worker when the job runner is on
             at = now()
-            new = new.model_copy(update={"status": DraftStatus.in_review})
+            # Transition via the validated state returned by svc._editable rather than blindly forcing status.
+            new = new.model_copy(update={"status": d.status})
             new, carried, merges = carry_review(d, new, prev, who, at)
+            actor_roles = sorted(actor.roles) if isinstance(actor, Identity) else None
+            if carried["unconfirmed"] and isinstance(actor, Identity) and not actor.has(APPROVER):
+                raise HTTPException(
+                    403,
+                    f"re-draft dropping confirmed confirmation(s) needs the {APPROVER} role; "
+                    f"{actor.user or 'this request'} has {', '.join(actor_roles) or 'no role'}",
+                )
             if carried["char"]:
                 new = svc._redraw(new, who)
             after = flags(new)
-            svc.store.audit(new.id, who, "redraft", "routing,inspection,drawing", {"flags": len(before)},
-                            {"flags": len(after), "questions": new.routing.questions,
-                             "kept_lines": sorted(carried["op"] + carried["char"]),
-                             "confirmation_dropped": carried["unconfirmed"], "merges": len(merges)},
-                            at=at, reason="shop configuration changed")
+            after_sha256 = content_hash(new)
+            audit_new: dict[str, Any] = {
+                "flags": len(after), "questions": new.routing.questions,
+                "kept_lines": sorted(carried["op"] + carried["char"]),
+                "confirmation_dropped": carried["unconfirmed"], "merges": len(merges),
+                "status": new.status.value, "content_sha256": after_sha256,
+            }
+            if actor_roles is not None:
+                audit_new["actor_roles"] = actor_roles
+            svc.store.audit(new.id, who, "redraft", "routing,inspection,drawing",
+                            {"flags": len(before), "status": prior_status, "content_sha256": prior_sha256},
+                            audit_new, at=at, reason="shop configuration changed")
             for m in merges:
                 svc.store.audit(new.id, who, "merge_needed", f"{m['path']}.{m['field']}",
                                 {"before": m["before"], "redrafted": m["redrafted"]}, m["engineer"], at=at,
@@ -253,37 +340,80 @@ class ShopApi:
             p = per.pop(w.id, {"actual": 0, "engineer_edit": 0})
             used = p["actual"] + (p["engineer_edit"] if edits_used else 0)
             out.append({"work_center_id": w.id, "name": w.name, "kind": w.kind, **p, "rows": used,
-                        "calibrated": used >= MIN_ROWS_WC and w.kind != "outside"})
+                        "calibrated": used >= MIN_ROWS_WC and w.kind != OUTSIDE_KIND})
         for wid, p in per.items():  # history for a work center no longer in the shop
-            out.append({"work_center_id": wid, "name": None, "kind": None, **p, "rows": 0, "calibrated": False,
+            used = p["actual"] + (p["engineer_edit"] if edits_used else 0)
+            out.append({"work_center_id": wid, "name": None, "kind": None, **p, "rows": used, "calibrated": False,
                         "unknown": True})
         used_total = sum(x["rows"] for x in out)
+        unknown_rows = sum(x["rows"] for x in out if x.get("unknown"))
         return {"file": self.svc.history_path.name, "total": len(rows), "used": used_total,
-                "edits_used": edits_used, "min_rows_wc": MIN_ROWS_WC, "min_rows_model": MIN_ROWS_MODEL,
+                "unknown_rows": unknown_rows, "edits_used": edits_used,
+                "min_rows_wc": MIN_ROWS_WC, "min_rows_model": MIN_ROWS_MODEL,
                 "model": used_total >= MIN_ROWS_MODEL, "first_date": dates[0] if dates else None,
                 "last_date": dates[-1] if dates else None, "work_centers": out}
 
     def import_history(self, actor, text: str, dry_run: bool = False) -> dict:
-        from mfgr.shopio.history_csv import rows_from_actuals, write_history
+        from mfgr.shopio.history_csv import rows_from_actuals
+        from mfgr.shopio.shop_csv import _rows
 
         svc = self.svc
-        drafts = {}
-        for row in svc.store.list_drafts()[::-1]:  # oldest first: the latest draft per part wins
-            d = svc.store.get_draft(row["id"])
-            drafts[(d.part.part_number, d.part.revision)] = d
-        imp = rows_from_actuals(io.StringIO(text), drafts, self.shop())
-        out = {"summary": imp.summary(), "imported": len(imp.rows), "skipped": imp.skipped, "dry_run": dry_run}
-        if dry_run or not imp.rows:
-            out["affected"] = []
-            return out
         with svc._acting(actor) as who, svc._lock:
-            write_history(imp.rows, svc.history_path)
+            csv_keys = {
+                (r.get("part_number", ""), r.get("revision", "") or "A")
+                for r in _rows(io.StringIO(text))
+                if r.get("part_number")
+            }
+            drafts = {}
+            if csv_keys:
+                wanted_pns = {pn for pn, _ in csv_keys}
+                for row in svc.store.list_drafts()[::-1]:  # oldest first: the latest draft per part wins
+                    if row["part_number"] not in wanted_pns:
+                        continue
+                    row_rev = row.get("part_revision") or "A"
+                    if (row["part_number"], row_rev) not in csv_keys:
+                        continue
+                    d = svc.store.get_draft(row["id"])
+                    drafts[(d.part.part_number, d.part.revision)] = d
+            shop = self.shop()
+            imp = rows_from_actuals(io.StringIO(text), drafts, shop)
+            out = {"summary": imp.summary(), "imported": len(imp.rows), "skipped": imp.skipped, "dry_run": dry_run}
+            if dry_run or not imp.rows:
+                out["affected"] = []
+                return out
             wcs = sorted({r["work_center_id"] for r in imp.rows})
-            svc.store.audit(SHOP_ID, who, "history_import", "time_history", None,
-                            {"rows": len(imp.rows), "work_centers": wcs, "skipped": len(imp.skipped)},
-                            reason="actuals CSV import")
-        out["affected"] = self.affected({"time_history": set(wcs)})
-        return out
+            affected = self.affected({"time_history": set(wcs)}, shop)
+            hist_path = Path(svc.history_path)
+            hist_path.parent.mkdir(parents=True, exist_ok=True)
+            had_file = hist_path.is_file()
+            old_bytes = hist_path.read_bytes() if had_file else b""
+            sep = b"\n" if old_bytes and not old_bytes.endswith(b"\n") else b""
+            new_lines = "".join(json.dumps(r) + "\n" for r in imp.rows).encode("utf-8")
+            fd, tmp_name = tempfile.mkstemp(prefix=".hist_", suffix=".tmp", dir=str(hist_path.parent))
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(old_bytes + sep + new_lines)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                with svc.store.tx():
+                    svc.store.audit(SHOP_ID, who, "history_import", "time_history", None,
+                                    {"rows": len(imp.rows), "work_centers": wcs, "skipped": len(imp.skipped)},
+                                    reason="actuals CSV import")
+                    os.replace(tmp_path, hist_path)
+            except BaseException:
+                try:
+                    if tmp_path.exists():
+                        tmp_path.unlink()
+                    if had_file:
+                        hist_path.write_bytes(old_bytes)
+                    elif hist_path.exists():
+                        hist_path.unlink()
+                except Exception:
+                    log.exception("failed to restore history file %s after import rollback", hist_path)
+                raise
+            out["affected"] = affected
+            return out
 
 
 def router(svc: Service, asm_svc=None) -> APIRouter:

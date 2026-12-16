@@ -9,11 +9,14 @@ a calibrated model has something real to learn.
 from __future__ import annotations
 
 import datetime as _dt
+import logging
 import math
 
 import numpy as np
 
 from mfgr.model import BBox, Feature, FeatureKind, PartGeometry, PartInput, ShopConfig, StockKind, Tolerance, Vec3
+
+_log = logging.getLogger(__name__)
 
 K = FeatureKind
 
@@ -29,13 +32,24 @@ TRUE_SETUP_BIAS = {
 }
 
 
+def _finite_float(val: object, default: float) -> float:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        f = float(val)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return f if math.isfinite(f) else default
+
+
 def true_effect(feats: dict) -> float:
     """Multiplier on run time from effects the physics does not model."""
-    q = feats.get("quantity")
-    q = 25.0 if q is None or (isinstance(q, float) and math.isnan(q)) else max(float(q), 1.0)
+    q = max(_finite_float(feats.get("quantity"), 25.0), 1.0)
     learning = 1.0 + 0.3 / math.sqrt(q)  # small lots run slower
-    hard = 1.0 / max(float(feats.get("machinability", 1.0)), 0.1) ** 0.1  # tool wear on hard stock
-    holes = 1.0 + 0.01 * min(float(feats.get("n_holes", 0.0) or 0.0), 20.0)  # chip clearing / probing
+    mach = max(_finite_float(feats.get("machinability"), 1.0), 0.1)
+    hard = 1.0 / (mach ** 0.1)  # tool wear on hard stock
+    n_holes = max(_finite_float(feats.get("n_holes"), 0.0), 0.0)
+    holes = 1.0 + 0.01 * min(n_holes, 20.0)  # chip clearing / probing
     return learning * hard * holes
 
 
@@ -147,16 +161,22 @@ def sheet_part(rng: np.random.Generator, n: int = 0) -> tuple[PartInput, PartGeo
         add(kind=K.slot, axis=_v(0, 0, 1), params={"length": float(rng.uniform(15, 60)), "width": 6.0, "depth": t},
             location=_v(rng.uniform(20, L - 20), rng.uniform(20, W - 20), 0))
     nb = int(rng.integers(0, 5))
-    for _ in range(nb):
-        add(kind=K.bend, params={"angle": float(rng.choice([90.0, 90.0, 45.0, 135.0])), "radius": t,
-                                 "length": W}, tolerance=None)
-    flange = 25.0 if nb else 0.0
+    for i in range(nb):
+        add(kind=K.bend, axis=_v(0, 1, 0),
+            location=_v(L * (i + 1) / (nb + 1), W / 2.0, t),
+            params={"angle": float(rng.choice([90.0, 90.0, 45.0, 135.0])), "radius": t, "length": W},
+            tolerance=None)
+    hole_vol = sum(math.pi / 4.0 * f.params["diameter"] ** 2 * t for f in feats if f.kind == K.through_hole)
+    slot_vol = sum(f.params["length"] * f.params["width"] * t for f in feats if f.kind == K.slot)
+    raw_vol = L * W * t
+    volume = max(raw_vol - (hole_vol + slot_vol), raw_vol * 0.2)
+    removed = raw_vol - volume
     geo = PartGeometry(
         source_file=f"synthetic_sheet_{n}.step",
-        bbox=BBox(min=_v(0, 0, 0), max=_v(L - 2 * flange, W, t + flange)),
-        volume_mm3=L * W * t, surface_area_mm2=2 * L * W, face_count=6 + 2 * len(feats),
+        bbox=BBox(min=_v(0, 0, 0), max=_v(L, W, t)),
+        volume_mm3=volume, surface_area_mm2=2.0 * (L * W + L * t + W * t), face_count=6 + 2 * len(feats),
         is_rotational=False, is_sheet_metal=True, sheet_thickness_mm=t, stock=StockKind.sheet,
-        stock_size_mm=(L, W, t), removed_volume_mm3=0.0, features=feats)
+        stock_size_mm=(L, W, t), removed_volume_mm3=removed, features=feats)
     return _part(rng, n, "sheet", ["AL6061-T6", "SS304", "A36", "CS1018"]), geo
 
 
@@ -183,24 +203,42 @@ def synthetic_history(shop: ShopConfig, n_parts: int = 200, seed: int = 0, noise
     """History rows for `n_parts` random parts (or the given `(part, geo)` list)."""
     from .draft import operation_features
 
-    rng = np.random.default_rng(seed)
+    part_rng = np.random.default_rng(seed)
+    noise_rng = np.random.default_rng(seed ^ 0x5EED)
     rb = {**TRUE_RUN_BIAS, **(run_bias or {})}
     sb = {**TRUE_SETUP_BIAS, **(setup_bias or {})}
+    # work-center kind map: outside-processing centres have no internal time and are
+    # excluded; every other centre gets a bias (1.0 when not in the hardcoded dicts).
+    kinds = {wc.id: wc.kind for wc in shop.work_centers}
     day0 = _dt.date.fromisoformat(start)
-    parts = parts if parts is not None else [random_part(rng, i) for i in range(n_parts)]
+    parts = list(parts) if parts is not None else [random_part(part_rng, i) for i in range(n_parts)]
     rows: list[dict] = []
+    unknown: set[str] = set()
     for i, (part, geo) in enumerate(parts):
         date = (day0 + _dt.timedelta(days=i)).isoformat()
         for seq, f in operation_features(part, geo, shop).items():
             wc = f["work_center_id"]
             ps, pr = f["physics_setup_min"], f["physics_run_min"]
-            if wc not in rb or pr <= 0:
-                continue  # outside processing: no internal time
+            if kinds.get(wc) == "outside" or (ps <= 0 and pr <= 0):
+                continue  # outside processing / no internal setup or run time
+            if wc not in rb:
+                unknown.add(wc)
+            r_bias = rb.get(wc, 1.0)
+            s_bias = sb.get(wc, 1.0)
+            actual_setup = ps * s_bias * math.exp(noise_rng.normal(0, noise_setup)) if ps > 0 else 0.0
+            actual_run = pr * r_bias * true_effect(f) * math.exp(noise_rng.normal(0, noise_run)) if pr > 0 else 0.0
             rows.append({
                 "part_number": part.part_number, "seq": seq, "work_center_id": wc, "date": date,
                 "material": part.material, "quantity": part.quantity,
                 "features": {k: v for k, v in f.items() if k != "work_center_id"},
-                "actual_setup_min": ps * sb[wc] * math.exp(rng.normal(0, noise_setup)),
-                "actual_run_min": pr * rb[wc] * true_effect(f) * math.exp(rng.normal(0, noise_run)),
+                "actual_setup_min": actual_setup,
+                "actual_run_min": actual_run,
             })
+    if unknown:
+        _log.warning(
+            "synthetic_history: %d work-center id(s) not in the bias dicts, defaulted to bias 1.0: %s",
+            len(unknown), sorted(unknown),
+        )
+    if not rows:
+        _log.warning("synthetic_history: produced 0 history rows for shop %r", shop.name)
     return rows

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import contextvars
 
 from .fmt import GENERAL_TOL_NAME
@@ -14,7 +15,18 @@ EXTRA_ROW_H = 8.0
 MIN_TITLE_FONT = 2.5
 #: extra title-block fields from the shop config [(label, value)] for the sheet being drawn
 #: (owner / IP holder, mass, variant, project): one more row on top of the block, up to 4 fields
-TITLE_EXTRA: contextvars.ContextVar[list] = contextvars.ContextVar("TITLE_EXTRA", default=[])
+TITLE_EXTRA: contextvars.ContextVar[tuple[tuple[str, str], ...]] = contextvars.ContextVar(
+    "TITLE_EXTRA", default=()
+)
+
+
+def _resolve_extra(extra: Sequence[tuple[str, str]] | None = None) -> list[tuple[str, str]]:
+    src = TITLE_EXTRA.get() if extra is None else extra
+    return list(src or ())[:4]
+
+
+def _extra_field_maxw(cw: float) -> float:
+    return max(cw - 3.8, 4.0)
 
 
 def _extra_col_widths(extra: list[tuple[str, str]]) -> list[float]:
@@ -52,7 +64,7 @@ def _extra_row_height(extra: list[tuple[str, str]], val_fs: float = MIN_TITLE_FO
         v = str(val or "").strip()
         if not v:
             continue
-        maxw = max(cw - 3.6, 8.0)
+        maxw = _extra_field_maxw(cw)
         if text_width(v, val_fs) <= maxw:
             continue
         lines = wrap_title_lines(v, val_fs, maxw)
@@ -63,18 +75,17 @@ def _extra_row_height(extra: list[tuple[str, str]], val_fs: float = MIN_TITLE_FO
     return round(max(EXTRA_ROW_H, 4.2 + max_lines * (val_fs * 1.25)), 2)
 
 
-def tb_height() -> float:
-    extra = list(TITLE_EXTRA.get())[:4]
-    return TB_H + _extra_row_height(extra)
+def tb_height(extra: Sequence[tuple[str, str]] | None = None) -> float:
+    return TB_H + _extra_row_height(_resolve_extra(extra))
 
 
 def frame_rect(sheet: Sheet) -> Rect:
     return (MARGIN, MARGIN, sheet.width - MARGIN, sheet.height - MARGIN)
 
 
-def title_rect(sheet: Sheet) -> Rect:
+def title_rect(sheet: Sheet, extra: Sequence[tuple[str, str]] | None = None) -> Rect:
     f = frame_rect(sheet)
-    return (f[2] - TB_W, f[1], f[2], f[1] + tb_height())
+    return (f[2] - TB_W, f[1], f[2], f[1] + tb_height(extra=extra))
 
 
 def _fit(s: str, size: float, maxw: float, bold: bool = False, min_size: float = 2.0,
@@ -162,8 +173,10 @@ def draw_title_block(sheet: Sheet, *, part_number: str, revision: str, descripti
                      finish: str, scale: str, sheet_no: str, date: str, size: str,
                      show_projection: bool = True, tol_note: str | None = None,
                      tolerance_note: str | None = None,
-                     drawn_by: str = "", checked_by: str = "", approved_by: str = "") -> Rect:
-    tb = title_rect(sheet)
+                     drawn_by: str = "", checked_by: str = "", approved_by: str = "",
+                     extra: Sequence[tuple[str, str]] | None = None) -> Rect:
+    extra_items = _resolve_extra(extra)
+    tb = title_rect(sheet, extra=extra_items)
     x0, y0, x1, y1 = tb
     own = "title"
 
@@ -177,7 +190,7 @@ def draw_title_block(sheet: Sheet, *, part_number: str, revision: str, descripti
         sheet.add(Text(a + 1.2, lbl_y, label, lbl_sz, layer=TEXT, anchor="start", owner=own, kind="title"))
         if not value:
             return
-        maxw = max((c - a) - 3.8, 4.0)
+        maxw = _extra_field_maxw(c - a)
         val_top = lbl_y - 0.55 * lbl_sz
         val_bot = b + 0.5
         avail_h = max(val_top - val_bot, MIN_TITLE_FONT)
@@ -207,19 +220,19 @@ def draw_title_block(sheet: Sheet, *, part_number: str, revision: str, descripti
                            owner=own, kind="title"))
 
     box(x0, y0, x1, y1)
-    extra = list(TITLE_EXTRA.get())[:4]
-    if extra:
+    if extra_items:
         # the shop's extra fields: one row on top (proportional widths, expanding cleanly if wrapped)
         ytop = y1
-        y1 = y1 - _extra_row_height(extra)
-        ws = _extra_col_widths(extra)
+        y1 = y1 - _extra_row_height(extra_items)
+        ws = _extra_col_widths(extra_items)
         cx = x0
-        for (label, value), cw in zip(extra, ws):
+        for (label, value), cw in zip(extra_items, ws):
             field(cx, y1, cx + cw, ytop, str(label).upper(), str(value), vsize=3.0)
             cx += cw
     rows = [y0, y0 + 8, y0 + 16, y0 + 24, y0 + 34, y0 + 46, y1]
     # top: description (title)
-    field(x0, rows[5], x1, rows[6], "TITLE", description.upper() or part_number, vsize=5.0, bold=True)
+    title_val = (description or "").strip().upper() or part_number
+    field(x0, rows[5], x1, rows[6], "TITLE", title_val, vsize=5.0, bold=True)
     # part number / revision
     field(x0, rows[4], x1 - 30, rows[5], "PART NUMBER", part_number, vsize=5.0, bold=True)
     field(x1 - 30, rows[4], x1, rows[5], "REV", revision, vsize=5.0, bold=True)
@@ -347,6 +360,30 @@ def draw_zoned_border(
     return (fx0, fy0, fx1, fy1)
 
 
+def _rev_columns(eff_width: float) -> list[tuple[str, float, str]]:
+    """Return positive, bounded revision-table columns totaling ``eff_width``."""
+    eff = max(20.0, float(eff_width))
+    base = [("REV", 22.0, "middle"), ("ZONE", 18.0, "middle"), ("DESCRIPTION", 40.0, "start"), ("DATE", 28.0, "middle"), ("APPR", 22.0, "middle")]
+    if eff >= 130.0:
+        return [
+            ("REV", 22.0, "middle"),
+            ("ZONE", 18.0, "middle"),
+            ("DESCRIPTION", eff - 90.0, "start"),
+            ("DATE", 28.0, "middle"),
+            ("APPR", 22.0, "middle"),
+        ]
+    scale = eff / 130.0
+    return [(cname, cw * scale, anch) for cname, cw, anch in base]
+
+
+def _wrap_rev_cell(val: str, fs: float, cw: float, *, bold: bool = False) -> tuple[float, list[str]]:
+    maxw = max(cw - 2.4, 3.0)
+    eff_fs = _fit_floor(val, fs, maxw, bold=bold, floor=MIN_FONT_Y142M)
+    if text_width(val, eff_fs, bold=bold) <= maxw:
+        return eff_fs, [val]
+    return eff_fs, wrap_title_lines(val, eff_fs, maxw, bold=bold)
+
+
 def _draw_revision_block_rows(
     sheet: Sheet,
     rows: list[tuple[str, str, str, str, str]] | None = None,
@@ -359,19 +396,24 @@ def _draw_revision_block_rows(
     if rows is None:
         rows = [(rev, "ALL", f"Rev {rev} baseline (pending sign-off)", date, "")]
     own = "revblock"
-    w_rev, w_zone, w_date, w_appr = 24.0, 14.0, 28.0, 22.0
-    w_desc = max(60.0, width - (w_rev + w_zone + w_date + w_appr))
-    cols = [
-        ("REV", w_rev, "middle"),
-        ("ZONE", w_zone, "middle"),
-        ("DESCRIPTION", w_desc, "start"),
-        ("DATE", w_date, "middle"),
-        ("APPR", w_appr, "middle"),
-    ]
+    eff_w = min(float(width), max(20.0, fx1 - fx0))
+    cols = _rev_columns(eff_w)
     w_tot = sum(c[1] for c in cols)
     x0, x1 = fx1 - w_tot, fx1
-    hdr1_h, hdr2_h, row_h = 6.0, 5.4, 5.8
-    tot_h = hdr1_h + hdr2_h + len(rows) * row_h
+    hdr1_h, hdr2_h = 6.0, 5.4
+    fs = 2.55
+    pitch = MIN_FONT_Y142M + 0.9
+    rendered_rows: list[tuple[list[tuple[float, list[str]]], float]] = []
+    for r_row in rows:
+        vals = list(r_row) + [""] * max(0, 5 - len(r_row))
+        cells = [
+            _wrap_rev_cell(str(v), fs, cw, bold=(cname == "REV")) if v else (MIN_FONT_Y142M, [])
+            for (cname, cw, _), v in zip(cols, vals[:5])
+        ]
+        max_l = max((len(lns) for _, lns in cells), default=1)
+        rh = max(5.8, max_l * pitch + 2.2)
+        rendered_rows.append((cells, rh))
+    tot_h = hdr1_h + hdr2_h + sum(rh for _, rh in rendered_rows)
     y1, y0 = fy1, fy1 - tot_h
 
     sheet.add(Poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
@@ -385,22 +427,25 @@ def _draw_revision_block_rows(
     y_col_bot = y_cur - hdr2_h
     cx = x0
     for cname, cw, _ in cols:
-        sheet.add(Text(cx + cw / 2.0, (y_cur + y_col_bot) / 2.0, cname, MIN_FONT_Y142M, bold=True,
+        hdr_fs = _fit_y142m(cname, MIN_FONT_Y142M, max(cw - 1.6, 3.0), bold=True)
+        sheet.add(Text(cx + cw / 2.0, (y_cur + y_col_bot) / 2.0, cname, hdr_fs, bold=True,
                        layer=TEXT, owner=own, kind="title"))
         cx += cw
     sheet.add(Line(x0, y_col_bot, x1, y_col_bot, layer=BORDER, style="medium", owner=own))
 
     y_row = y_col_bot
-    for r_row in rows:
-        y_next = y_row - row_h
-        vals = list(r_row) + [""] * max(0, 5 - len(r_row))
+    for cells, rh in rendered_rows:
+        y_next = y_row - rh
+        yc = (y_row + y_next) / 2.0
         cx = x0
-        for (cname, cw, anc), v in zip(cols, vals[:5]):
-            if v:
-                fs = _fit_y142m(v, 2.55, cw - 2.4, bold=(cname == "REV"))
+        for (cname, cw, anc), (cfs, lns) in zip(cols, cells):
+            if lns:
                 tx = cx + cw / 2.0 if anc == "middle" else cx + 1.2
-                sheet.add(Text(tx, (y_row + y_next) / 2.0, v, fs, bold=(cname == "REV"),
-                               anchor=anc, layer=TEXT, owner=own, kind="title"))
+                blk_h = len(lns) * pitch
+                y_start = yc + (blk_h - pitch) / 2.0
+                for li, ln in enumerate(lns):
+                    sheet.add(Text(tx, y_start - li * pitch, ln, cfs, bold=(cname == "REV"),
+                                   anchor=anc, layer=TEXT, owner=own, kind="title"))
             cx += cw
         sheet.add(Line(x0, y_next, x1, y_next, layer=BORDER, style="thin", owner=own))
         y_row = y_next
@@ -435,27 +480,32 @@ def draw_revision_block(
             {"rev": r[0], "zone": r[1], "description": r[2], "date": r[3], "appr": r[4] if len(r) > 4 else ""}
             for r in (rows or [(rev, "ALL", f"Rev {rev} baseline (pending sign-off)", date, "")])
         ]
-    _, _, fx1, fy1 = frame if frame is not None else zoned_frame_rect(sheet)
-    x0, x1 = fx1 - width, fx1
+    fx0, _, fx1, fy1 = frame if frame is not None else zoned_frame_rect(sheet)
+    eff_w = min(float(width), max(20.0, fx1 - fx0))
+    cols = _rev_columns(eff_w)
+    x0, x1 = fx1 - eff_w, fx1
     own = "revblock"
     fs = max(2.50, min_font_mm)
-    cols = [
-        ("REV", 22.0, "middle"),
-        ("ZONE", 18.0, "middle"),
-        ("DESCRIPTION", width - 22.0 - 18.0 - 28.0 - 22.0, "start"),
-        ("DATE", 28.0, "middle"),
-        ("APPR", 22.0, "middle"),
-    ]
     title_h = 6.5
     head_h = 6.5
     line_pitch = fs + 1.0
-    row_specs: list[tuple[dict, list[str], float]] = []
+    row_specs: list[tuple[list[tuple[float, list[str]]], float]] = []
     for r in revisions:
-        desc_text = str(r.get("description") or r.get("desc") or "")
-        desc_lines = wrap_text(desc_text, fs, cols[2][1] - 3.0)
-        rh = max(6.8, len(desc_lines) * line_pitch + 2.6)
-        row_specs.append((r, desc_lines, rh))
-    total_h = title_h + head_h + sum(rh for _, _, rh in row_specs)
+        vals = [
+            str(r.get("rev", "")),
+            str(r.get("zone", "ALL")),
+            str(r.get("description") or r.get("desc") or ""),
+            str(r.get("date", "")),
+            str(r.get("appr", "")),
+        ]
+        cells = [
+            _wrap_rev_cell(v, fs, cw, bold=(ci == 0)) if v else (MIN_FONT_Y142M, [])
+            for ci, ((_, cw, _), v) in enumerate(zip(cols, vals))
+        ]
+        max_l = max((len(lns) for _, lns in cells), default=1)
+        rh = max(6.8, max_l * line_pitch + 2.6)
+        row_specs.append((cells, rh))
+    total_h = title_h + head_h + sum(rh for _, rh in row_specs)
     y0, y1 = fy1 - total_h, fy1
 
     # Header band tint
@@ -470,49 +520,69 @@ def draw_revision_block(
     sheet.add(Line(x0, hdr_bot, x1, hdr_bot, layer=BORDER, style="medium", owner=own))
     cx = x0
     for idx, (cname, cw, _) in enumerate(cols):
-        sheet.add(Text(cx + cw / 2.0, hdr_bot + head_h / 2.0, cname, fs, bold=True,
+        hdr_fs = _fit_floor(cname, fs, max(cw - 1.6, 3.0), bold=True, floor=MIN_FONT_Y142M)
+        sheet.add(Text(cx + cw / 2.0, hdr_bot + head_h / 2.0, cname, hdr_fs, bold=True,
                        layer=TEXT, owner=own, kind="title"))
         if idx > 0:
             sheet.add(Line(cx, y0, cx, y_hdr, layer=BORDER, style="thin", owner=own))
         cx += cw
     y_cur = hdr_bot
-    for r, desc_lines, rh in row_specs:
+    for cells, rh in row_specs:
         y_next = y_cur - rh
         sheet.add(Line(x0, y_next, x1, y_next, layer=BORDER, style="thin", owner=own))
         yc = (y_cur + y_next) / 2.0
-        vals = [
-            str(r.get("rev", "")),
-            str(r.get("zone", "ALL")),
-            "",
-            str(r.get("date", "")),
-            str(r.get("appr", "")),
-        ]
         cx = x0
-        for ci, ((_, cw, anch), v) in enumerate(zip(cols, vals)):
-            if ci == 2:
-                block_h = len(desc_lines) * line_pitch
-                y_start = yc + (block_h - line_pitch) / 2.0
-                for li, ln in enumerate(desc_lines):
-                    sheet.add(Text(cx + 1.5, y_start - li * line_pitch, ln, fs, anchor="start",
-                                   layer=TEXT, owner=own, kind="title"))
-            elif v:
+        for ci, ((_, cw, anch), (vfs, lns)) in enumerate(zip(cols, cells)):
+            if lns:
                 tx = cx + cw / 2.0 if anch == "middle" else cx + 1.5
-                vfs = _fit_floor(v, fs, cw - 2.4, bold=(ci == 0), floor=fs)
-                sheet.add(Text(tx, yc, v, vfs, anchor=anch, bold=(ci == 0),
-                               layer=TEXT, owner=own, kind="title"))
+                block_h = len(lns) * line_pitch
+                y_start = yc + (block_h - line_pitch) / 2.0
+                for li, ln in enumerate(lns):
+                    sheet.add(Text(tx, y_start - li * line_pitch, ln, vfs, anchor=anch, bold=(ci == 0),
+                                   layer=TEXT, owner=own, kind="title"))
             cx += cw
         y_cur = y_next
     return (x0, y0, x1, y1)
 
 
+_PRE_RELEASE_MARKERS = (
+    "PRE-RELEASE",
+    "PRERELEASE",
+    "CHECK PRINT",
+    "DRAFT",
+    "PENDING",
+    "WIP",
+    "HOLD",
+    "PRELIM",
+    "UNAPPROVED",
+)
+_RELEASED_TOKENS = ("ISSUED", "RELEASED", "APPROVED", "SHIPPED", "PRODUCTION", "SIGNED")
+
+
 def _resolve_release_status(checked_by: str, approved_by: str, release_status: str) -> str:
-    """Gate ISSUED status behind non-empty CHECKED and APPROVED sign-offs."""
-    signed = bool(checked_by.strip()) and bool(approved_by.strip())
+    """Gate ISSUED/RELEASED/APPROVED status behind non-empty CHECKED and APPROVED sign-offs."""
+    signed = bool(str(checked_by or "").strip()) and bool(str(approved_by or "").strip())
+    req = str(release_status or "").strip()
+    up = req.upper()
     if signed:
-        return release_status.strip() or "ISSUED"
-    if release_status.strip() and "ISSUED" not in release_status.upper():
-        return release_status.strip()
+        return req or "ISSUED"
+    is_explicit_pre = bool(req) and any(m in up for m in _PRE_RELEASE_MARKERS) and not any(
+        r in up for r in _RELEASED_TOKENS
+    )
+    if is_explicit_pre:
+        return req
     return "PRE-RELEASE — CHECK PRINT"
+
+
+def _status_fill_rgb(checked_by: str, approved_by: str, status_text: str) -> tuple[float, float, float]:
+    signed = bool(str(checked_by or "").strip()) and bool(str(approved_by or "").strip())
+    up = str(status_text or "").strip().upper()
+    is_released = (
+        signed
+        and any(tok in up for tok in _RELEASED_TOKENS)
+        and not any(pre in up for pre in _PRE_RELEASE_MARKERS)
+    )
+    return (0.92, 0.96, 0.92) if is_released else (0.98, 0.95, 0.88)
 
 
 def _draw_tb_field(
@@ -539,7 +609,7 @@ def _draw_tb_field(
     sheet.add(Text(a + 1.4, lbl_y, label, lbl_fs, layer=TEXT, anchor="start", owner=owner, kind="title"))
     if not value:
         return
-    max_w = (c - a) - 2.8
+    max_w = max((c - a) - 2.8, 4.0)
     val_top = lbl_y - lbl_fs * 0.55 - 0.6
     val_bot = b + 0.8
     avail_h = max(val_top - val_bot, lbl_fs)
@@ -570,6 +640,7 @@ def _draw_asme_title_block_detail(
     scale: str,
     sheet_no: str,
     date: str,
+    size: str | None = None,
     owner: str = "",
     project: str = "",
     variant: str = "",
@@ -582,8 +653,13 @@ def _draw_asme_title_block_detail(
 ) -> Rect:
     """ASME Y14.100 detail-part title block (80 mm tall, >= 2.50 mm lettering, CHECK PRINT gating)."""
     fx0, fy0, fx1, fy1 = zoned_frame_rect(sheet)
-    x0, y0, x1, y1 = fx1 - ASME_TB_W, fy0, fx1, fy0 + ASME_TB_H
+    eff_w = min(ASME_TB_W, max(20.0, fx1 - fx0))
+    sc_x = eff_w / ASME_TB_W
+    x0, y0, x1, y1 = fx1 - eff_w, fy0, fx1, fy0 + ASME_TB_H
     own = "title"
+
+    def _sx(dx: float) -> float:
+        return x0 + dx * sc_x
 
     def box(a: float, b: float, c: float, d: float, style: str = "thin", fill_rgb=None) -> None:
         if fill_rgb is not None:
@@ -595,10 +671,10 @@ def _draw_asme_title_block_detail(
     def field(a: float, b: float, c: float, d: float, label: str, value: str,
               vsize: float = 3.0, bold: bool = False, fill_rgb=None) -> None:
         box(a, b, c, d, style="thin", fill_rgb=fill_rgb)
-        lfs = _fit_y142m(label, MIN_FONT_Y142M, (c - a) - 2.0, bold=False)
+        lfs = _fit_y142m(label, MIN_FONT_Y142M, max((c - a) - 2.0, 4.0), bold=False)
         sheet.add(Text(a + 1.2, d - 2.1, label, lfs, layer=TEXT, anchor="start", owner=own, kind="title"))
         if value:
-            sfs = _fit_y142m(value, max(MIN_FONT_Y142M, vsize), (c - a) - 2.4, bold=bold)
+            sfs = _fit_y142m(value, max(MIN_FONT_Y142M, vsize), max((c - a) - 2.4, 4.0), bold=bold)
             sheet.add(Text(a + 1.2, b + (d - b - 3.8) / 2.0 + 0.3, value, sfs,
                            layer=TEXT, anchor="start", bold=bold, owner=own, kind="title"))
 
@@ -607,46 +683,51 @@ def _draw_asme_title_block_detail(
     r = [y0, y0 + 10.5, y0 + 21.0, y0 + 32.5, y0 + 44.0, y0 + 56.5, y0 + 69.0, y0 + 80.0]
 
     top_cols = [
-        ("OWNER / IP", owner or "-", 52.0),
-        ("PROJECT", project or "-", 64.0),
-        ("VARIANT", variant or "-", 36.0),
-        ("MASS", mass or "-", 44.0),
+        ("OWNER / IP", owner or "-", 52.0 * sc_x),
+        ("PROJECT", project or "-", 64.0 * sc_x),
+        ("VARIANT", variant or "-", 36.0 * sc_x),
+        ("MASS", mass or "-", eff_w - (52.0 + 64.0 + 36.0) * sc_x),
     ]
     cx = x0
     for lbl, val, cw in top_cols:
         field(cx, r[6], cx + cw, r[7], lbl, val, vsize=2.7, fill_rgb=(0.96, 0.97, 0.98))
         cx += cw
 
-    field(x0, r[5], x1 - 52.0, r[6], "TITLE", (description or part_number).upper(), vsize=3.8, bold=True)
-    field(x1 - 52.0, r[5], x1, r[6], "TYPE (Y14.24)", drawing_type.upper(), vsize=2.65, bold=True)
+    title_val = (description or "").strip().upper() or part_number
+    field(x0, r[5], x1 - 52.0 * sc_x, r[6], "TITLE", title_val, vsize=3.8, bold=True)
+    field(x1 - 52.0 * sc_x, r[5], x1, r[6], "TYPE (Y14.24)", drawing_type.upper(), vsize=2.65, bold=True)
 
-    field(x0, r[4], x1 - 40.0, r[5], "DRAWING / PART NUMBER", part_number, vsize=4.2, bold=True)
-    field(x1 - 40.0, r[4], x1, r[5], "REV", revision, vsize=3.8, bold=True)
+    field(x0, r[4], x1 - 40.0 * sc_x, r[5], "DRAWING / PART NUMBER", part_number, vsize=4.2, bold=True)
+    field(x1 - 40.0 * sc_x, r[4], x1, r[5], "REV", revision, vsize=3.8, bold=True)
 
-    field(x0, r[3], x0 + 98.0, r[4], "MATERIAL / SPEC", material or "SEE NOTES", vsize=2.7)
-    field(x0 + 98.0, r[3], x1, r[4], "FINISH / PROCESS", finish or "SEE NOTES", vsize=2.65)
+    field(x0, r[3], _sx(98.0), r[4], "MATERIAL / SPEC", material or "SEE NOTES", vsize=2.7)
+    field(_sx(98.0), r[3], x1, r[4], "FINISH / PROCESS", finish or "SEE NOTES", vsize=2.65)
 
-    box(x0, r[2], x1 - 38.0, r[3], style="thin")
+    tol_right = x1 - 38.0 * sc_x
+    box(x0, r[2], tol_right, r[3], style="thin")
     t1 = "UNLESS NOTED: DIMS IN mm. THIRD-ANGLE PROJECTION."
     t2 = "ASME Y14.5-2018. GENERAL TOLERANCES PER NOTE 2."
-    max_tw = (x1 - 38.0 - x0) - 2.4
+    max_tw = max((tol_right - x0) - 2.4, 4.0)
     sheet.add(Text(x0 + 1.2, r[2] + 8.0, t1, _fit_y142m(t1, 2.55, max_tw), layer=TEXT, anchor="start", owner=own, kind="title"))
     sheet.add(Text(x0 + 1.2, r[2] + 3.2, t2, _fit_y142m(t2, 2.55, max_tw), layer=TEXT, anchor="start", owner=own, kind="title"))
-    box(x1 - 38.0, r[2], x1, r[3], style="thin")
-    third_angle_symbol(sheet, x1 - 38.0 + 6.5, r[2] + 2.0, h=7.5)
+    box(tol_right, r[2], x1, r[3], style="thin")
+    third_angle_symbol(sheet, tol_right + 6.5 * sc_x, r[2] + 2.0, h=min(7.5, 7.5 * sc_x + 1.0))
 
-    eff_status = status if status is not None else ("RELEASED" if (checked_by and approved_by) else "CHECK PRINT")
-    field(x0, r[1], x0 + 56.0, r[2], "SCALE", scale, vsize=2.85, bold=True)
-    field(x0 + 56.0, r[1], x0 + 80.0, r[2], "SIZE", sheet.size_name, vsize=2.85, bold=True)
-    field(x0 + 80.0, r[1], x0 + 114.0, r[2], "SHEET", sheet_no, vsize=2.85, bold=True)
-    field(x0 + 114.0, r[1], x0 + 152.0, r[2], "DATE", date, vsize=2.80)
-    field(x0 + 152.0, r[1], x1, r[2], "STATUS", eff_status, vsize=2.65, bold=True,
-          fill_rgb=(0.99, 0.96, 0.90) if eff_status != "RELEASED" else None)
+    chk = str(checked_by or "").strip()
+    app = str(approved_by or "").strip()
+    eff_status = _resolve_release_status(chk, app, status or "")
+    status_fill = _status_fill_rgb(chk, app, eff_status)
+    eff_size = str(size or "").strip() or sheet.size_name
+    field(x0, r[1], _sx(56.0), r[2], "SCALE", scale, vsize=2.85, bold=True)
+    field(_sx(56.0), r[1], _sx(80.0), r[2], "SIZE", eff_size, vsize=2.85, bold=True)
+    field(_sx(80.0), r[1], _sx(114.0), r[2], "SHEET", sheet_no, vsize=2.85, bold=True)
+    field(_sx(114.0), r[1], _sx(152.0), r[2], "DATE", date, vsize=2.80)
+    field(_sx(152.0), r[1], x1, r[2], "STATUS", eff_status, vsize=2.65, bold=True, fill_rgb=status_fill)
 
-    drawn_str = drawn_by or (f"{owner} {date}".strip() if owner else date)
-    field(x0, r[0], x0 + 84.0, r[1], "DRAWN", drawn_str, vsize=2.55)
-    field(x0 + 84.0, r[0], x0 + 140.0, r[1], "CHECKED", checked_by, vsize=2.55)
-    field(x0 + 140.0, r[0], x1, r[1], "APPROVED", approved_by, vsize=2.55)
+    drawn_str = str(drawn_by or "").strip() or "AUTO"
+    field(x0, r[0], _sx(84.0), r[1], "DRAWN", drawn_str, vsize=2.55)
+    field(_sx(84.0), r[0], _sx(140.0), r[1], "CHECKED", chk or "PENDING", vsize=2.55)
+    field(_sx(140.0), r[0], x1, r[1], "APPROVED", app or "PENDING", vsize=2.55)
 
     sheet.add(Poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
                    layer=BORDER, style="border", closed=True, owner=own))
@@ -676,7 +757,7 @@ def draw_asme_title_block(
     approved_by: str = "",
     release_status: str = "",
     status: str | None = None,
-    tolerance_lines: tuple[str, str] = (
+    tolerance_lines: tuple[str, ...] = (
         "UNLESS NOTED: DIMS IN mm, THIRD-ANGLE (ASME Y14.5-2018).",
         "GEN TOL: LINEAR +/-0.5, ANG +/-0.5 DEG; PART TOL PER DWG.",
     ),
@@ -699,6 +780,7 @@ def draw_asme_title_block(
             scale=scale,
             sheet_no=sheet_no,
             date=date,
+            size=size,
             owner=owner,
             project=project,
             variant=variant,
@@ -707,77 +789,91 @@ def draw_asme_title_block(
             drawn_by=drawn_by,
             checked_by=checked_by,
             approved_by=approved_by,
-            status=status,
+            status=status or release_status or None,
         )
-    _, fy0, fx1, _ = frame
-    x0, x1 = fx1 - width, fx1
+    fx0, fy0, fx1, _ = frame
+    eff_w = min(float(width), max(20.0, fx1 - fx0))
+    sc_x = eff_w / ASME_TB_W
+    x0, x1 = fx1 - eff_w, fx1
+
+    def _sx(dx: float) -> float:
+        return x0 + dx * sc_x
+
     # Bottom-up row heights (every row >= 10.0 mm so 2.50 mm labels + values never collide)
     heights = [10.0, 10.0, 11.5, 10.5, 12.0, 14.0, 10.5]  # total 78.5 mm
     ys = [fy0]
     for h in heights:
         ys.append(ys[-1] + h)
     y0, y1 = ys[0], ys[-1]
-    eff_status = _resolve_release_status(checked_by, approved_by, release_status or (status or ""))
-    status_fill = (0.98, 0.95, 0.88) if "PRE-RELEASE" in eff_status.upper() else (0.92, 0.96, 0.92)
+    chk = str(checked_by or "").strip()
+    app = str(approved_by or "").strip()
+    eff_status = _resolve_release_status(chk, app, release_status or (status or ""))
+    status_fill = _status_fill_rgb(chk, app, eff_status)
     own = "title"
 
     sheet.add(Poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], layer=BORDER, style="border", closed=True, owner=own))
     # Row 7 (top): OWNER | PROJECT | VARIANT | MASS
-    _draw_tb_field(sheet, x0, ys[6], x0 + 52.0, ys[7], "OWNER / IP", owner,
+    _draw_tb_field(sheet, x0, ys[6], _sx(52.0), ys[7], "OWNER / IP", owner,
                    vsize=2.6, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 52.0, ys[6], x0 + 110.0, ys[7], "PROJECT", project,
+    _draw_tb_field(sheet, _sx(52.0), ys[6], _sx(110.0), ys[7], "PROJECT", project,
                    vsize=2.6, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 110.0, ys[6], x0 + 144.0, ys[7], "VARIANT", variant,
+    _draw_tb_field(sheet, _sx(110.0), ys[6], _sx(144.0), ys[7], "VARIANT", variant,
                    vsize=2.6, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 144.0, ys[6], x1, ys[7], "MASS", mass,
+    _draw_tb_field(sheet, _sx(144.0), ys[6], x1, ys[7], "MASS", mass,
                    vsize=2.6, bold=True, min_font_mm=min_font_mm, owner=own)
     # Row 6: TITLE | TYPE
-    _draw_tb_field(sheet, x0, ys[5], x1 - 44.0, ys[6], "TITLE", description.upper() or part_number,
+    title_val = (description or "").strip().upper() or part_number
+    _draw_tb_field(sheet, x0, ys[5], x1 - 44.0 * sc_x, ys[6], "TITLE", title_val,
                    vsize=3.6, bold=True, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x1 - 44.0, ys[5], x1, ys[6], "TYPE (Y14.24)", drawing_type.upper(),
+    _draw_tb_field(sheet, x1 - 44.0 * sc_x, ys[5], x1, ys[6], "TYPE (Y14.24)", drawing_type.upper(),
                    vsize=2.8, bold=True, min_font_mm=min_font_mm, owner=own)
     # Row 5: DRAWING / PART NUMBER | REV | RELEASE STATUS
-    _draw_tb_field(sheet, x0, ys[4], x0 + 88.0, ys[5], "DRAWING / PART NUMBER", part_number,
+    _draw_tb_field(sheet, x0, ys[4], _sx(88.0), ys[5], "DRAWING / PART NUMBER", part_number,
                    vsize=4.2, bold=True, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 88.0, ys[4], x0 + 114.0, ys[5], "REV", revision,
+    _draw_tb_field(sheet, _sx(88.0), ys[4], _sx(114.0), ys[5], "REV", revision,
                    vsize=4.0, bold=True, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 114.0, ys[4], x1, ys[5], "RELEASE STATUS", eff_status,
+    _draw_tb_field(sheet, _sx(114.0), ys[4], x1, ys[5], "RELEASE STATUS", eff_status,
                    vsize=2.6, bold=True, min_font_mm=min_font_mm, owner=own, fill_rgb=status_fill)
     # Row 4: MATERIAL / SPEC | FINISH / PROCESS
-    _draw_tb_field(sheet, x0, ys[3], x0 + 104.0, ys[4], "MATERIAL / SPEC", material,
+    _draw_tb_field(sheet, x0, ys[3], _sx(104.0), ys[4], "MATERIAL / SPEC", material,
                    vsize=2.6, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 104.0, ys[3], x1, ys[4], "FINISH / PROCESS", finish,
+    _draw_tb_field(sheet, _sx(104.0), ys[3], x1, ys[4], "FINISH / PROCESS", finish,
                    vsize=2.6, min_font_mm=min_font_mm, owner=own)
     # Row 3: TOLERANCES + THIRD-ANGLE PROJECTION SYMBOL
-    proj_x = x1 - 44.0
+    proj_x = x1 - 44.0 * sc_x
     sheet.add(Poly([(x0, ys[2]), (proj_x, ys[2]), (proj_x, ys[3]), (x0, ys[3])],
                    layer=BORDER, style="medium", closed=True, owner=own))
     tfs = max(2.50, min_font_mm)
-    sheet.add(Text(x0 + 1.5, ys[3] - 3.6, tolerance_lines[0], tfs, layer=TEXT, anchor="start", owner=own, kind="title"))
-    if len(tolerance_lines) > 1 and tolerance_lines[1]:
-        sheet.add(Text(x0 + 1.5, ys[2] + 3.4, tolerance_lines[1], tfs, layer=TEXT, anchor="start", owner=own, kind="title"))
+    tol_norm = [str(ln).strip() for ln in (tolerance_lines or ()) if str(ln).strip()]
+    max_tol_w = max((proj_x - x0) - 3.0, 4.0)
+    if tol_norm:
+        t0 = _fit_floor(tol_norm[0], tfs, max_tol_w, floor=tfs)
+        sheet.add(Text(x0 + 1.5, ys[3] - 3.6, tol_norm[0], t0, layer=TEXT, anchor="start", owner=own, kind="title"))
+    if len(tol_norm) > 1:
+        t1 = _fit_floor(tol_norm[1], tfs, max_tol_w, floor=tfs)
+        sheet.add(Text(x0 + 1.5, ys[2] + 3.4, tol_norm[1], t1, layer=TEXT, anchor="start", owner=own, kind="title"))
     sheet.add(Poly([(proj_x, ys[2]), (x1, ys[2]), (x1, ys[3]), (proj_x, ys[3])],
                    layer=BORDER, style="medium", closed=True, owner=own))
     if show_third_angle:
-        third_angle_symbol(sheet, proj_x + 10.5, ys[2] + 1.8, h=7.8)
+        third_angle_symbol(sheet, proj_x + 10.5 * sc_x, ys[2] + 1.8, h=min(7.8, 7.8 * sc_x + 1.0))
     else:
         sheet.add(Text((proj_x + x1) / 2.0, (ys[2] + ys[3]) / 2.0, "PICTORIAL", tfs,
                        layer=TEXT, anchor="middle", owner=own, kind="title"))
     # Row 2: SCALE | SIZE | SHEET | DATE
-    _draw_tb_field(sheet, x0, ys[1], x0 + 68.0, ys[2], "SCALE", scale,
+    _draw_tb_field(sheet, x0, ys[1], _sx(68.0), ys[2], "SCALE", scale,
                    vsize=2.8, bold=True, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 68.0, ys[1], x0 + 96.0, ys[2], "SIZE", size or sheet.size_name,
+    _draw_tb_field(sheet, _sx(68.0), ys[1], _sx(96.0), ys[2], "SIZE", (size or "").strip() or sheet.size_name,
                    vsize=2.8, bold=True, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 96.0, ys[1], x0 + 142.0, ys[2], "SHEET", sheet_no,
+    _draw_tb_field(sheet, _sx(96.0), ys[1], _sx(142.0), ys[2], "SHEET", sheet_no,
                    vsize=2.8, bold=True, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 142.0, ys[1], x1, ys[2], "DATE", date,
+    _draw_tb_field(sheet, _sx(142.0), ys[1], x1, ys[2], "DATE", date,
                    vsize=2.8, min_font_mm=min_font_mm, owner=own)
     # Row 1 (bottom): DRAWN | CHECKED | APPROVED
-    _draw_tb_field(sheet, x0, ys[0], x0 + 80.0, ys[1], "DRAWN", drawn_by or f"{owner} {date}".strip(),
+    _draw_tb_field(sheet, x0, ys[0], _sx(80.0), ys[1], "DRAWN", str(drawn_by or "").strip() or "AUTO",
                    vsize=2.6, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 80.0, ys[0], x0 + 138.0, ys[1], "CHECKED", checked_by or "PENDING",
+    _draw_tb_field(sheet, _sx(80.0), ys[0], _sx(138.0), ys[1], "CHECKED", chk or "PENDING",
                    vsize=2.6, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 138.0, ys[0], x1, ys[1], "APPROVED", approved_by or "PENDING",
+    _draw_tb_field(sheet, _sx(138.0), ys[0], x1, ys[1], "APPROVED", app or "PENDING",
                    vsize=2.6, min_font_mm=min_font_mm, owner=own)
     return (x0, y0, x1, y1)
 
@@ -799,50 +895,60 @@ def draw_continuation_title_block(
     checked_by: str = "",
     approved_by: str = "",
     release_status: str = "",
+    status: str | None = None,
     width: float = ASME_TB_W,
     min_font_mm: float = 2.50,
 ) -> Rect:
     """ASME Y14.100 Continuation Title Block for Sheets 2..N carrying PN, Rev, wrapped Title,
     Mass cross-check, Scale, Sheet, Date, and gated Release Status (>=2.50 mm, zero ellipsis)."""
-    _, fy0, fx1, _ = frame
-    x0, x1 = fx1 - width, fx1
+    fx0, fy0, fx1, _ = frame
+    eff_w = min(float(width), max(20.0, fx1 - fx0))
+    sc_x = eff_w / ASME_TB_W
+    x0, x1 = fx1 - eff_w, fx1
+
+    def _sx(dx: float) -> float:
+        return x0 + dx * sc_x
+
     heights = [10.0, 11.0, 11.0, 10.0]  # total 42.0 mm
     ys = [fy0]
     for h in heights:
         ys.append(ys[-1] + h)
     y0, y1 = ys[0], ys[-1]
-    status = _resolve_release_status(checked_by, approved_by, release_status)
-    status_fill = (0.98, 0.95, 0.88) if "PRE-RELEASE" in status.upper() else (0.92, 0.96, 0.92)
+    chk = str(checked_by or "").strip()
+    app = str(approved_by or "").strip()
+    eff_status = _resolve_release_status(chk, app, release_status or (status or ""))
+    status_fill = _status_fill_rgb(chk, app, eff_status)
     own = "title"
 
     sheet.add(Poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], layer=BORDER, style="border", closed=True, owner=own))
     # Row 4 (top): OWNER | PROJECT | MASS
-    _draw_tb_field(sheet, x0, ys[3], x0 + 56.0, ys[4], "OWNER / IP", owner,
+    _draw_tb_field(sheet, x0, ys[3], _sx(56.0), ys[4], "OWNER / IP", owner,
                    vsize=2.6, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 56.0, ys[3], x0 + 136.0, ys[4], "PROJECT", project,
+    _draw_tb_field(sheet, _sx(56.0), ys[3], _sx(136.0), ys[4], "PROJECT", project,
                    vsize=2.6, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 136.0, ys[3], x1, ys[4], "MASS", mass or "SEE SHT 1",
+    _draw_tb_field(sheet, _sx(136.0), ys[3], x1, ys[4], "MASS", mass or "SEE SHT 1",
                    vsize=2.6, bold=True, min_font_mm=min_font_mm, owner=own)
     # Row 3: PART NUMBER | REV | STATUS
-    _draw_tb_field(sheet, x0, ys[2], x0 + 84.0, ys[3], "DRAWING / PART NUMBER", part_number,
+    _draw_tb_field(sheet, x0, ys[2], _sx(84.0), ys[3], "DRAWING / PART NUMBER", part_number,
                    vsize=3.8, bold=True, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 84.0, ys[2], x0 + 110.0, ys[3], "REV", revision,
+    _draw_tb_field(sheet, _sx(84.0), ys[2], _sx(110.0), ys[3], "REV", revision,
                    vsize=3.6, bold=True, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 110.0, ys[2], x1, ys[3], "RELEASE STATUS", status,
+    _draw_tb_field(sheet, _sx(110.0), ys[2], x1, ys[3], "RELEASE STATUS", eff_status,
                    vsize=2.5, bold=True, min_font_mm=min_font_mm, owner=own, fill_rgb=status_fill)
     # Row 2: TITLE (CONT.)
-    _draw_tb_field(sheet, x0, ys[1], x1, ys[2], "TITLE (CONT.)", description.upper() or part_number,
+    title_val = (description or "").strip().upper() or part_number
+    _draw_tb_field(sheet, x0, ys[1], x1, ys[2], "TITLE (CONT.)", title_val,
                    vsize=2.9, bold=True, min_font_mm=min_font_mm, owner=own)
     # Row 1 (bottom): SCALE | SIZE | SHEET | DATE | CHK/APPR
-    _draw_tb_field(sheet, x0, ys[0], x0 + 52.0, ys[1], "SCALE", scale,
+    _draw_tb_field(sheet, x0, ys[0], _sx(52.0), ys[1], "SCALE", scale,
                    vsize=2.6, bold=True, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 52.0, ys[0], x0 + 74.0, ys[1], "SIZE", size,
+    _draw_tb_field(sheet, _sx(52.0), ys[0], _sx(74.0), ys[1], "SIZE", size,
                    vsize=2.6, bold=True, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 74.0, ys[0], x0 + 112.0, ys[1], "SHEET", sheet_no,
+    _draw_tb_field(sheet, _sx(74.0), ys[0], _sx(112.0), ys[1], "SHEET", sheet_no,
                    vsize=2.6, bold=True, min_font_mm=min_font_mm, owner=own)
-    _draw_tb_field(sheet, x0 + 112.0, ys[0], x0 + 152.0, ys[1], "DATE", date,
+    _draw_tb_field(sheet, _sx(112.0), ys[0], _sx(152.0), ys[1], "DATE", date,
                    vsize=2.6, min_font_mm=min_font_mm, owner=own)
-    chk_txt = f"{checked_by}/{approved_by}" if (checked_by and approved_by) else "PENDING"
-    _draw_tb_field(sheet, x0 + 152.0, ys[0], x1, ys[1], "CHK / APPR", chk_txt,
+    chk_txt = f"{chk}/{app}" if (chk and app) else "PENDING"
+    _draw_tb_field(sheet, _sx(152.0), ys[0], x1, ys[1], "CHK / APPR", chk_txt,
                    vsize=2.5, min_font_mm=min_font_mm, owner=own)
     return (x0, y0, x1, y1)

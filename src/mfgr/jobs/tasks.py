@@ -8,10 +8,14 @@ can say where it happened.
 
 from __future__ import annotations
 
+import inspect
+import logging
 import os
+import sys
 import time
 from typing import Callable
 
+log = logging.getLogger(__name__)
 Progress = Callable[[str], None]
 
 #: imported once at worker start, before the first task
@@ -48,10 +52,10 @@ def _patch_drawing() -> None:
     only, by attribute: the drawing code itself is unchanged."""
     if _patched[0]:
         return
-    _patched[0] = True
     try:
         from mfgr.drawing import draft as dd
-    except Exception:  # noqa: BLE001 - no drawing module, no drawing stages to report
+    except Exception as exc:  # noqa: BLE001 - no drawing module, no drawing stages to report
+        log.warning("worker drawing progress patch unavailable (%s: %s)", type(exc).__name__, exc)
         return
     for name, stage in DRAWING_STAGES.items():
         fn = getattr(dd, name, None)
@@ -64,18 +68,34 @@ def _patch_drawing() -> None:
 
         wrap._mfgr_stage = stage  # type: ignore[attr-defined]
         setattr(dd, name, wrap)
+    _patched[0] = True
 
 
 # ---------- test hooks ----------
 
 HOOK_MARK = b"MFGR_TEST_HOOK="
+_VALID_HOOK_ACTIONS = ("crash", "hang", "oom")
+
+
+def _hook_env_allowed() -> bool:
+    env_mode = (os.environ.get("MFGR_ENV") or os.environ.get("APP_ENV") or "").strip().lower()
+    if env_mode in ("prod", "production"):
+        return False
+    if os.environ.get("MFGR_TEST_HOOKS") != "1":
+        return False
+    return (
+        "pytest" in sys.modules
+        or bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        or os.environ.get("MFGR_ALLOW_TEST_HOOKS") == "1"
+        or env_mode in ("test", "dev", "development", "local")
+    )
 
 
 def _hook(step_path: str | None) -> tuple[str, str] | None:
     """A test fixture asks the worker to crash, hang or run out of memory at a stage:
-    ``/* MFGR_TEST_HOOK=crash:sectioning */`` in the STEP header. Honoured only when the
-    server runs with MFGR_TEST_HOOKS=1; ignored otherwise."""
-    if os.environ.get("MFGR_TEST_HOOKS") != "1" or not step_path:
+    ``/* MFGR_TEST_HOOK=crash:sectioning */`` in the STEP header. Honoured only when
+    explicitly enabled in a non-production/test environment; ignored otherwise."""
+    if not _hook_env_allowed() or not step_path:
         return None
     try:
         with open(step_path, "rb") as fh:
@@ -85,8 +105,16 @@ def _hook(step_path: str | None) -> tuple[str, str] | None:
     i = head.find(HOOK_MARK)
     if i < 0:
         return None
-    word = head[i + len(HOOK_MARK):].split()[0].decode("ascii", "replace").strip("*/;")
+    parts = head[i + len(HOOK_MARK):].split(None, 1)
+    if not parts:
+        return None
+    word = parts[0].decode("ascii", "replace").strip("*/;")
+    if not word:
+        return None
     action, _, stage = word.partition(":")
+    if action not in _VALID_HOOK_ACTIONS:
+        log.warning("ignoring unknown test hook action %r", action)
+        return None
     return action, stage or "starting"
 
 
@@ -134,7 +162,18 @@ def _analyze_faceted(step_path: str, out_dir: str):
         from mfgr.geometry._occ import face_list
 
         n = len(face_list(shape))
-        return an._faceted(step_path, out_dir, shape, lo, hi, n_solids, n, [], True)
+        bound = inspect.signature(an._faceted).bind(
+            step_path=step_path,
+            out_dir=out_dir,
+            shape=shape,
+            lo=lo,
+            hi=hi,
+            n_solids=n_solids,
+            n_faces=n,
+            warnings=[],
+            write_glb=True,
+        )
+        return an._faceted(*bound.args, **bound.kwargs)
     except Exception as exc:
         raise GeometryError(f"geometry analysis failed: {type(exc).__name__}: {exc}") from exc
 
@@ -230,7 +269,7 @@ def redraft(args: dict, progress: Progress) -> dict:
     def body(p: Progress) -> dict:
         d = Draft.model_validate_json(args["draft"])
         shop, history = _load(args)
-        new = pipeline.redraft(d, args["out_dir"], worker_stages(shop, history, p), shop=shop)
+        new = pipeline.redraft(d, args["out_dir"], worker_stages(shop, history, p, part=d.part), shop=shop)
         return _finish(new, args, p)
 
     return run_task(args, progress, body)
@@ -258,8 +297,13 @@ def gate(args: dict, progress: Progress) -> dict:
     from mfgr.model import Draft
 
     def body(p: Progress) -> dict:
+        d = Draft.model_validate_json(args["draft"])
+        if not d.drawing or not d.drawing.required:
+            return {"gate": {"checks_failed": [], "checker": {"ok": True, "critical": 0, "major": 0, "minor": 0,
+                                                               "note": "no drawing needed (bought item)"},
+                             "attached": None, "not_required": True}}
         p("checking the sheet")
-        return {"gate": lint_drawing(Draft.model_validate_json(args["draft"]))}
+        return {"gate": lint_drawing(d)}
 
     return run_task(args, progress, body)
 
@@ -272,7 +316,10 @@ def assets(args: dict, progress: Progress) -> dict:
     def body(p: Progress) -> dict:
         p("making thumbnails")
         d = Draft.model_validate_json(args["draft"])
-        return {"assets": build_assets(d, args["out_dir"], args["assets_dir"])}
+        assets_dir = args.get("assets_dir")
+        if not assets_dir:
+            return {"assets": {}}
+        return {"assets": build_assets(d, args["out_dir"], assets_dir)}
 
     return run_task(args, progress, body)
 
