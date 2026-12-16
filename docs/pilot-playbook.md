@@ -43,7 +43,7 @@ The flags rule is the important one. A tool that flags too much costs time; a to
 
 ```sh
 git clone <this repo> && cd opentraveler
-docker compose up --build        # http://localhost:8000, mock Carbon, nothing leaves the machine
+CARBON_BACKEND=mock docker compose up --build   # http://localhost:8000, mock Carbon, nothing leaves the machine
 ```
 
 No Carbon is needed for the pilot; releases go to an in-process mock. For a defense shop, read [on-prem-itar.md](on-prem-itar.md) first; the pilot runs fully offline once the image is built.

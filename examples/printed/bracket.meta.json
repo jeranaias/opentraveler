@@ -1,11 +1,18 @@
 {
+  "schema": "opentraveler.part_meta/1",
   "part_number": "EX-PRT-101",
   "revision": "A",
+  "units": "mm",
+  "axis_convention": "z_up_mm",
   "description": "Printed angle bracket, carries a side load on the upright",
   "material": "PA12-CF",
+  "material_id": "PA12-CF",
   "quantity": 40,
+  "quantity_unit": "pieces",
   "process_family": "printed",
   "mass_kg": 0.026,
+  "mass_basis": "cad_volume_x_shop_density_1.15_g_cm3",
+  "source_generator": "examples/printed/parts.py",
   "notes": [],
   "print": {
     "printer": "FDM-01",
@@ -14,9 +21,11 @@
     "infill_pct": 50,
     "infill_pattern": "gyroid",
     "orientation": "+y",
+    "orientation_frame": "z_up_cad_model_axis_to_plate_z",
     "supports": "none",
     "post": ["anneal 80 C for 4 h, slow cool", "heat-set inserts M4 x2 in the base holes"],
     "load_direction": "x",
+    "load_frame": "model_axis_along_layers",
     "load_n": 300
   }
 }

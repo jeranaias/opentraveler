@@ -2,48 +2,91 @@ services:
   opentraveler:
     build: .
     image: opentraveler:local
+    init: true
     # localhost only. To serve the shop LAN, put it behind a TLS reverse proxy that signs
-    # people in and set MFGR_AUTH_HEADER (docs/on-prem-itar.md), not "0.0.0.0".
+    # people in and set MFGR_AUTH_HEADER + MFGR_AUTH_PROXY_SECRET (docs/on-prem-itar.md), not "0.0.0.0".
     ports:
       - "127.0.0.1:8000:8000"
+    # Never write a CARBON_API_KEY or MFGR_AUTH_PROXY_SECRET value here: both pass through from the
+    # shell or a mode-0600 .env (docs/on-prem-itar.md). CARBON_DB_URL is omitted (testbench only).
+    env_file:
+      - path: .env
+        required: false
     environment:
-      CARBON_BACKEND: ${CARBON_BACKEND:-mock}
+      # Safe default requires explicit Carbon HTTP target; pass CARBON_BACKEND=mock for local smoke runs.
+      CARBON_BACKEND: ${CARBON_BACKEND:-http}
       CARBON_API_URL: ${CARBON_API_URL:-}
       CARBON_API_KEY: ${CARBON_API_KEY:-}
-      CARBON_DB_URL: ${CARBON_DB_URL:-}
       MFGR_CARBON_MAPPING: ${MFGR_CARBON_MAPPING:-}
       MFGR_CARBON_TEST_INSTANCE: ${MFGR_CARBON_TEST_INSTANCE:-}
       MFGR_SHOP_CONFIG: ${MFGR_SHOP_CONFIG:-}
-      MFGR_HISTORY_FILE: ${MFGR_HISTORY_FILE:-}
-      MFGR_HISTORY_EDITS: ${MFGR_HISTORY_EDITS:-}
+      MFGR_HISTORY_FILE: ${MFGR_HISTORY_FILE:-/data/history.jsonl}
+      MFGR_HISTORY_EDITS: ${MFGR_HISTORY_EDITS:-0}
       MFGR_MAX_UPLOAD_MB: ${MFGR_MAX_UPLOAD_MB:-200}
-      # sign-in through a reverse proxy; all empty = local mode (one user, no sign-in)
+      # sign-in through a reverse proxy; set MFGR_AUTH_HEADER + MFGR_AUTH_PROXY_SECRET outside localhost dev
       MFGR_AUTH_HEADER: ${MFGR_AUTH_HEADER:-}
       MFGR_AUTH_PROXY_SECRET: ${MFGR_AUTH_PROXY_SECRET:-}
       MFGR_AUTH_ROLES_HEADER: ${MFGR_AUTH_ROLES_HEADER:-}
       MFGR_AUTH_ROLES: ${MFGR_AUTH_ROLES:-}
       MFGR_ROLE_REVIEWER_GROUP: ${MFGR_ROLE_REVIEWER_GROUP:-}
       MFGR_ROLE_APPROVER_GROUP: ${MFGR_ROLE_APPROVER_GROUP:-}
-      # separation of duties: 1 = an approver cannot approve a revision they edited
-      MFGR_INDEPENDENT_APPROVAL: ${MFGR_INDEPENDENT_APPROVAL:-}
+      # separation of duties: 1 = an approver cannot approve a revision they edited (enabled by default)
+      MFGR_INDEPENDENT_APPROVAL: ${MFGR_INDEPENDENT_APPROVAL:-1}
     volumes:
+      # Single API writer per persistent volume (SQLite audit + uploads).
       - opentraveler-data:/data
+    tmpfs:
+      - /tmp:rw,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 8192m
+    cpus: "4.0"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4); sys.exit(0 if r.status==200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
     restart: unless-stopped
 
   # optional: docker compose --profile mcp up
+  # Run behind the same sign-in reverse proxy / auth headers as opentraveler (docs/mcp.md).
   opentraveler-mcp:
     image: opentraveler:local
-    depends_on: [opentraveler]
+    init: true
+    depends_on:
+      opentraveler:
+        condition: service_healthy
     profiles: [mcp]
     command: ["python", "-m", "mfgr.mcp.server", "--transport", "http", "--host", "0.0.0.0", "--port", "8765"]
+    env_file:
+      - path: .env
+        required: false
     environment:
       MFGR_API_URL: http://opentraveler:8000
       MFGR_AUTH_HEADER: ${MFGR_AUTH_HEADER:-}
-      MFGR_AUTH_ROLES_HEADER: ${MFGR_AUTH_ROLES_HEADER:-}
+      # the MCP server sends it to the API when the API requires it (proxy mode)
       MFGR_AUTH_PROXY_SECRET: ${MFGR_AUTH_PROXY_SECRET:-}
-      MFGR_MCP_USER: ${MFGR_MCP_USER:-}
+      MFGR_AUTH_ROLES_HEADER: ${MFGR_AUTH_ROLES_HEADER:-}
+      MFGR_AUTH_ROLES: ${MFGR_AUTH_ROLES:-}
+      MFGR_ROLE_REVIEWER_GROUP: ${MFGR_ROLE_REVIEWER_GROUP:-}
+      MFGR_ROLE_APPROVER_GROUP: ${MFGR_ROLE_APPROVER_GROUP:-}
+      MFGR_INDEPENDENT_APPROVAL: ${MFGR_INDEPENDENT_APPROVAL:-1}
+      MFGR_MCP_USER: ${MFGR_MCP_USER:-mcp-assistant}
     ports:
       - "127.0.0.1:8765:8765"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: "1.0"
+    restart: unless-stopped
 
 volumes:
   opentraveler-data:

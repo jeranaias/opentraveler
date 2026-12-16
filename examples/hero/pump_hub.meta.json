@@ -1,40 +1,52 @@
 {
+  "schema": "opentraveler.part_meta/1",
   "part_number": "OT-1007",
   "revision": "A",
+  "units": "mm",
   "description": "Flanged pump coupling hub with face O-ring groove",
   "material": "316 stainless steel",
+  "material_code": "SS316",
   "stock": "round bar Ø130 x 63",
   "quantity": 20,
+  "quantity_unit": "pieces",
+  "lot_size": 20,
   "finish": "Passivate per ASTM A967",
   "tolerances": [
     {
+      "measure_id": "M01",
       "feature": "Shaft bore dia",
       "nominal": 25.0,
       "plus": 0.021,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "fit_class": "H7",
       "note": "H7"
     },
     {
+      "measure_id": "M02",
       "feature": "Keyway width",
       "nominal": 8.0,
       "plus": 0.018,
       "minus": 0.018,
       "unit": "mm",
       "critical": true,
+      "fit_class": "JS9",
       "note": "JS9"
     },
     {
+      "measure_id": "M03",
       "feature": "Spigot dia",
       "nominal": 60.0,
       "plus": 0.0,
       "minus": 0.03,
       "unit": "mm",
       "critical": true,
+      "fit_class": "h7",
       "note": "h7"
     },
     {
+      "measure_id": "M04",
       "feature": "O-ring groove depth",
       "nominal": 2.0,
       "plus": 0.05,
@@ -43,6 +55,7 @@
       "critical": true
     },
     {
+      "measure_id": "M05",
       "feature": "O-ring groove width",
       "nominal": 3.6,
       "plus": 0.1,
@@ -51,39 +64,86 @@
       "critical": true
     },
     {
+      "measure_id": "M06",
       "feature": "Bolt circle PCD",
       "nominal": 95.0,
       "plus": 0.1,
       "minus": 0.1,
       "unit": "mm",
-      "critical": true
+      "critical": true,
+      "hole_count": 6,
+      "datum_refs": [
+        "A",
+        "B",
+        "C"
+      ]
     },
     {
+      "measure_id": "M07",
       "feature": "Flange face runout to bore",
       "nominal": 0.0,
       "plus": 0.02,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "gdt": {
+        "characteristic": "axial_runout",
+        "zone_mm": 0.02,
+        "datum_refs": [
+          "A"
+        ]
+      },
       "note": "axial runout 0.02 to datum A"
     },
     {
+      "measure_id": "M08",
       "feature": "Thread M10x1.5-6H, 2X jacking holes",
       "nominal": 10.0,
       "plus": 0.0,
       "minus": 0.0,
       "unit": "mm",
       "critical": false,
+      "thread": {
+        "designation": "M10x1.5-6H",
+        "count": 2,
+        "tap_drill_mm": 8.5
+      },
       "note": "thread gauge; through flange; tap drill 8.5"
     },
     {
+      "measure_id": "M09",
       "feature": "Thread M8x1.25-6H, set screw over key",
       "nominal": 8.0,
       "plus": 0.0,
       "minus": 0.0,
       "unit": "mm",
       "critical": false,
+      "thread": {
+        "designation": "M8x1.25-6H",
+        "count": 1,
+        "tap_drill_mm": 6.8
+      },
       "note": "thread gauge; radial, through to bore; tap drill 6.8"
+    }
+  ],
+  "datums": [
+    {
+      "letter": "A",
+      "kind": "axis",
+      "feature_ref": "Shaft bore dia",
+      "measure_id": "M01"
+    },
+    {
+      "letter": "B",
+      "kind": "plane",
+      "feature_ref": "Flange face, spigot side"
+    },
+    {
+      "letter": "C",
+      "kind": "plane",
+      "feature_ref": "Keyway centre plane",
+      "measure_id": "M02",
+      "clocking": true
     }
   ],
   "notes": [
@@ -92,6 +152,10 @@
     "Datum C = keyway centre plane (clocks the bolt and jacking holes)",
     "Groove surface finish Ra 0.8 for static face seal"
   ],
+  "asset_root": "examples/hero",
+  "step_generated_by": "examples/hero/make_all.py",
   "step": "out/pump_hub.step",
-  "image": "img/pump_hub.png"
+  "image": "img/pump_hub.png",
+  "image_sha256": "4d56d9f65f4f9c12e0e9b19d0e1d56e05a8eace26b4ab36258c64ba65799fa2e",
+  "image_dark_sha256": "8b5a9b7ea941f9866dcaf40bcfa1629472256673485df1bedd2139fd9886ba87"
 }

@@ -1,9 +1,16 @@
 {
+  "schema": "opentraveler.part_meta/1",
   "part_number": "EX-PRT-102",
   "revision": "A",
+  "units": "mm",
+  "axis_convention": "z_up_mm",
   "description": "Printed electronics cover, no load",
   "material": "ASA",
+  "material_id": "ASA",
   "quantity": 12,
+  "quantity_unit": "pieces",
   "process_family": "printed",
+  "default_process_note": "Resolved from shop_printing.json defaults (ASA -> FDM)",
+  "source_generator": "examples/printed/parts.py",
   "notes": []
 }

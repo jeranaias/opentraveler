@@ -1,22 +1,47 @@
 {
+  "schema": "opentraveler.part_meta/1",
   "part_number": "OT-1006",
   "revision": "A",
+  "units": "mm",
   "description": "Machined finned heatsink, 14 fins, four mounting lugs",
+  "geometry_counts": {
+    "fins": 14,
+    "mounting_lugs": 4,
+    "device_holes": 4
+  },
   "material": "6063-T5 aluminium",
+  "material_code": "AL6063-T5",
   "stock": "plate 110 x 94 x 42",
   "quantity": 40,
+  "quantity_unit": "pieces",
   "finish": "Black anodize except the device face (mask)",
+  "finish_spec": {
+    "process": "anodize",
+    "color": "black",
+    "masked_features": [
+      "Device face"
+    ],
+    "coating_allowance_um": 12.5,
+    "unmasked_surface_ra_max_um": 0.8
+  },
   "tolerances": [
     {
+      "measure_id": "M01",
       "feature": "Device face flatness",
       "nominal": 0.0,
       "plus": 0.05,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "gdt": {
+        "characteristic": "flatness",
+        "zone_mm": 0.05,
+        "datum_refs": []
+      },
       "note": "flatness 0.05 over pad"
     },
     {
+      "measure_id": "M02",
       "feature": "Fin thickness",
       "nominal": 2.0,
       "plus": 0.1,
@@ -25,14 +50,21 @@
       "critical": false
     },
     {
+      "measure_id": "M03",
       "feature": "Fin pitch",
       "nominal": 6.0,
       "plus": 0.05,
       "minus": 0.05,
       "unit": "mm",
-      "critical": false
+      "critical": false,
+      "pattern_semantics": {
+        "slot_count": 13,
+        "fin_count": 14,
+        "tolerance_mode": "non_cumulative_pitch"
+      }
     },
     {
+      "measure_id": "M04",
       "feature": "Die pad pocket depth",
       "nominal": 0.5,
       "plus": 0.05,
@@ -41,20 +73,36 @@
       "critical": true
     },
     {
+      "measure_id": "M05",
       "feature": "Device hole pattern",
       "nominal": 54.0,
       "plus": 0.1,
       "minus": 0.1,
       "unit": "mm",
-      "critical": true
+      "critical": true,
+      "pattern_semantics": {
+        "axis": "X",
+        "hole_count": 4,
+        "layout": "2x2_grid",
+        "pitch_y_mm": 40.0,
+        "tolerance_mode": "non_cumulative_center_to_center"
+      }
     },
     {
+      "measure_id": "M06",
       "feature": "Thread M3x0.5-6H, 4X device holes",
       "nominal": 3.0,
       "plus": 0.0,
       "minus": 0.0,
       "unit": "mm",
       "critical": false,
+      "thread": {
+        "designation": "M3x0.5-6H",
+        "count": 4,
+        "full_depth_mm": 4.5,
+        "tap_drill_mm": 2.5,
+        "tap_drill_depth_mm": 6.0
+      },
       "note": "thread gauge; full thread 4.5 deep; tap drill 2.5 x 6"
     }
   ],
@@ -62,6 +110,10 @@
     "Fin roots R2 from a 4 mm ball nose",
     "Keep the device face free of tool marks deeper than Ra 0.8"
   ],
+  "asset_root": "examples/hero",
+  "step_generated_by": "examples/hero/make_all.py",
   "step": "out/heatsink_block.step",
-  "image": "img/heatsink_block.png"
+  "image": "img/heatsink_block.png",
+  "image_sha256": "777948788c5501a59ade23bec050f20d2647d0d0b0d01b3a75e71b462565fb1b",
+  "image_dark_sha256": "ca670f45607acbfee285b985223c9b3d08bb28ffb3f4de2d97794c1ba8a5ba3a"
 }

@@ -1,91 +1,164 @@
 {
+  "schema": "opentraveler.part_meta/1",
   "part_number": "OT-1002",
   "revision": "A",
+  "units": "mm",
   "description": "Two-stage gearbox housing, lower half",
   "material": "A356-T6 aluminium casting",
+  "material_code": "A356-T6",
   "stock": "casting, 6 mm machining allowance on machined faces",
   "quantity": 10,
+  "quantity_unit": "pieces",
   "finish": "Machined faces as machined; cast surfaces primed",
   "tolerances": [
     {
+      "measure_id": "M01",
       "feature": "Input bearing bore dia (6205)",
       "nominal": 52.0,
       "plus": 0.03,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "fit_class": "H7",
       "note": "H7"
     },
     {
+      "measure_id": "M02",
       "feature": "Output bearing bore dia (6207)",
       "nominal": 72.0,
       "plus": 0.03,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "fit_class": "H7",
       "note": "H7"
     },
     {
+      "measure_id": "M03",
       "feature": "Input-to-output bore centre distance",
       "nominal": 115.0,
       "plus": 0.025,
       "minus": 0.025,
       "unit": "mm",
-      "critical": true
+      "critical": true,
+      "datum_refs": [
+        "B",
+        "C"
+      ]
     },
     {
+      "measure_id": "M04",
       "feature": "Dowel hole dia",
       "nominal": 8.0,
       "plus": 0.015,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "fit_class": "H7",
       "note": "H7, reamed"
     },
     {
+      "measure_id": "M05",
       "feature": "Cross bore dia",
       "nominal": 28.0,
       "plus": 0.033,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "fit_class": "H8",
       "note": "H8"
     },
     {
+      "measure_id": "M06",
       "feature": "Split flange flatness",
       "nominal": 0.0,
       "plus": 0.03,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "gdt": {
+        "characteristic": "flatness",
+        "zone_mm": 0.03,
+        "datum_refs": []
+      },
       "note": "flatness 0.03"
     },
     {
+      "measure_id": "M07",
       "feature": "Bore axis perpendicularity to flange",
       "nominal": 0.0,
       "plus": 0.02,
       "minus": 0.0,
       "unit": "mm",
       "critical": true,
+      "gdt": {
+        "characteristic": "perpendicularity",
+        "zone_mm": 0.02,
+        "datum_refs": [
+          "A"
+        ]
+      },
       "note": "perpendicularity 0.02 to datum A"
     },
     {
+      "measure_id": "M08",
       "feature": "Thread M6x1-6H, 10X bearing cap holes",
       "nominal": 6.0,
       "plus": 0.0,
       "minus": 0.0,
       "unit": "mm",
       "critical": false,
+      "thread": {
+        "designation": "M6x1-6H",
+        "count": 10,
+        "full_depth_mm": 11.0,
+        "tap_drill_mm": 5.0,
+        "tap_drill_depth_mm": 14.0
+      },
       "note": "thread gauge; 4X on input bore, 6X on output bore; full thread 11 deep; tap drill 5.0 x 14"
     },
     {
+      "measure_id": "M09",
       "feature": "Thread M5x0.8-6H, 4X cover holes",
       "nominal": 5.0,
       "plus": 0.0,
       "minus": 0.0,
       "unit": "mm",
       "critical": false,
+      "thread": {
+        "designation": "M5x0.8-6H",
+        "count": 4,
+        "full_depth_mm": 8.0,
+        "tap_drill_mm": 4.2,
+        "tap_drill_depth_mm": 10.0
+      },
       "note": "thread gauge; full thread 8 deep; tap drill 4.2 x 10"
+    }
+  ],
+  "datums": [
+    {
+      "letter": "A",
+      "kind": "plane",
+      "feature_ref": "Split flange face",
+      "measure_id": "M06"
+    },
+    {
+      "letter": "B",
+      "kind": "axis",
+      "feature_ref": "Input bearing bore dia (6205)",
+      "measure_id": "M01"
+    },
+    {
+      "letter": "C",
+      "kind": "axis",
+      "feature_ref": "Output bearing bore dia (6207)",
+      "measure_id": "M02"
+    },
+    {
+      "letter": "D",
+      "kind": "axis",
+      "feature_ref": "Cross bore dia",
+      "measure_id": "M05"
     }
   ],
   "notes": [
@@ -95,6 +168,10 @@
     "Datum D = 28 H8 cross bore (cover pilot)",
     "Machine bores in one setup after the flange face"
   ],
+  "asset_root": "examples/hero",
+  "step_generated_by": "examples/hero/make_all.py",
   "step": "out/gearbox_housing.step",
-  "image": "img/gearbox_housing.png"
+  "image": "img/gearbox_housing.png",
+  "image_sha256": "7472d6afd58c4d9768443ba22ef461740ec76c20cc39aaa95d08cceab3ec2fc5",
+  "image_dark_sha256": "ebead980158d71c7008df8abcf81e6a7f34e65ee208735c950f02191692e891e"
 }
