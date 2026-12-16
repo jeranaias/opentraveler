@@ -271,7 +271,7 @@ def main() -> int:
                     finish=spec["finish"],
                     quantity=spec["quantity"],
                     project=spec["project"],
-                    step_path=None,
+                    step_path="",
                     notes=spec["notes"],
                 )
                 geo = analyze(str(step), str(stage_dir))
