@@ -117,7 +117,10 @@ def _verify_svg_sheet(svg_text: str, name: str) -> None:
 
 
 def _fetch_meshes(c: TestClient, aid: str, view: dict, out_meshes: Path) -> None:
-    for pn in view["mbom"]["items"]:
+    for pn, item in view["mbom"]["items"].items():
+        if not item.get("mesh"):
+            # assemblies and BOM-only lines carry no geometry of their own
+            continue
         safe_pn = _safe_segment(pn, "part number")
         r = c.get(f"/assemblies/{aid}/mesh/{safe_pn}.glb")
         if r.status_code != 200 or not r.content:
