@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fileName, type Answers } from "../api";
 import { manualOpQuestion, openDecisions } from "../decide";
 import { fmtCost } from "../format";
@@ -18,20 +18,35 @@ type OnReason = (index: number, reason: string) => Promise<unknown>;
 function ReasonForm(props: { index: number; onReason?: OnReason; locked: boolean }) {
   const [v, setV] = useState("");
   const [busy, setBusy] = useState(false);
-  if (!props.onReason) return null;
+  const [err, setErr] = useState<string | null>(null);
+  if (!props.onReason) {
+    return <div className="faint" role="note" style={{ fontSize: 12 }}>Reason capture is unavailable in this view.</div>;
+  }
   const valid = v.trim().length >= 10;
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!valid || busy || props.locked) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await props.onReason!(props.index, v.trim());
+      if (res === false) setErr("Could not save answer — please try again.");
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : String(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <form onSubmit={async (e) => {
-      e.preventDefault();
-      if (!valid) return;
-      setBusy(true);
-      try { await props.onReason!(props.index, v.trim()); } finally { setBusy(false); }
-    }}>
-      <input className="search" style={{ flex: 1 }} value={v} onChange={(e) => setV(e.target.value)} disabled={busy || props.locked}
-        placeholder="Answer with a reason, e.g. the small bodies are bought inserts on the print"
-        onKeyDown={(e) => { if (e.key === "Escape") (e.target as HTMLInputElement).blur(); e.stopPropagation(); }} />
-      <button className="btn primary" disabled={busy || !valid || props.locked}>{busy ? "Saving…" : "Answer"}</button>
-    </form>
+    <>
+      <form onSubmit={(e) => void submit(e)}>
+        <input className="search" style={{ flex: 1 }} value={v} onChange={(e) => setV(e.target.value)} disabled={busy || props.locked}
+          placeholder="Answer with a reason, e.g. the small bodies are bought inserts on the print"
+          onKeyDown={(e) => { if (e.key === "Escape") (e.target as HTMLInputElement).blur(); e.stopPropagation(); }} />
+        <button className="btn primary" disabled={busy || !valid || props.locked}>{busy ? "Saving…" : "Answer"}</button>
+      </form>
+      {err && <div className="err-box" role="alert" style={{ marginTop: 6 }}>{err}</div>}
+    </>
   );
 }
 
@@ -45,6 +60,7 @@ function PrintSpecForm(props: { draft: Draft; locked: boolean; onSubmit: (answer
   );
   const [infillPct, setInfillPct] = useState<string>(ps.infill_pct != null ? String(ps.infill_pct) : "");
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
   const loadVal = designLoad.trim() === "" ? null : Number(designLoad.trim());
   const infillVal = infillPct.trim() === "" ? null : Number(infillPct.trim());
@@ -62,11 +78,20 @@ function PrintSpecForm(props: { draft: Draft; locked: boolean; onSubmit: (answer
     if (loadVal !== null) payload.design_load_n = loadVal;
     if (infillVal !== null) payload.infill_pct = infillVal;
     setBusy(true);
-    try { await props.onSubmit(payload); } finally { setBusy(false); }
+    setErr(null);
+    try {
+      const res = await props.onSubmit(payload);
+      if (res === false) setErr("Failed to save print specification.");
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : String(ex));
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <form className="print-spec-form" onSubmit={(e) => void submit(e)} aria-label="Print specification answers">
+      {err && <div className="err-box" role="alert" style={{ marginBottom: 8 }}>{err}</div>}
       <div className="ps-grid">
         <label>
           <span>Build orientation</span>
@@ -106,16 +131,19 @@ function PrintSpecForm(props: { draft: Draft; locked: boolean; onSubmit: (answer
 }
 
 function Question(props: { q: string; index: number; onAnswer: OnAnswer; onReason?: OnReason; locked: boolean; draft: Draft; clears: number; touches: number; focus: number }) {
-  const fix = questionFix(props.draft, props.q);
+  const fix = useMemo(() => questionFix(props.draft, props.q, props.index), [props.draft, props.q, props.index]);
   const [field, setField] = useState<AnswerField>(() => questionField(props.q));
   const [v, setV] = useState("");
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  // "Next decision" landed here: bring the card into view and put the cursor in the answer
+  const select = useRef<HTMLSelectElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  // "Next decision" landed here: bring the card into view and put focus in the rendered answer control
   useEffect(() => {
     if (!props.focus) return;
-    input.current?.scrollIntoView({ block: "nearest" });
-    input.current?.focus();
+    (input.current ?? select.current ?? cardRef.current)?.scrollIntoView({ block: "nearest" });
+    (input.current ?? select.current)?.focus();
   }, [props.focus]);
   const effect = [
     props.clears ? `Answering clears ${props.clears} flagged line${props.clears > 1 ? "s" : ""}` : "",
@@ -130,14 +158,28 @@ function Question(props: { q: string; index: number; onAnswer: OnAnswer; onReaso
         : field === "infill_pct" ? (Number.isFinite(numVal) && numVal >= 0 && numVal <= 100)
           : true
   );
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!valid || busy || props.locked) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await props.onAnswer(field, isNum ? Number(v.trim()) : v.trim());
+      if (res === false) setErr("Failed to save answer.");
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : String(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <div className={`q${props.focus ? " focus" : ""}`}>
+    <div ref={cardRef} className={`q${props.focus ? " focus" : ""}`}>
       <p>{props.q}</p>
       {effect && <p className="q-effect">{effect}.</p>}
       {manualOpQuestion(props.q) !== null && (
         <p className="q-effect">Closes only when the routing has an operation for '{manualOpQuestion(props.q)}', or the finish no longer asks for it. Approval is blocked until then.</p>
       )}
-      {fix && <p style={{ margin: "0 0 8px" }}><ShopFixLink fix={fix} draftId={props.draft.id} partLabel={props.draft.part.part_number} /></p>}
+      {fix && <p style={{ margin: "0 0 8px" }}><ShopFixLink fix={fix} draftId={props.draft.id} partLabel={props.draft.part.part_number} project={props.draft.part.project ?? undefined} /></p>}
       {reasonedQuestion(props.q) ? (<>
         {isShopQuestion(props.q) && <p className="faint" style={{ margin: "0 0 6px", fontSize: 12 }}>Add the work center on the Shop page and re-draft, or, when the route needs no such work center, answer with the reason.</p>}
         <ReasonForm index={props.index} onReason={props.onReason} locked={props.locked} />
@@ -145,23 +187,18 @@ function Question(props: { q: string; index: number; onAnswer: OnAnswer; onReaso
       </>) : isShopQuestion(props.q) ? (
         <p className="faint" style={{ margin: "6px 0 0", fontSize: 12 }}>Answered on the Shop page: add the work center, then re-draft this part.</p>
       ) : (<>
-      <form onSubmit={async (e) => {
-        e.preventDefault();
-        if (!valid) return;
-        setBusy(true);
-        try { await props.onAnswer(field, isNum ? Number(v.trim()) : v.trim()); } finally { setBusy(false); }
-      }}>
+      <form onSubmit={(e) => void submit(e)}>
         <select className="search" style={{ width: 148 }} value={field} disabled={busy || props.locked}
           title="Part field this answer sets" onChange={(e) => { setField(e.target.value as AnswerField); setV(""); }}>
           {ANSWER_FIELDS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
         </select>
         {field === "orientation" ? (
-          <select className="search" style={{ flex: 1 }} value={v} disabled={busy || props.locked} aria-label="Build orientation" onChange={(e) => setV(e.target.value)}>
+          <select ref={select} className="search" style={{ flex: 1 }} value={v} disabled={busy || props.locked} aria-label="Build orientation" onChange={(e) => setV(e.target.value)}>
             <option value="">Select build orientation…</option>
             {PRINT_ORIENTATIONS.map((ax) => <option key={ax} value={ax}>{ax.toUpperCase()} up</option>)}
           </select>
         ) : field === "load_direction" ? (
-          <select className="search" style={{ flex: 1 }} value={v} disabled={busy || props.locked} aria-label="Load direction" onChange={(e) => setV(e.target.value)}>
+          <select ref={select} className="search" style={{ flex: 1 }} value={v} disabled={busy || props.locked} aria-label="Load direction" onChange={(e) => setV(e.target.value)}>
             <option value="">Select load direction…</option>
             {LOAD_DIRECTIONS.map((ax) => <option key={ax} value={ax}>{ax.toUpperCase()}</option>)}
           </select>
@@ -173,6 +210,7 @@ function Question(props: { q: string; index: number; onAnswer: OnAnswer; onReaso
         )}
         <button className="btn primary" disabled={busy || !valid || props.locked}>{busy ? "Re-drafting…" : "Save"}</button>
       </form>
+      {err && <div className="err-box" role="alert" style={{ marginTop: 6 }}>{err}</div>}
       <p className="faint" style={{ margin: "6px 0 0", fontSize: 12 }}>Saving re-drafts routing, inspection plan and drawing with the new value.</p>
       </>)}
     </div>
@@ -191,6 +229,15 @@ export function QuestionsTab(props: {
   const qs = openQuestions(draft);
   const answered = answeredQuestions(draft);
   const dec = openDecisions(draft);
+  const decByIndex = useMemo(() => {
+    const m = new Map<number, { clears: number; touches: number }>();
+    qs.forEach(([origIdx], pos) => {
+      const entry = dec.questions[pos];
+      if (entry) m.set(origIdx, { clears: entry.clears.length, touches: entry.touches.length });
+    });
+    return m;
+  }, [qs, dec.questions]);
+  const findings = useMemo(() => shopFindings(draft), [draft]);
   const p = draft.part;
   const g = draft.geometry;
   const isBought = p.make_buy === "buy" || draft.routing.family === "buy";
@@ -205,19 +252,21 @@ export function QuestionsTab(props: {
     if (props.onAnswerBatch) return props.onAnswerBatch(payload);
     for (const [k, val] of Object.entries(payload)) {
       if (isPrintSpecField(k) && (typeof val === "string" || typeof val === "number")) {
-        await props.onAnswer(k, val);
+        const res = await props.onAnswer(k, val);
+        if (res === false) return false;
       }
     }
+    return true;
   };
   return (
     <div className="tabbody">
       <div className="qlist">
         {qs.length === 0 && <div className="muted">No open questions.</div>}
-        {shopFindings(draft).length > 0 && (
+        {findings.length > 0 && (
           <div className="shop-findings">
             <div className="dh">Shop gaps for this part</div>
-            <ul>{shopFindings(draft).map((f) => (
-              <li key={f.fix.href}>{f.message}<br /><ShopFixLink fix={f.fix} draftId={draft.id} partLabel={draft.part.part_number} compact /></li>
+            <ul>{findings.map((f, idx) => (
+              <li key={`${f.fix.href}:${idx}`}>{f.message}<br /><ShopFixLink fix={f.fix} draftId={draft.id} partLabel={draft.part.part_number} project={draft.part.project ?? undefined} compact /></li>
             ))}</ul>
           </div>
         )}
@@ -227,11 +276,14 @@ export function QuestionsTab(props: {
             <PrintSpecForm draft={draft} locked={props.locked} onSubmit={submitBatch} />
           </div>
         )}
-        {qs.map(([i, q], k) => (
-          <Question key={q} q={q} index={i} draft={draft} locked={props.locked} onAnswer={props.onAnswer} onReason={props.onReason}
-            clears={dec.questions[k]?.clears.length ?? 0} touches={dec.questions[k]?.touches.length ?? 0}
-            focus={props.focus?.index === i ? props.focus.n : 0} />
-        ))}
+        {qs.map(([i, q]) => {
+          const counts = decByIndex.get(i);
+          return (
+            <Question key={`${i}:${q}`} q={q} index={i} draft={draft} locked={props.locked} onAnswer={props.onAnswer} onReason={props.onReason}
+              clears={counts?.clears ?? 0} touches={counts?.touches ?? 0}
+              focus={props.focus?.index === i ? props.focus.n : 0} />
+          );
+        })}
         {answered.size > 0 && (
           <div className="q answered">
             <p className="faint" style={{ margin: "0 0 6px" }}>Answered with a reason (printed on the traveler)</p>

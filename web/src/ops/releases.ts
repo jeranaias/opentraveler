@@ -17,38 +17,54 @@ export const OUTCOME_LABEL: Record<ReleaseOutcome, string> = {
   released: "Released", refused: "Refused", failed: "Failed", in_progress: "In progress",
 };
 
+export function outcomeLabel(result: string | null | undefined): string {
+  if (result && Object.prototype.hasOwnProperty.call(OUTCOME_LABEL, result)) return OUTCOME_LABEL[result as ReleaseOutcome];
+  return result ? `Unknown (${result})` : "Unknown";
+}
+
 export function filterReleases(rows: ReleaseRecord[], f: ReleaseFilter): ReleaseRecord[] {
   const p = f.part.trim().toLowerCase();
   const a = f.approver.trim().toLowerCase();
-  const proj = (f.project ?? "").trim();
+  const proj = (f.project ?? "").trim().toLowerCase();
   const words = (f.q ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
   const out = rows.filter((r) =>
     (!p || (r.part_number ?? "").toLowerCase().includes(p))
-    && (!a || (r.approved_by ?? "").toLowerCase() === a)
+    && (!a || (r.approved_by ?? "").trim().toLowerCase() === a)
     && (!f.result || r.result === f.result)
-    && (!proj || (r.project ?? "").trim() === proj)
+    && (!proj || (r.project ?? "").trim().toLowerCase() === proj)
     && (!words.length || words.every((w) => [
       r.part_number ?? "", r.description ?? "", r.project ?? "",
       r.approved_by ?? "", r.requested_by ?? "", r.reason ?? "",
     ].some((x) => x.toLowerCase().includes(w)))));
   const sort = f.sort ?? "requested";
+  const cmp = (x: string | null | undefined, y: string | null | undefined) =>
+    (x ?? "").localeCompare(y ?? "", "en", { numeric: true });
   if (sort === "project") {
-    return [...out].sort((x, y) => (x.project ?? "").localeCompare(y.project ?? "")
-      || (x.part_number ?? "").localeCompare(y.part_number ?? "")
+    return [...out].sort((x, y) => cmp(x.project, y.project)
+      || cmp(x.part_number, y.part_number)
       || x.id.localeCompare(y.id));
   }
   if (sort === "part") {
-    return [...out].sort((x, y) => (x.part_number ?? "").localeCompare(y.part_number ?? "") || x.id.localeCompare(y.id));
+    return [...out].sort((x, y) => cmp(x.part_number, y.part_number) || x.id.localeCompare(y.id));
   }
   if (sort === "result") {
-    return [...out].sort((x, y) => x.result.localeCompare(y.result) || (y.requested_at ?? "").localeCompare(x.requested_at ?? ""));
+    return [...out].sort((x, y) => cmp(x.result, y.result)
+      || (y.requested_at ?? "").localeCompare(x.requested_at ?? "")
+      || x.id.localeCompare(y.id));
   }
   return out;
 }
 
-/** Distinct approver names, for the filter. */
+/** Distinct approver names, trimmed and deduplicated case-insensitively. */
 export function approvers(rows: ReleaseRecord[]): string[] {
-  return [...new Set(rows.map((r) => r.approved_by).filter((x): x is string => !!x))].sort((x, y) => x.localeCompare(y));
+  const byKey = new Map<string, string>();
+  for (const r of rows) {
+    const raw = (r.approved_by ?? "").trim();
+    if (!raw) continue;
+    const k = raw.toLowerCase();
+    if (!byKey.has(k)) byKey.set(k, raw);
+  }
+  return [...byKey.values()].sort((x, y) => x.localeCompare(y, "en", { numeric: true }));
 }
 
 /** Query string for GET /releases.csv with the same filters as the page. */
@@ -70,12 +86,19 @@ export function shortHash(h: string | null): string {
 }
 
 export function targetLabel(t: ReleaseRecord["target"], erpLabel: string = "ERP"): string {
-  const kind = t.backend === "http" ? `${erpLabel} API` : t.backend === "db" ? `${erpLabel} DB (test)` : t.backend === "mock" ? "Mock" : t.backend ?? "—";
+  const b = t.backend;
+  const kind = b === "http" ? `${erpLabel} API`
+    : b === "db" ? `${erpLabel} DB${t.is_mock ? " (test)" : ""}`
+    : b === "mock" ? "Mock"
+    : b ? `Unknown (${b})`
+    : "—";
   return t.instance ? `${kind} · ${t.instance}` : kind;
 }
 
 export function counts(rows: ReleaseRecord[]): Record<ReleaseOutcome, number> {
   const c: Record<ReleaseOutcome, number> = { released: 0, refused: 0, failed: 0, in_progress: 0 };
-  for (const r of rows) c[r.result] += 1;
+  for (const r of rows) {
+    if (Object.prototype.hasOwnProperty.call(c, r.result)) c[r.result] += 1;
+  }
   return c;
 }

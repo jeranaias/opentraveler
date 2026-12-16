@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { Draft, Merge } from "../types";
 import { MIN_REASON, QUICK_REASONS, needsConfirm, reasonOk, recentReason, refLabel, rememberReason } from "../flags";
 import { Dialog } from "./Dialog";
@@ -19,6 +19,7 @@ export function ReasonField(props: {
   compact?: boolean;
 }) {
   const ok = reasonOk(props.value);
+  const choices = useMemo(() => reasonChoices(), [props.value]);
   return (
     <div className={`reason${props.compact ? " compact" : ""}`}>
       <input
@@ -28,13 +29,12 @@ export function ReasonField(props: {
         placeholder={props.placeholder ?? "Reason: what you checked"}
         onChange={(e) => props.onChange(e.target.value)}
         onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "Enter" && ok && props.onSubmit) { e.preventDefault(); props.onSubmit(); }
-          if (e.key === "Escape") (e.target as HTMLInputElement).blur();
+          if (e.key === "Enter" && ok && props.onSubmit) { e.preventDefault(); e.stopPropagation(); props.onSubmit(); }
+          else if (e.key === "Escape") { e.stopPropagation(); (e.target as HTMLInputElement).blur(); }
         }}
       />
       <span className="reason-chips">
-        {reasonChoices().map((r) => (
+        {choices.map((r) => (
           <button key={r} type="button" className={`rchip${props.value === r ? " on" : ""}`} tabIndex={-1}
             onClick={() => props.onChange(r)}>{r}</button>
         ))}
@@ -53,22 +53,32 @@ export function ConfirmLineDialog(props: {
   const { draft, refKey } = props;
   const [reason, setReason] = useState(recentReason());
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const critical = needsConfirm(draft, refKey);
   const go = async () => {
-    if (!reasonOk(reason) || busy) return;
+    const clean = reason.trim();
+    if (!reasonOk(clean) || busy) return;
     setBusy(true);
-    rememberReason(reason);
-    try { await props.onConfirm(reason.trim()); } finally { setBusy(false); }
+    setErr(null);
+    rememberReason(clean);
+    try {
+      await props.onConfirm(clean);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <Dialog title="Confirm line as drafted" onClose={props.onClose} footer={<>
-      <button className="btn" onClick={props.onClose}>Cancel</button>
-      <button className="btn primary" disabled={!reasonOk(reason) || busy} onClick={() => void go()}>
-        Confirm <kbd>Enter</kbd>
+      <button type="button" className="btn" onClick={props.onClose}>Cancel</button>
+      <button type="button" className="btn primary" disabled={!reasonOk(reason) || busy} onClick={() => void go()}>
+        {busy ? "Saving…" : <>Confirm <kbd>Enter</kbd></>}
       </button>
     </>}>
       <p style={{ marginTop: 0 }}><b>{refLabel(draft, refKey)}</b></p>
       {critical && <div className="warn-box">Critical line: check it against the print before you confirm it.</div>}
+      {err && <div className="err-box" role="alert">{err}</div>}
       <ReasonField value={reason} onChange={setReason} onSubmit={() => void go()} autoFocus />
       <p className="faint" style={{ margin: "8px 0 0", fontSize: 12 }}>
         Recorded in the history with your name and the time. At least {MIN_REASON} characters.
@@ -79,7 +89,7 @@ export function ConfirmLineDialog(props: {
 
 function val(v: unknown): string {
   if (v == null) return "—";
-  if (typeof v === "number") return String(Math.round(v * 1000) / 1000);
+  if (typeof v === "number") return Number.isFinite(v) ? String(v) : "—";
   if (typeof v === "object") {
     const o = v as Record<string, unknown>;
     if ("kind" in o) return [o.kind, o.n ?? o.aql].filter((x) => x != null).join(" ");
@@ -102,22 +112,23 @@ export function MergePanel(props: {
 }) {
   const { merges } = props;
   if (!merges.length) return null;
+  const keepAllPatch = Object.fromEntries(merges.map((m) => [m.field, m.engineer]));
   return (
     <div className="grow mergebox" onClick={(e) => e.stopPropagation()}>
       <div className="dh">Re-draft changed {merges.length === 1 ? "a value you edited" : `${merges.length} values you edited`}</div>
       <table className="merge">
         <thead><tr><th>Field</th><th>Drafted</th><th>Yours</th><th>Re-draft</th><th /></tr></thead>
         <tbody>
-          {merges.map((m) => (
-            <tr key={m.id ?? m.field}>
+          {merges.map((m, i) => (
+            <tr key={`${m.id ?? m.field}:${i}`}>
               <td>{FIELD_LABEL[m.field] ?? m.field}</td>
               <td className="num faint">{val(m.before)}</td>
               <td className="num"><b>{val(m.engineer)}</b></td>
               <td className="num diff-new">{val(m.redrafted)}</td>
               <td className="acts">
                 {!props.locked && <>
-                  <button className="btn small" onClick={() => props.onResolve({ [m.field]: m.engineer })}>Keep yours</button>
-                  <button className="btn small ghost" onClick={() => props.onResolve({ [m.field]: m.redrafted })}>Take re-draft</button>
+                  <button type="button" className="btn small" onClick={() => props.onResolve({ [m.field]: m.engineer })}>Keep yours</button>
+                  <button type="button" className="btn small ghost" onClick={() => props.onResolve({ [m.field]: m.redrafted })}>Take re-draft</button>
                 </>}
               </td>
             </tr>
@@ -126,7 +137,7 @@ export function MergePanel(props: {
       </table>
       {merges.length > 1 && !props.locked && (
         <div style={{ marginTop: 6 }}>
-          <button className="btn small" onClick={() => props.onResolve({})}>Keep all yours <kbd>a</kbd></button>
+          <button type="button" className="btn small" onClick={() => props.onResolve(keepAllPatch)}>Keep all yours <kbd>a</kbd></button>
         </div>
       )}
     </div>

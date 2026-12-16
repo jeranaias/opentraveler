@@ -53,7 +53,8 @@ class FeatureList:
         self.items.append({
             "id": fid,
             "kind": kind,
-            "params": {k: r3(v) for k, v in params.items()},
+            "params": {k: (r3(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v)
+                       for k, v in params.items()},
             "axis": vec(axis) if axis is not None else None,
             "location": vec(location) if location is not None else None,
             "removed_mm3": r3(removed_mm3),
@@ -103,8 +104,18 @@ def characteristics(features: list[dict], bbox_size: tuple[float, float, float])
             add(fid, "Keyway length", p["length"])
         elif k == "turned_diameter":
             add(fid, "Turned dia", p["diameter"])
-            add(fid, "Turned length", p["length"],
-                alternates=(p["z_end"], bbox_size[2] - p["z_start"]) if "z_end" in p else ())
+            # Derive axis index from feature axis to pick correct bbox component
+            ax = f.get("axis") or {"x": 0.0, "y": 0.0, "z": 1.0}
+            ax_vec = (ax["x"], ax["y"], ax["z"])
+            ax_label = axis_label(ax_vec)
+            ax_idx = {"+X": 0, "-X": 0, "+Y": 1, "-Y": 1, "+Z": 2, "-Z": 2}[ax_label]
+            start_key = f"{ax_label[1].lower()}_start"
+            end_key = f"{ax_label[1].lower()}_end"
+            if end_key in p:
+                alt = (p[end_key], bbox_size[ax_idx] - p.get(start_key, 0.0))
+            else:
+                alt = ()
+            add(fid, "Turned length", p["length"], alternates=alt)
         elif k == "bend":
             add(fid, "Bend angle", p["angle"], unit="deg")
     return out
@@ -125,14 +136,18 @@ def line_key(radius: float, point, direction) -> tuple:
     """Identity of a cylinder: radius + its axis line (canonical direction, foot point)."""
     dx, dy, dz = direction
     n = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if n < 1e-9:
+        raise ValueError("degenerate axis direction: zero norm")
     dx, dy, dz = dx / n, dy / n, dz / n
-    lead = next(v for v in (dx, dy, dz) if abs(v) > 1e-6)
+    lead = next((v for v in (dx, dy, dz) if abs(v) > 1e-6), None)
+    if lead is None:
+        raise ValueError("degenerate axis direction: no dominant component")
     if lead < 0:
         dx, dy, dz = -dx, -dy, -dz
     px, py, pz = point
     t = px * dx + py * dy + pz * dz
     foot = (px - t * dx, py - t * dy, pz - t * dz)
-    return ((round(radius, 3),) + tuple(round(v, 2) + 0.0 for v in foot)
+    return ((round(radius, 3),) + tuple(round(v, 3) + 0.0 for v in foot)
             + tuple(round(v, 3) + 0.0 for v in (dx, dy, dz)))
 
 
@@ -142,17 +157,20 @@ def cylinders_from_features(features: list[dict]) -> list[dict]:
     lines = set()
     for f in features:
         k, p = f["kind"], f["params"]
+        if k == "turned_diameter":
+            lines.add(line_key(p["diameter"] / 2, (0, 0, 0), (0, 0, 1)))
+            continue
         loc = f["location"] and (f["location"]["x"], f["location"]["y"], f["location"]["z"])
         ax = f["axis"] and (f["axis"]["x"], f["axis"]["y"], f["axis"]["z"])
+        if loc is None or ax is None:
+            continue
         if k in ("through_hole", "blind_hole"):
             lines.add(line_key(p["diameter"] / 2, loc, ax))
         elif k == "counterbore":
             lines.add(line_key(p["diameter"] / 2, loc, ax))
             lines.add(line_key(p["cb_diameter"] / 2, loc, ax))
-        elif k == "turned_diameter":
-            lines.add(line_key(p["diameter"] / 2, (0, 0, 0), (0, 0, 1)))
         elif k == "pocket":
-            rc = p["corner_radius"]
+            rc = p.get("corner_radius", 0.0)
             hx, hy = p["length"] / 2 - rc, p["width"] / 2 - rc
             for sx in (-1, 1):
                 for sy in (-1, 1):
@@ -186,8 +204,15 @@ def rounded_rect_mm2(a, b, rc) -> float:
 
 def revolved_polygon_mm3(pts: list[tuple[float, float]]) -> float:
     """Exact volume of a closed (r, z) polygon revolved 360 deg about Z (frustum sum)."""
-    v = 0.0
     n = len(pts)
+    for i in range(n):
+        r0, z0 = pts[i]
+        r1, z1 = pts[(i + 1) % n]
+        if r0 < 0 or r1 < 0:
+            raise ValueError(f"negative radius in profile: r={r0} or r={r1}")
+        if abs(r0 - r1) < 1e-12 and abs(z0 - z1) < 1e-12:
+            raise ValueError("duplicate vertex: zero-length degenerate edge")
+    v = 0.0
     for i in range(n):
         r0, z0 = pts[i]
         r1, z1 = pts[(i + 1) % n]
@@ -199,4 +224,10 @@ def keyway_area_mm2(R, w, d) -> float:
     """Cross-section of a flat-bottom keyway of width w cut depth d (from the top of
     a shaft of radius R): disk region with |x| < w/2 and y > R - d."""
     a = w / 2
+    if d <= 0:
+        raise ValueError(f"depth must be positive, got d={d}")
+    if a >= R:
+        if a == R:
+            return 0.0
+        raise ValueError(f"keyway half-width a={a} exceeds or equals shaft radius R={R}")
     return a * math.sqrt(R * R - a * a) + R * R * math.asin(a / R) - 2 * a * (R - d)

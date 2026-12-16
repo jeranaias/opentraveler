@@ -12,12 +12,17 @@ All geometry is 100% synthetic code-generated primitives (cylinders, boxes, pock
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import importlib.util
 import json
+import os
 import shutil
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 HERO = ROOT / "examples" / "hero"
@@ -25,8 +30,10 @@ MOCK_HERO = ROOT / "web" / "src" / "mock" / "hero"
 CHECKED = ROOT / "docs" / "samples" / "checked"
 STATUS_DRAWINGS = ROOT / "docs" / "status" / "drawings.json"
 
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(HERO))
+if importlib.util.find_spec("mfgr") is None and str(ROOT / "src") not in sys.path:
+    sys.path.append(str(ROOT / "src"))
+if str(HERO) not in sys.path:
+    sys.path.append(str(HERO))
 
 
 def _build_motor_firewall():
@@ -124,52 +131,110 @@ UAV_SPECS = [
 ]
 
 
+def _validate_rel_subpath(raw: Any, name: str) -> Path | None:
+    if not isinstance(raw, str) or not raw.strip():
+        print(f"warning: skipping {name}: empty or non-string value {raw!r}", file=sys.stderr)
+        return None
+    p = Path(raw.strip())
+    if p.is_absolute() or ".." in p.parts:
+        print(f"warning: skipping unsafe {name} path traversal candidate: {raw!r}", file=sys.stderr)
+        return None
+    return p
+
+
 def sync_checked_hero_drawings() -> int:
-    """Sync round 25-30 checker-passed hero drawing SVGs and checker status into web/src/mock/hero/."""
+    """Sync verified checker-passed hero drawing SVGs and real lint verdicts into web/src/mock/hero/."""
+    from mfgr.api.service import lint_drawing
+    from mfgr.model import Draft
+
     if not STATUS_DRAWINGS.exists():
+        print(f"warning: status file missing ({STATUS_DRAWINGS}); keeping existing mock drawings", file=sys.stderr)
         return 0
-    status = json.loads(STATUS_DRAWINGS.read_text(encoding="utf-8"))
-    if status.get("hold"):
+    try:
+        status = json.loads(STATUS_DRAWINGS.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"warning: could not parse {STATUS_DRAWINGS}: {exc}", file=sys.stderr)
         return 0
+    if not isinstance(status, dict) or status.get("hold"):
+        print(f"warning: {STATUS_DRAWINGS} is on hold or malformed; skipped drawing sync", file=sys.stderr)
+        return 0
+    passed = status.get("passed", [])
+    if not isinstance(passed, list):
+        print(f"warning: {STATUS_DRAWINGS} 'passed' field is not a list; skipped", file=sys.stderr)
+        return 0
+
+    root_real = ROOT.resolve()
+    hero_real = MOCK_HERO.resolve()
+    synced_at = datetime.now(timezone.utc).isoformat()
     count = 0
-    for item in status.get("passed", []):
-        sheet = item.get("sheet")
-        svg_rel = item.get("svg")
-        if not sheet or not svg_rel:
+    for item in passed:
+        if not isinstance(item, dict):
             continue
-        src_svg = ROOT / svg_rel
-        dst_dir = MOCK_HERO / sheet
-        if not src_svg.exists() or not dst_dir.exists():
+        sheet_rel = _validate_rel_subpath(item.get("sheet"), "sheet")
+        svg_rel = _validate_rel_subpath(item.get("svg"), "svg")
+        if sheet_rel is None or svg_rel is None:
             continue
-        shutil.copyfile(src_svg, dst_dir / "drawing.svg")
+        src_svg = (root_real / svg_rel).resolve()
+        dst_dir = (hero_real / sheet_rel).resolve()
+        if not src_svg.is_relative_to(root_real) or not dst_dir.is_relative_to(hero_real):
+            print(f"warning: rejected escaped path pair sheet={item.get('sheet')!r} svg={item.get('svg')!r}", file=sys.stderr)
+            continue
+        if not src_svg.is_file() or not dst_dir.is_dir():
+            continue
         dj = dst_dir / "draft.json"
-        if dj.exists():
-            data = json.loads(dj.read_text(encoding="utf-8"))
-            data["drawing_checker"] = {
-                "ok": True,
-                "critical": 0,
-                "major": 0,
-                "minor": 0,
-                "round": item.get("round", status.get("round")),
-            }
-            if isinstance(data.get("drawing"), dict):
-                checks = data["drawing"].get("checks") or {}
-                for k in list(checks.keys()):
-                    checks[k] = True
-                data["drawing"]["checks"] = checks
-                data["drawing"]["confidence"] = {
-                    **(data["drawing"].get("confidence") or {}),
-                    "score": 0.96,
-                    "ready": True,
-                    "reasons": [f"passed drawing checker round {item.get('round', status.get('round'))}"],
+        if not dj.exists():
+            continue
+        data = json.loads(dj.read_text(encoding="utf-8"))
+        part_num = str(data.get("part", {}).get("part_number") or "")
+        part_rev = str(data.get("part", {}).get("revision") or "")
+        svg_text = src_svg.read_text(encoding="utf-8")
+        if part_num and part_num not in svg_text and str(item.get("part_number") or "") != part_num:
+            print(f"warning: skipping {sheet_rel}: SVG {svg_rel} does not reference part {part_num} {part_rev}", file=sys.stderr)
+            continue
+
+        dst_svg = dst_dir / "drawing.svg"
+        shutil.copyfile(src_svg, dst_svg)
+        draft_obj = Draft.model_validate(data)
+        linted = lint_drawing(
+            draft_obj.model_copy(
+                update={
+                    "drawing": draft_obj.drawing.model_copy(update={"svg_path": str(dst_svg)})
                 }
-            dj.write_text(json.dumps(data, indent=1), encoding="utf-8")
-            count += 1
+            )
+        )
+        round_val = item.get("round", status.get("round"))
+        if isinstance(round_val, (int, str)):
+            linted["round"] = round_val
+        data["drawing_checker"] = linted
+        data["synced_at"] = synced_at
+        if isinstance(data.get("drawing"), dict):
+            lint_ok = bool(linted.get("ok"))
+            data["drawing"]["confidence"] = {
+                **(data["drawing"].get("confidence") or {}),
+                "score": 0.96 if lint_ok else 0.4,
+                "ready": lint_ok,
+                "reasons": [
+                    (
+                        f"drawing checker passed (c={linted.get('critical', 0)}, "
+                        f"M={linted.get('major', 0)}, m={linted.get('minor', 0)})"
+                    )
+                ],
+            }
+        dj.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        count += 1
     return count
 
 
 def main() -> int:
-    from _common import save
+    import _common
+    import render as render_mod
+
+    hero_real = HERO.resolve()
+    if not Path(_common.__file__).resolve().is_relative_to(hero_real) or not Path(render_mod.__file__).resolve().is_relative_to(hero_real):
+        raise RuntimeError(f"Expected _common and render modules from {hero_real}")
+
+    save = _common.save
+    render = render_mod.render
     from mfgr.api.service import lint_drawing
     from mfgr.drawing import draft_drawing
     from mfgr.geometry import analyze
@@ -178,105 +243,145 @@ def main() -> int:
     from mfgr.routing import Calibrator, draft_routing
     from mfgr.routing.synthetic import synthetic_history
     from mfgr.shopconf.store import seed_shop
-    from render import render
 
     t0 = time.time()
     shop = seed_shop(sample=True)
     cal = Calibrator(synthetic_history(shop, n_parts=200, seed=1))
+    degraded = 0
+    failed = 0
+    synced_at = datetime.now(timezone.utc).isoformat()
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_str:
         tmp = Path(tmp_str)
         for spec in UAV_SPECS:
             ts = time.time()
             name = spec["folder"]
-            shape = spec["builder"]()
-            step = save(shape, name, tmp)
-            dest = MOCK_HERO / name
-            dest.mkdir(parents=True, exist_ok=True)
-
-            part = PartInput(
-                part_number=spec["part_number"],
-                revision=spec["revision"],
-                description=spec["description"],
-                material=spec["material"],
-                finish=spec["finish"],
-                quantity=spec["quantity"],
-                project=spec["project"],
-                step_path=f"uploads/{name}.step",
-                notes=spec["notes"],
-            )
-            geo = analyze(str(step), str(dest))
-            geo = geo.model_copy(update={"glb_path": f"out/{name}/model.glb", "source_file": f"{name}.step"})
-            routing = draft_routing(part, geo, shop, cal)
-            plan = draft_plan(part, geo, routing)
-
-            draw_out = tmp / f"{name}_draw"
+            stage_dir = tmp / f"stage_{name}"
+            stage_dir.mkdir(parents=True, exist_ok=True)
             try:
-                real = draft_drawing(part, str(step), geo, plan, str(draw_out), notes=part.notes)
-                (dest / "drawing.svg").write_bytes(Path(real.svg_path).read_bytes())
-                drawing = real.model_copy(
+                shape = spec["builder"]()
+                step = save(shape, name, tmp)
+                created_files: list[str] = []
+
+                part = PartInput(
+                    part_number=spec["part_number"],
+                    revision=spec["revision"],
+                    description=spec["description"],
+                    material=spec["material"],
+                    finish=spec["finish"],
+                    quantity=spec["quantity"],
+                    project=spec["project"],
+                    step_path="",
+                    notes=spec["notes"],
+                )
+                geo = analyze(str(step), str(stage_dir))
+                has_glb = (stage_dir / "model.glb").is_file()
+                if has_glb:
+                    created_files.append("model.glb")
+                geo = geo.model_copy(
                     update={
-                        "svg_path": f"out/{name}/drawing.svg",
-                        "pdf_path": f"out/{name}/drawing.pdf",
-                        "dxf_path": f"out/{name}/drawing.dxf",
+                        "glb_path": f"out/{name}/model.glb" if has_glb else None,
+                        "source_file": f"{name}.step",
                     }
                 )
+                routing = draft_routing(part, geo, shop, cal)
+                plan = draft_plan(part, geo, routing)
+
+                draw_out = tmp / f"{name}_draw"
+                try:
+                    real = draft_drawing(part, str(step), geo, plan, str(draw_out), notes=part.notes)
+                    (stage_dir / "drawing.svg").write_bytes(Path(real.svg_path).read_bytes())
+                    created_files.append("drawing.svg")
+                    pdf_rel = None
+                    if getattr(real, "pdf_path", None) and Path(real.pdf_path).is_file():
+                        (stage_dir / "drawing.pdf").write_bytes(Path(real.pdf_path).read_bytes())
+                        created_files.append("drawing.pdf")
+                        pdf_rel = f"out/{name}/drawing.pdf"
+                    dxf_rel = None
+                    if getattr(real, "dxf_path", None) and Path(real.dxf_path).is_file():
+                        (stage_dir / "drawing.dxf").write_bytes(Path(real.dxf_path).read_bytes())
+                        created_files.append("drawing.dxf")
+                        dxf_rel = f"out/{name}/drawing.dxf"
+                    drawing = real.model_copy(
+                        update={
+                            "svg_path": f"out/{name}/drawing.svg",
+                            "pdf_path": pdf_rel,
+                            "dxf_path": dxf_rel,
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    degraded += 1
+                    print(f"error drafting drawing for {name}: {exc}", file=sys.stderr)
+                    traceback.print_exc(file=sys.stderr)
+                    (stage_dir / "drawing.svg").write_text(
+                        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297">'
+                        '<rect width="420" height="297" fill="#fff"/></svg>',
+                        encoding="utf-8",
+                    )
+                    created_files.append("drawing.svg")
+                    drawing = Drawing(
+                        part_number=part.part_number,
+                        revision=part.revision,
+                        sheet="A3",
+                        views=[],
+                        dimensions=[],
+                        svg_path=f"out/{name}/drawing.svg",
+                        checks={"views_present": False},
+                        confidence=Confidence(score=0.2, ready=False, reasons=[f"Drawing error: {exc}"]),
+                    )
+
+                draft = Draft(
+                    id=name,
+                    part=part,
+                    geometry=geo,
+                    routing=routing,
+                    inspection=plan,
+                    drawing=drawing,
+                    status=DraftStatus.drafted,
+                )
+                checker = lint_drawing(
+                    draft.model_copy(update={"drawing": drawing.model_copy(update={"svg_path": str(stage_dir / "drawing.svg")})})
+                )
+                data = json.loads(draft.model_dump_json())
+                data["drawing_checker"] = checker
+                data["synced_at"] = synced_at
+                (stage_dir / "draft.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
+                created_files.append("draft.json")
+
+                render(
+                    shape,
+                    stage_dir / "thumb.png",
+                    view=spec["view"],
+                    size=(520, 390),
+                    ss=2,
+                    color=spec["color"],
+                    dark_variant=stage_dir / "thumb_dark.png",
+                )
+                created_files.extend(["thumb.png", "thumb_dark.png"])
+
+                dest = MOCK_HERO / name
+                dest.mkdir(parents=True, exist_ok=True)
+                for fname in created_files:
+                    src_f = stage_dir / fname
+                    if src_f.is_file():
+                        tmp_f = dest / f".{fname}.tmp"
+                        shutil.copyfile(src_f, tmp_f)
+                        os.replace(tmp_f, dest / fname)
+
+                print(
+                    f"OK {spec['part_number']:8s} ({name:18s}) | faces={geo.face_count:2d} feats={len(geo.features):2d} "
+                    f"ops={len(routing.operations):2d} chars={len(plan.characteristics):2d} "
+                    f"lint_ok={checker.get('ok')} c/M/m={checker.get('critical')}/{checker.get('major')}/{checker.get('minor')} "
+                    f"({time.time() - ts:.1f}s)"
+                )
             except Exception as exc:  # noqa: BLE001
-                (dest / "drawing.svg").write_text(
-                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297">'
-                    '<rect width="420" height="297" fill="#fff"/></svg>',
-                    encoding="utf-8",
-                )
-                drawing = Drawing(
-                    part_number=part.part_number,
-                    revision=part.revision,
-                    sheet="A3",
-                    views=[],
-                    dimensions=[],
-                    svg_path=f"out/{name}/drawing.svg",
-                    checks={"views_present": False},
-                    confidence=Confidence(score=0.2, ready=False, reasons=[f"Drawing error: {exc}"]),
-                )
-
-            draft = Draft(
-                id=name,
-                part=part,
-                geometry=geo,
-                routing=routing,
-                inspection=plan,
-                drawing=drawing,
-                status=DraftStatus.drafted,
-            )
-            checker = lint_drawing(
-                draft.model_copy(update={"drawing": drawing.model_copy(update={"svg_path": str(dest / "drawing.svg")})})
-            )
-            data = json.loads(draft.model_dump_json())
-            data["drawing_checker"] = checker
-            (dest / "draft.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
-
-            render(
-                shape,
-                dest / "thumb.png",
-                view=spec["view"],
-                size=(520, 390),
-                ss=2,
-                color=spec["color"],
-                dark_variant=dest / "thumb_dark.png",
-            )
-            for extra in dest.glob("*.json"):
-                if extra.name not in ("draft.json", "redraft.json"):
-                    extra.unlink()
-
-            print(
-                f"OK {spec['part_number']:8s} ({name:18s}) | faces={geo.face_count:2d} feats={len(geo.features):2d} "
-                f"ops={len(routing.operations):2d} chars={len(plan.characteristics):2d} "
-                f"lint_ok={checker.get('ok')} c/M/m={checker.get('critical')}/{checker.get('major')}/{checker.get('minor')} "
-                f"({time.time() - ts:.1f}s)"
-            )
+                failed += 1
+                print(f"FAIL {name}: {exc}", file=sys.stderr)
+                traceback.print_exc(file=sys.stderr)
 
     synced = sync_checked_hero_drawings()
-    print(f"Synced {synced} checker-passed hero sheets from docs/samples/checked/ (total {time.time() - t0:.1f}s)")
-    return 0
+    print(f"Synced {synced} checker-passed hero sheets (failed={failed}, degraded={degraded}, total {time.time() - t0:.1f}s)")
+    return 1 if (failed or degraded) else 0
 
 
 if __name__ == "__main__":

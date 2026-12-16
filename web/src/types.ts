@@ -7,7 +7,10 @@ export type FeatureKind =
   | "through_hole" | "blind_hole" | "threaded_hole" | "counterbore" | "pocket" | "slot"
   | "step" | "planar_face" | "outer_profile" | "turned_diameter" | "chamfer" | "fillet" | "bend" | "gusset" | "weld" | "plate";
 
-export interface Tolerance { plus: number; minus: number; source: "pmi" | "drawing" | "default" | "engineer" | "general" }
+export type DimensionUnit = "mm" | "in" | "deg" | "kg" | "ea";
+export type ToleranceSource = "pmi" | "drawing" | "default" | "engineer" | "general";
+
+export interface Tolerance { plus: number; minus: number; source: ToleranceSource }
 
 export interface Feature {
   id: string;
@@ -23,7 +26,7 @@ export type StockKind = "plate" | "bar_round" | "bar_rect" | "sheet" | "tube";
 
 export interface PartGeometry {
   source_file: string;
-  units: "mm";
+  units: "mm" | "in";
   bbox: BBox;
   volume_mm3: number;
   surface_area_mm2: number;
@@ -111,10 +114,10 @@ export interface Requirement {
   nominal: number;
   plus: number;
   minus: number;
-  unit?: "mm" | "deg";
+  unit?: DimensionUnit;
   critical?: boolean;
   note?: string | null;
-  source?: "engineer" | "drawing" | "pmi";
+  source?: ToleranceSource;
 }
 
 export interface Confidence {
@@ -122,6 +125,8 @@ export interface Confidence {
   ready: boolean;
   reasons: string[];
   estimates: Record<string, number>;
+  confirmed?: boolean;
+  reason_codes?: string[];
 }
 
 export interface Operation {
@@ -159,7 +164,7 @@ export interface Characteristic {
   nominal: number;
   plus: number;
   minus: number;
-  unit: "mm" | "deg" | "kg" | "ea";
+  unit: DimensionUnit;
   gauge: string;
   sampling: SamplingRule;
   operation_seq?: number | null;
@@ -168,7 +173,7 @@ export interface Characteristic {
   /** the reviewer's text: no feature ids, no model-axis words; falls back to description */
   label?: string | null;
   /** where the tolerance came from; "general" = the shop's general tolerance block */
-  source?: Tolerance["source"] | null;
+  source?: ToleranceSource | null;
 }
 
 export interface InspectionPlan {
@@ -201,6 +206,25 @@ export interface Drawing {
   required?: boolean;
 }
 
+export interface EditEntry {
+  kind?: string;
+  at?: string;
+  timestamp?: string;
+  time?: string;
+  by?: string;
+  action?: string;
+  field?: string | null;
+  old?: unknown;
+  new?: unknown;
+  text?: string;
+  reason?: string;
+  rule?: string;
+  index?: number;
+  ref?: string;
+  resolved?: boolean;
+  [k: string]: unknown;
+}
+
 export type DraftStatus = "drafted" | "in_review" | "approved" | "releasing" | "released" | "failed" | "withdrawn";
 
 export interface Draft {
@@ -213,10 +237,11 @@ export interface Draft {
   status: DraftStatus;
   approved_by?: string | null;
   approved_at?: string | null;
-  edits: Record<string, unknown>[];
+  edits: EditEntry[];
   /** From the API view: what needs the engineer, open re-draft merges, the signed approval. */
   flags?: Flag[];
   merges?: Merge[];
+  shop_findings?: { message: string; fix: { section: string; row: string | null; action: string; field: string | null; label: string; href: string; prefill: Record<string, unknown> | null; reason?: string } }[];
   /** MFGR_INDEPENDENT_APPROVAL: nobody who edited, confirmed or answered in this revision may approve it */
   independent_approval?: boolean;
   /** who edited, confirmed or answered in this revision (filled when independent approval is on) */
@@ -449,7 +474,14 @@ export interface AuditRow {
   field?: string | null;
   old?: unknown;
   new?: unknown;
-  [k: string]: unknown;
+  detail?: unknown;
+  reason?: string | null;
+  auth?: { mode?: string; roles?: string[] } | null;
+}
+
+export function auditActor(r: AuditRow): string | null {
+  const a = (r.actor ?? r.by ?? "").trim();
+  return a || null;
 }
 
 /** Normalised view of GET /jobs/{id}. */
@@ -465,7 +497,7 @@ export interface JobState {
 }
 
 export type OperationPatch = Partial<Pick<Operation,
-  "work_center_id" | "description" | "setup_min" | "run_min_per_part" | "machine_min_per_part">> & { reason?: string };
+  "work_center_id" | "process_id" | "description" | "setup_min" | "run_min_per_part" | "machine_min_per_part">> & { reason?: string };
 
 export type CharacteristicPatch = Partial<Pick<Characteristic,
-  "description" | "nominal" | "plus" | "minus" | "gauge" | "sampling" | "operation_seq" | "critical">> & { reason?: string };
+  "description" | "nominal" | "plus" | "minus" | "unit" | "gauge" | "sampling" | "operation_seq" | "critical" | "feature_id">> & { reason?: string };

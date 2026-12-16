@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -31,6 +32,7 @@ from pathlib import Path
 from mfgr.model import PartInput
 
 Key = tuple[str, str]  # (part number, revision or "")
+MAX_SLICER_BYTES = 10 * 1024 * 1024
 
 
 class SlicerTimesError(ValueError):
@@ -39,8 +41,13 @@ class SlicerTimesError(ValueError):
 
 def parse_duration(v) -> float:
     """Minutes from "1h 32m 10s", "01:32:10", "32:10" (mm:ss), or a bare number (minutes)."""
+    if isinstance(v, bool):
+        raise SlicerTimesError("print time cannot be a boolean")
     if isinstance(v, (int, float)):
-        return float(v)
+        f = float(v)
+        if not math.isfinite(f):
+            raise SlicerTimesError("print time must be finite")
+        return f
     t = str(v).strip().lower()
     if not t:
         raise SlicerTimesError("empty print time")
@@ -60,27 +67,51 @@ def parse_duration(v) -> float:
     raise SlicerTimesError(f"print time '{v}' is not a duration (use 1h 32m, 01:32:10 or minutes)")
 
 
-def _row_minutes(r: dict) -> float:
+def _parse_seconds(v) -> float:
+    if isinstance(v, bool):
+        raise SlicerTimesError("seconds value cannot be a boolean")
+    try:
+        secs = float(v)
+    except (TypeError, ValueError) as exc:
+        raise SlicerTimesError("seconds value must be numeric") from exc
+    if not math.isfinite(secs):
+        raise SlicerTimesError("seconds value must be finite")
+    return secs / 60.0
+
+
+def _row_minutes(r: dict, row_label: str = "row") -> float:
     low = {str(k).strip().lower(): v for k, v in r.items() if v not in (None, "")}
-    if "minutes" in low or "print_time_min" in low:
-        mins = parse_duration(low.get("minutes", low.get("print_time_min")))
-    elif "seconds" in low or "print_time_s" in low:
-        mins = float(low.get("seconds", low.get("print_time_s"))) / 60.0
-    elif "print_time" in low:
+    min_keys = [k for k in ("minutes", "print_time_min") if k in low]
+    sec_keys = [k for k in ("seconds", "print_time_s") if k in low]
+    has_pt = "print_time" in low
+    groups = int(bool(min_keys)) + int(bool(sec_keys)) + int(has_pt)
+    if groups > 1:
+        raise SlicerTimesError(f"{row_label}: conflicting print time columns present")
+    if min_keys:
+        mins = parse_duration(low[min_keys[0]])
+    elif sec_keys:
+        mins = _parse_seconds(low[sec_keys[0]])
+    elif has_pt:
         mins = parse_duration(low["print_time"])
     else:
-        raise SlicerTimesError(f"row {r} has no print time (minutes, seconds or print_time)")
-    n = float(low.get("parts", 1) or 1)
-    if n <= 0 or mins <= 0:
-        raise SlicerTimesError(f"row {r}: print time and parts must be positive")
+        raise SlicerTimesError(f"{row_label} has no print time (minutes, seconds or print_time)")
+    raw_parts = low.get("parts", 1)
+    if isinstance(raw_parts, bool):
+        raise SlicerTimesError(f"{row_label}: parts must be numeric")
+    try:
+        n = float(raw_parts)
+    except (TypeError, ValueError) as exc:
+        raise SlicerTimesError(f"{row_label}: invalid parts value") from exc
+    if not (math.isfinite(n) and math.isfinite(mins)) or n <= 0 or mins <= 0:
+        raise SlicerTimesError(f"{row_label}: print time and parts must be positive")
     return mins / n
 
 
-def _key(r: dict) -> Key:
+def _key(r: dict, row_label: str = "row") -> Key:
     low = {str(k).strip().lower(): v for k, v in r.items()}
     pn = str(low.get("part_number") or low.get("part") or "").strip()
     if not pn:
-        raise SlicerTimesError(f"row {r} has no part_number")
+        raise SlicerTimesError(f"{row_label} has no part_number")
     return pn, str(low.get("revision") or "").strip()
 
 
@@ -89,19 +120,56 @@ def load(path: str | os.PathLike) -> dict[Key, float]:
     p = Path(path)
     out: dict[Key, float] = {}
     if p.suffix.lower() == ".json":
-        data = json.loads(p.read_text(encoding="utf-8"))
+        try:
+            with p.open("rb") as fh:
+                raw = fh.read(MAX_SLICER_BYTES + 1)
+            if len(raw) > MAX_SLICER_BYTES:
+                raise SlicerTimesError(f"print times file {p} exceeds {MAX_SLICER_BYTES} bytes")
+            data = json.loads(raw.decode("utf-8"))
+        except SlicerTimesError:
+            raise
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+            raise SlicerTimesError(f"cannot load print times from {p}: {exc}") from exc
         if isinstance(data, dict):
-            for pn, v in data.items():
-                out[(str(pn).strip(), "")] = parse_duration(v)
+            for idx, (pn, v) in enumerate(data.items(), start=1):
+                part_no = str(pn).strip()
+                if not part_no:
+                    raise SlicerTimesError(f"entry {idx} in {p} has empty part_number")
+                if isinstance(v, dict):
+                    row = {"part_number": part_no, **v}
+                    key = _key(row, f"entry {idx}")
+                    mins = _row_minutes(row, f"entry {idx} ({key[0]})")
+                else:
+                    key = (part_no, "")
+                    mins = parse_duration(v)
+                    if not (math.isfinite(mins) and mins > 0):
+                        raise SlicerTimesError(f"entry {idx} ({part_no}): print time must be positive")
+                if key in out:
+                    raise SlicerTimesError(f"duplicate print time entry for {key[0]!r} rev {key[1]!r}")
+                out[key] = mins
             return out
+        if not isinstance(data, list):
+            raise SlicerTimesError(f"cannot load print times from {p}: expected JSON array or object")
         rows = data
     else:
-        with p.open(newline="", encoding="utf-8-sig") as f:
-            rows = list(csv.DictReader(f))
-    for r in rows:
+        try:
+            with p.open("rb") as fh:
+                raw = fh.read(MAX_SLICER_BYTES + 1)
+            if len(raw) > MAX_SLICER_BYTES:
+                raise SlicerTimesError(f"print times file {p} exceeds {MAX_SLICER_BYTES} bytes")
+            text = raw.decode("utf-8-sig")
+            rows = list(csv.DictReader(text.splitlines()))
+        except SlicerTimesError:
+            raise
+        except (OSError, UnicodeDecodeError, csv.Error, ValueError) as exc:
+            raise SlicerTimesError(f"cannot load print times from {p}: {exc}") from exc
+    for idx, r in enumerate(rows, start=1):
         if not isinstance(r, dict):
-            raise SlicerTimesError(f"row {r!r} is not an object")
-        out[_key(r)] = _row_minutes(r)
+            raise SlicerTimesError(f"row {idx} in {p} is not an object")
+        key = _key(r, f"row {idx}")
+        if key in out:
+            raise SlicerTimesError(f"duplicate print time row for {key[0]!r} rev {key[1]!r}")
+        out[key] = _row_minutes(r, f"row {idx} ({key[0]})")
     return out
 
 
@@ -112,18 +180,40 @@ def lookup(times: dict[Key, float] | None, part: PartInput) -> float | None:
     return times.get((part.part_number, part.revision)) or times.get((part.part_number, ""))
 
 
+def _validate_configured_path(raw: str, root: str | None) -> Path:
+    if "\x00" in raw:
+        raise SlicerTimesError("MFGR_PRINT_TIMES path must not contain null bytes")
+    p = Path(raw)
+    if ".." in p.parts:
+        raise SlicerTimesError("MFGR_PRINT_TIMES path must not contain parent traversal")
+    if p.suffix.lower() not in (".csv", ".json"):
+        raise SlicerTimesError("MFGR_PRINT_TIMES must reference a .csv or .json file")
+    resolved = p.resolve()
+    if root:
+        root_dir = Path(root).resolve()
+        if not resolved.is_relative_to(root_dir):
+            raise SlicerTimesError(f"MFGR_PRINT_TIMES path {raw!r} escapes configured data directory")
+    return resolved
+
+
 def configured_path() -> Path | None:
     env = os.environ.get("MFGR_PRINT_TIMES")
-    if env:
-        return Path(env)
     data = os.environ.get("MFGR_DATA_DIR")
+    if env:
+        return _validate_configured_path(env, data)
     if data:
+        root = Path(data).resolve()
         for name in ("print_times.csv", "print_times.json"):
-            if (Path(data) / name).is_file():
-                return Path(data) / name
+            cand = (root / name).resolve()
+            if cand.is_relative_to(root) and cand.is_file():
+                return cand
     return None
 
 
 def load_configured() -> dict[Key, float] | None:
     p = configured_path()
-    return load(p) if p is not None and p.is_file() else None
+    if p is None:
+        return None
+    if not p.is_file():
+        raise SlicerTimesError(f"configured print times file does not exist: {p}")
+    return load(p)

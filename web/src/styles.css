@@ -163,6 +163,10 @@ kbd { font: 10.5px/1 var(--mono); border: 1px solid var(--line-strong); border-b
   padding: 4px 16px; background: var(--warn-bg); color: var(--warn);
   border-bottom: 1px solid var(--warn-line); font-size: 11.5px; line-height: 1.35; flex: none;
 }
+.auth-banner.err {
+  background: var(--err-bg); color: var(--err);
+  border-bottom-color: color-mix(in srgb, var(--err) 40%, transparent);
+}
 .auth-banner b { letter-spacing: 0.04em; font-weight: 700; }
 .auth-banner-note { color: var(--text-2); }
 .appbar .mode { font-size: 11px; border: 1px solid rgba(255, 255, 255, 0.18); color: #c4ccd4; padding: 2px 7px; border-radius: 4px; }
@@ -553,7 +557,7 @@ table.grid { width: 100%; border-collapse: collapse; font-size: 12.5px; table-la
 .drop { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 6px; border: 1.5px dashed var(--line-strong); border-radius: var(--r-lg); padding: 20px; text-align: center; color: var(--text-2); cursor: pointer; background: var(--panel-2); transition: background-color var(--ease), border-color var(--ease); }
 .drop.over { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
 .drop.has { border-style: solid; color: var(--text); }
-.err-box { background: var(--err-bg); color: var(--err); border-radius: var(--r); padding: 8px 10px; margin-bottom: 10px; font-size: 12px; }
+.err-box { background: var(--err-bg); color: var(--err); border: 1px solid color-mix(in srgb, var(--err) 38%, transparent); border-radius: var(--r); padding: 8px 10px; margin-bottom: 10px; font-size: 12px; }
 
 /* review state: void approval, drawing gate, missing operations, release record */
 .review-state { display: flex; flex-direction: column; gap: 1px; border-bottom: 1px solid var(--line); background: var(--line); }

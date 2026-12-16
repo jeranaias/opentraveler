@@ -6,6 +6,7 @@ files cannot disagree, and the self-checks run on exactly what is exported.
 
 from __future__ import annotations
 
+import functools
 import math
 from dataclasses import dataclass, field
 
@@ -126,6 +127,10 @@ class Text:
     kind: str = "dim"  # dim | balloon | title | label | note
     tag: dict | None = None
 
+    def __post_init__(self) -> None:
+        if self.rot not in (0, 90):
+            raise ValueError(f"Text.rot must be 0 or 90, got {self.rot!r}")
+
     @property
     def width(self) -> float:
         return text_width(self.s, self.size, self.bold)
@@ -182,20 +187,22 @@ class Text:
         return (self.x - v, self.y + u)
 
 
+@functools.lru_cache(maxsize=4096)
+def _char_width(ch: str, font: str, size: float) -> float:
+    if ch in SYMBOLS:
+        return SYMBOL_ADVANCE * size
+    return float(stringWidth(ch, font, size))
+
+
 def text_width(s: str, size: float, bold: bool = False) -> float:
     font = FONT_BOLD if bold else FONT
-    w = 0.0
-    for ch in s:
-        if ch in SYMBOLS:
-            w += SYMBOL_ADVANCE * size
-        else:
-            w += stringWidth(ch, font, size)
-    return w
+    return sum(_char_width(ch, font, size) for ch in s)
 
 
 def symbol_strokes(kind: str, size: float) -> list[list[tuple[float, float]]]:
     """Vector strokes for a symbol glyph, in (u, v) mm relative to the glyph's
-    baseline origin (u right, v up)."""
+    baseline origin (u right, v up). Every non-frame glyph fits within
+    ``[0, SYMBOL_ADVANCE * size]`` horizontally."""
     h = 0.72 * size  # cap height
     w = 0.80 * size
     m = 0.08 * size
@@ -205,8 +212,8 @@ def symbol_strokes(kind: str, size: float) -> list[list[tuple[float, float]]]:
         return [[(m, h), (w / 2, 0.0), (w - m, h)]]
     s = size
     if kind == "surface":  # basic surface texture symbol, material removal required (Y14.36)
-        return [[(0.05 * s, 0.45 * h), (0.3 * s, 0.0), (0.75 * s, 1.35 * h), (0.95 * s, 1.35 * h)],
-                [(0.16 * s, 0.25 * h), (0.47 * s, 0.25 * h)]]
+        return [[(0.05 * s, 0.42 * h), (0.28 * s, 0.0), (0.70 * s, 1.25 * h), (0.90 * s, 1.25 * h)],
+                [(0.15 * s, 0.23 * h), (0.44 * s, 0.23 * h)]]
     if kind == "frame":  # compartment wall of a feature control frame / datum box
         c = 0.475 * s
         return [[(c, -0.45 * s), (c, 1.05 * s)]]
@@ -317,6 +324,10 @@ def prim_bbox(p) -> Rect:
     if isinstance(p, Line):
         return (min(p.x1, p.x2), min(p.y1, p.y2), max(p.x1, p.x2), max(p.y1, p.y2))
     if isinstance(p, Poly):
+        if not p.pts:
+            # An empty polyline carries no geometry: report a zero-area rect so one
+            # degenerate primitive cannot abort a whole sheet bbox pass.
+            return (0.0, 0.0, 0.0, 0.0)
         xs = [q[0] for q in p.pts]
         ys = [q[1] for q in p.pts]
         return (min(xs), min(ys), max(xs), max(ys))
@@ -331,6 +342,10 @@ def segments(p) -> list[tuple[float, float, float, float]]:
     if isinstance(p, Line):
         return [(p.x1, p.y1, p.x2, p.y2)]
     if isinstance(p, Poly):
+        if not p.pts:
+            # Nothing to draw: an empty polyline contributes no segments and must
+            # not index ``p.pts[0]`` when closing the loop.
+            return []
         pts = p.pts + ([p.pts[0]] if p.closed else [])
         return [(a[0], a[1], b[0], b[1]) for a, b in zip(pts, pts[1:])]
     if isinstance(p, Circle):
@@ -338,7 +353,9 @@ def segments(p) -> list[tuple[float, float, float, float]]:
         pts = [(p.cx + p.r * math.cos(2 * math.pi * i / n), p.cy + p.r * math.sin(2 * math.pi * i / n))
                for i in range(n + 1)]
         return [(a[0], a[1], b[0], b[1]) for a, b in zip(pts, pts[1:])]
-    return []
+    if isinstance(p, Text):
+        return []
+    raise TypeError(p)
 
 
 def arrowhead(tip: tuple[float, float], direction: tuple[float, float], owner: str | None,
@@ -355,34 +372,47 @@ def arrowhead(tip: tuple[float, float], direction: tuple[float, float], owner: s
 
 def wrap_text(s: str, size: float, max_w: float, bold: bool = False) -> list[str]:
     """Word-wrap ``s`` so every line fits inside ``max_w`` mm at font ``size`` without ellipsis."""
+    if max_w <= 0:
+        raise ValueError(f"max_w must be positive, got {max_w!r}")
     text = " ".join(str(s or "").split())
     if not text:
         return [""]
-    if max_w <= 0 or text_width(text, size, bold) <= max_w:
+    font = FONT_BOLD if bold else FONT
+    if text_width(text, size, bold) <= max_w:
         return [text]
+    space_w = _char_width(" ", font, size)
     words = text.split(" ")
     lines: list[str] = []
     cur = ""
+    cur_w = 0.0
     for word in words:
-        cand = f"{cur} {word}" if cur else word
-        if text_width(cand, size, bold) <= max_w:
-            cur = cand
-            continue
+        word_w = text_width(word, size, bold)
         if cur:
+            if cur_w + space_w + word_w <= max_w:
+                cur = f"{cur} {word}"
+                cur_w += space_w + word_w
+                continue
             lines.append(cur)
             cur = ""
-        if text_width(word, size, bold) <= max_w:
+            cur_w = 0.0
+        if word_w <= max_w:
             cur = word
+            cur_w = word_w
         else:
             # Split an overlong token (e.g. long code or hyphenated spec) without truncating
             buf = ""
+            buf_w = 0.0
             for ch in word:
-                if buf and text_width(buf + ch, size, bold) > max_w:
+                chw = _char_width(ch, font, size)
+                if buf and buf_w + chw > max_w:
                     lines.append(buf)
                     buf = ch
+                    buf_w = chw
                 else:
                     buf += ch
+                    buf_w += chw
             cur = buf
+            cur_w = buf_w
     if cur:
         lines.append(cur)
     return lines or [text]

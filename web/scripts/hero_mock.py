@@ -107,6 +107,8 @@ def draw_sheet(shape, part, geo, plan, path: Path):
     c = bb.center()
     shape = shape.translate((-c.X, -c.Y, -c.Z))
     verts = np.array([[v.X, v.Y, v.Z] for v in shape.vertices()])
+    if verts.size == 0:
+        verts = np.zeros((1, 3), dtype=float)
     feats = {f.id: f for f in geo.features}
 
     proj = {}
@@ -119,22 +121,32 @@ def draw_sheet(shape, part, geo, plan, path: Path):
         # match the HLR 2D frame to our own basis (sign of each axis), so feature
         # locations can be placed on the view
         r, u = _basis(d, up)
-        mine = np.stack([verts @ r, verts @ u], axis=1)
+        mine = np.stack([verts @ r, verts @ u], axis=1) if len(verts) > 1 else np.zeros((1, 2), dtype=float)
         x0, y0, x1, y1 = _bounds(vis)
-        sx = 1 if abs(mine[:, 0].min() - x0) + abs(mine[:, 0].max() - x1) <= abs(-mine[:, 0].max() - x0) + abs(-mine[:, 0].min() - x1) else -1
-        sy = 1 if abs(mine[:, 1].min() - y0) + abs(mine[:, 1].max() - y1) <= abs(-mine[:, 1].max() - y0) + abs(-mine[:, 1].min() - y1) else -1
+        if len(verts) > 1:
+            sx = 1 if abs(mine[:, 0].min() - x0) + abs(mine[:, 0].max() - x1) <= abs(-mine[:, 0].max() - x0) + abs(-mine[:, 0].min() - x1) else -1
+            sy = 1 if abs(mine[:, 1].min() - y0) + abs(mine[:, 1].max() - y1) <= abs(-mine[:, 1].max() - y0) + abs(-mine[:, 1].min() - y1) else -1
+        else:
+            sx, sy = 1, 1
         proj[name] = dict(vis=vis, hid=hid, box=(x0, y0, x1, y1), r=r * sx, u=u * sy)
 
     # layout: top-left = top view above front, right view beside front, iso top-right
     W, H = 420.0, 297.0
+    if not proj:
+        path.write_text(
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {H:g}" width="{W:g}mm" height="{H:g}mm">'
+            f'<rect x="0" y="0" width="{W:g}" height="{H:g}" fill="#fff"/></svg>',
+            encoding="utf-8",
+        )
+        return [], [], 1.0, 0
     area = (14, 14, 406, 248)  # x0, y0, x1, y1 usable above the title block
-    sz = {k: (v["box"][2] - v["box"][0], v["box"][3] - v["box"][1]) for k, v in proj.items()}
+    sz = {k: (max(1e-6, v["box"][2] - v["box"][0]), max(1e-6, v["box"][3] - v["box"][1])) for k, v in proj.items()}
     fw, fh = sz.get("front", (1, 1))
     tw, th = sz.get("top", (1, 1))
     rw, rh = sz.get("right", (1, 1))
     gap = 28.0  # room for the balloon ring between views
-    need_w = max(fw, tw) + rw + gap * 3
-    need_h = th + fh + gap * 3
+    need_w = max(fw, tw, 1e-6) + max(rw, 1e-6) + gap * 3
+    need_h = max(th + fh, 1e-6) + gap * 3
     # the orthographic views get the sheet; the iso takes whichever corner is left
     scale = min((area[2] - area[0]) / need_w, (area[3] - area[1]) / need_h)
     nice = [5, 4, 3, 2.5, 2, 1.5, 1, 0.75, 0.5, 0.4, 0.3, 0.25, 0.2, 0.15, 0.1]
@@ -148,7 +160,8 @@ def draw_sheet(shape, part, geo, plan, path: Path):
         "front": (left + col_w / 2, front_bot - fh * scale / 2),
         "right": (left + col_w + gap + rw * scale / 2, front_bot - fh * scale / 2),
     }
-    iso_w, iso_h = sz.get("iso", (1, 1))
+    raw_iso_w, raw_iso_h = sz.get("iso", (1.0, 1.0))
+    iso_w, iso_h = max(1e-6, raw_iso_w), max(1e-6, raw_iso_h)
     rooms = [
         (left + col_w + gap * 1.5, area[1] + 4, area[2] - 6, area[1] + gap * 1.6 + th * scale - 8),  # top right
         (left + col_w + gap * 1.5 + rw * scale + gap, area[1] + 4, area[2] - 6, area[3] - 6),  # right column
@@ -156,7 +169,7 @@ def draw_sheet(shape, part, geo, plan, path: Path):
     ]
 
     def fit(room):
-        w, h = room[2] - room[0], room[3] - room[1]
+        w, h = max(1e-6, room[2] - room[0]), max(1e-6, room[3] - room[1])
         return min(w / iso_w, h / iso_h, scale * 1.1) if w > 30 and h > 30 else 0.0
 
     iso_room = max(rooms, key=fit)
@@ -221,6 +234,7 @@ def draw_sheet(shape, part, geo, plan, path: Path):
     dims = []
     view_for_axis = {"z": "top", "y": "front", "x": "right"}
     per_view: dict[str, list] = {}
+    placed_balloons = 0
     for n, ch in enumerate(plan.characteristics, start=1):
         f = feats.get(ch.feature_id) if ch.feature_id else None
         view = "front"
@@ -228,7 +242,9 @@ def draw_sheet(shape, part, geo, plan, path: Path):
             a = (abs(f.axis.x), abs(f.axis.y), abs(f.axis.z))
             view = view_for_axis["xyz"[a.index(max(a))]]
         if view not in proj:
-            view = next(iter(k for k in proj if k != "iso"))
+            view = next((k for k in proj if k != "iso"), next(iter(proj), None))
+        if view is None:
+            continue
         p = proj[view]
         x0, y0, x1, y1 = p["box"]
         if f is not None and f.location is not None:
@@ -240,6 +256,7 @@ def draw_sheet(shape, part, geo, plan, path: Path):
         sx, sy = to_sheet(view, ax, ay)
         per_view.setdefault(view, []).append((n, ch, sx, sy))
         dims.append({"characteristic_id": ch.id, "view": view, "text": ch.description, "balloon": n})
+        placed_balloons += 1
 
     R = 3.4
     for view, items in per_view.items():
@@ -331,7 +348,7 @@ def draw_sheet(shape, part, geo, plan, path: Path):
            f'<rect x="10" y="10" width="400" height="277" stroke="{INK}" stroke-width="0.7" fill="none"/>'
            + "".join(out) + notes + title + "</svg>")
     path.write_text(svg, encoding="utf-8")
-    return dims, [v for v in ("top", "front", "right", "iso") if v in proj], scale
+    return dims, [v for v in ("top", "front", "right", "iso") if v in proj], scale, placed_balloons
 
 
 # ---------------------------------------------------------------- main
@@ -354,7 +371,12 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     steps = out / "_step"
     steps.mkdir(exist_ok=True)
-    only = sys.argv[2].split(",") if len(sys.argv) > 2 else PARTS
+    raw_only = [s.strip() for s in sys.argv[2].split(",") if s.strip()] if len(sys.argv) > 2 else PARTS
+    unknown_parts = [p for p in raw_only if p not in PARTS]
+    if unknown_parts:
+        log(f"ERROR unknown part(s): {', '.join(unknown_parts)}. Valid parts: {', '.join(PARTS)}")
+        return 2
+    only = raw_only
     # the shop the mock's Shop page shows (web/src/mock/shopSeed.ts is generated from the same
     # seed by web/scripts/shop_seed.py): the configured sample shop, with its outside-finish
     # suppliers, lead times and costs and its fixture rules, so the drafts don't ask for them
@@ -367,6 +389,7 @@ def main() -> int:
     cal = Calibrator(synthetic_history(shop, n_parts=400, seed=1))
     log(f"history model fitted in {time.time() - t:.1f} s")
     summary = {}
+    failures = 0
     for name in [p for p in PARTS if p in only]:
         t0 = time.time()
         try:
@@ -380,11 +403,15 @@ def main() -> int:
             part = part_from_meta(meta, str(step)).model_copy(update={
                 "material": SHOP_MATERIAL.get(name, meta.get("material")),
                 "finish": FINISH.get(name, meta.get("finish")), "quantity": qty,
-                "step_path": f"uploads/{name}.step"})
+                "step_path": f"out/_step/{name}.step"})
             t = time.time()
             geo = analyze(str(step), str(d))
             t_geo = time.time() - t
-            geo = geo.model_copy(update={"glb_path": f"out/{name}/model.glb", "source_file": f"{name}.step"})
+            glb_exists = (d / "model.glb").is_file()
+            geo = geo.model_copy(update={
+                "glb_path": f"out/{name}/model.glb" if glb_exists else None,
+                "source_file": f"{name}.step",
+            })
             t = time.time()
             routing = draft_routing(part, geo, shop, cal)
             plan = draft_plan(part, geo, routing)
@@ -394,27 +421,38 @@ def main() -> int:
             try:
                 real = draft_drawing(part, str(step), geo, plan, str(steps / f"{name}-drawing"), notes=part.notes)
                 (d / "drawing.svg").write_bytes(Path(real.svg_path).read_bytes())
-                drawing = real.model_copy(update={"svg_path": f"out/{name}/drawing.svg",
-                                                  "pdf_path": f"out/{name}/drawing.pdf",
-                                                  "dxf_path": f"out/{name}/drawing.dxf"})
+                pdf_rel = None
+                if getattr(real, "pdf_path", None) and Path(real.pdf_path).is_file():
+                    (d / "drawing.pdf").write_bytes(Path(real.pdf_path).read_bytes())
+                    pdf_rel = f"out/{name}/drawing.pdf"
+                dxf_rel = None
+                if getattr(real, "dxf_path", None) and Path(real.dxf_path).is_file():
+                    (d / "drawing.dxf").write_bytes(Path(real.dxf_path).read_bytes())
+                    dxf_rel = f"out/{name}/drawing.dxf"
+                drawing = real.model_copy(update={
+                    "svg_path": f"out/{name}/drawing.svg",
+                    "pdf_path": pdf_rel,
+                    "dxf_path": dxf_rel,
+                })
                 views = drawing.views
             except Exception as e:  # noqa: BLE001
                 log(f"  drawing stage failed for {name}: {e}; using the projection sheet")
                 traceback.print_exc()
+                placed_balloons = 0
                 try:
-                    dims, views, scale = draw_sheet(shape, part, geo, plan, d / "drawing.svg")
+                    dims, views, scale, placed_balloons = draw_sheet(shape, part, geo, plan, d / "drawing.svg")
                     dconf = Confidence(score=0.3, ready=False,
                                        reasons=[f"Drawing stage failed ({type(e).__name__}); sheet is a projection."])
                 except Exception as e2:  # noqa: BLE001
                     log(f"  projection failed for {name}: {e2}")
                     (d / "drawing.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297"><rect width="420" height="297" fill="#fff"/></svg>')
-                    dims, views, scale = [], [], 1
+                    dims, views, scale, placed_balloons = [], [], 1, 0
                     dconf = Confidence(score=0.0, ready=False, reasons=["Drawing failed; sheet is empty."])
                 drawing = Drawing(
                     part_number=part.part_number, revision=part.revision, sheet="A3", views=views,
-                    dimensions=dims, svg_path=f"out/{name}/drawing.svg", pdf_path=f"out/{name}/drawing.pdf",
-                    dxf_path=f"out/{name}/drawing.dxf",
-                    checks={"all_characteristics_dimensioned": len(dims) == len(plan.characteristics)},
+                    dimensions=dims, svg_path=f"out/{name}/drawing.svg", pdf_path=None,
+                    dxf_path=None,
+                    checks={"all_characteristics_dimensioned": placed_balloons == len(plan.characteristics) and placed_balloons > 0},
                     confidence=dconf,
                 )
             t_draw = time.time() - t
@@ -423,6 +461,7 @@ def main() -> int:
             # the checker gate on this sheet, as the API computes it (0 critical, 0 major, <=2 minor)
             checker = lint_drawing(draft.model_copy(update={"drawing": drawing.model_copy(
                 update={"svg_path": str(d / "drawing.svg")})}))
+            checker = {**checker, "linted_svg": drawing.svg_path}
             data = json.loads(draft.model_dump_json())
             data["drawing_checker"] = checker
             (d / "draft.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
@@ -443,6 +482,7 @@ def main() -> int:
             for junk in d.glob("*.json"):
                 if junk.name not in ("draft.json", "redraft.json"):
                     junk.unlink()
+            glb_path = d / "model.glb"
             info = {
                 "faces": geo.face_count, "features": len(geo.features), "ops": len(routing.operations),
                 "chars": len(plan.characteristics),
@@ -453,17 +493,18 @@ def main() -> int:
                 "drawing_checks_failed": sorted(k for k, v in drawing.checks.items() if not v),
                 "drawing_checker": checker,
                 "questions": len(routing.questions), "views": views, "scale": scale,
-                "glb_kb": round((d / "model.glb").stat().st_size / 1024),
+                "glb_kb": round(glb_path.stat().st_size / 1024) if glb_path.is_file() else 0,
                 "s": {"geometry": round(t_geo, 2), "routing+plan": round(t_plan, 2), "drawing": round(t_draw, 2),
                       "total": round(time.time() - t0, 1)},
             }
             summary[name] = info
             log(f"OK   {name}: {json.dumps(info)}")
         except Exception:  # noqa: BLE001
+            failures += 1
             log(f"FAIL {name}\n{traceback.format_exc()}")
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
     log(f"SUMMARY {len(summary)}/{len(only)}")
-    return 0
+    return 1 if (failures or len(summary) < len(only)) else 0
 
 
 if __name__ == "__main__":

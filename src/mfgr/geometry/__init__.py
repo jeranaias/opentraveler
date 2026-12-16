@@ -83,17 +83,43 @@ TIMEOUT_S_PER_FACE = 0.02
 MAX_TIMEOUT_S = 900.0
 
 
+_FACE_ESTIMATE_CACHE: dict[tuple[str, int, float], int] = {}
+
+
+def _strip_step_comments(text: str) -> str:
+    """Remove STEP Part 21 comments (* ... *) and quoted strings from text."""
+    import re
+    # Remove comments (* ... *) - non-greedy, handles multiline
+    text = re.sub(r'\(\*.*?\*\)', '', text, flags=re.DOTALL)
+    # Remove quoted strings (single quotes in STEP)
+    text = re.sub(r"'[^']*'", '', text)
+    return text
+
+
 def face_estimate(step_path: str) -> int:
     """Faces in a STEP file, counted from its text (no geometry kernel): ADVANCED_FACE and
-    FACE_SURFACE entities. 0 when the file cannot be read."""
+    FACE_SURFACE entities. 0 when the file cannot be read. Results are cached by
+    (abspath, size, mtime) to avoid redundant reads."""
+    try:
+        st = os.stat(step_path)
+        cache_key = (os.path.abspath(step_path), st.st_size, st.st_mtime)
+    except OSError:
+        cache_key = None
+    if cache_key is not None and cache_key in _FACE_ESTIMATE_CACHE:
+        return _FACE_ESTIMATE_CACHE[cache_key]
     n = 0
     try:
         with open(step_path, "rb") as fh:
-            for line in fh:
-                if b"FACE" in line:
-                    n += line.count(b"ADVANCED_FACE") + line.count(b"FACE_SURFACE")
+            raw = fh.read()
+        text = raw.decode("utf-8", errors="replace")
+        text = _strip_step_comments(text)
+        for line in text.splitlines():
+            if "FACE" in line:
+                n += line.count("ADVANCED_FACE") + line.count("FACE_SURFACE")
     except OSError as exc:
         log.warning("face count of %s not read (%s)", step_path, exc)
+    if cache_key is not None:
+        _FACE_ESTIMATE_CACHE[cache_key] = n
     return n
 
 
@@ -119,6 +145,60 @@ def _limits(mem_mb: int):
     return apply
 
 
+def _sha256_file(path: str) -> str | None:
+    import hashlib
+
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def _parse_env_float(name: str, default: float) -> float:
+    """Parse a float environment variable, raising GeometryError on invalid values."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return float(raw)
+    except (ValueError, TypeError) as exc:
+        raise GeometryError(f"invalid {name} environment variable: {raw!r} ({exc})") from exc
+
+
+def _parse_env_int(name: str, default: int) -> int:
+    """Parse an int environment variable, raising GeometryError on invalid values."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except (ValueError, TypeError) as exc:
+        raise GeometryError(f"invalid {name} environment variable: {raw!r} ({exc})") from exc
+
+
+def _validate_out_dir(out_dir: str) -> str:
+    """Resolve out_dir and validate it is beneath PROJECT_OUT_ROOT if set.
+    Returns the resolved absolute path. Raises GeometryError on traversal."""
+    resolved = os.path.realpath(out_dir)
+    project_root = os.environ.get("PROJECT_OUT_ROOT")
+    if project_root:
+        root_resolved = os.path.realpath(project_root)
+        # Check that resolved path is strictly beneath or equal to root
+        try:
+            if not (resolved == root_resolved or resolved.startswith(root_resolved + os.sep)):
+                raise GeometryError(
+                    f"out_dir {out_dir!r} resolves to {resolved!r} which is outside "
+                    f"the project root {root_resolved!r} (path traversal escape)"
+                )
+        except (OSError, ValueError) as exc:
+            raise GeometryError(f"out_dir {out_dir!r} cannot be validated: {exc}") from exc
+    return resolved
+
+
 def analyze(
     step_path: str,
     out_dir: str,
@@ -128,23 +208,32 @@ def analyze(
     thickness_mm: float | None = None,
     material: str | None = None,
 ) -> PartGeometry:
-    timeout = float(timeout_s or os.environ.get("MFGR_GEOMETRY_TIMEOUT_S", DEFAULT_TIMEOUT_S))
-    if not timeout_s:
+    import uuid
+
+    timeout = _parse_env_float("MFGR_GEOMETRY_TIMEOUT_S", DEFAULT_TIMEOUT_S)
+    if timeout_s is not None:
+        timeout = float(timeout_s)
+    else:
         timeout = scaled_timeout(step_path, timeout)
-    max_bytes = int(os.environ.get("MFGR_GEOMETRY_MAX_BYTES", DEFAULT_MAX_BYTES))
-    mem_mb = int(os.environ.get("MFGR_GEOMETRY_MEM_MB", DEFAULT_MEM_MB))
+    max_bytes = _parse_env_int("MFGR_GEOMETRY_MAX_BYTES", DEFAULT_MAX_BYTES)
+    mem_mb = _parse_env_int("MFGR_GEOMETRY_MEM_MB", DEFAULT_MEM_MB)
     step_path = os.path.abspath(step_path)
     _check_file(step_path, max_bytes)
+    out_dir = _validate_out_dir(out_dir)
     os.makedirs(out_dir, exist_ok=True)
 
     ext = os.path.splitext(step_path)[1].lower()
-    if not isolate or ext not in (".step", ".stp"):
+    if not isolate and timeout_s is None:
         from ._analyze import analyze_in_process
 
         try:
             return analyze_in_process(step_path, out_dir, thickness_mm=thickness_mm, material=material)
         except Exception as exc:
             raise GeometryError(f"geometry analysis failed: {type(exc).__name__}: {exc}") from exc
+
+    label = "STEP analysis" if ext in (".step", ".stp") else "geometry analysis"
+    job_id = uuid.uuid4().hex
+    expected_sha = _sha256_file(step_path)
 
     fd, result_path = tempfile.mkstemp(prefix=".geometry-", suffix=".json", dir=out_dir)
     os.close(fd)
@@ -154,10 +243,25 @@ def analyze(
     kwargs = {}
     if os.name == "posix":
         kwargs["preexec_fn"] = _limits(mem_mb)
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "mfgr.geometry._worker",
+        step_path,
+        os.path.abspath(out_dir),
+        result_path,
+        f"--job-id={job_id}",
+    ]
+    if thickness_mm is not None:
+        cmd.append(f"--thickness-mm={float(thickness_mm)!r}")
+    if material is not None:
+        cmd.append(f"--material={material}")
+
     try:
         try:
             proc = subprocess.run(
-                [sys.executable, "-m", "mfgr.geometry._worker", step_path, os.path.abspath(out_dir), result_path],
+                cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 timeout=timeout,
@@ -165,28 +269,38 @@ def analyze(
                 **kwargs,
             )
         except subprocess.TimeoutExpired:
-            raise GeometryError(f"STEP analysis timed out after {timeout:.0f} s") from None
+            raise GeometryError(f"{label} timed out after {timeout:.0f} s") from None
         try:
             with open(result_path, encoding="utf-8") as fh:
                 text = fh.read()
             payload = json.loads(text) if text.strip() else None
         except (OSError, ValueError):
             payload = None
-        if payload is None:
+        if not isinstance(payload, dict) or proc.returncode not in (0, 3):
             tail = (proc.stderr or b"").decode(errors="replace").strip().splitlines()[-3:]
             raise GeometryError(
-                f"STEP analysis crashed (exit code {proc.returncode})" + (f": {' | '.join(tail)}" if tail else "")
+                f"{label} crashed (exit code {proc.returncode})" + (f": {' | '.join(tail)}" if tail else "")
             )
+        if payload.get("job_id") != job_id or payload.get("step_sha256") != expected_sha:
+            raise GeometryError(f"{label} failed: stale or mismatched worker result")
+        if proc.returncode != 0 and payload.get("ok"):
+            raise GeometryError(f"{label} crashed (exit code {proc.returncode})")
         if not payload.get("ok"):
-            raise GeometryError(f"STEP analysis failed: {payload.get('error', 'unknown error')}")
+            raise GeometryError(f"{label} failed: {payload.get('error', 'unknown error')}")
+        if "geometry" not in payload:
+            raise GeometryError(f"{label} failed: worker payload missing geometry")
         return PartGeometry.model_validate(payload["geometry"])
     finally:
-        try:
-            os.remove(result_path)
-        except FileNotFoundError:
-            log.debug("analysis result %s already removed", result_path)
-        except OSError as exc:
-            log.warning("analysis result %s not removed (%s)", result_path, exc)
+        for path in (result_path, f"{result_path}.tmp"):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                log.debug("analysis result %s already removed", path)
+            except OSError as exc:
+                log.warning("analysis result %s not removed (%s)", path, exc)
+
+
+_PREPARE_MODES = frozenset({"fuse", "thicken"})
 
 
 def prepare(step_path: str, out_dir: str, mode: str, thickness: float | None = None,
@@ -194,23 +308,44 @@ def prepare(step_path: str, out_dir: str, mode: str, thickness: float | None = N
     """Prepare a model for a process family in the sandbox (mfgr.geometry._prep): ``fuse``
     a stack of bodies into one panel, or ``thicken`` a surface shell into a solid of
     ``thickness`` mm. Returns the prepared STEP path in ``out_dir``."""
+    if mode not in _PREPARE_MODES:
+        raise GeometryError(
+            f"invalid prepare mode {mode!r}: must be one of {sorted(_PREPARE_MODES)}"
+        )
     step_path = os.path.abspath(step_path)
-    _check_file(step_path, int(os.environ.get("MFGR_GEOMETRY_MAX_BYTES", DEFAULT_MAX_BYTES)))
+    max_bytes = _parse_env_int("MFGR_GEOMETRY_MAX_BYTES", DEFAULT_MAX_BYTES)
+    _check_file(step_path, max_bytes)
+    out_dir = _validate_out_dir(out_dir)
     os.makedirs(out_dir, exist_ok=True)
     out_step = os.path.join(os.path.abspath(out_dir), f"prepared_{mode}.step")
     fd, result_path = tempfile.mkstemp(prefix=".prep-", suffix=".json", dir=out_dir)
     os.close(fd)
+    mem_mb = _parse_env_int("MFGR_GEOMETRY_MEM_MB", DEFAULT_MEM_MB)
     src_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     env = dict(os.environ)
     env["PYTHONPATH"] = src_root + os.pathsep + env.get("PYTHONPATH", "")
-    timeout = float(timeout_s or scaled_timeout(step_path, float(os.environ.get("MFGR_GEOMETRY_TIMEOUT_S",
-                                                                                   DEFAULT_TIMEOUT_S))))
+    timeout = _parse_env_float("MFGR_GEOMETRY_TIMEOUT_S", DEFAULT_TIMEOUT_S)
+    if timeout_s is not None:
+        timeout = float(timeout_s)
+    else:
+        timeout = scaled_timeout(step_path, timeout)
+    kwargs = {}
+    if os.name == "posix":
+        kwargs["preexec_fn"] = _limits(mem_mb)
     args = [sys.executable, "-m", "mfgr.geometry._prep", mode, step_path, out_step, result_path]
     if thickness is not None:
         args.append(repr(float(thickness)))
+    success = False
     try:
         try:
-            proc = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout, env=env)
+            proc = subprocess.run(
+                args,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=timeout,
+                env=env,
+                **kwargs,
+            )
         except subprocess.TimeoutExpired:
             raise GeometryError(f"model preparation ({mode}) timed out after {timeout:.0f} s") from None
         try:
@@ -219,18 +354,28 @@ def prepare(step_path: str, out_dir: str, mode: str, thickness: float | None = N
             payload = json.loads(text) if text.strip() else None
         except (OSError, ValueError):
             payload = None
-        if payload is None:
+        if not isinstance(payload, dict) or proc.returncode not in (0, 3):
             tail = (proc.stderr or b"").decode(errors="replace").strip().splitlines()[-3:]
             raise GeometryError(f"model preparation ({mode}) crashed (exit code {proc.returncode})"
                                 + (f": {' | '.join(tail)}" if tail else ""))
         if not payload.get("ok"):
             raise GeometryError(f"model preparation ({mode}) failed: {payload.get('error', 'unknown error')}")
+        success = True
         return out_step
     finally:
-        try:
-            os.remove(result_path)
-        except OSError as exc:
-            log.debug("prep result %s not removed (%s)", result_path, exc)
+        # Clean up orphan output file on failure
+        if not success and os.path.exists(out_step):
+            try:
+                os.remove(out_step)
+            except OSError as exc:
+                log.debug("orphan output %s not removed (%s)", out_step, exc)
+        for path in (result_path, f"{result_path}.tmp"):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                log.debug("prep result %s already removed", path)
+            except OSError as exc:
+                log.debug("prep result %s not removed (%s)", path, exc)
 
 
 def load_shape(step_path: str):

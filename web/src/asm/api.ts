@@ -35,16 +35,30 @@ export interface WaiveGateOpts {
   op?: number | null;
 }
 
+const STATIC_OUTPUTS = new Set([
+  "drawing.pdf", "instructions.html", "instructions.pdf", "kits.html", "kits.pdf", "kits.csv",
+  "dfa.html", "dfa.pdf", "dfa-change-requests.json", "traveler-preview.pdf", "ebom.csv", "mbom.csv",
+]);
+const PARAM_OUTPUT = /^(?:drawing-\d+\.(?:svg|dxf)|traveler-[A-Za-z0-9._-]{1,64}\.(?:html|pdf))$/;
+
+export function safeOutputSegment(name: OutputName): string | null {
+  const s = String(name ?? "").trim();
+  if (STATIC_OUTPUTS.has(s) || PARAM_OUTPUT.test(s)) return encodeURIComponent(s);
+  return null;
+}
+
 /** Resolve an assembly document / export URL synchronously for HTTP mode (null in mock mode). */
 export function asmOutputUrl(id: string, name: OutputName): string | null {
   if (MOCK) return null;
+  const seg = safeOutputSegment(name);
+  if (!seg || !id.trim()) return null;
   const eid = encodeURIComponent(id);
   if (name === "traveler-preview.pdf") return `${BASE}/assemblies/${eid}/traveler/preview.pdf`;
   if (name === "kits.csv") return `${BASE}/assemblies/${eid}/kits.csv`;
   if (name === "kits.pdf") return `${BASE}/assemblies/${eid}/kits.pdf`;
   if (name === "ebom.csv") return `${BASE}/assemblies/${eid}/ebom.csv`;
   if (name === "mbom.csv") return `${BASE}/assemblies/${eid}/mbom.csv`;
-  return `${BASE}/assemblies/${eid}/outputs/${name}`;
+  return `${BASE}/assemblies/${eid}/outputs/${seg}`;
 }
 
 export interface AsmApi {
@@ -54,7 +68,7 @@ export interface AsmApi {
   /** an item mesh: from its immutable /blobs URL when the scene gives one (browser-cached), else by part number */
   mesh(id: string, pn: string, blob?: string): Promise<ArrayBuffer>;
   history(id: string): Promise<HistoryRow[]>;
-  importBom(f: ImportFields): Promise<AssemblyView>;
+  importBom(f: ImportFields, signal?: AbortSignal): Promise<AssemblyView>;
   mbom(id: string, action: string, body: Record<string, unknown>, reason: string): Promise<AssemblyView>;
   editOp(id: string, seq: number, changes: Record<string, unknown>, reason?: string): Promise<AssemblyView>;
   updateOpPath(id: string, seq: number, line: string, waypoints: number[][], reason?: string): Promise<AssemblyView>;
@@ -71,7 +85,7 @@ export interface AsmApi {
   waiveGate(id: string, gate: string, reason: string, opts?: WaiveGateOpts): Promise<AssemblyView>;
   revokeWaiver(id: string, waiverId: string, reason: string): Promise<AssemblyView>;
   approve(id: string, reason?: string): Promise<AssemblyView>;
-  release(id: string): Promise<{ job_id: string }>;
+  release(id: string, reason?: string): Promise<{ job_id: string }>;
   job(jobId: string): Promise<{ state: string; result?: Record<string, unknown> | null; error?: string | null }>;
   addSerials(id: string, serials: string[]): Promise<AssemblyView>;
   signoff(id: string, serial: string, seq: number, status: string, values: Record<string, string>, ncr?: string, actualMin?: number | null): Promise<AssemblyView>;
@@ -87,22 +101,29 @@ const enc = encodeURIComponent;
 
 async function req(path: string, init?: RequestInit): Promise<unknown> {
   const headers = new Headers(init?.headers);
-  headers.set("X-User", getUser());
+  const user = getUser();
+  if (user) headers.set("X-User", user);
   const r = await fetch(BASE + path, { ...init, headers });
   const text = await r.text();
   let body: unknown = text;
   try { body = text ? JSON.parse(text) : null; } catch { /* plain text */ }
   if (!r.ok) {
     const d = body && typeof body === "object" && "detail" in body ? (body as { detail: unknown }).detail : body;
-    const msg = typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => (x && typeof x === "object" && "msg" in x ? String(x.msg) : JSON.stringify(x))).join("; ") : JSON.stringify(d);
+    const raw = d != null ? (typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => (x && typeof x === "object" && "msg" in x ? String(x.msg) : JSON.stringify(x))).join("; ") : JSON.stringify(d)) : "";
+    const msg = raw || text || `HTTP ${r.status}${r.statusText ? ` ${r.statusText}` : ""}`;
     throw new ApiError(r.status, msg, d);
   }
   return body;
 }
 
-const post = (body: Record<string, unknown>, method = "POST"): RequestInit => ({
-  method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: getUser(), ...body }),
-});
+const post = (body: Record<string, unknown>, method = "POST"): RequestInit => {
+  const user = getUser();
+  return {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(user ? { user, ...body } : body),
+  };
+};
 
 const http: AsmApi = {
   async list(q) {
@@ -117,12 +138,19 @@ const http: AsmApi = {
   async get(id) { return (await req(`/assemblies/${enc(id)}`)) as AssemblyView; },
   async scene(id) { return (await req(`/assemblies/${enc(id)}/scene`)) as Scene; },
   async mesh(id, pn, blob) {
-    const r = await fetch(blob ? apiUrl(blob) : `${BASE}/assemblies/${enc(id)}/mesh/${enc(pn)}.glb`);
-    if (!r.ok) throw new ApiError(r.status, `no mesh for ${pn}`);
+    const url = (blob ? apiUrl(blob) : null) ?? `${BASE}/assemblies/${enc(id)}/mesh/${enc(pn)}.glb`;
+    const user = getUser();
+    const headers: Record<string, string> = {};
+    if (user && !/^(?:blob|data):/i.test(url)) headers["X-User"] = user;
+    const r = await fetch(url, { headers });
+    if (!r.ok) {
+      const text = await r.text().catch(() => "");
+      throw new ApiError(r.status, text || `${r.status}: no mesh for ${pn}`);
+    }
     return r.arrayBuffer();
   },
   async history(id) { return (await req(`/assemblies/${enc(id)}/history`)) as HistoryRow[]; },
-  async importBom(f) {
+  async importBom(f, signal) {
     const fd = new FormData();
     fd.append("bom", f.bom, f.bom.name);
     if (f.sequence) fd.append("sequence", f.sequence, f.sequence.name);
@@ -130,18 +158,36 @@ const http: AsmApi = {
     for (const m of f.meshes ?? []) fd.append("meshes", m, m.name);
     if (f.project) fd.append("project", f.project);
     if (f.declared_mass_kg) fd.append("declared_mass_kg", f.declared_mass_kg);
-    fd.append("user", getUser());
-    const res = await req("/assemblies", { method: "POST", body: fd }) as AssemblyView | { job_id: string; assembly_id?: string; status?: string };
+    const user = getUser();
+    if (user) fd.append("user", user);
+    const res = await req("/assemblies", { method: "POST", body: fd, signal }) as AssemblyView | { job_id: string; assembly_id?: string; status?: string };
     if (res && typeof res === "object" && "job_id" in res && !("operations" in res)) {
       const jobId = res.job_id;
       let asmId = res.assembly_id;
-      for (let i = 0; i < 600; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        const st = await req(`/assemblies/jobs/${enc(jobId)}`) as { status?: string; state?: string; assembly_id?: string; error?: string | null };
-        const state = st.status ?? st.state ?? "";
-        if (st.assembly_id) asmId = st.assembly_id;
-        if (state === "failed" || state === "error") throw new ApiError(500, st.error || "Assembly import failed");
-        if ((state === "done" || state === "completed" || state === "ready") && asmId) return http.get(asmId);
+      const deadline = Date.now() + 5 * 60_000;
+      let delayMs = 500;
+      let transientErrors = 0;
+      while (Date.now() < deadline) {
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        await new Promise((r, rej) => {
+          const onAbort = () => { clearTimeout(timer); rej(new DOMException("Aborted", "AbortError")); };
+          const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); r(undefined); }, delayMs);
+          signal?.addEventListener("abort", onAbort, { once: true });
+        });
+        try {
+          const st = await req(`/assemblies/jobs/${enc(jobId)}`, { signal }) as { status?: string; state?: string; assembly_id?: string; error?: string | null };
+          transientErrors = 0;
+          const state = st.status ?? st.state ?? "";
+          if (st.assembly_id) asmId = st.assembly_id;
+          if (state === "failed" || state === "error") throw new ApiError(500, st.error || "Assembly import failed");
+          if ((state === "done" || state === "completed" || state === "ready") && asmId) return http.get(asmId);
+        } catch (err) {
+          if ((err as Error)?.name === "AbortError") throw err;
+          if (err instanceof ApiError && err.status >= 400 && err.status < 500) throw err;
+          transientErrors++;
+          if (transientErrors >= 4) throw err;
+        }
+        delayMs = Math.min(2000, Math.round(delayMs * 1.4));
       }
       throw new ApiError(504, "Assembly drafting timed out while waiting for background job");
     }
@@ -186,11 +232,11 @@ const http: AsmApi = {
     try {
       return (await req(
         `/assemblies/${enc(id)}/gates/${enc(gate)}/waive`,
-        post({ reason, role, op_seq: opSeq, part_ref: partRef, op: opSeq, ref: partRef }),
+        post({ reason, role, op_seq: opSeq, part_ref: partRef }),
       )) as AssemblyView;
     } catch (e) {
       if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
-        return (await req(`/assemblies/${enc(id)}/waivers`, post({ gate, reason, ref: partRef, op: opSeq }))) as AssemblyView;
+        return (await req(`/assemblies/${enc(id)}/waivers`, post({ gate, reason, part_ref: partRef, op_seq: opSeq }))) as AssemblyView;
       }
       throw e;
     }
@@ -200,16 +246,25 @@ const http: AsmApi = {
     return (await req(`/assemblies/${enc(id)}/waivers/${enc(waiverId)}`, post({ reason }, "DELETE"))) as AssemblyView;
   },
   async approve(id, reason) { guardApproverName(); return (await req(`/assemblies/${enc(id)}/approve`, post({ reason }))) as AssemblyView; },
-  async release(id) { const b = (await req(`/assemblies/${enc(id)}/release`, post({}))) as { job_id: string }; return { job_id: b.job_id }; },
+  async release(id, reason) {
+    guardApproverName();
+    const b = (await req(`/assemblies/${enc(id)}/release`, post(reason ? { reason } : {}))) as { job_id: string };
+    return { job_id: b.job_id };
+  },
   async job(jobId) { return (await req(`/jobs/${enc(jobId)}`)) as { state: string; result?: Record<string, unknown> | null; error?: string | null }; },
   async addSerials(id, serials) { return (await req(`/assemblies/${enc(id)}/serials`, post({ serials }))) as AssemblyView; },
   async signoff(id, serial, seq, status, values, ncr, actualMin) {
     return (await req(`/assemblies/${enc(id)}/serials/${enc(serial)}/ops/${seq}`, post({ status, values, ncr: ncr || null, actual_min: actualMin ?? null }))) as AssemblyView;
   },
   outputUrl(id, name) { return asmOutputUrl(id, name); },
-  dfaChangeRequestUrl(id, findingId) { return `${BASE}/assemblies/${enc(id)}/dfa/change-requests/${enc(findingId)}`; },
+  dfaChangeRequestUrl(id, findingId) { return MOCK ? null : `${BASE}/assemblies/${enc(id)}/dfa/change-requests/${enc(findingId)}`; },
   async outputText(id, name) {
-    const r = await fetch(`${BASE}/assemblies/${enc(id)}/outputs/${name}`);
+    const seg = safeOutputSegment(name);
+    if (!seg) throw new ApiError(400, `Invalid output name: ${String(name)}`);
+    const user = getUser();
+    const headers: Record<string, string> = {};
+    if (user) headers["X-User"] = user;
+    const r = await fetch(`${BASE}/assemblies/${enc(id)}/outputs/${seg}`, { headers });
     if (!r.ok) throw new ApiError(r.status, `${r.status}: ${name}`);
     return r.text();
   },
@@ -217,6 +272,11 @@ const http: AsmApi = {
 
 let impl: Promise<AsmApi> | null = null;
 export function asmApi(): Promise<AsmApi> {
-  if (!impl) impl = MOCK ? import("../mock/asmMock").then((m) => m.asmMock) : Promise.resolve(http);
+  if (!impl) {
+    impl = (MOCK ? import("../mock/asmMock").then((m) => m.asmMock) : Promise.resolve(http)).catch((err) => {
+      impl = null;
+      throw err;
+    });
+  }
   return impl;
 }

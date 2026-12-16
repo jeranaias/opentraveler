@@ -88,8 +88,8 @@ export interface ShopConfig {
   /** max hole diameter (mm) eligible for potted inserts/bushes */
   insert_hole_max_mm?: number;
   /** shop-declared work-center kinds and process families (see mfgr.families) */
-  work_center_kinds?: unknown[];
-  process_families?: unknown[];
+  work_center_kinds?: (string | { id: string; name?: string })[];
+  process_families?: (string | { id: string; name?: string; machined?: boolean })[];
   receiving_checks?: string[] | null;
   receiving_mass_tol_pct?: number;
   title_block?: Record<string, unknown> | null;
@@ -129,16 +129,18 @@ export interface WorkholdingRule {
   max_part_mm: number | null;
 }
 
+export type AssemblyGateId = "ASM-08" | "ASM-09" | "ASM-10" | "ASM-11" | "ASM-12" | "ASM-13" | string;
 export interface AssemblyGatePolicy {
   process_pack: string;
-  gates: Record<string, "block" | "warn">;
+  gates: Record<AssemblyGateId, "block" | "warn" | "waive" | "off">;
   hand_envelope_mm?: [number, number, number] | null;
   tool_diameter_mm?: number | null;
   tool_reach_mm?: number | null;
 }
 
-export type Section = "work_centers" | "materials" | "processes" | "finishes" | "tools" | "drafting" | "general";
-export type PageSection = "work_centers" | "materials" | "finishes" | "tools" | "drafting" | "time_history" | "review_rules" | "history";
+export type ShopSection = "work_centers" | "materials" | "processes" | "finishes" | "tools" | "drafting" | "general" | "time_history" | "review_rules" | "history";
+export type Section = Extract<ShopSection, "work_centers" | "materials" | "processes" | "finishes" | "tools" | "drafting" | "general">;
+export type PageSection = Extract<ShopSection, "work_centers" | "materials" | "finishes" | "tools" | "drafting" | "time_history" | "review_rules" | "history">;
 
 export interface Problem { section: string; row: string | null; field: string | null; message: string }
 
@@ -233,23 +235,71 @@ export interface ShopFix {
   reason?: string;
 }
 
-type FlagWithFix = Flag & { shop_fix?: ShopFix; shop_fixes?: ShopFix[] };
+type FlagWithFix = Flag & { shop_fix?: ShopFix; shop_fixes?: ShopFix[]; question_id?: string };
 export interface ShopFinding { message: string; fix: ShopFix }
+
+const SAFE_HASH_ROUTE = /^#\/(?:shop|drafts|assemblies|decisions|releases|settings|compare)(?:[/?#].*)?$/;
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+export function safeShopFixHref(href: string | null | undefined): string {
+  const s = (href ?? "").trim();
+  return SAFE_HASH_ROUTE.test(s) ? s : "#/shop";
+}
+
+function sanitizePrefill(raw: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(raw)) {
+    if (!UNSAFE_KEYS.has(k)) out[k] = raw[k];
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function normalizeShopFix(raw: unknown): ShopFix | null {
+  if (!raw || typeof raw !== "object") return null;
+  const f = raw as Partial<ShopFix>;
+  if (typeof f.label !== "string" || typeof f.section !== "string") return null;
+  return {
+    section: f.section,
+    row: typeof f.row === "string" ? f.row : null,
+    action: f.action === "add" || f.action === "import" ? f.action : "edit",
+    field: typeof f.field === "string" ? f.field : null,
+    label: f.label,
+    href: safeShopFixHref(f.href),
+    prefill: sanitizePrefill(f.prefill),
+    ...(typeof f.reason === "string" ? { reason: f.reason } : {}),
+  };
+}
 
 /** The shop fixes the API put on a draft's flag (by ref), if any. */
 export function flagFixes(d: Draft, ref: string): ShopFix[] {
-  const f = (d.flags as FlagWithFix[] | undefined)?.find((x) => x.ref === ref);
-  return f?.shop_fixes ?? (f?.shop_fix ? [f.shop_fix] : []);
+  const flags = Array.isArray(d.flags) ? (d.flags as FlagWithFix[]) : [];
+  const f = flags.find((x) => x && x.ref === ref);
+  if (!f) return [];
+  const rawList = Array.isArray(f.shop_fixes) ? f.shop_fixes : (f.shop_fix ? [f.shop_fix] : []);
+  return rawList.map(normalizeShopFix).filter((x): x is ShopFix => x !== null);
 }
 
-/** The shop fix for a question, matched by its text. */
-export function questionFix(d: Draft, q: string): ShopFix | null {
-  const f = (d.flags as FlagWithFix[] | undefined)?.find((x) => x.kind === "question" && x.label === q);
-  return f?.shop_fix ?? null;
+/** The shop fix for a question, matched by stable question ref/id first, falling back to label text. */
+export function questionFix(d: Draft, q: string, index?: number): ShopFix | null {
+  const flags = Array.isArray(d.flags) ? (d.flags as FlagWithFix[]) : [];
+  const f = (typeof index === "number" ? flags.find((x) => x && x.kind === "question" && x.ref === `question:${index}`) : undefined)
+    ?? flags.find((x) => x && x.kind === "question" && x.label === q);
+  if (!f) return null;
+  if (f.shop_fix) return normalizeShopFix(f.shop_fix);
+  if (Array.isArray(f.shop_fixes) && f.shop_fixes.length) return normalizeShopFix(f.shop_fixes[0]);
+  return null;
 }
 
 export function shopFindings(d: Draft): ShopFinding[] {
-  return ((d as unknown as { shop_findings?: ShopFinding[] }).shop_findings) ?? [];
+  if (!Array.isArray(d.shop_findings)) return [];
+  const out: ShopFinding[] = [];
+  for (const item of d.shop_findings) {
+    if (!item || typeof item.message !== "string") continue;
+    const fix = normalizeShopFix(item.fix);
+    if (fix) out.push({ message: item.message, fix });
+  }
+  return out;
 }
 
 export const SECTION_LABEL: Record<PageSection | "processes", string> = {

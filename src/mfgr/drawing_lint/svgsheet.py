@@ -18,10 +18,35 @@ An explicit class or data-layer attribute naming one of these wins.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from pathlib import Path
+
+_log = logging.getLogger(__name__)
+
+try:
+    from reportlab.pdfbase.pdfmetrics import stringWidth as _RL_STRING_WIDTH
+except Exception as _rl_exc:  # pragma: no cover - optional fallback logging
+    _RL_STRING_WIDTH = None  # type: ignore[assignment]
+    _METRICS_FALLBACK_MSG = f"reportlab stringWidth unavailable ({_rl_exc}); using approximate width table"
+    _log.warning(_METRICS_FALLBACK_MSG)
+else:
+    _METRICS_FALLBACK_MSG = ""
+
+MAX_SVG_BYTES = 16 * 1024 * 1024
+MAX_SVG_ELEMENTS = 250_000
+_DTD_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.I)
+
+
+class SvgSecurityError(ValueError):
+    """Raised when an untrusted SVG exceeds size/element bounds, contains a DTD, or escapes root."""
+
+
+class _PathTruncated(Exception):
+    """Internal control-flow exception raised when SVG path tokens end early or corrupt."""
 
 Rect = tuple[float, float, float, float]  # x0, y0, x1, y1 with y down
 
@@ -143,6 +168,7 @@ class SheetModel:
     scale_text: str | None = None
     views: list[View] = field(default_factory=list)
     title_segs: list[Seg] = field(default_factory=list)  # internal cell divider segments inside sm.title
+    warnings: list[str] = field(default_factory=list)
 
     def geometry_segs(self) -> list[Seg]:
         return [s for s in self.segs if s.cls in GEOMETRY]
@@ -217,15 +243,15 @@ def seg_intersect(a: Seg, b: Seg, end_tol: float = 0.05) -> tuple[float, float] 
 
 
 def ray_hit(px, py, dx, dy, s: Seg) -> float | None:
-    """Distance along the ray (px,py)+t(dx,dy) to segment s, or None."""
+    """Forward distance (t >= 0) along ray (px,py)+t(dx,dy) to segment s, or None."""
     ex, ey = s.x2 - s.x1, s.y2 - s.y1
     den = dx * ey - dy * ex
     if abs(den) < 1e-12:
         return None
     t = ((s.x1 - px) * ey - (s.y1 - py) * ex) / den
     u = ((s.x1 - px) * dy - (s.y1 - py) * dx) / den
-    if -1e-6 <= u <= 1 + 1e-6:
-        return t
+    if -1e-6 <= u <= 1 + 1e-6 and t >= -1e-6:
+        return max(0.0, t)
     return None
 
 
@@ -239,14 +265,19 @@ def _floats(s: str | None) -> list[float]:
 
 
 def _mm(v: str | None, default: float) -> float:
+    """Parse an SVG length assuming OpenTraveler's 1 user-unit == 1 sheet mm convention.
+
+    Unitless values and ``px`` map 1:1 to sheet millimetres so ISO 128 stroke-weight
+    thresholds (0.30 / 0.45 / 0.60 mm) classify identically regardless of ``px`` suffix.
+    """
     if not v:
         return default
     m = _NUM.match(v.strip())
     if not m:
         return default
     x = float(m.group(0))
-    unit = v.strip()[m.end():].strip()
-    return {"mm": 1.0, "cm": 10.0, "in": 25.4, "pt": 25.4 / 72, "px": 25.4 / 96, "": 1.0}.get(unit, 1.0) * x
+    unit = v.strip()[m.end():].strip().lower()
+    return {"mm": 1.0, "cm": 10.0, "in": 25.4, "pt": 25.4 / 72.0, "px": 1.0, "": 1.0}.get(unit, 1.0) * x
 
 
 Mat = tuple[float, float, float, float, float, float]  # a b c d e f (SVG order)
@@ -270,6 +301,8 @@ def _parse_transform(s: str | None) -> Mat:
         return m
     for name, args in re.findall(r"(\w+)\s*\(([^)]*)\)", s):
         v = _floats(args)
+        if not v:
+            continue
         if name == "translate":
             t = (1, 0, 0, 1, v[0], v[1] if len(v) > 1 else 0.0)
         elif name == "scale":
@@ -302,7 +335,7 @@ def _style_dict(el: ET.Element) -> dict[str, str]:
 
 
 INHERITED = ("stroke", "stroke-width", "stroke-dasharray", "fill", "font-size", "font-weight", "font-family",
-             "text-anchor")
+             "text-anchor", "visibility")
 
 
 def _local(tag: str) -> str:
@@ -329,7 +362,7 @@ def classify_line(width: float, dash: list[float], hint: str = "") -> str:
     return "thin"
 
 
-def _path_points(d: str) -> list[list[tuple[float, float]]]:
+def _path_points(d: str, *, warnings: list[str] | None = None) -> list[list[tuple[float, float]]]:
     """Flatten SVG path data into polylines (curves and arcs sampled)."""
     toks = re.findall(r"[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", d)
     polys: list[list[tuple[float, float]]] = []
@@ -339,90 +372,101 @@ def _path_points(d: str) -> list[list[tuple[float, float]]]:
     i = 0
     last_ctrl = None
 
-    def num():
+    def num() -> float:
         nonlocal i
-        v = float(toks[i])
+        if i >= len(toks):
+            raise _PathTruncated(f"truncated SVG path data near command {cmd!r}")
+        try:
+            v = float(toks[i])
+        except ValueError as exc:
+            raise _PathTruncated(f"malformed path token {toks[i]!r} after {cmd!r}") from exc
         i += 1
         return v
 
-    while i < len(toks):
-        t = toks[i]
-        if re.match(r"[A-Za-z]", t):
-            cmd = t
-            i += 1
-            if cmd in "Zz":
+    try:
+        while i < len(toks):
+            t = toks[i]
+            if re.match(r"[A-Za-z]", t):
+                cmd = t
+                i += 1
+                if cmd in "Zz":
+                    if cur:
+                        cur.append((sx, sy))
+                        polys.append(cur)
+                        cur = []
+                    x, y = sx, sy
+                    continue
+            rel = cmd.islower()
+            C = cmd.upper()
+            if C == "M":
+                nx, ny = num(), num()
+                if rel:
+                    nx, ny = x + nx, y + ny
                 if cur:
-                    cur.append((sx, sy))
                     polys.append(cur)
-                    cur = []
-                x, y = sx, sy
+                cur = [(nx, ny)]
+                x, y, sx, sy = nx, ny, nx, ny
+                cmd = "l" if rel else "L"
+            elif C == "L":
+                nx, ny = num(), num()
+                if rel:
+                    nx, ny = x + nx, y + ny
+                cur.append((nx, ny))
+                x, y = nx, ny
+            elif C == "H":
+                nx = num()
+                x = x + nx if rel else nx
+                cur.append((x, y))
+            elif C == "V":
+                ny = num()
+                y = y + ny if rel else ny
+                cur.append((x, y))
+            elif C in "CSQT":
+                if C == "C":
+                    p = [num() for _ in range(6)]
+                elif C == "S":
+                    p = [num() for _ in range(4)]
+                elif C == "Q":
+                    p = [num() for _ in range(4)]
+                else:
+                    p = [num() for _ in range(2)]
+                if rel:
+                    p = [v + (x if k % 2 == 0 else y) for k, v in enumerate(p)]
+                if C == "C":
+                    c1, c2, e = (p[0], p[1]), (p[2], p[3]), (p[4], p[5])
+                elif C == "S":
+                    c1 = (2 * x - last_ctrl[0], 2 * y - last_ctrl[1]) if last_ctrl else (x, y)
+                    c2, e = (p[0], p[1]), (p[2], p[3])
+                elif C == "Q":
+                    q, e = (p[0], p[1]), (p[2], p[3])
+                    c1 = (x + 2 / 3 * (q[0] - x), y + 2 / 3 * (q[1] - y))
+                    c2 = (e[0] + 2 / 3 * (q[0] - e[0]), e[1] + 2 / 3 * (q[1] - e[1]))
+                else:
+                    e = (p[0], p[1])
+                    c1 = c2 = ((x + e[0]) / 2, (y + e[1]) / 2)
+                for k in range(1, 9):
+                    tt = k / 8
+                    mt = 1 - tt
+                    px = mt ** 3 * x + 3 * mt * mt * tt * c1[0] + 3 * mt * tt * tt * c2[0] + tt ** 3 * e[0]
+                    py = mt ** 3 * y + 3 * mt * mt * tt * c1[1] + 3 * mt * tt * tt * c2[1] + tt ** 3 * e[1]
+                    cur.append((px, py))
+                last_ctrl = c2
+                x, y = e
                 continue
-        rel = cmd.islower()
-        C = cmd.upper()
-        if C == "M":
-            nx, ny = num(), num()
-            if rel:
-                nx, ny = x + nx, y + ny
-            if cur:
-                polys.append(cur)
-            cur = [(nx, ny)]
-            x, y, sx, sy = nx, ny, nx, ny
-            cmd = "l" if rel else "L"
-        elif C == "L":
-            nx, ny = num(), num()
-            if rel:
-                nx, ny = x + nx, y + ny
-            cur.append((nx, ny))
-            x, y = nx, ny
-        elif C == "H":
-            nx = num()
-            x = x + nx if rel else nx
-            cur.append((x, y))
-        elif C == "V":
-            ny = num()
-            y = y + ny if rel else ny
-            cur.append((x, y))
-        elif C in "CSQT":
-            if C == "C":
-                p = [num() for _ in range(6)]
-            elif C == "S":
-                p = [num() for _ in range(4)]
-            elif C == "Q":
-                p = [num() for _ in range(4)]
+            elif C == "A":
+                rx, ry, phi, fa, fs, nx, ny = num(), num(), num(), num(), num(), num(), num()
+                if rel:
+                    nx, ny = x + nx, y + ny
+                cur.extend(_arc_points(x, y, rx, ry, phi, int(fa), int(fs), nx, ny))
+                x, y = nx, ny
             else:
-                p = [num() for _ in range(2)]
-            if rel:
-                p = [v + (x if k % 2 == 0 else y) for k, v in enumerate(p)]
-            if C == "C":
-                c1, c2, e = (p[0], p[1]), (p[2], p[3]), (p[4], p[5])
-            elif C == "S":
-                c1 = (2 * x - last_ctrl[0], 2 * y - last_ctrl[1]) if last_ctrl else (x, y)
-                c2, e = (p[0], p[1]), (p[2], p[3])
-            elif C == "Q":
-                q, e = (p[0], p[1]), (p[2], p[3])
-                c1 = (x + 2 / 3 * (q[0] - x), y + 2 / 3 * (q[1] - y))
-                c2 = (e[0] + 2 / 3 * (q[0] - e[0]), e[1] + 2 / 3 * (q[1] - e[1]))
-            else:
-                e = (p[0], p[1])
-                c1 = c2 = ((x + e[0]) / 2, (y + e[1]) / 2)
-            for k in range(1, 9):
-                tt = k / 8
-                mt = 1 - tt
-                px = mt ** 3 * x + 3 * mt * mt * tt * c1[0] + 3 * mt * tt * tt * c2[0] + tt ** 3 * e[0]
-                py = mt ** 3 * y + 3 * mt * mt * tt * c1[1] + 3 * mt * tt * tt * c2[1] + tt ** 3 * e[1]
-                cur.append((px, py))
-            last_ctrl = c2
-            x, y = e
-            continue
-        elif C == "A":
-            rx, ry, phi, fa, fs, nx, ny = num(), num(), num(), num(), num(), num(), num()
-            if rel:
-                nx, ny = x + nx, y + ny
-            cur.extend(_arc_points(x, y, rx, ry, phi, int(fa), int(fs), nx, ny))
-            x, y = nx, ny
-        else:
-            i += 1
-        last_ctrl = None
+                i += 1
+            last_ctrl = None
+    except _PathTruncated as exc:
+        msg = str(exc)
+        _log.warning("%s", msg)
+        if warnings is not None:
+            warnings.append(msg)
     if cur:
         polys.append(cur)
     return [p for p in polys if len(p) >= 2]
@@ -496,13 +540,32 @@ def _fit_circle(pts: list[tuple[float, float]]) -> tuple[float, float, float, fl
     return cx, cy, r, res
 
 
-def _text_width(s: str, size: float, bold: bool) -> float:
-    try:
-        from reportlab.pdfbase.pdfmetrics import stringWidth
+_METRICS_WARNED = False
+_FALLBACK_SYMBOL_ADVANCE = 0.95
+_FALLBACK_SYMBOLS = set("⌴↧⌵│⏥⟂⊥↗⌰∥⌖√⌓⌒⎯∠⌭○")
 
-        return stringWidth(s, "Helvetica-Bold" if bold else "Helvetica", size)
-    except Exception:  # pragma: no cover - reportlab is a dependency
-        return 0.55 * size * len(s)
+
+def _text_width(s: str, size: float, bold: bool) -> float:
+    global _METRICS_WARNED
+    if _RL_STRING_WIDTH is not None:
+        return _RL_STRING_WIDTH(s, "Helvetica-Bold" if bold else "Helvetica", size)
+    if not _METRICS_WARNED:
+        _METRICS_WARNED = True
+        _log.warning("Using fallback text-width table in svgsheet: %s", _METRICS_FALLBACK_MSG)
+    narrow = set("iIlj1.,:;!|'\" ")
+    wide = set("MWmw@#%&QGOD")
+    w = 0.0
+    scale_b = 1.05 if bold else 1.0
+    for ch in s:
+        if ch in _FALLBACK_SYMBOLS:
+            w += _FALLBACK_SYMBOL_ADVANCE * size
+        elif ch in narrow:
+            w += 0.28 * size * scale_b
+        elif ch in wide:
+            w += 0.80 * size * scale_b
+        else:
+            w += 0.56 * size * scale_b
+    return w
 
 
 def _expand_numbers(label: str) -> list[int]:
@@ -525,12 +588,32 @@ class _Reader:
         self.arrows: list[Arrow] = []
         self.balloons: list[Balloon] = []
         self.items: list[tuple] = []  # ordered: ("text", dict) | ("glyph", [pts], parent_id)
+        self.warnings: list[str] = []
         self.idx = 0
+        self.by_id: dict[str, ET.Element] = {}
+        count = 0
+        for node in root.iter():
+            count += 1
+            if count > MAX_SVG_ELEMENTS:
+                raise SvgSecurityError(f"SVG exceeds element budget of {MAX_SVG_ELEMENTS} nodes")
+            nid = node.get("id")
+            if nid:
+                self.by_id.setdefault(nid, node)
 
     def run(self, base: Mat):
         self._walk(self.root, base, {}, in_font_group=False, balloon=None, parent=0)
 
-    def _walk(self, el, m: Mat, inh: dict, in_font_group: bool, balloon, parent: int):
+    def _walk(
+        self,
+        el,
+        m: Mat,
+        inh: dict,
+        in_font_group: bool,
+        balloon,
+        parent: int,
+        use_stack: frozenset[str] = frozenset(),
+        use_depth: int = 0,
+    ):
         tag = _local(el.tag)
         attrs = dict(inh)
         st = _style_dict(el)
@@ -539,11 +622,33 @@ class _Reader:
                 attrs[k] = el.get(k)
             if k in st:
                 attrs[k] = st[k]
+        disp = (el.get("display") or st.get("display") or "").strip().lower()
+        if disp == "none":
+            return
+        vis_attr = (attrs.get("visibility") or "").strip().lower()
         hint = " ".join(filter(None, [el.get("class"), el.get("data-layer"), inh.get("_hint")]))
         attrs["_hint"] = hint
         m = _mul(m, _parse_transform(el.get("transform")))
         self.idx += 1
+        if self.idx > MAX_SVG_ELEMENTS:
+            raise SvgSecurityError(f"SVG traversal exceeds element budget of {MAX_SVG_ELEMENTS} nodes")
         my_id = self.idx
+        if tag == "use":
+            href = el.get("href") or el.get("{http://www.w3.org/1999/xlink}href") or ""
+            ref_id = href.lstrip("#").strip()
+            if ref_id and ref_id in self.by_id and ref_id not in use_stack and use_depth < 16:
+                ux, uy = _mm(el.get("x"), 0.0), _mm(el.get("y"), 0.0)
+                um = _mul(m, (1.0, 0.0, 0.0, 1.0, ux, uy))
+                ref_el = self.by_id[ref_id]
+                ref_tag = _local(ref_el.tag)
+                next_stack = use_stack | {ref_id}
+                if ref_tag in ("symbol", "g"):
+                    font_group = in_font_group or ref_el.get("font-family") is not None
+                    for ch in ref_el:
+                        self._walk(ch, um, attrs, font_group, balloon, my_id, next_stack, use_depth + 1)
+                else:
+                    self._walk(ref_el, um, attrs, in_font_group, balloon, my_id, next_stack, use_depth + 1)
+            return
         if tag == "g":
             font_group = in_font_group or el.get("font-family") is not None or "font-family" in st
             bal = balloon
@@ -551,13 +656,15 @@ class _Reader:
                 bal = {"label": el.get("data-balloon") or "", "ids": el.get("data-characteristic-id") or "",
                        "shape": None, "texts": [], "idx": my_id}
             for ch in el:
-                self._walk(ch, m, attrs, font_group, bal, my_id)
+                self._walk(ch, m, attrs, font_group, bal, my_id, use_stack, use_depth)
             if bal is not None and bal is not balloon:
                 self._finish_balloon(bal)
             return
         if tag in ("defs", "clipPath", "mask", "symbol", "title", "desc", "metadata", "style"):
             return
         if "watermark" in (el.get("class") or "").split():
+            return
+        if vis_attr in ("hidden", "collapse"):
             return
         sw = attrs.get("stroke-width")
         width = _mm(sw, 1.0) if sw is not None else 1.0
@@ -606,10 +713,10 @@ class _Reader:
             pts_list = [[(cx + rx * math.cos(2 * math.pi * k / 48), cy + ry * math.sin(2 * math.pi * k / 48))
                          for k in range(49)]]
         elif tag == "path":
-            pts_list = _path_points(el.get("d") or "")
+            pts_list = _path_points(el.get("d") or "", warnings=self.warnings)
         else:
             for ch in el:
-                self._walk(ch, m, attrs, in_font_group, balloon, my_id)
+                self._walk(ch, m, attrs, in_font_group, balloon, my_id, use_stack, use_depth)
             return
         pts_list = [[_apply(m, *p) for p in pl] for pl in pts_list]
         if balloon is not None and balloon["shape"] is None:
@@ -648,7 +755,8 @@ class _Reader:
         bold = (attrs.get("font-weight") or "").lower() in ("bold", "700", "800", "900")
         anchor = attrs.get("text-anchor", "start")
         rec = {"s": s, "x": x, "y": y, "size": size, "bold": bold, "anchor": anchor, "m": m,
-               "balloon": balloon is not None, "parent": parent, "idx": self.idx}
+               "balloon": balloon is not None, "parent": parent, "idx": self.idx,
+               "owner": el.get("data-owner") or attrs.get("data-owner")}
         if balloon is not None:
             balloon["texts"].append(rec)
         self.items.append(("text", rec, parent, self.idx))
@@ -671,23 +779,37 @@ class _Reader:
 
 
 def _is_dark_fill(fill: str | None) -> bool:
-    """True for ink-dark fills (arrowheads, datum triangles), False for light-shaded 3D mesh faces."""
+    """True for ink-dark fills (arrowheads, datum triangles), False for transparent/url/unknown/light fills."""
     if not fill:
         return False
     f = fill.strip().lower()
+    if f in ("none", "transparent", "currentcolor") or "(" in f:
+        return False
     if f in ("black", "#000", "#000000", "#111", "#111111", "#222", "#222222"):
         return True
-    m = re.fullmatch(r"#([0-9a-f]{6})", f)
-    if m:
-        hx = m.group(1)
+    m3 = re.fullmatch(r"#([0-9a-f]{3})", f)
+    if m3:
+        hx = "".join(c * 2 for c in m3.group(1))
+    else:
+        m6 = re.fullmatch(r"#([0-9a-f]{6})", f)
+        hx = m6.group(1) if m6 else ""
+    if hx:
         r, g, b = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
         return (r + g + b) / 3.0 < 120.0
-    return True
+    return False
 
 
 def _arrow(p: list[tuple[float, float]]) -> Arrow:
-    sides = [(math.dist(p[(k + 1) % 3], p[(k + 2) % 3]), k) for k in range(3)]  # side opposite vertex k
-    _, k = min(sides)
+    """Resolve triangle arrowhead tip: choose the symmetry apex (equal incident sides),
+    breaking equilateral ties by shortest opposite base."""
+    def _apex_key(k: int) -> tuple[float, float]:
+        a, b = p[(k + 1) % 3], p[(k + 2) % 3]
+        d1 = math.dist(p[k], a)
+        d2 = math.dist(p[k], b)
+        opp = math.dist(a, b)
+        return (round(abs(d1 - d2), 3), opp)
+
+    k = min(range(3), key=_apex_key)
     tip = p[k]
     a, b = p[(k + 1) % 3], p[(k + 2) % 3]
     mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
@@ -723,8 +845,9 @@ def _build_text(rec: dict, s: str | None = None, width_override: float | None = 
     rot = (-math.degrees(math.atan2(uy - ay, ux - ax))) % 360.0
     if abs(rot - 360) < 0.5:
         rot = 0.0
+    region = "partslist" if rec.get("owner") == "partslist" else "sheet"
     return Txt(s, ax, ay, size, round(rot, 1), (min(xs), min(ys), max(xs), max(ys)), bold, rec["balloon"],
-               rec["idx"])
+               rec["idx"], region=region)
 
 
 def _merge_texts(items: list[tuple]) -> list[Txt]:
@@ -783,7 +906,8 @@ def _merge_texts(items: list[tuple]) -> list[Txt]:
                         cur["glyphs"] = []
         if not joined:
             flush()
-            cur = {"rec": rec, "s": rec["s"], "start_u": rec["x"], "end_u": rec["x"] + w, "glyphs": []}
+            u_off = {"start": 0.0, "middle": -w / 2.0, "end": -w}.get(rec["anchor"], 0.0)
+            cur = {"rec": rec, "s": rec["s"], "start_u": rec["x"] + u_off, "end_u": rec["x"] + u_off + w, "glyphs": []}
             if rec["anchor"] != "start":
                 flush()
     flush()
@@ -914,31 +1038,32 @@ def _pictorial_by_label(sm: SheetModel, views: list) -> None:
     labels = [t for t in sm.texts if re.search(r"\bISOMETRIC\b|\bPICTORIAL\b", t.s.upper())]
     if not labels or not views:
         return
+    pic_all: set[int] = set()
+    matched_any = False
     for t in labels:
         cx = (t.box[0] + t.box[2]) / 2
         above = [v for v in views if v.box[3] <= t.box[1] + 1.0 and v.box[0] - 2 <= cx <= v.box[2] + 2]
         if not above:
-            return  # a label with nothing over it: leave the heuristic alone
+            continue
+        matched_any = True
         pic = min(above, key=lambda v: t.box[1] - v.box[3])
         # Multi-body pictorials (e.g. disconnected kits) split into multiple small oblique clusters
         # sharing the same horizontal column directly above the ISOMETRIC label.
         span_x0 = min(t.box[0] - 40.0, pic.box[0] - 20.0)
         span_x1 = max(t.box[2] + 40.0, pic.box[2] + 20.0)
         span_y0 = min(pic.box[1], t.box[1] - 110.0)
-        pic_group = {
-            id(v) for v in views
+        for v in views:
             if v is pic or (
                 v.pictorial
                 and v.box[3] <= t.box[1] + 1.0
                 and v.box[1] >= span_y0
                 and v.box[0] >= span_x0
                 and v.box[2] <= span_x1
-            )
-        }
+            ):
+                pic_all.add(id(v))
+    if matched_any:
         for v in views:
-            # the labelled view (plus sibling oblique clusters in the same pictorial zone) is pictorial;
-            # any other 'pictorial' by strokes alone is a principal view drawn with splines and slots
-            v.pictorial = id(v) in pic_group
+            v.pictorial = id(v) in pic_all
 
 
 def _find_views(sm: SheetModel) -> list[View]:
@@ -977,12 +1102,13 @@ def _find_views(sm: SheetModel) -> list[View]:
         merged = False
         views.sort(key=lambda v: -(v.w * v.h))
         for i, big in enumerate(views):
-            for small in views[i + 1:]:
+            for j in range(i + 1, len(views)):
+                small = views[j]
                 bb = inflate(big.box, 1.0)
                 if bb[0] <= small.box[0] and bb[1] <= small.box[1] and small.box[2] <= bb[2] and small.box[3] <= bb[3]:
                     big.segs += small.segs
                     big.circles += small.circles
-                    views.remove(small)
+                    del views[j]
                     merged = True
                     break
             if merged:
@@ -992,7 +1118,8 @@ def _find_views(sm: SheetModel) -> list[View]:
             # horizontal centreline across a compact conventional break gap (<= 10 mm)
             cl_h = [s for s in sm.segs if s.cls == "center" and abs(s.y1 - s.y2) < 0.2]
             for i, a in enumerate(views):
-                for b in views[i + 1:]:
+                for j in range(i + 1, len(views)):
+                    b = views[j]
                     if a.pictorial or b.pictorial:
                         continue
                     left, right = (a, b) if a.box[0] < b.box[0] else (b, a)
@@ -1004,7 +1131,7 @@ def _find_views(sm: SheetModel) -> list[View]:
                                         right.box[2], max(left.box[3], right.box[3]))
                             left.segs += right.segs
                             left.circles += right.circles
-                            views.remove(right)
+                            del views[j if right is b else i]
                             merged = True
                             break
                 if merged:
@@ -1050,6 +1177,8 @@ def _assign_regions(sm: SheetModel) -> None:
     notes_head = [t for t in sm.texts if re.match(r"^NOTES?\s*[:(]?", t.s.upper()) and not t.in_balloon]
     for t in sm.texts:
         cx, cy = (t.box[0] + t.box[2]) / 2, (t.box[1] + t.box[3]) / 2
+        if t.region == "partslist":
+            continue
         if t.in_balloon:
             t.region = "balloon"
         elif tb and rect_contains(tb, cx, cy):
@@ -1076,12 +1205,55 @@ def _assign_regions(sm: SheetModel) -> None:
             last_y = t.y
 
 
-def read_svg(path_or_text: str) -> SheetModel:
-    """Parse a drawing SVG file (or its text) into a SheetModel."""
-    if path_or_text.lstrip().startswith("<"):
+def _contain_svg_path(raw: str | Path, upload_root: str | Path | None = None) -> Path:
+    """Validate and resolve an SVG file path against null bytes, DTDs, symlinks, and optional root."""
+    s = str(raw).strip()
+    if not s:
+        raise SvgSecurityError("SVG path cannot be empty")
+    if "\x00" in s:
+        raise SvgSecurityError("SVG path must not contain null bytes")
+    norm = s.replace("\\", "/")
+    if upload_root is not None:
+        if ".." in Path(norm).parts:
+            raise SvgSecurityError(f"SVG path must not contain parent traversal: {s!r}")
+        p = Path(s)
+        if p.is_symlink():
+            raise SvgSecurityError(f"SVG path must not be a symlink: {s!r}")
+        root = Path(upload_root).resolve()
+        if not root.is_dir():
+            raise SvgSecurityError(f"upload_root does not exist or is not a directory: {upload_root!r}")
+        cand = p if p.is_absolute() else (root / p)
+        if not p.is_absolute():
+            cur = root
+            for part in p.parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    raise SvgSecurityError(f"SVG path traverses symlink component {cur!r}")
+        resolved = cand.resolve()
+        if not resolved.is_relative_to(root):
+            raise SvgSecurityError(f"SVG path {s!r} escapes upload root {str(root)!r}")
+        return resolved
+    return Path(s)
+
+
+def read_svg(path_or_text: str | Path, *, upload_root: str | Path | None = None) -> SheetModel:
+    """Parse a drawing SVG file (or its text) into a SheetModel with byte, element, DTD, and path guards."""
+    if isinstance(path_or_text, str) and path_or_text.lstrip().startswith("<"):
+        raw_bytes = path_or_text.encode("utf-8", errors="replace")
+        if len(raw_bytes) > MAX_SVG_BYTES:
+            raise SvgSecurityError(f"SVG text exceeds byte budget ({len(raw_bytes)} > {MAX_SVG_BYTES})")
+        if _DTD_RE.search(path_or_text):
+            raise SvgSecurityError("SVG XML cannot contain DOCTYPE or ENTITY declarations")
         root = ET.fromstring(path_or_text)
     else:
-        root = ET.parse(path_or_text).getroot()
+        p = _contain_svg_path(path_or_text, upload_root=upload_root)
+        size = p.stat().st_size
+        if size > MAX_SVG_BYTES:
+            raise SvgSecurityError(f"SVG file {p} exceeds byte budget ({size} > {MAX_SVG_BYTES})")
+        raw_txt = p.read_text(encoding="utf-8")
+        if _DTD_RE.search(raw_txt):
+            raise SvgSecurityError(f"SVG file {p} contains forbidden DOCTYPE or ENTITY declarations")
+        root = ET.fromstring(raw_txt)
     vb = _floats(root.get("viewBox"))
     w_mm = _mm(root.get("width"), vb[2] if len(vb) == 4 else 420.0)
     h_mm = _mm(root.get("height"), vb[3] if len(vb) == 4 else 297.0)
@@ -1095,7 +1267,10 @@ def read_svg(path_or_text: str) -> SheetModel:
     for it in rd.items:
         if it[0] == "text" and it[1]["balloon"]:
             texts.append(_build_text(it[1]))
-    sm = SheetModel(w_mm, h_mm, rd.segs, rd.circles, texts, rd.balloons, rd.arrows)
+    warnings = list(rd.warnings)
+    if _RL_STRING_WIDTH is None:
+        warnings.append(_METRICS_FALLBACK_MSG)
+    sm = SheetModel(w_mm, h_mm, rd.segs, rd.circles, texts, rd.balloons, rd.arrows, warnings=warnings)
     _untagged_balloons(sm)
     sm.frame = _find_frame(sm)
     sm.title = _find_title(sm)
@@ -1118,16 +1293,25 @@ def read_svg(path_or_text: str) -> SheetModel:
 def _untagged_balloons(sm: SheetModel) -> None:
     """Numbered circles drawn without balloon tags still count as balloons."""
     keep = []
-    used = set()
+    used: set[int] = set()
     for c in sm.circles:
         if c.cls in ("medium", "thin") and 2.0 <= c.r <= 7.0:
-            inside = [t for t in sm.texts if not t.in_balloon and re.fullmatch(r"\d+(\s*[-–]\s*\d+)?", t.s)
-                      and math.hypot((t.box[0] + t.box[2]) / 2 - c.cx, (t.box[1] + t.box[3]) / 2 - c.cy) < 0.6 * c.r]
+            inside = [
+                t for t in sm.texts
+                if not t.in_balloon
+                and id(t) not in used
+                and re.fullmatch(r"\d+(\s*[-–]\s*\d+)?", t.s)
+                and math.hypot((t.box[0] + t.box[2]) / 2 - c.cx, (t.box[1] + t.box[3]) / 2 - c.cy) < 0.6 * c.r
+            ]
             if inside:
-                t = inside[0]
-                used.add(id(t))
-                t.in_balloon = True
-                sm.balloons.append(Balloon(t.s, _expand_numbers(t.s), [], c.cx, c.cy, c.r,
+                for t in inside:
+                    used.add(id(t))
+                    t.in_balloon = True
+                lbl = " ".join(t.s for t in inside) if len(inside) > 1 else inside[0].s
+                nums: list[int] = []
+                for t in inside:
+                    nums.extend(_expand_numbers(t.s))
+                sm.balloons.append(Balloon(lbl, nums, [], c.cx, c.cy, c.r,
                                            c.bbox(), tagged=False, idx=c.idx))
                 continue
         keep.append(c)

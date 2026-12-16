@@ -23,8 +23,12 @@ nested from the shop's plate sizes, and a 3MF per plate with each part's setting
 from __future__ import annotations
 
 import json
+import logging
 import math
+import os
+import re
 import struct
+import uuid
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,10 +36,17 @@ from xml.sax.saxutils import escape, quoteattr
 
 from mfgr.model import Draft, PrintSpec, ShopConfig
 
+_LOG = logging.getLogger(__name__)
+
 CORE_NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 OT_NS = "urn:opentraveler:print-settings:1"
+XS_NS = "http://www.w3.org/2001/XMLSchema"
 DEFAULT_PLATE_MM = (250.0, 250.0)
 MESH_TOL_MM = 0.05
+
+
+class PrintSpecError(ValueError):
+    """Invalid print specification, orientation, mesh geometry, or STEP input."""
 
 
 Vec = tuple[float, float, float]
@@ -44,21 +55,29 @@ Mesh = tuple[list[Vec], list[tuple[int, int, int]]]
 
 # ---------------------------------------------------------------- orientation and mesh
 
+_ORIENTATIONS = {
+    "+z": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+    "-z": ((1, 0, 0), (0, -1, 0), (0, 0, -1)),
+    "+x": ((0, 0, -1), (0, 1, 0), (1, 0, 0)),
+    "-x": ((0, 0, 1), (0, 1, 0), (-1, 0, 0)),
+    "+y": ((1, 0, 0), (0, 0, -1), (0, 1, 0)),
+    "-y": ((1, 0, 0), (0, 0, 1), (0, -1, 0)),
+}
+
+
 def up_rotation(orientation: str | None):
     """The 3x3 rotation taking the named model axis to +Z (rows)."""
-    o = (orientation or "+z").lower()
-    return {
-        "+z": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
-        "-z": ((1, 0, 0), (0, -1, 0), (0, 0, -1)),
-        "+x": ((0, 0, -1), (0, 1, 0), (1, 0, 0)),
-        "-x": ((0, 0, 1), (0, 1, 0), (-1, 0, 0)),
-        "+y": ((1, 0, 0), (0, 0, -1), (0, 1, 0)),
-        "-y": ((1, 0, 0), (0, 0, 1), (0, -1, 0)),
-    }[o]
+    o = (orientation or "+z").strip().lower()
+    try:
+        return _ORIENTATIONS[o]
+    except KeyError:
+        raise PrintSpecError(f"unknown build orientation {orientation!r}") from None
 
 
 def orient(mesh: Mesh, orientation: str | None) -> Mesh:
     """The mesh turned to its build orientation, on the plate (min z = 0), centred in x, y."""
+    if not mesh[0] or not mesh[1]:
+        raise PrintSpecError("empty mesh has no vertices or triangles")
     r = up_rotation(orientation)
     pts = [tuple(sum(r[i][k] * p[k] for k in range(3)) for i in range(3)) for p in mesh[0]]
     lo = [min(p[i] for p in pts) for i in range(3)]
@@ -69,6 +88,8 @@ def orient(mesh: Mesh, orientation: str | None) -> Mesh:
 
 def bounds(mesh: Mesh) -> tuple[Vec, Vec]:
     pts = mesh[0]
+    if not pts:
+        raise PrintSpecError("empty mesh has no vertices")
     return (tuple(min(p[i] for p in pts) for i in range(3)),  # type: ignore[return-value]
             tuple(max(p[i] for p in pts) for i in range(3)))
 
@@ -94,22 +115,35 @@ def mesh_of(step_path: str, tol: float = MESH_TOL_MM) -> Mesh:
         t = (remap[a], remap[b], remap[c])
         if len(set(t)) == 3:
             out_t.append(t)
+    if not out_v or not out_t:
+        raise PrintSpecError(f"{Path(step_path).name}: tessellation produced an empty mesh")
     return out_v, out_t
 
 
 def write_stl(mesh: Mesh, path: Path, name: str = "part") -> Path:
     verts, tris = mesh
-    with open(path, "wb") as f:
-        f.write(name.encode("ascii", "replace")[:80].ljust(80, b" "))
-        f.write(struct.pack("<I", len(tris)))
-        for a, b, c in tris:
-            p, q, r = verts[a], verts[b], verts[c]
-            u = (q[0] - p[0], q[1] - p[1], q[2] - p[2])
-            w = (r[0] - p[0], r[1] - p[1], r[2] - p[2])
-            n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
-            ln = math.sqrt(sum(x * x for x in n)) or 1.0
-            f.write(struct.pack("<12fH", n[0] / ln, n[1] / ln, n[2] / ln, *p, *q, *r, 0))
-    return path
+    tmp = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(name.encode("ascii", "replace")[:80].ljust(80, b" "))
+            f.write(struct.pack("<I", len(tris)))
+            for a, b, c in tris:
+                p, q, r = verts[a], verts[b], verts[c]
+                u = (q[0] - p[0], q[1] - p[1], q[2] - p[2])
+                w = (r[0] - p[0], r[1] - p[1], r[2] - p[2])
+                n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+                ln = math.sqrt(sum(x * x for x in n)) or 1.0
+                f.write(struct.pack("<12fH", n[0] / ln, n[1] / ln, n[2] / ln, *p, *q, *r, 0))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        return path
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError as exc:
+            _LOG.debug("failed to unlink temp STL %s: %s", tmp, exc)
+        raise
 
 
 # ---------------------------------------------------------------- plates
@@ -206,8 +240,15 @@ def _meta(sp: PrintSpec) -> list[tuple[str, str, str]]:
         v = getattr(sp, f)
         if v is None or v == "":
             continue
-        typ = "xs:double" if isinstance(v, float) else "xs:integer" if isinstance(v, int) else "xs:string"
-        out.append((f"ot:{f}", typ, f"{v:g}" if isinstance(v, float) else str(v)))
+        if isinstance(v, bool):
+            typ, val_s = "xs:boolean", ("true" if v else "false")
+        elif isinstance(v, float):
+            typ, val_s = "xs:double", f"{v:g}"
+        elif isinstance(v, int):
+            typ, val_s = "xs:integer", str(v)
+        else:
+            typ, val_s = "xs:string", str(v)
+        out.append((f"ot:{f}", typ, val_s))
     if sp.post:
         out.append(("ot:post", "xs:string", "; ".join(sp.post)))
     if sp.structural:
@@ -219,7 +260,7 @@ def write_3mf(path: Path, objects: list[tuple[str, Mesh, PrintSpec]], items: lis
               title: str) -> Path:
     """``objects``: (name, oriented mesh, spec); ``items``: (object index, x, y, turned)."""
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',
-             f'<model unit="millimeter" xml:lang="en-US" xmlns="{CORE_NS}" xmlns:ot="{OT_NS}">',
+             f'<model unit="millimeter" xml:lang="en-US" xmlns="{CORE_NS}" xmlns:ot="{OT_NS}" xmlns:xs="{XS_NS}">',
              f'  <metadata name="Title">{escape(title)}</metadata>',
              '  <metadata name="Application">OpenTraveler</metadata>', "  <resources>"]
     for i, (name, (verts, tris), sp) in enumerate(objects, start=1):
@@ -247,61 +288,168 @@ def write_3mf(path: Path, objects: list[tuple[str, Mesh, PrintSpec]], items: lis
             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
             '<Relationship Target="/3D/3dmodel.model" Id="rel0" '
             'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        for name, body in (("[Content_Types].xml", ct), ("_rels/.rels", rels),
-                           ("3D/3dmodel.model", "\n".join(lines) + "\n")):
-            zi = zipfile.ZipInfo(name, date_time=(2000, 1, 1, 0, 0, 0))  # reproducible bytes
-            zi.compress_type = zipfile.ZIP_DEFLATED
-            z.writestr(zi, body)
-    return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, body in (("[Content_Types].xml", ct), ("_rels/.rels", rels),
+                               ("3D/3dmodel.model", "\n".join(lines) + "\n")):
+                zi = zipfile.ZipInfo(name, date_time=(2000, 1, 1, 0, 0, 0))  # reproducible bytes
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                z.writestr(zi, body)
+        with tmp.open("rb") as fh:
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        return path
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError as exc:
+            _LOG.debug("failed to unlink temp 3MF %s: %s", tmp, exc)
+        raise
 
 
 # ---------------------------------------------------------------- entry point
 
-def _step_of(d: Draft) -> str:
-    src = Path(d.geometry.source_file or "")
-    return str(src) if src.name.startswith("prepared_") and src.is_file() else d.part.step_path
+_STEP_EXTS = frozenset({".step", ".stp"})
+
+
+def _validate_step_candidate(raw: str, step_root: Path | None) -> Path:
+    if not raw or "\x00" in raw:
+        raise PrintSpecError(f"invalid STEP path {raw!r}")
+    p = Path(raw)
+    if ".." in p.parts:
+        raise PrintSpecError(f"STEP path must not contain traversal '..': {raw!r}")
+    if p.suffix.lower() not in _STEP_EXTS:
+        raise PrintSpecError(f"STEP path must have .step/.stp extension: {raw!r}")
+    resolved = p.resolve()
+    if step_root is not None and not resolved.is_relative_to(step_root):
+        raise PrintSpecError(f"STEP path {raw!r} escapes allowed root {step_root}")
+    return p
+
+
+def _step_of(d: Draft, step_root: str | Path | None = None) -> str:
+    root_res = Path(step_root).resolve() if step_root is not None else None
+    src_raw = (d.geometry.source_file or "").strip()
+    if src_raw:
+        src = Path(src_raw)
+        if src.name.startswith("prepared_"):
+            # Only accept prepared_ files as a safe basename (or inside glb_path's dir / step_root).
+            if "\x00" in src_raw or ".." in src.parts or src.suffix.lower() not in _STEP_EXTS:
+                raise PrintSpecError(f"invalid prepared STEP source_file {src_raw!r}")
+            cands: list[Path] = []
+            if d.geometry.glb_path:
+                cands.append(Path(d.geometry.glb_path).parent / src.name)
+            if src_raw == src.name:
+                cands.append(src)
+            elif root_res is not None:
+                cands.append(src)
+            else:
+                raise PrintSpecError(f"untrusted directory in prepared source_file {src_raw!r}")
+            for cand in cands:
+                if cand.is_file():
+                    res = cand.resolve()
+                    if root_res is not None and not res.is_relative_to(root_res):
+                        raise PrintSpecError(f"prepared STEP {cand} escapes allowed root {root_res}")
+                    return str(cand)
+    step_raw = (d.part.step_path or "").strip()
+    _validate_step_candidate(step_raw, root_res)
+    return step_raw
+
+
+_SAFE_KEY_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _validated_key(part_number: str, revision: str) -> str:
+    pn = part_number or ""
+    rev = revision or ""
+    if not pn or any(sep in s or ".." in s or "\x00" in s for s in (pn, rev) for sep in ("/", "\\", ":")):
+        raise ValueError(f"invalid part_number/revision for print output filename: {pn!r} rev {rev!r}")
+    key = f"{pn}_rev{rev}"
+    if key.startswith(".") or ".." in key or not _SAFE_KEY_RE.fullmatch(key):
+        raise ValueError(f"invalid print output filename key: {key!r}")
+    return key
+
+
+def _contained_path(out_resolved: Path, target: Path) -> Path:
+    if not target.resolve().is_relative_to(out_resolved):
+        raise ValueError(f"print output path escapes output directory: {target}")
+    return target
 
 
 def write_print_files(drafts: list[Draft], out_dir: str | Path, shop: ShopConfig | None = None,
-                      mesher=mesh_of) -> dict[str, list[Path]]:
+                      mesher=mesh_of, *, step_root: str | Path | None = None) -> dict[str, list[Path]]:
     """STL per printed part, the plates (plates.json) and a 3MF per plate. Drafts that are
-    not printed parts are skipped (named in plates.json)."""
+    not printed parts or fail validation/meshing are isolated and recorded in plates.json."""
     from mfgr.families.printing import printing
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    out_resolved = out.resolve()
     meshes: dict[str, tuple[Mesh, PrintSpec]] = {}
     items: list[Item] = []
     skipped: list[str] = []
+    errors: list[dict[str, str]] = []
     res: dict[str, list[Path]] = {"stl": [], "3mf": [], "plates": []}
     for d in drafts:
         sp = d.routing.print_spec
-        key = f"{d.part.part_number}_rev{d.part.revision}"
+        key = _validated_key(d.part.part_number, d.part.revision)
         if sp is None:
             skipped.append(f"{key}: not a printed part")
             continue
-        m = orient(mesher(_step_of(d)), sp.orientation)
+        if key in meshes:
+            msg = f"duplicate print part key {key!r} (draft {d.id})"
+            errors.append({"key": key, "draft_id": d.id, "error": msg})
+            skipped.append(f"{key}: {msg}")
+            continue
+        stl_path = _contained_path(out_resolved, out / f"{key}.stl")
+        try:
+            step_path = _step_of(d, step_root=step_root)
+            m = orient(mesher(step_path), sp.orientation)
+            lo, hi = bounds(m)
+            size, pid = plate_size(sp, shop)
+            write_stl(m, stl_path, key)
+        except Exception as exc:
+            if stl_path.exists():
+                try:
+                    stl_path.unlink()
+                except OSError as uexc:
+                    _LOG.debug("failed to unlink failed STL %s: %s", stl_path, uexc)
+            err_msg = f"{type(exc).__name__}: {exc}"
+            errors.append({"key": key, "draft_id": d.id, "error": err_msg})
+            skipped.append(f"{key}: error ({err_msg})")
+            continue
         meshes[key] = (m, sp)
-        res["stl"].append(write_stl(m, out / f"{key}.stl", key))
-        lo, hi = bounds(m)
-        size, pid = plate_size(sp, shop)
+        res["stl"].append(stl_path)
         items.append(Item(key=key, w=hi[0] - lo[0], d=hi[1] - lo[1], h=hi[2] - lo[2],
                           copies=max(1, d.part.quantity or 1), group=group_key(sp), printer=pid, plate=size))
     spacing = printing(shop).plate_spacing_mm
     plates, too_big = nest(items, spacing)
-    summary: dict = {"spacing_mm": spacing, "plates": [], "too_big": too_big, "skipped": skipped}
+    summary: dict = {"spacing_mm": spacing, "plates": [], "too_big": too_big, "skipped": skipped, "errors": errors}
     for i, pl in enumerate(plates, start=1):
         keys = list(dict.fromkeys(p.part for p in pl.placements))
         objs = [(k, meshes[k][0], meshes[k][1]) for k in keys]
         its = [(keys.index(p.part), p.x, p.y, p.turned) for p in pl.placements]
         name = f"plate_{i:02d}.3mf"
-        res["3mf"].append(write_3mf(out / name, objs, its, f"Plate {i}: {pl.group}"))
+        mf_path = _contained_path(out_resolved, out / name)
+        res["3mf"].append(write_3mf(mf_path, objs, its, f"Plate {i}: {pl.group}"))
         summary["plates"].append({"file": name, "group": pl.group, "printer": pl.printer, "plate_mm": list(pl.size),
                                   "parts": len(pl.placements),
                                   "placements": [p.__dict__ for p in pl.placements]})
-    pj = out / "plates.json"
-    pj.write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    pj = _contained_path(out_resolved, out / "plates.json")
+    tmp_pj = out / f".plates.json.{uuid.uuid4().hex}.tmp"
+    try:
+        with tmp_pj.open("w", encoding="utf-8") as fh:
+            fh.write(json.dumps(summary, indent=1))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_pj, pj)
+    except BaseException:
+        try:
+            tmp_pj.unlink(missing_ok=True)
+        except OSError as uexc:
+            _LOG.debug("failed to unlink temp plates.json %s: %s", tmp_pj, uexc)
+        raise
     res["plates"].append(pj)
     return res
 

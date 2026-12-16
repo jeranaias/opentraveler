@@ -26,6 +26,7 @@ from mfgr.assembly import (
     draft as D,
     example,
     examples_rigor as exr,
+    feasibility,
     mesh as M,
     propose,
     support,
@@ -78,6 +79,7 @@ def _build(ex: dict, sequence: dict | None, *, asm_id: str = "asm_rigor") -> Ass
         D.assign_work_centres(d, shop)
         D.assign_partners(d)
     d.collisions = collide.analyse(d, meshes)
+    d.feasibility = feasibility.analyse(d, meshes)
     D.refresh(d, shop, bounds, seeds)
     return d
 

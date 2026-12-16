@@ -58,6 +58,7 @@ FZ_REF = {"aluminum": 0.08, "plastic": 0.10, "steel": 0.05, "stainless": 0.04, "
 
 # bench work done by hand: labor time only, no machine time
 MANUAL_TAGS = frozenset({"deburr", "wash", "inspect_inproc", "inspect_final", "pack"})
+_POCKET_ROUGH_REVIEW_MIN = 480.0  # >1 shift roughing one pocket/slot indicates MRR floor/geometry needs review
 
 # press-in (self-clinching) hardware, manual insertion press: pick, place, press one insert
 PRESS_MIN_PER_INSERT = 0.12  # min (about 7 s) per insert
@@ -183,9 +184,27 @@ def face_mill_rate_mm2_min(cd: CuttingData) -> float:
 def _p(f: Feature, *names: str, default: float | None = None) -> float | None:
     for n in names:
         v = f.params.get(n)
-        if v is not None and v > 0:
-            return float(v)
+        if v is not None:
+            try:
+                fv = float(v)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(fv) and fv > 0:
+                return fv
     return default
+
+
+def _nonpositive(f: Feature, *names: str) -> tuple[str, float] | None:
+    for n in names:
+        v = f.params.get(n)
+        if v is not None:
+            try:
+                fv = float(v)
+            except (TypeError, ValueError):
+                return n, math.nan
+            if not (math.isfinite(fv) and fv > 0):
+                return n, fv
+    return None
 
 
 def axis_extent(geo: PartGeometry, f: Feature) -> float:
@@ -249,6 +268,8 @@ def feature_tools(geo: PartGeometry, f: Feature, lathe: bool) -> set[str]:
         if f.kind == K.threaded_hole:
             p = _p(f, "pitch", "thread_pitch")
             drill_d = d - (p or metric_pitch(d))
+            if drill_d <= 0:
+                drill_d = max(0.5 * d, 0.5)
         out.add(f"drill_{drill_d:.2f}")
         if f.kind == K.threaded_hole:
             out.add(f"tap_{d:.1f}")
@@ -273,11 +294,13 @@ def feature_tools(geo: PartGeometry, f: Feature, lathe: bool) -> set[str]:
     return out
 
 
-def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material, notes: list[str]) -> OpTimes:
+def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material, notes: list[str],
+               all_fvol: float | None = None) -> OpTimes:
     cd = cutting_data(mat)
     wcd = wc_data(op.wc)
     lathe = op.tag == "turn"
-    mrr = effective_mrr_cm3_min(mat, cd, wcd) * 1000.0  # mm^3/min
+    mrr_cm3 = effective_mrr_cm3_min(mat, cd, wcd)
+    mrr = mrr_cm3 * 1000.0  # mm^3/min
     feats = [f for f in geo.features if f.id in op.feature_ids]
     bd: dict[str, float] = {}
 
@@ -294,7 +317,11 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             n_holes += 1
             d = _p(f, "diameter")
             if d is None:
-                notes.append(f"{f.id}: hole diameter missing; assumed 6 mm")
+                bad = _nonpositive(f, "diameter")
+                if bad is not None:
+                    notes.append(f"{f.id}: degenerate hole diameter ({bad[1]:g} mm); assumed 6 mm")
+                else:
+                    notes.append(f"{f.id}: hole diameter missing; assumed 6 mm")
                 d = 6.0
             depth = hole_depth(geo, f)
             if f.kind == K.blind_hole and _missing(f, ["depth"]):
@@ -309,7 +336,16 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
                 drill_d = d
                 if f.kind == K.threaded_hole:
                     p = _p(f, "pitch", "thread_pitch")
-                    drill_d = d - (p or metric_pitch(d))
+                    if p is None and (bad := _nonpositive(f, "pitch", "thread_pitch")) is not None:
+                        notes.append(f"{f.id}: non-positive thread {bad[0]} ({bad[1]:g} mm); assumed coarse pitch")
+                    pitch = p or metric_pitch(d)
+                    drill_d = d - pitch
+                    if drill_d <= 0:
+                        drill_d = max(0.5 * d, 0.5)
+                        notes.append(
+                            f"{f.id}: tap drill diameter ({d:g} - {pitch:g}) <= 0; "
+                            f"clamped to {drill_d:g} mm — check thread callout"
+                        )
                 add("drill", drill_min(cd, drill_d, depth))
                 if f.kind == K.threaded_hole:
                     n_threads += 1
@@ -320,6 +356,10 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
                     cdep = _p(f, "cbore_depth", "counterbore_depth", default=d * 0.6) or d * 0.6
                     if _missing(f, ["cbore_diameter", "counterbore_diameter"]):
                         notes.append(f"{f.id}: counterbore size missing; assumed 1.6D x 0.6D")
+                    if _p(f, "cbore_depth", "counterbore_depth") is None and (
+                        bad := _nonpositive(f, "cbore_depth", "counterbore_depth")
+                    ) is not None:
+                        notes.append(f"{f.id}: non-positive {bad[0]} ({bad[1]:g} mm); assumed 0.6 x D")
                     add("counterbore", drill_min(cd, cdia, cdep) * 0.8)
         elif f.kind in (K.pocket, K.slot):
             n_pockets += 1
@@ -327,6 +367,8 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             if None in (L, W, D):
                 notes.append(f"{f.id} {f.kind.value}: the model gives no full length/width/depth, so its cut "
                              f"time is understated: check the cycle time for {f.id}")
+            if (bad := _nonpositive(f, "radius")) is not None:
+                notes.append(f"{f.id}: non-positive corner radius ({bad[1]:g} mm); check model")
             L, W, D = L or 0.0, W or 0.0, D or 0.0
             through = (f.params.get("through") or 0) > 0
             area = _p(f, "area", default=L * W) or 0.0
@@ -348,7 +390,13 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
                 path = passes * (area / (0.4 * dt) + per)  # clear at 40 % stepover, then the wall
             t_cut = path / vf + passes * PASS_RETRACT_MIN
             factor = 0.5 if f.kind == K.slot else 0.6  # power limit for big tools
-            add(f.kind.value + "_rough", max(t_cut, vol / (mrr * factor)))
+            rough_min = max(t_cut, vol / (mrr * factor))
+            if rough_min > _POCKET_ROUGH_REVIEW_MIN:
+                notes.append(
+                    f"{f.id} {f.kind.value}: estimated roughing time ({rough_min:.0f} min) exceeds "
+                    f"{_POCKET_ROUGH_REVIEW_MIN:.0f} min (MRR {mrr_cm3:.2f} cm3/min); confirm tooling and feed"
+                )
+            add(f.kind.value + "_rough", rough_min)
             add(f.kind.value + "_finish", per * D / (cd.finish_rate_mm2_min * min(dt / EM_REF_DIA, 1.0)))
         elif f.kind == K.step and _p(f, "flat") and _p(f, "across_flats") and _p(f, "shaft_diameter") \
                 and _p(f, "length") and _p(f, "shaft_diameter") > _p(f, "across_flats"):
@@ -400,8 +448,12 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
         elif f.kind == K.turned_diameter:
             d = _p(f, "diameter")
             if d is None:
-                notes.append(f"{f.id}: turned diameter missing")
                 d = max(part_dims(geo))
+                bad = _nonpositive(f, "diameter")
+                if bad is not None:
+                    notes.append(f"{f.id}: degenerate turned diameter ({bad[1]:g} mm); assumed {d:g} mm")
+                else:
+                    notes.append(f"{f.id}: turned diameter missing")
             L = _p(f, "length") or axis_extent(geo, f)
             n = rpm(cd.vc_turn, d, MAX_RPM_LATHE)
             add("turn_finish", L / (n * cd.f_turn_finish) + L / (n * cd.f_turn_rough))  # semi + finish
@@ -410,17 +462,22 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
             if L is None:
                 d = _p(f, "diameter")
                 L = math.pi * d if d else 40.0
+                if d is None and (bad := _nonpositive(f, "length", "diameter")) is not None:
+                    notes.append(f"{f.id}: non-positive chamfer {bad[0]} ({bad[1]:g} mm); assumed {L:g} mm")
             add("chamfer", L / (1200.0 * max(cd.vc_mill / 400.0, 0.25)) + 0.05)
         elif f.kind == K.fillet:
+            if (bad := _nonpositive(f, "radius", "length")) is not None:
+                notes.append(f"{f.id}: non-positive fillet {bad[0]} ({bad[1]:g} mm)")
             r = _p(f, "radius", default=2.0) or 2.0
             L = _p(f, "length", default=40.0) or 40.0
             add("fillet", (math.pi / 2 * r * L) / (cd.finish_rate_mm2_min * 0.3) + 0.05)
 
     # bulk removal (stock to envelope) assigned to this op
     bulk = 0.0
-    if op.ctx.get("bulk") or op.ctx.get("bulk_share"):
-        share = 1.0 if op.ctx.get("bulk") else float(op.ctx.get("bulk_share", 0.0))
-        bulk = max(geo.removed_volume_mm3 - _all_feature_volume(geo), 0.0) * share
+    share = 1.0 if op.ctx.get("bulk") else float(op.ctx.get("bulk_share") or 0.0)
+    if share > 0:
+        total_fvol = _cached_all_feature_volume(geo) if all_fvol is None else all_fvol
+        bulk = max(geo.removed_volume_mm3 - total_fvol, 0.0) * share
         add("bulk_rough", bulk / mrr)
         # finish skin on the outside: lathe skins handled by turned diameters; mills face the top
         if not lathe and bulk > 0:
@@ -448,13 +505,50 @@ def _machining(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
         setup += 5.0 * max(int(op.ctx.get("orientations", 1)) - 1, 0)
     if op.ctx.get("soft_jaws"):
         setup += SOFT_JAW_MIN
-    tight = [hb for f in feats if (hb := half_band(f)) is not None]
+    tight = [hb for f in feats if (hb := half_band(f)) is not None and hb > 0]
+    for f in feats:
+        hb = half_band(f)
+        if hb is not None and hb <= 0:
+            notes.append(f"{f.id}: zero tolerance band; excluded from tightest_half_band")
     return OpTimes(setup, labor, machine, bd, {
         "n_features": float(len(feats)), "n_holes": float(n_holes), "n_threads": float(n_threads),
         "n_pockets": float(n_pockets), "n_tools": float(n_tools),
         "removed_cm3": (fvol + bulk) / 1000.0, "cycle_min": cycle,
         "tightest_half_band": min(tight) if tight else 1.0,
     }, sorted(tools))
+
+
+_FVOL_CACHE: dict[int, tuple[tuple, float]] = {}
+
+
+def _cached_all_feature_volume(geo: PartGeometry) -> float:
+    fp = (
+        geo.stock_size_mm,
+        geo.sheet_thickness_mm,
+        tuple(
+            (
+                f.id,
+                f.kind.value,
+                f.params.get("diameter"),
+                f.params.get("depth"),
+                f.params.get("height"),
+                f.params.get("length"),
+                f.params.get("width"),
+                f.params.get("area"),
+                f.params.get("cbore_diameter"),
+                f.params.get("cbore_depth"),
+            )
+            for f in geo.features
+        ),
+    )
+    hit = _FVOL_CACHE.get(id(geo))
+    if hit is not None and hit[0] == fp:
+        return hit[1]
+    val = _all_feature_volume(geo)
+    if len(_FVOL_CACHE) > 256:
+        _FVOL_CACHE.clear()
+    _FVOL_CACHE[id(geo)] = (fp, val)
+    return val
 
 
 def _all_feature_volume(geo: PartGeometry) -> float:
@@ -482,7 +576,7 @@ def laser_speed_mm_min(cd: CuttingData, t: float) -> float:
     return min(k / max(t, 0.5) ** 1.3, 30000.0)
 
 
-def _laser(op: PlannedOp, geo: PartGeometry, mat: Material) -> OpTimes:
+def _laser(op: PlannedOp, geo: PartGeometry, mat: Material, notes: list[str] | None = None) -> OpTimes:
     cd = cutting_data(mat)
     wcd = wc_data(op.wc)
     t = float(op.ctx.get("thickness") or min(stock_dims(geo)))
@@ -494,15 +588,31 @@ def _laser(op: PlannedOp, geo: PartGeometry, mat: Material) -> OpTimes:
         if f.kind == K.outer_profile:
             has_outer = True
             s = stock_dims(geo)
-            cut += _p(f, "length", "perimeter", default=2 * (s[0] + s[1])) or 0.0
+            per = _p(f, "length", "perimeter")
+            if per is None and notes is not None and (bad := _nonpositive(f, "length", "perimeter")) is not None:
+                notes.append(f"{f.id}: non-positive outer profile {bad[0]} ({bad[1]:g} mm); using stock perimeter")
+            cut += per if per is not None else 2 * (s[0] + s[1])
             pierces += 1
         elif f.kind == K.through_hole:
-            d = _p(f, "diameter", default=6.0) or 6.0
+            d = _p(f, "diameter")
+            if d is None:
+                if notes is not None:
+                    bad = _nonpositive(f, "diameter")
+                    if bad is not None:
+                        notes.append(f"{f.id}: degenerate laser hole diameter ({bad[1]:g} mm); assumed 6 mm")
+                    else:
+                        notes.append(f"{f.id}: laser hole diameter missing; assumed 6 mm")
+                d = 6.0
             cut += math.pi * d
             pierces += 1
         elif f.kind in (K.slot, K.pocket):
-            L = _p(f, "length", default=10.0) or 10.0
-            W = _p(f, "width", default=5.0) or 5.0
+            L = _p(f, "length")
+            W = _p(f, "width")
+            if L is None or W is None:
+                if notes is not None:
+                    notes.append(f"{f.id} {f.kind.value}: missing/non-positive length or width for laser cut; check model")
+                L = L or 10.0
+                W = W or 5.0
             cut += 2 * (L + W)
             pierces += 1
     if not has_outer:
@@ -580,7 +690,7 @@ def _deburr(op: PlannedOp, geo: PartGeometry) -> OpTimes:
     e = _edge_length(geo)
     rate = 3000.0 if geo.is_sheet_metal else 2000.0  # mm of edge per minute by hand tool
     run = e / rate + wcd.load_unload_min + 0.05 * len(op.feature_ids)
-    return OpTimes(op.wc.default_setup_min, run, run, {"edges": e / rate}, {"edge_length_mm": e})
+    return OpTimes(op.wc.default_setup_min, run, 0.0, {"edges": e / rate}, {"edge_length_mm": e})
 
 
 def _press(op: PlannedOp, geo: PartGeometry) -> OpTimes:
@@ -600,7 +710,7 @@ def _wash(op: PlannedOp, geo: PartGeometry) -> OpTimes:
     run = 0.3 + 2.0 * area_m2 + wcd.load_unload_min
     if op.ctx.get("bead_blast"):
         run += 8.0 * area_m2 + 0.5
-    return OpTimes(op.wc.default_setup_min, run, run, {"wash": run}, {"area_m2": area_m2})
+    return OpTimes(op.wc.default_setup_min, run, 0.0, {"wash": run}, {"area_m2": area_m2})
 
 
 def _n_tol(geo: PartGeometry, fids: list[str] | None = None) -> tuple[int, int]:
@@ -613,7 +723,7 @@ def _n_tol(geo: PartGeometry, fids: list[str] | None = None) -> tuple[int, int]:
 def _inspect_inproc(op: PlannedOp, geo: PartGeometry) -> OpTimes:
     n = len(op.feature_ids)
     run = 0.3 + 0.4 * n
-    return OpTimes(op.wc.default_setup_min, run, run, {"checks": 0.4 * n}, {"n_checks": float(n)})
+    return OpTimes(op.wc.default_setup_min, run, 0.0, {"checks": 0.4 * n}, {"n_checks": float(n)})
 
 
 def _inspect_final(op: PlannedOp, geo: PartGeometry) -> OpTimes:
@@ -621,7 +731,7 @@ def _inspect_final(op: PlannedOp, geo: PartGeometry) -> OpTimes:
     chars = n + 3  # + overall size
     setup = op.wc.default_setup_min + 0.5 * chars  # first-article layout and paperwork
     run = 0.5 + 0.15 * chars
-    return OpTimes(setup, run, run, {"visual": 0.5, "sample_checks": 0.15 * chars}, {"n_checks": float(chars)})
+    return OpTimes(setup, run, 0.0, {"visual": 0.5, "sample_checks": 0.15 * chars}, {"n_checks": float(chars)})
 
 
 def _cmm(op: PlannedOp, geo: PartGeometry) -> OpTimes:
@@ -640,19 +750,20 @@ def _pack(op: PlannedOp, geo: PartGeometry, mat: Material) -> OpTimes:
     vol_l = s[0] * s[1] * s[2] / 1e6
     mass = geo.volume_mm3 / 1000.0 * mat.density_g_cm3 / 1000.0
     run = 0.5 + 0.05 * vol_l + 0.1 * mass
-    return OpTimes(op.wc.default_setup_min, run, run, {"pack": run}, {})
+    return OpTimes(op.wc.default_setup_min, run, 0.0, {"pack": run}, {})
 
 
-def op_times(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material) -> tuple[OpTimes, list[str]]:
+def op_times(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material,
+             all_fvol: float | None = None) -> tuple[OpTimes, list[str]]:
     """Physics/standard-data times for one planned op. Returns (times, notes);
     notes are assumptions that must block `ready`."""
     notes: list[str] = []
     if op.tag in ("turn", "mill", "mill5"):
-        t = _machining(op, part, geo, mat, notes)
+        t = _machining(op, part, geo, mat, notes, all_fvol=all_fvol)
     elif op.tag == "stock_saw":
         t = _saw(op, geo, mat)
     elif op.tag == "laser":
-        t = _laser(op, geo, mat)
+        t = _laser(op, geo, mat, notes)
     elif op.tag == "brake":
         t = _brake(op, geo, mat)
     elif op.tag == "weld":
@@ -676,12 +787,16 @@ def op_times(op: PlannedOp, part: PartInput, geo: PartGeometry, mat: Material) -
     else:  # pragma: no cover - every tag above is handled
         raise ValueError(f"unknown op tag {op.tag}")
     if op.tag in MANUAL_TAGS:
-        t.machine_min = 0.0  # bench work: labor only, or Carbon counts the time twice
-    # part-level context features for the calibration model
+        # Bench work has zero machine time; breakdown keys here track manual labor-effort elements.
+        t.machine_min = 0.0
+    # part-level context features for the calibration model (omit unknown quantity instead of emitting NaN)
     s = sorted(part_dims(geo), reverse=True)
     mass = geo.volume_mm3 / 1000.0 * mat.density_g_cm3 / 1000.0
-    base = {"bbox_max": s[0], "bbox_mid": s[1], "bbox_min": s[2], "mass_kg": mass,
-            "machinability": mat.machinability, "quantity": float(part.quantity) if part.quantity else math.nan,
-            "part_features": float(len(geo.features))}
+    base: dict[str, float] = {
+        "bbox_max": s[0], "bbox_mid": s[1], "bbox_min": s[2], "mass_kg": mass,
+        "machinability": mat.machinability, "part_features": float(len(geo.features)),
+    }
+    if part.quantity is not None and part.quantity > 0:
+        base["quantity"] = float(part.quantity)
     t.features = {**base, **t.features}
     return t, notes

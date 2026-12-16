@@ -28,6 +28,8 @@ built-in proposer or by an AI agent.
 
 from __future__ import annotations
 
+import math
+import re
 from typing import Literal
 
 from mfgr.model import ASSEMBLY_GATES, AssemblyGatePolicy, ShopConfig
@@ -36,8 +38,10 @@ from .model import AssemblyDraft, CheckResult, GateWaiver
 
 #: release gates enforced by default; a shop config may set any of these to "warn" per process pack
 RIGOR_GATES: tuple[str, ...] = ASSEMBLY_GATES
+#: BOM accounting gates that cannot be waived under any circumstances
+NON_WAIVABLE_GATES: tuple[str, ...] = ("ASM-01", "ASM-02", "ASM-03")
 #: gates a named approver may waive with a reason (BOM accounting checks ASM-01..03 cannot be waived)
-WAIVABLE_GATES: tuple[str, ...] = RIGOR_GATES
+WAIVABLE_GATES: tuple[str, ...] = tuple(g for g in RIGOR_GATES if g not in NON_WAIVABLE_GATES)
 #: question codes directly produced by a rigor gate (suppressed when that gate is waived or warn)
 GATE_QUESTION_CODES: dict[str, str] = {
     "unsupported": "ASM-08",
@@ -161,6 +165,9 @@ def check_mass_cg(d: AssemblyDraft) -> CheckResult:
     if d.declared_mass_kg is None:
         sev = "info"
         f.append(f"no declared mass: roll-up {kg:.3f} kg" if kg else "no declared mass and no part masses")
+    elif not math.isfinite(d.declared_mass_kg) or d.declared_mass_kg <= 0.0:
+        ok = False
+        f.append(f"declared mass {d.declared_mass_kg!r} kg must be > 0")
     elif not kg:
         ok = False
         f.append("no part masses to roll up")
@@ -172,14 +179,24 @@ def check_mass_cg(d: AssemblyDraft) -> CheckResult:
                      f"±{d.mass_tol_pct:g} %)")
         else:
             f.append(f"roll-up {kg:.3f} kg vs declared {d.declared_mass_kg:.3f} kg ({dev:+.1f} %)")
-    if d.declared_cg_mm is not None and cg:
-        off = [cg[i] - d.declared_cg_mm[i] for i in range(3)]
-        dist = sum(x * x for x in off) ** 0.5
-        if dist > d.cg_tol_mm:
+    if d.declared_cg_mm is not None and cg is not None:
+        if (
+            not isinstance(cg, (list, tuple))
+            or len(cg) != 3
+            or not isinstance(d.declared_cg_mm, (list, tuple))
+            or len(d.declared_cg_mm) != 3
+            or not all(math.isfinite(float(x)) for x in (*cg, *d.declared_cg_mm))
+        ):
             ok = False
-            f.append(f"CG off the declared point by {dist:.1f} mm (limit {d.cg_tol_mm:g} mm)")
+            f.append("CG vector malformed (must have 3 finite coordinates in mm)")
         else:
-            f.append(f"CG within {dist:.1f} mm of the declared point")
+            off = [float(cg[i]) - float(d.declared_cg_mm[i]) for i in range(3)]
+            dist = sum(x * x for x in off) ** 0.5
+            if dist > d.cg_tol_mm:
+                ok = False
+                f.append(f"CG off the declared point by {dist:.1f} mm (limit {d.cg_tol_mm:g} mm)")
+            else:
+                f.append(f"CG within {dist:.1f} mm of the declared point")
     missing = m.get("missing") or []
     if missing:
         f.append(f"{len(missing)} item(s) carry no mass: {', '.join(missing[:6])}" + (" ..." if len(missing) > 6 else ""))
@@ -246,7 +263,10 @@ def _what(d: AssemblyDraft, lid: str) -> str:
     return (it.description or it.part_number) if it else lid
 
 
-_TRIVIAL_FASTENER_WORDS = ("screw", "bolt", "nut", "washer", "rivet", "pin", "clip", "tie", "insert")
+_TRIVIAL_FASTENER_WORDS = frozenset({
+    "screw", "screws", "bolt", "bolts", "nut", "nuts", "washer", "washers",
+    "rivet", "rivets", "pin", "pins", "clip", "clips", "tie", "ties", "insert", "inserts",
+})
 
 
 def _is_trivial_fastener(it) -> bool:
@@ -255,8 +275,23 @@ def _is_trivial_fastener(it) -> bool:
     tags = {t.lower() for t in it.tags}
     if tags & {"fastener", "hardware"} or it.torque_nm is not None:
         return True
-    txt = f"{it.description} {it.part_number}".lower()
-    return any(w in txt for w in _TRIVIAL_FASTENER_WORDS)
+    tokens = set(re.split(r"[^a-z0-9]+", f"{it.description} {it.part_number}".lower()))
+    return bool(tokens & _TRIVIAL_FASTENER_WORDS)
+
+
+def _bom_only(d: AssemblyDraft) -> bool:
+    """No item carries a mesh: the geometric gates (ASM-09/10/13) have nothing to check."""
+    return not any(getattr(it, "mesh", None) for it in d.mbom.items.values())
+
+
+def _not_run(gate_id: str, name: str, d: AssemblyDraft, what: str, run: str) -> CheckResult:
+    """A geometric gate whose run is missing. A BOM-only assembly (no meshes at all) releases
+    with a warning; an assembly that has meshes but was never run still blocks."""
+    if _bom_only(d):
+        return CheckResult(id=gate_id, name=name, ok=False, severity="minor",
+                           findings=[f"BOM-only assembly (no meshes): {what} not checked"])
+    return CheckResult(id=gate_id, name=name, ok=False, severity="major",
+                       findings=[f"no {run} run: {what} not checked"])
 
 
 def check_interference(d: AssemblyDraft) -> CheckResult:
@@ -265,8 +300,7 @@ def check_interference(d: AssemblyDraft) -> CheckResult:
     name = "No two solids overlap (interference)"
     c = d.collisions
     if c is None:
-        return CheckResult(id="ASM-09", name=name, ok=True, severity="info",
-                           findings=["no meshes: interference not checked"])
+        return _not_run("ASM-09", name, d, "interference", "collision")
     bad = [x for x in c.clashes if x.kind == "interference" and not x.allowed]
     ok_ = [x for x in c.clashes if x.kind == "interference" and x.allowed]
     f = [interference_text(d, x) for x in bad]
@@ -283,12 +317,13 @@ def check_paths(d: AssemblyDraft) -> CheckResult:
     name = "Every part can move in along its path"
     c = d.collisions
     if c is None:
-        return CheckResult(id="ASM-10", name=name, ok=True, severity="info",
-                           findings=["no meshes: insertion paths not checked"])
-    hits = [x for x in c.clashes if x.kind == "path"]
+        return _not_run("ASM-10", name, d, "insertion paths", "collision")
+    hits = [x for x in c.clashes if x.kind == "path" and not x.allowed]
+    ok_ = [x for x in c.clashes if x.kind == "path" and x.allowed]
     f = [path_question(d, x) for x in hits]
+    allowed_info = [path_question(d, x) for x in ok_]
     refs = [f"op:{x.op}:{x.a}" for x in hits]
-    hit_keys = {(x.op, x.a) for x in hits}
+    hit_keys = {(x.op, x.a) for x in hits} | {(x.op, x.a) for x in ok_}
     v3 = is_v3(d)
     no_path: list[str] = []
     no_path_refs: list[str] = []
@@ -308,15 +343,14 @@ def check_paths(d: AssemblyDraft) -> CheckResult:
     all_refs = refs + no_path_refs
     failing = bool(hits or no_path)
     return CheckResult(id="ASM-10", name=name, ok=not failing, severity="major" if failing else "info",
-                       findings=all_f, refs=all_refs)
+                       findings=all_f, refs=all_refs, allowed=allowed_info)
 
 
 def check_feasibility(d: AssemblyDraft) -> CheckResult:
     name = "Every part is physically buildable (swept paths and topological threading)"
     rep = d.feasibility
     if rep is None:
-        return CheckResult(id="ASM-13", name=name, ok=True, severity="info",
-                           findings=["no meshes: assembly feasibility not checked"])
+        return _not_run("ASM-13", name, d, "assembly feasibility", "feasibility")
     f = [x.detail for x in rep.findings]
     refs = [f"op:{x.op}:{x.a}" for x in rep.findings]
     return CheckResult(id="ASM-13", name=name, ok=not f, severity="major" if f else "info",
@@ -349,6 +383,27 @@ def check_locating(d: AssemblyDraft) -> CheckResult:
     return CheckResult(id="ASM-11", name=name, ok=not f, severity="major", findings=f, refs=refs)
 
 
+SELF_HOLD_LOCATE_METHODS = frozenset({"pin", "hole"})
+
+
+def is_positive_hold_locate(loc) -> bool:
+    """True when a Locate feature physically captures/holds a part without external clamping."""
+    return loc is not None and getattr(loc, "method", None) in SELF_HOLD_LOCATE_METHODS
+
+
+def is_op_self_held(op, added: list[str] | set[str], cure_min: float) -> bool:
+    """Shared self-held predicate across ASM-12 (checks.py) and DFA hold checks (dfa.py)."""
+    held_allowed = cure_min < 15.0
+    held_set = set(op.held)
+    mounts_set = set(op.mounts)
+    return all(
+        is_positive_hold_locate(op.locate.get(x))
+        or (held_allowed and x in held_set)
+        or x in mounts_set
+        for x in added
+    )
+
+
 def check_method(d: AssemblyDraft) -> CheckResult:
     from .support import op_cure_min
 
@@ -359,14 +414,12 @@ def check_method(d: AssemblyDraft) -> CheckResult:
         m = o.method
         added = _added(d, o)
         cm = op_cure_min(o)
-        held_allowed = cm < 15.0
         if cm >= 15.0 and o.held:
             f.append(f"Op {o.seq} ({o.title}): op.held is forbidden on a {cm:g} min cure op (>= 15 min); "
                      "hold parts with a fixture or clamp instead of hand-holding")
             refs.append(f"op:{o.seq}")
         if added:
-            self_held = all((o.locate.get(x) and o.locate[x].method in ("pin", "hole"))
-                            or (held_allowed and x in o.held) or x in o.mounts for x in added)
+            self_held = is_op_self_held(o, added, cm)
             if not (m and m.hold) and not self_held:
                 f.append(f"Op {o.seq} ({o.title}): say how the parts are held until fixed (clamps, pins, tape, a "
                          "person holds them)")
@@ -412,6 +465,30 @@ def gate_mode(gate_id: str, d: AssemblyDraft, shop: ShopConfig | None) -> Litera
     return "block"
 
 
+_PLACEHOLDER_WAIVER_REASONS = frozenset({"", "ok", "yes", "n/a", "na", "none", "waived", "skip", "-"})
+
+
+def _waiver_problem(w: GateWaiver) -> str | None:
+    """Return why a GateWaiver cannot waive a gate (None when valid, named, and reasoned)."""
+    from mfgr.model import approver_problem
+
+    gate_id = (w.gate or "").strip().upper()
+    if gate_id not in WAIVABLE_GATES:
+        return f"gate {gate_id or w.gate!r} cannot be waived"
+    who = (w.by or "").strip()
+    bad = approver_problem(who)
+    if bad:
+        return bad
+    if (w.role or "").strip():
+        role_bad = approver_problem(w.role)
+        if role_bad:
+            return role_bad
+    reason_low = (w.reason or "").strip().lower()
+    if reason_low in _PLACEHOLDER_WAIVER_REASONS:
+        return "waiver has no substantive reason"
+    return None
+
+
 def _waiver_op(w: GateWaiver) -> int | None:
     return w.op_seq if w.op_seq is not None else w.op
 
@@ -439,7 +516,9 @@ def waiver_covers_question(d: AssemblyDraft, code: str, ref: str, shop: ShopConf
         return False
     if gate_mode(gate, d, shop) == "warn":
         return True
-    return any(w.gate == gate and waiver_matches_ref(w, ref) for w in d.waivers)
+    if gate not in WAIVABLE_GATES:
+        return False
+    return any(w.gate == gate and _waiver_problem(w) is None and waiver_matches_ref(w, ref) for w in d.waivers)
 
 
 def waivers_for_op(d: AssemblyDraft, seq: int) -> list[GateWaiver]:
@@ -450,6 +529,8 @@ def waivers_for_op(d: AssemblyDraft, seq: int) -> list[GateWaiver]:
     failed_gates = {c.id for c in d.checks if not c.ok and any(
         r == prefix or r.startswith(prefix + ":") for r in c.refs)}
     for w in d.waivers:
+        if _waiver_problem(w) is not None:
+            continue
         eff_op = _waiver_op(w)
         if eff_op == seq or (w.ref is not None and (w.ref == prefix or w.ref.startswith(prefix + ":"))):
             out.append(w)
@@ -471,14 +552,26 @@ def _apply_policy_and_waivers(results: list[CheckResult], d: AssemblyDraft,
         c.mode = mode
         if mode == "warn" and c.id in RIGOR_GATES and not c.ok:
             c.severity = "minor"
-        matching = [w for w in d.waivers if w.gate == c.id]
-        c.waivers = [w.id for w in matching]
-        if not c.ok and matching:
+        raw_matching = [w for w in d.waivers if w.gate == c.id]
+        if c.id not in WAIVABLE_GATES:
+            if not c.ok and raw_matching:
+                c.findings.append(f"waiver refused: {c.id} cannot be waived")
+            continue
+        valid_matching: list[GateWaiver] = []
+        for w in raw_matching:
+            err = _waiver_problem(w)
+            if err is not None:
+                if not c.ok:
+                    c.findings.append(f"waiver {w.id} refused: {err}")
+            else:
+                valid_matching.append(w)
+        c.waivers = [w.id for w in valid_matching]
+        if not c.ok and valid_matching:
             if c.refs:
-                c.waived = all(any(waiver_matches_ref(w, r) for w in matching) for r in c.refs)
+                c.waived = all(any(waiver_matches_ref(w, r) for w in valid_matching) for r in c.refs)
             else:
                 c.waived = any(w.ref is None and _waiver_op(w) is None and not (w.part_ref or "").strip()
-                               for w in matching)
+                               for w in valid_matching)
     return results
 
 
@@ -497,9 +590,12 @@ def blocking(d: AssemblyDraft) -> list[CheckResult]:
             and c.severity in ("critical", "major")]
 
 
-def release_summary(d: AssemblyDraft, shop: ShopConfig | None = None) -> dict:
+def release_summary(d: AssemblyDraft, shop: ShopConfig | None = None, *, recompute: bool = False) -> dict:
     """Release gate summary: gates passed, gates warned, active waivers and who waived them."""
-    checks = d.checks or run_checks(d, shop)
+    if recompute or not d.checks:
+        checks = run_checks(d, shop)
+    else:
+        checks = _apply_policy_and_waivers([c.model_copy(deep=True) for c in d.checks], d, shop)
     waiver_by_id = {w.id: w for w in d.waivers}
     gates = []
     for c in checks:

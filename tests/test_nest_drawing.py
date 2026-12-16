@@ -117,6 +117,7 @@ def test_nest_layout_outputs_checks_lint_and_golden(tmp_path):
     got = dict(res.summary)
     for k in ("svg_path", "pdf_path", "dxf_path"):
         got[k] = ""
+    got.pop("master_dxf_path", None)
     text = json.dumps(got, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
     if UPDATE or not GOLDEN.exists():
         GOLDEN.parent.mkdir(parents=True, exist_ok=True)

@@ -21,6 +21,7 @@ screws, so the bore is made square to the seat it is toleranced to.
 
 from __future__ import annotations
 
+import logging
 import math
 import sys
 
@@ -28,6 +29,8 @@ from build123d import (BuildPart, BuildSketch, Circle, CounterBoreHole, Hole, Lo
                        Plane, Pos, Rectangle, add, chamfer, extrude, fillet)
 
 from _common import gtype, near, save, try_op
+
+LOG = logging.getLogger(__name__)
 
 NAME = "quad_motor_mount"
 VIEW = (-1.0, 1.25, 1.1)
@@ -49,13 +52,46 @@ SCREW_X = (X0 + 7.0, X1 - 7.0)
 CB_R, CB_D = 3.0, 3.2        # M3 SHCS counterbore 6.0 x 3.2
 CLEAR_R, TAP_R = 1.7, 1.25   # M3 clearance 3.4, M3 tap drill 2.5
 
+# Motor pattern, every length in mm: M3 clearance holes on a 16 mm PCD (radius
+# 8.0 mm) and a 19 mm PCD (radius 9.5 mm), two screws per PCD 180 deg apart, with
+# an 8 mm shaft clearance bore on the motor axis.
+PCD1_R = 8.0                 # mm - first motor PCD radius (16 mm PCD)
+PCD2_R = 9.5                 # mm - second motor PCD radius (19 mm PCD)
+PCD1_START_DEG = 45.0        # deg - first PCD start angle
+PCD2_START_DEG = 135.0       # deg - second PCD start angle
+SHAFT_CLEAR_R = 4.0          # mm - 8 mm motor shaft clearance radius
+
+# Metadata for downstream drawing/inspection consumers: documents the 16/19 mm
+# PCD intent so the pattern is never re-derived from bare literals.
+MOTOR_PATTERN_SPEC = {
+    "units": "mm",
+    "pcd_diameters": (2 * PCD1_R, 2 * PCD2_R),      # (16.0, 19.0) mm
+    "start_angles_deg": (PCD1_START_DEG, PCD2_START_DEG),
+    "screws_per_pcd": 2,
+    "shaft_clearance_diameter": 2 * SHAFT_CLEAR_R,  # 8.0 mm
+}
+
 
 def _fillet_any(edges, radii):
+    """Fillet `edges` with the first radius OCCT accepts.
+
+    An empty edge set is a deliberate no-op and returns None quietly. A non-empty
+    edge set on which every radius fails is a geometric defect, not a no-op: it is
+    logged at WARNING (edge count, radii tried, last OCCT error) so try_op and the
+    drawing reviewer can tell the two apart (REM-OT-2210). The return value stays
+    None so existing callers keep their fallback path.
+    """
+    if not edges:
+        return None
+    last = None
     for r in radii:
         try:
             return fillet(edges, r)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            last = exc
             continue
+    LOG.warning("fillet failed on %d edge(s) at every radius %s: %r",
+                len(edges), list(radii), last)
     return None
 
 
@@ -136,16 +172,16 @@ def build():
                 CounterBoreHole(CLEAR_R, CB_R, CB_D, depth=TAB_W / 2)
             with Locations(Location((x, -TAB_W / 2, SCREW_Z), (90, 0, 0))):
                 Hole(TAP_R, depth=TAB_W / 2)
-        # motor pattern: M3 clearance on 16 and 19 mm PCDs, 8 mm shaft clearance
+        # motor pattern: M3 clearance on the 16 and 19 mm PCDs, 8 mm shaft clearance
         pts = []
-        for r, start in ((8.0, 45.0), (9.5, 135.0)):
+        for r, start in ((PCD1_R, PCD1_START_DEG), (PCD2_R, PCD2_START_DEG)):
             for k in range(2):
                 a = math.radians(start + 180 * k)
                 pts.append(Pos(SEAT[0] + r * math.cos(a), SEAT[1] + r * math.sin(a), 0))
         with Locations(*pts):
             Hole(1.6, depth=PLATE_T)
         with Locations(Pos(SEAT[0], SEAT[1], 0)):
-            Hole(4.0, depth=PLATE_T)
+            Hole(SHAFT_CLEAR_R, depth=PLATE_T)
     return p.part
 
 

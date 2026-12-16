@@ -12,7 +12,16 @@ body:
     attributes:
       label: What is wrong
       multiple: true
-      options: [geometry / features, routing operations, setup or run times, inspection plan, drawing sheet, release to Carbon, exports]
+      options:
+        - geometry / features
+        - routing operations
+        - setup or run times
+        - inspection plan
+        - drawing sheet
+        - drawing lint
+        - assembly gates (ASM-01..13)
+        - Carbon release
+        - exports
     validations:
       required: true
   - type: textarea
@@ -26,14 +35,19 @@ body:
     id: part
     attributes:
       label: The part
-      description: Material, lot size, and the feature involved. Attach the STEP here only under the rule above.
+      description: Material, lot size, and the feature involved. Attach a STEP here only under the rule above.
   - type: checkboxes
     id: rights
     attributes:
-      label: If you attached a model
+      label: Export-control and ownership attestation
       options:
-        - label: I own this model, and it is not export-controlled, customer-owned or otherwise restricted.
+        - label: No model is attached, OR I own the attached model and it is not export-controlled (ITAR/EAR), customer-owned, or otherwise restricted.
+          required: true
   - type: input
     id: commit
     attributes:
       label: Commit or version
+      description: Output of `git rev-parse --short HEAD` or the release tag (e.g. v0.1.0).
+      placeholder: e.g. 12b27c2 or v0.1.0
+    validations:
+      required: true

@@ -31,6 +31,18 @@ export function probe(arg: { kind: "fields" | "focus" | "sheet" | "tokens"; pair
     probeEl.style.color = css;
     return parse(getComputedStyle(probeEl).color);
   };
+  const blend = (top: RGBA, under: RGBA): RGBA => {
+    const a = top[3];
+    const u = under[3];
+    const outA = a + u * (1 - a);
+    if (outA <= 0) return [0, 0, 0, 0];
+    return [
+      (top[0] * a + under[0] * u * (1 - a)) / outA,
+      (top[1] * a + under[1] * u * (1 - a)) / outA,
+      (top[2] * a + under[2] * u * (1 - a)) / outA,
+      outA,
+    ];
+  };
   const over = (top: RGBA, under: RGBA): RGBA => {
     const a = top[3];
     return [top[0] * a + under[0] * (1 - a), top[1] * a + under[1] * (1 - a), top[2] * a + under[2] * (1 - a), 1];
@@ -48,16 +60,25 @@ export function probe(arg: { kind: "fields" | "focus" | "sheet" | "tokens"; pair
     const n = cs.length;
     return [cs.reduce((s, c) => s + c[0], 0) / n, cs.reduce((s, c) => s + c[1], 0) / n, cs.reduce((s, c) => s + c[2], 0) / n, 1];
   };
-  /** The opaque colour painted behind `el`'s content (its own background included). */
-  const bgOf = (el: Element | null): RGBA => {
+  const layersBetween = (el: Element | null, stopAfter: Element | null): { layers: RGBA[]; hitOpaque: boolean } => {
     const layers: RGBA[] = [];
+    let hitOpaque = false;
     for (let e = el; e; e = e.parentElement) {
       const st = getComputedStyle(e);
       const g = gradientBase(st.backgroundImage);
-      if (g) { layers.push(g); break; }
+      if (g) { layers.push(g); hitOpaque = true; break; }
       const c = parse(st.backgroundColor);
-      if (c && c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
+      if (c && c[3] > 0) {
+        layers.push(c);
+        if (c[3] >= 1) { hitOpaque = true; break; }
+      }
+      if (e === stopAfter) break;
     }
+    return { layers, hitOpaque };
+  };
+  /** The opaque colour painted behind `el`'s content (its own background included). */
+  const bgOf = (el: Element | null): RGBA => {
+    const { layers } = layersBetween(el, null);
     let acc: RGBA = resolve("Canvas") ?? [255, 255, 255, 1];
     for (let i = layers.length - 1; i >= 0; i--) acc = over(layers[i], acc);
     return acc;
@@ -96,126 +117,154 @@ export function probe(arg: { kind: "fields" | "focus" | "sheet" | "tokens"; pair
     return { r: Math.max(ratio(border, surround), ratio(fill, surround)), border, surround };
   };
 
-  if (arg.kind === "fields") {
-    // text fields: the boundary (border or fill) at 3:1 against what surrounds the field
-    const fields = [...document.querySelectorAll("input, select, textarea")].filter((el) => {
-      const t = (el as HTMLInputElement).type;
-      return !["checkbox", "radio", "hidden", "range", "file", "color"].includes(t) && visible(el);
-    });
-    for (const el of fields) {
-      // a borderless input inside a bordered wrapper (a search box) is bounded by the wrapper
-      const box = boundary(el).r < 1.01 && el.parentElement && boundary(el.parentElement).r >= 1.01 ? el.parentElement : el;
-      const { r, border, surround } = boundary(box);
-      const fill = bgOf(el);
-      const disabled = (el as HTMLInputElement).disabled;
-      if (!disabled) add("field boundary", name(el), r, 3, border, surround);
-      // placeholder text (axe does not read ::placeholder)
-      if ((el as HTMLInputElement).placeholder && !(el as HTMLInputElement).value) {
-        const pc = parse(getComputedStyle(el, "::placeholder").color);
-        if (pc) add("placeholder text", name(el), ratio(over(pc, fill), fill), 4.5, over(pc, fill), fill);
-      }
-    }
-    // disabled controls: WCAG exempts them, the app holds them to 3:1 so they still read
-    const dis = [...document.querySelectorAll("button:disabled, input:disabled, select:disabled, textarea:disabled")].filter(visible);
-    for (const el of dis) {
-      if (!(el.textContent || (el as HTMLInputElement).value || "").trim()) continue;
-      const fgc = parse(getComputedStyle(el).color);
-      if (!fgc) continue;
-      const bg = bgOf(el);
-      const { a, outer } = opacityOf(el);
-      const back = outer ? bgOf(outer.parentElement) : bg;
-      const f = over([...over(fgc, bg).slice(0, 3), a] as RGBA, back);
-      const b = over([...bg.slice(0, 3), a] as RGBA, back);
-      add("disabled text", name(el), ratio(f, b), 3, f, b);
-    }
-  }
-
-  if (arg.kind === "focus") {
-    const el = document.activeElement;
-    if (el && el !== document.body && visible(el)) {
-      const st = getComputedStyle(el);
-      const surround = bgOf(el.parentElement);
-      const own = bgOf(el);
-      if (st.outlineStyle !== "none" && parseFloat(st.outlineWidth) > 0) {
-        const oc = parse(st.outlineColor);
-        if (oc) {
-          // the ring sits on the surround (offset outside) and must also stand off the control
-          const ring = over(oc, surround);
-          add("focus ring", name(el), Math.min(ratio(ring, surround), Math.max(ratio(ring, own), ratio(own, surround))), 3, ring, surround);
+  try {
+    if (arg.kind === "fields") {
+      // text fields: the boundary (border or fill) at 3:1 against what surrounds the field
+      const fields = [...document.querySelectorAll("input, select, textarea")].filter((el) => {
+        const t = (el as HTMLInputElement).type;
+        return !["checkbox", "radio", "hidden", "range", "file", "color"].includes(t) && visible(el);
+      });
+      for (const el of fields) {
+        // a borderless input inside a bordered wrapper (a search box) is bounded by the wrapper
+        const self = boundary(el);
+        const box = self.r < 1.01 && el.parentElement && boundary(el.parentElement).r >= 1.01
+          ? boundary(el.parentElement)
+          : self;
+        const { r, border, surround } = box;
+        const fill = bgOf(el);
+        const disabled = (el as HTMLInputElement).disabled;
+        if (!disabled) add("field boundary", name(el), r, 3, border, surround);
+        // placeholder text (axe does not read ::placeholder)
+        if ((el as HTMLInputElement).placeholder && !(el as HTMLInputElement).value) {
+          const pc = parse(getComputedStyle(el, "::placeholder").color);
+          if (pc) add("placeholder text", name(el), ratio(over(pc, fill), fill), 4.5, over(pc, fill), fill);
         }
-      } else {
-        // no outline: the indicator is the focused border (its own, or its wrapper's on
-        // :focus-within), which must stand off the surround at 3:1
-        const pick = (e: Element) => {
-          const s2 = getComputedStyle(e);
-          const bc = parse(s2.borderBottomColor);
-          if (!bc || !(parseFloat(s2.borderBottomWidth) > 0) || s2.borderBottomStyle === "none") return null;
-          const sur = bgOf(e.parentElement);
-          return { c: over(bc, sur), sur };
-        };
-        let ind = pick(el);
-        if ((!ind || ratio(ind.c, ind.sur) < 1.01) && el.parentElement?.matches(":focus-within")) ind = pick(el.parentElement) ?? ind;
-        if (!ind) add("focus ring", `${name(el)} (no visible indicator)`, 1, 3, own, surround);
-        else add("focus ring", `${name(el)} (border)`, ratio(ind.c, ind.sur), 3, ind.c, ind.sur);
+      }
+      // disabled controls: WCAG exempts them, the app holds them to 3:1 so they still read
+      const dis = [...document.querySelectorAll("button:disabled, input:disabled, select:disabled, textarea:disabled")].filter(visible);
+      for (const el of dis) {
+        if (!(el.textContent || (el as HTMLInputElement).value || "").trim()) continue;
+        const fgc = parse(getComputedStyle(el).color);
+        if (!fgc) continue;
+        const { a, outer } = opacityOf(el);
+        const back = outer ? bgOf(outer.parentElement) : bgOf(el);
+        const { layers } = outer ? layersBetween(el, outer) : { layers: [] };
+        let inner: RGBA = [0, 0, 0, 0];
+        for (let i = layers.length - 1; i >= 0; i--) inner = blend(layers[i], inner);
+        const innerFg = blend(fgc, inner);
+        const f = over([innerFg[0], innerFg[1], innerFg[2], innerFg[3] * a], back);
+        const b = over([inner[0], inner[1], inner[2], inner[3] * a], back);
+        add("disabled text", name(el), ratio(f, b), 3, f, b);
       }
     }
-  }
 
-  if (arg.kind === "sheet") {
-    // the drawing preview: every line and text on the sheet stands off the paper
-    const svg = document.querySelector(".drawing .sheet svg");
-    if (svg) {
-      const host = svg.closest(".sheet") as Element;
-      const rect = svg.querySelector("rect");
-      const rf = rect ? parse(getComputedStyle(rect).fill) : null;
-      const paper = rf && rf[3] > 0 ? over(rf, bgOf(host)) : bgOf(host);
-      const seen = new Set<string>();
-      for (const el of svg.querySelectorAll("line, polyline, polygon, path, circle, ellipse, rect, text")) {
+    if (arg.kind === "focus") {
+      const el = document.activeElement;
+      if (el && el !== document.body && visible(el)) {
         const st = getComputedStyle(el);
-        if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) continue;
-        const isText = el.tagName.toLowerCase() === "text";
-        let ground = paper;
-        if (isText) {
-          // balloon numbers sit on their circle
-          const circ = el.parentElement?.querySelector(":scope > circle:last-of-type");
-          const cf = circ ? parse(getComputedStyle(circ).fill) : null;
-          if (cf && cf[3] > 0) ground = over(cf, paper);
+        const surround = bgOf(el.parentElement);
+        const own = bgOf(el);
+        if (st.outlineStyle !== "none" && parseFloat(st.outlineWidth) > 0) {
+          const oc = parse(st.outlineColor);
+          if (oc) {
+            // the ring sits on the surround (offset outside) and must also stand off the control
+            const ring = over(oc, surround);
+            add("focus ring", name(el), Math.min(ratio(ring, surround), Math.max(ratio(ring, own), ratio(own, surround))), 3, ring, surround);
+          }
+        } else {
+          // no outline: the indicator is the focused border (its own, or its wrapper's on
+          // :focus-within), which must stand off the surround at 3:1
+          const pick = (e: Element) => {
+            const s2 = getComputedStyle(e);
+            const bc = parse(s2.borderBottomColor);
+            if (!bc || !(parseFloat(s2.borderBottomWidth) > 0) || s2.borderBottomStyle === "none") return null;
+            const sur = bgOf(e.parentElement);
+            return { c: over(bc, sur), sur };
+          };
+          let ind = pick(el);
+          if ((!ind || ratio(ind.c, ind.sur) < 1.01) && el.parentElement?.matches(":focus-within")) ind = pick(el.parentElement) ?? ind;
+          if (!ind) add("focus ring", `${name(el)} (no visible indicator)`, 1, 3, own, surround);
+          else add("focus ring", `${name(el)} (border)`, ratio(ind.c, ind.sur), 3, ind.c, ind.sur);
         }
-        const paint = parse(isText ? st.fill : st.stroke);
-        if (!paint || paint[3] === 0 || (!isText && (parseFloat(st.strokeWidth) || 0) === 0)) continue;
-        const c = over([...paint.slice(0, 3), paint[3] * Number(st.strokeOpacity || 1)] as RGBA, ground);
-        const key = `${isText}:${hex(c)}:${hex(ground)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        add(isText ? "sheet text" : "sheet line", `${el.tagName.toLowerCase()}${el.closest(".balloon") ? " (balloon)" : ""}`,
-          ratio(c, ground), isText ? 4.5 : 3, c, ground);
       }
     }
-  }
 
-  if (arg.kind === "tokens") {
-    // theme tokens drawn where axe cannot see them (WebGL, chart marks): [fg, bg, need, fg opacity]
-    for (const [fs, b, need, alpha] of arg.pairs ?? []) {
-      // "a||b": either colour standing off the background is enough (fill or edge); the
-      // opacity applies to the last option
-      const opts = fs.split("||");
-      let best: { r: number; fg: RGBA; bg: RGBA } | null = null;
-      for (const [i, f] of opts.entries()) {
-        const v = (x: string) => (x.startsWith("--") ? `var(${x})` : x);
-        const bc = resolve(v(b)), fc = resolve(v(f));
-        if (!bc || !fc) continue;
-        // the opacity: a number or a token (--edge-opacity)
-        const al = typeof alpha === "string" ? Number(getComputedStyle(document.documentElement).getPropertyValue(alpha)) || 1 : alpha ?? 1;
-        const a = i === opts.length - 1 ? al : 1;
-        const fg = over([...fc.slice(0, 3), fc[3] * a] as RGBA, bc);
-        const r = ratio(fg, bc);
-        if (!best || r > best.r) best = { r, fg, bg: bc };
+    if (arg.kind === "sheet") {
+      // the drawing preview: every line and text on the sheet stands off the paper
+      const svg = document.querySelector(".drawing .sheet svg");
+      if (svg) {
+        const host = svg.closest(".sheet") as Element;
+        const rect = svg.querySelector("rect");
+        const rf = rect ? parse(getComputedStyle(rect).fill) : null;
+        const paper = rf && rf[3] > 0 ? over(rf, bgOf(host)) : bgOf(host);
+        const seen = new Set<string>();
+        for (const el of svg.querySelectorAll("line, polyline, polygon, path, circle, ellipse, rect, text")) {
+          if (el === rect) continue;
+          const st = getComputedStyle(el);
+          if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) continue;
+          const isText = el.tagName.toLowerCase() === "text";
+          let ground = paper;
+          if (isText) {
+            // balloon numbers sit on their circle
+            const circ = el.parentElement?.querySelector(":scope > circle:last-of-type");
+            const cf = circ ? parse(getComputedStyle(circ).fill) : null;
+            if (cf && cf[3] > 0) ground = over(cf, paper);
+          }
+          const paint = parse(isText ? st.fill : st.stroke);
+          if (!paint || paint[3] === 0 || (!isText && (parseFloat(st.strokeWidth) || 0) === 0)) continue;
+          const rawOp = isText ? st.fillOpacity : st.strokeOpacity;
+          const parsedOp = rawOp === "" || rawOp == null ? 1 : Number(rawOp);
+          const so = Number.isFinite(parsedOp) ? parsedOp : 1;
+          const c = over([...paint.slice(0, 3), paint[3] * so] as RGBA, ground);
+          const key = `${isText}:${hex(c)}:${hex(ground)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          add(isText ? "sheet text" : "sheet line", `${el.tagName.toLowerCase()}${el.closest(".balloon") ? " (balloon)" : ""}`,
+            ratio(c, ground), isText ? 4.5 : 3, c, ground);
+        }
       }
-      if (!best) { out.push({ check: "token", what: `${fs} on ${b}: not defined`, ratio: 0, need, fg: "", bg: "" }); continue; }
-      add("token", `${fs} on ${b}`, best.r, need, best.fg, best.bg);
     }
+
+    if (arg.kind === "tokens") {
+      // theme tokens drawn where axe cannot see them (WebGL, chart marks): [fg, bg, need, fg opacity]
+      for (const [fs, b, need, alpha] of arg.pairs ?? []) {
+        // "a||b": either colour standing off the background is enough (fill or edge); the
+        // opacity applies to the last option
+        const opts = fs.split("||");
+        let best: { r: number; fg: RGBA; bg: RGBA } | null = null;
+        for (const [i, f] of opts.entries()) {
+          const v = (x: string) => (x.startsWith("--") ? `var(${x})` : x);
+          const bc = resolve(v(b)), fc = resolve(v(f));
+          if (!bc || !fc) continue;
+          // the opacity: a number or a token (--edge-opacity)
+          let al = 1;
+          if (typeof alpha === "string") {
+            const raw = getComputedStyle(document.documentElement).getPropertyValue(alpha).trim();
+            if (raw !== "") {
+              const parsed = Number(raw);
+              if (!Number.isFinite(parsed)) {
+                out.push({ check: "token", what: `${alpha}: invalid opacity "${raw}"`, ratio: 0, need, fg: "", bg: "" });
+                al = Number.NaN;
+                break;
+              }
+              al = parsed;
+            }
+          } else if (alpha !== undefined) {
+            al = alpha;
+          }
+          const a = i === opts.length - 1 ? al : 1;
+          const fg = over([...fc.slice(0, 3), fc[3] * a] as RGBA, bc);
+          const r = ratio(fg, bc);
+          if (!best || r > best.r) best = { r, fg, bg: bc };
+        }
+        if (Number.isNaN(best?.r)) continue;
+        if (!best) { out.push({ check: "token", what: `${fs} on ${b}: not defined`, ratio: 0, need, fg: "", bg: "" }); continue; }
+        add("token", `${fs} on ${b}`, best.r, need, best.fg, best.bg);
+      }
+    }
+  } finally {
+    probeEl.remove();
   }
-  probeEl.remove();
   return out;
 }
 
@@ -227,12 +276,19 @@ export function probe(arg: { kind: "fields" | "focus" | "sheet" | "tokens"; pair
 export async function stageContrast(arg: { bg: string; part: string }): Promise<{ n: number; p1: number; p2: number; p5: number; p50: number }> {
   const read = async (b64: string) => {
     const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
-    const cv = new OffscreenCanvas(img.width, img.height);
-    const g = cv.getContext("2d")!;
-    g.drawImage(img, 0, 0);
-    return g.getImageData(0, 0, img.width, img.height);
+    try {
+      const cv = new OffscreenCanvas(img.width, img.height);
+      const g = cv.getContext("2d")!;
+      g.drawImage(img, 0, 0);
+      return g.getImageData(0, 0, img.width, img.height);
+    } finally {
+      img.close();
+    }
   };
   const [a, b] = [await read(arg.bg), await read(arg.part)];
+  if (a.width !== b.width || a.height !== b.height) {
+    throw new Error(`stageContrast dimension mismatch: ${a.width}x${a.height} vs ${b.width}x${b.height}`);
+  }
   const W = a.width, H = a.height;
   const lin = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
   const L = (d: Uint8ClampedArray, i: number) => 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);

@@ -121,6 +121,26 @@ def _flagged(c) -> list[str]:
     return [r for r in c.confidence.reasons if any(w in r for w in FLAGGED)]
 
 
+_TOL_PAREN_RE = re.compile(r"\s*\((?=[^()]*(?:[+±/\u2212\u2013\u2014]|(?<![A-Za-z0-9])-\d))[^()]*\)")
+_DATUM_SEP_RE = re.compile(r"[-│|,;\s]+")
+_MODIFIER_RE = re.compile(r"[ⓂⓁⓈ]+$")
+_FRAME_DATUM_TOKEN_RE = re.compile(r"^[A-Z]$")
+
+
+def _strip_tol_parens(text: str) -> str:
+    return _TOL_PAREN_RE.sub("", text).strip()
+
+
+def _split_datum_tokens(refs) -> list[str]:
+    tokens: list[str] = []
+    for ref in refs:
+        for raw in _DATUM_SEP_RE.split(str(ref or "")):
+            tok = _MODIFIER_RE.sub("", raw.strip().upper())
+            if tok and tok not in tokens:
+                tokens.append(tok)
+    return tokens
+
+
 def _review_text(c, callout: str | None = None) -> str:
     """The note for a drafted true-position row: the callout it belongs to and that it
     waits on the engineer, with no zone or datum letters an inspector could take for a
@@ -128,7 +148,7 @@ def _review_text(c, callout: str | None = None) -> str:
     if callout:
         # the callout without its limits ("(+0.027/0)"); a reference size "(20.2)" stays,
         # or the note would name no pocket ("2X X POCKET")
-        name = re.sub(r"\s*\((?=[^()]*[+±/])[^()]*\)", "", callout).strip()
+        name = _strip_tol_parens(callout)
         return f"{name}: LOCATION TOLERANCE AND DATUMS ARE A DRAFT, ENGINEER TO CONFIRM"
     d = c.description
     i = d.lower().find(" true position")
@@ -199,6 +219,7 @@ class Gdt:
     def _flange_face_point(self):
         secs = self._sections()
         if not secs:
+            log.debug("_flange_face_point: no turned sections (vlines=%d)", len(self._front().lines_v))
             return None
         fl = max(secs, key=lambda s: s[3])
         ya = self._axis_y()
@@ -228,6 +249,12 @@ class Gdt:
             if best is None or key < best[0]:
                 best = (key, x1, lo, hi)
         if best is None:
+            log.debug(
+                "_flange_face_point: no candidate face line (sections=%d, vlines=%d, groove=%s)",
+                len(secs),
+                len(f.lines_v),
+                groove is not None,
+            )
             return None
         y = (best[2] + best[3]) / 2
         if groove is not None:
@@ -256,7 +283,12 @@ class Gdt:
             return None
         # a recess in the face (a pocket seen edge-on, hidden) breaks the stretch: the
         # face is only where the material is
-        hs = [(a, c) for pl in f.hidden for a, c in zip(pl, pl[1:])]
+        hs = []
+        for pl in f.hidden:
+            if len(pl) < 2:
+                log.debug("_face_point: skipping degenerate hidden polyline with %d point(s)", len(pl))
+                continue
+            hs.extend(zip(pl, pl[1:]))
         cuts = sorted({round(a[0], 3) for a, c in hs if abs(a[0] - c[0]) < 1e-6
                        and min(abs(a[1] - y), abs(c[1] - y)) < 1e-3})
         recess = [(min(a[0], c[0]), max(a[0], c[0])) for a, c in hs if abs(a[1] - c[1]) < 1e-6
@@ -411,8 +443,18 @@ class Gdt:
                         self._frame_callout("front", pt, [[val]], f"journal:{ft.id}")
                     self.placed.append(c)
                     continue
-                pt = self._flange_face_point() if "face" in words else None
+                if "face" not in words:
+                    log.debug("skipping %s %s: no 'face' keyword in description/note", c.id, kind)
+                    continue
+                pt = self._flange_face_point()
                 if pt is None:
+                    log.debug(
+                        "skipping %s %s: flange face point unavailable (sections=%d, vlines=%d)",
+                        c.id,
+                        kind,
+                        len(self._sections()),
+                        len(self._front().lines_v),
+                    )
                     continue
                 val = Fcf(0.0, unit="gdt", sym=sym, tol=tol, datums=ref, chars=[c])
                 top = getattr(self, "_face_top", None)
@@ -459,6 +501,7 @@ class Gdt:
             self._ordinate_origins()
         self._plan_datums()
         self._ensure_primary_datum_a()
+        self._verify_frame_datums()
         self._ensure_fcfs_attached()
 
     # ---------- the plan's true positions and datum reference frame ----------
@@ -483,7 +526,7 @@ class Gdt:
                     fids = set(c.feature_ids or ([c.feature_id] if c.feature_id else []))
                     own = self._feature_callout(fids) if fids else None
                     if own is not None and own.lines:
-                        name = re.sub(r"\s*\((?=[^()]*[+±/])[^()]*\)", "", own.text_lines()[0]).strip()
+                        name = _strip_tol_parens(own.text_lines()[0])
                         review[c.id] = f"{name}: OUTLINE TOLERANCE TO THE MODEL AND DATUMS ARE A DRAFT, " \
                                        "ENGINEER TO CONFIRM"
                         self.reasons.append(f"{c.id} '{c.description}': the plan flags it ({_flagged(c)[0]}); "
@@ -499,7 +542,7 @@ class Gdt:
             sym = SYM["profile"] if "outline profile" in c.description else SYM["position"]
             tol = c.plus + c.minus
             fids = set(c.feature_ids or ([c.feature_id] if c.feature_id else []))
-            letters = [x for r in c.datum_refs for x in r.split("-")]  # A-B: a common datum of A and B
+            letters = _split_datum_tokens(c.datum_refs)
             draft = [r for r in letters if r not in by_letter or by_letter[r].source == "draft"]
             flags = _flagged(c)
             if draft or flags:
@@ -524,7 +567,7 @@ class Gdt:
             a.lines.append([Fcf(0.0, unit="gdt", sym=sym, tol=tol, datums=ref_str,
                                 dia=c.zone == "diameter", chars=[c])])
             self.placed.append(c)
-            self.referenced |= {x for r in c.datum_refs for x in r.split("-")}  # A-B: a common datum
+            self.referenced.update(_split_datum_tokens(c.datum_refs))
             self.b.positioned = getattr(self.b, "positioned", set()) | set(fids)
             for o in self.b.anns:
                 if not any(fids & set(v.feature_ids) for v in o.values()):
@@ -535,7 +578,9 @@ class Gdt:
                         # An ordinate shared with another feature (the pattern centre is the
                         # seat's centre) locates that feature, not the positioned members.
                         twice = [x.id for v in o.values() for x in v.chars
-                                 if set(x.feature_ids or ([x.feature_id] if x.feature_id else [])) & fids]
+                                 if set(x.feature_ids or ([x.feature_id] if x.feature_id else [])) & fids
+                                 and ((x.measure.quantity == "location") if getattr(x, "measure", None) is not None
+                                      else x.kind not in ("depth", "diameter", "width", "length", "radius", "size"))]
                         if twice:
                             self.reasons.append(f"{c.id} positions {', '.join(sorted(fids))}, which "
                                                 f"{', '.join(dict.fromkeys(twice))} also locates with +/- limits; the "
@@ -590,16 +635,25 @@ class Gdt:
         for d in datums:
             if d.kind != "plane" or d.origin is None or d.direction is None:
                 continue
-            n = v.project_dir(_vec(d.direction))
+            dv = _vec(d.direction)
+            dn = float(np.linalg.norm(dv))
+            if dn <= 1e-12:
+                log.warning("skipping datum %s in _from_datum: degenerate direction vector", getattr(d, "letter", "?"))
+                continue
+            n = v.project_dir(dv)
             if abs(abs(n[k]) - 1.0) > 1e-3:
                 continue  # not seen edge-on across this dimension
             at = v.project(_vec(d.origin))[k]
             ends = [o.p1, o.p2]
             # the plan's basic value along the datum normal: the number the sheet prints
+            from mfgr.inspection.plan import _drf_origin
+
             fid = set(vals[0].feature_ids)
             bl = [b for b in (c.basic or []) if b.feature_id in fid] or list(c.basic or [])
-            nrm = _vec(d.direction) / max(float(np.linalg.norm(_vec(d.direction))), 1e-12)
-            plan_v = (abs(float((np.array([bl[0].x, bl[0].y, bl[0].z]) - _vec(d.origin)) @ nrm))
+            nrm = dv / dn
+            bb_min = (self.geo.bbox.min.x, self.geo.bbox.min.y, self.geo.bbox.min.z)
+            drf_org = np.array(_drf_origin(self.datums, bb_min), dtype=float)
+            plan_v = (abs(float((drf_org + np.array([bl[0].x, bl[0].y, bl[0].z]) - _vec(d.origin)) @ nrm))
                       if len(bl) == 1 else None)
             if any(abs(e[k] - at) < 1e-3 for e in ends):
                 j = None  # already from the datum
@@ -638,8 +692,12 @@ class Gdt:
         for d in order:
             if d.origin is None or d.direction is None:
                 continue
-            nd = v.project_dir(_vec(d.direction))
-            nn = max(float(np.linalg.norm(_vec(d.direction))), 1e-12)
+            dv = _vec(d.direction)
+            nn = float(np.linalg.norm(dv))
+            if nn <= 1e-12:
+                log.warning("skipping datum %s in _origin_of: degenerate direction vector", getattr(d, "letter", "?"))
+                continue
+            nd = v.project_dir(dv)
             nd = (nd[0] / nn, nd[1] / nn)
             if d.kind == "axis":
                 ok = math.hypot(*nd) < 1e-3 or abs(nd[k]) < 1e-3
@@ -945,6 +1003,9 @@ class Gdt:
                 continue
             if "journal" in what and rot:
                 js = self._journals()
+                if len(js) < len(letters):
+                    missing = ", ".join(letters[len(js):])
+                    self.reasons.append(f"datum note '{note}': no journal found for {missing}; kept as a note")
                 for letter, ft in zip(letters, js):  # front journal first
                     a = self.surface_anns.get(f"journal:{ft.id}")
                     if a is None:
@@ -991,6 +1052,8 @@ class Gdt:
                         done = 1
             if done and done >= len(letters):
                 self.used_notes.append(note)
+            elif "journal" in what and rot and len(js) < len(letters):
+                pass  # missing journal letter(s) already recorded above; note stays kept
             elif letters:
                 self.reasons.append(f"datum note '{note}': the datum feature was not found; kept as a note")
         self._ordinate_datums()
@@ -1026,11 +1089,24 @@ class Gdt:
             for key in ("low", "high"):
                 a = self.surface_anns.get(key)
                 if a is not None:
-                    a.lines += [[SPACER], [DatumBox(0.0, unit="gdt", letter=next(free))]]
+                    ltr = next(free, None)
+                    if ltr is None:
+                        self.reasons.append(f"ordinate datum {key}: no datum letter available")
+                    else:
+                        a.lines += [[SPACER], [DatumBox(0.0, unit="gdt", letter=ltr)]]
+                        used.add(ltr)
                     break
+        ordinates_by_view_other: dict[tuple[str | None, str], list[float]] = {}
+        ordin_anns: list[Ann] = []
+        for q in self.b.anns:
+            if q.kind == "ordinate":
+                ordin_anns.append(q)
+                if q.p1 is not None:
+                    coord = q.p1[0] if q.axis == "x" else q.p1[1]
+                    ordinates_by_view_other.setdefault((q.view, q.axis), []).append(coord)
         seen = set()
-        for o in list(self.b.anns):
-            if o.kind != "ordinate" or o.datum is None:
+        for o in ordin_anns:
+            if o.datum is None:
                 continue
             v = self.b.views.get(o.view)
             if v is None:
@@ -1051,8 +1127,8 @@ class Gdt:
             # triangle on one of them would name the plane at that ordinate instead)
             j2 = 1 - k
             lo2, hi2 = sorted((s[j2], s[j2 + 2]))
-            taken = [q.p1[j2] for q in self.b.anns if q.kind == "ordinate" and q.view == o.view
-                     and q.axis != o.axis and q.p1 is not None]
+            other_axis = "y" if o.axis == "x" else "x"
+            taken = ordinates_by_view_other.get((o.view, other_axis), ())
             best_t, best_d = 0.5, -1.0
             for t in (0.5, 0.4, 0.6, 0.3, 0.7, 0.25, 0.75):
                 c2 = lo2 + t * (hi2 - lo2)
@@ -1061,7 +1137,12 @@ class Gdt:
                     best_t, best_d = t, dmin
             c2 = lo2 + best_t * (hi2 - lo2)
             pt = (o.datum, c2) if k == 0 else (c2, o.datum)
-            a = Ann(self.b.nid("G"), "callout", o.view, [[DatumBox(0.0, unit="gdt", letter=next(free))]],
+            ltr = next(free, None)
+            if ltr is None:
+                self.reasons.append(f"ordinate datum {o.view or 'sheet'} {o.axis}={o.datum:g}: no datum letter available")
+                continue
+            used.add(ltr)
+            a = Ann(self.b.nid("G"), "callout", o.view, [[DatumBox(0.0, unit="gdt", letter=ltr)]],
                     target=pt, target_r=0.0, edge_snap=False)
             a.notes.append("datum-tip")
             a.face_dir = (0.0, 1.0) if k == 0 else (1.0, 0.0)
@@ -1076,11 +1157,13 @@ class Gdt:
         """TOL-15 safeguard: whenever any GD&T frame on the sheet references Datum A and no
         Datum A feature symbol has been placed yet, emit Datum A on the primary mounting /
         reference plane seen edge-on in the front view (never self-referencing an FCF on A)."""
+        if any(getattr(d, "letter", "").upper() == "A" for d in self.datums):
+            return
         shown = {p.letter.upper() for a in self.b.anns for ln in a.lines for p in ln if isinstance(p, DatumBox)}
         if "A" in shown:
             return
         cited_a = "A" in self.referenced or any(
-            isinstance(p, Fcf) and "A" in re.findall(r"[A-Z]", p.datums or "")
+            isinstance(p, Fcf) and "A" in _split_datum_tokens([p.datums])
             for a in self.b.anns for ln in a.lines for p in ln
         )
         if not cited_a:
@@ -1093,6 +1176,25 @@ class Gdt:
         a.notes.append("datum-tip")
         a.face_dir = (1.0, 0.0)
         self.b.add(a)
+
+    def _verify_frame_datums(self) -> None:
+        """Verify every datum letter cited by any placed FCF has a placed DatumBox on the sheet."""
+        placed = {p.letter.strip().upper() for a in self.b.anns for ln in a.lines for p in ln
+                  if isinstance(p, DatumBox) and p.letter}
+        cited: list[str] = []
+        for a in self.b.anns:
+            for ln in a.lines:
+                for p in ln:
+                    if isinstance(p, Fcf) and p.datums:
+                        for tok in _split_datum_tokens([p.datums]):
+                            if _FRAME_DATUM_TOKEN_RE.fullmatch(tok) and tok not in cited:
+                                cited.append(tok)
+        for letter in cited:
+            if letter not in placed:
+                msg = f"frame cites datum {letter}, which has no placed datum feature symbol on the sheet"
+                if not any(f"datum {letter}" in r.lower() or f"datum {letter.lower()}" in r.lower()
+                           for r in self.reasons):
+                    self.reasons.append(msg)
 
     def _ensure_fcfs_attached(self) -> None:
         """Ensure every Feature Control Frame belongs to a leadered callout whose

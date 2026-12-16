@@ -59,10 +59,19 @@ function shopLink(section: ShopFix["section"], label: string, row: string | null
 
 export const charName = (c: Characteristic) => c.label || c.description;
 
-/** Balloon number of a characteristic on the sheet, or null. */
+const balloonMapCache = new WeakMap<Draft, Map<string, number>>();
+
+/** Balloon number of a characteristic on the sheet, or null (O(1) via memoized draft index). */
 export function balloonOf(d: Draft, id: string): number | null {
-  const dim = d.drawing.dimensions.find((x) => x.characteristic_id === id && x.balloon != null);
-  return dim?.balloon ?? null;
+  let map = balloonMapCache.get(d);
+  if (!map) {
+    map = new Map<string, number>();
+    for (const x of d.drawing?.dimensions ?? []) {
+      if (x.balloon != null && x.characteristic_id && !map.has(x.characteristic_id)) map.set(x.characteristic_id, x.balloon);
+    }
+    balloonMapCache.set(d, map);
+  }
+  return map.get(id) ?? null;
 }
 
 function opSubject(o: Operation) {
@@ -108,7 +117,7 @@ function confirmationCard(d: Draft, i: number, text: string): Card {
       detail: [text], shop: fixes[0] ?? null,
     };
   }
-  if (/history|times?\b|estimate/i.test(text)) {
+  if (/\b(setup|cycle|run) time\b|time estimate|no (?:similar past|history)/i.test(text)) {
     return { key: ref, kind: "confirmation", ref, subject: "Times", title: firstSentence(text),
       why: "Check the times against how your shop runs this kind of part.", detail: [text], shop: fixes[0] ?? shopLink("time_history", "Time history in Shop") };
   }
@@ -191,7 +200,7 @@ function charCard(d: Draft, c: Characteristic, reasons: string[]): Card {
   const fixes = flagFixes(d, ref);
   const name = charName(c);
   const base = { key: ref, ref, subject: charSubject(d, c), detail: reasons, shop: fixes[0] ?? null, char: c };
-  const unit = c.unit === "deg" ? "°" : c.unit === "kg" ? "kg" : c.unit === "ea" ? "ea" : "mm";
+  const unit = c.unit === "deg" ? "°" : c.unit === "kg" ? "kg" : c.unit === "ea" ? "ea" : c.unit === "in" ? "in" : "mm";
   const g = reasons.map((r) => GAUGE.exec(r)).find(Boolean);
   const nm = reasons.map((r) => NO_MATCH.exec(r)).find(Boolean);
   if (nm) {
@@ -253,7 +262,7 @@ const CHECK_WORDS: Record<string, string> = {
 /** The generated sheet's problems in plain words, counted; and what it asks the engineer. */
 export function drawingProblems(d: Draft): { problems: string[]; asks: string[] } {
   const gate = drawingGate(d);
-  const reasons = d.drawing.confidence.reasons;
+  const reasons = d.drawing?.confidence?.reasons ?? [];
   const count = (re: RegExp) => reasons.filter((r) => re.test(r)).length;
   const out: string[] = [];
   const undimensioned = d.inspection.characteristics.filter((c) => !d.drawing.dimensions.some((x) => x.characteristic_id === c.id)).length;
@@ -271,7 +280,8 @@ export function drawingProblems(d: Draft): { problems: string[]; asks: string[] 
   add(count(/also locates with \+\/- limits/i), "1 feature is located twice (position and ± limits)", "# features are located twice (position and ± limits)");
   add(count(/same value with different tolerances/i), "2 lines give the same value different tolerances", "# pairs of lines give the same value different tolerances");
   add(count(/needs a datum reference; shown as a note/i), "1 geometric tolerance is shown as a note (no datum)", "# geometric tolerances are shown as notes (no datum)");
-  add(count(/do not fit the sheet/i) && !gate.checks_failed.includes("fits_sheet") ? 1 : 0, "The views do not fit the sheet", "The views do not fit the sheet");
+  const fitCount = !gate.checks_failed.includes("fits_sheet") ? count(/do not fit the sheet/i) : 0;
+  if (fitCount > 0) out.push("The views do not fit the sheet");
   const c = gate.checker;
   if (c.ok === false) out.push(`Drawing check found ${c.critical ?? 0} critical, ${c.major ?? 0} major and ${c.minor ?? 0} minor problems`);
   if (c.ok == null && c.pending && !out.length) out.push("Checking the sheet…");
@@ -280,16 +290,19 @@ export function drawingProblems(d: Draft): { problems: string[]; asks: string[] 
     const m = /([\u00d8\u2300])?([\d.]+) is the (M[\d.]+) tap drill size/.exec(r);
     return m ? `A Ø${m[2]} hole is the ${m[3]} tap-drill size. If it is tapped, name the thread on the print data.` : plain(r);
   });
-  if (!out.length && reasons.length) out.push(`${pl(reasons.length - asks.length, "drafting note")} on the sheet`);
+  const noteCount = Math.max(0, reasons.length - asks.length);
+  if (!out.length && noteCount > 0) out.push(`${pl(noteCount, "drafting note")} on the sheet`);
   return { problems: out, asks };
 }
 
 // ---------- the list ----------
 
+const CLOSED_STATUSES = new Set(["approved", "releasing", "released", "failed", "withdrawn"]);
+
 /** Every open decision on the draft as a card: questions first (an answer re-drafts), then the
  * whole-part confirmations, routing lines, inspection lines, and the drawing last. */
 export function decisionCards(d: Draft): Card[] {
-  const open = d.status === "drafted" || d.status === "in_review";
+  const open = !CLOSED_STATUSES.has(d.status);
   if (!open) return [];
   const out: Card[] = [];
   const dec = openDecisions(d);
@@ -333,7 +346,7 @@ export function decisionCards(d: Draft): Card[] {
     out.push({ key: "drawing", kind: "drawing", ref: "drawing", subject: "Drawing",
       title: "Drawing not ready (generator issue)",
       why: "The generated sheet is not good enough to release yet. That is ours to fix; you choose how to release.",
-      detail: d.drawing.confidence.reasons, shop: null, problems, asks });
+      detail: d.drawing?.confidence?.reasons ?? [], shop: null, problems, asks });
   }
   return out;
 }

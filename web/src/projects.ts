@@ -137,12 +137,12 @@ export function buildHash(path: string, params: URLSearchParams): string {
 /** Read the persisted project filter from hash query (?project=...) or window search fallback. */
 export function readProjectFromUrl(hash: string, search = ""): string {
   const { params } = splitHash(hash);
-  const fromHash = params.get("project");
-  if (fromHash != null) return fromHash.trim();
+  const fromHash = params.get("project")?.trim();
+  if (fromHash) return fromHash;
   if (search) {
     const sp = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-    const fromSearch = sp.get("project");
-    if (fromSearch != null) return fromSearch.trim();
+    const fromSearch = sp.get("project")?.trim();
+    if (fromSearch) return fromSearch;
   }
   return "";
 }
@@ -179,8 +179,12 @@ export function setHashParam(currentHash: string, key: string, value: string): s
 export function sortProjects(list: ProjectDashboard[], sort: ProjectSort): ProjectDashboard[] {
   const out = [...list];
   const byName = (a: ProjectDashboard, b: ProjectDashboard) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  const ts = (iso: string | null | undefined) => {
+    const t = iso ? Date.parse(iso) : Number.NaN;
+    return Number.isFinite(t) ? t : Number.NEGATIVE_INFINITY;
+  };
   if (sort === "parts") return out.sort((a, b) => (b.parts.total - a.parts.total) || byName(a, b));
-  if (sort === "updated") return out.sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? "") || byName(a, b));
+  if (sort === "updated") return out.sort((a, b) => (ts(b.updated_at) - ts(a.updated_at)) || byName(a, b));
   if (sort === "readiness") return out.sort((a, b) => (b.readiness_pct - a.readiness_pct) || byName(a, b));
   if (sort === "decisions") return out.sort((a, b) => (b.parts.decisions - a.parts.decisions) || byName(a, b));
   return out.sort(byName);
@@ -200,6 +204,36 @@ export function filterProjects(list: ProjectDashboard[], q: string): ProjectDash
   });
 }
 
+const normUsageKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+interface UsageIndex {
+  lower: Map<string, ShopUsageEntry[]>;
+  norm: { tn: string; entry: ShopUsageEntry }[];
+  memo: Map<string, ShopUsageEntry | null>;
+}
+
+const usageIndexCache = new WeakMap<Record<string, ShopUsageEntry>, UsageIndex>();
+
+function getUsageIndex(table: Record<string, ShopUsageEntry>): UsageIndex {
+  const cached = usageIndexCache.get(table);
+  if (cached) return cached;
+  const lower = new Map<string, ShopUsageEntry[]>();
+  const norm: { tn: string; entry: ShopUsageEntry }[] = [];
+  for (const tk of Object.keys(table)) {
+    const entry = table[tk];
+    if (!entry) continue;
+    const tl = tk.toLowerCase();
+    const list = lower.get(tl);
+    if (list) list.push(entry);
+    else lower.set(tl, [entry]);
+    const tn = normUsageKey(tk);
+    if (tn) norm.push({ tn, entry });
+  }
+  const idx: UsageIndex = { lower, norm, memo: new Map() };
+  usageIndexCache.set(table, idx);
+  return idx;
+}
+
 /** Look up usage entry for a shop row by id/code/name/aliases (case-insensitive fallback). */
 export function lookupUsage(
   table: Record<string, ShopUsageEntry> | undefined,
@@ -207,30 +241,52 @@ export function lookupUsage(
 ): ShopUsageEntry | null {
   if (!table) return null;
   const cleanKeys = keys.map((k) => (k ?? "").trim()).filter(Boolean);
+  if (!cleanKeys.length) return null;
   for (const k of cleanKeys) {
-    if (table[k]) return table[k];
+    if (Object.prototype.hasOwnProperty.call(table, k)) return table[k];
   }
-  const lowerKeys = cleanKeys.map((k) => k.toLowerCase());
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const normKeys = cleanKeys.map(norm).filter(Boolean);
-  let merged: ShopUsageEntry | null = null;
-  for (const [tk, entry] of Object.entries(table)) {
-    const tl = tk.toLowerCase();
-    const tn = norm(tk);
-    const match = lowerKeys.some((lk) => tl === lk)
-      || (normKeys.length > 0 && normKeys.some((nk) => nk.length >= 3 && (tn === nk || tn.includes(nk) || nk.includes(tn))));
-    if (!match) continue;
-    if (!merged) {
-      merged = { ...entry, projects: [...entry.projects] };
-    } else {
-      merged.count += entry.count;
-      merged.parts += entry.parts;
-      merged.assemblies += entry.assemblies;
-      merged.project_count = (merged.project_count ?? 0) + (entry.project_count ?? 0);
-      merged.projects = [...new Set([...merged.projects, ...entry.projects])].sort();
+  const idx = getUsageIndex(table);
+  const memoKey = cleanKeys.join("\0");
+  if (idx.memo.has(memoKey)) return idx.memo.get(memoKey) ?? null;
+
+  const exactMatches: ShopUsageEntry[] = [];
+  const seen = new Set<ShopUsageEntry>();
+  for (const k of cleanKeys) {
+    for (const e of idx.lower.get(k.toLowerCase()) ?? []) {
+      if (!seen.has(e)) { seen.add(e); exactMatches.push(e); }
     }
   }
-  return merged;
+  let res: ShopUsageEntry | null = null;
+  if (exactMatches.length === 1) {
+    res = exactMatches[0];
+  } else if (exactMatches.length > 1) {
+    const merged: ShopUsageEntry = {
+      ...exactMatches[0],
+      projects: [...exactMatches[0].projects],
+    };
+    for (let i = 1; i < exactMatches.length; i++) {
+      const e = exactMatches[i];
+      merged.count += e.count;
+      merged.parts += e.parts;
+      merged.assemblies += e.assemblies;
+      merged.projects = [...new Set([...merged.projects, ...e.projects])].sort();
+    }
+    merged.project_count = merged.projects.length;
+    res = merged;
+  } else {
+    const normKeys = cleanKeys.map(normUsageKey).filter(Boolean);
+    const exactNorm = idx.norm.find((x) => normKeys.some((nk) => x.tn === nk));
+    if (exactNorm) {
+      res = exactNorm.entry;
+    } else {
+      const fuzzy = idx.norm.find((x) =>
+        x.tn.length >= 3 && normKeys.some((nk) => nk.length >= 3 && (x.tn.includes(nk) || nk.includes(x.tn))),
+      );
+      res = fuzzy ? fuzzy.entry : null;
+    }
+  }
+  idx.memo.set(memoKey, res);
+  return res;
 }
 
 export interface FilteredShopRow<T> {
@@ -257,7 +313,7 @@ export function filterShopRows<T>(
   const mapped: FilteredShopRow<T>[] = [];
   rows.forEach((row, origIdx) => {
     const used = lookupUsage(opts.usage, opts.getKeys(row));
-    if (opts.project && opts.onlyUsed && !used) return;
+    if (opts.onlyUsed && !used) return;
     if (words.length) {
       const hay = `${opts.getSearchText(row)} ${(used?.projects ?? []).join(" ")}`.toLowerCase();
       if (!words.every((w) => hay.includes(w))) return;

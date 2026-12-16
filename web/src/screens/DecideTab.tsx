@@ -26,8 +26,8 @@ export interface DecideActions {
   pickFace: (letter: string, done: (featureId: string) => void) => void;
 }
 
-const DEFAULT_REASON = "Confirmed as drafted";
-const reasonOf = (typed: string, fallback = DEFAULT_REASON) => (reasonOk(typed) ? typed.trim() : fallback);
+const reasonOf = (typed: string): string | null => (reasonOk(typed) ? typed.trim() : null);
+const UNIT_SYM: Record<string, string> = { deg: "°", kg: "kg", ea: "ea", in: "in", min: "min", hr: "hr", mm: "mm" };
 
 /** A one-line "why" with a More toggle for the draft's own words. */
 function Why(props: { card: Card }) {
@@ -70,7 +70,7 @@ function NumIn(props: { label: string; unit: string; value: string; onChange: (v
 /** Value and tolerance of an inspection line, edited in place. */
 export function CharValue(props: { c: Characteristic; busy: boolean; suggest?: number | null; onSave: (p: CharacteristicPatch) => void; keepLabel?: string; onKeep: () => void }) {
   const { c } = props;
-  const unit = c.unit === "deg" ? "°" : c.unit === "kg" ? "kg" : c.unit === "ea" ? "ea" : "mm";
+  const unit = (c.unit && UNIT_SYM[c.unit]) ?? (c.unit || "mm");
   const start = props.suggest ?? c.nominal;
   const [nom, setNom] = useState(String(start));
   const [plus, setPlus] = useState(String(c.plus));
@@ -101,9 +101,13 @@ export function CharValue(props: { c: Characteristic; busy: boolean; suggest?: n
 function DatumForm(props: { draft: Draft; busy: boolean; pickFace: DecideActions["pickFace"]; onSave: (d: Record<string, string>) => void; onCancel: () => void }) {
   const { draft } = props;
   const planned = ((draft.inspection as unknown as { datums?: { letter: string; feature_id?: string | null }[] }).datums ?? []);
+  const initialRef = useRef<Record<string, string>>({});
   const [rows, setRows] = useState<Record<string, string>>(() => {
     const r: Record<string, string> = { A: "", B: "", C: "" };
-    for (const d of planned) if (d.feature_id && d.letter in r) r[d.letter] = d.feature_id;
+    for (const d of planned) {
+      if (d.letter) r[d.letter] = d.feature_id ?? "";
+    }
+    initialRef.current = { ...r };
     return r;
   });
   const [picking, setPicking] = useState<string | null>(null);
@@ -111,11 +115,12 @@ function DatumForm(props: { draft: Draft; busy: boolean; pickFace: DecideActions
   const label = (id: string) => {
     const f = draft.geometry.features.find((x) => x.id === id);
     if (!f) return id;
-    const dia = f.params.diameter ? ` Ø${Math.round(f.params.diameter * 100) / 100}` : "";
-    const area = f.params.area ? ` · ${Math.round(f.params.area)} mm²` : "";
+    const dia = f.params?.diameter ? ` Ø${Math.round(f.params.diameter * 100) / 100}` : "";
+    const area = f.params?.area ? ` · ${Math.round(f.params.area)} mm²` : "";
     return `${KIND_LABEL[f.kind]}${dia}${area} (${f.id})`;
   };
   const chosen = Object.entries(rows).filter(([, v]) => v);
+  const changedAny = Object.keys(rows).some((k) => rows[k] !== (initialRef.current[k] ?? ""));
   const dup = new Set(chosen.map(([, v]) => v)).size < chosen.length;
   return (
     <div className="datum-form">
@@ -134,8 +139,10 @@ function DatumForm(props: { draft: Draft; busy: boolean; pickFace: DecideActions
       ))}
       {dup && <div className="dc-err">Each datum needs its own feature.</div>}
       <div className="dc-row">
-        <button className="btn primary small" disabled={!chosen.length || dup || props.busy}
-          onClick={() => props.onSave(Object.fromEntries(chosen))}>{props.busy ? "Re-drafting…" : "Save datums and re-draft"}</button>
+        <button className="btn primary small" disabled={(!chosen.length && !changedAny) || dup || props.busy}
+          onClick={() => props.onSave(Object.fromEntries(Object.entries(rows).filter(([k, v]) => v !== "" || (initialRef.current[k] ?? "") !== "")))}>
+          {props.busy ? "Re-drafting…" : "Save datums and re-draft"}
+        </button>
         <button className="btn small ghost" onClick={props.onCancel}>Cancel</button>
       </div>
     </div>
@@ -151,10 +158,12 @@ function DrawingCard(props: {
   const [confirmWithout, setConfirmWithout] = useState(false);
   const [rationale, setRationale] = useState(props.waiverReason ?? "");
   const rationaleValid = waiverReasonOk(rationale);
+  const problems = card.problems ?? [];
+  const asks = card.asks ?? [];
   return (
     <>
-      <ul className="dc-problems">{card.problems!.map((p) => <li key={p}>{p}</li>)}</ul>
-      {card.asks!.length > 0 && <ul className="dc-asks">{card.asks!.map((a) => <li key={a}>{a}</li>)}</ul>}
+      {problems.length > 0 && <ul className="dc-problems">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+      {asks.length > 0 && <ul className="dc-asks">{asks.map((a) => <li key={a}>{a}</li>)}</ul>}
       {props.choice === "without" ? (
         <div className="dc-chosen">
           <b>Release without drawing</b> {erpLabel} gets the STEP model and the inspection plan; the drawing follows when the generator passes it.
@@ -211,6 +220,8 @@ function DecisionCard(props: {
 }) {
   const { card, draft, actions, locked } = props;
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [cardErr, setCardErr] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [datums, setDatums] = useState(false);
   const [editValue, setEditValue] = useState(false);
@@ -226,12 +237,27 @@ function DecisionCard(props: {
   }, [props.focused]);
 
   const go = async (fn: () => Promise<boolean>) => {
-    if (busy || locked) return;
+    if (busyRef.current || busy || locked) return;
+    busyRef.current = true;
     setBusy(true);
-    try { await fn(); } finally { setBusy(false); }
+    setCardErr(null);
+    try {
+      await fn();
+    } catch (e) {
+      setCardErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   };
-  const confirmLine = (why?: string) => go(async () => {
-    const r = reasonOf(reason, why ?? DEFAULT_REASON);
+  const confirmLine = (explicitWhy?: string) => go(async () => {
+    const typed = reasonOf(reason);
+    const r = typed ?? (explicitWhy && reasonOk(explicitWhy) ? explicitWhy.trim() : null);
+    if (!r) {
+      setCardErr("Type a reason (at least 3 characters) explaining what you checked.");
+      el.current?.querySelector<HTMLInputElement>("input.dc-reason")?.focus();
+      return false;
+    }
     if (o) return actions.patchOp(o.seq, { reason: r });
     if (c) return actions.patchChar(c.id, { reason: r });
     if (card.ref.startsWith("confirm:")) return actions.confirmConfirmation(Number(card.ref.slice(8)), r);
@@ -240,7 +266,10 @@ function DecisionCard(props: {
   const timesChanged = !!o && (parseNum(setup) !== o.setup_min || parseNum(run) !== o.run_min_per_part);
   const timesValid = parseNum(setup) != null && parseNum(run) != null && parseNum(setup)! >= 0 && parseNum(run)! >= 0;
   const saveTimes = () => go(async () => {
-    if (!o) return false;
+    if (!o || !timesValid) {
+      setCardErr("Setup and run minutes must be finite numbers >= 0.");
+      return false;
+    }
     const patch: OperationPatch = {};
     if (parseNum(setup) !== o.setup_min) patch.setup_min = parseNum(setup)!;
     if (parseNum(run) !== o.run_min_per_part) patch.run_min_per_part = parseNum(run)!;
@@ -312,9 +341,9 @@ function DecisionCard(props: {
     case "general":
       controls = (
         <div className="dc-row">
-          <button className="btn primary small" disabled={busy || locked} onClick={() => void confirmLine("General tolerances confirmed")}>Confirm</button>
+          <button className="btn primary small" disabled={busy || locked} onClick={() => void confirmLine()}>Confirm</button>
           {shop}
-          <ReasonInput value={reason} onChange={setReason} onEnter={() => void confirmLine("General tolerances confirmed")} />
+          <ReasonInput value={reason} onChange={setReason} onEnter={() => void confirmLine()} />
         </div>
       );
       break;
@@ -326,11 +355,11 @@ function DecisionCard(props: {
       ) : (
         <div className="dc-row">
           <button className="btn primary small" disabled={busy || locked}
-            onClick={() => void confirmLine(card.kind === "locations" ? "± dimensions from the part edges confirmed" : "Profile check to the CAD model confirmed")}>
+            onClick={() => void confirmLine()}>
             {card.kind === "locations" ? "Confirm ± dimensions" : "Confirm profile check"}
           </button>
           <button className="btn small" disabled={locked} onClick={() => setDatums(true)}>Name datums…</button>
-          <ReasonInput value={reason} onChange={setReason} />
+          <ReasonInput value={reason} onChange={setReason} onEnter={() => void confirmLine()} />
         </div>
       );
       break;
@@ -338,13 +367,13 @@ function DecisionCard(props: {
     case "op":
       controls = (
         <div className="dc-row">
-          <NumIn label="Setup" unit="min" value={setup} onChange={setSetup} onEnter={() => void (timesChanged ? saveTimes() : confirmLine("Times confirmed"))} />
-          <NumIn label="Run" unit="min/part" value={run} onChange={setRun} onEnter={() => void (timesChanged ? saveTimes() : confirmLine("Times confirmed"))} />
+          <NumIn label="Setup" unit="min" value={setup} onChange={setSetup} onEnter={() => { if (timesChanged) { if (timesValid) void saveTimes(); } else void confirmLine(); }} />
+          <NumIn label="Run" unit="min/part" value={run} onChange={setRun} onEnter={() => { if (timesChanged) { if (timesValid) void saveTimes(); } else void confirmLine(); }} />
           {timesChanged
             ? <button className="btn primary small" disabled={!timesValid || busy || locked} onClick={() => void saveTimes()}>Save times</button>
-            : <button className="btn primary small" disabled={busy || locked} onClick={() => void confirmLine("Times confirmed")}>Confirm times</button>}
+            : <button className="btn primary small" disabled={busy || locked} onClick={() => void confirmLine()}>Confirm times</button>}
           {shop}
-          <ReasonInput value={reason} onChange={setReason} />
+          <ReasonInput value={reason} onChange={setReason} onEnter={() => void confirmLine()} />
         </div>
       );
       break;
@@ -352,15 +381,15 @@ function DecisionCard(props: {
       controls = (
         <div className="dc-row">
           {card.shop && <ShopFixLink fix={{ ...card.shop, label: "Set in Shop" }} draftId={draft.id} partLabel={draft.part.part_number} />}
-          <button className="btn small" disabled={busy || locked} onClick={() => void confirmLine("Supplier, price and lead time confirmed by purchasing")}>Confirm as drafted</button>
-          <ReasonInput value={reason} onChange={setReason} />
+          <button className="btn small" disabled={busy || locked} onClick={() => void confirmLine()}>Confirm as drafted</button>
+          <ReasonInput value={reason} onChange={setReason} onEnter={() => void confirmLine()} />
         </div>
       );
       break;
     case "workholding":
       controls = (
         <div className="dc-row">
-          {card.options!.map((opt, i) => (
+          {(card.options ?? []).map((opt, i) => (
             <button key={opt} className={`btn small${i === 0 ? " primary" : ""}`} disabled={busy || locked} onClick={() => void option(opt)}>{opt}</button>
           ))}
           {shop}
@@ -409,7 +438,7 @@ function DecisionCard(props: {
       controls = <MergePanel merges={mergesFor(draft, card.ref)} locked={locked} onResolve={(p) => actions.resolveMerge(card.ref, p)} />;
       break;
     case "missing_op":
-      controls = <div className="dc-row"><button className="btn small" onClick={() => actions.showLine("routing")}>Show routing</button></div>;
+      controls = <div className="dc-row"><button className="btn small" onClick={() => actions.showLine("section:routing")}>Show routing</button></div>;
       break;
     case "drawing":
       controls = <DrawingCard card={card} draft={draft} choice={props.drawingChoice} waiverReason={props.drawingWaiverReason}
@@ -427,6 +456,7 @@ function DecisionCard(props: {
       </header>
       <h3 className="dc-title">{card.title}</h3>
       <Why card={card} />
+      {cardErr && <div className="dc-err" role="alert">{cardErr}</div>}
       {controls}
     </article>
   );

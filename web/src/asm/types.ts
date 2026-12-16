@@ -153,6 +153,8 @@ export interface GateWaiver {
   role?: string | null;
   reason: string;
   by: string;
+  actor_kind?: "human" | "agent" | "service";
+  actor_id?: string | null;
   at: string;
 }
 
@@ -276,7 +278,7 @@ export interface AssemblyView {
   access_checks?: AccessResult[];
   release_summary?: ReleaseSummary;
   dfa?: DfaReport;
-  release?: { backend: string; by: string; at: string; result?: Record<string, unknown> | null } | null;
+  release?: { backend: string; by: string; at: string; sha256?: string | null; mbom_sha256?: string | null; result?: Record<string, unknown> | null } | null;
   shop_work_centers: { id: string; name: string; kind: string }[];
 }
 

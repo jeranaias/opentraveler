@@ -32,7 +32,7 @@ const TAB_ALIASES: Record<string, AsmTab> = { gates: "decide", docs: "drawing" }
 /** Parse ?tab= from hash or query string (mapping deep-link aliases like gates -> decide, docs -> drawing). */
 export function parseAsmTab(hash: string, search = ""): AsmTab {
   const raw = (/[?&]tab=([a-z_]+)/i.exec(hash)?.[1] ?? /[?&]tab=([a-z_]+)/i.exec(search)?.[1] ?? "").toLowerCase();
-  if (raw in TAB_ALIASES) return TAB_ALIASES[raw];
+  if (Object.prototype.hasOwnProperty.call(TAB_ALIASES, raw)) return TAB_ALIASES[raw];
   return VALID_TABS.has(raw as AsmTab) ? (raw as AsmTab) : "decide";
 }
 
@@ -111,6 +111,8 @@ export function AssemblyPage({ id, me, erpLabel: erpLabelProp, toast, initialVie
   const version = useStoreVersion();
   const seen = useRef<number | null>(null);
   const prevStatus = useRef<string | null>(null);
+  const viewRef = useRef(v);
+  viewRef.current = v;
   useEffect(() => {
     if (version == null) return;
     if (seen.current == null) { seen.current = version; return; }
@@ -120,9 +122,23 @@ export function AssemblyPage({ id, me, erpLabel: erpLabelProp, toast, initialVie
       try {
         const a = await asmApi();
         const view = await a.get(id);
-        setV((cur) => {
-          if (cur && JSON.stringify(cur) === JSON.stringify(view)) return cur;
-          if (!cur || JSON.stringify(cur.mbom) !== JSON.stringify(view.mbom)) void a.scene(id).then(setScene).catch(() => {});
+        const cur = viewRef.current;
+        const mbomChanged = !cur || cur.revision !== view.revision
+          || cur.mbom.lines.length !== view.mbom.lines.length
+          || cur.operations.length !== view.operations.length
+          || JSON.stringify(cur.mbom) !== JSON.stringify(view.mbom);
+        const sc = mbomChanged ? await a.scene(id).catch(() => null) : null;
+        if (sc) setScene(sc);
+        setV((prev) => {
+          if (prev && prev.revision === view.revision && prev.status === view.status
+            && prev.approval_sha256 === view.approval_sha256 && !mbomChanged
+            && prev.questions.length === view.questions.length
+            && prev.questions.filter((q) => q.status === "answered").length === view.questions.filter((q) => q.status === "answered").length
+            && (prev.waivers?.length ?? 0) === (view.waivers?.length ?? 0)
+            && (prev.suggestions?.filter((s) => s.status !== "suggested").length ?? 0) === (view.suggestions?.filter((s) => s.status !== "suggested").length ?? 0)
+            && prev.serials.length === view.serials.length
+            && JSON.stringify(prev.checks) === JSON.stringify(view.checks)
+            && JSON.stringify(prev.operations) === JSON.stringify(view.operations)) return prev;
           return view;
         });
       } catch { /* the next version change tries again */ }
@@ -144,8 +160,16 @@ export function AssemblyPage({ id, me, erpLabel: erpLabelProp, toast, initialVie
     try {
       const r = await f();
       if (r && typeof r === "object" && "operations" in r) {
+        let sc: Scene | null = null;
+        try {
+          sc = await (await asmApi()).scene(id);
+        } catch (se) {
+          setV(r as AssemblyView);
+          toast(`Saved change, but 3D scene refresh failed: ${se instanceof Error ? se.message : String(se)}`, true);
+          return true;
+        }
+        setScene(sc);
         setV(r as AssemblyView);
-        setScene(await (await asmApi()).scene(id));
       }
       if (ok) toast(ok);
       return true;
@@ -160,7 +184,7 @@ export function AssemblyPage({ id, me, erpLabel: erpLabelProp, toast, initialVie
 
   const root = v.mbom.items[v.root];
   const block = approveBlock(v);
-  const approver = !me || me.mode === "local" || me.roles.includes("approver");
+  const approver = !!me && (me.mode === "local" || (me.roles ?? []).includes("approver"));
   const openQ = v.questions.filter((q) => q.status !== "answered");
   const pendingSug = (v.suggestions ?? []).filter((s) => s.status === "suggested");
   const failing = blocking(v.checks);
@@ -182,7 +206,7 @@ export function AssemblyPage({ id, me, erpLabel: erpLabelProp, toast, initialVie
         </div>
         <div className="spacer" />
         {(v.status === "drafted" || v.status === "in_review") && (
-          <span className="tip" data-tip={block ?? (!approver ? "Approval needs the approver role" : undefined)}>
+          <span className="tip" data-tip={block ?? (!me ? "Sign in required (identity unresolved)" : !approver ? "Approval needs the approver role" : undefined)}>
             <button className="btn primary" disabled={!!block || !approver} onClick={() => setAsk({
               title: "Approve assembly", label: "Note (optional)", confirm: "Approve", optional: true,
               run: (r) => act(async () => (await asmApi()).approve(id, r || undefined), "Approved"),
@@ -190,7 +214,7 @@ export function AssemblyPage({ id, me, erpLabel: erpLabelProp, toast, initialVie
           </span>
         )}
         {v.status === "approved" && (
-          <span className="tip" data-tip={!approver ? "Release needs the approver role" : undefined}>
+          <span className="tip" data-tip={!me ? "Sign in required (identity unresolved)" : !approver ? "Release needs the approver role" : undefined}>
             <button className="btn primary" disabled={!approver || releasing} onClick={async () => {
               setReleasing(true);
               // the release runs on the server; the /queue poller polls fast while it does and
@@ -226,7 +250,11 @@ export function AssemblyPage({ id, me, erpLabel: erpLabelProp, toast, initialVie
           {v.status === "approved" && <div className="rs-row ok"><b>Approved</b> by {v.approved_by} on {fmtTime(v.approved_at)} <span className="faint num">· content {v.approval_sha256?.slice(0, 12)}</span></div>}
           {v.status === "released" && v.release && (
             <div className="rs-row ok"><b>Released</b> {v.release.backend === "mock" ? `to the mock ${erpLabel}` : `to ${erpLabel}`} by {v.release.by} on {fmtTime(v.release.at)}
-              <span className="faint"> · {Object.keys((v.release.result?.methods as Record<string, string>) ?? {}).length} make methods · read-back {((v.release.result?.readback_diff as string[]) ?? []).length ? "differs" : "clean"}</span></div>
+              <span className="faint"> · {Object.keys((v.release.result?.methods as Record<string, string>) ?? {}).length} make methods · {(() => {
+                const rb = v.release.result?.readback_diff;
+                if (!Array.isArray(rb)) return <span className="warn-text">read-back not verified</span>;
+                return rb.length ? <span className="warn-text">read-back differs ({rb.length})</span> : "read-back clean";
+              })()}</span></div>
           )}
           {v.release_summary && (
             <div className="rs-row">
@@ -335,13 +363,16 @@ function DecideTab({ v, act, block, approver, setAsk, onWaive }: {
   const failing = blocking(v.checks);
   const minor = v.checks.filter((c) => !c.ok && !failing.includes(c));
   const waivers = v.waivers ?? [];
-  const editable = v.status === "drafted" || v.status === "in_review" || v.status === "approved";
+  const editable = v.status === "drafted" || v.status === "in_review";
   return (
     <div className="asm-decide">
+      {v.status === "approved" && (
+        <div className="dc-empty muted">Approved (hash-bound) — suggestions, waivers, MBOM, and routing are locked until reopened.</div>
+      )}
       {open.length === 0 && pendingSugs.length === 0 && failing.length === 0 && (
         <div className="dc-empty"><b>Nothing to decide.</b> <span className="muted">{block ? block : v.status === "drafted" || v.status === "in_review" ? "Every check passes: review the routing and approve." : `Assembly is ${v.status}.`}</span></div>
       )}
-      {open.map((q) => <QuestionCard key={q.id} q={q} v={v} act={act} />)}
+      {open.map((q) => <QuestionCard key={q.id} q={q} v={v} editable={editable} act={act} />)}
       {pendingSugs.length > 0 && (
         <div className="asm-checks asm-sugs">
           <div className="asm-sugs-h">
@@ -446,6 +477,17 @@ function PathWaypointEditor({ v, q, act, onDone }: {
   const initialPts = curOp?.paths?.[line] ?? [[0, 0, 120], [0, 0, 0]];
   const [rows, setRows] = useState<[string, string, string][]>(() =>
     initialPts.map((p) => [String(p[0] ?? 0), String(p[1] ?? 0), String(p[2] ?? 0)]));
+  const loadedOpRef = useRef<number>(opSeq);
+  useEffect(() => {
+    const nextOp = v.operations.find((o) => o.seq === opSeq);
+    const nextLine = (parsed.opSeq === opSeq && parsed.line ? parsed.line : "") || nextOp?.consumes[0]?.line || "";
+    const nextPts = nextOp?.paths?.[nextLine] ?? [[0, 0, 120], [0, 0, 0]];
+    setLine(nextLine);
+    setRows(nextPts.map((p) => [String(p[0] ?? 0), String(p[1] ?? 0), String(p[2] ?? 0)]));
+    loadedOpRef.current = opSeq;
+  }, [opSeq, v.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pathStale = loadedOpRef.current !== opSeq;
+  const rowsValid = rows.length >= 2 && rows.every((r) => r.every((c) => c.trim() !== "" && Number.isFinite(Number(c))));
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -488,7 +530,8 @@ function PathWaypointEditor({ v, q, act, onDone }: {
       <div className="pe-foot">
         <button type="button" className="btn small" onClick={() => setRows((r) => [...r.slice(0, -1), ["0", "0", "40"], r[r.length - 1] ?? ["0", "0", "0"]])}>+ Add waypoint</button>
         <input className="reason-in grow" placeholder="Reason for updated path" value={reason} onChange={(e) => setReason(e.target.value)} />
-        <button type="button" className="btn small primary" disabled={!canSave} onClick={async () => {
+        <button type="button" className="btn small primary" disabled={!canSave || pathStale || !rowsValid} onClick={async () => {
+          if (pathStale || !rowsValid) return;
           setBusy(true);
           try {
             const ok = await act(async () => (await asmApi()).updateOpPath(v.id, opSeq, line.trim(), waypoints, reason.trim() || undefined), "Insertion path updated");
@@ -500,7 +543,7 @@ function PathWaypointEditor({ v, q, act, onDone }: {
   );
 }
 
-function QuestionCard({ q, v, act }: { q: AsmQuestion; v: AssemblyView; act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean> }) {
+function QuestionCard({ q, v, editable, act }: { q: AsmQuestion; v: AssemblyView; editable: boolean; act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean> }) {
   const [val, setVal] = useState<string>("");
   const [extra, setExtra] = useState<Record<string, string>>({});
   const [reason, setReason] = useState("");
@@ -565,11 +608,27 @@ function QuestionCard({ q, v, act }: { q: AsmQuestion; v: AssemblyView; act: (f:
     const f = (k: string, ph: string, w = 80) => <input className="reason-in" style={{ width: w }} placeholder={ph} value={extra[k] ?? ""} onChange={(e) => setExtra({ ...extra, [k]: e.target.value })} />;
     control = <>
       {f("method", "method", 120)}{f("nominal", "nominal")}{f("plus", "+")}{f("minus", "-")}{f("unit", "unit", 60)}{f("limit_text", "or a limit in words", 160)}
-      <button className="btn primary small" onClick={() => {
+      {(() => {
         const out: Record<string, unknown> = {};
-        for (const [k, x] of Object.entries(extra)) if (x.trim()) out[k] = ["nominal", "plus", "minus"].includes(k) ? Number(x) : x.trim();
-        void send(out);
-      }}>Set limit</button>
+        let numInvalid = false;
+        for (const [k, x] of Object.entries(extra)) {
+          const t = x.trim();
+          if (!t) continue;
+          if (k === "nominal" || k === "plus" || k === "minus") {
+            const n = Number(t);
+            if (!Number.isFinite(n)) { numInvalid = true; break; }
+            out[k] = n;
+          } else {
+            out[k] = t;
+          }
+        }
+        const canSubmit = !numInvalid && Object.keys(out).length > 0;
+        return (
+          <button className="btn primary small" disabled={!editable || !canSubmit}
+            title={numInvalid ? "Nominal, +tol, and -tol must be finite numbers" : undefined}
+            onClick={() => { if (editable && canSubmit) void send(out); }}>Set limit</button>
+        );
+      })()}
     </>;
   } else if (q.answer_kind === "part_number") {
     control = <>
@@ -582,22 +641,28 @@ function QuestionCard({ q, v, act }: { q: AsmQuestion; v: AssemblyView; act: (f:
     <div className="dcard asm-q">
       <div className="dc-h"><span className="chip warn">{q.code.replace(/_/g, " ")}</span><b>{q.text}</b></div>
       {q.hint && <div className="muted dc-note">{q.hint}</div>}
-      {q.status === "proposed" && q.proposal && (
+      {editable && q.status === "proposed" && q.proposal && (
         <div className="asm-prop">
           <span>Proposed by <b>{q.proposal.by}</b>: <code>{JSON.stringify(q.proposal.value)}</code>{q.proposal.reason ? <span className="faint"> · {q.proposal.reason}</span> : null}</span>
           <button className="btn small primary" onClick={() => void send(null, true)}>Accept proposal</button>
         </div>
       )}
-      <div className="asm-qrow">
-        {control}
-        {isPathBlocked && (
-          <button type="button" className={`btn small${editPath ? " on" : ""}`} onClick={() => setEditPath((s) => !s)}>
-            Edit Path Waypoints
-          </button>
-        )}
-        <input className="reason-in grow" placeholder="Reason (recorded with the answer)" value={reason} onChange={(e) => setReason(e.target.value)} />
-      </div>
-      {isPathBlocked && editPath && <PathWaypointEditor v={v} q={q} act={act} onDone={() => setEditPath(false)} />}
+      {editable ? (
+        <>
+          <div className="asm-qrow">
+            {control}
+            {isPathBlocked && (
+              <button type="button" className={`btn small${editPath ? " on" : ""}`} onClick={() => setEditPath((s) => !s)}>
+                Edit Path Waypoints
+              </button>
+            )}
+            <input className="reason-in grow" placeholder="Reason (recorded with the answer)" value={reason} onChange={(e) => setReason(e.target.value)} />
+          </div>
+          {isPathBlocked && editPath && <PathWaypointEditor v={v} q={q} act={act} onDone={() => setEditPath(false)} />}
+        </>
+      ) : (
+        <div className="faint">Read-only while assembly is {v.status}.</div>
+      )}
     </div>
   );
 }
@@ -702,7 +767,7 @@ function StructureTab({ v, act, setAsk, onOp }: { v: AssemblyView; act: (f: () =
   const [which, setWhich] = useState<"mbom" | "ebom" | "diff">("mbom");
   const used = useMemo(() => consumedBy(v.operations), [v.operations]);
   const rows = v.bom_rows[which === "ebom" ? "ebom" : "mbom"];
-  const editable = v.status === "drafted" || v.status === "in_review" || v.status === "approved";
+  const editable = v.status === "drafted" || v.status === "in_review";
   const lines = new Map(v.mbom.lines.map((l) => [l.id, l]));
   return (
     <div className="asm-structure">
@@ -779,7 +844,7 @@ function fmtObj(o: unknown): string {
 function RoutingTab({ v, seq, onSeq, act, setAsk }: { v: AssemblyView; seq: number | null; onSeq: (s: number) => void; act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean>; setAsk: (a: Ask) => void }) {
   const ops = [...v.operations].sort((a, b) => a.seq - b.seq);
   const lines = new Map(v.mbom.lines.map((l) => [l.id, l]));
-  const editable = v.status === "drafted" || v.status === "in_review" || v.status === "approved";
+  const editable = v.status === "drafted" || v.status === "in_review";
   const max = Math.max(1, ...ops.map((o) => opMinutes(o, opParts(o, v))));
   const move = (i: number, to: number) => setAsk({
     title: `Move op ${ops[i].seq}`, label: "Reason for the new order", confirm: "Reorder",
@@ -943,26 +1008,50 @@ function WiTab({ v, seq, onSeq }: { v: AssemblyView; seq: number | null; onSeq: 
 function DrawingTab({ v }: { v: AssemblyView }) {
   const built = useMemo(() => {
     const parents = new Set(v.mbom.lines.map((l) => l.parent));
-    const depth = (pn: string): number => { const ln = v.mbom.lines.find((l) => l.child === pn); return ln ? 1 + depth(ln.parent) : 0; };
+    const parentOf = new Map<string, string>();
+    for (const l of v.mbom.lines) if (!parentOf.has(l.child)) parentOf.set(l.child, l.parent);
+    const depthCache = new Map<string, number>();
+    const depth = (pn: string): number => {
+      const hit = depthCache.get(pn);
+      if (hit !== undefined) return hit;
+      const seen = new Set<string>([pn]);
+      let cur = parentOf.get(pn);
+      let d = 0;
+      while (cur !== undefined && !seen.has(cur) && d < 64) {
+        seen.add(cur);
+        d++;
+        const memo = depthCache.get(cur);
+        if (memo !== undefined) { d += memo; break; }
+        cur = parentOf.get(cur);
+      }
+      depthCache.set(pn, d);
+      return d;
+    };
     const nonPh = new Set(v.mbom.lines.filter((l) => l.phantom).map((l) => l.child));
     return [...parents].filter((p) => !nonPh.has(p)).sort((a, b) => depth(b) - depth(a));
   }, [v.mbom]);
-  const [sheet, setSheet] = useState(built.length);
+  const [sheet, setSheet] = useState(built.length || 1);
   const [svg, setSvg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
+    setSheet((s) => (built.length === 0 ? 1 : Math.min(Math.max(1, s), built.length)));
+  }, [v.id, built.length]);
+  useEffect(() => {
     let off = false, url: string | null = null;
     setSvg(null); setErr(null);
+    if (built.length === 0 || sheet < 1 || sheet > built.length) return () => { off = true; };
     (async () => {
       try {
         const t = await (await asmApi()).outputText(v.id, `drawing-${sheet}.svg`);
         // an <img> keeps the page's CSS out of the sheet
-        url = URL.createObjectURL(new Blob([t], { type: "image/svg+xml" }));
-        if (!off) setSvg(url);
+        const nextUrl = URL.createObjectURL(new Blob([t], { type: "image/svg+xml" }));
+        if (off) { URL.revokeObjectURL(nextUrl); return; }
+        url = nextUrl;
+        setSvg(nextUrl);
       } catch (e) { if (!off) setErr(e instanceof Error ? e.message : String(e)); }
     })();
     return () => { off = true; if (url) URL.revokeObjectURL(url); };
-  }, [v.id, sheet, v.status, v.approval_sha256]);
+  }, [v.id, sheet, v.status, v.approval_sha256, built.length]);
   return (
     <div className="asm-drawing">
       <div className="toolbar">
@@ -1000,17 +1089,23 @@ function TravelersTab({ v, act }: { v: AssemblyView; act: (f: () => Promise<unkn
         <div className="seg">{v.serials.map((s) => <button key={s.serial} className={sel === s.serial ? "on" : ""} onClick={() => setSel(s.serial)}>SN {s.serial}</button>)}</div>
         <Docs v={v} inline items={[["traveler-preview.pdf", "DRAFT Preview Traveler (PDF)"]]} />
         <span className="spacer" />
-        <span className="tip" data-tip={canMake ? undefined : "Serials are made from an approved assembly"}>
-          <input className="reason-in num" style={{ width: 80 }} value={sn} onChange={(e) => setSn(e.target.value)} disabled={!canMake} aria-label="Serial number" />
-          <button className="btn small" disabled={!canMake || !sn.trim()} onClick={async () => {
-            if (await act(async () => (await asmApi()).addSerials(v.id, [sn.trim()]), `Serial ${sn.trim()} started`)) { setSel(sn.trim()); setSn(String(v.serials.length + 2).padStart(3, "0")); }
+        <span className="tip" data-tip={!canMake ? "Serials are made from an approved assembly" : !/^[A-Za-z0-9._-]{1,32}$/.test(sn.trim()) || sn.trim() === "." || sn.trim() === ".." ? "Serial must be 1–32 chars (A-Z, 0-9, ., _, -)" : undefined}>
+          <input className="reason-in num" style={{ width: 80 }} value={sn} onChange={(e) => setSn(e.target.value)} disabled={!canMake} aria-label="Serial number" maxLength={32} />
+          <button className="btn small" disabled={!canMake || !/^[A-Za-z0-9._-]{1,32}$/.test(sn.trim()) || sn.trim() === "." || sn.trim() === ".."} onClick={async () => {
+            const cleanSn = sn.trim();
+            if (!/^[A-Za-z0-9._-]{1,32}$/.test(cleanSn) || cleanSn === "." || cleanSn === "..") return;
+            if (await act(async () => (await asmApi()).addSerials(v.id, [cleanSn]), `Serial ${cleanSn} started`)) { setSel(cleanSn); setSn(String(v.serials.length + 2).padStart(3, "0")); }
           }}>Start serial</button>
         </span>
       </div>
       {!unit ? <div className="dc-empty muted">{canMake ? "Start a serial to get its traveler: one sign-off per op, with the measured values." : "Approve the assembly to start serials."}</div> : (
         <>
           <div className="asm-docs">
-            <Docs v={v} items={[[`traveler-${unit.serial}.html`, "Traveler (tablet view)"], [`traveler-${unit.serial}.pdf`, "Print"]]} />
+            {/^[A-Za-z0-9._-]{1,32}$/.test(unit.serial) && unit.serial !== "." && unit.serial !== ".." ? (
+              <Docs v={v} items={[[`traveler-${unit.serial}.html`, "Traveler (tablet view)"], [`traveler-${unit.serial}.pdf`, "Print"]]} />
+            ) : (
+              <span className="faint">Invalid serial identifier</span>
+            )}
             <span className="faint num">Built to approval {unit.mbom_sha256.slice(0, 12)} · {Object.values(unit.ops).filter((o) => o.status === "done").length}/{ops.length} signed · {hasActual ? `actual ${totActual.toFixed(0)} / ${totPlan.toFixed(0)} min` : `planned ${totPlan.toFixed(0)} min`}</span>
           </div>
           <table className="grid asm-tr">
@@ -1053,12 +1148,18 @@ function TravelersTab({ v, act }: { v: AssemblyView; act: (f: () => Promise<unkn
                         : isNext ? (
                           <div className="tr-sign">
                             <input className="reason-in" placeholder="NCR no. if out" value={ncr[o.seq] ?? ""} onChange={(e) => setNcr({ ...ncr, [o.seq]: e.target.value })} />
-                            <button className="btn small primary" onClick={() => {
+                            <button className="btn small primary" disabled={(() => {
+                              const rawAct = (actual[o.seq] ?? "").trim();
+                              if (!rawAct) return false;
+                              const n = Number(rawAct);
+                              return !Number.isFinite(n) || n < 0;
+                            })()} onClick={() => {
                               const values: Record<string, string> = {};
                               for (const ip of o.inspection) { const x = vals[`${o.seq}:${ip.id}`]; if (x) values[ip.id] = x; }
                               const rawAct = (actual[o.seq] ?? "").trim();
-                              const actMin = rawAct !== "" ? Number(rawAct) : null;
-                              void act(async () => (await asmApi()).signoff(v.id, unit.serial, o.seq, "done", values, ncr[o.seq], actMin), `Op ${o.seq} signed off`);
+                              const parsedAct = rawAct !== "" ? Number(rawAct) : null;
+                              if (parsedAct != null && (!Number.isFinite(parsedAct) || parsedAct < 0)) return;
+                              void act(async () => (await asmApi()).signoff(v.id, unit.serial, o.seq, "done", values, ncr[o.seq], parsedAct), `Op ${o.seq} signed off`);
                             }}>Sign off</button>
                           </div>
                         ) : <span className="faint">open</span>}
@@ -1078,7 +1179,23 @@ function TravelersTab({ v, act }: { v: AssemblyView; act: (f: () => Promise<unkn
 
 function HistoryTab({ id, v }: { id: string; v: AssemblyView }) {
   const [rows, setRows] = useState<HistoryRow[] | null>(null);
-  useEffect(() => { let off = false; (async () => { const r = await (await asmApi()).history(id); if (!off) setRows(r); })(); return () => { off = true; }; }, [id, v]);
+  const [err, setErr] = useState<string | null>(null);
+  const stamp = `${v.status}|${v.revision}|${v.approval_sha256 ?? ""}|${v.operations.length}|${v.questions.filter((q) => q.status === "answered").length}|${v.waivers?.length ?? 0}`;
+  useEffect(() => {
+    let off = false;
+    setRows(null);
+    setErr(null);
+    (async () => {
+      try {
+        const r = await (await asmApi()).history(id);
+        if (!off) setRows(r);
+      } catch (e) {
+        if (!off) setErr(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => { off = true; };
+  }, [id, stamp]);
+  if (err) return <div className="dc-empty err" role="alert">{err}</div>;
   if (!rows) return <div className="sk-line" style={{ margin: 16, width: 200 }} />;
   return (
     <table className="grid asm-hist">
@@ -1104,7 +1221,17 @@ function AskDialog({ ask, onClose }: { ask: Ask; onClose: () => void }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const ok = ask.optional || reason.trim().length > 0;
-  const go = async () => { setBusy(true); await ask.run(reason.trim()); setBusy(false); onClose(); };
+  const go = async () => {
+    setBusy(true);
+    try {
+      const res = await ask.run(reason.trim());
+      if (res !== false) onClose();
+    } catch {
+      /* error handled by caller */
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Dialog title={ask.title} onClose={onClose} footer={<>
       <span className="spacer" />
@@ -1112,7 +1239,7 @@ function AskDialog({ ask, onClose }: { ask: Ask; onClose: () => void }) {
       <button className="btn primary" disabled={!ok || busy} onClick={() => void go()}>{busy ? "Working…" : ask.confirm}</button>
     </>}>
       <label className="form"><span>{ask.label}</span>
-        <input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && ok) void go(); }} />
+        <input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && ok && !busy) void go(); }} />
       </label>
     </Dialog>
   );
@@ -1124,14 +1251,15 @@ function WaiveGateDialog({ check, v, me, act, onClose }: {
   act: (f: () => Promise<unknown>, ok?: string) => Promise<boolean>; onClose: () => void;
 }) {
   const ops = [...v.operations].sort((a, b) => a.seq - b.seq);
-  const defaultRole: string = me?.roles?.find((r) => WAIVER_ROLES.includes(r)) ?? "approver";
+  const heldRoles = WAIVER_ROLES.filter((r) => (me?.roles as readonly string[] | undefined)?.includes(r));
+  const defaultRole: string = heldRoles[0] ?? "";
   const [role, setRole] = useState<string>(defaultRole);
   const [opSeq, setOpSeq] = useState<string>("");
   const [partRef, setPartRef] = useState<string>("");
   const [reason, setReason] = useState<string>("");
   const [busy, setBusy] = useState(false);
 
-  const ok = waiverReasonOk(reason) && role.trim().length > 0;
+  const ok = waiverReasonOk(reason) && heldRoles.includes(role.trim());
   const submit = async () => {
     if (!ok || busy) return;
     setBusy(true);
@@ -1156,8 +1284,10 @@ function WaiveGateDialog({ check, v, me, act, onClose }: {
       <div className="form">
         <label>
           <span>Approver role *</span>
-          <select value={role} onChange={(e) => setRole(e.target.value)} disabled={busy}>
-            {WAIVER_ROLES.map((r) => <option key={r} value={r}>{r.replace(/_/g, " ")}</option>)}
+          <select value={role} onChange={(e) => setRole(e.target.value)} disabled={busy || heldRoles.length === 0}>
+            {heldRoles.length === 0
+              ? <option value="">No waiver role held</option>
+              : heldRoles.map((r) => <option key={r} value={r}>{r.replace(/_/g, " ")}</option>)}
           </select>
         </label>
         <label>

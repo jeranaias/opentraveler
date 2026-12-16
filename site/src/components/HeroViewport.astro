@@ -99,11 +99,13 @@ const facts = (p: any) => [p.faces !== null && `${p.faces} faces`, p.features !=
   let timer = 0;
   let visible = true;
   let holdUntil = 0;
+  let disposed = false;
   root.style.setProperty('--cycle', `${CYCLE / 1000}s`);
 
   const facts = (p: any) => [p.faces !== null && `${p.faces} faces`, p.features !== null && `${p.features} features`].filter(Boolean).join(' · ');
 
   function setPart(i: number, user = false) {
+    if (disposed || !data.length) return;
     index = (i + data.length) % data.length;
     const p = data[index];
     cap.querySelector('.pn')!.textContent = `${p.pn} rev ${p.rev}`;
@@ -113,10 +115,11 @@ const facts = (p: any) => [p.faces !== null && `${p.faces} faces`, p.features !=
     dots.forEach((d) => d.setAttribute('aria-pressed', 'false'));
     void root.offsetWidth;
     dots[index].setAttribute('aria-pressed', 'true');
-    if (viewer) viewer.show(index);
+    if (viewer) viewer.show(index).catch(() => {});
     else if (posterL) {
       root.classList.add('swap');
       setTimeout(() => {
+        if (disposed) return;
         posterL.src = p.img; posterL.alt = `${p.pn} ${p.desc}`;
         if (posterD && p.imgDark) posterD.src = p.imgDark;
         root.classList.remove('swap');
@@ -129,20 +132,25 @@ const facts = (p: any) => [p.faces !== null && `${p.faces} faces`, p.features !=
 
   function schedule() {
     clearTimeout(timer);
-    if (reduced) return;
+    if (reduced || disposed) return;
     root.classList.add('cycling');
     timer = window.setTimeout(() => {
+      if (disposed) return;
       if (!visible || document.hidden || performance.now() < holdUntil) { schedule(); return; }
       setPart(index + 1);
     }, CYCLE);
   }
 
   dots.forEach((d) => d.addEventListener('click', () => setPart(Number(d.dataset.i), true)));
-  new IntersectionObserver((es) => {
+  const io = new IntersectionObserver((es) => {
     visible = es[0].isIntersecting;
-    viewer?.setRunning(visible);
-  }).observe(root);
-  document.addEventListener('visibilitychange', () => viewer?.setRunning(!document.hidden && visible));
+    viewer?.setRunning(visible && !document.hidden);
+  });
+  io.observe(root);
+  const onVis = () => viewer?.setRunning(!document.hidden && visible);
+  const onTheme = (e: any) => viewer?.setTheme(e.detail === 'dark');
+  document.addEventListener('visibilitychange', onVis);
+  document.addEventListener('themechange', onTheme);
   root.addEventListener('pointerdown', () => {
     holdUntil = performance.now() + 10000;
     root.classList.add('paused');
@@ -154,14 +162,28 @@ const facts = (p: any) => [p.faces !== null && `${p.faces} faces`, p.features !=
   }
 
   async function upgrade() {
-    if (reduced || !wide || !data.every((p: any) => p.glb) || !webgl()) return;
+    if (disposed || viewer || reduced || !wide || !data.length || !data.every((p: any) => p.glb) || !webgl()) return;
     const { mountHero3D } = await import('../scripts/hero3d');
     const dark = document.documentElement.dataset.theme === 'dark';
-    viewer = await mountHero3D(root.querySelector('.vp-gl')!, data, dark);
+    const v = await mountHero3D(root.querySelector('.vp-gl')!, data, dark);
+    if (disposed) { v.dispose(); return; }
+    viewer = v;
     await viewer.show(index);
-    root.classList.add('live');
-    document.addEventListener('themechange', (e: any) => viewer.setTheme(e.detail === 'dark'));
+    if (!disposed) root.classList.add('live');
   }
+
+  function cleanup() {
+    if (disposed) return;
+    disposed = true;
+    clearTimeout(timer);
+    io.disconnect();
+    document.removeEventListener('visibilitychange', onVis);
+    document.removeEventListener('themechange', onTheme);
+    viewer?.dispose();
+    viewer = null;
+  }
+  addEventListener('pagehide', cleanup, { once: true });
+  document.addEventListener('astro:before-swap', cleanup, { once: true });
 
   schedule();
   const idle = (cb: () => void) => ('requestIdleCallback' in window ? (window as any).requestIdleCallback(cb, { timeout: 2500 }) : setTimeout(cb, 1200));

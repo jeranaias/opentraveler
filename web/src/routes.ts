@@ -11,21 +11,33 @@ export const loadAssemblies = () => import("./asm/AssembliesList");
 export const loadAssembly = () => import("./asm/AssemblyPage");
 export const loadUpload = () => import("./screens/UploadDialog");
 
-let reviewPreloaded = false;
+let reviewPromise: Promise<void> | null = null;
 /** Fetch the part page's code (and three.js) ahead of a click. */
-export function preloadReview() {
-  if (reviewPreloaded) return;
-  reviewPreloaded = true;
-  void loadReview()
-    .then(() => Promise.all([import("./three/glbClient"), import("./components/Viewer")]))
-    .then(([g, v]) => { g.warmGlb(); v.prewarmStage(); })
-    .catch(() => { reviewPreloaded = false; });
+export function preloadReview(): Promise<void> {
+  if (reviewPromise) return reviewPromise;
+  reviewPromise = loadReview()
+    .then(async () => {
+      const results = await Promise.allSettled([
+        import("./three/glbClient").then((g) => g.warmGlb()),
+        import("./components/Viewer").then((v) => v.prewarmStage()),
+      ]);
+      for (const r of results) {
+        if (r.status === "rejected") console.warn("Review prewarm step failed:", r.reason);
+      }
+    })
+    .catch((err) => {
+      console.warn("Failed to preload review chunk:", err);
+      reviewPromise = null;
+    });
+  return reviewPromise;
 }
 
 /** Run `fn` when the browser is idle (or soon, where requestIdleCallback is missing). */
 export function whenIdle(fn: () => void, timeout = 2000): () => void {
+  if (typeof window === "undefined") return () => {};
   const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (h: number) => void };
   if (w.requestIdleCallback) { const h = w.requestIdleCallback(fn, { timeout }); return () => w.cancelIdleCallback?.(h); }
-  const t = window.setTimeout(fn, 300);
+  const delay = Number.isFinite(timeout) ? Math.min(Math.max(0, timeout), 300) : 300;
+  const t = window.setTimeout(fn, delay);
   return () => window.clearTimeout(t);
 }

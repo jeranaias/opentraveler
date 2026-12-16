@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import argparse
 import cProfile
+import inspect
 import io
 import json
 import math
 import os
 import pstats
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -37,10 +39,16 @@ def set_idle_priority() -> None:
     """Lower this process (and spawned children on POSIX) to Idle / nice 19."""
     if os.name == "nt":
         import ctypes
+        from ctypes import wintypes
 
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentProcess.argtypes = []
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k32.SetPriorityClass.restype = wintypes.BOOL
         h = k32.GetCurrentProcess()
-        k32.SetPriorityClass(h, 0x00000040)  # IDLE_PRIORITY_CLASS
+        if not k32.SetPriorityClass(h, 0x00000040):  # IDLE_PRIORITY_CLASS
+            print(f"warning: SetPriorityClass failed (winerror={ctypes.get_last_error()})", file=sys.stderr)
     else:
         try:
             os.nice(19)
@@ -471,8 +479,9 @@ def build_synthetic_assembly(
     meta = bom_io.sequence_meta(json.dumps(sequence))
     d.tolerances, d.sequence_schema = meta["tolerances"], meta.get("schema")
 
-    # Compute mesh stats
+    # Compute mesh stats and prune unreferenced template aliases
     used_pns = {ln.child for ln in d.mbom.lines} | {pn for pn, it in d.mbom.items.items() if it.kind == "fixture"}
+    meshes = {pn: m for pn, m in meshes.items() if pn in used_pns}
     total_tris = sum(len(meshes[pn].f) for pn in used_pns if pn in meshes)
     total_verts = sum(len(meshes[pn].v) for pn in used_pns if pn in meshes)
     stats = {
@@ -661,6 +670,7 @@ def build_150_part_60_op_assembly(
     d.tolerances, d.sequence_schema = meta["tolerances"], meta.get("schema")
 
     used_pns = {ln.child for ln in d.mbom.lines} | {pn for pn, it in d.mbom.items.items() if it.kind == "fixture"}
+    meshes = {pn: m for pn, m in meshes.items() if pn in used_pns}
     total_tris = sum(len(meshes[pn].f) for pn in used_pns if pn in meshes)
     total_verts = sum(len(meshes[pn].v) for pn in used_pns if pn in meshes)
     stats = {
@@ -677,11 +687,71 @@ def build_150_part_60_op_assembly(
 
 
 def verdict_signature(c) -> list[tuple]:
-    """Canonical verdict tuples for exact comparison."""
-    return sorted(
-        (cl.kind, cl.op, cl.a, cl.b, cl.allowed)
+    """Canonical verdict tuples for exact + quantized-depth/fraction comparison."""
+    rows = [
+        (
+            str(cl.kind),
+            int(cl.op),
+            str(cl.a),
+            str(cl.b),
+            "" if cl.allowed is None else str(cl.allowed),
+            round(float(cl.depth_mm), 1) if cl.depth_mm is not None else 0.0,
+            round(float(cl.fraction), 2) if cl.fraction is not None else -1.0,
+        )
         for cl in c.clashes
-    )
+    ]
+    return sorted(rows)
+
+
+def _analyse(d, meshes: dict, workers: int):
+    capped = max(1, min(int(workers), 6))
+    params = inspect.signature(collide.analyse).parameters
+    if "workers" in params:
+        return collide.analyse(d, meshes, workers=capped)
+    return collide.analyse(d, meshes)
+
+
+def _assert_expected_clashes(res, stats: dict) -> bool:
+    got_path = {cl.op for cl in res.clashes if cl.kind == "path"}
+    got_inter = {cl.op for cl in res.clashes if cl.kind == "interference"}
+    miss_path = sorted(set(stats.get("expected_path_hits", [])) - got_path)
+    miss_inter = sorted(set(stats.get("expected_interferences", [])) - got_inter)
+    if miss_path or miss_inter:
+        print(
+            f"ERROR: missed planted clashes (path={miss_path}, interference={miss_inter})",
+            file=sys.stderr,
+        )
+        return False
+    return True
+
+
+def _json_default(obj):
+    if isinstance(obj, np.floating):
+        return float(obj)
+    if isinstance(obj, np.integer):
+        return int(obj)
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def _write_report(out_path: str | Path, report: dict) -> Path:
+    dest = Path(out_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(report, indent=2, default=_json_default) + "\n"
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp", delete=False
+        ) as fh:
+            tmp_name = fh.name
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, dest)
+        tmp_name = None
+    finally:
+        if tmp_name is not None:
+            Path(tmp_name).unlink(missing_ok=True)
+    return dest
 
 
 def main() -> None:
@@ -710,13 +780,15 @@ def main() -> None:
     if args.mode == "stats":
         return
 
+    capped_workers = max(1, min(int(args.workers), 6))
+
     if args.mode == "bench150":
         t0 = time.perf_counter()
-        res = collide.analyse(d, meshes, workers=min(args.workers, 6))
+        res = _analyse(d, meshes, capped_workers)
         dt = time.perf_counter() - t0
         report = {
             "stats": stats,
-            "workers": min(args.workers, 6),
+            "workers": capped_workers,
             "elapsed_s": round(dt, 3),
             "clashes": [cl.model_dump() for cl in res.clashes],
             "n_path_clashes": sum(1 for cl in res.clashes if cl.kind == "path"),
@@ -724,11 +796,13 @@ def main() -> None:
             "decimation_max_error_mm": getattr(res, "decimation_error_mm", None),
         }
         print(f"BENCH150 ({stats['n_parts']} parts, {stats['n_ops']} ops, {stats['total_triangles']:,} tris, "
-              f"workers={min(args.workers, 6)}): {dt:.2f}s (target < 120s)")
+              f"workers={capped_workers}): {dt:.2f}s (target < 120s)")
         print(f"  clashes: {len(res.clashes)} (path={report['n_path_clashes']}, "
               f"interference={report['n_interference_clashes']})")
         if args.out:
-            Path(args.out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+            _write_report(args.out, report)
+        if not _assert_expected_clashes(res, stats):
+            sys.exit(1)
         return
 
     if args.mode == "profile":
@@ -749,33 +823,32 @@ def main() -> None:
 
     if args.mode == "full":
         t0 = time.perf_counter()
-        kwargs = {}
-        if "workers" in collide.analyse.__code__.co_varnames:
-            kwargs["workers"] = args.workers
-        res = collide.analyse(d, meshes, **kwargs)
+        res = _analyse(d, meshes, capped_workers)
         dt = time.perf_counter() - t0
         report = {
             "stats": stats,
-            "workers": args.workers,
+            "workers": capped_workers,
             "elapsed_s": round(dt, 3),
             "clashes": [cl.model_dump() for cl in res.clashes],
             "n_path_clashes": sum(1 for cl in res.clashes if cl.kind == "path"),
             "n_interference_clashes": sum(1 for cl in res.clashes if cl.kind == "interference"),
             "decimation_max_error_mm": getattr(res, "decimation_error_mm", None),
         }
-        print(f"FULL BENCHMARK ({stats['n_ops']} ops, {stats['total_triangles']:,} tris, workers={args.workers}): "
+        print(f"FULL BENCHMARK ({stats['n_ops']} ops, {stats['total_triangles']:,} tris, workers={capped_workers}): "
               f"{dt:.2f}s (target < 300s)")
         print(f"  clashes: {len(res.clashes)} (path={report['n_path_clashes']}, "
               f"interference={report['n_interference_clashes']})")
         if report["decimation_max_error_mm"] is not None:
             print(f"  conservative envelope error bound: {report['decimation_max_error_mm']} mm")
         if args.out:
-            Path(args.out).write_text(json.dumps(report, indent=2), encoding="utf-8")
+            _write_report(args.out, report)
+        if not _assert_expected_clashes(res, stats):
+            sys.exit(1)
         return
 
     if args.mode == "validate":
         t0 = time.perf_counter()
-        fast = collide.analyse(d, meshes, workers=args.workers)
+        fast = _analyse(d, meshes, capped_workers)
         dt_fast = time.perf_counter() - t0
         t1 = time.perf_counter()
         exact = collide.analyse_exact(d, meshes)
@@ -783,13 +856,15 @@ def main() -> None:
         sig_fast = verdict_signature(fast)
         sig_exact = verdict_signature(exact)
         agree = (sig_fast == sig_exact)
+        planted_ok = _assert_expected_clashes(fast, stats) and _assert_expected_clashes(exact, stats)
         print(f"VALIDATION ({stats['n_ops']} ops, {stats['total_triangles']:,} tris):")
         print(f"  exact: {dt_exact:.2f}s ({len(exact.clashes)} clashes)")
-        print(f"  fast ({args.workers}w): {dt_fast:.2f}s ({len(fast.clashes)} clashes) -> {dt_exact/max(dt_fast, 1e-6):.1f}x")
+        print(f"  fast ({capped_workers}w): {dt_fast:.2f}s ({len(fast.clashes)} clashes) -> {dt_exact/max(dt_fast, 1e-6):.1f}x")
         print(f"  verdict agreement: {'100% IDENTICAL' if agree else 'MISMATCH!'}")
-        if not agree:
-            print("  only in fast:", set(sig_fast) - set(sig_exact))
-            print("  only in exact:", set(sig_exact) - set(sig_fast))
+        if not agree or not planted_ok:
+            if not agree:
+                print("  only in fast:", set(sig_fast) - set(sig_exact))
+                print("  only in exact:", set(sig_exact) - set(sig_fast))
             sys.exit(1)
 
 

@@ -215,9 +215,10 @@ def parse_finish(finish: str | None) -> dict:
     """-> {<process>: bool for each of FINISH_PROCESSES, "unknown": [clauses], "specs":
     [qualifier clauses], "roughness": [Ra clauses], "order": [processes in text order],
     "src": {process: clause}, "hardware_first": bool}.
-    A clause that is only a specification, type, class or colour ("MIL-A-8625 Type II
-    Class 1") qualifies the process before it; a spec that names the process (MIL-A-8625 =
-    anodize) counts as that process even on its own. "as machined" is no finish, and an
+    Delimiters ';', '+', and '/' separate alternative/chained finish clauses; a clause
+    that is only a specification, type, class or colour ("MIL-A-8625 Type II Class 1")
+    qualifies the process before it (or implies its process via ``_SPEC_IMPLIES`` in
+    either 'spec / process' or 'process / spec' order). "as machined" is no finish, and an
     Ra clause ("elsewhere Ra 1.6") is a surface requirement, not a process. Press-in
     hardware goes after the coatings unless the text puts it first ("install PEM nuts,
     then zinc plate")."""
@@ -316,13 +317,16 @@ def single_body_doubts(part: PartInput, geo: PartGeometry) -> list[str]:
     beads = [f.id for f in geo.features if f.kind == K.weld]
     if beads:
         out.append(f"{tag} (fillet weld bead(s) {', '.join(beads)} in the model)")
-    if (not geo.is_sheet_metal and not is_tube_stock(part, geo)
+    has_explicit_stock = bool(geo.stock_size_mm and len(geo.stock_size_mm) == 3 and all(x > 0 for x in geo.stock_size_mm))
+    if (has_explicit_stock and not geo.is_sheet_metal and not is_tube_stock(part, geo)
             and geo.stock.value in ("plate", "bar_rect", "bar_round") and fab_bodies(geo) <= 1):
         s = stock_dims(geo)
         stock_vol = s[0] * s[1] * s[2] * (math.pi / 4 if geo.stock.value == "bar_round" else 1.0)
-        if stock_vol > 0 and geo.removed_volume_mm3 / stock_vol > MAX_REMOVED_SHARE:
-            out.append(f"{tag} (machining would remove {geo.removed_volume_mm3 / stock_vol:.0%} of the "
-                       f"{geo.stock.value.replace('_', ' ')} stock: fabricated or cast?)")
+        if stock_vol > 0:
+            removed_share = min(geo.removed_volume_mm3 / stock_vol, 1.0)
+            if removed_share > MAX_REMOVED_SHARE:
+                out.append(f"{tag} (machining would remove {removed_share:.0%} of the "
+                           f"{geo.stock.value.replace('_', ' ')} stock: fabricated or cast?)")
     if geo.face_count > 0 and geo.features:
         claimed = {i for f in geo.features for i in f.face_ids}
         if claimed:  # hand-built geometry without face ids is not judged
@@ -400,6 +404,19 @@ def _primary_key(geo: PartGeometry, groups: dict[str, list[Feature]]) -> str:
     return default if default in tops else tops[0]
 
 
+def _stock_dim_for_axis(geo: PartGeometry, axis_idx: int) -> float:
+    """Stock dimension corresponding to part bbox axis `axis_idx` (0=X, 1=Y, 2=Z).
+
+    Geometry emits ``stock_size_mm`` sorted largest-first (length, width, thickness) without
+    axis labels, so we pair sorted stock extents with sorted part extents by ascending rank.
+    """
+    p = part_dims(geo)
+    stock_asc = sorted(stock_dims(geo))
+    # Sort part axis indices deterministically (smallest dimension first, breaking ties by axis index).
+    rank = sorted(range(3), key=lambda k: (p[k], k)).index(axis_idx)
+    return stock_asc[rank]
+
+
 def _back_facing_needed(geo: PartGeometry, key: str) -> bool:
     """Stock is thicker than the part along the op-1 direction: the back must be faced
     to size in a second clamping (op 2), whether or not features sit there."""
@@ -407,10 +424,7 @@ def _back_facing_needed(geo: PartGeometry, key: str) -> bool:
         return False
     i = _NAMES_AX.index(key[1])
     part_t = part_dims(geo)[i]
-    stock = sorted(stock_dims(geo))
-    # stock_size is (length, width, thickness) sorted largest-first; match by rank
-    rank = sorted(range(3), key=lambda k: part_dims(geo)[k]).index(i)
-    return stock[rank] > part_t + 0.1
+    return _stock_dim_for_axis(geo, i) > part_t + 0.1
 
 
 def _has_clamp_flats(geo: PartGeometry) -> bool | None:
@@ -528,20 +542,23 @@ def plan_setups(geo: PartGeometry, shop: ShopConfig, mill_feats: list[Feature], 
     ops: list[PlannedOp] = []
     # op 1: the main side (on the 5-axis when sides / compound angles ride along)
     op1 = op2 = None
+    op1_feats = [f.id for f in groups.get(P, [])]
     if five is not None:
         keys = [P] + sides + compound
-        extra = ", ".join(sides + compound)
-        op1 = PlannedOp("mill5", five, "", [f.id for k in keys for f in groups.get(k, [])])
-        op1.ctx["tail"] = f"{P} side and {extra} in one clamping (3+2 indexing)"
-        op1.ctx["orientations"] = len(keys)
-        rule = shop_hold(shop, five, "five_axis", geo)
-        if rule is not None:  # the shop's standing fixture for 3+2 work
-            op1.ctx["shop_fixture"] = rule.fixture
-        else:
-            op1.blockers.append("workholding assumed: part on a fixture plate or dovetail with clearance for the "
-                                f"{extra} faces; confirm the fixture")
-    elif vmc is not None:
-        op1 = PlannedOp("mill", vmc, "", [f.id for f in groups.get(P, [])])
+        five_feats = [f.id for k in keys for f in groups.get(k, [])]
+        if five_feats or need_bulk:
+            extra = ", ".join(sides + compound)
+            op1 = PlannedOp("mill5", five, "", five_feats)
+            op1.ctx["tail"] = f"{P} side and {extra} in one clamping (3+2 indexing)"
+            op1.ctx["orientations"] = len(keys)
+            rule = shop_hold(shop, five, "five_axis", geo)
+            if rule is not None:  # the shop's standing fixture for 3+2 work
+                op1.ctx["shop_fixture"] = rule.fixture
+            else:
+                op1.blockers.append("workholding assumed: part on a fixture plate or dovetail with clearance for the "
+                                    f"{extra} faces; confirm the fixture")
+    elif vmc is not None and (op1_feats or need_bulk):
+        op1 = PlannedOp("mill", vmc, "", op1_feats)
         op1.ctx["tail"] = f"{P} side" + (", face, profile" if prismatic else "")
     if op1 is not None:
         op1.ctx["axis_key"] = P
@@ -576,8 +593,7 @@ def plan_setups(geo: PartGeometry, shop: ShopConfig, mill_feats: list[Feature], 
             op2.ctx["flip"] = True
             if back:
                 i = _NAMES_AX.index(P[1])
-                rank = sorted(range(3), key=lambda k: part_dims(geo)[k]).index(i)
-                op2.ctx["back_skin_mm"] = max((sorted(stock_dims(geo))[rank] - part_dims(geo)[i]) / 2.0, 0.0)
+                op2.ctx["back_skin_mm"] = max((_stock_dim_for_axis(geo, i) - part_dims(geo)[i]) / 2.0, 0.0)
             rule = shop_hold(shop, vmc, "flip", geo) if prismatic and _has_clamp_flats(geo) is False else None
             if rule is not None:  # the shop's default for a flip on the machined profile
                 op2.ctx["shop_fixture"] = rule.fixture
@@ -654,6 +670,15 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
     def on(rule: str) -> bool:
         return enabled is None or rule in enabled
 
+    def weld_on() -> bool:
+        # demo_shop().rules does not list a standalone "weld" entry; treat weld as
+        # enabled unless shop.rules strips cutting/fab rules (or explicitly opts out).
+        if enabled is None or "weld" in enabled:
+            return True
+        if "no_weld" in enabled:
+            return False
+        return bool(enabled & {"stock_prep", "sheet_laser_brake"})
+
     ops: list[PlannedOp] = []
     questions: list[str] = []
     gblock: list[str] = []
@@ -661,9 +686,17 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
     if material_note:
         questions.append(material_note)
     if material is None:
-        # not a global blocker: draft.py marks only the material-dependent lines
+        # Placeholder for non-material-blocked physics only; draft.py blocks readiness when material_placeholder is True.
         material = next((m for m in shop.materials if m.code == "AL6061-T6"), None) or (
             shop.materials[0] if shop.materials else None)
+        if material is not None:
+            if not material_note:
+                questions.append(
+                    f"Material not resolved: assuming {material.code} for provisional physics estimates; confirm material."
+                )
+        else:
+            questions.append("Shop material list is empty: add materials before drafting.")
+            gblock.append("routing incomplete: shop material list is empty")
     for w in geo.warnings:
         questions.append(f"Geometry: {w}.")
         gblock.append(f"geometry: {w}")
@@ -743,33 +776,47 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
         plates = [m for m in geo.members if m.kind == "plate"]
         others = [m for m in geo.members if m.kind != "plate"]
         if plates:
-            blank = max((tuple(sorted((m.bbox.max.x - m.bbox.min.x, m.bbox.max.y - m.bbox.min.y,
-                                       m.bbox.max.z - m.bbox.min.z), reverse=True)) for m in plates),
-                        key=lambda d: d[0] * d[1])
-            wc = need("laser", blank, "laser cutting the plate members")
-            if wc is not None:
-                lf = [f for f in feats if f.kind in HOLE_KINDS | {K.slot}]
-                op = PlannedOp("laser", wc, f"Laser cut {len(plates)} plate member(s) with their holes",
-                               [f.id for f in lf])
-                op.ctx["thickness"] = max(m.thickness_mm for m in plates)
-                cut_ops.append(op)
-                used |= {f.id for f in lf}
+            if on("sheet_laser_brake"):
+                blank = max((tuple(sorted((m.bbox.max.x - m.bbox.min.x, m.bbox.max.y - m.bbox.min.y,
+                                           m.bbox.max.z - m.bbox.min.z), reverse=True)) for m in plates),
+                            key=lambda d: d[0] * d[1])
+                wc = need("laser", blank, "laser cutting the plate members")
+                if wc is not None:
+                    lf = [f for f in feats if f.kind in HOLE_KINDS | {K.slot}]
+                    op = PlannedOp("laser", wc, f"Laser cut {len(plates)} plate member(s) with their holes",
+                                   [f.id for f in lf])
+                    op.ctx["thickness"] = max(m.thickness_mm for m in plates)
+                    cut_ops.append(op)
+                    used |= {f.id for f in lf}
+            else:
+                questions.append("Fabrication rule 'sheet_laser_brake' is disabled in shop.rules: enable it on the "
+                                 "Shop page to include plate laser-cutting operations.")
+                gblock.append("routing incomplete: machining rule 'sheet_laser_brake' is disabled in shop.rules")
         if others:
-            wc, why = pick_wc(shop, "saw", sdims)
+            if on("stock_prep"):
+                wc, why = pick_wc(shop, "saw", sdims)
+                if wc is not None:
+                    cut_ops.append(PlannedOp("stock_saw", wc, f"Saw cut {len(others)} bar / tube member(s)"))
+            elif any(w.kind == "saw" for w in shop.work_centers):
+                questions.append("Machining rule 'stock_prep' is disabled in shop.rules: enable it on the Shop page "
+                                 "to include stock saw-cut operations.")
+        if weld_on():
+            wc = need("weld", pdims, "welding the members")
             if wc is not None:
-                cut_ops.append(PlannedOp("stock_saw", wc, f"Saw cut {len(others)} bar / tube member(s)"))
-        wc = need("weld", pdims, "welding the members")
-        if wc is not None:
-            joints = _contacts(geo)
-            op = PlannedOp("weld", wc, f"Fit up, tack and weld {len(geo.members)} members ({len(joints)} joint(s))")
-            op.ctx["weld_length_mm"] = sum(2 * j[2] for j in joints)
-            op.ctx["members"] = len(geo.members)
-            op.blockers.append("weld sizes and lengths estimated from member contacts; take them from the "
-                               "weld symbols on the print")
-            cut_ops.append(op)
+                joints = _contacts(geo)
+                op = PlannedOp("weld", wc, f"Fit up, tack and weld {len(geo.members)} members ({len(joints)} joint(s))")
+                op.ctx["weld_length_mm"] = sum(2 * j[2] for j in joints)
+                op.ctx["members"] = len(geo.members)
+                op.blockers.append("weld sizes and lengths estimated from member contacts; take them from the "
+                                   "weld symbols on the print")
+                cut_ops.append(op)
+        else:
+            questions.append("Fabrication rule 'weld' is disabled in shop.rules: enable it on the Shop page "
+                             "to generate weldment assembly operations.")
+            gblock.append("routing incomplete: fabrication rule 'weld' is disabled in shop.rules")
     elif fused:
         cut_ops += _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, need, pdims, on,
-                                   questions)
+                                   questions, gblock)
     elif on("stock_prep") and geo.stock.value in ("bar_round", "bar_rect", "plate", "tube"):
         wc, why = pick_wc(shop, "saw", sdims)
         stock_label = "tube" if is_tube_stock(part, geo) else geo.stock.value.replace("_", " ")
@@ -791,6 +838,7 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
             None)
         if wc is None:
             questions.append("No outside-processing work center for heat treat: add the supplier process.")
+            gblock.append(f"routing incomplete: no work center for heat treat {qt}")
         else:
             sf = shop_finish(shop, qt)  # the shop's own heat-treat process for this spec
             swc = next((w for w in shop.work_centers if sf and w.id == sf.work_center_id and fits(w, sdims)), None)
@@ -856,8 +904,14 @@ def plan_operations(part: PartInput, geo: PartGeometry, shop: ShopConfig, materi
     for o in mill_ops:
         if fused:  # held on the welded base plate, not on a turned diameter
             hold = "clamped on the base plate (angle plate or weld fixture)"
-            o.description = "Post-weld " + o.description[0].lower() + o.description[1:].replace(
-                str(o.ctx.get("workholding")), hold)
+            cur_hold = o.ctx.get("workholding")
+            if o.description:
+                body = o.description[0].lower() + o.description[1:]
+                if isinstance(cur_hold, str) and cur_hold:
+                    body = body.replace(cur_hold, hold)
+                o.description = f"Post-weld {body}"
+            else:
+                o.description = f"Post-weld machining, {hold}"
             o.ctx["workholding"] = hold
     machining += mill_ops
     ops += machining
@@ -1135,7 +1189,7 @@ def _post_weld(part: PartInput, feats: list[Feature]) -> set[str]:
     return out
 
 
-def _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, need, pdims, on, questions):
+def _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, need, pdims, on, questions, gblock):
     """Cut the plates (laser, else saw), fit up and weld them, stress relieve when the
     print says so. Holes and slots not machined after welding are cut with the plates."""
     out: list[PlannedOp] = []
@@ -1145,23 +1199,45 @@ def _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, n
     t = max([f.params.get("thickness", 0.0) for f in gus] + [geo.sheet_thickness_mm or 0.0])
     cd = cutting_data(material) if material is not None else None
     cut = [f for f in feats if f.kind in HOLE_KINDS | {K.slot} and f.id not in post]
-    wc = next((w for w in shop.work_centers if w.kind == "laser"), None)
-    maxt = wc_data(wc).max_sheet_mm.get(cd.group, 0.0) if wc is not None and cd is not None else 0.0
-    plate_t = max(t, min(stock_dims(geo)) if not gus else t)
-    if wc is not None and cd is not None and cd.laser_k is not None and plate_t <= maxt + 1e-9:
+    sdims = stock_dims(geo)
+    sdims_desc = sorted(sdims, reverse=True)
+    plate_t = max(t, min(sdims) if not gus else t)
+    plate_dims = (sdims_desc[0], sdims_desc[1], plate_t)
+    wc: WorkCenter | None = None
+    if cd is not None and cd.laser_k is not None:
+        lasers = [
+            w for w in shop.work_centers
+            if w.kind == "laser" and fits(w, plate_dims)
+            and plate_t <= wc_data(w).max_sheet_mm.get(cd.group, 0.0) + 1e-9
+        ]
+        if lasers:
+            lasers.sort(key=lambda w: (w.machine_rate_per_hr, math.prod(w.max_envelope_mm), w.id))
+            wc = lasers[0]
+    if wc is not None:
         op = PlannedOp("laser", wc, f"Laser cut {n} plate member(s) with their holes and slots"
                        + (f" ({len(gus)} gusset(s))" if gus else ""), [f.id for f in cut])
         op.ctx["thickness"] = plate_t
         out.append(op)
         used |= {f.id for f in cut}
     else:
-        wc, why = pick_wc(shop, "saw", stock_dims(geo))
+        _, laser_why = pick_wc(shop, "laser", plate_dims)
+        wc, saw_why = pick_wc(shop, "saw", sdims)
         if wc is not None:
             out.append(PlannedOp("stock_saw", wc, f"Saw cut {n} plate member(s)"))
+        else:
+            if laser_why is None and cd is not None and cd.laser_k is not None:
+                laser_why = f"plate thickness {plate_t:g} mm exceeds laser capacity for {cd.group}"
+            elif laser_why is None:
+                laser_why = f"{material.code if material else 'material'} is not laser-cut"
+            questions.append(
+                f"No work center for cutting the weldment plates (laser: {laser_why}; saw: {saw_why})."
+            )
+            gblock.append(f"routing incomplete: no work center for cutting the weldment plates ({saw_why})")
     wc = need("weld", pdims, "welding the plates")
     if wc is not None:
         length = sum(f.params.get("length", 0.0) for f in beads) or sum(
-            2 * max(v for k, v in f.params.items() if k.startswith("leg_") and not k.endswith("_end"))
+            2 * max((v for k, v in f.params.items() if k.startswith("leg_") and not k.endswith("_end") and v is not None),
+                    default=0.0)
             for f in gus)
         op = PlannedOp("weld", wc, f"Fit up, tack and weld {n} plates ({len(beads) or 'all'} fillet weld(s))",
                        [f.id for f in beads + gus])
@@ -1173,10 +1249,19 @@ def _fused_weldment(part, geo, shop, material, placeholder, feats, used, post, n
         used |= {f.id for f in beads + gus}
     st = _stress_text(part)
     if st and on("outside_finish"):
-        ht = next((w for w in shop.work_centers if w.id == "OSP-HT" and fits(w, pdims)), None)
+        ht = next((w for w in shop.work_centers if w.id == "OSP-HT" and fits(w, pdims)), None) or next(
+            (w for w in shop.work_centers if w.kind == "outside" and "heat" in w.name.lower() and fits(w, pdims)),
+            None,
+        )
         if ht is not None:
             out.append(PlannedOp("outside", ht, "Outside processing: stress relieve after welding, before "
                                  f"machining ({st})"))
+        else:
+            questions.append(
+                f"Stress relief ('{st}') required after welding, but no fitting heat-treat work center is "
+                "available: add the supplier process or a larger furnace."
+            )
+            gblock.append("routing incomplete: no fitting work center for post-weld stress relief")
     return out
 
 

@@ -27,10 +27,13 @@ characteristics, drawing balloons) is the source, so the approval covers it.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
+import os
 import re
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -170,13 +173,19 @@ def sampling_text(c: Characteristic) -> str:
     return f"AQL {s.aql:g}" if s.aql else "AQL"
 
 
+SUPPORTED_UNITS = ("mm", "deg", "kg", "ea")
+
+
 def check_text(c: Characteristic, label: str) -> str:
-    unit = c.unit if c.unit in ("deg", "kg", "ea") else "mm"
+    if c.unit not in SUPPORTED_UNITS:
+        raise ValueError(f"unsupported characteristic unit {c.unit!r} on {c.id}")
+    gauge = (c.gauge or "").strip()
+    gauge_part = f", {gauge}" if gauge else ""
     if is_attribute(c):
-        req = f"pass/fail, {c.gauge}"
+        req = f"pass/fail{gauge_part}"
     else:
         lo, hi = limits(c)
-        req = f"{_num(lo)} to {_num(hi)} {unit}, {c.gauge}"
+        req = f"{_num(lo)} to {_num(hi)} {c.unit}{gauge_part}"
     crit = ", CRITICAL" if c.critical else ""
     return f"Balloon {label}: {feature_description(c)} ({req}, {sampling_text(c)}{crit})"
 
@@ -223,17 +232,19 @@ def tool_item(key: str, shop: ShopConfig | None, mapping: Any) -> str | None:
     return None
 
 
-def _planned(d: Draft, shop: ShopConfig | None) -> dict[int, tuple[Any, Any]]:
+def _planned(d: Draft, shop: ShopConfig | None) -> dict[int, tuple[Any, Any]] | None:
     """The routing planner's own ops for this draft, matched to the draft's ops by work center
-    and features: seq -> (PlannedOp, OpTimes). An op the reviewer changed has no match."""
+    and features: seq -> (PlannedOp, OpTimes). Returns ``None`` if the planner fails (caller
+    emits a planner-failed flag), or ``{}`` when ``shop`` is None."""
     if shop is None:
         return {}
     try:
         from mfgr.routing.draft import _plan
 
         _, timed = _plan(d.part, d.geometry, shop)
-    except Exception:  # noqa: BLE001 - no planner match: tools from the features only
-        return {}
+    except (ImportError, AttributeError, KeyError, TypeError, ValueError, RuntimeError) as exc:
+        log.warning("routing planner failed while resolving floor tools: %s", exc, exc_info=True)
+        return None
     pool = [(po, t) for po, t, _ in timed]
     out: dict[int, tuple[Any, Any]] = {}
     for op in sorted(d.routing.operations, key=lambda o: o.seq):
@@ -245,7 +256,8 @@ def _planned(d: Draft, shop: ShopConfig | None) -> dict[int, tuple[Any, Any]]:
     return out
 
 
-def op_tools(d: Draft, shop: ShopConfig | None, planned: dict[int, tuple[Any, Any]]) -> tuple[dict[int, list[str]], list[int]]:
+def op_tools(d: Draft, shop: ShopConfig | None,
+             planned: dict[int, tuple[Any, Any]] | None) -> tuple[dict[int, list[str]], list[int]]:
     """seq -> tool keys for each machining op, and the seqs whose stock-removal tools could not
     be recovered (the routing was changed after drafting: tools from its features only)."""
     from mfgr.routing.physics import feature_tools
@@ -254,19 +266,20 @@ def op_tools(d: Draft, shop: ShopConfig | None, planned: dict[int, tuple[Any, An
     by_id = {f.id: f for f in d.geometry.features}
     out: dict[int, list[str]] = {}
     partial: list[int] = []
+    planned_map = planned or {}
     for op in d.routing.operations:
         kind = kinds.get(op.work_center_id)
         if kind not in MACHINING_KINDS:
             continue
-        if op.seq in planned and planned[op.seq][1].tools:
-            out[op.seq] = list(planned[op.seq][1].tools)
+        if op.seq in planned_map and planned_map[op.seq][1].tools:
+            out[op.seq] = list(planned_map[op.seq][1].tools)
             continue
         keys: set[str] = set()
         for fid in op.feature_ids:
             if fid in by_id:
                 keys |= feature_tools(d.geometry, by_id[fid], kind == "lathe")
         out[op.seq] = sorted(keys)
-        if op.seq not in planned:
+        if planned is not None and op.seq not in planned_map:
             partial.append(op.seq)
     return out, partial
 
@@ -443,12 +456,20 @@ def workholding(op: Operation, planned: tuple[Any, Any] | None) -> str | None:
 
 def checks_at(d: Draft, op: Operation) -> list[Characteristic]:
     ids = set(op.inspection_characteristic_ids)
+    pos = {id(c): i for i, c in enumerate(d.inspection.characteristics)}
     out = [c for c in d.inspection.characteristics if c.operation_seq == op.seq or c.id in ids]
-    return sorted(out, key=lambda c: (not c.critical, d.inspection.characteristics.index(c)))
+    return sorted(out, key=lambda c: (not c.critical, pos[id(c)]))
+
+
+def _safe_stem(s: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9._-]+", "-", s)
+    s = re.sub(r"\.{2,}", "-", s)
+    s = s.strip(".-")
+    return s or "part"
 
 
 def file_base(d: Draft) -> str:
-    return f"{d.part.part_number}_rev{d.part.revision}".replace("/", "-")
+    return f"{_safe_stem(str(d.part.part_number or ''))}_rev{_safe_stem(str(d.part.revision or ''))}"
 
 
 def setup_image_name(d: Draft, seq: int) -> str:
@@ -466,18 +487,30 @@ def fai_name(d: Draft) -> str:
 _VIEWS: dict[str, FloorView] = {}
 
 
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _key(d: Draft, shop: ShopConfig | None, mapping: Any) -> str:
     """What the view depends on, including the drawing review (a sheet passes review later
     without the draft changing, and the AS9102 forms then go with it)."""
     from mfgr.carbon.mapping import content_hash, drawing_review
 
     glb = d.geometry.glb_path
-    st = Path(glb).stat() if glb and Path(glb).is_file() else None
+    glb_meta = None
+    if glb and Path(glb).is_file():
+        glb_path = Path(glb)
+        st = glb_path.stat()
+        glb_meta = [glb, st.st_size, st.st_mtime_ns, _file_sha256(glb_path)]
     body = [content_hash(d), d.approved_by, d.approved_at, d.approval_sha256, d.status.value,
             d.drawing.model_dump(mode="json"), d.part.notes,
             shop.model_dump(mode="json") if shop else None,
             mapping.model_dump(mode="json") if hasattr(mapping, "model_dump") else None,
-            [glb, st.st_size, st.st_mtime_ns] if st else None, drawing_review(d)[0]]
+            glb_meta, drawing_review(d)[0]]
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -485,13 +518,14 @@ def floor_view(d: Draft, shop: ShopConfig | None, mapping: Any = None) -> FloorV
     """Everything a release writes for the shop floor, from the approved draft."""
     key = _key(d, shop, mapping)
     if key in _VIEWS:
-        return _VIEWS[key]
+        return copy.deepcopy(_VIEWS[key])
     from mfgr.carbon.mapping import drawing_review
     from mfgr.model import approval_problems
 
     labels = char_labels(d)
     flags = balloon_flags(d)
     planned = _planned(d, shop)
+    planned_map = planned or {}
     tools_by_op, partial = op_tools(d, shop, planned)
     kinds = {wc.id: wc.kind for wc in (shop.work_centers if shop else [])}
     groups = machining_setups(d)
@@ -502,6 +536,8 @@ def floor_view(d: Draft, shop: ShopConfig | None, mapping: Any = None) -> FloorV
     ops: dict[int, OpFloor] = {}
     machining = [o for o in sorted(d.routing.operations, key=lambda o: o.seq) if kinds.get(o.work_center_id)
                  in MACHINING_KINDS]
+    machining_pos = {id(o): n for n, o in enumerate(machining, 1)}
+    first_machining = machining[0] if machining else None
     no_image: list[int] = []
     for op in sorted(d.routing.operations, key=lambda o: o.seq):
         kind = kinds.get(op.work_center_id)
@@ -511,9 +547,9 @@ def floor_view(d: Draft, shop: ShopConfig | None, mapping: Any = None) -> FloorV
         image = None
         tools = {k: tool_item(k, shop, mapping) for k in tools_by_op.get(op.seq, [])}
         if kind in MACHINING_KINDS:
-            hold = workholding(op, planned.get(op.seq))
+            hold = workholding(op, planned_map.get(op.seq))
             blocks.append(("h", f"Setup sheet, op {op.seq}"))
-            n = machining.index(op) + 1
+            n = machining_pos[id(op)]
             where = f"Setup {n} of {len(machining)}"
             if g is not None:
                 where += f", part seen from {g.label}"
@@ -550,12 +586,12 @@ def floor_view(d: Draft, shop: ShopConfig | None, mapping: Any = None) -> FloorV
                        for k, r in tools.items()]
         notes: list[str] = []
         if kind in MACHINING_KINDS:
-            if op is machining[0]:
+            if op is first_machining:
                 gs = d.geometry
                 notes.append(f"Stock: {gs.stock.value.replace('_', ' ')} "
                              + " x ".join(f"{x:g}" for x in gs.stock_size_mm) + f" mm, {d.part.material or 'material not set'}")
             notes += list(d.part.notes)
-            if op.seq in partial:
+            if planned is None or op.seq in partial:
                 notes.append("Tool list from the features only: stock-removal tools are not listed")
             if image:
                 notes.append(f"Setup picture: {image} on the item's Files tab, and on the Setup step")
@@ -576,7 +612,10 @@ def floor_view(d: Draft, shop: ShopConfig | None, mapping: Any = None) -> FloorV
                      + "; ".join(f"{tool_name(k)} ({'ops' if len(s) > 1 else 'op'} {', '.join(map(str, s))})"
                                  for k, s in sorted(unmapped.items()))
                      + ". Map them on the Shop page (Tools) or in the Carbon mapping")
-    if partial:
+    if planned is None:
+        flags.append(f"{TOOLS_FLAG} routing planner failed; machining operation tool lists come from the "
+                     "features only (face mill and roughing tools for stock removal not listed)")
+    elif partial:
         flags.append(f"{TOOLS_FLAG} ops {', '.join(map(str, partial))} were changed after drafting; their tool "
                      "lists come from the features only (face mill and roughing tools for stock removal not listed)")
     if no_image:
@@ -599,7 +638,7 @@ def floor_view(d: Draft, shop: ShopConfig | None, mapping: Any = None) -> FloorV
     if len(_VIEWS) > 64:
         _VIEWS.clear()
     _VIEWS[key] = view
-    return view
+    return copy.deepcopy(view)
 
 
 # ---------------------------------------------------------------- files
@@ -615,63 +654,95 @@ def _normalize_xlsx(path: Path, stamp: str) -> None:
     stamp = stamp.replace("+00:00", "Z")
     with zipfile.ZipFile(path) as z:
         entries = [(i.filename, z.read(i.filename)) for i in z.infolist()]
-    tmp = path.with_suffix(".tmp")
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-        for name, data in sorted(entries, key=lambda e: e[0] != "[Content_Types].xml"):
-            if name == "docProps/core.xml":
-                data = re.sub(rb"(<dcterms:(?:created|modified)[^>]*>)[^<]*(</dcterms)",
-                              lambda m: m.group(1) + stamp.encode() + m.group(2), data)
-            info = zipfile.ZipInfo(name, date_time=(2000, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o600 << 16
-            z.writestr(info, data)
-    tmp.replace(path)
+    fd, tmp_str = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    os.close(fd)
+    tmp = Path(tmp_str)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, data in sorted(entries, key=lambda e: e[0] != "[Content_Types].xml"):
+                if name == "docProps/core.xml":
+                    data = re.sub(rb"(<dcterms:(?:created|modified)[^>]*>)[^<]*(</dcterms)",
+                                  lambda m: m.group(1) + stamp.encode() + m.group(2), data)
+                info = zipfile.ZipInfo(name, date_time=(2000, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = 0o600 << 16
+                z.writestr(info, data)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def floor_files(d: Draft, shop: ShopConfig | None, mapping: Any = None,
                 out_dir: str | Path | None = None) -> dict[str, str]:
     """Write the item files the view names (setup pictures, traveler, AS9102 forms) and return
     {file name: local path}. Byte-stable for the same draft, so a re-release uploads nothing."""
-    import tempfile
-
     view = floor_view(d, shop, mapping)
     if not view.files:
         return {}
     root = Path(out_dir) if out_dir else Path(tempfile.gettempdir()) / "mfgr-floor" / _key(d, shop, mapping)[:20]
     root.mkdir(parents=True, exist_ok=True)
+    root_resolved = root.resolve()
     out: dict[str, str] = {}
     from mfgr.exports._common import PrintInfo
 
     printed = PrintInfo(printed_by="Carbon release", printed_at=d.approved_at)
     for name, kind in view.files.items():
-        p = root / name
+        if not name or Path(name).name != name or "/" in name or "\\" in name or ".." in name or ":" in name:
+            raise ValueError(f"unsafe floor file name {name!r}")
+        p = (root_resolved / name).resolve()
+        if not p.is_relative_to(root_resolved):
+            raise ValueError(f"floor file path escapes output directory: {name!r}")
         if not p.is_file():
-            part = p.with_name(p.name + ".part")
             if kind == "setup":
-                from mfgr.carbon.setup_image import render_setup_png
+                m = re.search(r"_op(\d+)_setup\.png$", name)
+                if not m:
+                    msg = f"{SETUP_IMAGE_FLAG} could not parse operation sequence from {name!r}; skipped"
+                    log.warning(msg)
+                    view.flags.append(msg)
+                    continue
+                seq = int(m.group(1))
+                op_floor = view.ops.get(seq)
+                if op_floor is None or op_floor.setup is None:
+                    msg = f"{SETUP_IMAGE_FLAG} op {seq} missing setup orientation for {name!r}; skipped"
+                    log.warning(msg)
+                    view.flags.append(msg)
+                    continue
+            fd, part_str = tempfile.mkstemp(dir=root_resolved, prefix=f".{name}.", suffix=".part")
+            os.close(fd)
+            part = Path(part_str)
+            try:
+                if kind == "setup":
+                    from mfgr.carbon.setup_image import render_setup_png
 
-                seq = int(re.search(r"_op(\d+)_setup\.png$", name).group(1))
-                g = view.ops[seq].setup
-                part.write_bytes(render_setup_png(d.geometry.glb_path, g.axis, set(g.faces), g.color,
-                                                  _op_faces(d, seq)))
-            elif kind == "traveler":
-                from mfgr.exports.traveler import write_traveler
+                    g = op_floor.setup
+                    part.write_bytes(render_setup_png(d.geometry.glb_path, g.axis, set(g.faces), g.color,
+                                                      _op_faces(d, seq)))
+                elif kind == "traveler":
+                    from mfgr.exports.traveler import write_traveler
 
-                write_traveler(d, part, shop, content_sha256=d.approval_sha256, printed=printed, invariant=True)
-            elif kind == "fai":
-                from mfgr.exports import as9102
+                    write_traveler(d, part, shop, content_sha256=d.approval_sha256, printed=printed, invariant=True)
+                elif kind == "fai":
+                    from mfgr.exports import as9102
 
-                forms = as9102.build_forms(d, shop, "mm", content_sha256=d.approval_sha256, printed=printed)
-                as9102.write_xlsx(forms, part)
-                _normalize_xlsx(part, d.approved_at or "")
-            part.replace(p)
+                    forms = as9102.build_forms(d, shop, "mm", content_sha256=d.approval_sha256, printed=printed)
+                    as9102.write_xlsx(forms, part)
+                    _normalize_xlsx(part, d.approved_at or "")
+                else:
+                    raise ValueError(f"unknown floor file kind {kind!r} for {name!r}")
+                os.replace(part, p)
+            except BaseException:
+                part.unlink(missing_ok=True)
+                raise
         out[name] = str(p)
     return out
 
 
 def _op_faces(d: Draft, seq: int) -> set[int]:
     by_id = {f.id: f for f in d.geometry.features}
-    op = next(o for o in d.routing.operations if o.seq == seq)
+    op = next((o for o in d.routing.operations if o.seq == seq), None)
+    if op is None:
+        return set()
     return {face for fid in op.feature_ids if fid in by_id for face in by_id[fid].face_ids}
 
 

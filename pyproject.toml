@@ -31,7 +31,7 @@ mfgr-shopio = "mfgr.shopio.__main__:main"
 mfgr-mcp = "mfgr.mcp.server:main"
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "pytest-timeout>=2.3,<3", "ruff==0.8.6"]
+dev = ["pytest>=8,<10", "pytest-timeout>=2.3,<3", "pyyaml>=6.0.2", "ruff==0.8.6"]
 
 [build-system]
 requires = ["hatchling"]

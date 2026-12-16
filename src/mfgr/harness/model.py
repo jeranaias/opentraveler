@@ -7,8 +7,14 @@ points, and deterministic Harness BOM + mass roll-ups. Units: mm, g, kg, V.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
+import re
+import stat
+import tempfile
+import threading
 from pathlib import Path
 from typing import Literal
 
@@ -18,12 +24,14 @@ from pydantic import BaseModel, Field
 AWG_TO_MM2: dict[int, float] = {
     10: 5.26, 12: 3.31, 14: 2.08, 16: 1.31, 18: 0.82,
     20: 0.52, 22: 0.33, 24: 0.20, 26: 0.13, 28: 0.08,
+    29: 0.0647, 30: 0.0509,
 }
 
 #: Approximate insulated aircraft/industrial hook-up wire linear mass (g/m) by AWG.
 AWG_GRAMS_PER_M: dict[int, float] = {
     10: 54.0, 12: 35.0, 14: 22.5, 16: 14.5, 18: 9.8,
     20: 6.4, 22: 4.3, 24: 2.9, 26: 2.0, 28: 1.4,
+    29: 1.0, 30: 0.7,
 }
 
 #: Approximate nominal conductor circular-mil area (CMA) by AWG (SAE AS22759/16 & /32 19-strand).
@@ -146,11 +154,20 @@ class Connector(BaseModel):
     contacts_included: bool = False
     mating_mpn: str = ""
     in_bom: bool = True
-    mass_g: float = 0.0
+    mass_g: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     pins: list[Pin] = Field(default_factory=list)
 
     def pin_map(self) -> dict[str, Pin]:
-        return {p.pin: p for p in self.pins}
+        out: dict[str, Pin] = {}
+        dups: list[str] = []
+        for p in self.pins:
+            if p.pin in out:
+                dups.append(p.pin)
+            else:
+                out[p.pin] = p
+        if dups:
+            raise ValueError(f"connector {self.id} has duplicate pin id(s): {', '.join(sorted(set(dups)))}")
+        return out
 
     @property
     def effective_pin_count(self) -> int:
@@ -175,7 +192,7 @@ class Splice(BaseModel):
     bundle_id: str | None = None
     formboard_xy: tuple[float, float] | None = None
     station_mm: float | None = None
-    mass_g: float = 1.5
+    mass_g: float = Field(default=1.5, ge=0, allow_inf_nan=False)
 
 
 class Wire(BaseModel):
@@ -192,7 +209,7 @@ class Wire(BaseModel):
     gauge_mm2: float | None = None
     color: str = "WH"  # IEC 60757 code ("RD", "BK", "WH/BU")
     spec: str = "M22759/32"
-    length_mm: float
+    length_mm: float = Field(gt=0, allow_inf_nan=False)
     shielded: bool = False
     shield_group: str | None = None
     twisted_group: str | None = None
@@ -221,12 +238,16 @@ class Wire(BaseModel):
         if self.gauge_mm2 is not None:
             return self.gauge_mm2
         if self.gauge_awg is not None:
-            return AWG_TO_MM2.get(self.gauge_awg, 0.5)
+            if self.gauge_awg not in AWG_TO_MM2:
+                raise ValueError(f"Unknown AWG gauge {self.gauge_awg}: not in AWG_TO_MM2 lookup table")
+            return AWG_TO_MM2[self.gauge_awg]
         return 0.5
 
     @property
     def mass_g(self) -> float:
-        if self.gauge_awg is not None and self.gauge_awg in AWG_GRAMS_PER_M:
+        if self.gauge_awg is not None:
+            if self.gauge_awg not in AWG_GRAMS_PER_M:
+                raise ValueError(f"Unknown AWG gauge {self.gauge_awg}: not in AWG_GRAMS_PER_M lookup table")
             g_per_m = AWG_GRAMS_PER_M[self.gauge_awg]
         else:
             # Copper ~8.9 g/cm3 + ~40% insulation allowance
@@ -247,7 +268,7 @@ class ClampPoint(BaseModel):
     at_xy: tuple[float, float]  # formboard coordinates (mm)
     station_mm: float | None = None  # distance along trunk from primary datum (mm)
     bundle_id: str = ""
-    mass_g: float = 2.0
+    mass_g: float = Field(default=2.0, ge=0, allow_inf_nan=False)
 
 
 class BundleBranch(BaseModel):
@@ -258,7 +279,7 @@ class BundleBranch(BaseModel):
     to_node: str
     points_xy: list[tuple[float, float]] = Field(default_factory=list)
     length_mm: float | None = None  # if omitted, computed from polyline length
-    diameter_mm: float = 6.0
+    diameter_mm: float = Field(default=6.0, gt=0, allow_inf_nan=False)
     protection: str = "PET BRAID SLEEVE"
     protection_pn: str | None = None
     wire_ids: list[str] = Field(default_factory=list)
@@ -280,11 +301,11 @@ class Bundle(BaseModel):
     domain: str = ""
     protection: str = "PET BRAID SLEEVE"
     protection_pn: str | None = None
-    diameter_mm: float = 8.0
+    diameter_mm: float = Field(default=8.0, gt=0, allow_inf_nan=False)
     branches: list[BundleBranch] = Field(default_factory=list)
     clamps: list[ClampPoint] = Field(default_factory=list)
     polyline_3d_mm: list[tuple[float, float, float]] = Field(default_factory=list)
-    min_separation_mm: float = 0.0
+    min_separation_mm: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     max_clamp_pitch_mm: float | None = None
     clearance_tags: list[str] = Field(default_factory=list)
 
@@ -321,7 +342,7 @@ class HarnessComponent(BaseModel):
     category: Literal["fuse", "relay", "breaker", "diode", "switch", "sensor", "component"] = "component"
     bay: str = ""
     formboard_xy: tuple[float, float] | None = None
-    mass_g: float = 5.0
+    mass_g: float = Field(default=5.0, ge=0, allow_inf_nan=False)
 
 
 class HarnessAccessory(BaseModel):
@@ -331,12 +352,12 @@ class HarnessAccessory(BaseModel):
     part_number: str
     description: str
     spec_or_mpn: str = ""
-    qty: float = 1.0
+    qty: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     unit: str = "ea"
     category: str = "accessory"  # fuse | fuse_holder | relay | gland | tubing | ferrite | marker | accessory
     bay: str = ""
     station_mm: float | None = None
-    mass_g: float = 0.0
+    mass_g: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     ref_des: str = ""
 
 
@@ -374,7 +395,7 @@ class HarnessSpec(BaseModel):
     length_tol_mm: float = 5.0
     length_tol_plus_mm: float | None = None
     length_tol_minus_mm: float | None = None
-    wire_waste_pct: float = 10.0
+    wire_waste_pct: float = Field(default=10.0, ge=0, allow_inf_nan=False)
     domains: list[Domain] = Field(default_factory=list)
     connectors: list[Connector] = Field(default_factory=list)
     splices: list[Splice] = Field(default_factory=list)
@@ -449,7 +470,7 @@ def harness_bom(spec: HarnessSpec) -> list[BomItem]:
                 if c.id not in refs:
                     refs.append(c.id)
                 contacts[p.contact_pn] = (cnt + 1, refs)
-            if p.seal_pn:
+            if p.seal_pn and (p.plugged or not c.contacts_included):
                 cnt, refs = seals.get(p.seal_pn, (0, []))
                 if c.id not in refs:
                     refs.append(c.id)
@@ -475,18 +496,25 @@ def harness_bom(spec: HarnessSpec) -> list[BomItem]:
         desc = s0.name or f"{s0.splice_type.replace('_', ' ').title()} splice"
         add(pn, desc, s0.mpn or s0.splice_type, float(len(grp)), "ea", [s.id for s in grp], "splice")
 
-    # 5. Bulk wire rolled up by (part_number/spec, gauge, color, shielded)
-    wire_groups: dict[tuple[str, str, str, bool], tuple[float, list[str], str]] = {}
+    # 5. Bulk wire rolled up by (part_number, gauge, color, shielded, spec)
+    wire_groups: dict[tuple[str, str, str, bool, str], tuple[float, list[str]]] = {}
     waste_mult = 1.0 + max(0.0, spec.wire_waste_pct) / 100.0
     for w in spec.wires:
         pn = w.part_number or f"WIRE-{w.gauge_awg or w.gauge_mm2}-{w.color}"
-        key = (pn, w.gauge_label, w.color, w.shielded)
-        tot_mm, refs, spc = wire_groups.get(key, (0.0, [], w.spec))
+        key = (pn, w.gauge_label, w.color, w.shielded, w.spec)
+        tot_mm, refs = wire_groups.get(key, (0.0, []))
         refs.append(w.id)
-        wire_groups[key] = (tot_mm + w.length_mm, refs, spc)
-    for (pn, glbl, col, shld), (tot_mm, refs, spc) in wire_groups.items():
-        if "MIL-DTL-17" in spc.upper() or "RG-316" in pn.upper() or "RG316" in pn.upper():
-            desc = f"RF coaxial cable 50 Ohm RG-316 {col}"
+        wire_groups[key] = (tot_mm + w.length_mm, refs)
+    for (pn, glbl, col, shld, spc), (tot_mm, refs) in wire_groups.items():
+        sp_u = spc.upper()
+        pn_u = pn.upper()
+        m_rg = re.search(r"\bRG-?(\d+(?:[A-Z]*(?:/U)?)?)\b", sp_u) or re.search(r"\bRG-?(\d+(?:[A-Z]*(?:/U)?)?)\b", pn_u)
+        if m_rg:
+            rg_tok = f"RG-{m_rg.group(1)}"
+            imp = "50 Ohm " if rg_tok.startswith("RG-316") or "50" in sp_u else ""
+            desc = f"RF coaxial cable {imp}{rg_tok} {col}"
+        elif "MIL-DTL-17" in sp_u:
+            desc = f"RF coaxial cable {spc} {col}"
         else:
             sh_txt = ", shielded" if shld else ""
             desc = f"Hook-up wire {glbl} {col}{sh_txt}"
@@ -558,8 +586,27 @@ def total_wire_length_m(spec: HarnessSpec) -> float:
     return round(sum(w.length_mm for w in spec.wires) / 1000.0, 3)
 
 
-def estimate_mass_kg(spec: HarnessSpec) -> float:
-    """Estimated total harness mass in kg (wires + connectors + splices + clamps + sleeving)."""
+_PROTECTION_MASS_FACTOR: tuple[tuple[tuple[str, ...], float], ...] = (
+    (("HEATSHRINK", "HEAT SHRINK", "HEAT-SHRINK", "RAYCHEM", "DR-25", "POLYOLEFIN"), 2.4),
+    (("CONVOLUTED", "CORRUGATED", "LOOM"), 2.0),
+    (("SPIRAL",), 1.8),
+    (("TAPE", "PTFE", "KAPTON"), 0.9),
+    (("BRAID", "PET"), 1.5),
+)
+
+
+def _sleeving_grams_per_m(protection: str, diameter_mm: float) -> float:
+    """Linear mass (g/m) for bundle protection keyed off protection family and diameter."""
+    pu = (protection or "").upper()
+    factor = 1.5
+    for tokens, rate in _PROTECTION_MASS_FACTOR:
+        if any(tok in pu for tok in tokens):
+            factor = rate
+            break
+    return factor * max(diameter_mm, 3.0)
+
+
+def _raw_mass_g(spec: HarnessSpec) -> float:
     grams = 0.0
     for w in spec.wires:
         grams += w.mass_g
@@ -573,28 +620,134 @@ def estimate_mass_kg(spec: HarnessSpec) -> float:
         grams += sp.mass_g
     for b in spec.bundles:
         for br in b.branches:
-            # Braided sleeving ~12 g/m at 8 mm diameter, scaled linearly with diameter
-            grams += (br.computed_length_mm() / 1000.0) * (1.5 * max(br.diameter_mm, 3.0))
+            prot = br.protection or b.protection
+            grams += (br.computed_length_mm() / 1000.0) * _sleeving_grams_per_m(prot, br.diameter_mm)
         for cl in b.clamps:
             grams += cl.mass_g
     for comp in spec.components:
         grams += comp.mass_g
     for acc in spec.accessories:
         grams += acc.mass_g * acc.qty
-    return round(grams / 1000.0, 4)
+    return grams
 
 
-def load_harness(path: str | Path) -> HarnessSpec:
-    return HarnessSpec.model_validate(json.loads(Path(path).read_text(encoding="utf-8")))
+def estimate_mass_g(spec: HarnessSpec) -> float:
+    """Estimated total harness mass in grams.
+
+    Note: ``Connector.mass_g`` represents the connector assembly mass (housing,
+    contacts, seals, and backshell unless additional hardware is modeled as
+    ``HarnessAccessory`` items). Sleeving mass scales by protection family and
+    branch diameter (braid ~1.5 * max(d, 3.0) g/m).
+    """
+    return round(_raw_mass_g(spec), 2)
 
 
-def save_harness(spec: HarnessSpec, path: str | Path, *, include_bom: bool = False) -> Path:
-    p = Path(path)
+def estimate_mass_kg(spec: HarnessSpec) -> float:
+    """Estimated total harness mass in kg (wires + connectors + splices + clamps + sleeving)."""
+    return round(_raw_mass_g(spec) / 1000.0, 4)
+
+
+_SAVE_LOCKS_GUARD = threading.Lock()
+_SAVE_LOCKS: dict[Path, threading.Lock] = {}
+
+
+def _path_lock(resolved: Path) -> threading.Lock:
+    with _SAVE_LOCKS_GUARD:
+        lk = _SAVE_LOCKS.get(resolved)
+        if lk is None:
+            lk = threading.Lock()
+            _SAVE_LOCKS[resolved] = lk
+        return lk
+
+
+def resolve_harness_path(
+    path: str | Path,
+    *,
+    root: str | Path | None = None,
+    must_exist: bool = True,
+) -> Path:
+    """Validate and resolve a harness JSON path, rejecting traversal and root escapes."""
+    raw_s = str(path)
+    if not raw_s.strip() or "\x00" in raw_s:
+        raise ValueError(f"invalid harness path: {path!r}")
+    p = Path(raw_s)
+    if ".." in p.parts:
+        raise ValueError(f"harness path must not contain '..' traversal segments: {path!r}")
+    if root is not None:
+        base = Path(root).resolve()
+        candidate = (base / p) if not p.is_absolute() else p
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(base):
+            raise ValueError(f"harness path {path!r} escapes allowed root {base}")
+    else:
+        resolved = p.resolve()
+    if must_exist:
+        st = resolved.stat()
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"harness path is not a regular file: {resolved}")
+    return resolved
+
+
+def harness_sha256(spec: HarnessSpec) -> str:
+    """Deterministic SHA-256 hex digest of a HarnessSpec canonical JSON payload."""
+    canonical = json.dumps(spec.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def load_harness(
+    path: str | Path,
+    *,
+    root: str | Path | None = None,
+    verify_bom: bool = True,
+) -> HarnessSpec:
+    p = resolve_harness_path(path, root=root, must_exist=True)
+    payload = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"harness JSON must be an object: {p}")
+    spec_data = {k: v for k, v in payload.items() if k not in ("bom", "sha256")}
+    spec = HarnessSpec.model_validate(spec_data)
+    if verify_bom and "bom" in payload:
+        raw_bom = payload["bom"]
+        if not isinstance(raw_bom, list):
+            raise ValueError("harness JSON 'bom' field must be a list")
+        loaded_bom = [BomItem.model_validate(item) for item in raw_bom]
+        expected_bom = harness_bom(spec)
+        if loaded_bom != expected_bom:
+            raise ValueError("embedded 'bom' in harness JSON does not match computed harness_bom(spec)")
+    if "sha256" in payload:
+        expected_sha = harness_sha256(spec)
+        if payload["sha256"] != expected_sha:
+            raise ValueError(f"harness JSON sha256 mismatch: expected {expected_sha}, got {payload['sha256']!r}")
+    return spec
+
+
+def save_harness(
+    spec: HarnessSpec,
+    path: str | Path,
+    *,
+    include_bom: bool = False,
+    root: str | Path | None = None,
+) -> Path:
+    p = resolve_harness_path(path, root=root, must_exist=False)
     p.parent.mkdir(parents=True, exist_ok=True)
     if include_bom:
         payload = spec.model_dump(mode="json")
         payload["bom"] = [b.model_dump(mode="json") for b in harness_bom(spec)]
-        p.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
+        payload["sha256"] = harness_sha256(spec)
+        text = json.dumps(payload, indent=1) + "\n"
     else:
-        p.write_text(spec.model_dump_json(indent=1) + "\n", encoding="utf-8")
+        text = spec.model_dump_json(indent=1) + "\n"
+    lock = _path_lock(p)
+    with lock:
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{p.name}.", suffix=".tmp", dir=str(p.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fp:
+                fp.write(text)
+                fp.flush()
+                os.fsync(fp.fileno())
+            os.replace(tmp_name, p)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
     return p

@@ -23,7 +23,7 @@ def test_sheet_candidates_cover_a4_to_a2():
 
     assert sheet_candidates("A3") == ["A3", "A4", "A2"]
     assert sheet_candidates("A4") == ["A4", "A3", "A2"]
-    assert sheet_candidates("C")[0] == "C" and "A2" in sheet_candidates("C")
+    assert sheet_candidates("C")[0] == "C" and "B" in sheet_candidates("C")
     assert SHEETS["A2"] == (594.0, 420.0)
 
 
@@ -82,7 +82,9 @@ def test_design_value_and_restate():
     assert design_value(120.495) == 120.5
     assert design_value(48.664) == 48.66
     assert design_value(22.99) == 23.0
-    assert restate("Overall size Y 120.49", 120.4948, 120.5) == "Overall size Y 120.50"
+    # Bound by Measure (REM-OT-1400): only {nominal} placeholders re-state; free text never guesses by proximity
+    assert restate("Overall size Y {nominal}", 120.4948, 120.5) == "Overall size Y 120.50"
+    assert restate("Overall size Y 120.49", 120.4948, 120.5) == "Overall size Y 120.49"
     assert restate("Overall size Y 120.50", 120.495, 120.5) == "Overall size Y 120.50"
     assert restate("F001 position X 40.00 from datum B", 120.4948, 120.5) == "F001 position X 40.00 from datum B"
     assert restate("F001 hole dia 14.00", 14.0, 14.0) == "F001 hole dia 14.00"

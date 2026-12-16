@@ -4,7 +4,7 @@ import type { CharacteristicPatch, Draft, Me, OperationPatch, Vec3 } from "../ty
 import { countFlags, facesFor, flaggedLines, lineKey, mergesFor, pendingMerges, independenceBlock, type AnswerField, type LineRef } from "../flags";
 import { ConfirmLineDialog } from "../components/Review";
 import { Viewer, type ColorGroup, type ColorMode } from "../components/Viewer";
-import { KIND_LABEL, kindColor, machiningSetups, setupColor } from "../setups";
+import { kindColor, kindLabel, machiningSetups, setupColor } from "../setups";
 import { StatusChip } from "../components/Chips";
 import { dialogOpen } from "../components/Dialog";
 import { RoutingTab } from "./RoutingTab";
@@ -55,8 +55,6 @@ const COLOR_KEY = "mfgr.colorMode";
 function loadColorMode(): ColorMode {
   try { const v = localStorage.getItem(COLOR_KEY); return v === "setups" || v === "features" ? v : "plain"; } catch { return "plain"; }
 }
-/** Drafts whose feature replay already ran in this tab. */
-const revealed = new Set<string>();
 
 /** Flag count that counts down (or up) to its new value and pulses on change. */
 function FlagCounter(props: { n: number; accepted?: boolean }) {
@@ -150,6 +148,10 @@ export function DraftReview(props: {
   }, [id]);
   /** "Pick in 3D" for a datum: the next face clicked names it */
   const [datumPick, setDatumPick] = useState<{ letter: string; done: (fid: string) => void } | null>(null);
+  const datumPickRef = useRef(datumPick);
+  datumPickRef.current = datumPick;
+  const revealedRef = useRef<Set<string>>(new Set());
+  const reqSeqRef = useRef(0);
   const [cardFocus, setCardFocus] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -160,10 +162,15 @@ export function DraftReview(props: {
 
   const [pending, setPending] = useState<{ state: string; error: string | null } | null>(null);
   const load = useCallback(async () => {
-    try { setDraft(await (await api()).getDraft(id)); setLoadErr(null); setPending(null); }
-    catch (e) {
+    const seq = ++reqSeqRef.current;
+    try {
+      const next = await (await api()).getDraft(id);
+      if (seq !== reqSeqRef.current) return;
+      setDraft(next); setLoadErr(null); setPending(null);
+    } catch (e) {
+      if (seq !== reqSeqRef.current) return;
       if (e instanceof DraftPending) setPending({ state: e.state, error: e.error });
-      else setLoadErr(String((e as Error).message ?? e));
+      else setLoadErr(e instanceof Error ? e.message : String(e));
     }
   }, [id]);
   useEffect(() => { if (!props.initialDraft) void load(); }, [load, props.initialDraft]);
@@ -175,8 +182,15 @@ export function DraftReview(props: {
   }, [pending, load]);
 
   const run = useCallback(async (fn: () => Promise<Draft>): Promise<boolean> => {
-    try { setDraft(await fn()); return true; }
-    catch (e) { toast(String((e as Error).message ?? e), true); return false; }
+    const seq = ++reqSeqRef.current;
+    try {
+      const next = await fn();
+      if (seq === reqSeqRef.current) setDraft(next);
+      return true;
+    } catch (e) {
+      if (seq === reqSeqRef.current) toast(e instanceof Error ? e.message : String(e), true);
+      return false;
+    }
   }, [toast]);
 
   const flags = useMemo(() => (draft ? countFlags(draft) : null), [draft]);
@@ -382,7 +396,7 @@ export function DraftReview(props: {
         case "c": setColorMode(colorMode === "plain" ? "setups" : colorMode === "setups" ? "features" : "plain"); break;
         case "ArrowLeft": if (setupMode) stepSetup(-1); else return; break;
         case "ArrowRight": if (setupMode) stepSetup(1); else return; break;
-        case "Escape": if (datumPick) setDatumPick(null); else if (setupMode) setSetupMode(false); else if (selected) setSelected(null); else return; break;
+        case "Escape": if (datumPickRef.current) setDatumPick(null); else if (setupMode) setSetupMode(false); else if (selected) setSelected(null); else return; break;
         case "?": setDialog("keys"); break;
         case "1": case "2": case "3": case "4": case "5": case "6": setTab(TABS[Number(e.key) - 1].id); break;
         default: return;
@@ -391,7 +405,7 @@ export function DraftReview(props: {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [draft, flagged, selected, tab, locked, goto, accept, setups, setupMode, stepSetup, colorMode, setColorMode, nextDecision]);
+  }, [draft, flagged, selected, tab, locked, goto, accept, setups, setupMode, stepSetup, colorMode, setColorMode, nextDecision, datumPick]);
 
   const actions: DecideActions = {
     patchOp, patchChar,
@@ -408,7 +422,7 @@ export function DraftReview(props: {
       return ok;
     },
     resolveMerge: (ref, patch) => void resolveMerge(ref, patch),
-    showLine: (ref) => { if (ref === "routing") setTab("routing"); else select(ref); },
+    showLine: (ref) => { if (ref === "routing" || ref === "section:routing") setTab("routing"); else select(ref); },
     pickFace: (letter, done) => { setDatumPick({ letter, done }); toast(`Click a face in the 3D view for datum ${letter}`); },
   };
   const [attachedUrl, setAttachedUrl] = useState<string | null>(null);
@@ -417,7 +431,7 @@ export function DraftReview(props: {
     if (!draft?.part.drawing_pdf) { setAttachedUrl(null); return; }
     void api().then((a) => { if (live) setAttachedUrl(a.attachedDrawingUrl(draft.id)); });
     return () => { live = false; };
-  }, [draft?.id, draft?.part.drawing_pdf]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [draft?.id, draft?.part.drawing_pdf]);
 
   // viewer colour groups for the chosen mode, and the one-off feature replay
   const groups = useMemo<ColorGroup[]>(() => {
@@ -431,7 +445,7 @@ export function DraftReview(props: {
     if (colorMode === "features") {
       const byKind = new Map<string, ColorGroup>();
       for (const f of draft.geometry.features) {
-        const g = byKind.get(f.kind) ?? { key: `kind:${f.kind}`, label: KIND_LABEL[f.kind], color: kindColor(f.kind), faces: [], detail: "" };
+        const g = byKind.get(f.kind) ?? { key: `kind:${f.kind}`, label: kindLabel(f.kind), color: kindColor(f.kind), faces: [], detail: "" };
         g.faces.push(...f.face_ids);
         g.detail = String(Number(g.detail || 0) + 1);
         byKind.set(f.kind, g);
@@ -440,12 +454,20 @@ export function DraftReview(props: {
     }
     return [];
   }, [draft, colorMode, setups]);
+  const revealKey = draft ? `${draft.id}:${draft.geometry.features.length}:${draft.geometry.face_count}` : "";
   const reveal = useMemo<ColorGroup[] | null>(() => {
-    if (!draft || revealed.has(draft.id)) return null;
+    if (!draft || revealedRef.current.has(revealKey)) return null;
     return draft.geometry.features.filter((f) => f.face_ids.length && f.kind !== "planar_face" && f.kind !== "outer_profile")
-      .map((f) => ({ key: f.id, label: `${f.id} ${KIND_LABEL[f.kind]}`, color: kindColor(f.kind), faces: f.face_ids }));
-  }, [draft?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (draft) revealed.add(draft.id); }, [draft?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+      .map((f) => ({ key: f.id, label: `${f.id} ${kindLabel(f.kind)}`, color: kindColor(f.kind), faces: f.face_ids }));
+  }, [draft, revealKey]);
+  useEffect(() => {
+    if (!revealKey) return;
+    if (revealedRef.current.size >= 50) {
+      const first = revealedRef.current.values().next().value;
+      if (first !== undefined) revealedRef.current.delete(first);
+    }
+    revealedRef.current.add(revealKey);
+  }, [revealKey]);
 
   if (loadErr) return <div className="page"><div className="err-box">Could not load draft {id}: {loadErr}</div><a href="#/">Back to parts</a></div>;
   if (pending) {
@@ -463,16 +485,18 @@ export function DraftReview(props: {
   const p = draft.part;
   const bought = p.make_buy === "buy" || draft.routing.family === "buy";
   const flaggedReal = flags.ops + flags.chars + flags.drawing;
-  const approver = !props.me || props.me.roles.includes("approver");
-  const independent = independenceBlock(draft, props.me && props.me.mode !== "local" ? props.me.user : props.reviewer);
+  const approver = !!props.me && (props.me.mode === "local" || (props.me.roles ?? []).includes("approver"));
+  const actorUser = props.me?.user ?? (props.me?.mode === "local" ? props.reviewer : "");
+  const independent = independenceBlock(draft, actorUser);
   const firstMerge = merges[0] ? parseKey(merges[0].ref) : null;
   const missingOps = missingOperations(draft);
   const void_ = draft.approval_void;
   const rel = draft.release;
-  const approveBlock = !approver ? "Approval needs the approver role"
-    : independent ? "Independent approval: you edited this revision"
-      : openCards.length ? `${openCards.length} to decide first`
-        : missingOps.length ? `No operation for ${missingOps.map((m) => `'${m}'`).join(", ")}` : null;
+  const approveBlock = !props.me ? "Sign in required (identity unresolved)"
+    : !approver ? "Approval needs the approver role"
+      : independent ? "Independent approval: you edited this revision"
+        : openCards.length ? `${openCards.length} to decide first`
+          : missingOps.length ? `No operation for ${missingOps.map((m) => `'${m}'`).join(", ")}` : null;
 
   const selLabel = (() => {
     if (!sel) return null;
@@ -480,17 +504,17 @@ export function DraftReview(props: {
     if (sel.kind === "op") {
       const o = draft.routing.operations.find((x) => x.seq === sel.seq);
       if (!o) return null;
-      const kinds = new Map<keyof typeof KIND_LABEL, number>();
+      const kinds = new Map<string, number>();
       for (const f of o.feature_ids) { const k = fmap.get(f)?.kind; if (k) kinds.set(k, (kinds.get(k) ?? 0) + 1); }
       const top = [...kinds].sort((a, b) => b[1] - a[1]);
-      const fs = top.slice(0, 3).map(([k, n]) => `${n} ${KIND_LABEL[k].toLowerCase()}`).join(", ")
+      const fs = top.slice(0, 3).map(([k, n]) => `${n} ${kindLabel(k).toLowerCase()}`).join(", ")
         + (top.length > 3 ? `, ${top.slice(3).reduce((s, [, n]) => s + n, 0)} other` : "");
       return `Op ${o.seq} ${o.work_center_id} · ${fs || "no features"}${faces.length ? ` · ${faces.length} faces` : ""}`;
     }
     const c = draft.inspection.characteristics.find((x) => x.id === sel.id);
     if (!c) return null;
     const f = c.feature_id ? fmap.get(c.feature_id) : null;
-    return `${c.id} ${c.description} · ${f ? `${f.id} ${KIND_LABEL[f.kind].toLowerCase()}` : "whole part"}${faces.length ? ` · ${faces.length} faces` : ""}`;
+    return `${c.id} ${c.description} · ${f ? `${f.id} ${kindLabel(f.kind).toLowerCase()}` : "whole part"}${faces.length ? ` · ${faces.length} faces` : ""}`;
   })();
 
   /** The line a face belongs to, preferring the table that is showing. */
@@ -510,7 +534,7 @@ export function DraftReview(props: {
       if (!feat) { toast("That face is not a feature of the part; pick another"); return; }
       datumPick.done(feat.id);
       setDatumPick(null);
-      toast(`Datum ${datumPick.letter}: ${KIND_LABEL[feat.kind]} ${feat.id}`);
+      toast(`Datum ${datumPick.letter}: ${kindLabel(feat.kind)} ${feat.id}`);
       return;
     }
     const l = lineForFace(face);
@@ -559,7 +583,8 @@ export function DraftReview(props: {
 
   // a tab badge means one thing everywhere: what is still open on that tab; none when nothing is
   const tabCount = (t: Tab): { n: number; warn: boolean } | null => {
-    const n = t === "decide" ? openCards.length : t === "routing" ? flags.ops : t === "inspection" ? flags.chars : 0;
+    const n = t === "decide" ? openCards.length : t === "routing" ? flags.ops : t === "inspection" ? flags.chars
+      : t === "drawing" ? flags.drawing : t === "questions" ? flags.questions : 0;
     return n ? { n, warn: true } : null;
   };
 
@@ -614,8 +639,10 @@ export function DraftReview(props: {
           </span>
         )}
         {(draft.status === "approved" || draft.status === "releasing" || (draft.status === "failed" && !!draft.approved_by)) && (
-          <span className="tip" data-tip={!approver ? "Release needs the approver role" : undefined}>
-            <button className="btn primary" disabled={!approver} onClick={() => setDialog("release")}>Release…</button>
+          <span className="tip" data-tip={!props.me ? "Sign in required (identity unresolved)" : !approver ? "Release needs the approver role" : draft.status === "releasing" ? "Release already in progress" : undefined}>
+            <button className="btn primary" disabled={!approver || draft.status === "releasing"} onClick={() => setDialog("release")}>
+              {draft.status === "releasing" ? "Releasing…" : "Release…"}
+            </button>
           </span>
         )}
       </div>
@@ -744,8 +771,8 @@ export function DraftReview(props: {
               canApprove={!approveBlock} approveBlock={approveBlock} onApprove={() => setDialog("approve")}
               attachedUrl={attachedUrl} erpLabel={erpLabel} />
           )}
-          {tab === "routing" && <RoutingTab {...tabProps} onPatch={async (s, p) => { await patchOp(s, p); }} onHoverFeature={setHoverFeature} />}
-          {tab === "inspection" && <InspectionTab {...tabProps} onPatch={async (c, p) => { await patchChar(c, p); }} filter={charFilter} onFilter={setCharFilter} />}
+          {tab === "routing" && <RoutingTab {...tabProps} onPatch={patchOp} onHoverFeature={setHoverFeature} />}
+          {tab === "inspection" && <InspectionTab {...tabProps} onPatch={patchChar} filter={charFilter} onFilter={setCharFilter} />}
           {tab === "drawing" && (draft.drawing.svg_path || draft.drawing.required || !bought) && (
             <DrawingTab draft={draft} selectedCharId={sel?.kind === "char" ? sel.id : null}
               hoverCharIds={hoverChars}

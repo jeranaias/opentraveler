@@ -1,12 +1,18 @@
 import { defineConfig } from "@playwright/test";
+import {
+  DEFAULT_PERF_CALIBRATED_GL,
+  DEVICE_SCALE_FACTOR,
+  VIEWPORT,
+  glLaunchArgs,
+  resolveGlBackend,
+  validateLoopbackBase,
+} from "../scripts/pw-shared.mjs";
 
-// Headless Chromium draws in software (SwiftShader) unless told to use the GPU. Users have GPUs,
-// so on Windows the suite uses Direct3D 11 through ANGLE; PERF_GL=swiftshader forces software
-// (rendering-bound budgets then measure the CPU raster, not the app).
-const GL = process.env.PERF_GL ?? (process.platform === "win32" ? "d3d11" : "swiftshader");
-const GL_ARGS = GL === "swiftshader"
-  ? ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
-  : ["--use-gl=angle", `--use-angle=${GL}`, "--ignore-gpu-blocklist", "--enable-gpu-rasterization"];
+// Default to SwiftShader across every host OS so perf budgets are calibrated on one deterministic
+// renderer; override explicitly with PERF_GL=d3d11|vulkan|egl when measuring native GPU.
+const GL = resolveGlBackend(process.env.PERF_GL, DEFAULT_PERF_CALIBRATED_GL);
+const GL_ARGS = glLaunchArgs(GL);
+const baseURL = validateLoopbackBase(process.env.PERF_BASE ?? "http://127.0.0.1:8893", "PERF_BASE");
 
 // Run through `npm run perf` (perf/run.mjs builds and serves the mock app first).
 export default defineConfig({
@@ -15,14 +21,22 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   retries: 0,
-  timeout: 180_000,
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
   reporter: [["list"]],
-  outputDir: "../test-results/perf",
+  outputDir: "./.artifacts",
   use: {
-    baseURL: process.env.PERF_BASE ?? "http://127.0.0.1:8893",
-    viewport: { width: 1600, height: 900 },
-    deviceScaleFactor: 1,
+    baseURL,
+    viewport: VIEWPORT,
+    deviceScaleFactor: DEVICE_SCALE_FACTOR,
     colorScheme: "light",
-    launchOptions: { args: GL_ARGS },
   },
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        launchOptions: { args: GL_ARGS },
+      },
+    },
+  ],
 });

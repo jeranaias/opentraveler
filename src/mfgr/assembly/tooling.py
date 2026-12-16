@@ -22,8 +22,6 @@ import numpy as np
 from . import mesh as M
 from .installation import (
     ComponentBody,
-    DetailViewSpec,
-    InsetViewSpec,
     InstallationSpec,
     PartsListRow,
     ViewDatum,
@@ -134,26 +132,27 @@ def rotate_meshes_base_horizontal(
     """Rotate a fixture modelled with its base in the vertical YZ plane (thickness along +X)
     by 90 deg about Y so the base rests horizontal at Z = 0..thk and uprights stand along +Z.
 
-    Mapping: ``(x, y, z) -> (z - z_min, y - y_min, x - x_min)`` (right-handed rigid rotation +
-    origin shift with det = +1, preserving outward face winding!).
+    Mapping: ``(x, y, z) -> (z_max - z, y - y_min, x - x_min)`` (right-handed rigid rotation +
+    origin shift with det = +1, preserving outward face winding).
     """
-    all_v = np.vstack([m.v for m in meshes if len(m.v)])
-    x0, y0, z0 = float(all_v[:, 0].min()), float(all_v[:, 1].min()), float(all_v[:, 2].min())
+    non_empty = [m.v for m in meshes if len(m.v)]
+    if not non_empty:
+        return [M.Mesh(m.v.copy(), m.f.copy()) for m in meshes], (lambda pt: pt)
+
+    all_v = np.vstack(non_empty)
+    x0, y0 = float(all_v[:, 0].min()), float(all_v[:, 1].min())
+    z_max = float(all_v[:, 2].max())
 
     def _map_arr(v: np.ndarray) -> np.ndarray:
-        # Right-handed rotation: Rx = -(z - z_max) or x' = z - z0, y' = -(y - y_max), z' = x - x0
-        # Wait: check det of [[0,0,1],[0,-1,0],[1,0,0]]: det = -(-1) = +1!
-        # Or simpler: x' = z - z0, y' = y - y0, z' = x - x0 has det = -1 (flips winding).
-        # Use det = +1: x' = -(z - z_max) = z_max - z, y' = y - y0, z' = x - x0 -> det([[0,0,-1],[0,1,0],[1,0,0]]) = +1!
-        z_max = float(all_v[:, 2].max())
         return np.column_stack([z_max - v[:, 2], v[:, 1] - y0, v[:, 0] - x0])
-
-    z_max = float(all_v[:, 2].max())
 
     def map_pt(pt: tuple[float, float, float]) -> tuple[float, float, float]:
         return (z_max - pt[2], pt[1] - y0, pt[0] - x0)
 
-    out = [M.Mesh(_map_arr(m.v), m.f.copy()) for m in meshes]
+    out = [
+        M.Mesh(_map_arr(m.v), m.f.copy()) if len(m.v) else M.Mesh(m.v.copy(), m.f.copy())
+        for m in meshes
+    ]
     return out, map_pt
 
 
@@ -163,29 +162,29 @@ def match_solids_to_components(
     *,
     tol_mm: float = 95.0,
 ) -> list[int | None]:
-    """Match tessellated STEP solids to fixture component entries by 6D bbox proximity."""
+    """Match tessellated STEP solids to fixture component entries by scaled 6D bbox proximity."""
     sbounds = [np.concatenate(s.bounds) for s in solids]
     used: set[int] = set()
     matched: list[int | None] = []
     for comp in components:
-        kind_s = (comp.get("kind") or "mdf").lower()
         cb = comp.get("bbox_mm")
         pick: int | None = None
         if cb and len(cb) == 6 and sbounds:
             cb_arr = np.asarray(cb, dtype=float)
-            best_j, best_d = None, math.inf
+            diag = float(np.linalg.norm(cb_arr[3:] - cb_arr[:3]))
+            eff_tol = min(tol_mm, max(15.0, 0.25 * diag))
+            best_j, best_d, runner_d = None, math.inf, math.inf
             for j, sb in enumerate(sbounds):
                 if j in used:
                     continue
                 d = float(np.linalg.norm(cb_arr - sb))
                 if d < best_d:
+                    runner_d = best_d
                     best_d, best_j = d, j
-            if best_j is not None and best_d < tol_mm:
+                elif d < runner_d:
+                    runner_d = d
+            if best_j is not None and best_d < eff_tol and (runner_d >= eff_tol or (runner_d - best_d) >= 5.0):
                 pick = best_j
-        if pick is None and kind_s not in ("bought", "hardware", "fastener") and cb is not None:
-            rem = [j for j in range(len(solids)) if j not in used]
-            if rem:
-                pick = rem[0]
         if pick is not None:
             used.add(pick)
         matched.append(pick)
@@ -200,7 +199,10 @@ def choose_ortho_scale(
     max_sum_xy: float = 355.0,
 ) -> tuple[float, str]:
     """Select the largest ISO 5455 scale fitting Side, Top, and End views cleanly on A2."""
-    pts = np.vstack([b.mesh.v for b in bodies if len(b.mesh.v) > 0])
+    pts_list = [b.mesh.v for b in bodies if len(b.mesh.v) > 0]
+    if not pts_list:
+        return 0.02, "1:50"
+    pts = np.vstack(pts_list)
     dx = max(1.0, float(pts[:, 0].max() - pts[:, 0].min()))
     dy = max(1.0, float(pts[:, 1].max() - pts[:, 1].min()))
     dz = max(1.0, float(pts[:, 2].max() - pts[:, 2].min()))
@@ -287,11 +289,15 @@ class ToolingCatalog:
         return cat
 
     def step_path_for(self, fid: str) -> Path | None:
+        root = self.tooling_dir.resolve()
         fx = self.fixtures_by_id.get(fid)
         if fx and isinstance(fx.get("files"), dict) and fx["files"].get("step"):
-            p_rel = self.tooling_dir / fx["files"]["step"]
-            if p_rel.is_file():
+            p_rel = (self.tooling_dir / fx["files"]["step"]).resolve()
+            if p_rel.is_relative_to(root) and p_rel.is_file():
                 return p_rel
+        # Reject fixture IDs containing path separators, '..', or any glob metacharacter
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", fid or ""):
+            return None
         for sub in ("models", "step"):
             models_dir = self.tooling_dir / sub
             if models_dir.is_dir():
@@ -324,6 +330,12 @@ def detect_nest_thickness_mismatches(
     solid thickness ``t = mass / (density * area)`` (catching laminated 36 mm = 2x18 mm MDF
     bridges nested Qty 1 on an 18 mm sheet). Returns ``{part_number: nominal_thickness_mm}``.
     """
+    if stock_thickness_mm <= 0:
+        raise ValueError(f"stock_thickness_mm must be > 0, got {stock_thickness_mm!r}")
+    if density_kg_m3 <= 0:
+        raise ValueError(f"density_kg_m3 must be > 0, got {density_kg_m3!r}")
+    if ratio_threshold <= 0:
+        raise ValueError(f"ratio_threshold must be > 0, got {ratio_threshold!r}")
     from mfgr.drawing.nest import _poly_area
 
     mismatches: dict[str, float] = {}
@@ -434,24 +446,29 @@ def build_tooling_nest_notes(
     """
     notes: list[str] = []
     if thick_mismatches:
-        pns_sorted = sorted(thick_mismatches)
-        pns_s = ", ".join(pns_sorted)
-        nom_thk = float(next(iter(thick_mismatches.values())))
-        mult = max(2, round(nom_thk / max(stock_thickness_mm, 1e-6)))
-        if len(pns_sorted) == 1:
-            notes.append(
-                f"UPSTREAM NEST HOLD (THICKNESS PARITY): {pns_s} MEASURES {nom_thk:.1f} mm THICK "
-                f"({mult}x{stock_thickness_mm:g} mm LAMINATED MDF) IN LIVE STEP CAD BUT IS NESTED QTY 1 ON THIS "
-                f"{stock_thickness_mm:g} mm SHEET — CUT QTY {mult} & LAMINATE TO {nom_thk:.1f} mm "
-                f"(OR RE-NEST PER TOOLING ECO) PRIOR TO PRODUCTION."
-            )
-        else:
-            notes.append(
-                f"UPSTREAM NEST HOLD (THICKNESS PARITY): {pns_s} MEASURE {nom_thk:.1f} mm THICK "
-                f"({mult}x{stock_thickness_mm:g} mm LAMINATED MDF) IN LIVE STEP CAD BUT ARE NESTED QTY 1 ON THIS "
-                f"{stock_thickness_mm:g} mm SHEET — CUT QTY {mult} EACH & LAMINATE TO {nom_thk:.1f} mm "
-                f"(OR RE-NEST PER TOOLING ECO) PRIOR TO PRODUCTION."
-            )
+        if stock_thickness_mm <= 0:
+            raise ValueError(f"stock_thickness_mm must be > 0, got {stock_thickness_mm!r}")
+        groups: dict[tuple[float, int], list[str]] = {}
+        for pn in sorted(thick_mismatches):
+            nom_thk = float(thick_mismatches[pn])
+            mult = max(2, round(nom_thk / stock_thickness_mm))
+            groups.setdefault((round(nom_thk, 1), mult), []).append(pn)
+        for (nom_thk, mult), pns_sorted in groups.items():
+            pns_s = ", ".join(pns_sorted)
+            if len(pns_sorted) == 1:
+                notes.append(
+                    f"UPSTREAM NEST HOLD (THICKNESS PARITY): {pns_s} MEASURES {nom_thk:.1f} mm THICK "
+                    f"({mult}x{stock_thickness_mm:g} mm LAMINATED MDF) IN LIVE STEP CAD BUT IS NESTED QTY 1 ON THIS "
+                    f"{stock_thickness_mm:g} mm SHEET — CUT QTY {mult} & LAMINATE TO {nom_thk:.1f} mm "
+                    f"(OR RE-NEST PER TOOLING ECO) PRIOR TO PRODUCTION."
+                )
+            else:
+                notes.append(
+                    f"UPSTREAM NEST HOLD (THICKNESS PARITY): {pns_s} MEASURE {nom_thk:.1f} mm THICK "
+                    f"({mult}x{stock_thickness_mm:g} mm LAMINATED MDF) IN LIVE STEP CAD BUT ARE NESTED QTY 1 ON THIS "
+                    f"{stock_thickness_mm:g} mm SHEET — CUT QTY {mult} EACH & LAMINATE TO {nom_thk:.1f} mm "
+                    f"(OR RE-NEST PER TOOLING ECO) PRIOR TO PRODUCTION."
+                )
 
     notes.extend(extra_notes)
     notes.append(
@@ -526,9 +543,11 @@ def format_tooling_parts_list(
             is_bal = has_solid
 
         # Numeric component mass from live fixtures.json (NEVER bare "EST")
-        m_val = comp.get("mass_kg")
+        m_val = _parse_mass_kg(comp.get("mass_kg"))
         if m_val is not None:
-            mass_txt = f"{float(m_val):.3f} EST"
+            mass_txt = f"{m_val:.3f} EST"
+        elif comp.get("mass_kg") is not None:
+            mass_txt = "SEE WEIGHT NOTE (EST)"
         elif not has_solid and kind_s in ("mdf", "ply", "print"):
             mass_txt = "EXCL. (HOLD)"
         else:
@@ -646,6 +665,26 @@ def _component_color(kind: str, name: str) -> tuple[float, float, float]:
     return COL_MDF
 
 
+class FixtureNotFoundError(KeyError):
+    """Raised when a requested fixture id is absent from a ToolingCatalog."""
+
+    def __init__(self, fid: str) -> None:
+        super().__init__(f"Unknown fixture id: {fid!r}")
+        self.fid = fid
+
+
+def _parse_mass_kg(raw: object) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, str) and not raw.strip():
+        return None
+    try:
+        val = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) else None
+
+
 def build_tooling_installation_spec(
     fid: str,
     catalog: ToolingCatalog,
@@ -667,8 +706,10 @@ def build_tooling_installation_spec(
     and display rotation, automatic overall envelope dimensions, truthful finish & Parts List
     material/CAM master references, and live upstream hold auditing.
     """
-    fx = catalog.fixtures_by_id[fid]
-    fname = _scrub(fx["name"])
+    fx = catalog.fixtures_by_id.get(fid)
+    if fx is None:
+        raise FixtureNotFoundError(fid)
+    fname = _scrub(str(fx.get("name") or fid))
     stp = catalog.step_path_for(fid)
     solids, raw_env = load_tooling_step_solids(stp) if stp else ([], (0.0, 0.0, 0.0))
     comps = fx.get("components") or []
@@ -676,8 +717,9 @@ def build_tooling_installation_spec(
     holds = list(audit_fixture_holds(fx, solids, matched)) + list(extra_holds)
 
     orient_note: str | None = None
+    pt_map = None
     if rotate_base_horizontal and solids:
-        solids, _pt_map = rotate_meshes_base_horizontal(solids)
+        solids, pt_map = rotate_meshes_base_horizontal(solids)
         orient_note = (
             "DISPLAY ORIENTATION: STEP RE-ORIENTED 90 DEG TO REST BASE HORIZONTAL AT Z = 0."
         )
@@ -702,33 +744,26 @@ def build_tooling_installation_spec(
 
     env_x, env_y, env_z = raw_env
     overall_bodies = list(comp_bodies.values()) + bg_bodies
-    ortho_hidden_bodies: list[ComponentBody] = []
-    detail_views: list[DetailViewSpec] = []
-    inset_views: list[InsetViewSpec] = []
     overall_iso_finds: list[int] | None = sorted(comp_bodies.keys()) if comp_bodies else None
-    overall_iso_camera: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
-    overall_iso_subtitles: dict[int, str] = {}
-    overall_iso_preferred_quadrants: dict[int, float] = {}
-    overall_iso_preferred_anchor_pts: dict[int, tuple[float, float, float]] = {}
     ballooned_finds = set(comp_bodies.keys())
 
     side_datums: list[ViewDatum] = []
     top_datums: list[ViewDatum] = []
-    front_datums: list[ViewDatum] = []
     side_dims: list[ViewDim] = []
     top_dims: list[ViewDim] = []
     front_dims: list[ViewDim] = []
 
-    side_view_title = ""
-    top_view_title = ""
-    end_view_title = ""
     iso_view_title = "ISOMETRIC VIEW (NTS)"
     hmap = dict(hold_notes_by_pn or {})
 
-    if overall_bodies:
-        pts = np.vstack([b.mesh.v for b in overall_bodies if len(b.mesh.v)])
+    env_pts = [b.mesh.v for b in overall_bodies if len(b.mesh.v)]
+    if env_pts:
+        pts = np.vstack(env_pts)
         lo, hi = pts.min(axis=0), pts.max(axis=0)
         dx, dy, dz = float(hi[0] - lo[0]), float(hi[1] - lo[1]), float(hi[2] - lo[2])
+        # Recompute the envelope from the bodies actually drawn so post-rotation
+        # geometry is never reported with stale pre-rotation STEP bounds.
+        env_x, env_y, env_z = dx, dy, dz
         xm, ym, zm = 0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2])
         side_dims.append(
             ViewDim("h", (float(lo[0]), ym, float(lo[2])), (float(hi[0]), ym, float(lo[2])),
@@ -746,28 +781,59 @@ def build_tooling_installation_spec(
             ViewDim("h", (xm, float(lo[1]), float(lo[2])), (xm, float(hi[1]), float(lo[2])),
                     offset_mm=-10.0, label=f"{dy:.1f}")
         )
+    if pt_map is not None:
+        side_datums = [
+            ViewDatum(dm.label, dm.axis, pt_map((dm.coord_mm, 0.0, dm.coord_mm))[0 if dm.axis == "u" else 2],
+                      label_side=dm.label_side, extend_mm=dm.extend_mm, label_offset_mm=dm.label_offset_mm)
+            for dm in side_datums
+        ]
+        top_datums = [
+            ViewDatum(dm.label, dm.axis, pt_map((dm.coord_mm, dm.coord_mm, 0.0))[0 if dm.axis == "u" else 1],
+                      label_side=dm.label_side, extend_mm=dm.extend_mm, label_offset_mm=dm.label_offset_mm)
+            for dm in top_datums
+        ]
 
     sc, sc_lbl = choose_ortho_scale(overall_bodies)
     pl_rows, has_kit_ref = format_tooling_parts_list(
         fx, matched, catalog, ballooned_finds=ballooned_finds, hold_notes_by_pn=hmap
     )
 
-    fx_mass = float(fx.get("mass_kg") or 0.0)
-    mass_tb = f"{fx_mass:.2f} kg (EST)" if fx_mass > 0 else "SEE WEIGHT NOTE (EST)"
-    comp_sum = sum(float(c["mass_kg"]) for c in comps if c.get("mass_kg") is not None)
-    pl_sum_line = f"TOTAL LINES: {len(pl_rows)} | FIXTURE MASS: {fx_mass:.2f} kg (COMPONENT SUM: {comp_sum:.3f} kg, EST)"
+    fx_mass = _parse_mass_kg(fx.get("mass_kg"))
+    mass_tb = f"{fx_mass:.2f} kg (EST)" if (fx_mass is not None and fx_mass > 0) else "SEE WEIGHT NOTE (EST)"
+    comp_masses = [m for c in comps if (m := _parse_mass_kg(c.get("mass_kg"))) is not None]
+    comp_sum = sum(comp_masses)
+    if fx_mass is not None and fx_mass > 0:
+        pl_sum_line = f"TOTAL LINES: {len(pl_rows)} | FIXTURE MASS: {fx_mass:.2f} kg (COMPONENT SUM: {comp_sum:.3f} kg, EST)"
+    else:
+        pl_sum_line = f"TOTAL LINES: {len(pl_rows)} | FIXTURE MASS: SEE WEIGHT NOTE (COMPONENT SUM: {comp_sum:.3f} kg, EST)"
 
+    env_ok = bool(env_pts) and stp is not None
+    if env_ok:
+        _env_src = "EXACT STEP BOUNDS" if not rotate_base_horizontal else "POST-ORIENTATION STEP BOUNDS"
+        _ref_tag = "INCL. REF BODIES, " if bg_bodies else ""
+        env_txt = (
+            f"OVERALL CAD ENVELOPE {env_x:.1f} x {env_y:.1f} x {env_z:.1f} mm "
+            f"({_ref_tag}{_env_src}, REF)"
+        )
+    else:
+        env_txt = "OVERALL CAD ENVELOPE NOT VERIFIED (NO STEP MODEL LOADED)"
     notes: list[str] = [
-        f"PRODUCTION TOOLING ASSEMBLY ({fid} REV {revision}): OVERALL CAD ENVELOPE {env_x:.1f} x {env_y:.1f} x {env_z:.1f} mm (EXACT STEP BOUNDS, REF). GENERAL TOLERANCES PER TITLE BLOCK UNLESS NOTED.",
+        f"PRODUCTION TOOLING ASSEMBLY ({fid} REV {revision}): {env_txt}. GENERAL TOLERANCES PER TITLE BLOCK UNLESS NOTED.",
     ]
     if orient_note:
         notes.append(orient_note)
     notes.extend(holds)
     notes.extend(extra_notes)
     src_tail = " NON-SOLID HARDWARE/KIT LINES MARKED [KIT/HW REF] IN PARTS LIST." if has_kit_ref else ""
+    _rs = (release_status or "").strip().upper()
+    if _rs in ("RELEASED", "APPROVED", "RELEASE"):
+        _who = owner.strip() if owner else "NAMED ENGINEER"
+        _when = f" ON {date.strip()}" if date.strip() else ""
+        rel_tail = f"RELEASE STATUS: {release_status} — APPROVED BY {_who}{_when}."
+    else:
+        rel_tail = f"RELEASE STATUS: {release_status} PENDING HUMAN CHECKED & APPROVED SIGN-OFF."
     notes.append(
-        f"CONTROLLED SOURCES: fixtures.json & {stp.name if stp else 'NO STEP'}.{src_tail} "
-        f"RELEASE STATUS: {release_status} PENDING HUMAN CHECKED & APPROVED SIGN-OFF."
+        f"CONTROLLED SOURCES: fixtures.json & {stp.name if stp else 'NO STEP'}.{src_tail} {rel_tail}"
     )
 
     spec_kwargs: dict = dict(
@@ -797,9 +863,6 @@ def build_tooling_installation_spec(
         sheet_size="A2",
         ortho_scale=sc,
         scale_text=sc_lbl,
-        side_view_title=side_view_title,
-        top_view_title=top_view_title,
-        end_view_title=end_view_title,
         ortho_max_faces_per_body=None,
         overall_iso_max_faces_per_body=None,
         overall_bodies=overall_bodies,
@@ -807,28 +870,13 @@ def build_tooling_installation_spec(
         side_dims=side_dims,
         top_datums=top_datums,
         top_dims=top_dims,
-        front_datums=front_datums,
         front_dims=front_dims,
-        overall_iso_camera=overall_iso_camera,
         overall_iso_finds=overall_iso_finds,
-        detail_views=detail_views,
-        inset_views=inset_views,
         parts_list=pl_rows,
         parts_list_summary=[pl_sum_line],
         notes=notes,
     )
-    # Forward optional fields supported by installation.py cleanly
-    if hasattr(InstallationSpec, "__dataclass_fields__"):
-        flds = InstallationSpec.__dataclass_fields__
-        if "iso_view_title" in flds:
-            spec_kwargs["iso_view_title"] = iso_view_title
-        if "overall_iso_balloon_subtitles" in flds and overall_iso_subtitles:
-            spec_kwargs["overall_iso_balloon_subtitles"] = overall_iso_subtitles
-        if "overall_iso_preferred_quadrants" in flds and overall_iso_preferred_quadrants:
-            spec_kwargs["overall_iso_preferred_quadrants"] = overall_iso_preferred_quadrants
-        if "overall_iso_preferred_anchor_pts" in flds and overall_iso_preferred_anchor_pts:
-            spec_kwargs["overall_iso_preferred_anchor_pts"] = overall_iso_preferred_anchor_pts
-        if "ortho_hidden_bodies" in flds and ortho_hidden_bodies:
-            spec_kwargs["ortho_hidden_bodies"] = ortho_hidden_bodies
+    if hasattr(InstallationSpec, "__dataclass_fields__") and "iso_view_title" in InstallationSpec.__dataclass_fields__:
+        spec_kwargs["iso_view_title"] = iso_view_title
 
     return InstallationSpec(**spec_kwargs)

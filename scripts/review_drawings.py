@@ -27,17 +27,21 @@ Exit code: 0 every sheet drew and passes the linter, 1 a sheet drew but fails th
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
 import json
+import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HERO = ROOT / "examples" / "hero"
+GOLDEN_DIR = ROOT / "tests" / "golden" / "drawing"
 HERO_PARTS = ["robot_elbow_bracket", "gearbox_housing", "quad_motor_mount", "spindle_shaft", "sheet_enclosure",
               "heatsink_block", "pump_hub", "welded_bracket"]
 TEST_PARTS = ["make_plate", "make_shaft", "make_bracket"]
@@ -59,11 +63,33 @@ def _md(s: object) -> str:
 def golden(plan, dwg) -> dict:
     """What the sheet says, without where: each printed dimension's characteristic, balloon,
     view and text, and each plan row the sheet should carry. Stable across layout moves."""
-    dims = sorted(({"characteristic": d.characteristic_id, "balloon": d.balloon, "view": d.view, "text": d.text}
-                   for d in dwg.dimensions), key=lambda d: (d["characteristic"] or "~", d["view"], d["text"]))
+    dims = sorted(
+        ({"characteristic": d.characteristic_id, "balloon": d.balloon, "view": d.view, "text": d.text}
+         for d in dwg.dimensions),
+        key=lambda d: (d["characteristic"] or "~", d["view"] or "", d["text"] or ""),
+    )
     return {"part_number": dwg.part_number, "revision": dwg.revision, "sheet": dwg.sheet, "views": list(dwg.views),
             "characteristics": [{"id": c.id, "description": c.description} for c in plan.characteristics],
             "dimensions": dims}
+
+
+def _compare_golden(name: str, got_golden: dict) -> dict:
+    """Compare generated golden.json against tests/golden/drawing/<name>.json."""
+    baseline = GOLDEN_DIR / f"{name}.json"
+    if not baseline.is_file():
+        return {"status": "missing_baseline"}
+    want = json.loads(baseline.read_text(encoding="utf-8"))
+    if got_golden == want:
+        return {"status": "match"}
+    key = lambda x: json.dumps(x, sort_keys=True, ensure_ascii=False)  # noqa: E731
+    want_dims = {key(x) for x in want.get("dimensions", [])}
+    got_dims = {key(x) for x in got_golden.get("dimensions", [])}
+    return {
+        "status": "drift",
+        "dims_added": len(got_dims - want_dims),
+        "dims_removed": len(want_dims - got_dims),
+        "chars_changed": got_golden.get("characteristics") != want.get("characteristics"),
+    }
 
 
 def audit(plan, dwg) -> tuple[str, int]:
@@ -171,22 +197,78 @@ def chain(part, step: str, out: Path, meta: dict | None = None):
     return geo, plan, dwg
 
 
-def render(pdf: str, out: Path, dpi: int) -> None:
+def _atomic_copy(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=dst.parent, prefix=f".{dst.name}.", suffix=".tmp", delete=False
+        ) as fh:
+            tmp_name = fh.name
+            fh.write(src.read_bytes())
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, dst)
+        tmp_name = None
+    finally:
+        if tmp_name is not None:
+            Path(tmp_name).unlink(missing_ok=True)
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as fh:
+            tmp_name = fh.name
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, path)
+        tmp_name = None
+    finally:
+        if tmp_name is not None:
+            Path(tmp_name).unlink(missing_ok=True)
+
+
+def _hero_inputs_sha256(name: str) -> str:
+    h = hashlib.sha256()
+    for p in (HERO / "_common.py", HERO / f"{name}.py", HERO / f"{name}.meta.json"):
+        h.update(p.name.encode("utf-8"))
+        h.update(b"\0")
+        h.update(p.read_bytes() if p.is_file() else b"")
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def render(pdf: str, out: Path, dpi: int) -> str:
     try:
         import pypdfium2 as pdfium  # Apache-2.0 / BSD-3
 
-        page = pdfium.PdfDocument(pdf)[0]
-        page.render(scale=dpi / 2 / 72).to_pil().save(str(out / "sheet.png"))
-        w, h = page.get_width() / 2, page.get_height() / 2
-        # crop is (left, bottom, right, top) points trimmed from each edge
-        for k, crop in enumerate(((0, h, w, 0), (w, h, 0, 0), (0, 0, w, h), (w, 0, 0, h)), 1):
-            page.render(scale=dpi / 72, crop=crop).to_pil().save(str(out / f"q{k}.png"))
-        return
+        # PdfDocument is not a context manager in pypdfium2 4.x (CI pins 4.30.1), so close it
+        # explicitly; close() exists on every version.
+        doc = pdfium.PdfDocument(pdf)
+        try:
+            page = doc[0]
+            try:
+                page.render(scale=dpi / 2 / 72).to_pil().save(str(out / "sheet.png"))
+                w, h = page.get_width() / 2, page.get_height() / 2
+                # crop is (left, bottom, right, top) points trimmed from each edge
+                for k, crop in enumerate(((0, h, w, 0), (w, h, 0, 0), (0, 0, w, h), (w, 0, 0, h)), 1):
+                    page.render(scale=dpi / 72, crop=crop).to_pil().save(str(out / f"q{k}.png"))
+            finally:
+                page.close()
+        finally:
+            doc.close()
+        return "ok"
     except ModuleNotFoundError:
         try:
             import fitz
         except ModuleNotFoundError:
-            return
+            print("warning: neither pypdfium2 nor fitz (PyMuPDF) is installed; skipping PNG render", file=sys.stderr)
+            return "skipped:no-backend"
 
         doc = fitz.open(pdf)
         try:
@@ -204,9 +286,10 @@ def render(pdf: str, out: Path, dpi: int) -> None:
                 page.get_pixmap(dpi=dpi, clip=clip).save(str(out / f"q{k}.png"))
         finally:
             doc.close()
+        return "ok"
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", default="")
@@ -214,16 +297,18 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", help="print summary.json to stdout when done")
     ap.add_argument("--dpi", type=int, default=220)
     ap.add_argument("--step-cache", default="", help="directory of built hero STEP files to reuse")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     out_root = Path(a.out)
     out_root.mkdir(parents=True, exist_ok=True)
-    sys.path.insert(0, str(ROOT / "tests"))
-    sys.path.insert(0, str(HERO))
+    if str(ROOT / "tests") not in sys.path:
+        sys.path.append(str(ROOT / "tests"))
+    if str(HERO) not in sys.path:
+        sys.path.append(str(HERO))
     from mfgr.drawing_lint import lint, verdict
     from mfgr.pipeline import part_from_meta
 
     names = HERO_PARTS + TEST_PARTS
-    only = [n for n in f"{a.only},{a.part}".split(",") if n]
+    only = [n.strip() for n in f"{a.only},{a.part}".split(",") if n.strip()]
     if only:
         unknown = sorted(set(only) - set(names))
         if unknown:
@@ -245,25 +330,48 @@ def main() -> int:
 
         try:
             meta = None
+            cache_info: dict[str, object] = {}
             if name in HERO_PARTS:
                 meta = json.loads((HERO / f"{name}.meta.json").read_text(encoding="utf-8"))
                 step = str(out / f"{name}.step")
                 cached = Path(a.step_cache) / f"{name}.step" if a.step_cache else None
-                if cached is not None and cached.is_file():
-                    shutil.copyfile(cached, step)
-                    secs["step_cached"] = 1
-                else:
+                sidecar = cached.with_suffix(".step.sha256") if cached is not None else None
+                inputs_hash = _hero_inputs_sha256(name) if cached is not None else None
+                used_cache = False
+                if cached is not None and cached.is_file() and sidecar is not None and sidecar.is_file():
+                    try:
+                        sc = json.loads(sidecar.read_text(encoding="utf-8"))
+                        cached_step_hash = hashlib.sha256(cached.read_bytes()).hexdigest()
+                        if sc.get("inputs_sha256") == inputs_hash and sc.get("step_sha256") == cached_step_hash:
+                            shutil.copyfile(cached, step)
+                            used_cache = True
+                            secs["step_cached"] = 1
+                            cache_info = {"cache_hit": True, "step_sha256": cached_step_hash}
+                    except (OSError, ValueError):
+                        used_cache = False
+                if not used_cache:
                     from build123d import export_step
 
                     export_step(importlib.import_module(name).build(), step)
-                    if cached is not None:
-                        cached.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(step, cached)
+                    step_hash = hashlib.sha256(Path(step).read_bytes()).hexdigest()
+                    if cached is not None and sidecar is not None:
+                        _atomic_copy(Path(step), cached)
+                        _atomic_write_text(
+                            sidecar,
+                            json.dumps({"inputs_sha256": inputs_hash, "step_sha256": step_hash}, indent=1) + "\n",
+                        )
+                        cache_info = {"cache_hit": False, "stale": cached.is_file(), "step_sha256": step_hash}
                 # the print's requirements and notes (its datum reference frame) reach the
                 # plan exactly as the pipeline reads a part meta
                 part = part_from_meta(meta, step)
             else:
-                import test_drawing_parts as tdp
+                try:
+                    import test_drawing_parts as tdp
+                except ModuleNotFoundError as exc:
+                    msg = f"test_drawing_parts unavailable ({exc}); skipping {name}"
+                    print(f"{name:22s} SKIPPED {msg}", file=sys.stderr, flush=True)
+                    summary[name] = {"status": "SKIPPED", "skipped": True, "reason": msg}
+                    continue
 
                 part, step, _, _ = getattr(tdp, name)(str(out))
                 meta = {"part_number": part.part_number, "revision": part.revision}
@@ -272,38 +380,84 @@ def main() -> int:
             lap("chain")
             found = lint(dwg.svg_path, plan=plan, meta=meta, drawing=dwg, geometry=geo)
             ok, counts = verdict(found)
-            (out / "lint.json").write_text(json.dumps({"pass": ok, "counts": counts,
-                                                       "findings": [v.to_dict() for v in found]}, indent=1,
-                                                      ensure_ascii=False), encoding="utf-8")
-            text, flagged = audit(plan, dwg)
-            (out / "audit.md").write_text(text, encoding="utf-8")
-            (out / "golden.json").write_text(json.dumps(golden(plan, dwg), indent=1, ensure_ascii=False) + "\n",
-                                             encoding="utf-8")
+            _atomic_write_text(
+                out / "lint.json",
+                json.dumps({"pass": ok, "counts": counts, "findings": [v.to_dict() for v in found]},
+                           indent=1, ensure_ascii=False),
+            )
             lap("lint")
-            render(dwg.pdf_path, out, a.dpi)
-            lap("render")
-            summary[name] = {"part": part.part_number, "pass": ok, "counts": counts, "svg": dwg.svg_path,
-                             "generator_ready": dwg.confidence.ready, "generator_reasons": dwg.confidence.reasons[:15],
-                             "audit_flagged": flagged, "seconds": secs}
-            print(f"{name:22s} {'PASS' if ok else 'FAIL'} {counts}", flush=True)
         except Exception as e:  # report and carry on with the other parts
             summary[name] = {"error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-2000:]}
             print(f"{name:22s} ERROR {type(e).__name__}: {e}", flush=True)
-    (out_root / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
-    lines = ["| part | linter | critical | major | minor |", "|---|---|---|---|---|"]
+            continue
+
+        # Post-lint stages: preserve the lint verdict even if audit/golden/render fail.
+        stage_errors: list[dict[str, str]] = []
+        flagged = None
+        golden_drift = None
+        try:
+            text, flagged = audit(plan, dwg)
+            _atomic_write_text(out / "audit.md", text)
+        except Exception as e:  # noqa: BLE001
+            stage_errors.append({"stage": "audit", "error": f"{type(e).__name__}: {e}"})
+        try:
+            g = golden(plan, dwg)
+            _atomic_write_text(out / "golden.json", json.dumps(g, indent=1, ensure_ascii=False) + "\n")
+            golden_drift = _compare_golden(name, g)
+        except Exception as e:  # noqa: BLE001
+            stage_errors.append({"stage": "golden", "error": f"{type(e).__name__}: {e}"})
+        lap("audit")
+        render_status = "error"
+        try:
+            render_status = render(dwg.pdf_path, out, a.dpi)
+        except Exception as e:  # noqa: BLE001
+            stage_errors.append({"stage": "render", "error": f"{type(e).__name__}: {e}"})
+        lap("render")
+        render_ok = render_status == "ok" and (out / "sheet.png").is_file() and all(
+            (out / f"q{k}.png").is_file() for k in range(1, 5)
+        )
+        entry = {
+            "part": part.part_number,
+            "pass": ok,
+            "counts": counts,
+            "svg": dwg.svg_path,
+            "generator_ready": dwg.confidence.ready,
+            "generator_reasons": dwg.confidence.reasons[:15],
+            "audit_flagged": flagged,
+            "render": render_status,
+            "render_ok": render_ok,
+            "seconds": secs,
+        }
+        if golden_drift is not None:
+            entry["golden_drift"] = golden_drift
+        if cache_info:
+            entry.update(cache_info)
+        if stage_errors:
+            entry["stage_errors"] = stage_errors
+        summary[name] = entry
+        print(f"{name:22s} {'PASS' if ok else 'FAIL'} {counts} render={render_status}", flush=True)
+
+    _atomic_write_text(out_root / "summary.json", json.dumps(summary, indent=1, ensure_ascii=False))
+    lines = ["| part | linter | critical | major | minor | render |", "|---|---|---|---|---|---|"]
     for name, s in summary.items():
-        if "error" in s:
-            lines.append(f"| {name} | ERROR | | | |")
+        if s.get("skipped"):
+            lines.append(f"| {name} | SKIPPED | | | | skipped |")
+        elif "error" in s:
+            lines.append(f"| {name} | ERROR | | | | error |")
         else:
             c = s["counts"]
+            r_tag = s.get("render", "unknown")
             lines.append(f"| {name} ({s['part']}) | {'PASS' if s['pass'] else 'FAIL'} | {c['critical']} | "
-                         f"{c['major']} | {c['minor']} |")
-    (out_root / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+                         f"{c['major']} | {c['minor']} | {r_tag} |")
+    _atomic_write_text(out_root / "summary.md", "\n".join(lines) + "\n")
     if a.json:
         print(json.dumps(summary, indent=1, ensure_ascii=False))
-    if any("error" in s for s in summary.values()):
+    if any("error" in s or s.get("stage_errors") for s in summary.values()):
         return 2
-    return 0 if all(s.get("pass") for s in summary.values()) else 1
+    drawn = [s for s in summary.values() if not s.get("skipped")]
+    if not drawn:
+        return 2
+    return 0 if all(s.get("pass") for s in drawn) else 1
 
 
 if __name__ == "__main__":

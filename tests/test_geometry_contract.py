@@ -37,8 +37,8 @@ def test_glb_has_one_node_per_face(step, tmp_path):
     assert all("mesh" in n for n in doc["nodes"][1:])
     assert geo.face_count == len(face_list(load_shape(str(step)))) == 7
     assert not geo.has_pmi
-    # no stray result files left in out_dir
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["model.glb"]
+    # no stray result files left in out_dir (GLB + expected staleness sidecar only)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["model.glb", "model.glb.meta.json"]
 
 
 def test_deterministic(step, tmp_path):

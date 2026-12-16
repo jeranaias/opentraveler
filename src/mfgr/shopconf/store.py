@@ -25,13 +25,43 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
+import logging
 import os
 import re
 import tempfile
 import threading
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from mfgr.model import DraftingProfile, Finish, Process, ShopConfig, ShopTool, ToleranceStep, WorkholdingRule
+
+log = logging.getLogger(__name__)
+
+SHOP_SCHEMA_VERSION = 1
+
+
+def _field_errors(exc: ValidationError, limit: int = 12) -> str:
+    """Each failing field as "path.to.field: message", so the operator knows what to fix."""
+    parts = []
+    for e in exc.errors()[:limit]:
+        loc = ".".join(str(x) for x in e.get("loc", ())) or "<root>"
+        parts.append(f"{loc}: {e.get('msg', 'invalid')}")
+    more = len(exc.errors()) - limit
+    if more > 0:
+        parts.append(f"... and {more} more")
+    return "; ".join(parts)
+
+
+class ShopConfigError(ValueError):
+    """Raised when a shop configuration file cannot be validated or migrated. The file is never
+    moved or reseeded; ``quarantine_path`` is kept for callers and is always None."""
+
+    def __init__(self, message: str, *, path: Path | None = None, quarantine_path: Path | None = None):
+        super().__init__(message)
+        self.path = path
+        self.quarantine_path = quarantine_path
 
 #: section name -> (ShopConfig attribute, row key); None key = a single object
 SECTIONS: dict[str, tuple[str | None, str | None]] = {
@@ -58,15 +88,13 @@ def _steps(steps) -> list[ToleranceStep]:
 def default_drafting() -> DraftingProfile:
     """The drafting profile the drawing and inspection stages use today."""
     try:
-        from mfgr.inspection import tolerances as t
+        import mfgr.inspection.tolerances as t
+    except ImportError as exc:
+        log.error("cannot import mfgr.inspection.tolerances for default_drafting: %s", exc)
+        raise ShopConfigError(f"cannot import mfgr.inspection.tolerances for default_drafting: {exc}") from exc
 
-        linear, edges = t.LINEAR_STEPS, t.EDGE_STEPS
-        angles, bend = getattr(t, "ANGLE_STEPS", ()), float(getattr(t, "SHEET_BEND_DEG", 1.0))
-    except Exception:  # noqa: BLE001 - inspection module absent: the same numbers, written out
-        linear = ((6.0, 0.10), (30.0, 0.15), (120.0, 0.25), (400.0, 0.40), (1000.0, 0.70), (2000.0, 1.10),
-                  (float("inf"), 1.80))
-        edges = ((3.0, 0.20), (6.0, 0.50), (float("inf"), 1.00))
-        angles, bend = (), 1.0
+    linear, edges = t.LINEAR_STEPS, t.EDGE_STEPS
+    angles, bend = t.ANGLE_STEPS, float(t.SHEET_BEND_DEG)
     return DraftingProfile(linear=_steps(linear), edges=_steps(edges), angles=_steps(angles), bend_deg=bend,
                            notes=list(DRAFTING_NOTES))
 
@@ -136,9 +164,14 @@ def seed_shop(sample: bool = True) -> ShopConfig:
             name = "Bead blast"
         else:
             continue
-        fid = _slug(name)
+        base_fid = _slug(name)
+        fid = base_fid
         if fid in seen:
-            continue
+            fid = f"{base_fid}_{_slug(wc.id)}"
+            suffix = 2
+            while fid in seen:
+                fid = f"{base_fid}_{_slug(wc.id)}_{suffix}"
+                suffix += 1
         seen.add(fid)
         finishes.append(Finish(id=fid, name=name, keywords=[name.lower()], work_center_id=wc.id))
     extra: dict = {}
@@ -187,37 +220,220 @@ def version(shop: ShopConfig) -> str:
     return hashlib.sha256(shop.model_dump_json().encode()).hexdigest()[:16]
 
 
+_TOP_KEY_ALIASES = {
+    "shop_name": "name",
+    "workCenters": "work_centers",
+    "workCenterKinds": "work_center_kinds",
+    "processFamilies": "process_families",
+    "reviewRules": "review_rules",
+    "titleBlock": "title_block",
+    "ratesIncludeOverhead": "rates_include_overhead",
+    "receivingChecks": "receiving_checks",
+    "receivingMassTolPct": "receiving_mass_tol_pct",
+    "assemblyGates": "assembly_gates",
+}
+_WC_KEY_ALIASES = {
+    "work_center_id": "id",
+    "code": "id",
+    "processId": "process_id",
+    "processName": "process_name",
+    "max_envelope": "max_envelope_mm",
+    "envelope_mm": "max_envelope_mm",
+    "maxEnvelopeMm": "max_envelope_mm",
+    "labor_rate": "labor_rate_per_hr",
+    "laborRatePerHr": "labor_rate_per_hr",
+    "machine_rate": "machine_rate_per_hr",
+    "machineRatePerHr": "machine_rate_per_hr",
+    "setup_min": "default_setup_min",
+    "defaultSetupMin": "default_setup_min",
+    "ratesIncludeOverhead": "rates_include_overhead",
+    "carbonId": "carbon_id",
+}
+_MAT_KEY_ALIASES = {
+    "material_code": "code",
+    "id": "code",
+    "density": "density_g_cm3",
+    "densityGcm3": "density_g_cm3",
+    "baseline_mrr": "mrr_cm3_per_min_baseline",
+    "mrr": "mrr_cm3_per_min_baseline",
+    "cuttingClass": "cutting_class",
+    "carbonItem": "carbon_item",
+}
+_FINISH_KEY_ALIASES = {
+    "workCenterId": "work_center_id",
+    "leadDays": "lead_days",
+    "unitCost": "unit_cost",
+    "minimumCost": "minimum_cost",
+    "costBasis": "cost_basis",
+    "carbonSupplierProcessId": "carbon_supplier_process_id",
+}
+_TOOL_KEY_ALIASES = {
+    "diameterMm": "diameter_mm",
+    "carbonItem": "carbon_item",
+}
+_NULL_LIST_FIELDS = (
+    "rules", "processes", "finishes", "review_rules", "workholding",
+    "tools", "work_center_kinds", "process_families", "assembly_gates",
+)
+
+
+def _rename_keys(obj: dict, aliases: dict[str, str]) -> dict:
+    out = dict(obj)
+    for old_k, new_k in aliases.items():
+        if new_k not in out and old_k in out:
+            out[new_k] = out.pop(old_k)
+    return out
+
+
+def _migrate_shop_dict(raw_data: dict) -> dict:
+    """Attempt non-destructive field-level migration for legacy/renamed shop JSON payloads."""
+    data = _rename_keys(raw_data, _TOP_KEY_ALIASES)
+    for fld in _NULL_LIST_FIELDS:
+        if fld in data and data[fld] is None:
+            data[fld] = []
+    if isinstance(data.get("work_centers"), list):
+        wcs = []
+        for item in data["work_centers"]:
+            if isinstance(item, dict):
+                wc = _rename_keys(item, _WC_KEY_ALIASES)
+                if "process_name" not in wc and "process_id" in wc:
+                    wc["process_name"] = wc["process_id"]
+                wcs.append(wc)
+            else:
+                wcs.append(item)
+        data["work_centers"] = wcs
+    if isinstance(data.get("materials"), list):
+        mats = []
+        for item in data["materials"]:
+            if isinstance(item, dict):
+                mat = _rename_keys(item, _MAT_KEY_ALIASES)
+                if mat.get("aliases") is None and "aliases" in mat:
+                    mat["aliases"] = []
+                elif isinstance(mat.get("aliases"), str):
+                    mat["aliases"] = [a.strip() for a in mat["aliases"].split(";") if a.strip()]
+                if mat.get("forms") is None and "forms" in mat:
+                    mat["forms"] = []
+                mats.append(mat)
+            else:
+                mats.append(item)
+        data["materials"] = mats
+    if isinstance(data.get("finishes"), list):
+        fins = []
+        for item in data["finishes"]:
+            if isinstance(item, dict):
+                fin = _rename_keys(item, _FINISH_KEY_ALIASES)
+                if fin.get("keywords") is None and "keywords" in fin:
+                    fin["keywords"] = []
+                fins.append(fin)
+            else:
+                fins.append(item)
+        data["finishes"] = fins
+    if isinstance(data.get("tools"), list):
+        data["tools"] = [_rename_keys(t, _TOOL_KEY_ALIASES) if isinstance(t, dict) else t for t in data["tools"]]
+    return data
+
+
+_UMASK_LOCK = threading.Lock()
+
+
+def _published_file_mode() -> int:
+    with _UMASK_LOCK:
+        cur = os.umask(0o022)
+        os.umask(cur)
+    return 0o644 & ~cur
+
+
 class ShopFile:
-    """One shop file. ``load()`` seeds it when missing."""
+    """One shop file. ``load()`` seeds it when missing (falling back to in-memory seed on read-only paths)."""
 
     def __init__(self, path: str | os.PathLike):
         self.path = Path(path)
         self._lock = threading.RLock()
-        self._key: tuple[int, int] | None = None
+        self._key: tuple[int, int, int, int] | None = None
         self._shop: ShopConfig | None = None
 
-    def load(self) -> ShopConfig:
+    def _invalid(self, why: str) -> ShopConfigError:
+        # never move, rename or reseed the file: drafting with the default shop's rates would be
+        # silently wrong, and an older or newer build may still need the file as it is
+        self._shop, self._key = None, None
+        msg = (f"shop config {self.path} is invalid; drafting is refused until it is fixed "
+               f"(the file is left untouched): {why}")
+        log.error("%s", msg)
+        return ShopConfigError(msg, path=self.path)
+
+    def _parse_and_migrate(self, raw: str) -> ShopConfig:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise self._invalid(f"corrupt JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise self._invalid("it must be a JSON object")
+        sv = data.get("schema_version")
+        if sv is not None and (isinstance(sv, bool) or not isinstance(sv, int) or sv < 0 or sv > SHOP_SCHEMA_VERSION):
+            raise self._invalid(
+                f"schema_version {sv!r} is not supported by this build (supported <= {SHOP_SCHEMA_VERSION}); "
+                "it was probably written by a newer OpenTraveler")
+        try:
+            return ShopConfig.model_validate(data)
+        except ValidationError:
+            migrated = _migrate_shop_dict(data)
+            try:
+                shop = ShopConfig.model_validate(migrated)
+            except ValidationError as exc2:
+                raise self._invalid(_field_errors(exc2)) from exc2
+            log.info("migrated legacy shop config %s", self.path)
+            return shop
+
+    def load(self, *, readonly: bool = False) -> ShopConfig:
         with self._lock:
             if not self.path.is_file():
-                self.write(seed_shop())
+                seeded = normalize(seed_shop())
+                if readonly:
+                    return seeded.model_copy(deep=True)
+                try:
+                    self.write(seeded)
+                except OSError as exc:
+                    log.warning("cannot persist initial seed shop to %s (%s); using in-memory seed", self.path, exc)
+                    return seeded.model_copy(deep=True)
             st = self.path.stat()
-            key = (st.st_mtime_ns, st.st_size)
+            key = (st.st_mtime_ns, getattr(st, "st_ctime_ns", 0), st.st_size, getattr(st, "st_ino", 0))
             if self._shop is None or key != self._key:
-                self._shop = normalize(ShopConfig.model_validate_json(self.path.read_text(encoding="utf-8")))
+                try:
+                    raw = self.path.read_text(encoding="utf-8")
+                except UnicodeDecodeError as exc:
+                    raise self._invalid(f"unreadable UTF-8: {exc}") from exc
+                self._shop = normalize(self._parse_and_migrate(raw))
                 self._key = key
             return self._shop.model_copy(deep=True)
 
     def write(self, shop: ShopConfig) -> None:
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {"schema_version": SHOP_SCHEMA_VERSION, **shop.model_dump(mode="json")}
+            text = json.dumps(payload, indent=2)
+            mode = _published_file_mode()
             fd, tmp = tempfile.mkstemp(prefix=".shop-", suffix=".json", dir=self.path.parent)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    fh.write(shop.model_dump_json(indent=2))
+                    fh.write(text)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.chmod(tmp, mode)
                 os.replace(tmp, self.path)
             except BaseException:
                 Path(tmp).unlink(missing_ok=True)
                 raise
+            try:
+                dir_fd = os.open(self.path.parent, os.O_RDONLY)
+            except OSError as exc:
+                log.debug("parent directory open for fsync skipped for %s: %s", self.path.parent, exc)
+            else:
+                try:
+                    os.fsync(dir_fd)
+                except OSError as exc:
+                    log.debug("parent directory fsync skipped for %s: %s", self.path.parent, exc)
+                finally:
+                    os.close(dir_fd)
             self._shop, self._key = None, None
 
 
@@ -243,10 +459,17 @@ def shop_path(env=None) -> Path | None:
     return None
 
 
-def load_shop() -> ShopConfig:
-    """The configured shop file, or the demo shop when none is configured."""
+def load_shop(*, normalized: bool = False) -> ShopConfig:
+    """The configured shop file, or the demo shop when none is configured.
+
+    Pass ``normalized=True`` to return ``seed_shop(sample=False)`` so ``processes``,
+    ``physics``, and ``drafting`` match file-backed loads; the default preserves
+    ``demo_shop()`` parity for existing unconfigured callers.
+    """
     p = shop_path()
     if p is None:
+        if normalized:
+            return seed_shop(sample=False)
         from mfgr.routing.shop import demo_shop
 
         return demo_shop()
@@ -265,8 +488,37 @@ def get_section(shop: ShopConfig, section: str):
     return v.model_dump(mode="json") if v is not None else None
 
 
+def _index_rows(rows: list[dict], key: str) -> tuple[dict[str, dict], list[str], list[str]]:
+    indexed: dict[str, dict] = {}
+    empty_keys: list[str] = []
+    dup_keys: list[str] = []
+    counts: dict[str, int] = {}
+    for idx, r in enumerate(rows):
+        raw_k = r.get(key)
+        if raw_k is None or not str(raw_k).strip():
+            syn = f"<empty#{idx}>"
+            indexed[syn] = r
+            empty_keys.append(syn)
+            continue
+        k = str(raw_k)
+        occ = counts.get(k, 0) + 1
+        counts[k] = occ
+        if occ == 1:
+            indexed[k] = r
+        else:
+            syn = f"{k}#dup{occ}"
+            indexed[syn] = r
+            dup_keys.append(k)
+    return indexed, empty_keys, dup_keys
+
+
 def _rows_by_key(rows: list[dict], key: str) -> dict[str, dict]:
-    return {str(r.get(key)): r for r in rows}
+    indexed, empty_keys, dup_keys = _index_rows(rows, key)
+    if empty_keys:
+        raise ShopConfigError(f"missing or empty {key!r} key in {len(empty_keys)} row(s)")
+    if dup_keys:
+        raise ShopConfigError(f"duplicate {key!r} key(s): {', '.join(dict.fromkeys(dup_keys))}")
+    return indexed
 
 
 def diff_section(old: ShopConfig, new: ShopConfig, section: str) -> dict:
@@ -280,7 +532,8 @@ def diff_section(old: ShopConfig, new: ShopConfig, section: str) -> dict:
         if ch:
             out["changed"][""] = ch
         return out
-    ra, rb = _rows_by_key(a, key), _rows_by_key(b, key)
+    ra, emp_a, dup_a = _index_rows(a, key)
+    rb, emp_b, dup_b = _index_rows(b, key)
     out["added"] = [k for k in rb if k not in ra]
     out["removed"] = [k for k in ra if k not in rb]
     for k in rb:
@@ -289,6 +542,17 @@ def diff_section(old: ShopConfig, new: ShopConfig, section: str) -> dict:
                                  for f in sorted(set(ra[k]) | set(rb[k])) if ra[k].get(f) != rb[k].get(f)}
     if [k for k in rb] != [k for k in ra] and not out["added"] and not out["removed"] and not out["changed"]:
         out["reordered"] = True
+    anomalies: dict[str, list[str]] = {}
+    if emp_a:
+        anomalies["old_empty_keys"] = emp_a
+    if emp_b:
+        anomalies["new_empty_keys"] = emp_b
+    if dup_a:
+        anomalies["old_duplicate_keys"] = list(dict.fromkeys(dup_a))
+    if dup_b:
+        anomalies["new_duplicate_keys"] = list(dict.fromkeys(dup_b))
+    if anomalies:
+        out["anomalies"] = anomalies
     return out
 
 
@@ -297,4 +561,4 @@ def changed_rows(d: dict) -> set[str]:
 
 
 def is_empty(d: dict) -> bool:
-    return not (d.get("added") or d.get("removed") or d.get("changed") or d.get("reordered"))
+    return not (d.get("added") or d.get("removed") or d.get("changed") or d.get("reordered") or d.get("anomalies"))

@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextvars
 import json
 import os
+import re
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -61,6 +62,38 @@ class PipelineError(RuntimeError):
         self.cause = cause
 
 
+class UnknownStageError(PipelineError, KeyError):
+    """Requested pipeline stage name is not in STAGE_FILES."""
+
+    def __init__(self, stage: str):
+        msg = f"unknown stage {stage!r}; expected one of {', '.join(STAGE_FILES)}"
+        RuntimeError.__init__(self, msg)
+        self.stage = stage
+        self.cause = KeyError(stage)
+
+    def __str__(self) -> str:
+        return RuntimeError.__str__(self)
+
+
+class StageMissingError(FileNotFoundError, PipelineError):
+    """Stage artifact file does not exist in out_dir."""
+
+    def __init__(self, stage: str, path: Path):
+        msg = f"stage file not found for {stage}: {path}"
+        FileNotFoundError.__init__(self, msg)
+        self.stage = stage
+        self.cause = self
+
+
+class StageCorruptError(PipelineError, ValueError):
+    """Stage artifact file contains unreadable, invalid, or non-object JSON."""
+
+    def __init__(self, stage: str, cause: BaseException | str):
+        RuntimeError.__init__(self, f"{stage} stage file invalid: {cause}")
+        self.stage = stage
+        self.cause = cause if isinstance(cause, BaseException) else ValueError(str(cause))
+
+
 # ---------- default stage implementations (imported lazily) ----------
 
 def _analyze(step_path: str, out_dir: str) -> PartGeometry:
@@ -99,7 +132,27 @@ def _draft_drawing(part: PartInput, step_path: str, geo: PartGeometry,
     return draft_drawing(part, step_path, geo, plan, out_dir, notes=list(part.notes))
 
 
-def part_from_meta(meta: dict, step_path: str) -> PartInput:
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _contain_meta_path(raw: object, root_dir: Path) -> str:
+    s = str(raw).strip()
+    if not s:
+        return ""
+    if "\x00" in s:
+        raise ValueError("meta path must not contain null bytes")
+    norm = s.replace("\\", "/")
+    if ".." in Path(norm).parts:
+        raise ValueError(f"meta path must not contain parent traversal: {s!r}")
+    if os.name != "nt" and (_WIN_DRIVE_RE.match(s) or s.startswith("\\\\")):
+        raise ValueError(f"meta path escapes upload directory: {s!r}")
+    cand = (root_dir / norm).resolve()
+    if not cand.is_relative_to(root_dir):
+        raise ValueError(f"meta path {s!r} escapes upload directory {root_dir}")
+    return cand.relative_to(root_dir).as_posix()
+
+
+def part_from_meta(meta: dict, step_path: str, upload_root: str | Path | None = None) -> PartInput:
     """A part meta file (examples/hero/*.meta.json shape) as the PartInput: its print
     tolerances become `requirements`, its notes `notes`."""
     reqs = [Requirement(feature=t["feature"], nominal=float(t["nominal"]), plus=float(t.get("plus", 0.0)),
@@ -118,6 +171,11 @@ def part_from_meta(meta: dict, step_path: str) -> PartInput:
             extra[k] = meta[k]
     if not extra.get("cut_dxf_path") and meta.get("cut_dxf"):
         extra["cut_dxf_path"] = str(meta["cut_dxf"])
+    root_dir = (Path(upload_root).resolve() if upload_root is not None
+                else (Path(step_path).resolve().parent if step_path else Path.cwd().resolve()))
+    for pk in ("cut_dxf_path", "dxf_file"):
+        if extra.get(pk) not in (None, ""):
+            extra[pk] = _contain_meta_path(extra[pk], root_dir)
     return PartInput(part_number=meta["part_number"], revision=meta.get("revision", "A"),
                      description=meta.get("description", ""), material=meta.get("material"),
                      quantity=meta.get("quantity"), finish=meta.get("finish"), step_path=str(step_path),
@@ -260,12 +318,14 @@ def _geometry(part: PartInput, out: Path, st: Stages, shop: ShopConfig) -> PartG
             geo = _geo_analyze(part.step_path, str(out), thickness_mm=part.shell_thickness_mm, material=part.material)
         else:
             geo = st.analyze(part.step_path, str(out))
-    except Exception as e:  # noqa: BLE001 - families recover two cases below, the rest re-raise
+    except (OSError, ValueError, EOFError) as e:
         if part.shell_thickness_mm and "no solid body" in str(e):
             thick = _call("geometry", _prepare, part.step_path, out, "thicken", part.shell_thickness_mm)
             return _call("geometry", st.analyze, thick, str(out))
         if part.make_buy in ("buy", "consumable"):
             return _envelope_unknown(part, str(e))
+        raise PipelineError("geometry", e) from e
+    except Exception as e:  # noqa: BLE001 - wrap non-model stage errors uniformly
         raise PipelineError("geometry", e) from e
     family, _ = resolve_family(part, geo, shop)
     if family == "routed_panel" and geo.bodies > 1 and stacked_bodies(geo):
@@ -322,22 +382,28 @@ def redraw(draft: Draft, out_dir: str | os.PathLike, stages: Stages | None = Non
         sheet_part, step = drawing_inputs(draft.part, draft.geometry, draft.routing, out)
         drawing = _call("drawing", draft_buy_drawing, sheet_part, step, draft.geometry, draft.inspection, str(out),
                         "A3", list(sheet_part.notes), opts)
-        _save(out, "drawing", drawing)
-        return drawing
-    if draft.part.make_buy == "consumable":
+    elif draft.part.make_buy == "consumable":
         from mfgr.drawing import draft_consumable_drawing
 
-        drawing = _call("drawing", draft_consumable_drawing, draft.part, draft.geometry, draft.inspection, str(out),
-                        "A3", list(draft.part.notes), opts)
-        _save(out, "drawing", drawing)
-        return drawing
-    sheet_part, step = drawing_inputs(draft.part, draft.geometry, draft.routing, out)
-    token = DRAWING_OPTIONS.set(opts)
-    try:
-        drawing = _call("drawing", st.draft_drawing, sheet_part, step, draft.geometry, draft.inspection, str(out))
-    finally:
-        DRAWING_OPTIONS.reset(token)
+        sheet_part, _ = drawing_inputs(draft.part, draft.geometry, draft.routing, out)
+        drawing = _call("drawing", draft_consumable_drawing, sheet_part, draft.geometry, draft.inspection, str(out),
+                        "A3", list(sheet_part.notes), opts)
+    else:
+        sheet_part, step = drawing_inputs(draft.part, draft.geometry, draft.routing, out)
+        token = DRAWING_OPTIONS.set(opts)
+        try:
+            drawing = _call("drawing", st.draft_drawing, sheet_part, step, draft.geometry, draft.inspection, str(out))
+        finally:
+            DRAWING_OPTIONS.reset(token)
     _save(out, "drawing", drawing)
+    upd: dict = {"drawing": drawing}
+    if drawing != draft.drawing and (
+        draft.approval_sha256 is not None
+        or draft.status in (DraftStatus.approved, DraftStatus.releasing, DraftStatus.released)
+    ):
+        upd.update(status=DraftStatus.in_review, approved_by=None, approved_at=None, approval_sha256=None)
+    updated = draft.model_copy(update=upd)
+    (out / "draft.json").write_text(_sanitize_for_disk(updated).model_dump_json(indent=2), encoding="utf-8")
     return drawing
 
 
@@ -433,7 +499,7 @@ def drawing_options(part: PartInput, geo: PartGeometry, shop: ShopConfig | None)
         extra.append(("VARIANT", part.variant or "-"))
     if tb.show_mass:
         mass = part.mass_kg
-        if mass is None and geo is not None and geo.volume_mm3 > 0 and part.material:
+        if mass is None and shop is not None and geo is not None and geo.volume_mm3 > 0 and part.material:
             from mfgr.routing.shop import resolve_material
 
             m = resolve_material(part.material, shop)
@@ -509,11 +575,13 @@ def _finish(part: PartInput, geo: PartGeometry, out: Path, st: Stages, draft_id:
             routing, plan, _ = _call("routing", draft_consumable, part, geo, shop)
             _save(out, "routing", routing)
             _save(out, "inspection", plan)
-            drawing = _call("drawing", draft_consumable_drawing, part, geo, plan, str(out),
-                            "A3", list(part.notes), opts)
+            sheet_part, _ = drawing_inputs(part, geo, routing, out)
+            drawing = _call("drawing", draft_consumable_drawing, sheet_part, geo, plan, str(out),
+                            "A3", list(sheet_part.notes), opts)
             _save(out, "drawing", drawing)
         elif not families.is_machined(family, shop):
             geo = family_geometry(geo, family)
+            _save(out, "geometry", geo)
             routing = _call("routing", draft_family_routing, part, geo, shop, family, why, load_print_times())
             _save(out, "routing", routing)
             plan = _call("inspection", draft_family_plan, part, geo, routing, family, shop)
@@ -541,4 +609,19 @@ def _finish(part: PartInput, geo: PartGeometry, out: Path, st: Stages, draft_id:
 
 
 def load_stage(out_dir: str | os.PathLike, stage: str) -> dict:
-    return json.loads((Path(out_dir) / STAGE_FILES[stage]).read_text(encoding="utf-8"))
+    if stage not in STAGE_FILES:
+        raise UnknownStageError(stage)
+    path = Path(out_dir) / STAGE_FILES[stage]
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise StageMissingError(stage, path) from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise StageCorruptError(stage, exc) from exc
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise StageCorruptError(stage, exc) from exc
+    if not isinstance(data, dict):
+        raise StageCorruptError(stage, f"expected JSON object, got {type(data).__name__}")
+    return data

@@ -36,7 +36,7 @@ Get-NetTCPConnection -LocalPort 5180 -State Listen | ForEach-Object {
 Start-Sleep -Milliseconds 500
 $node = (Get-Command node).Source
 $web = Join-Path $env:USERPROFILE 'mfgr-web'
-$cmd = "`"$node`" `"$web\serve-dist.mjs`" `"$web\dist`" 5180 0.0.0.0"
+$cmd = "`"$node`" `"$web\serve-dist.mjs`" `"$web\dist`" 5180 0.0.0.0 --public"
 $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $web }
 "WIN_PID $($r.ProcessId)"
 Start-Sleep -Seconds 2

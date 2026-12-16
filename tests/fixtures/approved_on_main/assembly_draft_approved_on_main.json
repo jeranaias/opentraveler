@@ -1,0 +1,4221 @@
+{
+ "id": "asm_4d5c4ecfc0",
+ "root": "EX-CART-100",
+ "revision": "A",
+ "project": null,
+ "ebom": {
+  "root": "EX-CART-100",
+  "items": {
+   "EX-CART-100": {
+    "part_number": "EX-CART-100",
+    "revision": "A",
+    "description": "Example cart",
+    "kind": "assembly",
+    "make_buy": "make",
+    "family": "assembly",
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-CHS-200": {
+    "part_number": "EX-CHS-200",
+    "revision": "A",
+    "description": "Chassis assembly",
+    "kind": "assembly",
+    "make_buy": "make",
+    "family": "assembly",
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-RAIL-201": {
+    "part_number": "EX-RAIL-201",
+    "revision": "A",
+    "description": "Side rail",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 1.2,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 18.0,
+    "lead_days": 5.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "structure"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-XMB-202": {
+    "part_number": "EX-XMB-202",
+    "revision": "A",
+    "description": "Cross member",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.6,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 9.0,
+    "lead_days": 5.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-DECK-203": {
+    "part_number": "EX-DECK-203",
+    "revision": "A",
+    "description": "Deck panel",
+    "kind": "part",
+    "make_buy": "make",
+    "family": "routed_panel",
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 2.4,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 40.0,
+    "lead_days": 8.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "bonded"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-ADH-901": {
+    "part_number": "EX-ADH-901",
+    "revision": "A",
+    "description": "Structural adhesive",
+    "kind": "consumable",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "g",
+    "consumable_basis": "weight",
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": "Example Supply",
+    "mpn": null,
+    "unit_cost": 0.08,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": 120.0,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-SCR-902": {
+    "part_number": "EX-SCR-902",
+    "revision": "A",
+    "description": "Screw M5 x 12",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.004,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 0.12,
+    "lead_days": 2.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": 4.0,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-AXL-300": {
+    "part_number": "EX-AXL-300",
+    "revision": "A",
+    "description": "Axle assembly",
+    "kind": "assembly",
+    "make_buy": "make",
+    "family": "assembly",
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-AXLE-301": {
+    "part_number": "EX-AXLE-301",
+    "revision": "A",
+    "description": "Axle shaft",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.9,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 12.0,
+    "lead_days": 4.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "structure"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-WHL-302": {
+    "part_number": "EX-WHL-302",
+    "revision": "A",
+    "description": "Wheel 200 mm",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 1.1,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": "Example Supply",
+    "mpn": null,
+    "unit_cost": 22.0,
+    "lead_days": 10.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "mechanical"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-NUT-903": {
+    "part_number": "EX-NUT-903",
+    "revision": "A",
+    "description": "Lock nut M12",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.02,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 0.4,
+    "lead_days": 2.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": 40.0,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-HDL-400": {
+    "part_number": "EX-HDL-400",
+    "revision": "A",
+    "description": "Handle",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 1.0,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 25.0,
+    "lead_days": 6.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "mechanical"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-CTL-500": {
+    "part_number": "EX-CTL-500",
+    "revision": "A",
+    "description": "Control box assembly",
+    "kind": "assembly",
+    "make_buy": "make",
+    "family": "assembly",
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-BOX-501": {
+    "part_number": "EX-BOX-501",
+    "revision": "A",
+    "description": "Enclosure base",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.5,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 15.0,
+    "lead_days": 6.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "structure"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-PCB-502": {
+    "part_number": "EX-PCB-502",
+    "revision": "A",
+    "description": "Controller board",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.1,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 60.0,
+    "lead_days": 15.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-BAT-503": {
+    "part_number": "EX-BAT-503",
+    "revision": "A",
+    "description": "Battery pack",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.8,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 45.0,
+    "lead_days": 12.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-HRN-504": {
+    "part_number": "EX-HRN-504",
+    "revision": "A",
+    "description": "Wiring harness",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.15,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 20.0,
+    "lead_days": 7.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-LID-505": {
+    "part_number": "EX-LID-505",
+    "revision": "A",
+    "description": "Enclosure lid",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.2,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 8.0,
+    "lead_days": 6.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-TIE-904": {
+    "part_number": "EX-TIE-904",
+    "revision": "A",
+    "description": "Cable tie",
+    "kind": "consumable",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": "each",
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 0.05,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-JIG-800": {
+    "part_number": "EX-JIG-800",
+    "revision": "A",
+    "description": "Chassis bonding jig",
+    "kind": "fixture",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [
+     "EX-CHS-200"
+    ],
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-FLOOR-830": {
+    "part_number": "EX-FLOOR-830",
+    "revision": "A",
+    "description": "Shop floor",
+    "kind": "fixture",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [
+     "EX-AXL-300"
+    ],
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     -2.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "box_mm": [
+     1600.0,
+     1000.0,
+     20.0
+    ],
+    "tags": [
+     "surface"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-MAT-820": {
+    "part_number": "EX-MAT-820",
+    "revision": "A",
+    "description": "Kit-out bench mat",
+    "kind": "fixture",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [
+     "EX-CTL-500"
+    ],
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     200.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     170.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "box_mm": [
+     400.0,
+     300.0,
+     10.0
+    ],
+    "tags": [
+     "surface"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   }
+  },
+  "lines": [
+   {
+    "id": "L001",
+    "parent": "EX-CART-100",
+    "child": "EX-CHS-200",
+    "find": 1,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L002",
+    "parent": "EX-CHS-200",
+    "child": "EX-RAIL-201",
+    "find": 1,
+    "qty": 2.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     -280.0,
+     0.0,
+     0.0,
+     1.0,
+     150.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L003",
+    "parent": "EX-CHS-200",
+    "child": "EX-XMB-202",
+    "find": 2,
+    "qty": 3.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     150.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L004",
+    "parent": "EX-CHS-200",
+    "child": "EX-DECK-203",
+    "find": 3,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     175.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L005",
+    "parent": "EX-CHS-200",
+    "child": "EX-ADH-901",
+    "find": 4,
+    "qty": 40.0,
+    "unit": "g",
+    "placement": null,
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L006",
+    "parent": "EX-CHS-200",
+    "child": "EX-SCR-902",
+    "find": 5,
+    "qty": 12.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     450.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     186.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L007",
+    "parent": "EX-CART-100",
+    "child": "EX-AXL-300",
+    "find": 2,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     -450.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     118.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L008",
+    "parent": "EX-AXL-300",
+    "child": "EX-AXLE-301",
+    "find": 1,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L009",
+    "parent": "EX-AXL-300",
+    "child": "EX-WHL-302",
+    "find": 2,
+    "qty": 2.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     -340.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L010",
+    "parent": "EX-AXL-300",
+    "child": "EX-NUT-903",
+    "find": 3,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     -392.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L011",
+    "parent": "EX-AXL-300",
+    "child": "EX-NUT-903",
+    "find": 4,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     392.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L012",
+    "parent": "EX-CART-100",
+    "child": "EX-AXL-300",
+    "find": 3,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     450.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     118.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L013",
+    "parent": "EX-CART-100",
+    "child": "EX-HDL-400",
+    "find": 4,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L014",
+    "parent": "EX-CART-100",
+    "child": "EX-CTL-500",
+    "find": 5,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     200.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     180.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L015",
+    "parent": "EX-CTL-500",
+    "child": "EX-BOX-501",
+    "find": 1,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L016",
+    "parent": "EX-CTL-500",
+    "child": "EX-PCB-502",
+    "find": 2,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     -30.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     8.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L017",
+    "parent": "EX-CTL-500",
+    "child": "EX-BAT-503",
+    "find": 3,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     50.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     26.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L018",
+    "parent": "EX-CTL-500",
+    "child": "EX-HRN-504",
+    "find": 4,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     10.0,
+     0.0,
+     1.0,
+     0.0,
+     55.0,
+     0.0,
+     0.0,
+     1.0,
+     10.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L019",
+    "parent": "EX-CTL-500",
+    "child": "EX-LID-505",
+    "find": 5,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     103.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L020",
+    "parent": "EX-CTL-500",
+    "child": "EX-TIE-904",
+    "find": 6,
+    "qty": 6.0,
+    "unit": "ea",
+    "placement": null,
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L021",
+    "parent": "EX-CART-100",
+    "child": "EX-SCR-902",
+    "find": 6,
+    "qty": 8.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     -460.0,
+     0.0,
+     1.0,
+     0.0,
+     250.0,
+     0.0,
+     0.0,
+     1.0,
+     186.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   }
+  ]
+ },
+ "mbom": {
+  "root": "EX-CART-100",
+  "items": {
+   "EX-CART-100": {
+    "part_number": "EX-CART-100",
+    "revision": "A",
+    "description": "Example cart",
+    "kind": "assembly",
+    "make_buy": "make",
+    "family": "assembly",
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-CHS-200": {
+    "part_number": "EX-CHS-200",
+    "revision": "A",
+    "description": "Chassis assembly",
+    "kind": "assembly",
+    "make_buy": "make",
+    "family": "assembly",
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-RAIL-201": {
+    "part_number": "EX-RAIL-201",
+    "revision": "A",
+    "description": "Side rail",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 1.2,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 18.0,
+    "lead_days": 5.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "structure"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-XMB-202": {
+    "part_number": "EX-XMB-202",
+    "revision": "A",
+    "description": "Cross member",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.6,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 9.0,
+    "lead_days": 5.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-DECK-203": {
+    "part_number": "EX-DECK-203",
+    "revision": "A",
+    "description": "Deck panel",
+    "kind": "part",
+    "make_buy": "make",
+    "family": "routed_panel",
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 2.4,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 40.0,
+    "lead_days": 8.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "bonded"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-ADH-901": {
+    "part_number": "EX-ADH-901",
+    "revision": "A",
+    "description": "Structural adhesive",
+    "kind": "consumable",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "g",
+    "consumable_basis": "weight",
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": "Example Supply",
+    "mpn": null,
+    "unit_cost": 0.08,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": 120.0,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-SCR-902": {
+    "part_number": "EX-SCR-902",
+    "revision": "A",
+    "description": "Screw M5 x 12",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.004,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 0.12,
+    "lead_days": 2.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": 4.0,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-AXL-300": {
+    "part_number": "EX-AXL-300",
+    "revision": "A",
+    "description": "Axle assembly",
+    "kind": "assembly",
+    "make_buy": "make",
+    "family": "assembly",
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-AXLE-301": {
+    "part_number": "EX-AXLE-301",
+    "revision": "A",
+    "description": "Axle shaft",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.9,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 12.0,
+    "lead_days": 4.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "structure"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-WHL-302": {
+    "part_number": "EX-WHL-302",
+    "revision": "A",
+    "description": "Wheel 200 mm",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 1.1,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": "Example Supply",
+    "mpn": null,
+    "unit_cost": 22.0,
+    "lead_days": 10.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "mechanical"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-NUT-903": {
+    "part_number": "EX-NUT-903",
+    "revision": "A",
+    "description": "Lock nut M12",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.02,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 0.4,
+    "lead_days": 2.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": 40.0,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-HDL-400": {
+    "part_number": "EX-HDL-400",
+    "revision": "A",
+    "description": "Handle",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 1.0,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 25.0,
+    "lead_days": 6.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "mechanical"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-CTL-500": {
+    "part_number": "EX-CTL-500",
+    "revision": "A",
+    "description": "Control box assembly",
+    "kind": "assembly",
+    "make_buy": "make",
+    "family": "assembly",
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-BOX-501": {
+    "part_number": "EX-BOX-501",
+    "revision": "A",
+    "description": "Enclosure base",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.5,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 15.0,
+    "lead_days": 6.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [
+     "structure"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-PCB-502": {
+    "part_number": "EX-PCB-502",
+    "revision": "A",
+    "description": "Controller board",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.1,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 60.0,
+    "lead_days": 15.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-BAT-503": {
+    "part_number": "EX-BAT-503",
+    "revision": "A",
+    "description": "Battery pack",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.8,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 45.0,
+    "lead_days": 12.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-HRN-504": {
+    "part_number": "EX-HRN-504",
+    "revision": "A",
+    "description": "Wiring harness",
+    "kind": "buy",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.15,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 20.0,
+    "lead_days": 7.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-LID-505": {
+    "part_number": "EX-LID-505",
+    "revision": "A",
+    "description": "Enclosure lid",
+    "kind": "part",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": 0.2,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 8.0,
+    "lead_days": 6.0,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-TIE-904": {
+    "part_number": "EX-TIE-904",
+    "revision": "A",
+    "description": "Cable tie",
+    "kind": "consumable",
+    "make_buy": "buy",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": "each",
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": 0.05,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [],
+    "placement": null,
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-JIG-800": {
+    "part_number": "EX-JIG-800",
+    "revision": "A",
+    "description": "Chassis bonding jig",
+    "kind": "fixture",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [
+     "EX-CHS-200"
+    ],
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "box_mm": null,
+    "tags": [],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-FLOOR-830": {
+    "part_number": "EX-FLOOR-830",
+    "revision": "A",
+    "description": "Shop floor",
+    "kind": "fixture",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [
+     "EX-AXL-300"
+    ],
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     -2.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "box_mm": [
+     1600.0,
+     1000.0,
+     20.0
+    ],
+    "tags": [
+     "surface"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   },
+   "EX-MAT-820": {
+    "part_number": "EX-MAT-820",
+    "revision": "A",
+    "description": "Kit-out bench mat",
+    "kind": "fixture",
+    "make_buy": "make",
+    "family": null,
+    "unit": "ea",
+    "consumable_basis": null,
+    "mass_kg": null,
+    "cg_mm": null,
+    "mesh": null,
+    "supplier": null,
+    "mpn": null,
+    "unit_cost": null,
+    "lead_days": null,
+    "draft_id": null,
+    "partner": null,
+    "location": null,
+    "cure_min": null,
+    "torque_nm": null,
+    "fixture_for": [
+     "EX-CTL-500"
+    ],
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     200.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     170.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "box_mm": [
+     400.0,
+     300.0,
+     10.0
+    ],
+    "tags": [
+     "surface"
+    ],
+    "notes": null,
+    "origin": "ebom"
+   }
+  },
+  "lines": [
+   {
+    "id": "L001",
+    "parent": "EX-CART-100",
+    "child": "EX-CHS-200",
+    "find": 1,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L002",
+    "parent": "EX-CHS-200",
+    "child": "EX-RAIL-201",
+    "find": 1,
+    "qty": 2.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     -280.0,
+     0.0,
+     0.0,
+     1.0,
+     150.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L003",
+    "parent": "EX-CHS-200",
+    "child": "EX-XMB-202",
+    "find": 2,
+    "qty": 3.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     150.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L004",
+    "parent": "EX-CHS-200",
+    "child": "EX-DECK-203",
+    "find": 3,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     175.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L005",
+    "parent": "EX-CHS-200",
+    "child": "EX-ADH-901",
+    "find": 4,
+    "qty": 40.0,
+    "unit": "g",
+    "placement": null,
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L006",
+    "parent": "EX-CHS-200",
+    "child": "EX-SCR-902",
+    "find": 5,
+    "qty": 12.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     450.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     186.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L007",
+    "parent": "EX-CART-100",
+    "child": "EX-AXL-300",
+    "find": 2,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     -450.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     118.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L008",
+    "parent": "EX-AXL-300",
+    "child": "EX-AXLE-301",
+    "find": 1,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L009",
+    "parent": "EX-AXL-300",
+    "child": "EX-WHL-302",
+    "find": 2,
+    "qty": 2.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     -340.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L010",
+    "parent": "EX-AXL-300",
+    "child": "EX-NUT-903",
+    "find": 3,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     -392.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L011",
+    "parent": "EX-AXL-300",
+    "child": "EX-NUT-903",
+    "find": 4,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     392.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L012",
+    "parent": "EX-CART-100",
+    "child": "EX-AXL-300",
+    "find": 3,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     450.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     118.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L013",
+    "parent": "EX-CART-100",
+    "child": "EX-HDL-400",
+    "find": 4,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L014",
+    "parent": "EX-CART-100",
+    "child": "EX-CTL-500",
+    "find": 5,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     200.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     180.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L015",
+    "parent": "EX-CTL-500",
+    "child": "EX-BOX-501",
+    "find": 1,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L016",
+    "parent": "EX-CTL-500",
+    "child": "EX-PCB-502",
+    "find": 2,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     -30.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     8.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L017",
+    "parent": "EX-CTL-500",
+    "child": "EX-BAT-503",
+    "find": 3,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     50.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     26.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L018",
+    "parent": "EX-CTL-500",
+    "child": "EX-HRN-504",
+    "find": 4,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     10.0,
+     0.0,
+     1.0,
+     0.0,
+     55.0,
+     0.0,
+     0.0,
+     1.0,
+     10.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L019",
+    "parent": "EX-CTL-500",
+    "child": "EX-LID-505",
+    "find": 5,
+    "qty": 1.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     103.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L020",
+    "parent": "EX-CTL-500",
+    "child": "EX-TIE-904",
+    "find": 6,
+    "qty": 6.0,
+    "unit": "ea",
+    "placement": null,
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   },
+   {
+    "id": "L021",
+    "parent": "EX-CART-100",
+    "child": "EX-SCR-902",
+    "find": 6,
+    "qty": 8.0,
+    "unit": "ea",
+    "placement": [
+     1.0,
+     0.0,
+     0.0,
+     -460.0,
+     0.0,
+     1.0,
+     0.0,
+     250.0,
+     0.0,
+     0.0,
+     1.0,
+     186.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "ref_des": null,
+    "notes": null,
+    "phantom": false,
+    "origin": "ebom"
+   }
+  ]
+ },
+ "changes": [],
+ "operations": [
+  {
+   "seq": 10,
+   "title": "Lay the rails and cross members on the jig",
+   "text": "",
+   "kind": "bench",
+   "work_center_id": "ASM-BENCH",
+   "consumes": [
+    {
+     "line": "L002",
+     "qty": 2.0
+    },
+    {
+     "line": "L003",
+     "qty": 3.0
+    }
+   ],
+   "works_on": [],
+   "fixtures": [
+    "EX-JIG-800"
+   ],
+   "freehand": false,
+   "fit_min_per_part": 4.0,
+   "fixed_min": 0.0,
+   "setup_min": 5.0,
+   "labour_share": 1.0,
+   "inspection": [],
+   "partner": "Frame cell",
+   "callouts": [],
+   "approach": {
+    "L002": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L003": [
+     0.0,
+     0.0,
+     300.0
+    ]
+   },
+   "orientation": null,
+   "held": [],
+   "mounts": {},
+   "paths": {
+    "L002": [
+     [
+      -0.0,
+      -0.0,
+      120.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L003": [
+     [
+      -0.0,
+      -0.0,
+      120.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ]
+   },
+   "locate": {
+    "L002": {
+     "method": "jig_stop",
+     "features": "the jig's two rail seats and their end stops",
+     "by": [
+      "fx:EX-JIG-800"
+     ],
+     "at_mm": [],
+     "text": "push each rail into its seat and against the end stop",
+     "datum": null,
+     "distance_mm": null
+    },
+    "L003": {
+     "method": "scribe",
+     "features": "scribed lines on both rails at 50, 500 and 950 mm",
+     "by": [
+      "L002"
+     ],
+     "at_mm": [],
+     "text": "centre each member on its pair of lines, ends against the rails",
+     "datum": null,
+     "distance_mm": null
+    }
+   },
+   "method": {
+    "tools": [
+     "try square",
+     "4 spring clamps"
+    ],
+    "fixture": "chassis jig, rail seats clean",
+    "locate": "",
+    "hold": "spring clamp each cross member to both rails",
+    "bond": {},
+    "cure": {},
+    "inspect": "diagonals equal within 1 mm",
+    "safety": "",
+    "notes": ""
+   },
+   "camera": null,
+   "move_with": {},
+   "assembly": "",
+   "fixtures_after_insert": [],
+   "formed_in_place": [],
+   "unattended_cure_min": 0.0,
+   "source": "sequence",
+   "reasons": [
+    "build step 1"
+   ]
+  },
+  {
+   "seq": 20,
+   "title": "Bond the deck panel to the frame",
+   "text": "Abrade and clean both faces; bead along every member; weight the panel down.",
+   "kind": "bond",
+   "work_center_id": "ASM-BOND",
+   "consumes": [
+    {
+     "line": "L004",
+     "qty": 1.0
+    },
+    {
+     "line": "L005",
+     "qty": 40.0
+    }
+   ],
+   "works_on": [],
+   "fixtures": [
+    "EX-JIG-800"
+   ],
+   "freehand": false,
+   "fit_min_per_part": 8.0,
+   "fixed_min": 10.0,
+   "setup_min": 10.0,
+   "labour_share": 1.0,
+   "inspection": [
+    {
+     "id": "IP020-1",
+     "characteristic": "Deck flat to the frame",
+     "kind": "alignment",
+     "method": "feeler gauge",
+     "nominal": 0.0,
+     "plus": 0.5,
+     "minus": 0.0,
+     "unit": "mm",
+     "limit_text": null
+    },
+    {
+     "id": "IP020-2",
+     "characteristic": "Bond line: continuous squeeze-out, no voids at the edges",
+     "kind": "bond_line",
+     "method": "visual",
+     "nominal": null,
+     "plus": null,
+     "minus": null,
+     "unit": null,
+     "limit_text": "continuous fillet, no voids"
+    }
+   ],
+   "partner": "Frame cell",
+   "callouts": [],
+   "approach": {
+    "L004": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L005": [
+     0.0,
+     0.0,
+     300.0
+    ]
+   },
+   "orientation": null,
+   "held": [],
+   "mounts": {},
+   "paths": {
+    "L004": [
+     [
+      -0.0,
+      -0.0,
+      120.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ]
+   },
+   "locate": {
+    "L004": {
+     "method": "hole",
+     "features": "2 corner holes over pins in the rail ends",
+     "by": [
+      "L002"
+     ],
+     "at_mm": [],
+     "text": "lower it over the pins until it sits flat on every member",
+     "datum": null,
+     "distance_mm": null
+    }
+   },
+   "method": {
+    "tools": [
+     "abrasive pad",
+     "solvent wipe",
+     "50 ml bead gun",
+     "10 kg weights"
+    ],
+    "fixture": "chassis jig",
+    "locate": "",
+    "hold": "a 10 kg weight over each cross member",
+    "bond": {
+     "adhesive": "Structural adhesive EX-ADH-901",
+     "bead": "4 mm bead along every member",
+     "open_time_min": 20
+    },
+    "cure": {
+     "min": 120,
+     "temp_c": 23
+    },
+    "inspect": "squeeze-out along every member",
+    "safety": "nitrile gloves",
+    "notes": ""
+   },
+   "camera": null,
+   "move_with": {},
+   "assembly": "",
+   "fixtures_after_insert": [],
+   "formed_in_place": [],
+   "unattended_cure_min": 0.0,
+   "source": "sequence",
+   "reasons": [
+    "build step 2"
+   ]
+  },
+  {
+   "seq": 30,
+   "title": "Cure the deck bond",
+   "text": "",
+   "kind": "cure",
+   "work_center_id": "ASM-OVEN",
+   "consumes": [],
+   "works_on": [],
+   "fixtures": [
+    "EX-JIG-800"
+   ],
+   "freehand": false,
+   "fit_min_per_part": 0.0,
+   "fixed_min": 120.0,
+   "setup_min": 5.0,
+   "labour_share": 0.0,
+   "inspection": [],
+   "partner": "Frame cell",
+   "callouts": [
+    "Cure 120 min"
+   ],
+   "approach": {},
+   "orientation": null,
+   "held": [],
+   "mounts": {},
+   "paths": {},
+   "locate": {},
+   "method": {
+    "tools": [],
+    "fixture": "",
+    "locate": "",
+    "hold": "",
+    "bond": {},
+    "cure": {
+     "min": 120,
+     "temp_c": 23,
+     "note": "leave the weights on"
+    },
+    "inspect": "",
+    "safety": "",
+    "notes": ""
+   },
+   "camera": null,
+   "move_with": {},
+   "assembly": "",
+   "fixtures_after_insert": [],
+   "formed_in_place": [],
+   "unattended_cure_min": 0.0,
+   "source": "sequence",
+   "reasons": [
+    "build step 3"
+   ]
+  },
+  {
+   "seq": 40,
+   "title": "Screw the deck to the cross members",
+   "text": "",
+   "kind": "bench",
+   "work_center_id": "ASM-BENCH",
+   "consumes": [
+    {
+     "line": "L006",
+     "qty": 12.0
+    }
+   ],
+   "works_on": [],
+   "fixtures": [],
+   "freehand": false,
+   "fit_min_per_part": 4.0,
+   "fixed_min": 0.0,
+   "setup_min": 5.0,
+   "labour_share": 1.0,
+   "inspection": [
+    {
+     "id": "IP040-1",
+     "characteristic": "Torque Screw M5 x 12",
+     "kind": "torque",
+     "method": "torque wrench",
+     "nominal": 4.0,
+     "plus": 0.4,
+     "minus": 0.4,
+     "unit": "N.m",
+     "limit_text": null
+    }
+   ],
+   "partner": "Frame cell",
+   "callouts": [
+    "Torque Screw M5 x 12 to 4 N.m"
+   ],
+   "approach": {
+    "L006": [
+     0.0,
+     0.0,
+     300.0
+    ]
+   },
+   "orientation": null,
+   "held": [],
+   "mounts": {},
+   "paths": {
+    "L006": [
+     [
+      -0.0,
+      -0.0,
+      40.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ]
+   },
+   "locate": {
+    "L006": {
+     "method": "hole",
+     "features": "12 pre-drilled holes on the cross-member centre lines",
+     "by": [],
+     "at_mm": [],
+     "text": "drive to 4 N·m",
+     "datum": null,
+     "distance_mm": null
+    }
+   },
+   "method": {
+    "tools": [
+     "4 mm hex driver",
+     "torque driver set to 4 N·m"
+    ],
+    "fixture": "",
+    "locate": "",
+    "hold": "",
+    "bond": {},
+    "cure": {},
+    "inspect": "",
+    "safety": "",
+    "notes": ""
+   },
+   "camera": null,
+   "move_with": {},
+   "assembly": "",
+   "fixtures_after_insert": [],
+   "formed_in_place": [],
+   "unattended_cure_min": 0.0,
+   "source": "sequence",
+   "reasons": [
+    "build step 4"
+   ]
+  },
+  {
+   "seq": 50,
+   "title": "Fit the wheels to the axle",
+   "text": "",
+   "kind": "bench",
+   "work_center_id": "ASM-BENCH",
+   "consumes": [
+    {
+     "line": "L009",
+     "qty": 2.0
+    },
+    {
+     "line": "L008",
+     "qty": 1.0
+    },
+    {
+     "line": "L010",
+     "qty": 1.0
+    },
+    {
+     "line": "L011",
+     "qty": 1.0
+    }
+   ],
+   "works_on": [],
+   "fixtures": [
+    "EX-FLOOR-830"
+   ],
+   "freehand": false,
+   "fit_min_per_part": 4.0,
+   "fixed_min": 0.0,
+   "setup_min": 5.0,
+   "labour_share": 1.0,
+   "inspection": [
+    {
+     "id": "IP050-1",
+     "characteristic": "Torque Lock nut M12",
+     "kind": "torque",
+     "method": "torque wrench",
+     "nominal": 40.0,
+     "plus": 4.0,
+     "minus": 4.0,
+     "unit": "N.m",
+     "limit_text": null
+    },
+    {
+     "id": "IP050-2",
+     "characteristic": "Torque Lock nut M12",
+     "kind": "torque",
+     "method": "torque wrench",
+     "nominal": 40.0,
+     "plus": 4.0,
+     "minus": 4.0,
+     "unit": "N.m",
+     "limit_text": null
+    }
+   ],
+   "partner": "Frame cell",
+   "callouts": [
+    "Torque Lock nut M12 to 40 N.m",
+    "Torque Lock nut M12 to 40 N.m"
+   ],
+   "approach": {
+    "L009": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L008": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L010": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L011": [
+     0.0,
+     0.0,
+     300.0
+    ]
+   },
+   "orientation": null,
+   "held": [],
+   "mounts": {},
+   "paths": {
+    "L009": [
+     [
+      -0.0,
+      -0.0,
+      80.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L008": [
+     [
+      0.0,
+      -900.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L010": [
+     [
+      0.0,
+      -80.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L011": [
+     [
+      0.0,
+      80.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ]
+   },
+   "locate": {
+    "L009": {
+     "method": "mark",
+     "features": "two floor marks 680 mm apart",
+     "by": [
+      "fx:EX-FLOOR-830"
+     ],
+     "at_mm": [],
+     "text": "stand each wheel on its mark, bore across the marks",
+     "datum": null,
+     "distance_mm": null
+    },
+    "L008": {
+     "method": "datum_measure",
+     "features": "equal stand-out past both wheels",
+     "by": [],
+     "at_mm": [],
+     "text": "slide it through both bores from the left",
+     "datum": "wheel outer face",
+     "distance_mm": 35.0
+    },
+    "L010": {
+     "method": "pin",
+     "features": "the left axle end",
+     "by": [],
+     "at_mm": [],
+     "text": "run it on and torque to 40 N·m",
+     "datum": null,
+     "distance_mm": null
+    },
+    "L011": {
+     "method": "pin",
+     "features": "the right axle end",
+     "by": [],
+     "at_mm": [],
+     "text": "run it on and torque to 40 N·m",
+     "datum": null,
+     "distance_mm": null
+    }
+   },
+   "method": {
+    "tools": [
+     "19 mm socket",
+     "torque wrench 40 N·m"
+    ],
+    "fixture": "shop floor, wheel marks",
+    "locate": "",
+    "hold": "the wheels stand on the floor; hold the axle level while the nuts go on",
+    "bond": {},
+    "cure": {},
+    "inspect": "wheels turn freely, no end float",
+    "safety": "",
+    "notes": ""
+   },
+   "camera": null,
+   "move_with": {},
+   "assembly": "",
+   "fixtures_after_insert": [],
+   "formed_in_place": [],
+   "unattended_cure_min": 0.0,
+   "source": "sequence",
+   "reasons": [
+    "build step 5"
+   ]
+  },
+  {
+   "seq": 60,
+   "title": "Build the control box",
+   "text": "",
+   "kind": "kit_out",
+   "work_center_id": "ASM-KIT",
+   "consumes": [
+    {
+     "line": "L015",
+     "qty": 1.0
+    },
+    {
+     "line": "L016",
+     "qty": 1.0
+    },
+    {
+     "line": "L017",
+     "qty": 1.0
+    },
+    {
+     "line": "L018",
+     "qty": 1.0
+    },
+    {
+     "line": "L020",
+     "qty": 6.0
+    }
+   ],
+   "works_on": [],
+   "fixtures": [
+    "EX-MAT-820"
+   ],
+   "freehand": false,
+   "fit_min_per_part": 12.0,
+   "fixed_min": 0.0,
+   "setup_min": 5.0,
+   "labour_share": 1.0,
+   "inspection": [],
+   "partner": "Kit-out cell",
+   "callouts": [],
+   "approach": {
+    "L015": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L016": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L017": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L018": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L020": [
+     0.0,
+     0.0,
+     300.0
+    ]
+   },
+   "orientation": null,
+   "held": [],
+   "mounts": {},
+   "paths": {
+    "L015": [
+     [
+      -0.0,
+      -0.0,
+      120.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L016": [
+     [
+      -0.0,
+      -0.0,
+      120.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L017": [
+     [
+      -0.0,
+      -0.0,
+      120.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L018": [
+     [
+      -0.0,
+      -0.0,
+      120.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ]
+   },
+   "locate": {
+    "L015": {
+     "method": "mark",
+     "features": "the outline on the bench mat",
+     "by": [
+      "fx:EX-MAT-820"
+     ],
+     "at_mm": [],
+     "text": "",
+     "datum": null,
+     "distance_mm": null
+    },
+    "L016": {
+     "method": "pin",
+     "features": "4 standoff pins in the base",
+     "by": [
+      "L015"
+     ],
+     "at_mm": [],
+     "text": "press it down onto the standoffs, connector to the left",
+     "datum": null,
+     "distance_mm": null
+    },
+    "L017": {
+     "method": "mate",
+     "features": "the base, right of the board",
+     "by": [
+      "L015"
+     ],
+     "at_mm": [],
+     "text": "label up, leads towards the board",
+     "datum": null,
+     "distance_mm": null
+    },
+    "L018": {
+     "method": "mate",
+     "features": "along the back wall",
+     "by": [
+      "L015"
+     ],
+     "at_mm": [],
+     "text": "plug both ends, tie every 40 mm",
+     "datum": null,
+     "distance_mm": null
+    }
+   },
+   "method": {
+    "tools": [
+     "cable-tie gun"
+    ],
+    "fixture": "bench mat",
+    "locate": "",
+    "hold": "the board on its standoffs, the battery in its strap, the harness tied down",
+    "bond": {},
+    "cure": {},
+    "inspect": "",
+    "safety": "battery isolated until the test",
+    "notes": ""
+   },
+   "camera": null,
+   "move_with": {},
+   "assembly": "",
+   "fixtures_after_insert": [],
+   "formed_in_place": [],
+   "unattended_cure_min": 0.0,
+   "source": "sequence",
+   "reasons": [
+    "build step 6"
+   ]
+  },
+  {
+   "seq": 70,
+   "title": "Power-on test of the control box",
+   "text": "",
+   "kind": "test",
+   "work_center_id": "ASM-TEST",
+   "consumes": [],
+   "works_on": [],
+   "fixtures": [],
+   "freehand": false,
+   "fit_min_per_part": 0.0,
+   "fixed_min": 30.0,
+   "setup_min": 5.0,
+   "labour_share": 1.0,
+   "inspection": [
+    {
+     "id": "IP070-1",
+     "characteristic": "Controller boots and reads the battery",
+     "kind": "function",
+     "method": "test procedure",
+     "nominal": null,
+     "plus": null,
+     "minus": null,
+     "unit": null,
+     "limit_text": "pass"
+    }
+   ],
+   "partner": "Kit-out cell",
+   "callouts": [],
+   "approach": {},
+   "orientation": null,
+   "held": [],
+   "mounts": {},
+   "paths": {},
+   "locate": {},
+   "method": {
+    "tools": [
+     "bench supply",
+     "test procedure"
+    ],
+    "fixture": "",
+    "locate": "",
+    "hold": "",
+    "bond": {},
+    "cure": {},
+    "inspect": "controller boots and reads the battery",
+    "safety": "",
+    "notes": ""
+   },
+   "camera": null,
+   "move_with": {},
+   "assembly": "",
+   "fixtures_after_insert": [],
+   "formed_in_place": [],
+   "unattended_cure_min": 0.0,
+   "source": "sequence",
+   "reasons": [
+    "build step 7"
+   ]
+  },
+  {
+   "seq": 80,
+   "title": "Close the control box",
+   "text": "",
+   "kind": "bench",
+   "work_center_id": "ASM-BENCH",
+   "consumes": [
+    {
+     "line": "L019",
+     "qty": 1.0
+    }
+   ],
+   "works_on": [],
+   "fixtures": [],
+   "freehand": false,
+   "fit_min_per_part": 4.0,
+   "fixed_min": 0.0,
+   "setup_min": 5.0,
+   "labour_share": 1.0,
+   "inspection": [],
+   "partner": "Kit-out cell",
+   "callouts": [],
+   "approach": {
+    "L019": [
+     0.0,
+     0.0,
+     300.0
+    ]
+   },
+   "orientation": null,
+   "held": [],
+   "mounts": {},
+   "paths": {
+    "L019": [
+     [
+      -0.0,
+      -0.0,
+      120.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ]
+   },
+   "locate": {
+    "L019": {
+     "method": "hole",
+     "features": "4 holes over the corner bosses",
+     "by": [
+      "L015"
+     ],
+     "at_mm": [],
+     "text": "screw down evenly",
+     "datum": null,
+     "distance_mm": null
+    }
+   },
+   "method": {
+    "tools": [
+     "2.5 mm hex driver"
+    ],
+    "fixture": "",
+    "locate": "",
+    "hold": "",
+    "bond": {},
+    "cure": {},
+    "inspect": "",
+    "safety": "",
+    "notes": ""
+   },
+   "camera": null,
+   "move_with": {},
+   "assembly": "",
+   "fixtures_after_insert": [],
+   "formed_in_place": [],
+   "unattended_cure_min": 0.0,
+   "source": "sequence",
+   "reasons": [
+    "build step 8"
+   ]
+  },
+  {
+   "seq": 90,
+   "title": "Mount the axles, handle and control box on the chassis",
+   "text": "",
+   "kind": "bench",
+   "work_center_id": "ASM-BENCH",
+   "consumes": [
+    {
+     "line": "L007",
+     "qty": 1.0
+    },
+    {
+     "line": "L012",
+     "qty": 1.0
+    },
+    {
+     "line": "L001",
+     "qty": 1.0
+    },
+    {
+     "line": "L013",
+     "qty": 1.0
+    },
+    {
+     "line": "L014",
+     "qty": 1.0
+    },
+    {
+     "line": "L021",
+     "qty": 8.0
+    }
+   ],
+   "works_on": [],
+   "fixtures": [
+    "EX-FLOOR-830"
+   ],
+   "freehand": false,
+   "fit_min_per_part": 4.0,
+   "fixed_min": 0.0,
+   "setup_min": 5.0,
+   "labour_share": 1.0,
+   "inspection": [
+    {
+     "id": "IP090-1",
+     "characteristic": "Torque Screw M5 x 12",
+     "kind": "torque",
+     "method": "torque wrench",
+     "nominal": 4.0,
+     "plus": 0.4,
+     "minus": 0.4,
+     "unit": "N.m",
+     "limit_text": null
+    }
+   ],
+   "partner": "Kit-out cell",
+   "callouts": [
+    "Torque Screw M5 x 12 to 4 N.m"
+   ],
+   "approach": {
+    "L007": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L012": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L001": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L013": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L014": [
+     0.0,
+     0.0,
+     300.0
+    ],
+    "L021": [
+     0.0,
+     0.0,
+     300.0
+    ]
+   },
+   "orientation": null,
+   "held": [],
+   "mounts": {},
+   "paths": {
+    "L007": [
+     [
+      -0.0,
+      -0.0,
+      60.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L012": [
+     [
+      -0.0,
+      -0.0,
+      60.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L001": [
+     [
+      -0.0,
+      -0.0,
+      150.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L013": [
+     [
+      -0.0,
+      -0.0,
+      100.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L014": [
+     [
+      -0.0,
+      -0.0,
+      120.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ],
+    "L021": [
+     [
+      -0.0,
+      -0.0,
+      40.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ]
+    ]
+   },
+   "locate": {
+    "L007": {
+     "method": "mark",
+     "features": "floor marks 900 mm apart",
+     "by": [
+      "fx:EX-FLOOR-830"
+     ],
+     "at_mm": [],
+     "text": "",
+     "datum": null,
+     "distance_mm": null
+    },
+    "L012": {
+     "method": "mark",
+     "features": "floor marks 900 mm apart",
+     "by": [
+      "fx:EX-FLOOR-830"
+     ],
+     "at_mm": [],
+     "text": "",
+     "datum": null,
+     "distance_mm": null
+    },
+    "L001": {
+     "method": "mate",
+     "features": "rails across both axles, wheels outside the deck",
+     "by": [
+      "L007",
+      "L012"
+     ],
+     "at_mm": [],
+     "text": "lower it between the wheels until the rails sit on the axles",
+     "datum": null,
+     "distance_mm": null
+    },
+    "L013": {
+     "method": "hole",
+     "features": "2 sockets at the left end of the deck",
+     "by": [
+      "L004"
+     ],
+     "at_mm": [],
+     "text": "",
+     "datum": null,
+     "distance_mm": null
+    },
+    "L014": {
+     "method": "hole",
+     "features": "4 holes in the deck",
+     "by": [
+      "L004"
+     ],
+     "at_mm": [],
+     "text": "",
+     "datum": null,
+     "distance_mm": null
+    },
+    "L021": {
+     "method": "hole",
+     "features": "the control box flange holes",
+     "by": [],
+     "at_mm": [],
+     "text": "drive to 4 N·m",
+     "datum": null,
+     "distance_mm": null
+    }
+   },
+   "method": {
+    "tools": [
+     "axle U-bolt kit",
+     "13 mm socket",
+     "torque driver set to 4 N·m"
+    ],
+    "fixture": "shop floor, axle marks",
+    "locate": "",
+    "hold": "U-bolts over each axle, then the screws",
+    "bond": {},
+    "cure": {},
+    "inspect": "cart stands level on all four wheels",
+    "safety": "",
+    "notes": ""
+   },
+   "camera": null,
+   "move_with": {},
+   "assembly": "",
+   "fixtures_after_insert": [],
+   "formed_in_place": [],
+   "unattended_cure_min": 0.0,
+   "source": "sequence",
+   "reasons": [
+    "build step 9"
+   ]
+  },
+  {
+   "seq": 100,
+   "title": "Final inspection: weigh and check CG (Example cart)",
+   "text": "",
+   "kind": "inspect",
+   "work_center_id": "INSP-01",
+   "consumes": [],
+   "works_on": [],
+   "fixtures": [],
+   "freehand": false,
+   "fit_min_per_part": 0.5,
+   "fixed_min": 10.0,
+   "setup_min": 0.0,
+   "labour_share": 1.0,
+   "inspection": [
+    {
+     "id": "IP100-1",
+     "characteristic": "Product mass (against the roll-up) and CG",
+     "kind": "mass_cg",
+     "method": "scales / CG rig",
+     "nominal": 15.75,
+     "plus": 0.47,
+     "minus": 0.47,
+     "unit": "kg",
+     "limit_text": null
+    }
+   ],
+   "partner": "Kit-out cell",
+   "callouts": [],
+   "approach": {},
+   "orientation": null,
+   "held": [],
+   "mounts": {},
+   "paths": {},
+   "locate": {},
+   "method": null,
+   "camera": null,
+   "move_with": {},
+   "assembly": "",
+   "fixtures_after_insert": [],
+   "formed_in_place": [],
+   "unattended_cure_min": 0.0,
+   "source": "proposed",
+   "reasons": [
+    "every product ends with a weigh and CG check"
+   ]
+  }
+ ],
+ "questions": [],
+ "decisions": {},
+ "proposals": {},
+ "checks": [
+  {
+   "id": "ASM-01",
+   "name": "Every MBOM child is consumed by exactly one op",
+   "ok": true,
+   "severity": "critical",
+   "findings": [],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-02",
+   "name": "Quantities balance",
+   "ok": true,
+   "severity": "critical",
+   "findings": [],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-03",
+   "name": "No op consumes a part before its sub-assembly exists",
+   "ok": true,
+   "severity": "critical",
+   "findings": [],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-04",
+   "name": "Fixtures exist for the ops that need them",
+   "ok": true,
+   "severity": "major",
+   "findings": [],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-05",
+   "name": "Mass and CG roll-up against the declared value",
+   "ok": true,
+   "severity": "info",
+   "findings": [
+    "no declared mass: roll-up 15.750 kg",
+    "CG excludes 0.04 kg of unpositioned consumable(s) (EX-ADH-901); set cg_mm to include them in CG"
+   ],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-06",
+   "name": "Every inspection point has a method and a limit",
+   "ok": true,
+   "severity": "major",
+   "findings": [],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-07",
+   "name": "Every op has a work centre",
+   "ok": true,
+   "severity": "major",
+   "findings": [],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-08",
+   "name": "Every part is supported when it goes in",
+   "ok": true,
+   "severity": "major",
+   "findings": [],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-09",
+   "name": "No two solids overlap (interference)",
+   "ok": true,
+   "severity": "info",
+   "findings": [
+    "no meshes: interference not checked"
+   ],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-10",
+   "name": "Every part can move in along its path",
+   "ok": true,
+   "severity": "info",
+   "findings": [
+    "no meshes: insertion paths not checked"
+   ],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-11",
+   "name": "Every part says how the builder locates it",
+   "ok": true,
+   "severity": "major",
+   "findings": [],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-12",
+   "name": "Each op's method statement covers holding, bond and cure",
+   "ok": true,
+   "severity": "major",
+   "findings": [],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  },
+  {
+   "id": "ASM-13",
+   "name": "Every part is physically buildable (swept paths and topological threading)",
+   "ok": true,
+   "severity": "info",
+   "findings": [
+    "no meshes: assembly feasibility not checked"
+   ],
+   "refs": [],
+   "mode": "block",
+   "waived": false,
+   "waivers": [],
+   "allowed": []
+  }
+ ],
+ "rollup": {
+  "hours": {
+   "ASM-BENCH": {
+    "setup_min": 25.0,
+    "run_min": 164.0,
+    "labour_min": 189.0,
+    "unattended_cure_min": 0.0,
+    "ops": [
+     10,
+     40,
+     50,
+     80,
+     90
+    ],
+    "kind": "bench",
+    "name": "Assembly bench",
+    "hours": 3.15,
+    "labour_hours": 3.15,
+    "cure_hours": 0.0
+   },
+   "ASM-BOND": {
+    "setup_min": 10.0,
+    "run_min": 18.0,
+    "labour_min": 28.0,
+    "unattended_cure_min": 0.0,
+    "ops": [
+     20
+    ],
+    "kind": "bond",
+    "name": "Bonding bench",
+    "hours": 0.467,
+    "labour_hours": 0.467,
+    "cure_hours": 0.0
+   },
+   "ASM-OVEN": {
+    "setup_min": 5.0,
+    "run_min": 120.0,
+    "labour_min": 5.0,
+    "unattended_cure_min": 120.0,
+    "ops": [
+     30
+    ],
+    "kind": "cure",
+    "name": "Cure oven 2 x 1 m",
+    "hours": 2.083,
+    "labour_hours": 0.083,
+    "cure_hours": 2.0
+   },
+   "ASM-KIT": {
+    "setup_min": 5.0,
+    "run_min": 48.0,
+    "labour_min": 53.0,
+    "unattended_cure_min": 0.0,
+    "ops": [
+     60
+    ],
+    "kind": "kit_out",
+    "name": "Kit-out bench",
+    "hours": 0.883,
+    "labour_hours": 0.883,
+    "cure_hours": 0.0
+   },
+   "ASM-TEST": {
+    "setup_min": 5.0,
+    "run_min": 30.0,
+    "labour_min": 35.0,
+    "unattended_cure_min": 0.0,
+    "ops": [
+     70
+    ],
+    "kind": "test",
+    "name": "Test station",
+    "hours": 0.583,
+    "labour_hours": 0.583,
+    "cure_hours": 0.0
+   },
+   "INSP-01": {
+    "setup_min": 0.0,
+    "run_min": 10.0,
+    "labour_min": 10.0,
+    "unattended_cure_min": 0.0,
+    "ops": [
+     100
+    ],
+    "kind": "inspect",
+    "name": "Inspection bench, granite 1200 x 900",
+    "hours": 0.167,
+    "labour_hours": 0.167,
+    "cure_hours": 0.0
+   }
+  },
+  "total_hours": 7.333,
+  "labour_hours": 5.333,
+  "cure_hours": 2.0,
+  "cost": {
+   "parts": 392.0,
+   "labour": 175.84,
+   "consumables": 3.5,
+   "total": 571.34,
+   "unpriced": []
+  },
+  "lead": {
+   "material_days": 15.0,
+   "material_item": "EX-PCB-502",
+   "build_hours": 4.97,
+   "critical_path": [
+    "EX-CHS-200",
+    "EX-CART-100"
+   ],
+   "total_days": 15.62
+  },
+  "mass": {
+   "kg": 15.75,
+   "cg_mm": [
+    25.2,
+    -137.0,
+    137.8
+   ],
+   "missing": [],
+   "unpositioned_mass_kg": 0.04,
+   "unpositioned_items": [
+    "EX-ADH-901"
+   ],
+   "cg_notes": [
+    "CG excludes 0.04 kg of unpositioned consumable(s) (EX-ADH-901); set cg_mm to include them in CG"
+   ]
+  },
+  "counts": {
+   "items": 22,
+   "lines": 21,
+   "ops": 10,
+   "sub_assemblies": 3
+  }
+ },
+ "sequence_source": "imported",
+ "placements_source": "bom",
+ "declared_mass_kg": null,
+ "declared_cg_mm": null,
+ "mass_tol_pct": 3.0,
+ "cg_tol_mm": 10.0,
+ "status": "approved",
+ "approved_by": "j.engineer",
+ "approved_at": "2026-12-14T20:47:02.125+00:00",
+ "approval_sha256": "e317dfcee335f8960544c7f4d0173e607f2aff5135122bd8a188740754292a14",
+ "serials": [],
+ "created_at": "2026-12-14T20:47:02.044+00:00",
+ "notes": [
+  "EX-RAIL-201: mesh EX-RAIL-201.glb was not uploaded",
+  "EX-XMB-202: mesh EX-XMB-202.glb was not uploaded",
+  "EX-DECK-203: mesh EX-DECK-203.glb was not uploaded",
+  "EX-SCR-902: mesh EX-SCR-902.glb was not uploaded",
+  "EX-AXLE-301: mesh EX-AXLE-301.glb was not uploaded",
+  "EX-WHL-302: mesh EX-WHL-302.glb was not uploaded",
+  "EX-NUT-903: mesh EX-NUT-903.glb was not uploaded",
+  "EX-HDL-400: mesh EX-HDL-400.glb was not uploaded",
+  "EX-BOX-501: mesh EX-BOX-501.glb was not uploaded",
+  "EX-PCB-502: mesh EX-PCB-502.glb was not uploaded",
+  "EX-BAT-503: mesh EX-BAT-503.glb was not uploaded",
+  "EX-HRN-504: mesh EX-HRN-504.glb was not uploaded",
+  "EX-LID-505: mesh EX-LID-505.glb was not uploaded",
+  "EX-JIG-800: mesh EX-JIG-800.glb was not uploaded"
+ ],
+ "contacts": {
+  "key": "7cea33649029ad06",
+  "tol_mm": 1.5,
+  "boxes": {
+   "fx:EX-FLOOR-830": [
+    [
+     -800.0,
+     -500.0,
+     -2.0
+    ],
+    [
+     800.0,
+     500.0,
+     18.0
+    ]
+   ],
+   "fx:EX-MAT-820": [
+    [
+     0.0,
+     -150.0,
+     170.0
+    ],
+    [
+     400.0,
+     150.0,
+     180.0
+    ]
+   ]
+  },
+  "pairs": []
+ },
+ "collisions": null,
+ "feasibility": null,
+ "tolerances": {
+  "interference_mm": 0.2,
+  "path_step_mm": 5.0
+ },
+ "allow_overlap": [],
+ "sequence_schema": "opentraveler.sequence/3",
+ "release_after": [],
+ "process_pack": null,
+ "waivers": [],
+ "suggestions": [],
+ "access_checks": []
+}

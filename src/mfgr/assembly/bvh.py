@@ -17,8 +17,13 @@ Two flat-array BVH structures (picklable for multiprocessing, zero external depe
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
+import warnings
 
 import numpy as np
+
+
+_EDGE_PAIR_DTYPE = np.dtype([("u", np.int64), ("v", np.int64)])
 
 
 # ---------------------------------------------------------------- watertightness check
@@ -39,11 +44,10 @@ def is_closed_mesh(f: np.ndarray) -> bool:
     edges = edges[valid]
     if len(edges) == 0:
         return False
-    nv = int(edges.max()) + 1
-    u = edges[:, 0].astype(np.int64)
-    v = edges[:, 1].astype(np.int64)
-    fwd = np.sort(u * nv + v)
-    rev = np.sort(v * nv + u)
+    edges64 = np.ascontiguousarray(edges, dtype=np.int64)
+    fwd = np.sort(edges64.view(_EDGE_PAIR_DTYPE).ravel())
+    rev_edges = np.ascontiguousarray(edges64[:, ::-1], dtype=np.int64)
+    rev = np.sort(rev_edges.view(_EDGE_PAIR_DTYPE).ravel())
     return bool(np.array_equal(fwd, rev))
 
 
@@ -61,12 +65,11 @@ def orient_closed_manifold(v: np.ndarray, f: np.ndarray) -> np.ndarray | None:
         return None
     u = np.concatenate([f_arr[:, 0], f_arr[:, 1], f_arr[:, 2]])
     w = np.concatenate([f_arr[:, 1], f_arr[:, 2], f_arr[:, 0]])
-    nv = int(max(u.max(), w.max())) + 1
-    lo = np.minimum(u, w)
-    hi = np.maximum(u, w)
-    keys = lo * nv + hi
-    order = np.argsort(keys, kind="mergesort")
-    sk = keys[order]
+    lo = np.minimum(u, w).astype(np.int64)
+    hi = np.maximum(u, w).astype(np.int64)
+    pairs = np.ascontiguousarray(np.column_stack([lo, hi]), dtype=np.int64).view(_EDGE_PAIR_DTYPE).ravel()
+    order = np.argsort(pairs, kind="mergesort")
+    sk = pairs[order]
     if len(sk) % 2 != 0:
         return None
     if not np.array_equal(sk[0::2], sk[1::2]):
@@ -120,7 +123,16 @@ def orient_closed_manifold(v: np.ndarray, f: np.ndarray) -> np.ndarray | None:
         idx = np.asarray(comp, dtype=np.int64)
         fc = f_out[idx]
         p0, p1, p2 = v[fc[:, 0]], v[fc[:, 1]], v[fc[:, 2]]
-        vol6 = float(np.sum(np.einsum("ij,ij->i", p0, np.cross(p1, p2))))
+        # Translate relative to local anchor to preserve precision far from origin
+        anchor = p0[0]
+        q0 = p0 - anchor
+        q1 = p1 - anchor
+        q2 = p2 - anchor
+        vol6 = float(np.sum(np.einsum("ij,ij->i", q0, np.cross(q1, q2))))
+        pts_c = np.vstack([q0, q1, q2])
+        span = float(np.max(pts_c.max(axis=0) - pts_c.min(axis=0)))
+        if abs(vol6) <= max(1e-12, 1e-12 * (span ** 3)):
+            return None
         if vol6 < 0.0:
             tmp = f_out[idx, 1].copy()
             f_out[idx, 1] = f_out[idx, 2]
@@ -333,6 +345,8 @@ class TriBVH:
         pad: float = 0.0,
         drop_degenerate: bool = True,
     ) -> "TriBVH":
+        if leaf_size < 1:
+            raise ValueError(f"leaf_size must be >= 1, got {leaf_size}")
         if len(f) == 0 or len(v) == 0:
             z3 = np.zeros((0, 3), dtype=np.float64)
             zi = np.zeros(0, dtype=np.int32)
@@ -381,15 +395,16 @@ class TriBVH:
         shift: np.ndarray,
         tol: float = 0.0,
         *,
-        exact_tri: bool = False,
+        exact_tri: bool | Literal["require", "best_effort"] = False,
     ) -> bool:
         """Vectorised Dual-BVH overlap test between ``self + shift`` and ``other`` with
         early exit on the first overlapping leaf-triangle pair.
 
-        When ``exact_tri=True`` (valid only when ``self.pad == 0`` and ``other.pad == 0``),
-        overlapping leaf-triangle AABB pairs are further tested with an exact conservative
-        Möller triangle-triangle intersection check, eliminating curved-shell AABB false alarms.
-        Returns ``False`` only when it is mathematically certain that NO triangles intersect.
+        When ``exact_tri=True`` or ``"require"`` (valid only when ``self.pad == 0`` and
+        ``other.pad == 0``), overlapping leaf-triangle AABB pairs are further tested with an
+        exact conservative Möller triangle-triangle intersection check, eliminating curved-shell
+        AABB false alarms. If exact preconditions fail, ``"require"`` raises ``ValueError``
+        and ``True`` warns and downgrades to AABB-only (use ``"best_effort"`` to downgrade quietly).
         """
         return self.overlaps_bvh_swept(other, shift, shift, tol=tol, exact_tri=exact_tri)
 
@@ -400,7 +415,7 @@ class TriBVH:
         shift_hi: np.ndarray,
         tol: float = 0.0,
         *,
-        exact_tri: bool = False,
+        exact_tri: bool | Literal["require", "best_effort"] = False,
     ) -> bool:
         """Conservative vectorised Dual-BVH AABB overlap test between ``self`` translated over
         every shift in ``[shift_lo, shift_hi]`` and ``other``, with early exit on the first
@@ -410,18 +425,34 @@ class TriBVH:
         ``self + s`` (for any ``shift_lo <= s <= shift_hi``) overlaps any triangle of
         ``other`` (shrunk by ``tol``).
         """
-        if len(self.lo) == 0 or len(other.lo) == 0:
-            return False
         lx, ly, lz = float(shift_lo[0]), float(shift_lo[1]), float(shift_lo[2])
         hx, hy, hz = float(shift_hi[0]), float(shift_hi[1]), float(shift_hi[2])
-        use_exact = bool(
-            exact_tri
-            and self.pad == 0.0
+        if lx > hx or ly > hy or lz > hz:
+            raise ValueError(
+                f"shift_lo ({lx}, {ly}, {lz}) must be <= shift_hi ({hx}, {hy}, {hz}) on all axes"
+            )
+        if len(self.lo) == 0 or len(other.lo) == 0:
+            return False
+        want_exact = bool(exact_tri)
+        preconditions_ok = (
+            self.pad == 0.0
             and other.pad == 0.0
             and lx == hx
             and ly == hy
             and lz == hz
         )
+        if want_exact and not preconditions_ok:
+            reasons: list[str] = []
+            if self.pad != 0.0 or other.pad != 0.0:
+                reasons.append(f"non-zero BVH pad ({self.pad}, {other.pad})")
+            if not (lx == hx and ly == hy and lz == hz):
+                reasons.append("swept interval shift_lo != shift_hi")
+            msg = f"exact_tri requires unpadded zero-span query ({'; '.join(reasons)})"
+            if exact_tri == "require":
+                raise ValueError(msg)
+            if exact_tri is True:
+                warnings.warn(f"overlaps_bvh_swept downgrading to AABB-only: {msg}", UserWarning, stacklevel=2)
+        use_exact = bool(want_exact and preconditions_ok)
         shift_vec = np.array([lx, ly, lz], dtype=np.float64) if use_exact else None
         a_lo, a_hi, a_l, a_r = self.lo, self.hi, self.left, self.right
         b_lo, b_hi, b_l, b_r = other.lo, other.hi, other.left, other.right
@@ -452,38 +483,44 @@ class TriBVH:
             lb = b_l[nb] < 0
             both_leaf = la & lb
             if both_leaf.any():
-                # Check exact leaf-triangle AABB overlap (and optional exact tri-tri) with early exit
+                # Chunked leaf-triangle AABB overlap (and optional exact tri-tri) with early exit
+                chunk_a = 128
                 for ia, ib in zip(na[both_leaf], nb[both_leaf]):
                     sa, ca = int(self.start[ia]), int(self.count[ia])
                     sb, cb = int(other.start[ib]), int(other.count[ib])
-                    tla = self.tri_lo[sa:sa + ca]
-                    tha = self.tri_hi[sa:sa + ca]
-                    tlb = other.tri_lo[sb:sb + cb]
-                    thb = other.tri_hi[sb:sb + cb]
-                    tov = (
-                        (tha[:, None, 0] + hx >= tlb[None, :, 0] + tol)
-                        & (thb[None, :, 0] >= tla[:, None, 0] + lx + tol)
-                        & (tha[:, None, 1] + hy >= tlb[None, :, 1] + tol)
-                        & (thb[None, :, 1] >= tla[:, None, 1] + ly + tol)
-                        & (tha[:, None, 2] + hz >= tlb[None, :, 2] + tol)
-                        & (thb[None, :, 2] >= tla[:, None, 2] + lz + tol)
-                    )
-                    if tov.any():
-                        if not use_exact:
-                            return True
-                        ii, jj = np.nonzero(tov)
-                        ti = sa + ii
-                        tj = sb + jj
-                        assert shift_vec is not None
-                        if _triangles_intersect_any(
-                            self.a[ti] + shift_vec,
-                            self.b[ti] + shift_vec,
-                            self.c[ti] + shift_vec,
-                            other.a[tj],
-                            other.b[tj],
-                            other.c[tj],
-                        ):
-                            return True
+                    for oa in range(0, ca, chunk_a):
+                        ae = min(oa + chunk_a, ca)
+                        tla = self.tri_lo[sa + oa:sa + ae]
+                        tha = self.tri_hi[sa + oa:sa + ae]
+                        chunk_b = max(1, 16384 // max(1, ae - oa))
+                        for ob in range(0, cb, chunk_b):
+                            be = min(ob + chunk_b, cb)
+                            tlb = other.tri_lo[sb + ob:sb + be]
+                            thb = other.tri_hi[sb + ob:sb + be]
+                            tov = (
+                                (tha[:, None, 0] + hx >= tlb[None, :, 0] + tol)
+                                & (thb[None, :, 0] >= tla[:, None, 0] + lx + tol)
+                                & (tha[:, None, 1] + hy >= tlb[None, :, 1] + tol)
+                                & (thb[None, :, 1] >= tla[:, None, 1] + ly + tol)
+                                & (tha[:, None, 2] + hz >= tlb[None, :, 2] + tol)
+                                & (thb[None, :, 2] >= tla[:, None, 2] + lz + tol)
+                            )
+                            if tov.any():
+                                if not use_exact:
+                                    return True
+                                ii, jj = np.nonzero(tov)
+                                ti = sa + oa + ii
+                                tj = sb + ob + jj
+                                assert shift_vec is not None
+                                if _triangles_intersect_any(
+                                    self.a[ti] + shift_vec,
+                                    self.b[ti] + shift_vec,
+                                    self.c[ti] + shift_vec,
+                                    other.a[tj],
+                                    other.b[tj],
+                                    other.c[tj],
+                                ):
+                                    return True
                 keep = ~both_leaf
                 na, nb = na[keep], nb[keep]
                 la, lb = la[keep], lb[keep]
@@ -711,21 +748,19 @@ class TriBVH:
             return np.zeros(len(p), dtype=np.int32), np.zeros(len(p), dtype=bool)
         ext = self.hi[0] - self.lo[0]
         axes = [int(a) for a in np.argsort(ext)]
-        w, amb = self._ray_axis(p, axes[0])
-        if amb.any():
+        meaningful = [a for a in axes if float(ext[a]) > 1e-12]
+        if not meaningful:
+            return np.zeros(len(p), dtype=np.int32), np.ones(len(p), dtype=bool)
+        w, amb = self._ray_axis(p, meaningful[0])
+        for axis in meaningful[1:]:
+            if not amb.any():
+                break
             idx = np.nonzero(amb)[0]
-            w1, amb1 = self._ray_axis(p[idx], axes[1])
-            resolved = ~amb1
+            wr, ambr = self._ray_axis(p[idx], axis)
+            resolved = ~ambr
             if resolved.any():
-                w[idx[resolved]] = w1[resolved]
+                w[idx[resolved]] = wr[resolved]
                 amb[idx[resolved]] = False
-            if amb1.any():
-                idx2 = idx[amb1]
-                w2, amb2 = self._ray_axis(p[idx2], axes[2])
-                res2 = ~amb2
-                if res2.any():
-                    w[idx2[res2]] = w2[res2]
-                    amb[idx2[res2]] = False
         return w, amb
 
     def _eval_nearest_leaves(

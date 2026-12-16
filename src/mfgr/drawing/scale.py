@@ -8,6 +8,9 @@ every scaled sheet obeys one standard ISO 5455 scale table and one legibility ru
 from __future__ import annotations
 
 import math
+import os
+import re
+import uuid
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -159,22 +162,47 @@ def choose_sheet_and_scale(
     vmap: dict[str, tuple[float, float]] = (
         {"main": views} if isinstance(views, tuple) else dict(views)
     )
+    norm_requested = requested_sheet if requested_sheet in ALL_SHEETS else "A3"
     if not vmap:
-        W, H = ALL_SHEETS.get(requested_sheet, ISO_SHEETS["A3"])
-        return ScaleChoice(requested_sheet, (W, H), 1.0, "1:1", 0.0, 0.0, False, note="no views supplied")
+        W, H = ALL_SHEETS[norm_requested]
+        note = "no views supplied"
+        if norm_requested != requested_sheet:
+            note = f"no views supplied; normalized unknown requested_sheet {requested_sheet!r} to {norm_requested}"
+        return ScaleChoice(norm_requested, (W, H), 1.0, "1:1", 0.0, 0.0, False, note=note)
+
+    tried: list[dict] = []
+    if (units or "").strip().lower() in ("in", "inch", "inches"):
+        default_sheets = ["A", "B", "C", "D"]
+    else:
+        default_sheets = ["A4", "A3", "A2", "A1", "A0"]
 
     if candidate_sheets is not None:
-        sheets = list(candidate_sheets)
-    elif (units or "").strip().lower() in ("in", "inch", "inches"):
-        sheets = ["A", "B", "C", "D"]
+        sheets = []
+        for sz in candidate_sheets:
+            if sz in ALL_SHEETS:
+                if sz not in sheets:
+                    sheets.append(sz)
+            else:
+                tried.append({"sheet": sz, "scale": None, "fits": False, "width_share": 0.0,
+                              "meets_width_rule": False, "broken": False, "error": "unknown sheet size"})
+        if not sheets:
+            sheets = list(default_sheets)
     else:
-        sheets = ["A4", "A3", "A2", "A1", "A0"]
-    if requested_sheet in ALL_SHEETS and requested_sheet not in sheets:
-        if (units or "").strip().lower() not in ("mm", "in", "inch", "inches"):
-            sheets.insert(0, requested_sheet)
+        sheets = list(default_sheets)
+    if norm_requested in ALL_SHEETS and norm_requested not in sheets:
+        sheets.insert(0, norm_requested)
+        if (units or "").strip().lower() in ("mm", "in", "inch", "inches"):
+            tried.append({
+                "sheet": norm_requested,
+                "scale": None,
+                "fits": False,
+                "width_share": 0.0,
+                "meets_width_rule": False,
+                "broken": False,
+                "note": f"honored explicit requested_sheet {norm_requested!r} across unit family {units!r}",
+            })
 
     ordered_scales = sorted(set(scales), reverse=True)
-    tried: list[dict] = []
     valid_unbroken: list[ScaleChoice] = []
     fit_unbroken: list[ScaleChoice] = []
 
@@ -194,7 +222,7 @@ def choose_sheet_and_scale(
                 return False
         return True
 
-    for size in sheets:
+    for size in [sz for sz in sheets if sz in ALL_SHEETS]:
         W, H = ALL_SHEETS[size]
         for s in ordered_scales:
             gw, gh, lw = _layout_extents(vmap, layout, s, view_gap)
@@ -204,7 +232,8 @@ def choose_sheet_and_scale(
             tried.append({"sheet": size, "scale": s, "fits": fits, "width_share": round(share, 4),
                           "meets_width_rule": meets, "broken": False})
             if fits:
-                sc = ScaleChoice(size, (W, H), s, scale_label(s), lw, share, meets, broken=None, tried=tried)
+                sc = ScaleChoice(size, (W, H), s, scale_label(s), lw, share, meets,
+                                 broken=None, tried=list(tried))
                 fit_unbroken.append(sc)
                 if meets:
                     valid_unbroken.append(sc)
@@ -223,7 +252,7 @@ def choose_sheet_and_scale(
             return (
                 not c.meets_width_rule,
                 over,
-                c.sheet_size != requested_sheet,
+                c.sheet_size != norm_requested,
                 sheet_rank.get(c.sheet_size, 99),
                 -c.scale,
                 -c.width_share,
@@ -274,7 +303,7 @@ def choose_sheet_and_scale(
     s = ordered_scales[-1]
     _, _, lw = _layout_extents(vmap, layout, s, view_gap)
     return ScaleChoice(last_size, (W, H), s, scale_label(s), lw, lw / W, lw / W >= min_width_share,
-                       note="fallback to smallest scale on largest candidate sheet", tried=tried)
+                       note="fallback to smallest scale on largest candidate sheet", tried=list(tried))
 
 
 def _choose_broken(
@@ -286,18 +315,17 @@ def _choose_broken(
     fits_fn, tried: list[dict],
 ) -> ScaleChoice | None:
     """Find the best (sheet, scale, BreakSpec) for a long slender part."""
-    main_w, main_h = max(vmap.values(), key=lambda wh: wh[0])
+    main_key, (main_w, main_h) = max(vmap.items(), key=lambda kv: kv[1][0])
     gap_mm = 6.0
     cands: list[ScaleChoice] = []
     sheet_rank = {sz: i for i, sz in enumerate(sheets)}
+    norm_req = requested_sheet if requested_sheet in ALL_SHEETS else "A3"
 
-    for size in sheets:
+    for size in [sz for sz in sheets if sz in ALL_SHEETS]:
         W, H = ALL_SHEETS[size]
         # Target drawn width of the broken longitudinal view: 52% of sheet width (safely >= 40%)
         target_drawn_w = max(min_width_share + 0.12, 0.52) * W
         max_drawn_w = min(max_width_share * W, W - 2 * frame_margin - reserve_right - band_x - 20.0)
-        if layout == "three_view" and "right" in vmap:
-            pass  # right view width accounted for per scale below
         for s in scales:
             # Skip scales where the cross-section is still tiny or absurdly huge
             sec_h = main_h * s
@@ -311,8 +339,6 @@ def _choose_broken(
             if main_w * s <= avail_long:
                 continue
             drawn_w = min(target_drawn_w, avail_long)
-            if drawn_w < min_width_share * W:
-                drawn_w = min(avail_long, (min_width_share + 0.04) * W)
             # Retained model length on each end
             keep_model_total = max((drawn_w - gap_mm) / s, 0.0)
             min_end = break_keep_ends if break_keep_ends is not None else min(main_w * 0.12, 60.0)
@@ -322,8 +348,13 @@ def _choose_broken(
             span = BreakSpan(round(end_len, 2), round(main_w - end_len, 2))
             if span.length <= 0:
                 continue
+            broken_w_model = max(main_w - span.length + gap_mm / s, 1e-6)
             short_vmap = {
-                k: ((drawn_w / s, h) if k in ("front", "top", "main") else (w, h))
+                k: (
+                    (broken_w_model, h)
+                    if (k == main_key or (k in ("front", "top", "main") and abs(w - main_w) <= 1e-6))
+                    else (w, h)
+                )
                 for k, (w, h) in vmap.items()
             }
             gw, gh, lw = _layout_extents(short_vmap, layout, s, view_gap)
@@ -338,13 +369,13 @@ def _choose_broken(
                     size, (W, H), s, scale_label(s), lw, share, True, broken=spec,
                     note=f"broken view removes {span.length:g} mm uniform span to draw at {scale_label(s)} "
                          f"({100 * share:.1f}% of {size} width)",
-                    tried=tried,
+                    tried=list(tried),
                 ))
     if not cands:
         return None
     # Prefer requested sheet, smaller sheet size, and largest readable scale (avoiding gigantic > 2:1 unless tiny)
     return min(cands, key=lambda c: (
-        c.sheet_size != requested_sheet,
+        c.sheet_size != norm_req,
         sheet_rank.get(c.sheet_size, 99),
         c.scale > 2.0,
         -c.scale,
@@ -532,17 +563,43 @@ def apply_broken_view(view: View, spec: BreakSpec, scale: float = 1.0) -> Broken
         return (p[0], shift_u(p[1], side))
 
     def clip_polys(polys: list[list[tuple[float, float]]]) -> list[list[tuple[float, float]]]:
+        """Clip closed or open polylines against break spans and re-chain consecutive kept sub-segments."""
         out: list[list[tuple[float, float]]] = []
         for pl in polys:
-            for a, b in zip(pl, pl[1:]):
+            if len(pl) < 2:
+                continue
+            is_closed_loop = len(pl) >= 3 and math.hypot(pl[-1][0] - pl[0][0], pl[-1][1] - pl[0][1]) <= 1e-4
+            edges = list(zip(pl, pl[1:]))
+            if is_closed_loop and math.hypot(pl[-1][0] - pl[0][0], pl[-1][1] - pl[0][1]) > 1e-9:
+                edges.append((pl[-1], pl[0]))
+            loop_start_idx = len(out)
+            cur_chain: list[tuple[float, float]] = []
+            for a, b in edges:
                 for p0, p1 in _clip_segment_against_spans(a, b, spans, axis_idx):
                     mid_u = (p0[axis_idx] + p1[axis_idx]) / 2.0
                     # Determine which side of any cut boundary each endpoint sits on
                     s0 = -1.0 if any(abs(p0[axis_idx] - sp.start) <= 1e-6 and mid_u <= sp.start + 1e-6 for sp in spans) else 1.0
                     s1 = -1.0 if any(abs(p1[axis_idx] - sp.start) <= 1e-6 and mid_u <= sp.start + 1e-6 for sp in spans) else 1.0
                     q0, q1 = shift_pt(p0, s0), shift_pt(p1, s1)
-                    if math.hypot(q1[0] - q0[0], q1[1] - q0[1]) > 1e-9:
-                        out.append([q0, q1])
+                    if math.hypot(q1[0] - q0[0], q1[1] - q0[1]) <= 1e-9:
+                        continue
+                    if cur_chain and math.hypot(cur_chain[-1][0] - q0[0], cur_chain[-1][1] - q0[1]) <= 1e-6:
+                        cur_chain.append(q1)
+                    else:
+                        if len(cur_chain) >= 2:
+                            out.append(cur_chain)
+                        cur_chain = [q0, q1]
+            if len(cur_chain) >= 2:
+                # Merge seam across wrap-around start/end of a surviving closed loop
+                if (
+                    is_closed_loop
+                    and len(out) > loop_start_idx
+                    and math.hypot(cur_chain[-1][0] - out[loop_start_idx][0][0],
+                                   cur_chain[-1][1] - out[loop_start_idx][0][1]) <= 1e-6
+                ):
+                    out[loop_start_idx] = cur_chain[:-1] + out[loop_start_idx]
+                else:
+                    out.append(cur_chain)
         return out
 
     vis = clip_polys(view.visible)
@@ -555,7 +612,7 @@ def apply_broken_view(view: View, spec: BreakSpec, scale: float = 1.0) -> Broken
         nx, ny = shift_pt((c.cx, c.cy))
         circs.append(ViewCircle(nx, ny, c.r, c.visible))
 
-    lines_v = [(pl[0][0], pl[0][1], pl[-1][0], pl[-1][1]) for pl in vis if len(pl) == 2]
+    lines_v = [(a[0], a[1], b[0], b[1]) for pl in vis for a, b in zip(pl, pl[1:])]
     all_pts = [p for pl in vis + hid for p in pl]
     if all_pts:
         xs = [p[0] for p in all_pts]
@@ -598,22 +655,27 @@ def draw_break_symbols(sheet: Sheet, bv: BrokenView, owner: str = "break") -> No
         if horiz:
             x_l, y0 = v.s(cut_lo, c_lo)
             x_r, y1 = v.s(cut_hi, c_hi)
-            h = max(y1 - y0, 4.0)
+            y_lo, y_hi = sorted((y0, y1))
+            x_lo, x_hi = sorted((x_l, x_r))
+            h = max(y_hi - y_lo, 4.0)
             if bv.spec.style == "scurve":
-                _draw_scurve_pair(sheet, x_l, x_r, y0, y1, owner)
+                _draw_scurve_pair(sheet, x_lo, x_hi, y_lo, y_hi, owner)
             else:
-                _draw_zigzag_line(sheet, x_l, y0, y1, h, owner)
-                _draw_zigzag_line(sheet, x_r, y0, y1, h, owner)
+                _draw_zigzag_line(sheet, x_lo, y_lo, y_hi, h, owner)
+                _draw_zigzag_line(sheet, x_hi, y_lo, y_hi, h, owner)
         else:
             x0, y_l = v.s(c_lo, cut_lo)
             x1, y_r = v.s(c_hi, cut_hi)
-            w = max(x1 - x0, 4.0)
-            _draw_zigzag_horiz(sheet, y_l, x0, x1, w, owner)
-            _draw_zigzag_horiz(sheet, y_r, x0, x1, w, owner)
+            x_lo, x_hi = sorted((x0, x1))
+            y_lo, y_hi = sorted((y_l, y_r))
+            w = max(x_hi - x_lo, 4.0)
+            _draw_zigzag_horiz(sheet, y_lo, x_lo, x_hi, w, owner)
+            _draw_zigzag_horiz(sheet, y_hi, x_lo, x_hi, w, owner)
 
 
 def _draw_zigzag_line(sheet: Sheet, x: float, y0: float, y1: float, h: float, owner: str) -> None:
     """ISO 128-34 thin continuous line with zigzag break extending 2 mm past outline."""
+    y0, y1 = sorted((y0, y1))
     over = min(2.5, max(1.2, 0.12 * h))
     ym = (y0 + y1) / 2.0
     zw = min(2.2, max(1.0, 0.12 * h))
@@ -630,6 +692,7 @@ def _draw_zigzag_line(sheet: Sheet, x: float, y0: float, y1: float, h: float, ow
 
 
 def _draw_zigzag_horiz(sheet: Sheet, y: float, x0: float, x1: float, w: float, owner: str) -> None:
+    x0, x1 = sorted((x0, x1))
     over = min(2.5, max(1.2, 0.12 * w))
     xm = (x0 + x1) / 2.0
     zw = min(2.4, max(1.0, 0.14 * w))
@@ -647,6 +710,7 @@ def _draw_zigzag_horiz(sheet: Sheet, y: float, x0: float, x1: float, w: float, o
 
 def _draw_scurve_pair(sheet: Sheet, x_l: float, x_r: float, y0: float, y1: float, owner: str) -> None:
     """ASME Y14.3 conventional cylindrical shaft S-break (double S-curves + sectioned lobe)."""
+    y0, y1 = sorted((y0, y1))
     h = max(y1 - y0, 4.0)
     amp = min(2.4, max(1.0, 0.15 * h))
     ym = (y0 + y1) / 2.0
@@ -715,24 +779,38 @@ def _draw_dim_h(sheet: Sheet, x1: float, x2: float, y_ref: float, y_dim: float, 
 
 def _draw_dim_v(sheet: Sheet, x_ref: float, y1: float, y2: float, x_dim: float, label: str,
                 owner: str = "dim") -> None:
-    """Vertical linear dimension with unidirectional (ASME) text."""
+    """Vertical linear dimension with ASME Y14.5 unidirectional (horizontal, rot=0) text."""
     lo, hi = sorted((y1, y2))
     sgn = 1.0 if x_dim >= x_ref else -1.0
     sheet.add(Line(x_ref + sgn * 1.5, lo, x_dim + sgn * 2.0, lo, layer=DIMS, style="thin", owner=owner))
     sheet.add(Line(x_ref + sgn * 1.5, hi, x_dim + sgn * 2.0, hi, layer=DIMS, style="thin", owner=owner))
     ym = (lo + hi) / 2.0
-    if hi - lo >= 12.0:
-        sheet.add(Line(x_dim, lo, x_dim, ym - 2.8, layer=DIMS, style="thin", owner=owner))
-        sheet.add(Line(x_dim, ym + 2.8, x_dim, hi, layer=DIMS, style="thin", owner=owner))
+    dim_fs = 3.5
+    arrow_len = 3.2
+    th_gap = dim_fs * 0.5 + 1.2
+    min_inside = max(12.0, 2.0 * (arrow_len + 1.0) + 2.0 * th_gap)
+    tw = text_width(label, dim_fs)
+    # ASME Y14.5 unidirectional text stays horizontal (rot=0); nudge exterior label clear of x_ref if wide
+    if hi - lo >= min_inside:
+        sheet.add(Line(x_dim, lo, x_dim, ym - th_gap, layer=DIMS, style="thin", owner=owner))
+        sheet.add(Line(x_dim, ym + th_gap, x_dim, hi, layer=DIMS, style="thin", owner=owner))
         sheet.add(arrowhead((x_dim, lo), (0.0, -1.0), owner))
         sheet.add(arrowhead((x_dim, hi), (0.0, 1.0), owner))
-        sheet.add(Text(x_dim, ym, label, 3.5, layer=DIMS, anchor="middle", owner=owner, kind="dim"))
+        sheet.add(Text(x_dim, ym, label, dim_fs, layer=DIMS, anchor="middle", owner=owner, kind="dim"))
     else:
-        sheet.add(Line(x_dim, lo - 6.0, x_dim, lo, layer=DIMS, style="thin", owner=owner))
-        sheet.add(Line(x_dim, hi, x_dim, hi + 10.0, layer=DIMS, style="thin", owner=owner))
+        ext_out = arrow_len * 2.0
+        lbl_y = hi + dim_fs * 1.5 + 2.2
+        clear_off = max(0.0, (tw * 0.5 + 2.0) - abs(x_dim - x_ref))
+        lbl_x = x_dim + sgn * clear_off
+        sheet.add(Line(x_dim, lo - ext_out, x_dim, lo, layer=DIMS, style="thin", owner=owner))
+        sheet.add(Line(x_dim, hi, x_dim, lbl_y + dim_fs * 0.7, layer=DIMS, style="thin", owner=owner))
         sheet.add(arrowhead((x_dim, lo), (0.0, 1.0), owner))
         sheet.add(arrowhead((x_dim, hi), (0.0, -1.0), owner))
-        sheet.add(Text(x_dim, hi + 7.5, label, 3.5, layer=DIMS, anchor="middle", owner=owner, kind="dim"))
+        sheet.add(Text(lbl_x, lbl_y, label, dim_fs, layer=DIMS, anchor="middle", owner=owner, kind="dim"))
+
+
+class DrawingInputError(ValueError):
+    """Raised when part or drawing inputs fail dimensional/geometric validation."""
 
 
 @dataclass
@@ -759,6 +837,31 @@ class BrokenSheetResult:
     choice: ScaleChoice
     broken_front: BrokenView
     summary: dict
+    overflow: bool = False
+
+
+def _validate_broken_part_spec(spec: BrokenPartSpec) -> None:
+    """Validate positive finite dimensions, round cross-section symmetry, and end-hole bounds."""
+    for name, val in (("length_mm", spec.length_mm), ("width_mm", spec.width_mm), ("height_mm", spec.height_mm)):
+        if not math.isfinite(val) or val <= 0.0:
+            raise DrawingInputError(f"{name} must be finite and > 0, got {val!r}")
+    if spec.profile == "round" and abs(spec.width_mm - spec.height_mm) > 1e-6:
+        raise DrawingInputError(
+            f"round profile requires width_mm == height_mm, got {spec.width_mm:g} x {spec.height_mm:g}"
+        )
+    if spec.end_hole_dia_mm is not None:
+        d = spec.end_hole_dia_mm
+        off = spec.end_hole_offset_mm
+        if not math.isfinite(d) or d <= 0.0:
+            raise DrawingInputError(f"end_hole_dia_mm must be finite and > 0 when provided, got {d!r}")
+        if not math.isfinite(off) or off <= 0.0 or off >= spec.length_mm / 2.0:
+            raise DrawingInputError(
+                f"end_hole_offset_mm ({off!r}) must satisfy 0 < offset < length_mm / 2 ({spec.length_mm / 2.0:g})"
+            )
+        if d >= spec.height_mm:
+            raise DrawingInputError(
+                f"end_hole_dia_mm ({d:g}) must be less than height_mm ({spec.height_mm:g})"
+            )
 
 
 def broken_part_sheet(
@@ -773,10 +876,16 @@ def broken_part_sheet(
     Automatically chooses ISO sheet size, ISO 5455 scale, and break span so the largest view
     covers >= 40% of sheet width and the cross-section reads clearly.
     """
+    import logging
+
     import numpy as np
+
+    log = logging.getLogger(__name__)
+    _validate_broken_part_spec(spec)
 
     L, W_p, H_p = spec.length_mm, spec.width_mm, spec.height_mm
     bstyle: Literal["zigzag", "scurve"] = "scurve" if spec.profile == "round" else "zigzag"
+    has_holes = spec.end_hole_dia_mm is not None
     keep_end = max(spec.end_hole_offset_mm * 2.0 + (spec.end_hole_dia_mm or 0.0), 40.0)
     choice = choose_sheet_and_scale(
         {"front": (L, H_p), "right": (W_p, H_p)},
@@ -795,9 +904,11 @@ def broken_part_sheet(
     z_dir = np.array([0.0, -1.0, 0.0])
     front_vis = [[(0.0, 0.0), (L, 0.0), (L, H_p), (0.0, H_p), (0.0, 0.0)]]
     front_circs: list[ViewCircle] = []
-    if spec.end_hole_dia_mm:
+    hole_coords: tuple[float, ...] = ()
+    if spec.end_hole_dia_mm is not None:
         r = spec.end_hole_dia_mm / 2.0
-        for hx in (spec.end_hole_offset_mm, L - spec.end_hole_offset_mm):
+        hole_coords = (spec.end_hole_offset_mm, L - spec.end_hole_offset_mm)
+        for hx in hole_coords:
             front_circs.append(ViewCircle(hx, H_p / 2.0, r, True))
             ring = [(hx + r * math.cos(2 * math.pi * k / 32), H_p / 2.0 + r * math.sin(2 * math.pi * k / 32))
                     for k in range(33)]
@@ -821,10 +932,56 @@ def broken_part_sheet(
 
     bspec = choice.broken
     if bspec is None:
-        bspec = detect_break_spans(front_v, axis="x", scale=s, style=bstyle) or BreakSpec(
-            axis="x", spans=[], full_length=L, style=bstyle
-        )
+        bspec = detect_break_spans(
+            front_v,
+            axis="x",
+            scale=s,
+            style=bstyle,
+            keep_margin=keep_end,
+            feature_coords=hole_coords,
+        ) or BreakSpec(axis="x", spans=[], full_length=L, style=bstyle)
     bv = apply_broken_view(front_v, bspec, scale=s)
+
+    # Check whether view group + dim/label bands fit cleanly inside target sheet frame; escalate if needed
+    gap_views = 32.0
+    iso_order = ["A4", "A3", "A2", "A1", "A0"]
+
+    def _check_fit_for_sheet(sz_name: str, sc_choice: ScaleChoice, bv_cur: BrokenView, rv_cur: View) -> bool:
+        W_s, H_s = ALL_SHEETS.get(sz_name, sc_choice.sheet_mm)
+        sc_s = sc_choice.scale
+        fw = bv_cur.view.size[0] * sc_s
+        fh = bv_cur.view.size[1] * sc_s
+        rw = rv_cur.size[0] * sc_s
+        rh = rv_cur.size[1] * sc_s
+        inner_w = W_s - 2 * tb.MARGIN
+        inner_h = H_s - 2 * tb.MARGIN
+        need_w = fw + gap_views + rw + 36.0
+        need_h_above = max(fh, rh) + 44.0
+        need_h_left = max(fh, rh) + 34.0
+        clear_above = (need_w <= inner_w + 1e-6) and (need_h_above <= inner_h - tb.TB_H - 6.0 + 1e-6)
+        clear_left = (need_w <= inner_w - tb.TB_W - 4.0 + 1e-6) and (need_h_left <= inner_h + 1e-6)
+        return clear_above or clear_left
+
+    if not _check_fit_for_sheet(choice.sheet_size, choice, bv, right_v) and choice.sheet_size in iso_order:
+        start_i = iso_order.index(choice.sheet_size)
+        for larger in iso_order[start_i + 1:]:
+            alt = choose_sheet_and_scale(
+                {"front": (L, H_p), "right": (W_p, H_p)},
+                layout="three_view",
+                requested_sheet=larger,
+                candidate_sheets=iso_order[start_i + 1:],
+                allow_break=True,
+                break_style=bstyle,
+                break_keep_ends=keep_end,
+            )
+            alt_bspec = alt.broken or detect_break_spans(
+                front_v, axis="x", scale=alt.scale, style=bstyle,
+                keep_margin=keep_end, feature_coords=hole_coords,
+            ) or BreakSpec(axis="x", spans=[], full_length=L, style=bstyle)
+            alt_bv = apply_broken_view(front_v, alt_bspec, scale=alt.scale)
+            if _check_fit_for_sheet(alt.sheet_size, alt, alt_bv, right_v):
+                choice, SW, SH, s, bspec, bv = alt, alt.sheet_mm[0], alt.sheet_mm[1], alt.scale, alt_bspec, alt_bv
+                break
 
     # Create sheet + border + title block
     sh = Sheet(width=SW, height=SH, size_name=choice.sheet_size)
@@ -845,13 +1002,23 @@ def broken_part_sheet(
     fr = tb.frame_rect(sh)
     fw_s, fh_s = bv.view.size[0] * s, bv.view.size[1] * s
     rw_s, rh_s = right_v.size[0] * s, right_v.size[1] * s
-    gap_views = 32.0
     total_w = fw_s + gap_views + rw_s
     # Place above the title block, horizontally centred in the frame
     usable_y0 = tbr[3] + 24.0
     usable_y1 = fr[3] - 20.0
     oy = usable_y0 + max(0.0, (usable_y1 - usable_y0 - fh_s) / 2.0)
     ox = fr[0] + max(28.0, (fr[2] - fr[0] - total_w) / 2.0)
+
+    overflow = (
+        ox + total_w > fr[2] - 4.0
+        or oy + max(fh_s, rh_s) > fr[3] - 4.0
+        or (usable_y1 - usable_y0 < max(fh_s, rh_s) and ox + total_w > tbr[0] - 4.0)
+    )
+    if overflow:
+        log.warning(
+            "Broken-view layout overflow on %s (sheet=%s, scale=%s, total_w=%.1f, fh=%.1f)",
+            spec.part_number, choice.sheet_size, choice.scale_text, total_w, fh_s,
+        )
 
     bv.view.ox, bv.view.oy, bv.view.scale = ox, oy, s
     right_v.ox, right_v.oy, right_v.scale = ox + fw_s + gap_views, oy, s
@@ -893,7 +1060,11 @@ def broken_part_sheet(
     _draw_dim_v(sh, fr_r[0], fr_r[1], fr_r[3], fr_r[0] - 12.0, h_lbl, owner="dim:overall_H")
     if spec.profile != "round":
         _draw_dim_h(sh, rr_r[0], rr_r[2], rr_r[1], rr_r[1] - 12.0, f"{W_p:g}", owner="dim:overall_W")
-    if spec.end_hole_dia_mm and len(bv.view.circles) == 2:
+    if has_holes:
+        if len(bv.view.circles) != 2:
+            raise DrawingInputError(
+                f"end hole(s) clipped inside broken span: expected 2 circles, got {len(bv.view.circles)}"
+            )
         c0 = bv.view.circles[0]
         hx0, hy0 = bv.view.s(c0.cx, c0.cy)
         _draw_dim_h(sh, fr_r[0], hx0, fr_r[3], fr_r[3] + 10.0, f"{spec.end_hole_offset_mm:g}", owner="dim:hole_off")
@@ -953,21 +1124,53 @@ def broken_part_sheet(
         "break_style": bspec.style,
         "texts": sorted({t.s for t in sh.texts()}),
     }
-    return BrokenSheetResult(sheet=sh, choice=choice, broken_front=bv, summary=summary)
+    if overflow:
+        summary["overflow"] = True
+    return BrokenSheetResult(sheet=sh, choice=choice, broken_front=bv, summary=summary, overflow=overflow)
+
+
+def _safe_filename_component(raw: str, fallback: str) -> str:
+    """Sanitize a filename component and strip traversal tokens."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw or "").strip())
+    cleaned = cleaned.replace("..", "_").strip("._-")
+    return cleaned or fallback
 
 
 def write_broken_part_sheet(
     spec: BrokenPartSpec, out_dir: str | Path, shop: ShopConfig | None = None,
     *, requested_sheet: str = "A3", date: str = "2026-01-01", watermark: str | None = None,
 ) -> tuple[BrokenSheetResult, dict[str, Path]]:
-    out = Path(out_dir)
+    out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     res = broken_part_sheet(spec, shop=shop, requested_sheet=requested_sheet, date=date)
-    stem = f"{spec.part_number}_{spec.revision}"
-    svg, pdf, dxf = out / f"{stem}.svg", out / f"{stem}.pdf", out / f"{stem}.dxf"
-    write_svg(res.sheet, str(svg), watermark=watermark)
-    write_pdf(res.sheet, str(pdf), title=f"{spec.part_number} rev {spec.revision}", watermark=watermark)
-    write_dxf(res.sheet, str(dxf))
+    safe_pn = _safe_filename_component(spec.part_number, "part")
+    safe_rev = _safe_filename_component(spec.revision, "0")
+    stem = f"{safe_pn}_{safe_rev}"
+    svg = (out / f"{stem}.svg").resolve()
+    pdf = (out / f"{stem}.pdf").resolve()
+    dxf = (out / f"{stem}.dxf").resolve()
+    for path_obj in (svg, pdf, dxf):
+        if not path_obj.is_relative_to(out):
+            raise ValueError(f"refusing to write outside output directory {out}: {path_obj}")
+    run_tag = uuid.uuid4().hex
+    tmp_svg = out / f".{stem}.{run_tag}.tmp.svg"
+    tmp_pdf = out / f".{stem}.{run_tag}.tmp.pdf"
+    tmp_dxf = out / f".{stem}.{run_tag}.tmp.dxf"
+    staged = ((tmp_svg, svg), (tmp_pdf, pdf), (tmp_dxf, dxf))
+    replaced: list[Path] = []
+    try:
+        write_svg(res.sheet, str(tmp_svg), watermark=watermark)
+        write_pdf(res.sheet, str(tmp_pdf), title=f"{spec.part_number} rev {spec.revision}", watermark=watermark)
+        write_dxf(res.sheet, str(tmp_dxf))
+        for tmp_p, dst_p in staged:
+            os.replace(tmp_p, dst_p)
+            replaced.append(dst_p)
+    except Exception:
+        for tmp_p, _ in staged:
+            tmp_p.unlink(missing_ok=True)
+        for dst_p in replaced:
+            dst_p.unlink(missing_ok=True)
+        raise
     return res, {"svg": svg, "pdf": pdf, "dxf": dxf}
 
 

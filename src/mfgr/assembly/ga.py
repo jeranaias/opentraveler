@@ -11,8 +11,12 @@ standard scale obeying the largest-view >= 40% sheet-width rule.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import logging
 import math
+import os
 import re
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Sequence
@@ -41,6 +45,8 @@ from . import render as R
 from . import scene as scene_mod
 from .mesh import Mesh, decimate
 from .model import AssemblyDraft
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -154,7 +160,11 @@ def project_ortho_view(
         (b, b.mesh if (max_faces_per_body is None or max_faces_per_body <= 0) else decimate(b.mesh, max_faces_per_body))
         for b in bodies
     ]
-    meshes = [(b, m) for b, m in meshes if len(m.f)]
+    meshes = [
+        (b, m)
+        for b, m in meshes
+        if len(m.f) > 0 and len(m.v) > 0 and int(m.f.min()) >= 0 and int(m.f.max()) < len(m.v)
+    ]
     faces_used = sum(len(m.f) for _, m in meshes)
     if not meshes:
         return OrthoProjection(name, view_dir, right, up, [], (0.0, 0.0, 1.0, 1.0), faces_in=faces_in, faces_used=0)
@@ -164,7 +174,8 @@ def project_ortho_view(
 
     all_t2: list[np.ndarray] = []
     all_dz: list[np.ndarray] = []
-    segs: list[tuple[np.ndarray, np.ndarray]] = []
+    seg_a_parts: list[np.ndarray] = []
+    seg_c_parts: list[np.ndarray] = []
 
     all_v = np.vstack([m.v for _, m in meshes])
     pv_all = proj(all_v)
@@ -188,18 +199,48 @@ def project_ortho_view(
             all_t2.append(p2[valid])
             all_dz.append(dz[valid])
 
-        # Feature edges (sharp creases + open boundaries) and silhouettes (front/back flip)
-        edges_map: dict[tuple[int, int], list[int]] = {}
-        for fi, (a, bb, c) in enumerate(m.f.tolist()):
-            for u, v in ((a, bb), (bb, c), (c, a)):
-                edges_map.setdefault((min(u, v), max(u, v)), []).append(fi)
+        # Vectorized feature (sharp creases + boundaries) & silhouette edge classification
+        nf = len(m.f)
+        nv = len(m.v)
+        e_pairs = np.vstack([m.f[:, [0, 1]], m.f[:, [1, 2]], m.f[:, [2, 0]]])
+        e_sorted = np.sort(e_pairs, axis=1)
+        e_faces = np.tile(np.arange(nf, dtype=np.int64), 3)
+        order = np.lexsort((e_sorted[:, 1], e_sorted[:, 0]))
+        es = e_sorted[order]
+        ef = e_faces[order]
+        is_new = np.empty(len(es), dtype=bool)
+        is_new[0] = True
+        is_new[1:] = (es[1:, 0] != es[:-1, 0]) | (es[1:, 1] != es[:-1, 1])
+        starts = np.flatnonzero(is_new)
+        ends = np.empty_like(starts)
+        ends[:-1] = starts[1:]
+        ends[-1] = len(es)
+        counts = ends - starts
+        front_edge = np.maximum.reduceat(facing[ef], starts) >= -1e-6
+        sil_edge = np.zeros(len(starts), dtype=bool)
+        two_mask = counts == 2
+        if two_mask.any():
+            s2 = starts[two_mask]
+            sil_edge[two_mask] = (facing[ef[s2]] >= 0) != (facing[ef[s2 + 1]] >= 0)
+
         fdeg = b.style.feature_deg if b.style.feature_deg is not None else R.FEATURE_DEG
-        feat = {(min(u, v), max(u, v)) for _, u, v in R.feature_edges(m, feature_deg=fdeg)}
-        for (u, v), fs in edges_map.items():
-            sil = len(fs) == 2 and ((facing[fs[0]] >= 0) != (facing[fs[1]] >= 0))
-            front = any(facing[f] >= -1e-6 for f in fs)
-            if ((u, v) in feat and front) or sil:
-                segs.append((m.v[u], m.v[v]))
+        feat_edges = R.feature_edges(m, feature_deg=fdeg)
+        if feat_edges:
+            feat_keys = np.fromiter(
+                (min(u, v) * nv + max(u, v) for _, u, v in feat_edges),
+                dtype=np.int64,
+                count=len(feat_edges),
+            )
+            uniq_keys = es[starts, 0].astype(np.int64) * nv + es[starts, 1].astype(np.int64)
+            is_feat = np.isin(uniq_keys, feat_keys)
+        else:
+            is_feat = np.zeros(len(starts), dtype=bool)
+
+        keep_e = (is_feat & front_edge) | sil_edge
+        if keep_e.any():
+            kept = es[starts[keep_e]]
+            seg_a_parts.append(m.v[kept[:, 0]])
+            seg_c_parts.append(m.v[kept[:, 1]])
 
     if not all_t2:
         return OrthoProjection(name, view_dir, right, up, [], bbox, faces_in=faces_in, faces_used=faces_used)
@@ -217,40 +258,64 @@ def project_ortho_view(
     eps = max(3.0 * px, 0.005 * dspan)
 
     out_edges: list[tuple[tuple[float, float], tuple[float, float]]] = []
-    seen_edges: set[tuple[int, int, int, int]] = set()
-    for a, c in segs:
-        pa, pc = proj(a), proj(c)
-        L = float(np.linalg.norm(pc - pa))
-        if L < 1e-4:
-            continue
-        nsamp = max(2, min(400, int(L / px) + 1))
-        ts = np.linspace(0.0, 1.0, nsamp)
-        q2 = pa + (pc - pa) * ts[:, None]
-        qd = float(a @ view_dir) + (float(c @ view_dir) - float(a @ view_dir)) * ts
-        ix = np.clip(((q2[:, 0] - lo_buf[0]) / px).astype(int), 0, shape[1] - 1)
-        iy = np.clip(((q2[:, 1] - lo_buf[1]) / px).astype(int), 0, shape[0] - 1)
-        near = buf[iy, ix]
-        for ddx, ddy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            near = np.minimum(near, buf[np.clip(iy + ddy, 0, shape[0] - 1), np.clip(ix + ddx, 0, shape[1] - 1)])
-        vis = qd >= near - eps
-        k = 0
-        while k < nsamp:
-            if not vis[k]:
-                k += 1
-                continue
-            j = k
-            while j + 1 < nsamp and vis[j + 1]:
-                j += 1
-            if j > k:
-                p0 = (float(q2[k][0]), float(q2[k][1]))
-                p1 = (float(q2[j][0]), float(q2[j][1]))
-                if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 0.25:
-                    key = (round(p0[0] * 4), round(p0[1] * 4), round(p1[0] * 4), round(p1[1] * 4))
-                    rkey = (key[2], key[3], key[0], key[1])
-                    if key not in seen_edges and rkey not in seen_edges:
-                        seen_edges.add(key)
-                        out_edges.append((p0, p1))
-            k = j + 1
+    if seg_a_parts:
+        seg_a = np.vstack(seg_a_parts)
+        seg_c = np.vstack(seg_c_parts)
+        pa_all = proj(seg_a)
+        pc_all = proj(seg_c)
+        L_all = np.linalg.norm(pc_all - pa_all, axis=1)
+        valid_seg = L_all >= 1e-4
+        if valid_seg.any():
+            pa_v = pa_all[valid_seg]
+            pc_v = pc_all[valid_seg]
+            da_v = seg_a[valid_seg] @ view_dir
+            dc_v = seg_c[valid_seg] @ view_dir
+            nsamp_v = np.clip((L_all[valid_seg] / px).astype(np.int64) + 1, 2, 400)
+            offsets = np.empty(len(nsamp_v) + 1, dtype=np.int64)
+            offsets[0] = 0
+            np.cumsum(nsamp_v, out=offsets[1:])
+            total_pts = int(offsets[-1])
+            seg_idx = np.repeat(np.arange(len(nsamp_v), dtype=np.int64), nsamp_v)
+            local_i = np.arange(total_pts, dtype=np.float64) - np.repeat(offsets[:-1], nsamp_v)
+            denom = np.repeat(nsamp_v - 1, nsamp_v).astype(np.float64)
+            ts = local_i / denom
+            q2_all = pa_v[seg_idx] + (pc_v[seg_idx] - pa_v[seg_idx]) * ts[:, None]
+            qd_all = da_v[seg_idx] + (dc_v[seg_idx] - da_v[seg_idx]) * ts
+            ix_all = np.clip(((q2_all[:, 0] - lo_buf[0]) / px).astype(int), 0, shape[1] - 1)
+            iy_all = np.clip(((q2_all[:, 1] - lo_buf[1]) / px).astype(int), 0, shape[0] - 1)
+            near_all = buf[iy_all, ix_all].copy()
+            for ddx, ddy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx = np.clip(ix_all + ddx, 0, shape[1] - 1)
+                ny = np.clip(iy_all + ddy, 0, shape[0] - 1)
+                near_all = np.minimum(near_all, buf[ny, nx])
+            vis_all = qd_all >= near_all - eps
+
+            seen_edges: set[tuple[int, int, int, int]] = set()
+            for si in range(len(nsamp_v)):
+                s0, s1 = int(offsets[si]), int(offsets[si + 1])
+                vis = vis_all[s0:s1]
+                if not vis.any():
+                    continue
+                q2 = q2_all[s0:s1]
+                nsamp = int(nsamp_v[si])
+                k = 0
+                while k < nsamp:
+                    if not vis[k]:
+                        k += 1
+                        continue
+                    j = k
+                    while j + 1 < nsamp and vis[j + 1]:
+                        j += 1
+                    if j > k:
+                        p0 = (float(q2[k][0]), float(q2[k][1]))
+                        p1 = (float(q2[j][0]), float(q2[j][1]))
+                        if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 0.25:
+                            key = (round(p0[0] * 4), round(p0[1] * 4), round(p1[0] * 4), round(p1[1] * 4))
+                            rkey = (key[2], key[3], key[0], key[1])
+                            if key not in seen_edges and rkey not in seen_edges:
+                                seen_edges.add(key)
+                                out_edges.append((p0, p1))
+                    k = j + 1
     return OrthoProjection(name, view_dir, right, up, out_edges, bbox, faces_in=faces_in, faces_used=faces_used)
 
 
@@ -364,7 +429,7 @@ def general_arrangement_sheet(
     principal_data: list[tuple[str, str]] | None = None,
     reference_points: Sequence[ReferencePoint] | None = None,
     sheet_no: str = "1 OF 1",
-    date: str = "2026-01-01",
+    date: str | None = None,
     include_fixtures: bool = False,
 ) -> GaSheetOut:
     """Generate a multi-view dimensioned third-angle General Arrangement drawing sheet.
@@ -372,6 +437,11 @@ def general_arrangement_sheet(
     Projects Front, Top (directly above Front), Right (horizontally aligned with Front),
     and Isometric views from the assembly meshes at an exact ISO 5455 standard scale.
     """
+    eff_date = (
+        date
+        if date is not None
+        else ((draft.created_at or "")[:10] or datetime.now(timezone.utc).date().isoformat())
+    )
     bodies = _product_bodies(draft, meshes, include_fixtures=include_fixtures)
     ortho_names = [v for v in ("front", "top", "right") if v in views]
     if "front" not in ortho_names:
@@ -379,8 +449,9 @@ def general_arrangement_sheet(
     projs = {vn: project_ortho_view(bodies, vn) for vn in ortho_names}
 
     # Overall 3D envelope from projected vertices
-    if bodies:
-        all_v = np.vstack([b.mesh.v for b in bodies])
+    non_empty_v = [b.mesh.v for b in bodies if len(b.mesh.v) > 0]
+    if non_empty_v:
+        all_v = np.vstack(non_empty_v)
         lo3, hi3 = all_v.min(axis=0), all_v.max(axis=0)
         L, W, H = float(hi3[0] - lo3[0]), float(hi3[1] - lo3[1]), float(hi3[2] - lo3[2])
     else:
@@ -389,11 +460,25 @@ def general_arrangement_sheet(
         L, W, H = 100.0, 100.0, 100.0
     envelope = (round(L, 2), round(W, 2), round(H, 2))
 
-    # Build principal data rows
+    # Build & validate principal data rows
     cg_mm = ((draft.rollup or {}).get("mass") or {}).get("cg_mm")
     if cg_mm is None and draft.declared_cg_mm is not None:
         cg_mm = list(draft.declared_cg_mm)
-    pdata = list(principal_data) if principal_data is not None else _default_principal_data(draft, envelope, cg_mm)
+    if principal_data is not None:
+        pdata: list[tuple[str, str]] = []
+        for idx, row in enumerate(principal_data):
+            if (
+                not isinstance(row, (tuple, list))
+                or len(row) != 2
+                or not isinstance(row[0], str)
+                or not isinstance(row[1], str)
+            ):
+                raise ValueError(
+                    f"principal_data[{idx}] must be a (label: str, value: str) 2-tuple, got {row!r}"
+                )
+            pdata.append((row[0], row[1]))
+    else:
+        pdata = _default_principal_data(draft, envelope, cg_mm)
 
     # Principal Data table height above the title block
     pd_row_h = 5.4
@@ -401,8 +486,13 @@ def general_arrangement_sheet(
     pd_h = pd_head_h + len(pdata) * pd_row_h + 6.0
 
     # Choose ISO sheet size & ISO 5455 scale obeying >= 40% sheet width for largest view
-    v_sizes = {vn: projs[vn].size for vn in ortho_names}
+    v_sizes = {
+        vn: (max(float(projs[vn].size[0]), 1e-3), max(float(projs[vn].size[1]), 1e-3))
+        for vn in ortho_names
+    }
     if scale is not None:
+        if scale <= 0:
+            raise ValueError(f"GA scale must be > 0, got {scale!r}")
         SW, SH = ISO_SHEETS.get(requested_sheet, ISO_SHEETS["A2"])
         lw = max(w for w, _ in v_sizes.values()) * scale
         choice = ScaleChoice(requested_sheet, (SW, SH), scale, scale_label(scale), lw, lw / SW, lw / SW >= 0.40 - 1e-9)
@@ -445,7 +535,7 @@ def general_arrangement_sheet(
             finish="SEE ASSEMBLY DRAWINGS",
             scale=choice.scale_text,
             sheet_no=sheet_no,
-            date=date,
+            date=eff_date,
             size=choice.sheet_size,
         )
     finally:
@@ -586,6 +676,7 @@ def general_arrangement_sheet(
             lx = max(fx0 + border_pad + tw / 2.0, min(fx1 - border_pad - tw / 2.0, lx))
         return lx, ly, anchor
 
+    ga_warnings: list[str] = []
     for dm in datum_list:
         if dm.axis == "x":
             # Vertical datum line on front and top views
@@ -594,6 +685,12 @@ def general_arrangement_sheet(
                     continue
                 vr = view_rect(vn)
                 sx, _ = to_sheet(vn, dm.coord_mm, 0.0)
+                if sx < vr[0] - 2.0 or sx > vr[2] + 2.0:
+                    msg = f"Datum {dm.name!r} (x={dm.coord_mm}) lies outside {vn} view bounds; skipping"
+                    _LOG.warning(msg)
+                    ga_warnings.append(msg)
+                    continue
+                sx = max(fx0 + border_pad, min(fx1 - border_pad, sx))
                 y_lo = max(fy0 + border_pad, vr[1] - 4.0)
                 y_hi = min(fy1 - border_pad, vr[3] + 4.0)
                 sh.add(Line(sx, y_lo, sx, y_hi, layer=CENTER, style="center", owner=f"datum:{dm.name}"))
@@ -608,6 +705,12 @@ def general_arrangement_sheet(
                     continue
                 vr = view_rect(vn)
                 _, sy = to_sheet(vn, 0.0, dm.coord_mm)
+                if sy < vr[1] - 2.0 or sy > vr[3] + 2.0:
+                    msg = f"Datum {dm.name!r} (z={dm.coord_mm}) lies outside {vn} view bounds; skipping"
+                    _LOG.warning(msg)
+                    ga_warnings.append(msg)
+                    continue
+                sy = max(fy0 + border_pad, min(fy1 - border_pad, sy))
                 x_lo = max(fx0 + border_pad, vr[0] - 4.0)
                 x_hi = min(fx1 - border_pad, vr[2] + 4.0)
                 sh.add(Line(x_lo, sy, x_hi, sy, layer=CENTER, style="center", owner=f"datum:{dm.name}"))
@@ -620,18 +723,30 @@ def general_arrangement_sheet(
             if "top" in projs:
                 vr = view_rect("top")
                 _, sy = to_sheet("top", 0.0, dm.coord_mm)
-                x_lo = max(fx0 + border_pad, vr[0] - 4.0)
-                x_hi = min(fx1 - border_pad, vr[2] + 4.0)
-                sh.add(Line(x_lo, sy, x_hi, sy, layer=CENTER, style="center", owner=f"datum:{dm.name}"))
-                tx, ty, anch = _clamp_datum_label(vr[2] + 5.5, sy, dm.name, 2.4, "start", vr)
-                sh.add(Text(tx, ty, dm.name, 2.4, bold=True, anchor=anch,
-                            owner=f"datum:{dm.name}", kind="label"))
+                if sy < vr[1] - 2.0 or sy > vr[3] + 2.0:
+                    msg = f"Datum {dm.name!r} (y={dm.coord_mm}) lies outside top view bounds; skipping"
+                    _LOG.warning(msg)
+                    ga_warnings.append(msg)
+                else:
+                    sy = max(fy0 + border_pad, min(fy1 - border_pad, sy))
+                    x_lo = max(fx0 + border_pad, vr[0] - 4.0)
+                    x_hi = min(fx1 - border_pad, vr[2] + 4.0)
+                    sh.add(Line(x_lo, sy, x_hi, sy, layer=CENTER, style="center", owner=f"datum:{dm.name}"))
+                    tx, ty, anch = _clamp_datum_label(vr[2] + 5.5, sy, dm.name, 2.4, "start", vr)
+                    sh.add(Text(tx, ty, dm.name, 2.4, bold=True, anchor=anch,
+                                owner=f"datum:{dm.name}", kind="label"))
             if "right" in projs:
                 vr = view_rect("right")
                 sx, _ = to_sheet("right", dm.coord_mm, 0.0)
-                y_lo = max(fy0 + border_pad, vr[1] - 4.0)
-                y_hi = min(fy1 - border_pad, vr[3] + 4.0)
-                sh.add(Line(sx, y_lo, sx, y_hi, layer=CENTER, style="center", owner=f"datum:{dm.name}"))
+                if sx < vr[0] - 2.0 or sx > vr[2] + 2.0:
+                    msg = f"Datum {dm.name!r} (y={dm.coord_mm}) lies outside right view bounds; skipping"
+                    _LOG.warning(msg)
+                    ga_warnings.append(msg)
+                else:
+                    sx = max(fx0 + border_pad, min(fx1 - border_pad, sx))
+                    y_lo = max(fy0 + border_pad, vr[1] - 4.0)
+                    y_hi = min(fy1 - border_pad, vr[3] + 4.0)
+                    sh.add(Line(sx, y_lo, sx, y_hi, layer=CENTER, style="center", owner=f"datum:{dm.name}"))
 
     # ---- Overall envelope dimensions (L, W, H)
     def _dim_fmt(val: float) -> str:
@@ -665,22 +780,36 @@ def general_arrangement_sheet(
         ref_pts.append(ReferencePoint("CG", (float(cg_mm[0]), float(cg_mm[1]), float(cg_mm[2])), symbol="cg"))
     if reference_points:
         ref_pts.extend(reference_points)
+    placed_ref_ys: dict[str, list[float]] = {}
     for rp_idx, rp in enumerate(ref_pts):
         for vn in ("front", "top"):
             if vn not in projs:
                 continue
+            vr = view_rect(vn)
             u, v_c = projs[vn].project_pt(rp.coords_mm)
             sx, sy = to_sheet(vn, u, v_c)
+            if sx < vr[0] - 2.0 or sx > vr[2] + 2.0 or sy < vr[1] - 2.0 or sy > vr[3] + 2.0:
+                msg = f"ReferencePoint {rp.label!r} projects outside {vn} view extents; skipping"
+                _LOG.warning(msg)
+                ga_warnings.append(msg)
+                continue
+            sx = max(fx0 + border_pad + 3.0, min(fx1 - border_pad - 3.0, sx))
+            sy = max(fy0 + border_pad + 3.0, min(fy1 - border_pad - 3.0, sy))
             if rp.symbol == "cg":
                 _draw_cg_symbol(sh, sx, sy, r=3.0, owner=f"refpt:{rp.label}")
             else:
                 _draw_target_symbol(sh, sx, sy, r=2.5, owner=f"refpt:{rp.label}")
             # Leader to label just outside the top of the view, clamped inside border keep-out
-            vr = view_rect(vn)
             lbl_s = f"{rp.label} ({rp.coords_mm[0]:.0f}, {rp.coords_mm[1]:.0f}, {rp.coords_mm[2]:.0f})"
             lw = text_width(lbl_s, 2.4, bold=True)
             lx = sx + 14.0 + rp_idx * 16.0
-            ly = min(fy1 - border_pad - 3.6, vr[3] + 6.0 + rp_idx * 5.0)
+            lo_ly = fy0 + border_pad + 3.6
+            hi_ly = max(lo_ly, fy1 - border_pad - 3.6)
+            ly = max(lo_ly, min(hi_ly, vr[3] + 6.0 + rp_idx * 5.0))
+            prev_ys = placed_ref_ys.setdefault(vn, [])
+            while any(abs(ly - py) < 4.8 for py in prev_ys) and ly - 5.0 >= lo_ly:
+                ly -= 5.0
+            prev_ys.append(ly)
             if lx + lw + 2.0 <= fx1 - border_pad:
                 sh.add(Line(sx + 2.4, sy + 2.4, lx, ly, layer=DIMS, style="thin", owner=f"refpt:{rp.label}"))
                 sh.add(Line(lx, ly, lx + lw + 2.0, ly, layer=DIMS, style="thin", owner=f"refpt:{rp.label}"))
@@ -688,7 +817,7 @@ def general_arrangement_sheet(
                             owner=f"refpt:{rp.label}", kind="label"))
             else:
                 # Flip leader to the left to stay strictly inside right sheet border
-                lx_l = max(fx0 + border_pad + lw + 2.0, sx - 14.0 - rp_idx * 16.0)
+                lx_l = min(fx1 - border_pad, max(fx0 + border_pad + lw + 2.0, sx - 14.0 - rp_idx * 16.0))
                 sh.add(Line(sx - 2.4, sy + 2.4, lx_l, ly, layer=DIMS, style="thin", owner=f"refpt:{rp.label}"))
                 sh.add(Line(lx_l - lw - 2.0, ly, lx_l, ly, layer=DIMS, style="thin", owner=f"refpt:{rp.label}"))
                 sh.add(Text(lx_l - 1.0, ly + 1.8, lbl_s, 2.4, bold=True, anchor="end",
@@ -698,9 +827,16 @@ def general_arrangement_sheet(
     for c_idx, co in enumerate(callouts or ()):
         if co.view not in projs:
             continue
+        vr = view_rect(co.view)
         u, v_c = projs[co.view].project_pt(co.point_mm)
         sx, sy = to_sheet(co.view, u, v_c)
-        vr = view_rect(co.view)
+        if sx < vr[0] - 2.0 or sx > vr[2] + 2.0 or sy < vr[1] - 2.0 or sy > vr[3] + 2.0:
+            msg = f"Callout {co.text!r} projects outside {co.view} view extents; skipping"
+            _LOG.warning(msg)
+            ga_warnings.append(msg)
+            continue
+        sx = max(fx0 + border_pad + 3.0, min(fx1 - border_pad - 3.0, sx))
+        sy = max(fy0 + border_pad + 3.0, min(fy1 - border_pad - 3.0, sy))
         cw = text_width(co.text, 2.5)
         ly = max(fy0 + border_pad + 3.0, min(fy1 - border_pad - 3.0, min(vr[3], sy + 10.0 + c_idx * 6.0)))
         lx = vr[2] + 8.0
@@ -714,21 +850,20 @@ def general_arrangement_sheet(
             sh.add(arrowhead((sx, sy), (sx - lx_l, sy - ly), f"callout:{c_idx}"))
             sh.add(Text(lx_l - 1.5, ly, co.text, 2.5, anchor="end", owner=f"callout:{c_idx}", kind="label"))
 
-    # ---- Isometric pictorial view in upper-right free quadrant
+    # ---- Isometric pictorial view in upper-right free quadrant (size-gated BEFORE R.render)
     iso_drawn = False
     if "iso" in views and bodies:
-        iso_items = R.render(bodies, max_faces_per_body=1600, resolution=1000)
-        if iso_items:
-            # Free box in upper-right: right of Top view (or Front), above Right view & Principal Data
-            iso_x0 = (view_rect("top")[2] + 18.0) if "top" in projs else (fr_r[2] + 18.0)
-            iso_y0 = max(pd_top + 10.0, (view_rect("right")[3] + 14.0) if "right" in projs else (pd_top + 10.0))
-            iso_x1 = fx1 - 8.0
-            iso_y1 = fy1 - 10.0
-            if iso_x1 - iso_x0 < 50.0 or iso_y1 - iso_y0 < 40.0:
-                # Fallback: upper right corner above Principal Data
-                iso_x0 = max(pd_x0, (view_rect("top")[2] + 12.0) if "top" in projs else pd_x0)
-                iso_y0 = pd_top + 12.0
-            if iso_x1 - iso_x0 >= 36.0 and iso_y1 - iso_y0 >= 30.0:
+        iso_x0 = (view_rect("top")[2] + 18.0) if "top" in projs else (fr_r[2] + 18.0)
+        iso_y0 = max(pd_top + 10.0, (view_rect("right")[3] + 14.0) if "right" in projs else (pd_top + 10.0))
+        iso_x1 = fx1 - 8.0
+        iso_y1 = fy1 - 10.0
+        if iso_x1 - iso_x0 < 50.0 or iso_y1 - iso_y0 < 40.0:
+            # Fallback: upper right corner above Principal Data
+            iso_x0 = max(pd_x0, (view_rect("top")[2] + 12.0) if "top" in projs else pd_x0)
+            iso_y0 = pd_top + 12.0
+        if iso_x1 - iso_x0 >= 36.0 and iso_y1 - iso_y0 >= 30.0:
+            iso_items = R.render(bodies, max_faces_per_body=1600, resolution=1000)
+            if iso_items:
                 iso_s, idx, idy = R.fit(iso_items, (iso_x0, iso_y0 + 8.0, iso_x1, iso_y1), margin=6.0)
                 for it2 in iso_items:
                     pts = [(x * iso_s + idx, y * iso_s + idy) for x, y in it2.pts]
@@ -756,6 +891,8 @@ def general_arrangement_sheet(
         "datums": [dm.name for dm in datum_list],
         "texts": sorted({t.s for t in sh.texts()}),
     }
+    if ga_warnings:
+        summary["warnings"] = ga_warnings
     return GaSheetOut(assembly=draft.root, sheet=sh, choice=choice,
                       envelope_mm=envelope, principal_data=pdata, summary=summary)
 
@@ -773,7 +910,7 @@ def write_general_arrangement(
     callouts: Sequence[GaCallout] | None = None,
     principal_data: list[tuple[str, str]] | None = None,
     reference_points: Sequence[ReferencePoint] | None = None,
-    date: str = "2026-01-01",
+    date: str | None = None,
     watermark: str | None = None,
 ) -> tuple[GaSheetOut, dict[str, Path]]:
     """Write SVG, PDF, and DXF for a General Arrangement sheet."""
@@ -793,10 +930,24 @@ def write_general_arrangement(
     p_svg = out / f"{stem}.svg"
     p_pdf = out / f"{stem}.pdf"
     p_dxf = out / f"{stem}.dxf"
-    write_svg(res.sheet, str(p_svg), watermark=watermark)
-    write_pdf(res.sheet, str(p_pdf), title=f"{draft.root} rev {draft.revision} general arrangement",
-              metadata=meta, watermark=watermark)
-    write_dxf(res.sheet, str(p_dxf))
+    tmps: list[tuple[Path, Path]] = []
+    try:
+        for dst, fn in (
+            (p_svg, lambda p: write_svg(res.sheet, str(p), watermark=watermark)),
+            (p_pdf, lambda p: write_pdf(res.sheet, str(p), title=f"{draft.root} rev {draft.revision} general arrangement", metadata=meta, watermark=watermark)),
+            (p_dxf, lambda p: write_dxf(res.sheet, str(p))),
+        ):
+            fd, raw = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=str(out))
+            os.close(fd)
+            tmp_p = Path(raw)
+            tmps.append((tmp_p, dst))
+            fn(tmp_p)
+        for tmp_p, dst in tmps:
+            os.replace(tmp_p, dst)
+    except Exception:
+        for tmp_p, _ in tmps:
+            tmp_p.unlink(missing_ok=True)
+        raise
     return res, {"svg": p_svg, "pdf": p_pdf, "dxf": p_dxf}
 
 
@@ -861,8 +1012,8 @@ def example_ga_platform():
     w.writerows(rows)
     ebom = bom_io.load_bom(buf.getvalue().encode(), "platform_bom.csv")
     shop = ex.shop()
-    bounds = {pn: m.bounds for pn, m in meshes.items()}
+    bounds: scene_mod.Bounds = {pn: m.bounds for pn, m in meshes.items() if len(m.v) > 0}
     d, seeds = D.draft_assembly("ga_platform", ebom, shop, bounds)
-    D.refresh(d, shop, bounds, seeds)
+    d = D.refresh(d, shop, bounds, seeds)
     d.created_at = "2026-01-01T00:00:00+00:00"
     return d, meshes, shop

@@ -7,14 +7,20 @@ machinability as a ratio to 6061-T6 (1.0), lead time in days.
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 import math
+import re
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from mfgr.model import DraftingProfile, Finish, Material, Process, ShopConfig, ShopTool, WorkCenter
+from mfgr.model import (BUILTIN_WC_KINDS, DraftingProfile, Finish, Material, Process, ShopConfig, ShopTool,
+                        WorkCenter)
 
 from .store import SECTIONS
+
+log = logging.getLogger(__name__)
 
 CUTTING_KINDS = ("mill_3ax", "mill_5ax", "lathe")
 MACHINING_WC_KINDS = ("mill_3ax", "mill_5ax", "lathe", "saw")
@@ -22,12 +28,20 @@ MACHINING_RULES = ("stock_prep", "mill_setup_per_axis", "five_axis_compound", "f
                    "turn_rotational", "sheet_laser_brake")
 CORE_DENSITY_WORDS = ("foam", "pvc", "core", "sandwich", "honeycomb", "balsa", "nomex", "divinycell",
                       "airex", "rohacell", "gfrp", "cfrp", "composite", "laminate", "eps", "xps", "syntactic")
+_CORE_DENSITY_RE = re.compile(
+    r"(?<![a-z0-9])(?:" + "|".join(re.escape(w) for w in (*CORE_DENSITY_WORDS, "cored")) + r")(?![a-z0-9])",
+    re.I,
+)
 CORE_MIN_DENSITY_G_CM3 = 0.03
 ROW_MODELS: dict[str, type[BaseModel]] = {"work_centers": WorkCenter, "materials": Material,
                                           "processes": Process, "finishes": Finish, "tools": ShopTool}
 FIELD_NAMES = {"labor_rate_per_hr": "labor rate", "machine_rate_per_hr": "machine rate",
                "default_setup_min": "default setup", "max_envelope_mm": "envelope",
                "density_g_cm3": "density", "mrr_cm3_per_min_baseline": "baseline MRR"}
+
+
+def _norm_code(s: str) -> str:
+    return "".join(ch for ch in (s or "").upper() if ch.isalnum())
 
 
 def P(section: str, row: str | None, field: str | None, message: str) -> dict:
@@ -103,17 +117,75 @@ def _dupes(section: str, field: str, ids: list[str]) -> list[dict]:
     return out
 
 
-def _work_centers(shop: ShopConfig) -> list[dict]:
-    from mfgr.routing.shop import WorkCenterData
+def _wc_data_fields(wc_data_cls: Any) -> dict[str, Any]:
+    if dataclasses.is_dataclass(wc_data_cls):
+        return {f.name: f.type for f in dataclasses.fields(wc_data_cls)}
+    raw_fields = getattr(wc_data_cls, "__dataclass_fields__", None)
+    if isinstance(raw_fields, dict) and raw_fields:
+        return {k: getattr(v, "type", Any) for k, v in raw_fields.items()}
+    model_fields = getattr(wc_data_cls, "model_fields", None)
+    if isinstance(model_fields, dict) and model_fields:
+        return {k: getattr(v, "annotation", Any) for k, v in model_fields.items()}
+    ann = getattr(wc_data_cls, "__annotations__", None)
+    if isinstance(ann, dict) and ann:
+        return dict(ann)
+    return {}
 
+
+def _live_kinds(shop: ShopConfig) -> tuple[set[str], list[dict]]:
+    probs: list[dict] = []
+    try:
+        from mfgr.families import all_kind_ids
+
+        return set(all_kind_ids(shop)), probs
+    except ImportError as exc:
+        log.warning("mfgr.families import failed during shop validation: %s", exc)
+        probs.append(P("work_centers", None, "kind", f"family kind registry unavailable ({exc})"))
+        fallback = set(BUILTIN_WC_KINDS) | {k.id for k in (shop.work_center_kinds or ())}
+        return fallback, probs
+
+
+def _live_cutting_kinds(all_kinds: set[str], shop_mod: Any) -> set[str]:
+    if shop_mod is not None:
+        wc_data_map = getattr(shop_mod, "WORK_CENTER_DATA", None)
+        demo_fn = getattr(shop_mod, "demo_shop", None)
+        if isinstance(wc_data_map, dict) and callable(demo_fn):
+            try:
+                demo = demo_fn()
+                derived = {
+                    wc.kind for wc in demo.work_centers
+                    if wc.id in wc_data_map and (getattr(wc_data_map[wc.id], "spindle_kw", 0) or 0) > 0
+                }
+                if derived:
+                    return derived & all_kinds
+            except Exception as exc:  # noqa: BLE001 - fall back to registry tuple if demo_shop fails
+                log.warning("live cutting-kind derivation failed: %s", exc)
+    return set(CUTTING_KINDS) & all_kinds
+
+
+def _work_centers(shop: ShopConfig) -> list[dict]:
     S = "work_centers"
     out = _dupes(S, "id", [w.id for w in shop.work_centers])
-    known = {f.name: f.type for f in WorkCenterData.__dataclass_fields__.values()}
+    kinds, kind_probs = _live_kinds(shop)
+    out.extend(kind_probs)
+    known: dict[str, Any] = {}
+    shop_mod: Any = None
+    try:
+        import mfgr.routing.shop as _routing_shop
+
+        shop_mod = _routing_shop
+        wc_data_cls = getattr(_routing_shop, "WorkCenterData", None)
+        if wc_data_cls is not None:
+            known = _wc_data_fields(wc_data_cls)
+    except ImportError as exc:
+        log.warning("mfgr.routing.shop import failed during work-center validation: %s", exc)
+        out.append(P(S, None, "physics", f"WorkCenterData unavailable ({exc})"))
+    else:
+        if not known:
+            out.append(P(S, None, "physics", "WorkCenterData schema unavailable; physics field allowlist skipped"))
+    cutting_kinds = _live_cutting_kinds(kinds, shop_mod)
     procs = {p.id for p in shop.processes}
     by_proc: dict[str, set[str]] = {}
-    from mfgr.families import all_kind_ids
-
-    kinds = set(all_kind_ids(shop))
     for w in shop.work_centers:
         r = w.id
         if not w.name.strip():
@@ -136,17 +208,17 @@ def _work_centers(shop: ShopConfig) -> list[dict]:
             out.append(P(S, r, "default_setup_min", "default setup is in minutes; over a day is not plausible"))
         phys = w.physics or {}
         for k, v in phys.items():
-            if k not in known:
+            if known and k not in known:
                 out.append(P(S, r, f"physics.{k}", f"{k} is not a time-model field"))
             elif k == "max_sheet_mm":
                 if not isinstance(v, dict) or any(not _num(x) or x < 0 for x in v.values()):
                     out.append(P(S, r, "physics.max_sheet_mm", "max sheet thickness per group must be >= 0 mm"))
-            elif "bool" in str(known[k]):
+            elif known and "bool" in str(known[k]):
                 if not isinstance(v, bool):
                     out.append(P(S, r, f"physics.{k}", f"{k} is yes or no"))
             elif v is not None and (not _num(v) or v < 0):
                 out.append(P(S, r, f"physics.{k}", f"{k} must be a number >= 0"))
-        if w.kind in CUTTING_KINDS and not (_num(phys.get("spindle_kw")) and phys["spindle_kw"] > 0):
+        if w.kind in cutting_kinds and not (_num(phys.get("spindle_kw")) and phys["spindle_kw"] > 0):
             out.append(P(S, r, "physics.spindle_kw", "a cutting machine needs its spindle power (kW > 0): "
                                                     "the time model limits roughing by it"))
         if _num(phys.get("mrr_factor")) and phys["mrr_factor"] == 0:
@@ -160,22 +232,28 @@ def _work_centers(shop: ShopConfig) -> list[dict]:
         if procs and w.process_id not in procs:
             out.append(P(S, r, "process_id", f"process {w.process_id!r} is not in the process list"))
         by_proc.setdefault(w.process_id, set()).add(w.kind)
-    for proc, kinds in by_proc.items():
-        if len(kinds) > 1:
+    for proc, pkinds in by_proc.items():
+        if len(pkinds) > 1:
             out.append(P("processes", proc, "id", f"process {proc!r} is run by work centers of different kinds "
-                                                  f"({', '.join(sorted(kinds))}); give each kind its own process"))
+                                                  f"({', '.join(sorted(pkinds))}); give each kind its own process"))
     return out
 
 
 def _materials(shop: ShopConfig) -> list[dict]:
-    from mfgr.routing.shop import CUTTING_DATA, _norm
-
     S = "materials"
     out = _dupes(S, "code", [m.code for m in shop.materials])
+    cutting_data: dict[str, Any] = {}
+    try:
+        from mfgr.routing.shop import CUTTING_DATA
+
+        cutting_data = CUTTING_DATA
+    except ImportError as exc:
+        log.warning("mfgr.routing.shop.CUTTING_DATA import failed during material validation: %s", exc)
+        out.append(P(S, None, "cutting_class", f"cutting-data registry unavailable ({exc})"))
     owner: dict[str, str] = {}
     for m in shop.materials:
         for t in [m.code, m.name, *m.aliases]:
-            n = _norm(t)
+            n = _norm_code(t)
             if n and n in owner and owner[n] != m.code:
                 out.append(P(S, m.code, "aliases", f"{t!r} also names {owner[n]}; a name must point at one material"))
             owner.setdefault(n, m.code)
@@ -183,8 +261,8 @@ def _materials(shop: ShopConfig) -> list[dict]:
         r = m.code
         if not m.name.strip():
             out.append(P(S, r, "name", "name is empty"))
-        is_core = m.is_cored or any(w in f"{m.code} {m.name} {' '.join(m.aliases)}".lower()
-                                    for w in CORE_DENSITY_WORDS)
+        mat_text = f"{m.code} {m.name} {' '.join(m.aliases)}"
+        is_core = m.is_cored or bool(_CORE_DENSITY_RE.search(mat_text))
         min_d = CORE_MIN_DENSITY_G_CM3 if is_core else 0.5
         if not _num(m.density_g_cm3) or not (min_d <= m.density_g_cm3 <= 25):
             rng = f"{min_d:g}-25"
@@ -199,9 +277,9 @@ def _materials(shop: ShopConfig) -> list[dict]:
             out.append(P(S, r, "mrr_cm3_per_min_baseline", "baseline MRR must be > 0 cm3/min"))
         if any(not a.strip() for a in m.aliases):
             out.append(P(S, r, "aliases", "an alias is empty"))
-        if m.cutting_class and m.cutting_class not in CUTTING_DATA:
+        if m.cutting_class and cutting_data and m.cutting_class not in cutting_data:
             out.append(P(S, r, "cutting_class", f"cutting-data class {m.cutting_class!r} is not one of "
-                                                + ", ".join(CUTTING_DATA)))
+                                                + ", ".join(cutting_data)))
         forms = [f.form.value for f in m.forms]
         if len(forms) != len(set(forms)):
             out.append(P(S, r, "forms", "each stock form once; list its sizes together"))
@@ -301,15 +379,28 @@ def _drafting(shop: ShopConfig) -> list[dict]:
     return out
 
 
+def _live_machining_rules() -> set[str]:
+    try:
+        from mfgr.routing.shop import demo_shop
+
+        demo_rules = set(demo_shop().rules)
+        return set(MACHINING_RULES) & demo_rules if demo_rules else set(MACHINING_RULES)
+    except Exception as exc:  # noqa: BLE001 - fall back to static tuple if demo_shop unavailable
+        log.warning("live machining rules lookup failed: %s", exc)
+        return set(MACHINING_RULES)
+
+
 def _rules_consistency(shop: ShopConfig) -> list[dict]:
     """Warn when machining work centers exist in the shop while shop.rules omits every
     machining rule (otherwise machined parts silently receive inspect/pack only)."""
     if not shop.rules:
         return []
-    mach_wcs = [w.id for w in shop.work_centers if w.kind in MACHINING_WC_KINDS]
+    all_kinds, _ = _live_kinds(shop)
+    machining_wc_kinds = set(MACHINING_WC_KINDS) & all_kinds
+    mach_wcs = [w.id for w in shop.work_centers if w.kind in machining_wc_kinds]
     if not mach_wcs:
         return []
-    if set(shop.rules) & set(MACHINING_RULES):
+    if set(shop.rules) & _live_machining_rules():
         return []
     return [P("general", None, "rules",
               f"shop has machining work center(s) ({', '.join(sorted(mach_wcs))}) but shop.rules omits all "
